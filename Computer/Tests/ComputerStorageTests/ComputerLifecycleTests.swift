@@ -340,8 +340,11 @@ import XCTest
 @MainActor final class ComputerProviderRequestTests: XCTestCase {
     private let peer = "com.pdparchitect.noodle.integration"
     private var root: URL!
+    /// Held here: the provider holds its store weakly.
+    private var store: ComputerStore!
 
     override func tearDown() {
+        store = nil
         if let root { try? FileManager.default.removeItem(at: root) }
         super.tearDown()
     }
@@ -353,6 +356,7 @@ import XCTest
         store.guestShutdownWait = { _ in }
         let session = ComputerSession(ComputerTemplate.shell.makeComputer(name: "Stand-in"))
         store.sessions = [session]
+        self.store = store
         let provider = try ComputerProvider(store: store, socket: root.appendingPathComponent("p.sock"), listens: false)
         return (store, provider, session)
     }
