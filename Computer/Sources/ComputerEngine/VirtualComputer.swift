@@ -6,12 +6,14 @@ import Virtualization
 @MainActor
 public final class VirtualComputer: NSObject, VZVirtualMachineDelegate {
     public let machine: VZVirtualMachine
-    var onStop: ((Error?) -> Void)?
+    public var onEnd: ((ComputerRuntimeEnd) -> Void)?
+    private let kind: ComputerKind
     private var installer: VZMacOSInstaller?
     private var progressObservation: NSKeyValueObservation?
     private var installationStarted = false
 
     public init(computer: Computer, directory: URL, bootInstaller: Bool) throws {
+        kind = computer.kind
         machine = VZVirtualMachine(
             configuration: try Self.configuration(computer, directory: directory, bootInstaller: bootInstaller))
         super.init()
@@ -96,7 +98,6 @@ public final class VirtualComputer: NSObject, VZVirtualMachineDelegate {
 
     func start() async throws { try await machine.start() }
     func stop() async throws { try await machine.stop() }
-    func requestShutdown() throws { try machine.requestStop() }
 
     func install(from url: URL, progress: @escaping @MainActor (Double) -> Void) async throws {
         let installer = VZMacOSInstaller(virtualMachine: machine, restoringFromImageAt: url)
@@ -128,9 +129,52 @@ public final class VirtualComputer: NSObject, VZVirtualMachineDelegate {
     }
 
     public nonisolated func guestDidStop(_ virtualMachine: VZVirtualMachine) {
-        Task { @MainActor in onStop?(nil) }
+        Task { @MainActor in onEnd?(.stopped(nil)) }
     }
     public nonisolated func virtualMachine(_ virtualMachine: VZVirtualMachine, didStopWithError error: Error) {
-        Task { @MainActor in onStop?(error) }
+        Task { @MainActor in onEnd?(.stopped(error)) }
+    }
+}
+
+extension VirtualComputer: ComputerRuntime {
+    public func start(in session: ComputerSession, store: ComputerStore) async throws {
+        try await start()
+        guard machine.state == .running else { throw ComputerError("The virtual machine stopped during startup.") }
+    }
+
+    public func requestGuestShutdown() throws -> ComputerShutdownRequest? {
+        guard machine.canRequestStop else { return nil }
+        try machine.requestStop()
+        return Self.shutdownRequest(for: kind)
+    }
+
+    /// Linux guests, such as installers, may ignore the ACPI request. macOS guests may be asking the person in
+    /// the guest, so they are left alone.
+    static func shutdownRequest(for kind: ComputerKind) -> ComputerShutdownRequest {
+        kind == .linux ? .forceAfter(.seconds(30)) : .leftToGuest
+    }
+
+    public func stop(force: Bool) async throws -> ComputerStopOutcome {
+        if machine.state != .stopped { try await stop() }
+        return .stopped
+    }
+
+    /// One that has not stopped stays, for Force Stop.
+    public func cleanUpFailedStart() async -> Bool { machine.state == .stopped }
+}
+
+struct VirtualKindBehavior: ComputerKindBehavior {
+    let capabilities = ComputerResourceCapabilities(resourceEditing: true, diskGrowth: false)
+
+    @MainActor func makeRuntime(for session: ComputerSession, in store: ComputerStore) async throws -> any ComputerRuntime {
+        if let previous = session.virtual {
+            guard previous.machine.state == .stopped else {
+                throw ComputerError("The previous virtual machine has not stopped. Use Force Stop before starting it again.")
+            }
+            session.virtual = nil
+        }
+        let computer = session.computer
+        return try VirtualComputer(
+            computer: computer, directory: store.library.directory(for: computer.id), bootInstaller: !computer.installationComplete)
     }
 }
