@@ -41,8 +41,8 @@ final class ComputerDisplayModeTests: XCTestCase {
         let session = ComputerSession(Computer(name: "Desktop", kind: .container, imageReference: Computer.desktopImage))
         let runtime = ContainerComputer()
         let terminal = GuestTerminal()
-        session.container = runtime; session.terminal = terminal; session.phase = .running
-        let files = session.filesModel(for: runtime)
+        session.runtime = runtime; session.terminal = terminal; session.phase = .running
+        let files = try XCTUnwrap(session.filesModel())
         files.folder = "/workspace/Documents"
         XCTAssertEqual(session.availableDisplayModes, [.desktop, .terminal, .files])
         XCTAssertEqual(session.displayMode, .desktop)
@@ -52,8 +52,8 @@ final class ComputerDisplayModeTests: XCTestCase {
             XCTAssertEqual(session.displayMode, mode)
         }
         XCTAssertTrue(session.terminal === terminal)
-        XCTAssertTrue(session.container === runtime)
-        XCTAssertTrue(session.filesModel(for: runtime) === files)
+        XCTAssertTrue(session.runtime === runtime)
+        XCTAssertTrue(session.filesModel() === files)
         XCTAssertEqual(files.folder, "/workspace/Documents")
     }
 
@@ -62,7 +62,7 @@ final class ComputerDisplayModeTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try ComputerStore(root: root)
         let session = ComputerSession(Computer(name: "Shell", kind: .container))
-        session.container = ContainerComputer()
+        session.runtime = ContainerComputer()
         XCTAssertEqual(session.availableDisplayModes, [.terminal, .files])
         await store.selectDisplay(.files, in: session)
         XCTAssertEqual(session.displayMode, .terminal) // Stopped.

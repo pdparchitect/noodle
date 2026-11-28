@@ -3,15 +3,25 @@ import ComputerCore
 import CoreGraphics
 import Darwin
 import Foundation
+import Virtualization
 
-public struct ComputerResourceCapabilities: Equatable, Sendable {
-    public let resourceEditing: Bool
-    public let diskGrowth: Bool
+/// What a kind of computer offers, which the app and the provider ask instead of its kind.
+public struct ComputerCapabilities: Equatable, Sendable {
+    /// Its CPUs, memory and network can change while it is stopped.
+    public var resourceEditing = false
+    /// Its disk can grow while it is stopped.
+    public var diskGrowth = false
+    /// Its window offers Terminal and Files, beside its desktop if it has one.
+    public var terminalAndFiles = false
+    /// Stop asks its guest to shut down by itself, so stopping it at once is a Force Stop.
+    public var gracefulShutdown = false
+    /// It can be upgraded to a newer image.
+    public var imageUpgrade = false
 }
 
 /// What a kind of computer is and does while stopped. One per kind.
 protocol ComputerKindBehavior {
-    var capabilities: ComputerResourceCapabilities { get }
+    var capabilities: ComputerCapabilities { get }
     func growDisk(in directory: URL, to gibibytes: Int) throws
     /// Whether deleting stops the computer first, as a Local Mac's account is stopped and verified before it is
     /// removed, so it can be deleted whenever it is not busy, with or without a runtime.
@@ -24,6 +34,10 @@ protocol ComputerKindBehavior {
     @MainActor func stopWithoutRuntime(_ id: UUID) async throws
     /// What the provider offers its clients for a computer of this kind; nil when it is not served.
     var clientService: ComputerClientService? { get }
+    /// What deleting a computer of this kind is called and does, for its confirmation.
+    func deletion(of name: String) -> (title: String, action: String, message: String)
+    /// What its window says while there is nothing to show, before it starts or while it connects.
+    func idleMessage(for computer: Computer, phase: ComputerPhase) -> String
 }
 
 /// What the provider offers its clients for a computer of one kind.
@@ -52,6 +66,16 @@ extension ComputerKindBehavior {
     @MainActor func stopWithoutRuntime(_ id: UUID) async throws {}
 
     var clientService: ComputerClientService? { nil }
+
+    func deletion(of name: String) -> (title: String, action: String, message: String) {
+        ("Move \(name) to Trash?", "Move to Trash", "The computer and its disks will be moved to the Trash.")
+    }
+
+    func idleMessage(for computer: Computer, phase: ComputerPhase) -> String { Self.desktopIdleMessage(phase) }
+
+    static func desktopIdleMessage(_ phase: ComputerPhase) -> String {
+        phase == .running ? "Connecting to the desktop…" : "Start this computer to open its screen."
+    }
 }
 
 extension ComputerKind {
@@ -65,7 +89,34 @@ extension ComputerKind {
         }
     }
 
-    public var capabilities: ComputerResourceCapabilities { behavior.capabilities }
+    public var capabilities: ComputerCapabilities { behavior.capabilities }
+}
+
+/// What deleting a computer is called and does, which depends on its kind.
+public enum ComputerDeletion {
+    public static func title(_ computer: Computer) -> String { computer.kind.behavior.deletion(of: computer.name).title }
+    public static func action(_ computer: Computer) -> String { computer.kind.behavior.deletion(of: computer.name).action }
+    public static func message(_ computer: Computer) -> String { computer.kind.behavior.deletion(of: computer.name).message }
+}
+
+/// What a running computer's window shows under Terminal and Files, from `ComputerRuntime.surface(in:)`. The
+/// app's views switch on it in one place.
+public enum ComputerSurface {
+    /// A virtual machine's own screen, as macOS and Linux show.
+    case machine(VZVirtualMachine)
+    /// A container's desktop, drawn on the Mac.
+    case display(NativeDisplay)
+    /// Windows' screen.
+    case windows(WindowsScreen)
+    /// A Local Mac account's desktop.
+    case localMac(LocalMacComputer)
+    /// Nothing: Terminal and Files are all there is, as for SSH and a shell container.
+    case none
+}
+
+/// Windows' screen. Windows needs macOS 27, which a case's value cannot ask for, so its view comes from here.
+public struct WindowsScreen {
+    let computer: AnyObject
 }
 
 /// How a runtime ended by itself. It says so once, through `onEnd`.
@@ -126,6 +177,13 @@ public protocol ComputerRuntime: AnyObject {
     @MainActor func previewImage(in session: ComputerSession, store: ComputerStore) async throws -> Data?
     /// The screen a person watching remotely sees and controls; nil when a live view shows a shell instead.
     @MainActor func liveScreen(in session: ComputerSession) -> ComputerLiveScreen?
+    /// What the window shows under Terminal and Files.
+    @MainActor func surface(in session: ComputerSession) -> ComputerSurface
+    /// The window's Files; nil when it has none.
+    @MainActor func makeFilesModel(computerID: UUID) -> ComputerFilesModel?
+    /// Opens the window's terminal into `session`, replacing one whose shell ended. A session that has moved on
+    /// to another runtime meanwhile is left alone.
+    @MainActor func openTerminal(in session: ComputerSession, store: ComputerStore) async throws
 }
 
 extension ComputerRuntime {
@@ -143,6 +201,11 @@ extension ComputerRuntime {
         throw ComputerError("This computer has no display.")
     }
     @MainActor public func liveScreen(in session: ComputerSession) -> ComputerLiveScreen? { nil }
+    @MainActor public func surface(in session: ComputerSession) -> ComputerSurface { .none }
+    @MainActor public func makeFilesModel(computerID: UUID) -> ComputerFilesModel? { nil }
+    @MainActor public func openTerminal(in session: ComputerSession, store: ComputerStore) async throws {
+        throw ComputerError("This computer has no terminal.")
+    }
 }
 
 /// A shell a client of the provider opened in a running computer, whatever its kind.

@@ -361,7 +361,7 @@ import XCTest
     func testSessionIgnoresOldConnectionsAndExpectedStops() {
         let session = ComputerSession(Computer(name: "Retained", kind: .localMac))
         let previous = LocalMacComputer(), current = LocalMacComputer()
-        session.localMac = current; session.phase = .running
+        session.runtime = current; session.phase = .running
         session.runtimeEnded(previous, .connectionLost("stale"))
         XCTAssertEqual(session.phase, .running)
         session.phase = .stopping
@@ -378,12 +378,12 @@ import XCTest
     func testRestartReplacesTerminalAndFileConnections() async throws {
         let session = ComputerSession(Computer(name: "Retained", kind: .localMac))
         let previous = LocalMacComputer()
-        session.localMac = previous
+        session.runtime = previous
         let terminal = GuestTerminal()
         let connection = LocalMacTerminalConnection(runtime: previous, terminal: terminal)
         connection.id = UUID()
-        session.localTerminal = connection; session.terminal = terminal
-        let oldFiles = session.filesModel(for: previous)
+        session.terminalConnection = connection; session.terminal = terminal
+        let oldFiles = try XCTUnwrap(session.filesModel())
         oldFiles.error = "The desktop connection is unavailable or busy."
         session.phase = .failed("Desktop capture stopped")
 
@@ -396,13 +396,13 @@ import XCTest
         let current = LocalMacComputer(displayIDs: { [2] })
         current.expectDisconnect(true)
         try await current.connect(input: output.fileHandleForReading, output: input.fileHandleForWriting, protectedDisplays: [2])
-        session.localMac = current; session.phase = .running
+        session.runtime = current; session.phase = .running
         defer { current.close() }
 
-        XCTAssertNil(session.localTerminal)
+        XCTAssertNil(session.terminalConnection)
         XCTAssertNil(session.terminal)
         XCTAssertNil(connection.id)
-        let files = session.filesModel(for: current)
+        let files = try XCTUnwrap(session.filesModel())
         XCTAssertFalse(files === oldFiles)
         XCTAssertNil(files.error)
         let home = try await files.service.homeDirectory()
@@ -411,26 +411,26 @@ import XCTest
         XCTAssertEqual(requests.map(\.operation), [.status, .stream, .fileHome])
     }
 
-    func testSameConnectionPreservesSurfacesAndRemovalClosesThem() {
+    func testSameConnectionPreservesSurfacesAndRemovalClosesThem() throws {
         let session = ComputerSession(Computer(name: "Retained", kind: .localMac))
         let runtime = LocalMacComputer()
-        session.localMac = runtime
+        session.runtime = runtime
         let terminal = GuestTerminal()
         let connection = LocalMacTerminalConnection(runtime: runtime, terminal: terminal)
         connection.id = UUID()
-        session.localTerminal = connection; session.terminal = terminal
-        let files = session.filesModel(for: runtime)
+        session.terminalConnection = connection; session.terminal = terminal
+        let files = try XCTUnwrap(session.filesModel())
         files.folder = "/workspace/Documents"
 
-        session.localMac = runtime
-        XCTAssertTrue(session.localTerminal === connection)
+        session.runtime = runtime
+        XCTAssertTrue(session.terminalConnection === connection)
         XCTAssertTrue(session.terminal === terminal)
-        XCTAssertTrue(session.filesModel(for: runtime) === files)
+        XCTAssertTrue(session.filesModel() === files)
         XCTAssertEqual(files.folder, "/workspace/Documents")
         XCTAssertNotNil(connection.id)
 
-        session.localMac = nil
-        XCTAssertNil(session.localTerminal)
+        session.runtime = nil
+        XCTAssertNil(session.terminalConnection)
         XCTAssertNil(session.terminal)
         XCTAssertNil(connection.id)
     }
@@ -445,7 +445,7 @@ import XCTest
         let helper = peer(input, output, count: 3) { request in
             var reply = Self.reply(request, displayID: 99)
             if request.operation == .terminalOpen {
-                await MainActor.run { session.localMac = replacement }
+                await MainActor.run { session.runtime = replacement }
                 reply.terminalID = UUID()
             }
             return reply
@@ -454,12 +454,12 @@ import XCTest
         runtime.expectDisconnect(true)
         try await runtime.connect(input: output.fileHandleForReading, output: input.fileHandleForWriting, protectedDisplays: [2])
         defer { runtime.close() }
-        session.localMac = runtime; session.phase = .running
+        session.runtime = runtime; session.phase = .running
 
         await store.selectDisplay(.terminal, in: session)
 
-        XCTAssertTrue(session.localMac === replacement)
-        XCTAssertNil(session.localTerminal)
+        XCTAssertTrue(session.runtime === replacement)
+        XCTAssertNil(session.terminalConnection)
         XCTAssertNil(session.terminal)
         XCTAssertEqual(session.displayMode, .desktop)
         XCTAssertFalse(session.openingTerminal)
@@ -496,7 +496,7 @@ import XCTest
         let runtime = LocalMacComputer(displayIDs: { [2] })
         runtime.expectDisconnect(true)
         try await runtime.connect(input: output.fileHandleForReading, output: input.fileHandleForWriting, protectedDisplays: [2])
-        session.localMac = runtime; session.phase = .running
+        session.runtime = runtime; session.phase = .running
         runtime.image = NSImage(size: NSSize(width: 800, height: 600), flipped: false) { rect in
             NSColor.systemBlue.setFill(); rect.fill(); return true
         }
@@ -550,7 +550,7 @@ import XCTest
         let runtime = LocalMacComputer(displayIDs: { [2] })
         runtime.expectDisconnect(true)
         try await runtime.connect(input: output.fileHandleForReading, output: input.fileHandleForWriting, protectedDisplays: [2])
-        session.localMac = runtime; session.phase = .running
+        session.runtime = runtime; session.phase = .running
         let agents = (0..<18).map { _ in UUID() }
         func open(_ agent: UUID) async throws -> UUID? {
             try await provider.handle(.init(.terminalOpen, computerID: session.id, agentID: agent), peer: "agents").terminalID
@@ -559,14 +559,14 @@ import XCTest
         for agent in agents[0..<16] { _ = try await open(agent) }
         do { _ = try await open(agents[16]); XCTFail("A 17th agent shell opened") } catch {}
         await store.selectDisplay(.terminal, in: session)
-        XCTAssertNotNil(session.localTerminal)
+        XCTAssertNotNil(session.terminalConnection)
         XCTAssertNil(store.error)
         let read = try await provider.handle(.init(.terminalRead, computerID: session.id, agentID: agents[0], terminalID: ids[0]), peer: "agents")
         XCTAssertEqual(read.exited, true)
         let replacement = try await open(agents[17])
         XCTAssertEqual(replacement, ids[17])
 
-        session.localTerminal?.close()
+        session.terminalConnection?.close()
         runtime.close()
         let operations = await helper.value
         XCTAssertEqual(operations.filter { $0 == .terminalOpen }.count, 18)
@@ -609,7 +609,7 @@ import XCTest
         let runtime = LocalMacComputer(displayIDs: { [2] })
         runtime.expectDisconnect(true)
         try await runtime.connect(input: output.fileHandleForReading, output: input.fileHandleForWriting, protectedDisplays: [2])
-        session.localMac = runtime; session.phase = .running
+        session.runtime = runtime; session.phase = .running
         let agents = (0..<18).map { _ in UUID() }
         func open(_ agent: UUID) async throws -> UUID? {
             try await provider.handle(.init(.terminalOpen, computerID: session.id, agentID: agent), peer: "agents").terminalID

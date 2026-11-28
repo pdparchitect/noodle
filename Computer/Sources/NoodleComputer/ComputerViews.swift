@@ -74,70 +74,18 @@ struct ComputerDetailView: View {
             do { try LocalMacSetup.resolve(registration) } catch { store.error = error.localizedDescription }
           }
         }
-      } else if let local = session.localMac {
+      } else if let runtime = session.runtime, showsContent {
         ZStack {
-          LocalMacDesktopView(runtime: local, active: session.displayMode == .desktop, openSettings: { editing = true })
-            .opacity(session.displayMode == .desktop ? 1 : 0)
-            .allowsHitTesting(session.displayMode == .desktop)
-            .accessibilityHidden(session.displayMode != .desktop)
-          if session.showingFiles {
-            ComputerFilesView(model: session.filesModel(for: local), appearance: appearance).id(session.id)
-          } else if session.showingTerminal, let terminal = session.terminal {
+          surface
+          if showsFiles, let files = session.filesModel() {
+            ComputerFilesView(model: files, appearance: appearance).id(session.id)
+          } else if session.displayMode == .terminal, let terminal = session.terminal {
             ComputerTerminalView(terminal: terminal, appearance: appearance)
           }
         }
         // Restart polling, native surfaces and the file view's StateObject when
-        // Start replaces a failed Local Mac connection for the same computer.
-        .id(ObjectIdentifier(local))
-      } else if let ssh = session.sshRuntime {
-        Group {
-          if session.showingFiles {
-            ComputerFilesView(model: session.filesModel(for: ssh), appearance: appearance).id(session.id)
-          } else if let terminal = session.terminal {
-            ComputerTerminalView(terminal: terminal, appearance: appearance)
-          }
-        }
-        .id(ObjectIdentifier(ssh))
-      } else if session.computer.kind == .windows, let runtime = session.runtime {
-        if #available(macOS 27, *), let windows = runtime as? WindowsComputer {
-          ZStack {
-            WindowsDisplay(computer: windows)
-              .opacity(session.displayMode == .desktop ? 1 : 0)
-              .allowsHitTesting(session.displayMode == .desktop)
-              .accessibilityHidden(session.displayMode != .desktop)
-            if session.showingFiles {
-              ComputerFilesView(model: session.filesModel(for: windows), appearance: appearance).id(session.id)
-            } else if session.showingTerminal, let terminal = session.terminal {
-              ComputerTerminalView(terminal: terminal, appearance: appearance)
-            }
-          }
-          .id(ObjectIdentifier(windows))
-        }
-      } else if let virtual = session.virtual {
-        VirtualMachineDisplay(machine: virtual.machine).ignoresSafeArea(edges: .top)
-      } else if let machine = session.display?.machine {
-        // Keep the guest's panel below the native toolbar, just like Shell.
-        // Only the background may extend into the titlebar area.
-        ZStack {
-          // The VM runs without its view, and a hidden view would still set the pointer
-          // for the Terminal or Files shown above it, so show it only for Desktop.
-          if session.displayMode == .desktop {
-            if #available(macOS 27, *), let gpu = session.display?.virgl, let queue = session.display?.machineQueue {
-              VirglDisplay(gpu: gpu, machine: machine, queue: queue, resizes: session.computer.resizesDesktop, native: session.display)
-            } else {
-              VirtualMachineDisplay(machine: machine, resizes: session.computer.resizesDesktop, native: session.display)
-            }
-          }
-          if session.showingFiles, session.phase == .running, let runtime = session.container {
-            ComputerFilesView(model: session.filesModel(for: runtime), appearance: appearance).id(session.id)
-          } else if session.showingTerminal, let terminal = session.terminal {
-            ComputerTerminalView(terminal: terminal, appearance: appearance)
-          }
-        }
-      } else if session.showingFiles, session.phase == .running, let runtime = session.container {
-        ComputerFilesView(model: session.filesModel(for: runtime), appearance: appearance).id(session.id)
-      } else if let terminal = session.terminal {
-        ComputerTerminalView(terminal: terminal, appearance: appearance)
+        // Start replaces a runtime, such as a failed Local Mac connection, for the same computer.
+        .id(ObjectIdentifier(runtime))
       } else {
         ContentUnavailableView {
           Label(
@@ -148,18 +96,10 @@ struct ComputerDetailView: View {
             Text(result)
           } else if case .failed(let message) = session.phase {
             Text(message)
-          } else if session.computer.kind == .ssh {
-            if let notice = session.sshNotice, session.phase == .starting {
-              Text(ComputerNotice.linked(notice)).textSelection(.enabled)
-            } else {
-              Text(session.phase.busy ? "Connecting…" : "Start this computer to connect.")
-            }
-          } else if session.computer.kind == .container && !session.computer.hasDesktop {
-            Text(session.phase.busy ? "Opening the terminal…" : "Start this computer to open its terminal.")
+          } else if let notice = session.sshNotice, session.phase == .starting {
+            Text(ComputerNotice.linked(notice)).textSelection(.enabled)
           } else {
-            Text(
-              session.phase == .running
-                ? "Connecting to the desktop…" : "Start this computer to open its screen.")
+            Text(session.idleMessage)
           }
         } actions: {
           if session.localMacSetupRequired {
@@ -199,7 +139,7 @@ struct ComputerDetailView: View {
           .help(session.phase.busy ? session.phase.label : session.phase == .running ? "Stop" : "Start")
           .accessibilityLabel(session.phase.busy ? session.phase.label : session.phase == .running ? "Stop" : "Start")
       }
-      if [.container, .localMac, .windows, .ssh].contains(session.computer.kind) {
+      if session.computer.kind.capabilities.terminalAndFiles {
         ToolbarItem(id: "computer-display", placement: .primaryAction) {
           Picker("Computer View", selection: Binding(
             get: { session.displayMode },
@@ -216,7 +156,7 @@ struct ComputerDetailView: View {
           .accessibilityValue(session.displayMode.rawValue)
         }
       }
-      if let local = session.localMac, session.displayMode == .desktop {
+      if case .localMac(let local) = session.surface, session.displayMode == .desktop {
         ToolbarSpacer(.fixed, placement: .primaryAction)
         ToolbarItem(id: "computer-focus-window", placement: .primaryAction) {
           LocalMacFocusWindowButton(runtime: local, enabled: session.phase == .running)
@@ -237,13 +177,45 @@ struct ComputerDetailView: View {
     }
   }
 
-  /// Mirrors the branches above that show ComputerFilesView.
+  /// Whether Files shows, above whatever else the window shows. Files declares its own toolbar items.
   private var showsFiles: Bool {
-    guard session.showingFiles, session.phase != .updating else { return false }
+    guard session.showingFiles, session.runtime != nil, session.phase != .updating else { return false }
     if case .setupRequired = session.phase { return false }
-    if session.localMac != nil { return true }
-    if (session.computer.kind == .windows && session.runtime != nil) || session.sshRuntime != nil { return session.phase == .running }
-    return session.virtual == nil && session.phase == .running && session.container != nil
+    return true
+  }
+
+  /// Whether the window has something to show for its runtime, rather than what it says while it has nothing.
+  private var showsContent: Bool {
+    if case .none = session.surface { return showsFiles || (session.displayMode == .terminal && session.terminal != nil) }
+    return true
+  }
+
+  /// What the window shows under Terminal and Files. A desktop that Terminal or Files covers keeps running
+  /// beneath them, so it comes back as it was.
+  @ViewBuilder private var surface: some View {
+    let desktop = session.displayMode == .desktop
+    switch session.surface {
+    case .machine(let machine):
+      VirtualMachineDisplay(machine: machine).ignoresSafeArea(edges: .top)
+    case .display(let display):
+      // Keep the guest's panel below the native toolbar, just like Shell. The VM runs without its view, and a
+      // hidden view would still set the pointer for the Terminal or Files shown above it, so show it only for Desktop.
+      if desktop, let machine = display.machine {
+        if #available(macOS 27, *), let gpu = display.virgl, let queue = display.machineQueue {
+          VirglDisplay(gpu: gpu, machine: machine, queue: queue, resizes: session.computer.resizesDesktop, native: display)
+        } else {
+          VirtualMachineDisplay(machine: machine, resizes: session.computer.resizesDesktop, native: display)
+        }
+      }
+    case .windows(let screen):
+      screen.display
+        .opacity(desktop ? 1 : 0).allowsHitTesting(desktop).accessibilityHidden(!desktop)
+    case .localMac(let local):
+      LocalMacDesktopView(runtime: local, active: desktop, openSettings: { editing = true })
+        .opacity(desktop ? 1 : 0).allowsHitTesting(desktop).accessibilityHidden(!desktop)
+    case .none:
+      EmptyView()
+    }
   }
 }
 
@@ -283,7 +255,7 @@ struct EditComputerView: View {
   @State private var disk = 0
   @State private var network = true
   @State private var changingSignIn = false
-  private var stopLabel: String { session.computer.usesVirtualMachine || session.computer.kind == .windows ? "Force Stop" : "Stop" }
+  private var stopLabel: String { session.computer.kind.capabilities.gracefulShutdown ? "Force Stop" : "Stop" }
 
   var body: some View {
     VStack(spacing: 0) {
@@ -342,7 +314,7 @@ struct EditComputerView: View {
                   .help("Trust the key the server presents the next time it connects")
               }
             }
-          } else if session.computer.kind == .localMac {
+          } else if !session.computer.kind.capabilities.resourceEditing {
             LabeledContent("Resources", value: "Shared with this Mac")
             Divider()
             LabeledContent("Files", value: "Retained in its own account")
@@ -390,7 +362,7 @@ struct EditComputerView: View {
         }
         .padding(12)
         .background(Color.secondary.opacity(0.075), in: RoundedRectangle(cornerRadius: 12))
-        if let local = session.localMac { LocalMacPermissionsSettings(runtime: local) }
+        if case .localMac(let local) = session.surface { LocalMacPermissionsSettings(runtime: local) }
         if session.imageUpdateAvailable && session.phase != .updating {
           Text("A newer image is available.").font(.caption).foregroundStyle(.orange)
         }

@@ -30,8 +30,23 @@ extension SSHComputer: ComputerRuntime {
     /// Signed in already: starting opens the window's terminal.
     public func start(in session: ComputerSession, store: ComputerStore) async throws {
         defer { session.sshNotice = nil }
-        try await store.openSSHTerminal(session, runtime: self)
+        try await openTerminal(in: session, store: store)
         session.showingTerminal = true
+    }
+
+    /// A login shell on the server, in place of one that exited.
+    public func openTerminal(in session: ComputerSession, store: ComputerStore) async throws {
+        session.terminalConnection?.close()
+        let terminal = GuestTerminal()
+        let shell = SSHTerminalConnection(connection: connection, terminal: terminal)
+        try await shell.start()
+        guard session.runtime === self else { shell.close(); return }
+        session.terminalConnection = shell
+        session.terminal = terminal
+    }
+
+    public func makeFilesModel(computerID: UUID) -> ComputerFilesModel? {
+        ComputerFilesModel(service: SSHFileService(connection: connection), computerID: computerID, workspace: nil)
     }
 
     public func stop(force: Bool) async throws -> ComputerStopOutcome {
@@ -55,14 +70,14 @@ extension SSHComputer: ComputerRuntime {
 }
 
 struct SSHKindBehavior: ComputerKindBehavior {
-    let capabilities = ComputerResourceCapabilities(resourceEditing: false, diskGrowth: false)
+    let capabilities = ComputerCapabilities(terminalAndFiles: true)
     /// There is no screen, so a live view shows a shell, as for a shell container.
     let clientService: ComputerClientService? = ComputerClientService()
 
     /// Signs in, trusting the server's key at its first sign-in.
     @MainActor func makeRuntime(for session: ComputerSession, in store: ComputerStore) async throws -> any ComputerRuntime {
         guard var destination = session.computer.ssh else { throw ComputerError("This computer has no address.") }
-        session.sshRuntime?.close(); session.sshRuntime = nil
+        if let previous = session.runtime as? SSHComputer { previous.close(); session.runtime = nil }
         session.sshNotice = nil
         do {
             let secret = destination.credential == nil ? nil : try store.sshSecrets.load(session.id)
@@ -83,6 +98,14 @@ struct SSHKindBehavior: ComputerKindBehavior {
             session.sshNotice = nil
             throw error
         }
+    }
+
+    func deletion(of name: String) -> (title: String, action: String, message: String) {
+        ("Delete \(name)?", "Delete", "Its key or password is removed from this Mac. Nothing changes on the server.")
+    }
+
+    func idleMessage(for computer: Computer, phase: ComputerPhase) -> String {
+        phase.busy ? "Connecting…" : "Start this computer to connect."
     }
 }
 

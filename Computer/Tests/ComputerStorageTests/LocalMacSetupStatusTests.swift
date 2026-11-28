@@ -36,7 +36,7 @@ import XCTest
         XCTAssertEqual(session.phase, .setupRequired(.requiresApproval))
         await session.refreshLocalMacSetup(read: { .enabled })
         XCTAssertEqual(session.phase, .stopped)
-        XCTAssertNil(session.localMac)
+        XCTAssertNil(session.runtime)
         XCTAssertNil(session.computer.localMacSetupRequested)
     }
     func testUnavailableRefreshPreservesLastKnownApprovalAndEnabledDoesNotHideAFailure() async {

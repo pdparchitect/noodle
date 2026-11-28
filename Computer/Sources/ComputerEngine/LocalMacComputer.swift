@@ -547,6 +547,23 @@ extension LocalMacComputer: ComputerRuntime {
         return true
     }
 
+    public func surface(in session: ComputerSession) -> ComputerSurface { .localMac(self) }
+
+    public func makeFilesModel(computerID: UUID) -> ComputerFilesModel? {
+        ComputerFilesModel(service: LocalMacFileService(runtime: self), computerID: computerID)
+    }
+
+    public func openTerminal(in session: ComputerSession, store: ComputerStore) async throws {
+        let terminal = GuestTerminal()
+        let connection = LocalMacTerminalConnection(runtime: self, terminal: terminal)
+        try await connection.start()
+        guard session.runtime === self, session.phase == .running else {
+            connection.close()
+            return
+        }
+        session.terminalConnection = connection; session.terminal = terminal
+    }
+
     /// The helper opens the shell and keeps its output.
     public func openShell() async throws -> any ComputerShell {
         let reply = try await call(.init(.terminalOpen))
@@ -620,7 +637,7 @@ extension LocalMacComputer: ComputerRuntime {
 }
 
 struct LocalMacKindBehavior: ComputerKindBehavior {
-    let capabilities = ComputerResourceCapabilities(resourceEditing: false, diskGrowth: false)
+    let capabilities = ComputerCapabilities(terminalAndFiles: true)
     let deletionStopsComputer = true
     /// The account always has a desktop. Agents' shells go on while a person watches it, and a client that finds
     /// it stopped is sent to the app.
@@ -633,7 +650,7 @@ struct LocalMacKindBehavior: ComputerKindBehavior {
         try await LocalMacSetup.check()
         var saved = session.computer; saved.localMacSetupRequested = true
         session.computer = try store.library.save(saved)
-        session.localMac?.close()
+        (session.runtime as? LocalMacComputer)?.close()
         let runtime = LocalMacComputer()
         runtime.accountID = session.id
         return runtime
@@ -642,6 +659,11 @@ struct LocalMacKindBehavior: ComputerKindBehavior {
     /// A failed desktop connection does not prove that its account signed out.
     @MainActor func stopWithoutRuntime(_ id: UUID) async throws {
         try await LocalMacSetup.stop(id)
+    }
+
+    func deletion(of name: String) -> (title: String, action: String, message: String) {
+        ("Delete \(name) and its account?", "Delete Account",
+         "This permanently deletes the managed account and its home directory. Stop preserves them; Delete removes them.")
     }
 }
 

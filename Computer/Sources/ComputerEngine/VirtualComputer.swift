@@ -161,17 +161,19 @@ extension VirtualComputer: ComputerRuntime {
 
     /// One that has not stopped stays, for Force Stop.
     public func cleanUpFailedStart() async -> Bool { machine.state == .stopped }
+
+    public func surface(in session: ComputerSession) -> ComputerSurface { .machine(machine) }
 }
 
 struct VirtualKindBehavior: ComputerKindBehavior {
-    let capabilities = ComputerResourceCapabilities(resourceEditing: true, diskGrowth: false)
+    let capabilities = ComputerCapabilities(resourceEditing: true, gracefulShutdown: true)
 
     @MainActor func makeRuntime(for session: ComputerSession, in store: ComputerStore) async throws -> any ComputerRuntime {
-        if let previous = session.virtual {
+        if let previous = session.runtime as? VirtualComputer {
             guard previous.machine.state == .stopped else {
                 throw ComputerError("The previous virtual machine has not stopped. Use Force Stop before starting it again.")
             }
-            session.virtual = nil
+            session.runtime = nil
         }
         let computer = session.computer
         return try VirtualComputer(

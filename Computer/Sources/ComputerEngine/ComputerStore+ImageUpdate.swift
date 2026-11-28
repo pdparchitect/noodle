@@ -43,8 +43,8 @@ extension ComputerStore {
         defer { session.updateStatus = nil; session.updateProgress = nil }
         do {
             let previous = try ContainerDiskState.load(in: directory)
-            if session.container != nil || session.virtual != nil { await stop(session, force: true) }
-            guard session.container == nil, session.virtual == nil else {
+            if session.runsFromDisks { await stop(session, force: true) }
+            guard !session.runsFromDisks else {
                 throw ComputerError("Stop this computer before upgrading its image.")
             }
             session.phase = .updating
@@ -103,7 +103,7 @@ extension ComputerStore {
             if !committed, candidateStopped, let candidate {
                 try? FileManager.default.removeItem(at: candidate.directory(in: directory))
             }
-            if session.container == nil, session.virtual == nil { session.phase = .stopped }
+            if !session.runsFromDisks { session.phase = .stopped }
             if !Task.isCancelled {
                 self.error = "The image could not be upgraded. Your current disk is unchanged.\n\n\(error.localizedDescription)"
                 if wasRunning && !committed { await start(session) }

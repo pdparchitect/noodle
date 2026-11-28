@@ -8,7 +8,7 @@ import XCTest
 @MainActor final class LocalMacDeletionTests: XCTestCase {
     func testLocalMacCanBeDeletedWhileRunningFailedOrAwaitingSetup() {
         let session = ComputerSession(Computer(name: "Fixture", kind: .localMac))
-        session.localMac = LocalMacComputer()
+        session.runtime = LocalMacComputer()
         for phase: ComputerPhase in [.stopped, .running, .failed("Timed out"), .setupRequired(.requiresApproval)] {
             session.phase = phase
             XCTAssertTrue(session.canDelete, "Deletion must remain available in \(phase)")
@@ -67,7 +67,7 @@ import XCTest
         computer.localMacSetupRequested = true
         try FileManager.default.createDirectory(at: store.library.stagingDirectory(for: computer.id), withIntermediateDirectories: true)
         let session = ComputerSession(try store.library.commit(computer))
-        session.localMac = LocalMacComputer(); session.phase = .failed("Desktop request timed out")
+        session.runtime = LocalMacComputer(); session.phase = .failed("Desktop request timed out")
         store.sessions = [session]; store.selection = session.id
         store.remove(session)
         XCTAssertEqual(session.phase, .stopping)

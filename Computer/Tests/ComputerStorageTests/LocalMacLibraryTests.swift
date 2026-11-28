@@ -13,7 +13,7 @@ import XCTest
         let created = await store.create(computer, source: nil)
         XCTAssertTrue(created)
         let session = try XCTUnwrap(store.sessions.first)
-        XCTAssertNil(session.localMac)
+        XCTAssertNil(session.runtime)
         XCTAssertNil(session.computer.localMacSetupRequested)
         XCTAssertEqual(session.phase, .stopped)
         XCTAssertEqual(session.availableDisplayModes, [.desktop, .terminal, .files])

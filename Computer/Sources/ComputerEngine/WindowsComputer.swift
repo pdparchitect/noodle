@@ -565,6 +565,13 @@ final class WindowsGPU: NSObject, VZCustomVirtioDeviceConfigurationDelegate, VZC
     }
 }
 
+extension WindowsScreen {
+    /// The screen, or nothing on systems older than macOS 27, where Windows never runs.
+    @MainActor @ViewBuilder public var display: some View {
+        if #available(macOS 27, *), let computer = computer as? WindowsComputer { WindowsDisplay(computer: computer) }
+    }
+}
+
 /// The screen, with the Mac's mouse and keyboard going to Windows while it has focus.
 @available(macOS 27, *)
 public struct WindowsDisplay: NSViewRepresentable {
@@ -1154,6 +1161,22 @@ extension WindowsComputer: ComputerRuntime {
 
     public func hasScreen(in session: ComputerSession) -> Bool { true }
 
+    public func surface(in session: ComputerSession) -> ComputerSurface { .windows(WindowsScreen(computer: self)) }
+
+    public func makeFilesModel(computerID: UUID) -> ComputerFilesModel? {
+        ComputerFilesModel(service: WindowsFileService { [weak self] in self?.agent }, computerID: computerID, workspace: nil)
+    }
+
+    /// A PowerShell console through the agent, in place of one that exited or went with a restart.
+    public func openTerminal(in session: ComputerSession, store: ComputerStore) async throws {
+        session.terminalConnection?.close()
+        let terminal = GuestTerminal()
+        let connection = WindowsTerminalConnection(agent: agent, terminal: terminal)
+        connection.start()
+        session.terminalConnection = connection
+        session.terminal = terminal
+    }
+
     /// Clients see the screen in previews but do not control the desktop.
     public func previewImage(in session: ComputerSession, store: ComputerStore) async throws -> Data? {
         await ComputerPreviewSnapshot.capture(valid: { session.runtime === self && session.phase == .running }) {
@@ -1213,7 +1236,7 @@ extension WindowsComputer: ComputerRuntime {
 }
 
 struct WindowsKindBehavior: ComputerKindBehavior {
-    let capabilities = ComputerResourceCapabilities(resourceEditing: true, diskGrowth: true)
+    let capabilities = ComputerCapabilities(resourceEditing: true, diskGrowth: true, terminalAndFiles: true, gracefulShutdown: true)
 
     /// Not offered to clients on systems older than macOS 27, which Windows needs. A live view is not offered.
     var clientService: ComputerClientService? {
@@ -1224,7 +1247,7 @@ struct WindowsKindBehavior: ComputerKindBehavior {
     /// Windows needs macOS 27, so this is the only place that has to ask.
     @MainActor func makeRuntime(for session: ComputerSession, in store: ComputerStore) async throws -> any ComputerRuntime {
         guard #available(macOS 27, *) else { throw ComputerError("Windows computers need macOS 27 or later.") }
-        if let previous = session.windows, let machine = previous.machine, machine.state != .stopped {
+        if let previous = session.runtime as? WindowsComputer, let machine = previous.machine, machine.state != .stopped {
             throw ComputerError("Windows has not stopped yet. Use Force Stop before starting it again.")
         }
         return WindowsComputer(computer: session.computer, directory: store.library.directory(for: session.id))

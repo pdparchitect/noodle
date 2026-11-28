@@ -44,7 +44,6 @@ import Foundation
         if appeared || workspace != nil { navigate(folder, record: false) } else { goHome() }
         appeared = true
     }
-    convenience init(runtime: ContainerComputer, computerID: UUID) { self.init(service: GuestFiles(runtime: runtime), computerID: computerID) }
     /// Only what is shown counts, so a search or hiding dotfiles cannot leave unseen items to be deleted.
     public var selectedFiles: [GuestFile] { visible.filter { selection.contains($0.name) } }
     /// The single chosen item, for actions that only make sense on one (rename, preview, Quick Look).
