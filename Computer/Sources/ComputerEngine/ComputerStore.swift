@@ -66,55 +66,83 @@ public enum ComputerDisplayMode: String {
         computer.hasDisplay ? [.desktop, .terminal, .files] : [.terminal, .files]
     }
     public var canDelete: Bool {
-        // A failed Local Mac connection does not prove that its account logged
-        // out. The lifecycle service stops and verifies it before removal.
-        if computer.kind == .localMac { return !phase.busy }
+        if computer.kind.behavior.deletionStopsComputer { return !phase.busy }
         // A start that failed has already torn down its runtime, so it can go as a
         // stopped one can. One still holding a runtime, such as a failed stop, cannot.
         let idle: Bool
         if case .failed = phase { idle = true } else { idle = phase == .stopped }
-        return idle && virtual == nil && container == nil && localMac == nil && windowsRuntime == nil && sshRuntime == nil
+        return idle && runtime == nil
     }
-    public var virtual: VirtualComputer?
-    /// A WindowsComputer, which needs macOS 27; see `windows`.
-    public var windowsRuntime: AnyObject? {
+    /// The running computer, of whichever kind.
+    @Published public var runtime: (any ComputerRuntime)? {
         didSet {
-            guard oldValue !== windowsRuntime else { return }
-            fileBrowser?.disappear(); fileBrowser?.cancelTransfer(); fileBrowser = nil
-            windowsTerminal?.close(); windowsTerminal = nil
-            if computer.kind == .windows {
-                terminal = nil; showingTerminal = false; showingFiles = false
-                waitingForWindows = windowsRuntime != nil
-            }
-        }
-    }
-    @available(macOS 27, *) public var windows: WindowsComputer? { windowsRuntime as? WindowsComputer }
-    /// Windows is running but its agent, which Terminal and Files need, is not there yet.
-    @Published public var waitingForWindows = false
-    public var windowsTerminal: WindowsTerminalConnection?
-    @Published public var localMac: LocalMacComputer? {
-        didSet {
-            guard oldValue !== localMac else { return }
+            guard oldValue !== runtime else { return }
             // A retry replaces the runtime directly, without passing through nil.
-            // Every surface tied to the old transport must be replaced with it.
+            // Every surface tied to the old one goes with it.
             fileBrowser?.disappear(); fileBrowser?.cancelTransfer(); fileBrowser = nil
-            localTerminal?.close(); localTerminal = nil; terminal = nil
+            terminalConnection?.close(); terminalConnection = nil
+            terminal = nil; showingTerminal = false; showingFiles = false
+            waitingForWindows = runtime.map { !$0.servicesReady } ?? false
         }
     }
-    public var localTerminal: LocalMacTerminalConnection?
+    public var virtual: VirtualComputer? {
+        get { runtime as? VirtualComputer }
+        set {
+            if let newValue { runtime = newValue }
+            else if runtime is VirtualComputer { runtime = nil }
+        }
+    }
+    @available(macOS 27, *) public var windows: WindowsComputer? { runtime as? WindowsComputer }
+    /// The runtime is running but its services, which Terminal and Files need, are not there yet, as Windows'
+    /// agent after it starts.
+    @Published public var waitingForWindows = false
+    var terminalConnection: (any ComputerTerminalConnection)?
+
+    public var localTerminal: LocalMacTerminalConnection? {
+        get { terminalConnection as? LocalMacTerminalConnection }
+        set {
+            if let newValue { terminalConnection = newValue }
+            else if terminalConnection is LocalMacTerminalConnection { terminalConnection = nil }
+        }
+    }
+
+    public var sshTerminal: SSHTerminalConnection? {
+        get { terminalConnection as? SSHTerminalConnection }
+        set {
+            if let newValue { terminalConnection = newValue }
+            else if terminalConnection is SSHTerminalConnection { terminalConnection = nil }
+        }
+    }
+
+    public var windowsTerminal: WindowsTerminalConnection? {
+        get { terminalConnection as? WindowsTerminalConnection }
+        set {
+            if let newValue { terminalConnection = newValue }
+            else if terminalConnection is WindowsTerminalConnection { terminalConnection = nil }
+        }
+    }
+    public var localMac: LocalMacComputer? {
+        get { runtime as? LocalMacComputer }
+        set {
+            if let newValue { runtime = newValue }
+            else if runtime is LocalMacComputer { runtime = nil }
+        }
+    }
     public var sshRuntime: SSHComputer? {
-        didSet {
-            guard oldValue !== sshRuntime else { return }
-            fileBrowser?.disappear(); fileBrowser?.cancelTransfer(); fileBrowser = nil
-            sshTerminal?.close(); sshTerminal = nil; terminal = nil
-            if sshRuntime == nil { showingTerminal = false; showingFiles = false }
+        get { runtime as? SSHComputer }
+        set {
+            if let newValue { runtime = newValue }
+            else if runtime is SSHComputer { runtime = nil }
         }
     }
-    public var sshTerminal: SSHTerminalConnection?
     /// What the server asked to show the person while signing in, such as Tailscale's check link.
     @Published public var sshNotice: String?
     public var container: ContainerComputer? {
-        didSet { if container == nil { fileBrowser?.disappear(); fileBrowser?.cancelTransfer(); fileBrowser = nil } }
+        get { runtime as? ContainerComputer }
+        set {
+            if let newValue { runtime = newValue }
+            else if runtime is ContainerComputer { runtime = nil }
+        }
     }
     private var fileBrowser: ComputerFilesModel?
     public func filesModel(for runtime: ContainerComputer) -> ComputerFilesModel {
@@ -146,14 +174,21 @@ public enum ComputerDisplayMode: String {
         self.id = computer.id
         self.computer = computer
     }
-    public func sshDisconnected(_ runtime: SSHComputer, reason: String) {
-        guard sshRuntime === runtime, phase == .running else { return }
-        sshRuntime = nil
-        phase = .failed(reason)
-    }
-    public func localMacDisconnected(_ runtime: LocalMacComputer, reason: String) {
-        guard localMac === runtime, phase == .running || phase == .starting else { return }
-        phase = .failed(reason)
+    /// What happens when a runtime says it ended by itself. An old runtime's word is ignored.
+    public func runtimeEnded(_ ended: any ComputerRuntime, _ end: ComputerRuntimeEnd) {
+        guard runtime === ended else { return }
+        switch end {
+        case .stopped(let error):
+            runtime = nil
+            phase = error.map { .failed($0.localizedDescription) } ?? .stopped
+        case .disconnected(let reason):
+            guard phase == .running else { return }
+            runtime = nil
+            phase = .failed(reason)
+        case .connectionLost(let reason):
+            guard phase == .running || phase == .starting else { return }
+            phase = .failed(reason)
+        }
     }
     public func append(_ text: String) { console = String((console + text).suffix(262_144)) }
     public func recordStartupFailure(_ error: Error) {
@@ -199,6 +234,12 @@ public enum ComputerDisplayMode: String {
     public var imageIsCurrent: (Computer, URL, URL) async throws -> Bool? = { computer, directory, cache in
         try await ContainerComputer.imageIsCurrent(computer: computer, directory: directory, cache: cache)
     }
+    /// Builds the runtime a computer starts with; tests stand in runtimes of their own.
+    var makeRuntime: @MainActor (ComputerSession, ComputerStore) async throws -> any ComputerRuntime = { session, store in
+        try await session.computer.kind.behavior.makeRuntime(for: session, in: store)
+    }
+    /// How long Stop waits for a guest asked to shut down; tests wait no time.
+    var guestShutdownWait: @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) }
     @Published public var storageReport: StorageReport?
     @Published public var storageBusy = false
     @Published public var storageCleaning = false
@@ -552,96 +593,20 @@ public enum ComputerDisplayMode: String {
         session.showingFiles = false
         session.phase = .starting
         do {
-            let computer = session.computer
-            let directory = library.directory(for: computer.id)
-            if computer.kind == .ssh {
-                try await connectSSH(session)
-            } else if computer.kind == .localMac {
-                try await LocalMacSetup.check()
-                var saved = computer; saved.localMacSetupRequested = true
-                session.computer = try library.save(saved)
-                session.localMac?.close()
-                let runtime = LocalMacComputer()
-                session.localMac = runtime
-                runtime.onDisconnect = { [weak session, weak runtime] reason in
-                    guard let runtime else { return }
-                    session?.localMacDisconnected(runtime, reason: reason)
-                }
-                try await runtime.start(id: computer.id)
-                guard runtime.isConnected else { throw ComputerError("The desktop connection closed during startup.") }
-            } else if computer.kind == .windows {
-                guard #available(macOS 27, *) else { throw ComputerError("Windows computers need macOS 27 or later.") }
-                if let previous = session.windows, let machine = previous.machine, machine.state != .stopped {
-                    throw ComputerError("Windows has not stopped yet. Use Force Stop before starting it again.")
-                }
-                let runtime = WindowsComputer(computer: computer, directory: directory)
-                session.windowsRuntime = runtime
-                runtime.onSetUp = { [weak self, weak session] in
-                    guard let self, let session else { return }
-                    var saved = session.computer
-                    saved.installationComplete = true
-                    do { session.computer = try self.library.save(saved) } catch { self.error = error.localizedDescription }
-                }
-                runtime.onAgentChange = { [weak session] ready in
-                    guard let session else { return }
-                    session.waitingForWindows = !ready
-                    // Terminal and Files go with the agent, as when Windows restarts.
-                    if !ready { session.showingTerminal = false; session.showingFiles = false }
-                }
-                runtime.onStop = { [weak session, weak runtime] error in
-                    guard let session, let runtime, session.windowsRuntime === runtime else { return }
-                    session.windowsRuntime = nil
-                    session.phase = error.map { .failed($0.localizedDescription) } ?? .stopped
-                }
-                try await runtime.start()
-            } else if computer.kind == .container {
-                let runtime = session.container ?? ContainerComputer()
-                session.container = runtime
-                let text = try await runtime.start(
-                    computer: computer, directory: directory, cache: cache, kernel: kernel,
-                    network: try await network?(session) ?? .nat)
-                session.append(text)
-                session.display = await runtime.display
-                if !computer.hasDesktop {
-                    let terminal = GuestTerminal()
-                    session.terminal = terminal
-                    try await connectTerminal(terminal, session: session, runtime: runtime)
-                }
-            } else {
-                if let previous = session.virtual {
-                    guard previous.machine.state == .stopped else {
-                        throw ComputerError(
-                            "The previous virtual machine has not stopped. Use Force Stop before starting it again.")
-                    }
-                    session.virtual = nil
-                }
-                let runtime = try VirtualComputer(
-                    computer: computer, directory: directory, bootInstaller: !computer.installationComplete)
-                session.virtual = runtime
-                runtime.onStop = { [weak session, weak runtime] error in
-                    guard let session, let runtime, session.virtual === runtime else { return }
-                    session.phase = error.map { .failed($0.localizedDescription) } ?? .stopped
-                    session.virtual = nil
-                }
-                try await runtime.start()
-                guard runtime.machine.state == .running else {
-                    throw ComputerError("The virtual machine stopped during startup.")
-                }
+            let runtime = try await makeRuntime(session, self)
+            runtime.onEnd = { [weak session, weak runtime] end in
+                guard let session, let runtime else { return }
+                session.runtimeEnded(runtime, end)
             }
+            session.runtime = runtime
+            try await runtime.start(in: session, store: self)
             session.phase = .running
         } catch {
-            if session.computer.kind == .localMac {
-                session.localMac?.close(); session.localMac = nil
-            }
-            if session.computer.kind == .container {
-                try? await session.container?.stop()
-                session.container = nil
+            if let runtime = session.runtime, await runtime.cleanUpFailedStart() {
+                session.runtime = nil
                 session.terminal = nil
                 session.display = nil
             }
-            if session.virtual?.machine.state == .stopped { session.virtual = nil }
-            if session.computer.kind == .windows { session.windowsRuntime = nil }
-            if session.computer.kind == .ssh { session.sshRuntime?.close(); session.sshRuntime = nil }
             session.recordStartupFailure(error)
         }
     }
@@ -653,59 +618,41 @@ public enum ComputerDisplayMode: String {
 
     public func stopComputer(_ session: ComputerSession, force: Bool = false) async {
         guard !session.phase.busy else { return }
-        if #available(macOS 27, *), let windows = session.windows {
-            // Windows' own runtime reports the stop, which leaves the session stopped.
-            session.phase = .stopping
-            if force { try? await windows.forceStop() } else { await windows.shutDown() }
-            if session.windowsRuntime === windows {
-                session.windowsRuntime = nil
-                session.phase = .stopped
+        let runtime = session.runtime
+        if !force, let runtime {
+            let request: ComputerShutdownRequest?
+            do { request = try runtime.requestGuestShutdown() } catch {
+                self.error = error.localizedDescription
+                return
             }
-            return
-        }
-        if let virtual = session.virtual, !force, virtual.machine.canRequestStop {
-            do {
-                try await Self.shutDownGuest(
-                    kind: session.computer.kind, request: virtual.requestShutdown,
-                    wait: { try? await Task.sleep(for: .seconds(30)) },
-                    stillRunning: { session.virtual === virtual && virtual.machine.state != .stopped },
-                    forceStop: { await self.stopComputer(session, force: true) })
-            } catch { self.error = error.localizedDescription }
-            return
+            if let request {
+                // The guest says when it has stopped. Until then it may still be force-stopped.
+                if case .forceAfter(let wait) = request {
+                    await guestShutdownWait(wait)
+                    if session.runtime === runtime { await stopComputer(session, force: true) }
+                }
+                return
+            }
         }
         session.phase = .stopping
         do {
-            if session.computer.kind == .localMac {
-                session.localMac?.expectDisconnect(true)
-                try await LocalMacSetup.stop(session.id)
-                session.localMac?.close(); session.localMac = nil
+            let outcome: ComputerStopOutcome
+            if let runtime {
+                outcome = try await runtime.stop(force: force)
+            } else {
+                try await session.computer.kind.behavior.stopWithoutRuntime(session.id)
+                outcome = .stopped
             }
-            if let ssh = session.sshRuntime { ssh.close(); session.sshRuntime = nil }
-            if let virtual = session.virtual, virtual.machine.state != .stopped { try await virtual.stop() }
-            try await session.container?.stop()
-            session.virtual = nil
-            session.container = nil
+            if outcome == .reported, session.runtime !== runtime { return }
+            session.runtime = nil
             session.display = nil
             session.terminal = nil
             session.showingTerminal = false
             session.showingFiles = false
             session.phase = .stopped
         } catch {
-            session.localMac?.expectDisconnect(false)
             session.phase = .failed(error.localizedDescription)
         }
-    }
-
-    public static func shutDownGuest(
-        kind: ComputerKind, request: () throws -> Void, wait: () async -> Void,
-        stillRunning: () -> Bool, forceStop: () async -> Void
-    ) async throws {
-        try request()
-        // Linux guests, such as installers, may ignore the ACPI request. macOS
-        // guests may be asking the user in the guest, so they are left alone.
-        guard kind == .linux else { return }
-        await wait()
-        if stillRunning() { await forceStop() }
     }
 
     public func execute(_ text: String, in session: ComputerSession) async {
@@ -723,7 +670,7 @@ public enum ComputerDisplayMode: String {
         if let runtime = session.localMac, session.phase == .running {
             guard !session.openingTerminal else { return }
             do {
-                if mode == .terminal, session.localTerminal == nil {
+                if mode == .terminal, session.terminalConnection == nil {
                     session.openingTerminal = true
                     defer { session.openingTerminal = false }
                     let terminal = GuestTerminal()
@@ -733,7 +680,7 @@ public enum ComputerDisplayMode: String {
                         connection.close()
                         return
                     }
-                    session.localTerminal = connection; session.terminal = terminal
+                    session.terminalConnection = connection; session.terminal = terminal
                 }
                 session.showingFiles = mode == .files; session.showingTerminal = mode == .terminal
             } catch {
@@ -743,7 +690,7 @@ public enum ComputerDisplayMode: String {
         }
         if let ssh = session.sshRuntime, session.phase == .running {
             guard session.availableDisplayModes.contains(mode), !session.openingTerminal else { return }
-            if mode == .terminal, session.sshTerminal == nil || session.sshTerminal?.ended == true {
+            if mode == .terminal, session.terminalConnection == nil || session.terminalConnection?.ended == true {
                 session.openingTerminal = true
                 defer { session.openingTerminal = false }
                 do { try await openSSHTerminal(session, runtime: ssh) }
@@ -759,12 +706,12 @@ public enum ComputerDisplayMode: String {
         if #available(macOS 27, *), let windows = session.windows, session.phase == .running {
             guard session.availableDisplayModes.contains(mode) else { return }
             guard mode == .desktop || windows.agentConnected else { return }
-            if mode == .terminal, session.windowsTerminal == nil || session.windowsTerminal?.ended == true {
-                session.windowsTerminal?.close()
+            if mode == .terminal, session.terminalConnection == nil || session.terminalConnection?.ended == true {
+                session.terminalConnection?.close()
                 let terminal = GuestTerminal()
                 let connection = WindowsTerminalConnection(agent: windows.agent, terminal: terminal)
                 connection.start()
-                session.windowsTerminal = connection
+                session.terminalConnection = connection
                 session.terminal = terminal
             }
             session.showingFiles = mode == .files
@@ -816,7 +763,7 @@ public enum ComputerDisplayMode: String {
         }
     }
 
-    private func connectTerminal(_ terminal: GuestTerminal, session: ComputerSession, runtime: ContainerComputer) async throws {
+    func connectTerminal(_ terminal: GuestTerminal, session: ComputerSession, runtime: ContainerComputer) async throws {
         try await runtime.openTerminal(io: terminal.io) { [weak self, weak session, weak terminal, weak runtime] in
             // Bound rapid exits, and let an in-flight computer stop win.
             try? await Task.sleep(for: .milliseconds(250))
@@ -847,41 +794,13 @@ public enum ComputerDisplayMode: String {
         }
     }
 
-    private func connectSSH(_ session: ComputerSession) async throws {
-        guard var destination = session.computer.ssh else { throw ComputerError("This computer has no address.") }
-        session.sshRuntime?.close(); session.sshRuntime = nil
-        session.sshNotice = nil
-        defer { session.sshNotice = nil }
-        let secret = destination.credential == nil ? nil : try sshSecrets.load(session.id)
-        if destination.credential != nil, secret == nil {
-            throw ComputerError("The Keychain no longer has this computer's key or password. Delete the computer and add it again.")
-        }
-        let connection = try await SSHConnection.connect(to: destination, secret: secret) { [weak session] text in
-            Task { @MainActor in session?.sshNotice = text }
-        }
-        if destination.hostKey == nil {
-            destination.hostKey = connection.hostKey
-            var computer = session.computer
-            computer.ssh = destination
-            do { session.computer = try library.save(computer) } catch { connection.close(); throw error }
-        }
-        let runtime = SSHComputer(connection: connection)
-        runtime.onDisconnect = { [weak session, weak runtime] reason in
-            guard let session, let runtime else { return }
-            session.sshDisconnected(runtime, reason: reason)
-        }
-        session.sshRuntime = runtime
-        try await openSSHTerminal(session, runtime: runtime)
-        session.showingTerminal = true
-    }
-
-    private func openSSHTerminal(_ session: ComputerSession, runtime: SSHComputer) async throws {
-        session.sshTerminal?.close()
+    func openSSHTerminal(_ session: ComputerSession, runtime: SSHComputer) async throws {
+        session.terminalConnection?.close()
         let terminal = GuestTerminal()
         let connection = SSHTerminalConnection(connection: runtime.connection, terminal: terminal)
         try await connection.start()
         guard session.sshRuntime === runtime else { connection.close(); return }
-        session.sshTerminal = connection
+        session.terminalConnection = connection
         session.terminal = terminal
     }
 
@@ -968,8 +887,7 @@ public enum ComputerDisplayMode: String {
     /// What a stopped computer runs with; it takes effect at the next start.
     public func changeResources(_ session: ComputerSession, cpus: Int, memoryGiB: Int, diskGiB: Int? = nil, networkEnabled: Bool) throws {
         let behavior = session.computer.kind.behavior
-        guard behavior.capabilities.resourceEditing, session.phase == .stopped,
-              session.virtual == nil, session.container == nil, session.windowsRuntime == nil else {
+        guard behavior.capabilities.resourceEditing, session.phase == .stopped, session.runtime == nil else {
             throw ComputerError("Stop the computer before changing its resources.")
         }
         var computer = session.computer
@@ -1050,14 +968,13 @@ public enum ComputerDisplayMode: String {
         for task in imageUpdateTasks.values { task.cancel() }
         for task in Array(imageUpdateTasks.values) { await task.value }
         _ = await creationTask?.value
-        // Windows is asked to shut down, all at once: cut off, it may boot into a repair it cannot show.
+        // Those that must shut down, such as Windows, are asked all at once, before the rest are force-stopped.
         await withTaskGroup(of: Void.self) { group in
-            for session in sessions where session.windowsRuntime != nil {
+            for session in sessions where session.runtime?.shutsDownOnQuit == true {
                 group.addTask { await self.stop(session) }
             }
         }
-        for session in sessions where session.phase == .running || session.container != nil || session.virtual != nil
-            || session.localMac != nil || session.windowsRuntime != nil || session.sshRuntime != nil {
+        for session in sessions where session.phase == .running || session.runtime != nil {
             await stop(session, force: true)
         }
     }

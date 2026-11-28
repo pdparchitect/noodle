@@ -294,7 +294,7 @@ enum ComputerLaunchCheck {
       reply()
     }
     // Windows takes a while to shut down, and is worse off cut short.
-    let running = store.sessions.contains { $0.windowsRuntime != nil }
+    let running = store.sessions.contains { $0.runtime?.shutsDownOnQuit == true }
     Task {
       try? await Task.sleep(for: .seconds(running ? 30 : 10))
       reply()

@@ -177,7 +177,7 @@ extension RookComputers {
         }
         for session in computers where session.computer.kind == .container && session.computer.networkEnabled && !session.phase.busy {
             let current = placements[session.id]
-            guard session.phase == .running, let runtime = session.container else {
+            guard session.phase == .running, let runtime = session.runtime as? ContainerComputer else {
                 if let current { await gateways[current]?.detach(session.id) }
                 placements[session.id] = nil
                 continue

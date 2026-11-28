@@ -39,7 +39,7 @@ private let log = Logger(subsystem: ComputerAppIdentity.subsystem, category: "Wi
     private let powerCycleState = WindowsPowerCycle()
     /// Times Windows stopped by itself before setup finished; it is started again a few times.
     private var setupStops = 0
-    var onStop: ((Error?) -> Void)?
+    public var onEnd: ((ComputerRuntimeEnd) -> Void)?
     var onSetUp: (() -> Void)?
     /// The view showing the screen; frames arrive for it from the device queue.
     var onFrame: ((CGImage) -> Void)?
@@ -206,8 +206,8 @@ private let log = Logger(subsystem: ComputerAppIdentity.subsystem, category: "Wi
         agentConnected = false
         agent.disconnected("Windows stopped.")
         status = nil
-        onStop?(error)
-        onStop = nil
+        onEnd?(.stopped(error))
+        onEnd = nil
     }
 
     public nonisolated func guestDidStop(_ virtualMachine: VZVirtualMachine) {
@@ -875,7 +875,7 @@ private final class LockedData: @unchecked Sendable {
 // MARK: - Terminal and Files
 
 /// A PowerShell console in Windows, through the agent's ConPTY session.
-@MainActor public final class WindowsTerminalConnection {
+@MainActor public final class WindowsTerminalConnection: ComputerTerminalConnection {
     let agent: WindowsAgent
     let terminal: GuestTerminal
     private var channel: UInt32?
@@ -1112,8 +1112,48 @@ private final class ResultBox: @unchecked Sendable {
     }
 }
 
+@available(macOS 27, *)
+extension WindowsComputer: ComputerRuntime {
+    public func start(in session: ComputerSession, store: ComputerStore) async throws {
+        onSetUp = { [weak store, weak session] in
+            guard let store, let session else { return }
+            var saved = session.computer
+            saved.installationComplete = true
+            do { session.computer = try store.library.save(saved) } catch { store.error = error.localizedDescription }
+        }
+        onAgentChange = { [weak session] ready in
+            guard let session else { return }
+            session.waitingForWindows = !ready
+            // Terminal and Files go with the agent, as when Windows restarts.
+            if !ready { session.showingTerminal = false; session.showingFiles = false }
+        }
+        try await start()
+    }
+
+    /// Windows says it stopped itself, which leaves its session stopped.
+    public func stop(force: Bool) async throws -> ComputerStopOutcome {
+        if force { try? await forceStop() } else { await shutDown() }
+        return .reported
+    }
+
+    public func cleanUpFailedStart() async -> Bool { true }
+
+    public var servicesReady: Bool { agentConnected }
+
+    public var shutsDownOnQuit: Bool { true }
+}
+
 struct WindowsKindBehavior: ComputerKindBehavior {
     let capabilities = ComputerResourceCapabilities(resourceEditing: true, diskGrowth: true)
+
+    /// Windows needs macOS 27, so this is the only place that has to ask.
+    @MainActor func makeRuntime(for session: ComputerSession, in store: ComputerStore) async throws -> any ComputerRuntime {
+        guard #available(macOS 27, *) else { throw ComputerError("Windows computers need macOS 27 or later.") }
+        if let previous = session.windows, let machine = previous.machine, machine.state != .stopped {
+            throw ComputerError("Windows has not stopped yet. Use Force Stop before starting it again.")
+        }
+        return WindowsComputer(computer: session.computer, directory: store.library.directory(for: session.id))
+    }
 
     func growDisk(in directory: URL, to gibibytes: Int) throws {
         // The guest extends its own file system when it next starts.

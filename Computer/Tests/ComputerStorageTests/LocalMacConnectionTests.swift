@@ -202,7 +202,7 @@ import XCTest
         let helper = openPeer(input, output, log: log) { Self.reply($0, displayID: $0.operation == .stream ? 99 : nil) }
         var displays: Set<UInt32> = []
         let runtime = LocalMacComputer(displayIDs: { displays })
-        var disconnects: [String] = []; runtime.onDisconnect = { disconnects.append($0) }
+        var disconnects: [String] = []; runtime.onEnd = { if case .connectionLost(let reason) = $0 { disconnects.append(reason) } }
         try await runtime.connect(input: output.fileHandleForReading, output: input.fileHandleForWriting, protectedDisplays: [])
         XCTAssertTrue(runtime.isConnected)
         XCTAssertEqual(log.requests.map(\.operation), [.status])
@@ -228,7 +228,7 @@ import XCTest
         }
         var displays: Set<UInt32> = [2]
         let runtime = LocalMacComputer(displayIDs: { displays })
-        var disconnects: [String] = []; runtime.onDisconnect = { disconnects.append($0) }
+        var disconnects: [String] = []; runtime.onEnd = { if case .connectionLost(let reason) = $0 { disconnects.append(reason) } }
         try await desktop.connect(runtime, protectedDisplays: [2])
         try await waitUntil { runtime.image != nil }
         XCTAssertEqual(LocalMacTestDesktop.color(runtime.image), [0xff, 0x80, 0x10, 0xff], "Pictures arrive unchanged.")
@@ -300,7 +300,7 @@ import XCTest
             return reply
         }
         let runtime = LocalMacComputer(displayIDs: { [2] })
-        var unexpected = false; runtime.onDisconnect = { _ in unexpected = true }
+        var unexpected = false; runtime.onEnd = { _ in unexpected = true }
         try await runtime.connect(input: output.fileHandleForReading, output: input.fileHandleForWriting, protectedDisplays: [2])
         runtime.expectDisconnect(true)
         var read = LocalMacRequest(.terminalRead); read.terminalID = UUID()
@@ -362,16 +362,16 @@ import XCTest
         let session = ComputerSession(Computer(name: "Retained", kind: .localMac))
         let previous = LocalMacComputer(), current = LocalMacComputer()
         session.localMac = current; session.phase = .running
-        session.localMacDisconnected(previous, reason: "stale")
+        session.runtimeEnded(previous, .connectionLost("stale"))
         XCTAssertEqual(session.phase, .running)
         session.phase = .stopping
-        session.localMacDisconnected(current, reason: "normal shutdown")
+        session.runtimeEnded(current, .connectionLost("normal shutdown"))
         XCTAssertEqual(session.phase, .stopping)
         session.phase = .running
-        session.localMacDisconnected(current, reason: "lost")
+        session.runtimeEnded(current, .connectionLost("lost"))
         XCTAssertEqual(session.phase, .failed("lost"))
         session.phase = .starting
-        session.localMacDisconnected(current, reason: "startup lost")
+        session.runtimeEnded(current, .connectionLost("startup lost"))
         XCTAssertEqual(session.phase, .failed("startup lost"))
     }
 
