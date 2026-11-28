@@ -107,8 +107,12 @@ final class ConversationPane {
     private func row(for message: ChatMessage, in store: Store) -> UIElement {
         let row = Xaml.load(Self.messageRow) as! Grid
         let author = store.authorName(message.author)
-        let picture: PersonPicture = Xaml.find(row, "Picture")
-        picture.displayName = author
+        let picture: Grid = Xaml.find(row, "Picture")
+        if case .agent(let id) = message.author {
+            picture.children.append(BotAvatar.element(for: store.agent(id), name: author, size: 32))
+        } else {
+            picture.children.append(BotAvatar.element(for: nil, name: author, size: 32))
+        }
         let name: TextBlock = Xaml.find(row, "Author")
         name.text = author
         let time: TextBlock = Xaml.find(row, "Time")
@@ -165,7 +169,7 @@ final class ConversationPane {
         <ColumnDefinition Width="Auto"/>
         <ColumnDefinition Width="*"/>
       </Grid.ColumnDefinitions>
-      <PersonPicture x:Name="Picture" Width="32" Height="32" VerticalAlignment="Top"/>
+      <Grid x:Name="Picture" Width="32" Height="32" VerticalAlignment="Top"/>
       <StackPanel Grid.Column="1" Spacing="2">
         <StackPanel Orientation="Horizontal" Spacing="8">
           <TextBlock x:Name="Author" Style="{StaticResource BodyStrongTextBlockStyle}"/>
