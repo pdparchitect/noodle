@@ -182,37 +182,32 @@ public enum MarkdownText {
     /// The message's lines, wrapped to `width`, ready to draw.
     public static func lines(_ body: String, width: Int) -> [String] {
         var lines: [[Cell]] = []
-        var inCode = false
-        for raw in body.split(separator: "\n", omittingEmptySubsequences: false) {
-            let line = printable(String(raw))
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.hasPrefix("```") {
-                inCode.toggle()
-                continue
-            }
-            if inCode {
-                lines += wrap(cells(line, .dim), width: width)
-            } else if trimmed.isEmpty {
+        for line in MarkdownLine.lines(of: printable(body, lines: true)) {
+            switch line {
+            case .blank:
                 lines.append([])
-            } else if trimmed.count >= 3, Set(trimmed.filter { $0 != " " }).count == 1, "-*_".contains(trimmed.first!) {
+            case .code(let code):
+                lines += wrap(cells(code, .dim), width: width)
+            case .rule:
                 lines.append(cells(String(repeating: "─", count: min(width, 20)), .dim))
-            } else if let heading = trimmed.firstMatch(of: /^#{1,6}\s+(.*)$/) {
-                lines += wrap(inline(String(heading.1), base: .bold), width: width)
-            } else if let item = line.firstMatch(of: /^(\s*)[-*+]\s+(.*)$/) {
-                let marker = String(item.1) + "• "
-                lines += wrap(inline(String(item.2)), width: width, prefix: cells(marker),
-                              hanging: cells(String(repeating: " ", count: columns(of: marker))))
-            } else if let item = line.firstMatch(of: /^(\s*)(\d+[.)])\s+(.*)$/) {
-                let marker = "\(item.1)\(item.2) "
-                lines += wrap(inline(String(item.3)), width: width, prefix: cells(marker),
-                              hanging: cells(String(repeating: " ", count: columns(of: marker))))
-            } else if let quote = trimmed.firstMatch(of: /^>\s?(.*)$/) {
-                lines += wrap(inline(String(quote.1), base: .dim), width: width, prefix: cells("│ ", .dim), hanging: cells("│ ", .dim))
-            } else {
-                lines += wrap(inline(line), width: width)
+            case .heading(let text):
+                lines += wrap(inline(text, base: .bold), width: width)
+            case .bullet(let indent, let text):
+                lines += item(text, marker: indent + "• ", width: width)
+            case .numbered(let indent, let number, let text):
+                lines += item(text, marker: "\(indent)\(number) ", width: width)
+            case .quote(let text):
+                lines += wrap(inline(text, base: .dim), width: width, prefix: cells("│ ", .dim), hanging: cells("│ ", .dim))
+            case .text(let text):
+                lines += wrap(inline(text), width: width)
             }
         }
         return lines.map(drawn)
+    }
+
+    /// A list item, its later lines lined up under its words rather than its marker.
+    private static func item(_ text: String, marker: String, width: Int) -> [[Cell]] {
+        wrap(inline(text), width: width, prefix: cells(marker), hanging: cells(String(repeating: " ", count: columns(of: marker))))
     }
 
     /// A line's inline markdown as styled cells. A link shows its words, then where it goes when that differs.
