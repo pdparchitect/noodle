@@ -449,3 +449,44 @@ public actor ContainerComputer {
         display = nil
     }
 }
+
+extension ContainerComputer: ComputerRuntime {
+    @MainActor public func start(in session: ComputerSession, store: ComputerStore) async throws {
+        let computer = session.computer
+        let text = try await start(
+            computer: computer, directory: store.library.directory(for: computer.id), cache: store.cache, kernel: store.kernel,
+            network: try await store.network?(session) ?? .nat)
+        session.append(text)
+        session.display = await display
+        if !computer.hasDesktop {
+            let terminal = GuestTerminal()
+            session.terminal = terminal
+            try await store.connectTerminal(terminal, session: session, runtime: self)
+        }
+    }
+
+    @MainActor public func stop(force: Bool) async throws -> ComputerStopOutcome {
+        try await stop()
+        return .stopped
+    }
+
+    @MainActor public func cleanUpFailedStart() async -> Bool {
+        try? await stop()
+        return true
+    }
+
+    /// A container stops only when asked, so it never says it ended.
+    nonisolated public var onEnd: ((ComputerRuntimeEnd) -> Void)? {
+        get { nil }
+        set {}
+    }
+}
+
+struct ContainerKindBehavior: ComputerKindBehavior {
+    let capabilities = ComputerResourceCapabilities(resourceEditing: true, diskGrowth: false)
+
+    /// One whose stop failed is started again.
+    @MainActor func makeRuntime(for session: ComputerSession, in store: ComputerStore) async throws -> any ComputerRuntime {
+        session.container ?? ContainerComputer()
+    }
+}

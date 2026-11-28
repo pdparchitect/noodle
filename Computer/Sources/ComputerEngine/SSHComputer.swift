@@ -6,7 +6,7 @@ import NIOCore
 /// A computer reached over SSH: one signed-in connection that terminals and files share.
 @MainActor public final class SSHComputer {
     let connection: SSHConnection
-    var onDisconnect: ((String) -> Void)?
+    public var onEnd: ((ComputerRuntimeEnd) -> Void)?
     private(set) var connected = true
     private var expected = false
 
@@ -20,10 +20,59 @@ import NIOCore
     private func disconnected() {
         guard connected else { return }
         connected = false
-        if !expected { onDisconnect?("The connection to the server closed. Start the computer to connect again.") }
+        if !expected { onEnd?(.disconnected("The connection to the server closed. Start the computer to connect again.")) }
     }
 
     func close() { expected = true; connection.close() }
+}
+
+extension SSHComputer: ComputerRuntime {
+    /// Signed in already: starting opens the window's terminal.
+    public func start(in session: ComputerSession, store: ComputerStore) async throws {
+        defer { session.sshNotice = nil }
+        try await store.openSSHTerminal(session, runtime: self)
+        session.showingTerminal = true
+    }
+
+    public func stop(force: Bool) async throws -> ComputerStopOutcome {
+        close()
+        return .stopped
+    }
+
+    public func cleanUpFailedStart() async -> Bool {
+        close()
+        return true
+    }
+}
+
+struct SSHKindBehavior: ComputerKindBehavior {
+    let capabilities = ComputerResourceCapabilities(resourceEditing: false, diskGrowth: false)
+
+    /// Signs in, trusting the server's key at its first sign-in.
+    @MainActor func makeRuntime(for session: ComputerSession, in store: ComputerStore) async throws -> any ComputerRuntime {
+        guard var destination = session.computer.ssh else { throw ComputerError("This computer has no address.") }
+        session.sshRuntime?.close(); session.sshRuntime = nil
+        session.sshNotice = nil
+        do {
+            let secret = destination.credential == nil ? nil : try store.sshSecrets.load(session.id)
+            if destination.credential != nil, secret == nil {
+                throw ComputerError("The Keychain no longer has this computer's key or password. Delete the computer and add it again.")
+            }
+            let connection = try await SSHConnection.connect(to: destination, secret: secret) { [weak session] text in
+                Task { @MainActor in session?.sshNotice = text }
+            }
+            if destination.hostKey == nil {
+                destination.hostKey = connection.hostKey
+                var computer = session.computer
+                computer.ssh = destination
+                do { session.computer = try store.library.save(computer) } catch { connection.close(); throw error }
+            }
+            return SSHComputer(connection: connection)
+        } catch {
+            session.sshNotice = nil
+            throw error
+        }
+    }
 }
 
 /// The terminal shown in the window: a login shell on the server.

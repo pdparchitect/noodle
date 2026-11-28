@@ -98,7 +98,7 @@ struct ComputerDetailView: View {
           }
         }
         .id(ObjectIdentifier(ssh))
-      } else if let runtime = session.windowsRuntime {
+      } else if session.computer.kind == .windows, let runtime = session.runtime {
         if #available(macOS 27, *), let windows = runtime as? WindowsComputer {
           ZStack {
             WindowsDisplay(computer: windows)
@@ -242,7 +242,7 @@ struct ComputerDetailView: View {
     guard session.showingFiles, session.phase != .updating else { return false }
     if case .setupRequired = session.phase { return false }
     if session.localMac != nil { return true }
-    if session.windowsRuntime != nil || session.sshRuntime != nil { return session.phase == .running }
+    if (session.computer.kind == .windows && session.runtime != nil) || session.sshRuntime != nil { return session.phase == .running }
     return session.virtual == nil && session.phase == .running && session.container != nil
   }
 }
@@ -406,8 +406,7 @@ struct EditComputerView: View {
           if session.offersImageUpgrade {
             ComputerImageUpdateButton(session: session) { updating = true }
           }
-          if session.virtual != nil || session.container != nil || session.localMac != nil || session.windowsRuntime != nil
-            || session.sshRuntime != nil {
+          if session.runtime != nil {
             Button(stopLabel) { forceStopping = true }.disabled(session.phase.busy)
           }
         }
@@ -434,8 +433,7 @@ struct EditComputerView: View {
       Text(ComputerDeletion.message(session.computer))
     }
     .computerStopConfirmation(isPresented: $forceStopping, name: session.computer.name, actionTitle: stopLabel) {
-      guard !session.phase.busy, session.virtual != nil || session.container != nil || session.localMac != nil
-        || session.windowsRuntime != nil || session.sshRuntime != nil else { return }
+      guard !session.phase.busy, session.runtime != nil else { return }
       Task { await store.stop(session, force: true) }
     }
   }

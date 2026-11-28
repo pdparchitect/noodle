@@ -177,7 +177,9 @@ private final class Once<T>: @unchecked Sendable {
     @Published var windowPreviews: [UUID: LocalMacWindowPreview] = [:]
     @Published private(set) var openingAllWindows = false
     lazy var windowPresenter = LocalMacWindowPreviewPresenter(runtime: self)
-    var onDisconnect: ((String) -> Void)?
+    public var onEnd: ((ComputerRuntimeEnd) -> Void)?
+    /// The account this connects to, which Stop signs out.
+    var accountID: UUID?
     private var input: FileHandle?
     private var output: FileHandle?
     private let writer = DispatchQueue(label: "LocalMac.client.write")
@@ -514,9 +516,56 @@ private final class Once<T>: @unchecked Sendable {
         let failed = pending.values; pending.removeAll()
         for finish in failed { finish(.failure(ComputerError(message))) }
         for task in timeouts.values { task.cancel() }; timeouts.removeAll()
-        if notify { error = message; onDisconnect?(message) }
+        if notify { error = message; onEnd?(.connectionLost(message)) }
     }
     deinit { try? output?.close(); try? input?.close() }
+}
+
+extension LocalMacComputer: ComputerRuntime {
+    public func start(in session: ComputerSession, store: ComputerStore) async throws {
+        try await start(id: session.id)
+        guard isConnected else { throw ComputerError("The desktop connection closed during startup.") }
+    }
+
+    /// Signs the account out and checks it did, then closes the desktop connection.
+    public func stop(force: Bool) async throws -> ComputerStopOutcome {
+        expectDisconnect(true)
+        do {
+            if let accountID { try await LocalMacSetup.stop(accountID) }
+        } catch {
+            expectDisconnect(false)
+            throw error
+        }
+        close()
+        return .stopped
+    }
+
+    public func cleanUpFailedStart() async -> Bool {
+        close()
+        return true
+    }
+}
+
+struct LocalMacKindBehavior: ComputerKindBehavior {
+    let capabilities = ComputerResourceCapabilities(resourceEditing: false, diskGrowth: false)
+    let deletionStopsComputer = true
+
+    /// Creating a library entry does not install services or change accounts; the first start resumes the
+    /// separately approved setup.
+    @MainActor func makeRuntime(for session: ComputerSession, in store: ComputerStore) async throws -> any ComputerRuntime {
+        try await LocalMacSetup.check()
+        var saved = session.computer; saved.localMacSetupRequested = true
+        session.computer = try store.library.save(saved)
+        session.localMac?.close()
+        let runtime = LocalMacComputer()
+        runtime.accountID = session.id
+        return runtime
+    }
+
+    /// A failed desktop connection does not prove that its account signed out.
+    @MainActor func stopWithoutRuntime(_ id: UUID) async throws {
+        try await LocalMacSetup.stop(id)
+    }
 }
 
 /// A Local Mac's desktop as a live view through the Hub: the frames the app already shows, and

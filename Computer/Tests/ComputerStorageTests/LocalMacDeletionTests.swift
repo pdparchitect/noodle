@@ -31,10 +31,10 @@ import XCTest
 
     func testAFailedComputerThatStillHoldsARuntimeCannotBeDeleted() {
         let session = ComputerSession(Computer(name: "Windows", kind: .windows))
-        session.windowsRuntime = NSObject()
+        session.runtime = StandInRuntime()
         session.phase = .failed("Could not stop Windows")
         XCTAssertFalse(session.canDelete)
-        session.windowsRuntime = nil
+        session.runtime = nil
         XCTAssertTrue(session.canDelete)
     }
 
