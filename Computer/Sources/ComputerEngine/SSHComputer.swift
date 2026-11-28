@@ -70,7 +70,7 @@ extension SSHComputer: ComputerRuntime {
 }
 
 struct SSHKindBehavior: ComputerKindBehavior {
-    let capabilities = ComputerCapabilities(terminalAndFiles: true)
+    let capabilities = ComputerKindCapabilities(terminalAndFiles: true)
     /// There is no screen, so a live view shows a shell, as for a shell container.
     let clientService: ComputerClientService? = ComputerClientService()
 

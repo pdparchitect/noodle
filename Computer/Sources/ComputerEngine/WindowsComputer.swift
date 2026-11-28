@@ -1236,7 +1236,7 @@ extension WindowsComputer: ComputerRuntime {
 }
 
 struct WindowsKindBehavior: ComputerKindBehavior {
-    let capabilities = ComputerCapabilities(resourceEditing: true, diskGrowth: true, terminalAndFiles: true, gracefulShutdown: true)
+    let capabilities = ComputerKindCapabilities(resourceEditing: true, diskGrowth: true, terminalAndFiles: true, gracefulShutdown: true)
 
     /// Not offered to clients on systems older than macOS 27, which Windows needs. A live view is not offered.
     var clientService: ComputerClientService? {

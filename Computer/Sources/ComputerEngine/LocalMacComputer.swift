@@ -637,7 +637,7 @@ extension LocalMacComputer: ComputerRuntime {
 }
 
 struct LocalMacKindBehavior: ComputerKindBehavior {
-    let capabilities = ComputerCapabilities(terminalAndFiles: true)
+    let capabilities = ComputerKindCapabilities(terminalAndFiles: true)
     let deletionStopsComputer = true
     /// The account always has a desktop. Agents' shells go on while a person watches it, and a client that finds
     /// it stopped is sent to the app.

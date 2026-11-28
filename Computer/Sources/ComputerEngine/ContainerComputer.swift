@@ -580,7 +580,7 @@ extension ContainerComputer: ComputerRuntime {
 }
 
 struct ContainerKindBehavior: ComputerKindBehavior {
-    let capabilities = ComputerCapabilities(resourceEditing: true, terminalAndFiles: true, imageUpgrade: true)
+    let capabilities = ComputerKindCapabilities(resourceEditing: true, terminalAndFiles: true, imageUpgrade: true)
     /// Clients make containers, so they may delete them too.
     let clientService: ComputerClientService? = ComputerClientService(deletion: true)
 

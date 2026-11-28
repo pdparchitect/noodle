@@ -6,7 +6,7 @@ import Foundation
 import Virtualization
 
 /// What a kind of computer offers, which the app and the provider ask instead of its kind.
-public struct ComputerCapabilities: Equatable, Sendable {
+public struct ComputerKindCapabilities: Equatable, Sendable {
     /// Its CPUs, memory and network can change while it is stopped.
     public var resourceEditing = false
     /// Its disk can grow while it is stopped.
@@ -21,7 +21,7 @@ public struct ComputerCapabilities: Equatable, Sendable {
 
 /// What a kind of computer is and does while stopped. One per kind.
 protocol ComputerKindBehavior {
-    var capabilities: ComputerCapabilities { get }
+    var capabilities: ComputerKindCapabilities { get }
     func growDisk(in directory: URL, to gibibytes: Int) throws
     /// Whether deleting stops the computer first, as a Local Mac's account is stopped and verified before it is
     /// removed, so it can be deleted whenever it is not busy, with or without a runtime.
@@ -89,7 +89,7 @@ extension ComputerKind {
         }
     }
 
-    public var capabilities: ComputerCapabilities { behavior.capabilities }
+    public var capabilities: ComputerKindCapabilities { behavior.capabilities }
 }
 
 /// What deleting a computer is called and does, which depends on its kind.

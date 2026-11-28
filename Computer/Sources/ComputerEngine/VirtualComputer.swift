@@ -166,7 +166,7 @@ extension VirtualComputer: ComputerRuntime {
 }
 
 struct VirtualKindBehavior: ComputerKindBehavior {
-    let capabilities = ComputerCapabilities(resourceEditing: true, gracefulShutdown: true)
+    let capabilities = ComputerKindCapabilities(resourceEditing: true, gracefulShutdown: true)
 
     @MainActor func makeRuntime(for session: ComputerSession, in store: ComputerStore) async throws -> any ComputerRuntime {
         if let previous = session.runtime as? VirtualComputer {
