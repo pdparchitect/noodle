@@ -55,6 +55,13 @@ import XCTest
         shells.append(shell)
         return shell
     }
+
+    var terminalError: Error?
+    func openTerminal(in session: ComputerSession, store: ComputerStore) async throws {
+        calls.append("open terminal")
+        if let terminalError { throw terminalError }
+        session.terminal = GuestTerminal()
+    }
 }
 
 /// A client's shell that echoes what it is sent.
@@ -471,5 +478,108 @@ import XCTest
             XCTAssertEqual(error.localizedDescription, "Linux Container is still starting. Try again in a minute.")
         }
         XCTAssertTrue(runtime.shells.isEmpty)
+    }
+}
+
+/// The window asks the runtime and the kind's capabilities, never the kind, what it shows and offers.
+@MainActor final class ComputerWindowTests: XCTestCase {
+    private var root: URL!
+
+    override func tearDown() {
+        if let root { try? FileManager.default.removeItem(at: root) }
+        super.tearDown()
+    }
+
+    private func start(_ runtime: StandInRuntime, kind: ComputerKind? = nil) async throws -> (ComputerStore, ComputerSession) {
+        root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = try ComputerStore(root: root)
+        store.makeRuntime = { _, _ in runtime }
+        let session = ComputerSession(kind.map { Computer(name: "Stand-in", kind: $0) } ?? ComputerTemplate.shell.makeComputer(name: "Stand-in"))
+        await store.start(session)
+        return (store, session)
+    }
+
+    func testTerminalOpensThroughTheRuntimeOnce() async throws {
+        let runtime = StandInRuntime()
+        let (store, session) = try await start(runtime)
+        XCTAssertNil(session.terminal)
+        if case .none = session.surface {} else { XCTFail("A shell has no surface") }
+
+        await store.selectDisplay(.files, in: session)
+        XCTAssertEqual(session.displayMode, .files)
+        await store.selectDisplay(.terminal, in: session)
+        XCTAssertEqual(session.displayMode, .terminal)
+        let terminal = try XCTUnwrap(session.terminal)
+        await store.selectDisplay(.files, in: session)
+        await store.selectDisplay(.terminal, in: session)
+        XCTAssertTrue(session.terminal === terminal, "An open terminal stays open")
+        XCTAssertEqual(runtime.calls, ["start", "open terminal"])
+        XCTAssertNil(store.error)
+    }
+
+    func testATerminalThatCannotOpenSaysSoAndKeepsTheView() async throws {
+        let runtime = StandInRuntime()
+        runtime.terminalError = ComputerError("The guest is busy.")
+        let (store, session) = try await start(runtime)
+        await store.selectDisplay(.files, in: session)
+        await store.selectDisplay(.terminal, in: session)
+        XCTAssertEqual(session.displayMode, .files)
+        XCTAssertFalse(session.openingTerminal)
+        XCTAssertEqual(store.error, "Could not open the terminal: The guest is busy.")
+    }
+
+    func testTerminalAndFilesWaitForTheComputersServices() async throws {
+        let runtime = StandInRuntime()
+        runtime.ready = false
+        let (store, session) = try await start(runtime)
+        await store.selectDisplay(.files, in: session)
+        await store.selectDisplay(.terminal, in: session)
+        XCTAssertFalse(session.showingFiles)
+        XCTAssertEqual(runtime.calls, ["start"])
+    }
+
+    func testAVirtualMachineOffersOnlyItsScreen() async throws {
+        let runtime = StandInRuntime()
+        let (store, session) = try await start(runtime, kind: .linux)
+        await store.selectDisplay(.files, in: session)
+        await store.selectDisplay(.terminal, in: session)
+        XCTAssertFalse(session.showingFiles)
+        XCTAssertFalse(session.showingTerminal)
+        XCTAssertEqual(runtime.calls, ["start"])
+    }
+
+    func testKindsSayWhatTheyOffer() {
+        let kinds: [ComputerKind] = [.macOS, .linux, .container, .localMac, .ssh, .windows]
+        XCTAssertEqual(kinds.filter { $0.capabilities.gracefulShutdown }, [.macOS, .linux, .windows])
+        XCTAssertEqual(kinds.filter { $0.capabilities.terminalAndFiles }, [.container, .localMac, .ssh, .windows])
+        XCTAssertEqual(kinds.filter { $0.capabilities.imageUpgrade }, [.container])
+        XCTAssertEqual(kinds.filter { $0.capabilities.resourceEditing }, [.macOS, .linux, .container, .windows])
+    }
+
+    func testDeletingSaysWhatGoes() {
+        let local = Computer(name: "Ada", kind: .localMac), ssh = Computer(name: "Box", kind: .ssh)
+        let shell = ComputerTemplate.shell.makeComputer(name: "Shell")
+        XCTAssertEqual(ComputerDeletion.title(local), "Delete Ada and its account?")
+        XCTAssertEqual(ComputerDeletion.action(local), "Delete Account")
+        XCTAssertEqual(ComputerDeletion.title(ssh), "Delete Box?")
+        XCTAssertEqual(ComputerDeletion.action(ssh), "Delete")
+        XCTAssertEqual(ComputerDeletion.message(ssh), "Its key or password is removed from this Mac. Nothing changes on the server.")
+        XCTAssertEqual(ComputerDeletion.title(shell), "Move Shell to Trash?")
+        XCTAssertEqual(ComputerDeletion.action(shell), "Move to Trash")
+    }
+
+    func testAnEmptyWindowSaysWhatStartingOpens() {
+        let shell = ComputerSession(ComputerTemplate.shell.makeComputer(name: "Shell"))
+        XCTAssertEqual(shell.idleMessage, "Start this computer to open its terminal.")
+        shell.phase = .starting
+        XCTAssertEqual(shell.idleMessage, "Opening the terminal…")
+        let ssh = ComputerSession(Computer(name: "Box", kind: .ssh))
+        XCTAssertEqual(ssh.idleMessage, "Start this computer to connect.")
+        ssh.phase = .starting
+        XCTAssertEqual(ssh.idleMessage, "Connecting…")
+        let windows = ComputerSession(Computer(name: "Windows", kind: .windows))
+        XCTAssertEqual(windows.idleMessage, "Start this computer to open its screen.")
+        windows.phase = .running
+        XCTAssertEqual(windows.idleMessage, "Connecting to the desktop…")
     }
 }

@@ -70,7 +70,7 @@ import SwiftUI
             }
             if snapshotTest {
                 await store.start(session)
-                guard session.phase == .running, let display = session.display, let runtime = session.container else {
+                guard session.phase == .running, let display = session.display, let runtime = session.runtime as? ContainerComputer else {
                     throw ComputerError("The isolated desktop did not start.")
                 }
                 let fixture = try await runtime.execute(#"""
@@ -899,7 +899,7 @@ import SwiftUI
     }
 
     private static func checkTerminalReconnection(store: ComputerStore, session: ComputerSession) async throws {
-        guard let terminal = session.terminal, let runtime = session.container else {
+        guard let terminal = session.terminal, let runtime = session.runtime as? ContainerComputer else {
             throw ComputerError("Missing terminal for exit recovery test.")
         }
         let display = session.display
@@ -918,7 +918,7 @@ import SwiftUI
                 if screen.contains("__REOPEN_\(index)__") { ready = true; break }
                 try await Task.sleep(for: .milliseconds(100))
             }
-            guard ready, session.terminal === terminal, session.container === runtime,
+            guard ready, session.terminal === terminal, session.runtime === runtime,
                   session.phase == .running, session.display === display else {
                 throw ComputerError("Terminal recovery failed or replaced the computer/desktop (case \(index)).")
             }
@@ -951,7 +951,7 @@ import SwiftUI
         await store.start(session)
         guard session.phase == .running else { throw ComputerError("Boot failed: \(session.console)") }
         print("COMPUTER SELF-TEST: boot passed (networking \(networkEnabled ? "enabled; DHCP passed" : "disabled"))")
-        guard let terminal = session.terminal, let runtime = session.container else {
+        guard let terminal = session.terminal, let runtime = session.runtime as? ContainerComputer else {
             throw ComputerError("The headless computer did not open its terminal.")
         }
         func screen() -> String {
@@ -995,7 +995,7 @@ import SwiftUI
         await store.stop(session, force: true)
         guard session.phase == .stopped else { throw ComputerError("Stop failed.") }
         try await Task.sleep(for: .milliseconds(600))
-        guard session.phase == .stopped, session.terminal == nil, session.container == nil else {
+        guard session.phase == .stopped, session.terminal == nil, session.runtime == nil else {
             throw ComputerError("Terminal recovery restarted a stopped computer.")
         }
         let records = try store.library.load()

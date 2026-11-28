@@ -258,31 +258,6 @@ struct ChangeSSHSignInView: View {
     }
 }
 
-/// What deleting a computer does, which depends on what it is.
-enum ComputerDeletion {
-    static func title(_ computer: Computer) -> String {
-        switch computer.kind {
-        case .localMac: "Delete \(computer.name) and its account?"
-        case .ssh: "Delete \(computer.name)?"
-        default: "Move \(computer.name) to Trash?"
-        }
-    }
-    static func action(_ computer: Computer) -> String {
-        switch computer.kind {
-        case .localMac: "Delete Account"
-        case .ssh: "Delete"
-        default: "Move to Trash"
-        }
-    }
-    static func message(_ computer: Computer) -> String {
-        switch computer.kind {
-        case .localMac: "This permanently deletes the managed account and its home directory. Stop preserves them; Delete removes them."
-        case .ssh: "Its key or password is removed from this Mac. Nothing changes on the server."
-        default: "The computer and its disks will be moved to the Trash."
-        }
-    }
-}
-
 /// A server's sign-in message with its links clickable, such as Tailscale's check link.
 enum ComputerNotice {
     static func linked(_ text: String) -> AttributedString {

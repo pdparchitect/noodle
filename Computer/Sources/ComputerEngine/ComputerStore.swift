@@ -50,7 +50,7 @@ public enum ComputerDisplayMode: String {
     @Published public var commandRunning = false
     @Published public var updateResult: String?
     @Published public var imageUpdateAvailable = false
-    public var offersImageUpgrade: Bool { computer.kind == .container && imageUpdateAvailable }
+    public var offersImageUpgrade: Bool { computer.kind.capabilities.imageUpgrade && imageUpdateAvailable }
     @Published public var updateStatus: String?
     @Published public var updateProgress: Double?
     @Published public var display: NativeDisplay?
@@ -85,90 +85,22 @@ public enum ComputerDisplayMode: String {
             waitingForWindows = runtime.map { !$0.servicesReady } ?? false
         }
     }
-    public var virtual: VirtualComputer? {
-        get { runtime as? VirtualComputer }
-        set {
-            if let newValue { runtime = newValue }
-            else if runtime is VirtualComputer { runtime = nil }
-        }
-    }
-    @available(macOS 27, *) public var windows: WindowsComputer? { runtime as? WindowsComputer }
     /// The runtime is running but its services, which Terminal and Files need, are not there yet, as Windows'
     /// agent after it starts.
     @Published public var waitingForWindows = false
     var terminalConnection: (any ComputerTerminalConnection)?
-
-    public var localTerminal: LocalMacTerminalConnection? {
-        get { terminalConnection as? LocalMacTerminalConnection }
-        set {
-            if let newValue { terminalConnection = newValue }
-            else if terminalConnection is LocalMacTerminalConnection { terminalConnection = nil }
-        }
-    }
-
-    public var sshTerminal: SSHTerminalConnection? {
-        get { terminalConnection as? SSHTerminalConnection }
-        set {
-            if let newValue { terminalConnection = newValue }
-            else if terminalConnection is SSHTerminalConnection { terminalConnection = nil }
-        }
-    }
-
-    public var windowsTerminal: WindowsTerminalConnection? {
-        get { terminalConnection as? WindowsTerminalConnection }
-        set {
-            if let newValue { terminalConnection = newValue }
-            else if terminalConnection is WindowsTerminalConnection { terminalConnection = nil }
-        }
-    }
-    public var localMac: LocalMacComputer? {
-        get { runtime as? LocalMacComputer }
-        set {
-            if let newValue { runtime = newValue }
-            else if runtime is LocalMacComputer { runtime = nil }
-        }
-    }
-    public var sshRuntime: SSHComputer? {
-        get { runtime as? SSHComputer }
-        set {
-            if let newValue { runtime = newValue }
-            else if runtime is SSHComputer { runtime = nil }
-        }
-    }
+    /// What the window shows under Terminal and Files.
+    public var surface: ComputerSurface { runtime?.surface(in: self) ?? ComputerSurface.none }
+    /// What the window says while there is nothing to show.
+    public var idleMessage: String { computer.kind.behavior.idleMessage(for: computer, phase: phase) }
     /// What the server asked to show the person while signing in, such as Tailscale's check link.
     @Published public var sshNotice: String?
-    public var container: ContainerComputer? {
-        get { runtime as? ContainerComputer }
-        set {
-            if let newValue { runtime = newValue }
-            else if runtime is ContainerComputer { runtime = nil }
-        }
-    }
     private var fileBrowser: ComputerFilesModel?
-    public func filesModel(for runtime: ContainerComputer) -> ComputerFilesModel {
+    /// The window's Files, kept until the runtime goes; nil when it has none.
+    public func filesModel() -> ComputerFilesModel? {
         if let fileBrowser { return fileBrowser }
-        let model = ComputerFilesModel(runtime: runtime, computerID: id)
-        fileBrowser = model
-        return model
-    }
-    public func filesModel(for runtime: LocalMacComputer) -> ComputerFilesModel {
-        if let fileBrowser { return fileBrowser }
-        let model = ComputerFilesModel(service: LocalMacFileService(runtime: runtime), computerID: id)
-        fileBrowser = model
-        return model
-    }
-    public func filesModel(for runtime: SSHComputer) -> ComputerFilesModel {
-        if let fileBrowser { return fileBrowser }
-        let model = ComputerFilesModel(service: SSHFileService(connection: runtime.connection), computerID: id, workspace: nil)
-        fileBrowser = model
-        return model
-    }
-    @available(macOS 27, *)
-    public func filesModel(for runtime: WindowsComputer) -> ComputerFilesModel {
-        if let fileBrowser { return fileBrowser }
-        let model = ComputerFilesModel(service: WindowsFileService { [weak runtime] in runtime?.agent }, computerID: id, workspace: nil)
-        fileBrowser = model
-        return model
+        fileBrowser = runtime?.makeFilesModel(computerID: id)
+        return fileBrowser
     }
     public init(_ computer: Computer) {
         self.id = computer.id
@@ -656,7 +588,7 @@ public enum ComputerDisplayMode: String {
     }
 
     public func execute(_ text: String, in session: ComputerSession) async {
-        guard session.phase == .running, !session.commandRunning, let runtime = session.container else { return }
+        guard session.phase == .running, !session.commandRunning, let runtime = session.runtime as? ContainerComputer else { return }
         session.commandRunning = true
         session.append("\n$ \(text)\n")
         defer { session.commandRunning = false }
@@ -665,102 +597,36 @@ public enum ComputerDisplayMode: String {
         }
     }
 
-    /// Select an available surface without replacing its existing session.
+    /// Select an available surface without replacing its existing session. Terminal opens the window's terminal
+    /// when it has none or its shell ended; what is open stays open.
     public func selectDisplay(_ mode: ComputerDisplayMode, in session: ComputerSession) async {
-        if let runtime = session.localMac, session.phase == .running {
-            guard !session.openingTerminal else { return }
-            do {
-                if mode == .terminal, session.terminalConnection == nil {
-                    session.openingTerminal = true
-                    defer { session.openingTerminal = false }
-                    let terminal = GuestTerminal()
-                    let connection = LocalMacTerminalConnection(runtime: runtime, terminal: terminal)
-                    try await connection.start()
-                    guard session.localMac === runtime, session.phase == .running else {
-                        connection.close()
-                        return
-                    }
-                    session.terminalConnection = connection; session.terminal = terminal
+        guard session.computer.kind.capabilities.terminalAndFiles, session.phase == .running, let runtime = session.runtime,
+              session.availableDisplayModes.contains(mode), mode == .desktop || runtime.servicesReady,
+              !session.openingTerminal else { return }
+        if mode == .terminal, session.terminal == nil || session.terminalConnection?.ended == true {
+            session.openingTerminal = true
+            defer { session.openingTerminal = false }
+            do { try await runtime.openTerminal(in: session, store: self) } catch {
+                if session.runtime === runtime, session.phase == .running {
+                    self.error = "Could not open the terminal: \(error.localizedDescription)"
                 }
-                session.showingFiles = mode == .files; session.showingTerminal = mode == .terminal
-            } catch {
-                if session.localMac === runtime, session.phase == .running { self.error = error.localizedDescription }
+                return
             }
-            return
+            guard session.runtime === runtime, session.phase == .running else { return }
         }
-        if let ssh = session.sshRuntime, session.phase == .running {
-            guard session.availableDisplayModes.contains(mode), !session.openingTerminal else { return }
-            if mode == .terminal, session.terminalConnection == nil || session.terminalConnection?.ended == true {
-                session.openingTerminal = true
-                defer { session.openingTerminal = false }
-                do { try await openSSHTerminal(session, runtime: ssh) }
-                catch {
-                    if session.sshRuntime === ssh { self.error = "Could not open the terminal: \(error.localizedDescription)" }
-                    return
-                }
-            }
-            session.showingFiles = mode == .files
-            session.showingTerminal = mode == .terminal
-            return
-        }
-        if #available(macOS 27, *), let windows = session.windows, session.phase == .running {
-            guard session.availableDisplayModes.contains(mode) else { return }
-            guard mode == .desktop || windows.agentConnected else { return }
-            if mode == .terminal, session.terminalConnection == nil || session.terminalConnection?.ended == true {
-                session.terminalConnection?.close()
-                let terminal = GuestTerminal()
-                let connection = WindowsTerminalConnection(agent: windows.agent, terminal: terminal)
-                connection.start()
-                session.terminalConnection = connection
-                session.terminal = terminal
-            }
-            session.showingFiles = mode == .files
-            session.showingTerminal = mode == .terminal
-            return
-        }
-        guard session.computer.kind == .container, session.phase == .running,
-              !session.openingTerminal, session.container != nil,
-              session.availableDisplayModes.contains(mode), session.displayMode != mode else { return }
-        switch mode {
-        case .desktop:
-            session.showingFiles = false
-            session.showingTerminal = false
-        case .terminal:
-            if session.computer.hasDesktop {
-                await toggleTerminal(session)
-                if session.showingTerminal { session.showingFiles = false }
-            } else { session.showingFiles = false }
-        case .files:
-            session.showingFiles = true
-            session.showingTerminal = false
-        }
+        session.showingFiles = mode == .files
+        session.showingTerminal = mode == .terminal
     }
 
     /// A separate guest PTY, independent of the desktop processes.
     /// Keep it alive when returning to the desktop so commands/history survive.
     public func toggleTerminal(_ session: ComputerSession) async {
-        guard session.computer.hasDesktop, session.phase == .running,
-              !session.openingTerminal, let runtime = session.container else { return }
+        guard session.computer.hasDesktop, session.phase == .running, !session.openingTerminal, session.runtime != nil else { return }
         if session.showingTerminal {
             session.showingTerminal = false
             return
         }
-        session.openingTerminal = true
-        defer { session.openingTerminal = false }
-        do {
-            if session.terminal == nil {
-                let terminal = GuestTerminal()
-                session.terminal = terminal
-                try await connectTerminal(terminal, session: session, runtime: runtime)
-                guard session.phase == .running, session.container === runtime else { return }
-            }
-            session.showingTerminal = true
-        } catch {
-            if session.phase == .running, session.container === runtime {
-                session.terminal = nil
-                self.error = "Could not open the terminal: \(error.localizedDescription)"
-            }
-        }
+        await selectDisplay(.terminal, in: session)
     }
 
     func connectTerminal(_ terminal: GuestTerminal, session: ComputerSession, runtime: ContainerComputer) async throws {
@@ -778,13 +644,13 @@ public enum ComputerDisplayMode: String {
     }
 
     private func reconnectTerminal(_ terminal: GuestTerminal, session: ComputerSession, runtime: ContainerComputer) async {
-        guard session.container === runtime, session.terminal === terminal,
+        guard session.runtime === runtime, session.terminal === terminal,
               session.phase == .running || session.phase == .starting else { return }
         terminal.reconnect()
         do {
             try await connectTerminal(terminal, session: session, runtime: runtime)
         } catch {
-            guard session.container === runtime, session.phase == .running else { return }
+            guard session.runtime === runtime, session.phase == .running else { return }
             terminal.view.feed(text: "\r\nCould not reopen the shell: \(error.localizedDescription)\r\nPress Return to try again.\r\n")
             terminal.retryConnection = { [weak self, weak terminal, weak session, weak runtime] in
                 guard let self, let terminal, let session, let runtime else { return }
@@ -792,16 +658,6 @@ public enum ComputerDisplayMode: String {
                 Task { await self.reconnectTerminal(terminal, session: session, runtime: runtime) }
             }
         }
-    }
-
-    func openSSHTerminal(_ session: ComputerSession, runtime: SSHComputer) async throws {
-        session.terminalConnection?.close()
-        let terminal = GuestTerminal()
-        let connection = SSHTerminalConnection(connection: runtime.connection, terminal: terminal)
-        try await connection.start()
-        guard session.sshRuntime === runtime else { connection.close(); return }
-        session.terminalConnection = connection
-        session.terminal = terminal
     }
 
     /// Signs in with the new address and sign-in before keeping them, so a mistake leaves the old ones.
@@ -915,20 +771,22 @@ public enum ComputerDisplayMode: String {
 
     public func remove(_ session: ComputerSession) {
         guard !storageCleaning, session.canDelete else { return }
-        if session.computer.kind == .localMac {
+        if session.computer.kind.behavior.deletionStopsComputer {
             let previousPhase = session.phase
+            let local = session.runtime as? LocalMacComputer
             session.phase = .stopping
-            session.localMac?.expectDisconnect(true)
+            local?.expectDisconnect(true)
             Task {
                 do {
                     if session.computer.localMacSetupRequested == true { try await removeLocalMacAccount(session.id) }
-                    session.localMac?.close(); session.localMac = nil
+                    local?.close()
+                    if session.runtime === local { session.runtime = nil }
                     try FileManager.default.trashItem(at: library.directory(for: session.id), resultingItemURL: nil)
                     sessions.removeAll { $0.id == session.id }
                     if selection == session.id { selection = sessions.first?.id }
                 } catch {
-                    session.localMac?.expectDisconnect(false)
-                    session.phase = previousPhase == .running && session.localMac?.isConnected != true
+                    local?.expectDisconnect(false)
+                    session.phase = previousPhase == .running && local?.isConnected != true
                         ? .failed(error.localizedDescription) : previousPhase
                     recordRemovalFailure(error)
                 }

@@ -504,6 +504,28 @@ extension ContainerComputer: ComputerRuntime {
         }) { try await display.surface.frame().image }
     }
 
+    /// A desktop once its machine is there; a shell container shows only its terminal.
+    @MainActor public func surface(in session: ComputerSession) -> ComputerSurface {
+        guard let display = session.display, display.machine != nil else { return .none }
+        return .display(display)
+    }
+
+    @MainActor public func makeFilesModel(computerID: UUID) -> ComputerFilesModel? {
+        ComputerFilesModel(service: GuestFiles(runtime: self), computerID: computerID)
+    }
+
+    /// A desktop's own terminal, separate from its desktop's processes. A shell container's terminal opened when
+    /// it started and reconnects by itself.
+    @MainActor public func openTerminal(in session: ComputerSession, store: ComputerStore) async throws {
+        guard session.computer.hasDesktop else { return }
+        let terminal = GuestTerminal()
+        session.terminal = terminal
+        do { try await store.connectTerminal(terminal, session: session, runtime: self) } catch {
+            if session.phase == .running, session.runtime === self { session.terminal = nil }
+            throw error
+        }
+    }
+
     /// The guest serves its own screen: the Mac's view of it cannot be captured.
     @MainActor public func liveScreen(in session: ComputerSession) -> ComputerLiveScreen? {
         guard let display = session.display else { return nil }
@@ -558,12 +580,17 @@ extension ContainerComputer: ComputerRuntime {
 }
 
 struct ContainerKindBehavior: ComputerKindBehavior {
-    let capabilities = ComputerResourceCapabilities(resourceEditing: true, diskGrowth: false)
+    let capabilities = ComputerKindCapabilities(resourceEditing: true, terminalAndFiles: true, imageUpgrade: true)
     /// Clients make containers, so they may delete them too.
     let clientService: ComputerClientService? = ComputerClientService(deletion: true)
 
     /// One whose stop failed is started again.
     @MainActor func makeRuntime(for session: ComputerSession, in store: ComputerStore) async throws -> any ComputerRuntime {
-        session.container ?? ContainerComputer()
+        session.runtime as? ContainerComputer ?? ContainerComputer()
+    }
+
+    func idleMessage(for computer: Computer, phase: ComputerPhase) -> String {
+        guard !computer.hasDesktop else { return Self.desktopIdleMessage(phase) }
+        return phase.busy ? "Opening the terminal…" : "Start this computer to open its terminal."
     }
 }

@@ -23,7 +23,7 @@ extension ComputerStore {
 
     /// Computers whose disks Free Up Space can only reach by stopping them.
     public var storageRunningSessions: [ComputerSession] {
-        sessions.filter { $0.container != nil || $0.virtual != nil }
+        sessions.filter(\.runsFromDisks)
     }
 
     /// Without `stopRunning`, running computers keep going and their disks are left alone.
@@ -55,7 +55,7 @@ extension ComputerStore {
             } catch { storageError = error.localizedDescription }
             // Restore the previously running set even if cleanup failed. Quitting
             // cancels maintenance, so it must never start guests again on shutdown.
-            for session in running where session.container == nil && session.virtual == nil && !Task.isCancelled {
+            for session in running where !session.runsFromDisks && !Task.isCancelled {
                 storageProgress = ("Restarting \(session.computer.name)…", 1)
                 await startComputer(session)
                 if session.phase != .running {
@@ -66,4 +66,10 @@ extension ComputerStore {
             catch { storageReport = nil; storageError = (storageError ?? "") + "\n" + error.localizedDescription }
         }
     }
+}
+
+extension ComputerSession {
+    /// Whether it runs from its disk images, as containers and virtual machines do, so their maintenance waits
+    /// for it to stop.
+    var runsFromDisks: Bool { runtime is ContainerComputer || runtime is VirtualComputer }
 }
