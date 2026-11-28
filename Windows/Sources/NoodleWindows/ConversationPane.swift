@@ -15,6 +15,8 @@ final class ConversationPane {
     private let title: TextBlock
     private let detail: TextBlock
     private let messages: ListView
+    /// The composer and Send, hidden while no conversation is shown.
+    private let composerBar: Grid
     private let composer: TextBox
     private let send: Button
     private var store: Store?
@@ -28,6 +30,7 @@ final class ConversationPane {
         title = Xaml.find(root, "Title")
         detail = Xaml.find(root, "Detail")
         messages = Xaml.find(root, "Messages")
+        composerBar = Xaml.find(root, "ComposerBar")
         composer = Xaml.find(root, "Composer")
         send = Xaml.find(root, "Send")
         composer.textChanged.addHandler { [weak self] _, _ in self?.draftChanged() }
@@ -42,6 +45,7 @@ final class ConversationPane {
         let name = conversation.title(among: store.agents)
         title.text = name
         detail.text = store.detail(of: conversation) ?? ""
+        composerBar.visibility = .visible
         let unavailable = store.composerUnavailableReason(for: conversation)
         composer.isEnabled = unavailable == nil
         composer.placeholderText = unavailable ?? "Message \(name)"
@@ -57,6 +61,7 @@ final class ConversationPane {
         messages.items.clear()
         composer.isEnabled = false
         send.isEnabled = false
+        composerBar.visibility = .collapsed
     }
 
     private func showMessages(scrollingToEnd: Bool) {
@@ -144,7 +149,7 @@ final class ConversationPane {
                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
       </StackPanel>
       <ListView x:Name="Messages" Grid.Row="1" SelectionMode="None" Padding="8,0,8,8"/>
-      <Grid Grid.Row="2" Padding="24,8,24,20" ColumnSpacing="8">
+      <Grid x:Name="ComposerBar" Grid.Row="2" Padding="24,8,24,20" ColumnSpacing="8" Visibility="Collapsed">
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="*"/>
           <ColumnDefinition Width="Auto"/>

@@ -67,7 +67,7 @@ final class MainWindow {
         if let item = selected ?? first {
             navigation.selectedItem = item
         } else {
-            conversation.showProblem("No bots yet.", detail: "Noodle reads bots from \(store.folder.path). Set NOODLE_DATA to read another folder.")
+            conversation.showProblem("No Bots", detail: "Your bots and their conversations will appear here.")
         }
     }
 
