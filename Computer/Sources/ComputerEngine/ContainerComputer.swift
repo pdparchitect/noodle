@@ -1,5 +1,6 @@
 // Runtime architecture follows ChatBotKit Studio (Apache-2.0): embedded
 // Containerization, vminit, journaled rootfs, and NAT with guest DHCP.
+import ComputerBridge
 import ComputerCore
 import Containerization
 import ContainerizationError
@@ -480,10 +481,86 @@ extension ContainerComputer: ComputerRuntime {
         get { nil }
         set {}
     }
+
+    @MainActor public func openShell() async throws -> any ComputerShell {
+        let id = UUID(), io = GuestTerminalIO()
+        let process = try await makeProviderTerminal(io: io, id: id)
+        return ContainerShell(id: id, io: io, process: process, runtime: self)
+    }
+
+    @MainActor public func transfer(_ direction: ComputerFileTransfer, path: String, staging: URL) async throws -> (path: String, bytes: Int64) {
+        let files = GuestFiles(runtime: self)
+        return try await direction.run(path: path, staging: staging, upload: { try await files.upload($0, to: $1) },
+                                       download: { try await files.download($0, to: $1) })
+    }
+
+    /// A desktop shows its screen; a shell container shows its shell.
+    @MainActor public func hasScreen(in session: ComputerSession) -> Bool { session.display != nil }
+
+    @MainActor public func previewImage(in session: ComputerSession, store: ComputerStore) async throws -> Data? {
+        guard let display = session.display else { throw ComputerError("This computer has no display.") }
+        return await ComputerPreviewSnapshot.capture(valid: {
+            session.phase == .running && session.display === display && store.sessions.contains(where: { $0 === session })
+        }) { try await display.surface.frame().image }
+    }
+
+    /// The guest serves its own screen: the Mac's view of it cannot be captured.
+    @MainActor public func liveScreen(in session: ComputerSession) -> ComputerLiveScreen? {
+        guard let display = session.display else { return nil }
+        return ComputerLiveScreen(key: "display:\(session.id)", capture: {
+            try await display.surface.frame()
+        }, apply: { input in
+            try await display.surface.send(input)
+        })
+    }
+}
+
+/// A client's shell in the container: its own PTY, separate from the app's terminal, sharing the computer's files.
+@MainActor final class ContainerShell: ReplayedShell {
+    let id: UUID
+    private let io: GuestTerminalIO
+    private let process: LinuxProcess
+    private let runtime: ContainerComputer
+    var replay = TerminalReplay()
+    private(set) var exited = false
+    private var outputTask: Task<Void, Never>?
+    private var exitTask: Task<Void, Never>?
+
+    init(id: UUID, io: GuestTerminalIO, process: LinuxProcess, runtime: ContainerComputer) {
+        self.id = id; self.io = io; self.process = process; self.runtime = runtime
+        outputTask = Task { [weak self] in
+            for await data in io.received { self?.replay.append(data) }
+        }
+        exitTask = Task { [weak self] in
+            _ = try? await process.wait()
+            self?.exited = true
+            try? await process.delete()
+            io.finish()
+        }
+    }
+
+    func write(_ data: Data) async throws { io.send(data) }
+
+    func resize(columns: Int, rows: Int) async throws {
+        try await process.resize(to: .init(width: UInt16(clamping: columns), height: UInt16(clamping: rows)))
+    }
+
+    func runsCommand() async -> Bool? { await runtime.providerTerminalRunsCommand(id) }
+
+    func close() async {
+        exited = true
+        try? await process.kill(.kill)
+        try? await process.delete()
+        io.finish(); outputTask?.cancel(); exitTask?.cancel()
+    }
+
+    deinit { outputTask?.cancel(); exitTask?.cancel(); io.finish() }
 }
 
 struct ContainerKindBehavior: ComputerKindBehavior {
     let capabilities = ComputerResourceCapabilities(resourceEditing: true, diskGrowth: false)
+    /// Clients make containers, so they may delete them too.
+    let clientService: ComputerClientService? = ComputerClientService(deletion: true)
 
     /// One whose stop failed is started again.
     @MainActor func makeRuntime(for session: ComputerSession, in store: ComputerStore) async throws -> any ComputerRuntime {

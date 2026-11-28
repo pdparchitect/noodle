@@ -43,10 +43,21 @@ extension SSHComputer: ComputerRuntime {
         close()
         return true
     }
+
+    public func openShell() async throws -> any ComputerShell { try await SSHClientShell.open(on: connection) }
+
+    public func transfer(_ direction: ComputerFileTransfer, path: String, staging: URL) async throws -> (path: String, bytes: Int64) {
+        let files = SSHFileService(connection: connection)
+        defer { Task { await files.close() } }
+        return try await direction.run(path: path, staging: staging, upload: { try await files.upload($0, to: $1, progress: { _ in }) },
+                                       download: { try await files.download($0, to: $1) })
+    }
 }
 
 struct SSHKindBehavior: ComputerKindBehavior {
     let capabilities = ComputerResourceCapabilities(resourceEditing: false, diskGrowth: false)
+    /// There is no screen, so a live view shows a shell, as for a shell container.
+    let clientService: ComputerClientService? = ComputerClientService()
 
     /// Signs in, trusting the server's key at its first sign-in.
     @MainActor func makeRuntime(for session: ComputerSession, in store: ComputerStore) async throws -> any ComputerRuntime {
@@ -128,36 +139,28 @@ struct SSHKindBehavior: ComputerKindBehavior {
     }
 }
 
-/// A client's shell on the server, with its output kept for reading back.
-@MainActor final class SSHProviderTerminal {
-    let computerID: UUID
-    let owner: String
-    let connection: SSHConnection
+/// A client's shell on the server, its own SSH channel, with its output kept for reading back.
+@MainActor final class SSHClientShell: ReplayedShell {
+    let id = UUID()
     var replay = TerminalReplay()
-    var exited = false
-    var touched = Date()
-    var opened = Date()
-    /// The person's own terminal, never closed for being idle.
-    var person = false
+    private(set) var exited = false
     private var channel: Channel?
 
-    private init(computerID: UUID, owner: String, connection: SSHConnection) {
-        self.computerID = computerID; self.owner = owner; self.connection = connection
-    }
+    private init() {}
 
-    static func open(computerID: UUID, owner: String, connection: SSHConnection) async throws -> SSHProviderTerminal {
-        let terminal = SSHProviderTerminal(computerID: computerID, owner: owner, connection: connection)
-        terminal.channel = try await SSHShell.open(on: connection, columns: 120, rows: 30, output: { [weak terminal] data in
-            Task { @MainActor in terminal?.replay.append(data) }
-        }, exited: { [weak terminal] in
-            Task { @MainActor in terminal?.exited = true }
+    static func open(on connection: SSHConnection) async throws -> SSHClientShell {
+        let shell = SSHClientShell()
+        shell.channel = try await SSHShell.open(on: connection, columns: 120, rows: 30, output: { [weak shell] data in
+            Task { @MainActor in shell?.replay.append(data) }
+        }, exited: { [weak shell] in
+            Task { @MainActor in shell?.exited = true }
         })
-        return terminal
+        return shell
     }
 
-    func write(_ data: Data) { if let channel { SSHShell.write(data, to: channel) } }
-    func resize(columns: Int, rows: Int) { if let channel { SSHShell.resize(channel, columns: columns, rows: rows) } }
-    func close() { exited = true; channel?.close(promise: nil); channel = nil }
+    func write(_ data: Data) async throws { if let channel { SSHShell.write(data, to: channel) } }
+    func resize(columns: Int, rows: Int) async throws { if let channel { SSHShell.resize(channel, columns: columns, rows: rows) } }
+    func close() async { exited = true; channel?.close(promise: nil); channel = nil }
 }
 
 /// The server's files over SFTP, for the same browser, preview, import, export and drag workflows the other computers use.
