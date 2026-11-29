@@ -9,6 +9,9 @@ Quitting asks first, since devices cannot reach the Hub until it opens again. Us
 token use and cost for the Hub's bots, by bot, user, harness or model, for everyone or one user. The first launch opens on a welcome that ends in
 pairing your first device.
 
+The same Hub also runs without a window, on Linux, the Mac and Windows, as
+[Noodle Server](../Server/README.md).
+
 In Settings, Users lists the people who can use the Hub, and Plans decides which
 harnesses each plan lends. Every user is on one plan. New users start on Default,
 which lends nothing until you add harnesses to it.

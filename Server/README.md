@@ -2,13 +2,16 @@
 
 [![macOS 26 ZIP](https://img.shields.io/badge/macOS_26-ZIP-0A84FF?logo=apple&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-macos-arm64.zip) [![Linux arm64](https://img.shields.io/badge/Linux-arm64-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-linux-arm64.tar.gz) [![Linux x86_64](https://img.shields.io/badge/Linux-x86__64-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-linux-x86_64.tar.gz) [![Windows arm64](https://img.shields.io/badge/Windows-arm64-0078D4?logo=windows&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-windows-arm64.zip) [![Windows x86_64](https://img.shields.io/badge/Windows-x86__64-0078D4?logo=windows&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-windows-x86_64.zip)
 
-A Noodle Hub for Linux, the Mac and Windows. It runs bots for the people you list in one file, on the
-Claude Code and Codex you install, with your sign-ins kept on the server. Each bot works in a
-sandbox of its own, and sees nothing of the server, of you or of anyone else's bots.
+Noodle Server is [Noodle Hub](../Hub/README.md) without its window, for Linux, the Mac and
+Windows. It is the same Hub that runs in a Mac's menu bar, but you set it up in one file and run it
+with commands: on Linux as a service that starts with the machine, on a Mac or Windows in a
+Terminal or PowerShell window. It runs bots for the people you list in that file, on the Claude Code
+and Codex you install, with your sign-ins kept on the server. Each bot works in a sandbox of its
+own, and sees nothing of the server, of you or of anyone else's bots.
 
 The people you invite chat with their bots from Noodle on a Mac, Noodle Mobile and Noodle
-Terminal, as they would with a Noodle Hub. Computers, browsers, noodlets and calls stay with
-Noodle Hub on a Mac. Devices away from home are not told about new replies yet.
+Terminal, the same way as with Noodle Hub in the menu bar. Computers, browsers, noodlets and
+calls stay with Noodle Hub on a Mac. Devices away from home are not told about new replies yet.
 
 ## Quick setup
 
@@ -161,7 +164,9 @@ port 38415 to the server and set `address` in the file to the name or address th
 ## On a Mac
 
 Noodle Server also runs on a Mac with Apple silicon and macOS 26 or later, in a Terminal window,
-while you are signed in to the Mac. Each bot works in a sandbox of its own there too.
+while you are signed in to the Mac. Each bot works in a sandbox of its own there too. To run the
+Hub from the menu bar instead, with computers, browsers, noodlets and calls, use
+[Noodle Hub](../Hub/README.md).
 
 Download [Noodle Server for the Mac](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-macos-arm64.zip)
 and unzip it. Install Claude Code, Codex or both with their own installers rather than npm, then

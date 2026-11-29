@@ -264,8 +264,8 @@ plans lend. Its bots are restricted bots, with the same limits and the same gaps
 
 ## Noodle Server
 
-[Noodle Server](../Server/README.md) is a Noodle Hub for Linux, the Mac and Windows: everything
-above about a Hub applies to it too. It runs its bots in a sandbox it makes itself.
+[Noodle Server](../Server/README.md) is Noodle Hub without its window, for Linux, the Mac and
+Windows: everything above about a Hub applies to it too. It runs its bots in a sandbox it makes itself.
 
 - **On Linux and the Mac, a bot sees only its own.** It can change only its own workspace, and read
   only the system's programs and the harness it runs on. The server's other data, your home

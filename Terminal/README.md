@@ -2,9 +2,13 @@
 
 [![macOS 26 ZIP](https://img.shields.io/badge/macOS_26-ZIP-0A84FF?logo=apple&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/terminal-latest/Noodle-Terminal-arm64.zip) [![Linux arm64](https://img.shields.io/badge/Linux-arm64-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/terminal-latest/Noodle-Terminal-linux-arm64.tar.gz) [![Linux x86_64](https://img.shields.io/badge/Linux-x86__64-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/terminal-latest/Noodle-Terminal-linux-x86_64.tar.gz) [![Windows arm64](https://img.shields.io/badge/Windows-arm64-0078D4?logo=windows&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/terminal-latest/Noodle-Terminal-windows-arm64.zip) [![Windows x86_64](https://img.shields.io/badge/Windows-x86__64-0078D4?logo=windows&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/terminal-latest/Noodle-Terminal-windows-x86_64.zip)
 
-Chat with the bots and groups on your Noodle Hub from Terminal on your Mac, without the
-Noodle app. One conversation fills the window, newest message at the bottom, with the
-message field under it. Everything else is a command: type `/` to see them.
+Noodle Terminal is Noodle, in a terminal. You chat with the bots and groups on your Noodle
+Hub as you do in Noodle on a Mac or in Noodle Mobile, but in a terminal window instead of an
+app window, on macOS, Linux and Windows. It works with Noodle Server just as it does with
+Noodle Hub.
+
+One conversation fills the window, newest message at the bottom, with the message field
+under it. Everything else is a command: type `/` to see them.
 
 ## Installing
 
