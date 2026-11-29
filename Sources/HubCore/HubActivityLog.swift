@@ -26,6 +26,8 @@ public struct HubActor: Sendable {
     }
 
     public static let thisMac = HubActor(who: "This Mac", user: nil)
+    /// Noodle Server itself, and its admin's `noodled` commands.
+    public static let server = HubActor(who: "The server", user: nil)
 }
 
 /// The Activity window's record, kept for 90 days. Appended a line at a time, so a busy Hub
@@ -52,6 +54,8 @@ public struct HubActor: Sendable {
 
     public func record(who: String, what: String, refusal: String? = nil, users: Set<UUID>) {
         let entry = HubActivityEntry(id: UUID(), date: now(), who: who, what: what, refusal: refusal, users: users)
+        // In the system's log too, for whoever looks after the Hub without opening Noodle.
+        if let refusal { HubLog.access.warning("\(who): \(what), refused: \(refusal)") } else { HubLog.access.notice("\(who): \(what)") }
         entries.append(entry)
         if trim() {
             rewrite()

@@ -65,6 +65,7 @@ import NoodleRuntime
         usage = UsageHistory(url: root.appendingPathComponent("usage.sqlite"))
         access = HubAccess(url: root.appendingPathComponent("access.json"))
         access.log = HubActivityLog(url: root.appendingPathComponent("activity.jsonl"))
+        access.actLocally(as: .server)
         try ServerAccess.apply(configuration, to: access, profiles: repository.harnessProfiles)
         placement.access = access
         tokenLimits = HubTokenLimits(access: access, usage: usage)

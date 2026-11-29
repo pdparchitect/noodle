@@ -150,6 +150,10 @@ public final class AgentRuntimeCoordinator {
     private(set) var snapshots: [UUID: AgentRuntimeSnapshot] = [:] {
         didSet {
             activity.recordSnapshots(snapshots.filter { oldValue[$0.key] != $0.value })
+            for (id, snapshot) in snapshots where snapshot.phase == .failed
+                && (oldValue[id]?.phase != .failed || oldValue[id]?.detail != snapshot.detail) {
+                onFailed?(id, snapshot.detail)
+            }
             // A turn cut short by a restart, stop or crash counts as activity too.
             let leftWork = oldValue.filter { $0.value.phase == .working && snapshots[$0.key]?.phase != .working }
             if !leftWork.isEmpty {
@@ -266,6 +270,8 @@ public final class AgentRuntimeCoordinator {
     @ObservationIgnored public var onSignInRequired: (@MainActor (UUID) -> Void)?
     /// Called once each time a bot pauses until Kick for a reported failure other than sign-in.
     @ObservationIgnored public var onPaused: (@MainActor (UUID) -> Void)?
+    /// Called when a bot cannot run, with why, as its status says it; again when the reason changes.
+    @ObservationIgnored public var onFailed: (@MainActor (UUID, String) -> Void)?
     /// Called with the line to show in the bot's conversation when it moves to another harness, or back to its own.
     @ObservationIgnored public var onHarnessSwitch: (@MainActor (UUID, String) -> Void)?
     /// Bots running on another harness because their own ran out of usage. Runtime state only:

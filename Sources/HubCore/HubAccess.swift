@@ -179,6 +179,9 @@ public struct HubCallPush: Codable, Hashable, Sendable {
     /// Who the changes being made now are made by.
     @ObservationIgnored public private(set) var actor = HubActor.thisMac
 
+    /// Who makes the changes no device asked for: This Mac, unless the Hub runs somewhere else, such as a server.
+    public func actLocally(as actor: HubActor) { self.actor = actor }
+
     private struct Stored: Codable {
         var users: [HubUser]
         var plans: [HubPlan]

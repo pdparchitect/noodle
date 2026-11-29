@@ -455,10 +455,15 @@ import os
         }
         // The bots a device hosts are online while it follows the Hub.
         bots?.hostsChanged()
+        // Named as they are now, since a device can leave the Hub while it is connected.
+        let device = access.device(for: stream.peer)
+        let who = device.map { "\(access.user(for: $0)?.name ?? "Someone") on \($0.name)" } ?? "A device"
+        HubLog.link.notice("\(who) connected")
         stream.onClose { [weak self] in
             Task { @MainActor in
                 self?.streams[id] = nil
                 self?.bots?.hostsChanged()
+                HubLog.link.notice("\(who) disconnected")
             }
         }
     }
@@ -1249,8 +1254,22 @@ private final class LinkGate: @unchecked Sendable {
         }
     }
 
+    /// When each key turned away was last named in the log.
+    private var named: [LinkPublicKey: Date] = [:]
+
     @Sendable func admits(_ key: LinkPublicKey) -> Bool {
-        lock.withLock { keys.contains(key) || invitations[key].map { $0 > Date() } ?? false }
+        let (admitted, name) = lock.withLock { () -> (Bool, Bool) in
+            if keys.contains(key) || invitations[key].map({ $0 > Date() }) ?? false { return (true, false) }
+            // A stranger knocking shows, but one knocking again and again names itself at most once an hour, and
+            // a crowd of them cannot grow this without end.
+            let now = Date()
+            if named.count > 1_000 { named = named.filter { now.timeIntervalSince($0.value) < 3_600 } }
+            guard named[key].map({ now.timeIntervalSince($0) >= 3_600 }) ?? (named.count <= 1_000) else { return (false, false) }
+            named[key] = now
+            return (false, true)
+        }
+        if name { HubLog.link.warning("Turned away a device that is not paired, with key \(key.fingerprint)") }
+        return admitted
     }
 }
 

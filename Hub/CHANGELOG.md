@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- The Hub writes to the Mac's log (Console, or `log stream --predicate 'subsystem ENDSWITH ".hub"'`) what its Activity window keeps, refusals included, and also each device connecting and disconnecting, any device that is not paired being turned away, named by its key's fingerprint and at most once an hour, and each bot that cannot run, whose it is and why. Tokens and what anyone says are never written.
+
 ## [0.62.0] - 2026-11-27
 
 ### Added

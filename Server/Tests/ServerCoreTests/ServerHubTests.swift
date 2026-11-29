@@ -1,6 +1,7 @@
 import Foundation
 import HubCore
 import HubLink
+import HubWire
 @testable import ServerCore
 import XCTest
 
@@ -44,6 +45,79 @@ import XCTest
         XCTAssertEqual(try hub.placement.group(forBot: UUID()), cgroup.appendingPathComponent("bots/nobody", isDirectory: true))
     }
     #endif
+
+    /// Whoever looks after the server finds in its log who paired, connected and left, what was refused, and
+    /// what the server did itself, without opening Noodle.
+    func testTheLogSaysWhoCameWentAndWasRefused() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("noodled-\(UUID())")
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let lines = LogLines()
+        HubLog.sink = { category, level, line in lines.append("\(category) \(level.rawValue): \(line)") }
+        addTeardownBlock { HubLog.sink = nil }
+        var configuration = try ServerConfiguration(yaml: "data: \(root.appendingPathComponent("Data").path)\nusers:\n  Ada: {}\n")
+        configuration.port = 0
+        #if os(Linux) || os(Windows)
+        let listen = QUICListener.listen(certificates: root.appendingPathComponent("Certificates"))
+        #else
+        let listen = LinkServer.listen
+        #endif
+        let hub = try ServerHub(configuration: configuration, listen: listen)
+        try await hub.start()
+        addTeardownBlock { await MainActor.run { hub.stop() } }
+        guard case .listening = hub.link.state else { throw XCTSkip("Could not listen: \(hub.link.state)") }
+
+        // What the server does itself, as `noodled invite` does, is the server's, not a Mac's.
+        let ada = try XCTUnwrap(hub.access.users.first { $0.name == "Ada" })
+        let invitation = hub.link.invite(ada)
+        XCTAssertEqual(hub.access.log?.entries.last?.who, "The server")
+        try await lines.wait(for: "access notice: The server: Invited a device for Ada")
+
+        let device = HubPairing(directory: root.appendingPathComponent("Device"), deviceName: "Mac")
+        await device.join(invitation.url().absoluteString)
+        XCTAssertNil(device.error)
+        try await lines.wait(for: "access notice: Invitation from The server: Paired “Mac” for Ada")
+
+        // Following the Hub, as Noodle does, is being connected; letting go is leaving.
+        let identity = try LinkIdentity.loadOrCreate(at: root.appendingPathComponent("Ada's key"))
+        hub.access.addDevice(named: "Phone", key: identity.publicKey, for: ada, at: Date())
+        let subscription = try await LinkClient.subscribe(LinkProtocol.encode(.subscribe), identity: identity,
+                                                          hubKey: invitation.hubKey, endpoints: invitation.endpoints)
+        try await subscription.heard()
+        try await lines.wait(for: "link notice: Ada on Phone connected")
+        subscription.cancel()
+        try await lines.wait(for: "link notice: Ada on Phone disconnected")
+
+        // A key the server does not know is turned away and named, so a stranger knocking shows.
+        let stranger = try LinkIdentity.loadOrCreate(at: root.appendingPathComponent("Stranger's key"))
+        _ = try? await LinkClient.exchange(LinkProtocol.encode(.status), identity: stranger, hubKey: invitation.hubKey,
+                                           endpoints: invitation.endpoints, timeout: .seconds(3))
+        try await lines.wait(for: "link warning: Turned away a device that is not paired, with key \(stranger.publicKey.fingerprint)")
+    }
+
+    /// A bot that cannot run says why in the log, with whose it is, where the server's admin looks first.
+    func testABotThatCannotRunSaysWhyInTheLog() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("noodled-\(UUID())")
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let lines = LogLines()
+        HubLog.sink = { category, level, line in lines.append("\(category) \(level.rawValue): \(line)") }
+        addTeardownBlock { HubLog.sink = nil }
+        let missing = root.appendingPathComponent("not-installed/claude").path
+        let hub = try ServerHub(configuration: ServerConfiguration(yaml: """
+        data: \(root.appendingPathComponent("Data").path)
+        harnesses:
+          claude-code: \(missing)
+        plans:
+          Family:
+            harnesses: [claude-code]
+        users:
+          Ada:
+            plan: Family
+        """), listen: { _, _, _, _ in throw LinkError("Not listening in this test.") })
+        try hub.bots.start()
+        let ada = try XCTUnwrap(hub.access.users.first { $0.name == "Ada" })
+        _ = try hub.bots.create(LinkBotDraft(name: "Alfred", provider: "claude-code"), for: ada)
+        try await lines.wait(containing: "bots warning: Alfred, Ada’s bot, could not run: ")
+    }
 
     /// The file's heartbeat is what the server's bots run on, whatever was set before.
     func testBotsRunOnTheFilesHeartbeat() throws {
@@ -112,5 +186,29 @@ import XCTest
         } catch {
             XCTAssertEqual(error.localizedDescription, "This Noodle Hub does not keep computers.")
         }
+    }
+}
+
+/// Lines the Hub wrote to its log, as a test reads them.
+private final class LogLines: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lines: [String] = []
+
+    func append(_ line: String) { lock.withLock { lines.append(line) } }
+
+    /// Waits until `line` is written, failing with what was written instead.
+    func wait(for line: String, within seconds: Double = 10) async throws {
+        let deadline = Date().addingTimeInterval(seconds)
+        while !lock.withLock({ lines.contains(line) }), Date() < deadline { try await Task.sleep(for: .milliseconds(50)) }
+        let written = lock.withLock { lines }
+        XCTAssertTrue(written.contains(line), "“\(line)” was not written; the log has:\n" + written.joined(separator: "\n"))
+    }
+
+    /// Waits until a line with `part` in it is written.
+    func wait(containing part: String, within seconds: Double = 10) async throws {
+        let deadline = Date().addingTimeInterval(seconds)
+        while !lock.withLock({ lines.contains { $0.contains(part) } }), Date() < deadline { try await Task.sleep(for: .milliseconds(50)) }
+        let written = lock.withLock { lines }
+        XCTAssertTrue(written.contains { $0.contains(part) }, "nothing with “\(part)” was written; the log has:\n" + written.joined(separator: "\n"))
     }
 }

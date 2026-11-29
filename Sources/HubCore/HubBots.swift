@@ -171,6 +171,12 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         runtime.remoteAgentIDs.formUnion(agents.map(\.id).filter { access.host(ofBot: $0) != nil })
         // Suspended before the Hub last quit, so they stay held from the start.
         applySuspensions(agents)
+        // Whoever looks after the Hub sees why a bot cannot run without asking its owner for its status.
+        runtime.onFailed = { [weak self] id, reason in
+            guard let self, let agent = try? self.repository.loadAgents().first(where: { $0.id == id }) else { return }
+            let owner = self.access.owner(ofBot: id).flatMap { owner in self.access.users.first { $0.id == owner } }
+            HubLog.bots.warning("\(agent.displayName), \(owner.map { "\($0.name)’s" } ?? "nobody’s") bot, could not run: \(reason)")
+        }
         let now = Date()
         // As on a Mac: a bot's first heartbeat counts from what was last said to it, or else from when it was made.
         runtime.seedHeartbeatActivity(for: agents, conversations: (try? repository.loadConversations()) ?? []) { id in
