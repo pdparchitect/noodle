@@ -54,6 +54,44 @@ final class ServerLoginsTests: XCTestCase {
         XCTAssertTrue(settings.contains("cli_auth_credentials_store = \"file\""), settings)
     }
 
+    /// A bot's copy of its login holds no refresh token, so a copy taken from the bot works only until its access
+    /// token expires. The login keeps it, so the server renews the login itself and the bot gets the new access token.
+    func testABotsCopyHoldsNoRefreshTokenAndTheServerRenewsItsLogin() throws {
+        #if os(Windows)
+        throw XCTSkip("noodled cannot renew a login itself on Windows yet, so bots there keep the refresh token.")
+        #else
+        func fields(_ file: URL, _ object: String) throws -> [String: Any] {
+            let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+            return try XCTUnwrap(payload[object] as? [String: Any])
+        }
+        try signIn(.claudeCode)
+        let claude = try logins.login(.claudeCode, profile: nil)
+        let loginHome = logins.profiles.loginHome(claude)
+        try logins.prepare(.claudeCode, login: claude, workspace: workspace)
+        let copy = workspace.appendingPathComponent(".noodle/home/.claude/.credentials.json")
+        XCTAssertEqual(try fields(copy, "claudeAiOauth")["accessToken"] as? String, "token-default")
+        XCTAssertEqual(try fields(copy, "claudeAiOauth")["refreshToken"] as? String, "")
+        XCTAssertEqual(try fields(logins.profiles.accountHome(claude).appendingPathComponent(".credentials.json"), "claudeAiOauth")["refreshToken"] as? String, "r")
+        var spent: String?
+        XCTAssertTrue(try RestrictedHarnessStorage.refreshLogin(provider: .claudeCode, workspace: workspace, loginHome: loginHome) { login in
+            spent = ((try? JSONSerialization.jsonObject(with: login) as? [String: Any])?["claudeAiOauth"] as? [String: Any])?["refreshToken"] as? String
+            return Data(#"{"claudeAiOauth":{"accessToken":"renewed","refreshToken":"r2","expiresAt":4102444800000}}"#.utf8)
+        })
+        XCTAssertEqual(spent, "r", "The server renews with the refresh token the login keeps")
+        try RestrictedHarnessStorage.exchange(provider: .claudeCode, workspace: workspace, loginHome: loginHome)
+        XCTAssertEqual(try fields(copy, "claudeAiOauth")["accessToken"] as? String, "renewed")
+        XCTAssertEqual(try fields(copy, "claudeAiOauth")["refreshToken"] as? String, "")
+
+        try signIn(.codex)
+        let codex = try logins.login(.codex, profile: nil)
+        try logins.prepare(.codex, login: codex, workspace: workspace)
+        XCTAssertEqual(try fields(workspace.appendingPathComponent(".noodle/home/.codex/auth.json"), "tokens") as? [String: String],
+                       ["access_token": "a", "refresh_token": ""])
+        XCTAssertEqual(try fields(logins.profiles.accountHome(codex).appendingPathComponent("auth.json"), "tokens") as? [String: String],
+                       ["access_token": "a", "refresh_token": "r"])
+        #endif
+    }
+
     func testABotOnALoginNobodySignedInToSaysHowToSignIn() throws {
         XCTAssertThrowsError(try logins.prepare(.claudeCode, login: try logins.login(.claudeCode, profile: "Work"), workspace: workspace)) {
             XCTAssertEqual($0.localizedDescription,

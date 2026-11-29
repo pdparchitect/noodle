@@ -22,8 +22,7 @@ public enum RestrictedHarnessStorage {
 
     public static func prepare(provider: HarnessProvider, workspace: URL, loginHome: URL, settingsHome: URL? = nil,
                                now: Date = Date(),
-                               secret: (String, String) throws -> Data? = readSecret,
-                               writeSecret: ((String, String, Data) throws -> Void)? = nil) throws {
+                               secret: (String, String) throws -> Data? = readSecret) throws {
         _ = try WorkspaceMailbox(workspace: workspace, path: ".noodle/home", create: true)
         _ = try WorkspaceMailbox(workspace: workspace, path: ".noodle/tmp", create: true)
         guard provider != .apple else { return }
@@ -45,8 +44,8 @@ public enum RestrictedHarnessStorage {
             try destination.writeData(data, named: name)
             try runtime.writeData(fingerprint, named: stamp)
         }
-        func share(_ name: String, from origin: SharedLogin.Origin = .file, writeBack: ((Data) throws -> Data?)? = nil) throws {
-            guard try shared.exchange(name, from: origin, destination: destination, runtime: runtime, writeBack: writeBack)
+        func share(_ name: String, from origin: SharedLogin.Origin = .file) throws {
+            guard try shared.exchange(name, from: origin, destination: destination, runtime: runtime)
             else { throw missing(provider) }
         }
         func sourceData(_ name: String, in home: URL? = nil) throws -> Data? {
@@ -59,10 +58,7 @@ public enum RestrictedHarnessStorage {
             // CLI prefers this exact Keychain item, with a file fallback.
             guard let data = try secret("Claude Code-credentials", NSUserName()) ?? sourceData(".credentials.json"),
                   let login = try claudeLogin(data) else { throw missing(provider) }
-            try withoutActuallyEscaping(secret) { secret in
-                try share(".credentials.json", from: .item(login),
-                          writeBack: writeSecret.map { claudeWriteBack(over: login, secret: secret, write: $0) })
-            }
+            try share(".credentials.json", from: .item(login))
         case .codex, .grokBuild:
             try share("auth.json")
             if provider == .codex {
@@ -142,11 +138,9 @@ public enum RestrictedHarnessStorage {
     /// Hands a login a running bot refreshed to the login it shares, and the
     /// shared login to the bot. A Keychain login the person's own harness
     /// refreshed meanwhile replaces both, since its refresh spent the bot's token.
-    /// Given `writeSecret`, a bot's refresh goes into the Keychain item too, since
-    /// it spent the token the person's own harness holds there.
+    /// A bot on Claude Code or Codex holds no refresh token, so nothing it changes goes back.
     public static func exchange(provider: HarnessProvider, workspace: URL, loginHome: URL,
-                                secret: (String, String) throws -> Data? = { _, _ in nil },
-                                writeSecret: ((String, String, Data) throws -> Void)? = nil) throws {
+                                secret: (String, String) throws -> Data? = { _, _ in nil }) throws {
         guard let accountPath = accountPath(provider) else { return }
         let destination = try WorkspaceMailbox(workspace: workspace, path: ".noodle/home/" + accountPath)
         let runtime = try WorkspaceMailbox(workspace: AgentStorageLayout(workspace: workspace).package, path: "runtime")
@@ -156,32 +150,56 @@ public enum RestrictedHarnessStorage {
         case .antigravity: (try? secret("gemini", "antigravity")).flatMap(AntigravityProtocol.fileLogin)
         default: nil
         }
-        try withoutActuallyEscaping(secret) { secret in
-            let writeBack = provider == .claudeCode ? item.flatMap { login in
-                writeSecret.map { claudeWriteBack(over: login, secret: secret, write: $0) }
-            } : nil
-            for name in loginNames(provider) where shared.holds(name, runtime: runtime) {
-                _ = try shared.exchange(name, from: item.map { .item($0) } ?? .unknown, destination: destination, runtime: runtime,
-                                        writeBack: writeBack)
-            }
+        for name in loginNames(provider) where shared.holds(name, runtime: runtime) {
+            _ = try shared.exchange(name, from: item.map { .item($0) } ?? .unknown, destination: destination, runtime: runtime)
         }
     }
 
-    /// Replaces a running bot's login with `refresh`'s renewal of it, unless the bot
-    /// changed it meanwhile. The next exchange hands it on like the bot's own refresh.
-    public static func refreshLogin(provider: HarnessProvider, workspace: URL, refresh: (Data) throws -> Data?) throws -> Bool {
-        guard let accountPath = accountPath(provider), let name = loginNames(provider).first else { return false }
-        let copy = try WorkspaceMailbox(workspace: workspace, path: ".noodle/home/" + accountPath)
-        guard copy.contains(name) else { return false }
-        let login = try copy.read(name, limit: 1_048_576)
-        guard let renewed = try refresh(login), renewed != login else { return false }
-        var replaced = false
-        try copy.withLock(".refresh.lock", wait: true) {
-            guard try copy.read(name, limit: 1_048_576) == login else { return }
-            try copy.writeData(renewed, named: name)
-            replaced = true
+    /// Renews the Claude Code login the bot at `workspace` starts on with `refresh`, where
+    /// Noodle keeps it, unless it changed meanwhile. Bots hold no refresh token, so they
+    /// cannot renew it themselves; the next exchange hands each its new access token.
+    /// Given `writeSecret`, the renewal goes into the Keychain item too, since it spent
+    /// the token the item holds. A login nobody signed in to again is renewed, never replaced.
+    public static func refreshLogin(provider: HarnessProvider, workspace: URL, loginHome: URL,
+                                    secret: (String, String) throws -> Data? = { _, _ in nil },
+                                    writeSecret: ((String, String, Data) throws -> Void)? = nil,
+                                    refresh: (Data) throws -> Data?) throws -> Bool {
+        guard provider == .claudeCode, let accountPath = accountPath(provider), let name = loginNames(provider).first else { return false }
+        let shared = try SharedLogin(provider: provider, workspace: workspace, loginHome: loginHome, accountPath: accountPath)
+        // Where `prepare` takes the login from: the Keychain item, or else the login's own file.
+        let source = try? WorkspaceMailbox(workspace: loginHome, path: accountPath)
+        let file = source.flatMap { $0.contains(name) ? try? $0.read(name, limit: 1_048_576) : nil }
+        guard let item = try (secret("Claude Code-credentials", NSUserName()) ?? file).flatMap(claudeLogin) else { return false }
+        return try withoutActuallyEscaping(secret) { secret in
+            try shared.renew(name, from: .item(item), refresh: refresh,
+                             writeBack: writeSecret.map { claudeWriteBack(over: item, secret: secret, write: $0) })
         }
-        return replaced
+    }
+
+    /// Whether bots on `provider` get their login without its refresh token, which stays with
+    /// Noodle, so a login taken from a bot works only until its access token expires. Noodle
+    /// renews these logins itself: Claude Code's half an hour before it expires and Codex's
+    /// before Codex would. Not on Windows, where Noodle cannot renew them yet.
+    static func keepsRefreshToken(_ provider: HarnessProvider) -> Bool {
+        #if os(Windows)
+        false
+        #else
+        provider == .claudeCode || provider == .codex
+        #endif
+    }
+
+    /// The copy of `login` a bot gets: without the refresh token, for the harnesses whose
+    /// refresh token Noodle keeps. The field stays, empty, as Claude Code itself leaves it
+    /// once a refresh is refused. Anything else, or a login without one, is left as it is.
+    static func withoutRefreshToken(_ login: Data, provider: HarnessProvider) throws -> Data {
+        guard keepsRefreshToken(provider) else { return login }
+        let (object, key) = provider == .claudeCode ? ("claudeAiOauth", "refreshToken") : ("tokens", "refresh_token")
+        guard var payload = try? JSONSerialization.jsonObject(with: login) as? [String: Any],
+              var fields = payload[object] as? [String: Any], let token = fields[key],
+              !(token is NSNull), (token as? String)?.isEmpty != true else { return login }
+        fields[key] = ""
+        payload[object] = fields
+        return try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
     }
 
     /// Deletes the copy bots shared of one harness's login in `loginHome`. `root` is Noodle's storage.
@@ -195,8 +213,8 @@ public enum RestrictedHarnessStorage {
     /// Notes that the login the bot holds was refused. Starting again on it at once
     /// would only show the bot as ready, so `prepare` refuses it for a while: five
     /// minutes, twice as long after each further refusal of the same login, up to
-    /// four hours, and never past the moment its access token expires, when the
-    /// harness refreshes it. A new sign-in or another bot's refresh ends that at once.
+    /// four hours, and never past the moment its access token expires, when it is
+    /// renewed. A new sign-in or a renewal ends that at once.
     public static func loginFailed(provider: HarnessProvider, workspace: URL, now: Date = Date()) throws {
         let runtime = try WorkspaceMailbox(workspace: AgentStorageLayout(workspace: workspace).package, path: "runtime")
         let expiry = provider == .claudeCode ? claudeExpiry(workspace: workspace) : nil
@@ -299,7 +317,7 @@ public enum RestrictedHarnessStorage {
     }
 
     /// Replaces only the Claude.ai login in the item, and only while the item still
-    /// holds the login the bot refreshed from; a new sign-in there wins instead.
+    /// holds the login the renewal was made from; a new sign-in there wins instead.
     /// Returns the login now in the item.
     private static func claudeWriteBack(over login: Data, secret: @escaping (String, String) throws -> Data?,
                                         write: @escaping (String, String, Data) throws -> Void) -> (Data) throws -> Data? {
@@ -467,6 +485,8 @@ public enum RestrictedHarnessStorage {
     /// Every bot on one login holds a copy of it. Refresh tokens are single use,
     /// so the first copy to refresh spends the token the others hold. Whatever a
     /// bot refreshed is handed back here and reaches the others before they need it.
+    /// Bots on Claude Code and Codex hold no refresh token: Noodle renews their
+    /// login here, and each bot gets the renewal without it.
     private struct SharedLogin {
         enum Origin {
             case file
@@ -505,25 +525,11 @@ public enum RestrictedHarnessStorage {
             return String(decoding: stamp, as: UTF8.self).hasPrefix(key + ":")
         }
 
-        /// False when there is no login to share. `writeBack` takes a bot's refresh
-        /// of a Keychain login to the item and returns what the item now holds.
-        func exchange(_ name: String, from origin: Origin, destination: WorkspaceMailbox, runtime: WorkspaceMailbox,
-                      writeBack: ((Data) throws -> Data?)? = nil) throws -> Bool {
+        /// False when there is no login to share.
+        func exchange(_ name: String, from origin: Origin, destination: WorkspaceMailbox, runtime: WorkspaceMailbox) throws -> Bool {
             var result = false
             try copies.withLock(".lock", wait: true) {
-                let store: WorkspaceMailbox?
-                switch origin {
-                case .file: store = source
-                case .unknown: store = copies.contains(name) ? copies : source
-                case .item(let login):
-                    // A new sign-in, or the harness refreshing its own item, replaces the shared copy.
-                    if (try? copies.read(name + ".origin", limit: 256)) != tag(login) {
-                        try copies.writeData(login, named: name)
-                        try copies.writeData(tag(login), named: name + ".origin")
-                        HarnessLoginLog.logger.notice("login-from-item bot=\(bot, privacy: .public) harness=\(provider.rawValue, privacy: .public) login=\(HarnessLoginLog.fingerprint(login), privacy: .public)")
-                    }
-                    store = copies
-                }
+                let store = try self.store(name, from: origin)
                 let shared = store.flatMap { $0.contains(name) ? try? $0.read(name, limit: 1_048_576) : nil }
                 let agreed = try? runtime.read(stamp(name), limit: 256)
                 let copy = destination.contains(name) ? try destination.read(name, limit: 1_048_576) : nil
@@ -532,21 +538,61 @@ public enum RestrictedHarnessStorage {
                     try store.writeData(copy, named: name)
                     try runtime.writeData(tag(copy), named: stamp(name))
                     HarnessLoginLog.logger.notice("login-taken-back bot=\(bot, privacy: .public) harness=\(provider.rawValue, privacy: .public) login=\(HarnessLoginLog.fingerprint(copy), privacy: .public) replaced=\(HarnessLoginLog.fingerprint(shared), privacy: .public)")
-                    if case .item = origin, let written = try? writeBack?(copy) {
-                        try copies.writeData(tag(written), named: name + ".origin")
-                    }
                     result = true
                     return
                 }
                 guard let shared else { return }
-                if copy != shared {
-                    try destination.writeData(shared, named: name)
+                let handed = try RestrictedHarnessStorage.withoutRefreshToken(shared, provider: provider)
+                if copy != handed {
+                    try destination.writeData(handed, named: name)
                     HarnessLoginLog.logger.notice("login-handed bot=\(bot, privacy: .public) harness=\(provider.rawValue, privacy: .public) login=\(HarnessLoginLog.fingerprint(shared), privacy: .public) replaced=\(copy.map { HarnessLoginLog.fingerprint($0) } ?? "none", privacy: .public)")
                 }
                 if agreed != tag(shared) { try runtime.writeData(tag(shared), named: stamp(name)) }
                 result = true
             }
             return result
+        }
+
+        /// Where the login is kept. A new sign-in, or the harness refreshing its own item,
+        /// replaces the shared copy first.
+        private func store(_ name: String, from origin: Origin) throws -> WorkspaceMailbox? {
+            switch origin {
+            case .file: return source
+            case .unknown: return copies.contains(name) ? copies : source
+            case .item(let login):
+                if (try? copies.read(name + ".origin", limit: 256)) != tag(login) {
+                    try copies.writeData(login, named: name)
+                    try copies.writeData(tag(login), named: name + ".origin")
+                    HarnessLoginLog.logger.notice("login-from-item bot=\(bot, privacy: .public) harness=\(provider.rawValue, privacy: .public) login=\(HarnessLoginLog.fingerprint(login), privacy: .public)")
+                }
+                return copies
+            }
+        }
+
+        /// Renews the login where it is kept with `refresh`, which runs outside the lock, and
+        /// writes the renewal only if the login is still the one renewed. `writeBack` takes it
+        /// to the Keychain item and returns what the item now holds.
+        func renew(_ name: String, from origin: Origin, refresh: (Data) throws -> Data?,
+                   writeBack: ((Data) throws -> Data?)?) throws -> Bool {
+            var kept: (store: WorkspaceMailbox, login: Data)?
+            try copies.withLock(".lock", wait: true) {
+                guard let store = try self.store(name, from: origin), store.contains(name) else { return }
+                let login = try store.read(name, limit: 1_048_576)
+                kept = (store, login)
+            }
+            guard let kept, let renewed = try refresh(kept.login), renewed != kept.login, works(renewed) else { return false }
+            let (store, login) = kept
+            var replaced = false
+            try copies.withLock(".lock", wait: true) {
+                guard store.contains(name), try store.read(name, limit: 1_048_576) == login else { return }
+                try store.writeData(renewed, named: name)
+                if case .item = origin, let written = try? writeBack?(renewed) {
+                    try copies.writeData(tag(written), named: name + ".origin")
+                }
+                replaced = true
+                HarnessLoginLog.logger.notice("login-renewed bot=\(bot, privacy: .public) harness=\(provider.rawValue, privacy: .public) login=\(HarnessLoginLog.fingerprint(renewed), privacy: .public) replaced=\(HarnessLoginLog.fingerprint(login), privacy: .public)")
+            }
+            return replaced
         }
 
         /// The login `exchange` would leave the bot holding, without exchanging anything.
@@ -569,15 +615,16 @@ public enum RestrictedHarnessStorage {
         /// Whether the bot's copy replaces the shared login: when the bot changed it since it
         /// last took it, unless the change is Claude Code clearing a login it could not refresh,
         /// which must never win over a working one. A working copy also replaces a cleared one.
+        /// A bot without the refresh token cannot renew its login, so nothing it changes goes back.
         private func takesBack(_ copy: Data, shared: Data, agreed: Data?) -> Bool {
-            guard agreed != tag(copy) else { return false }
+            guard !RestrictedHarnessStorage.keepsRefreshToken(provider), agreed != tag(copy) else { return false }
             if agreed == tag(shared) { return works(copy) || !works(shared) }
             return works(copy) && !works(shared)
         }
 
         /// False only for a Claude Code login without a refresh token, as Claude Code leaves it
         /// once a refresh is refused.
-        private func works(_ login: Data) -> Bool {
+        func works(_ login: Data) -> Bool {
             guard provider == .claudeCode else { return true }
             let oauth = (try? JSONSerialization.jsonObject(with: login) as? [String: Any])?["claudeAiOauth"] as? [String: Any]
             return (oauth?["refreshToken"] as? String).map { !$0.isEmpty } ?? false
@@ -728,8 +775,9 @@ public enum HarnessLoginLog {
 }
 
 /// Claude Code renews its login only in the last minutes before it expires, and
-/// every bot on the login does so then, though only the first renewal works. The
-/// Agent Host renews it once, earlier, and the bots take the renewal.
+/// every bot on the login would do so then, though only the first renewal works.
+/// Bots hold no refresh token, so the Agent Host renews it once, earlier, from the
+/// login it keeps, and the bots take the renewal.
 public enum ClaudeLoginRefresh {
     public static let margin: TimeInterval = 30 * 60
 

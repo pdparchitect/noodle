@@ -259,6 +259,31 @@ import XCTest
         }
     }
 
+    /// The bot's copy of its login holds no refresh token, so Claude Code in the bot cannot renew it. The server
+    /// renews a login about to expire before the bot starts on it, outside the sandbox, and the bot starts on the
+    /// new access token.
+    func testABotStartsOnARenewalOfALoginAboutToExpireWithoutItsRefreshToken() async throws {
+        let account = logins.profiles.accountHome(try logins.login(.claudeCode, profile: nil))
+        let soon = Int((Date().timeIntervalSince1970 + 10 * 60) * 1000)
+        try Data(#"{"claudeAiOauth":{"accessToken":"the-login","refreshToken":"r","expiresAt":\#(soon)}}"#.utf8)
+            .write(to: account.appendingPathComponent(".credentials.json"))
+        // As Claude Code renews a login about to expire when it starts, which the server has it do on its own copy.
+        // Only that copy holds the refresh token; a bot given it would wait here and never exit.
+        _ = try await start(try harness("""
+        if /usr/bin/grep -q '"refreshToken":"r"' "$CLAUDE_CONFIG_DIR/.credentials.json"; then
+          printf '%s' '{"claudeAiOauth":{"accessToken":"renewed","refreshToken":"r2","expiresAt":4102444800000}}' > "$CLAUDE_CONFIG_DIR/.credentials.json"
+          exec /bin/sleep 30
+        fi
+        echo "login=$(cat "$CLAUDE_CONFIG_DIR/.credentials.json")"
+        """))
+        let status = try await waitForExit()
+        XCTAssertEqual(status, 0)
+        XCTAssertTrue(text.contains("renewed"), text)
+        XCTAssertTrue(text.contains(#""refreshToken":"""#), text)
+        XCTAssertFalse(text.contains("r2"), text)
+        XCTAssertFalse(text.contains("the-login"), text)
+    }
+
     func testABotOnALoginNobodySignedInToDoesNotStart() async throws {
         try FileManager.default.removeItem(at: logins.profiles.accountHome(try logins.login(.claudeCode, profile: nil))
             .appendingPathComponent(".credentials.json"))

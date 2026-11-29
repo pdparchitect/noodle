@@ -2,7 +2,7 @@ import XCTest
 @testable import NoodleCore
 
 final class RestrictedHarnessStorageTests: XCTestCase {
-    func testClaudeCopiesOnlyOAuthFromItsExactKeychainItemAndPreservesPrivateRefreshes() throws {
+    func testClaudeCopiesOnlyOAuthFromItsExactKeychainItemWithoutTheRefreshToken() throws {
         let (home, first, second) = try fixture()
         // A Keychain login does not need a shared config directory to exist.
         var login = Data(#"{"claudeAiOauth":{"accessToken":"first","refreshToken":"refresh","expiresAt":9999999999999},"mcpOAuth":{"unrelated":"secret"}}"#.utf8)
@@ -21,18 +21,31 @@ final class RestrictedHarnessStorageTests: XCTestCase {
         let seeded = try a.read(".credentials.json", limit: 4096)
         let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: seeded) as? [String: Any])
         XCTAssertEqual(Set(payload.keys), ["claudeAiOauth"])
-        XCTAssertEqual((payload["claudeAiOauth"] as? [String: Any])?["refreshToken"] as? String, "refresh")
+        let oauth = try claudeOAuth(seeded)
+        XCTAssertEqual(oauth["accessToken"] as? String, "first")
+        XCTAssertEqual((oauth["expiresAt"] as? NSNumber)?.int64Value, 9_999_999_999_999)
+        // The refresh token stays with Noodle, so a copy taken from the bot works only until its access token expires.
+        XCTAssertEqual(oauth["refreshToken"] as? String, "")
+        XCTAssertFalse(String(decoding: seeded, as: UTF8.self).contains(#""refresh""#))
+        XCTAssertEqual(try b.read(".credentials.json", limit: 4096), seeded)
         let attributes = try FileManager.default.attributesOfItem(atPath: RestrictedHarnessStorage.home(workspace: first).appendingPathComponent(".claude/.credentials.json").path)
         XCTAssertEqual((attributes[.posixPermissions] as? NSNumber)?.intValue, 0o600)
-        let refreshed = Data(#"{"claudeAiOauth":{"accessToken":"refreshed","refreshToken":"rotated"}}"#.utf8)
-        try a.writeData(refreshed, named: ".credentials.json")
-        try prepare(first)
-        XCTAssertEqual(try a.read(".credentials.json", limit: 4096), refreshed)
-        XCTAssertEqual(try b.read(".credentials.json", limit: 4096), seeded)
+        // Noodle still renews with the refresh token it keeps.
+        var kept: String?
+        XCTAssertFalse(try RestrictedHarnessStorage.refreshLogin(provider: .claudeCode, workspace: first, loginHome: home, secret: { _, _ in login }) {
+            kept = try self.claudeOAuth($0)["refreshToken"] as? String
+            return nil
+        })
+        XCTAssertEqual(kept, "refresh")
         login = Data(#"{"claudeAiOauth":{"accessToken":"new-sign-in"}}"#.utf8)
         try prepare(first)
-        XCTAssertNotEqual(try a.read(".credentials.json", limit: 4096), refreshed)
-        XCTAssertEqual(lookups, 4)
+        XCTAssertTrue(String(decoding: try a.read(".credentials.json", limit: 4096), as: UTF8.self).contains("new-sign-in"))
+        XCTAssertEqual(lookups, 3)
+    }
+
+    private func claudeOAuth(_ data: Data) throws -> [String: Any] {
+        let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        return try XCTUnwrap(payload["claudeAiOauth"] as? [String: Any])
     }
 
     func testClaudeFileFallbackImportsNoSettingsHooksOrHistory() throws {
@@ -131,10 +144,10 @@ final class RestrictedHarnessStorageTests: XCTestCase {
         return (root.appendingPathComponent("Home"), repo.directory(for: first.agent), repo.directory(for: second.agent))
     }
 
-    func testCodexAndGrokCopyOnlyLoginAndHandARefreshBackToEveryBot() throws {
-        for provider in [HarnessProvider.codex, .grokBuild] {
+    func testGrokCopiesOnlyLoginAndHandsARefreshBackToEveryBot() throws {
+        for provider in [HarnessProvider.grokBuild] {
             let (home, first, second) = try fixture()
-            let path = provider == .codex ? ".codex" : ".grok"
+            let path = ".grok"
             try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
             let source = try WorkspaceMailbox(workspace: home, path: path, create: true)
             try source.writeData(Data("login-one".utf8), named: "auth.json")
@@ -147,7 +160,6 @@ final class RestrictedHarnessStorageTests: XCTestCase {
             let a = try WorkspaceMailbox(workspace: first, path: ".noodle/home/" + path)
             let b = try WorkspaceMailbox(workspace: second, path: ".noodle/home/" + path)
             XCTAssertFalse(a.contains("sessions.json"))
-            if provider == .codex { XCTAssertFalse(try String(decoding: a.read("config.toml", limit: 100), as: UTF8.self).contains("private hooks")) }
             // A refresh spends the refresh token every copy holds. The new login
             // must reach the source and the other bot, or they are left signed out.
             try a.writeData(Data("refreshed".utf8), named: "auth.json")
@@ -159,6 +171,47 @@ final class RestrictedHarnessStorageTests: XCTestCase {
             try source.writeData(Data("new-sign-in".utf8), named: "auth.json")
             try RestrictedHarnessStorage.prepare(provider: provider, workspace: first, loginHome: home, secret: { _, _ in nil })
             XCTAssertEqual(try a.read("auth.json", limit: 100), Data("new-sign-in".utf8))
+        }
+    }
+
+    /// Codex's copy keeps the access token but not the refresh token, which stays in the login's own
+    /// file for Noodle to renew with. A renewal there reaches every bot; nothing a bot writes goes back.
+    func testCodexCopiesOnlyTheLoginAndNotItsRefreshToken() throws {
+        let (home, first, second) = try fixture()
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        let source = try WorkspaceMailbox(workspace: home, path: ".codex", create: true)
+        let login = Data(#"{"auth_mode":"chatgpt","last_refresh":"2026-11-20T10:00:00Z","tokens":{"access_token":"access-one","account_id":"account","id_token":"id-one","refresh_token":"refresh-one"}}"#.utf8)
+        try source.writeData(login, named: "auth.json")
+        try source.writeData(Data("private history".utf8), named: "sessions.json")
+        try source.writeData(Data("private hooks".utf8), named: "config.toml")
+        for workspace in [first, second] {
+            try RestrictedHarnessStorage.prepare(provider: .codex, workspace: workspace, loginHome: home,
+                secret: { _, _ in XCTFail("No Keychain lookup needed"); return nil })
+        }
+        let a = try WorkspaceMailbox(workspace: first, path: ".noodle/home/.codex")
+        let b = try WorkspaceMailbox(workspace: second, path: ".noodle/home/.codex")
+        XCTAssertFalse(a.contains("sessions.json"))
+        XCTAssertFalse(try String(decoding: a.read("config.toml", limit: 100), as: UTF8.self).contains("private hooks"))
+        func auth(_ copy: WorkspaceMailbox) throws -> [String: Any] {
+            try XCTUnwrap(JSONSerialization.jsonObject(with: copy.read("auth.json", limit: 4096)) as? [String: Any])
+        }
+        for copy in [a, b] {
+            XCTAssertEqual(try auth(copy)["tokens"] as? [String: String],
+                           ["access_token": "access-one", "account_id": "account", "id_token": "id-one", "refresh_token": ""])
+            XCTAssertEqual(try auth(copy)["last_refresh"] as? String, "2026-11-20T10:00:00Z")
+            XCTAssertEqual(try auth(copy)["auth_mode"] as? String, "chatgpt")
+        }
+        XCTAssertEqual(try source.read("auth.json", limit: 4096), login, "The login itself keeps its refresh token")
+        // A bot cannot renew the login, so nothing it writes reaches the login or the other bot.
+        try a.writeData(Data(#"{"tokens":{"access_token":"planted","refresh_token":"planted"}}"#.utf8), named: "auth.json")
+        for workspace in [first, second] { try RestrictedHarnessStorage.exchange(provider: .codex, workspace: workspace, loginHome: home) }
+        XCTAssertEqual(try source.read("auth.json", limit: 4096), login)
+        XCTAssertEqual((try auth(a)["tokens"] as? [String: String])?["access_token"], "access-one")
+        // Noodle renews the login in its own file, and every running bot gets the new access token without the refresh token.
+        try source.writeData(Data(#"{"auth_mode":"chatgpt","last_refresh":"2026-11-28T10:00:00Z","tokens":{"access_token":"access-two","refresh_token":"refresh-two"}}"#.utf8), named: "auth.json")
+        for workspace in [first, second] { try RestrictedHarnessStorage.exchange(provider: .codex, workspace: workspace, loginHome: home) }
+        for copy in [a, b] {
+            XCTAssertEqual(try auth(copy)["tokens"] as? [String: String], ["access_token": "access-two", "refresh_token": ""])
         }
     }
 
@@ -246,24 +299,26 @@ final class RestrictedHarnessStorageTests: XCTestCase {
     func testARunningBotsRefreshReachesTheOtherRunningBotsWithoutARestart() throws {
         let (home, first, second) = try fixture()
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
-        let source = try WorkspaceMailbox(workspace: home, path: ".codex", create: true)
+        let source = try WorkspaceMailbox(workspace: home, path: ".grok", create: true)
         try source.writeData(Data("login-one".utf8), named: "auth.json")
-        for workspace in [first, second] { try RestrictedHarnessStorage.prepare(provider: .codex, workspace: workspace, loginHome: home) }
-        let a = try WorkspaceMailbox(workspace: first, path: ".noodle/home/.codex")
-        let b = try WorkspaceMailbox(workspace: second, path: ".noodle/home/.codex")
+        for workspace in [first, second] { try RestrictedHarnessStorage.prepare(provider: .grokBuild, workspace: workspace, loginHome: home) }
+        let a = try WorkspaceMailbox(workspace: first, path: ".noodle/home/.grok")
+        let b = try WorkspaceMailbox(workspace: second, path: ".noodle/home/.grok")
         try a.writeData(Data("refreshed".utf8), named: "auth.json")
-        for workspace in [first, second] { try RestrictedHarnessStorage.exchange(provider: .codex, workspace: workspace, loginHome: home) }
+        for workspace in [first, second] { try RestrictedHarnessStorage.exchange(provider: .grokBuild, workspace: workspace, loginHome: home) }
         XCTAssertEqual(try b.read("auth.json", limit: 100), Data("refreshed".utf8))
         XCTAssertEqual(try source.read("auth.json", limit: 100), Data("refreshed".utf8))
         // A bot on another login is left alone.
         let other = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: other) }
-        try RestrictedHarnessStorage.exchange(provider: .codex, workspace: second, loginHome: other)
+        try RestrictedHarnessStorage.exchange(provider: .grokBuild, workspace: second, loginHome: other)
         XCTAssertEqual(try b.read("auth.json", limit: 100), Data("refreshed".utf8))
     }
 
-    func testKeychainLoginsHandARefreshToTheOtherBotsWithoutRewritingTheItem() throws {
+    /// A bot holds no refresh token, so whatever it writes to its copy stays with it: the
+    /// other bots and its own next start get the shared login, never the bot's.
+    func testWhatABotWritesToItsClaudeLoginNeverReachesTheOthers() throws {
         let (home, first, second) = try fixture()
         var login = Data(#"{"claudeAiOauth":{"accessToken":"first","refreshToken":"one"}}"#.utf8)
         func prepare(_ workspace: URL) throws {
@@ -272,10 +327,11 @@ final class RestrictedHarnessStorageTests: XCTestCase {
         try prepare(first); try prepare(second)
         let a = try WorkspaceMailbox(workspace: first, path: ".noodle/home/.claude")
         let b = try WorkspaceMailbox(workspace: second, path: ".noodle/home/.claude")
-        let refreshed = Data(#"{"claudeAiOauth":{"accessToken":"refreshed","refreshToken":"two"}}"#.utf8)
-        try a.writeData(refreshed, named: ".credentials.json")
+        let handed = try b.read(".credentials.json", limit: 4096)
+        try a.writeData(Data(#"{"claudeAiOauth":{"accessToken":"planted","refreshToken":"two"}}"#.utf8), named: ".credentials.json")
         try prepare(first); try prepare(second)
-        XCTAssertEqual(try b.read(".credentials.json", limit: 4096), refreshed)
+        XCTAssertEqual(try b.read(".credentials.json", limit: 4096), handed)
+        XCTAssertEqual(try a.read(".credentials.json", limit: 4096), handed)
         // Signing in again changes the item, and that login replaces every copy.
         login = Data(#"{"claudeAiOauth":{"accessToken":"new-sign-in"}}"#.utf8)
         try prepare(second)
@@ -299,10 +355,11 @@ final class RestrictedHarnessStorageTests: XCTestCase {
         XCTAssertThrowsError(try prepare(first)) {
             XCTAssertTrue(ClaudeProtocol.isAuthenticationFailure($0.localizedDescription), "\($0.localizedDescription)")
         }
-        // Another bot's refresh is a different login, so it gets a start.
-        let b = try WorkspaceMailbox(workspace: second, path: ".noodle/home/.claude")
-        try b.writeData(Data(#"{"claudeAiOauth":{"accessToken":"bot","refreshToken":"two"}}"#.utf8), named: ".credentials.json")
-        try RestrictedHarnessStorage.exchange(provider: .claudeCode, workspace: second, loginHome: home)
+        // A renewal is a different login, so it gets a start.
+        XCTAssertTrue(try RestrictedHarnessStorage.refreshLogin(provider: .claudeCode, workspace: second, loginHome: home,
+                                                                secret: { _, _ in login }) { _ in
+            Data(#"{"claudeAiOauth":{"accessToken":"renewed","refreshToken":"two"}}"#.utf8)
+        })
         XCTAssertFalse(refused())
         try prepare(first)
         // And so does a new sign-in, once the refreshed login failed too.
@@ -429,8 +486,8 @@ final class RestrictedHarnessStorageTests: XCTestCase {
         XCTAssertFalse(ClaudeLoginRefresh.isDue(Data(#"{"claudeAiOauth":{"accessToken":"a"}}"#.utf8), now: now), "Nothing to renew with")
     }
 
-    /// Every bot would otherwise refresh in the same minute before the login expires, and only one can win.
-    func testTheHostRenewsAClaudeLoginOnceAndEveryBotGetsIt() throws {
+    /// Bots hold no refresh token, so the host renews the login it keeps, once, and every bot gets the new access token.
+    func testTheHostRenewsAClaudeLoginOnceAndEveryBotGetsItsNewAccessToken() throws {
         let (home, first, second) = try fixture()
         let soon = Int((Date().timeIntervalSince1970 + 20 * 60) * 1000)
         let login = Data(#"{"claudeAiOauth":{"accessToken":"one","refreshToken":"r1","expiresAt":\#(soon)}}"#.utf8)
@@ -448,16 +505,24 @@ final class RestrictedHarnessStorageTests: XCTestCase {
             exec /bin/sleep 30
             """#.utf8).write(to: claude)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: claude.path)
-        XCTAssertTrue(try RestrictedHarnessStorage.refreshLogin(provider: .claudeCode, workspace: first) {
+        XCTAssertTrue(try RestrictedHarnessStorage.refreshLogin(provider: .claudeCode, workspace: first, loginHome: home, secret: secret) {
             ClaudeLoginRefresh.isDue($0) ? try ClaudeLoginRefresh.refresh($0, executable: claude, timeout: 10) : nil
         })
         for workspace in [first, second] {
             try RestrictedHarnessStorage.exchange(provider: .claudeCode, workspace: workspace, loginHome: home, secret: secret)
         }
-        let b = try WorkspaceMailbox(workspace: second, path: ".noodle/home/.claude")
-        XCTAssertTrue(String(decoding: try b.read(".credentials.json", limit: 4096), as: UTF8.self).contains("r2"))
-        // A renewal that changes nothing is not passed on.
-        XCTAssertFalse(try RestrictedHarnessStorage.refreshLogin(provider: .claudeCode, workspace: second) { _ in nil })
+        for workspace in [first, second] {
+            let copy = try claudeOAuth(WorkspaceMailbox(workspace: workspace, path: ".noodle/home/.claude").read(".credentials.json", limit: 4096))
+            XCTAssertEqual(copy["accessToken"] as? String, "two")
+            XCTAssertEqual(copy["refreshToken"] as? String, "")
+        }
+        // The host keeps the new refresh token for its next renewal, and a renewal that changes nothing is not passed on.
+        var kept: String?
+        XCTAssertFalse(try RestrictedHarnessStorage.refreshLogin(provider: .claudeCode, workspace: second, loginHome: home, secret: secret) {
+            kept = try self.claudeOAuth($0)["refreshToken"] as? String
+            return nil
+        })
+        XCTAssertEqual(kept, "r2")
     }
 
     /// Claude Code saves a renewal to the Keychain first, through `security`. With the
@@ -478,10 +543,9 @@ final class RestrictedHarnessStorageTests: XCTestCase {
         XCTAssertTrue(String(decoding: try XCTUnwrap(renewed), as: UTF8.self).contains("r2"))
     }
 
-    /// Claude Code clears its login when a refresh is refused, as it is when another copy
-    /// spent the token. That copy must never replace a working login, least of all the renewal
-    /// that spent the token, which an exchange of the clearing bot would otherwise get to first.
-    func testALoginClaudeCodeClearedNeverReplacesAWorkingOne() throws {
+    /// Claude Code clears its login when a refresh is refused, as a bot without the refresh token
+    /// would if it tried one. That copy never replaces the shared login, and its bot gets the shared one back.
+    func testALoginClaudeCodeClearedNeverReplacesTheSharedOne() throws {
         let (home, first, second) = try fixture()
         let login = Data(#"{"claudeAiOauth":{"accessToken":"one","refreshToken":"r1","expiresAt":1800000000000}}"#.utf8)
         let secret: (String, String) throws -> Data? = { _, _ in login }
@@ -490,23 +554,13 @@ final class RestrictedHarnessStorageTests: XCTestCase {
         }
         let a = try WorkspaceMailbox(workspace: first, path: ".noodle/home/.claude")
         let b = try WorkspaceMailbox(workspace: second, path: ".noodle/home/.claude")
-        let renewed = Data(#"{"claudeAiOauth":{"accessToken":"two","refreshToken":"r2","expiresAt":1800028800000}}"#.utf8)
-        let cleared = Data(#"{"claudeAiOauth":{"accessToken":"one","refreshToken":"","expiresAt":0}}"#.utf8)
-        try a.writeData(renewed, named: ".credentials.json")
-        try b.writeData(cleared, named: ".credentials.json")
+        let handed = try a.read(".credentials.json", limit: 4096)
+        try b.writeData(Data(#"{"claudeAiOauth":{"accessToken":"one","refreshToken":"","expiresAt":0}}"#.utf8), named: ".credentials.json")
         for workspace in [second, first, second] {
             try RestrictedHarnessStorage.exchange(provider: .claudeCode, workspace: workspace, loginHome: home, secret: secret)
         }
-        XCTAssertEqual(try a.read(".credentials.json", limit: 4096), renewed)
-        XCTAssertEqual(try b.read(".credentials.json", limit: 4096), renewed)
-
-        // Alone, a cleared copy is not passed on either; its bot gets the shared login back.
-        try b.writeData(cleared, named: ".credentials.json")
-        for workspace in [second, first] {
-            try RestrictedHarnessStorage.exchange(provider: .claudeCode, workspace: workspace, loginHome: home, secret: secret)
-        }
-        XCTAssertEqual(try a.read(".credentials.json", limit: 4096), renewed)
-        XCTAssertEqual(try b.read(".credentials.json", limit: 4096), renewed)
+        XCTAssertEqual(try a.read(".credentials.json", limit: 4096), handed)
+        XCTAssertEqual(try b.read(".credentials.json", limit: 4096), handed)
     }
 
     func testALoginRefreshedInTheKeychainReachesRunningBotsWithoutARestart() throws {
@@ -523,18 +577,19 @@ final class RestrictedHarnessStorageTests: XCTestCase {
             let copy = try WorkspaceMailbox(workspace: workspace, path: ".noodle/home/.claude")
             XCTAssertTrue(String(decoding: try copy.read(".credentials.json", limit: 4096), as: UTF8.self).contains("second"))
         }
-        // A bot's own refresh is still handed to the others while the item is unchanged.
-        let a = try WorkspaceMailbox(workspace: first, path: ".noodle/home/.claude")
-        let refreshed = Data(#"{"claudeAiOauth":{"accessToken":"bot","refreshToken":"three"}}"#.utf8)
-        try a.writeData(refreshed, named: ".credentials.json")
+        // The host's renewal reaches them too while the item is unchanged.
+        XCTAssertTrue(try RestrictedHarnessStorage.refreshLogin(provider: .claudeCode, workspace: first, loginHome: home, secret: secret) { _ in
+            Data(#"{"claudeAiOauth":{"accessToken":"renewed","refreshToken":"three"}}"#.utf8)
+        })
         for workspace in [first, second] {
             try RestrictedHarnessStorage.exchange(provider: .claudeCode, workspace: workspace, loginHome: home, secret: secret)
+            let copy = try claudeOAuth(WorkspaceMailbox(workspace: workspace, path: ".noodle/home/.claude").read(".credentials.json", limit: 4096))
+            XCTAssertEqual(copy["accessToken"] as? String, "renewed")
+            XCTAssertEqual(copy["refreshToken"] as? String, "")
         }
-        let b = try WorkspaceMailbox(workspace: second, path: ".noodle/home/.claude")
-        XCTAssertEqual(try b.read(".credentials.json", limit: 4096), refreshed)
     }
 
-    func testABotsRefreshIsWrittenBackIntoTheKeychainItemOnlyWhenItIsSafe() throws {
+    func testARenewalIsWrittenBackIntoTheKeychainItemOnlyWhenItIsSafe() throws {
         func oauth(_ data: Data) throws -> [String: String] {
             let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
             return try XCTUnwrap(payload["claudeAiOauth"] as? [String: String])
@@ -544,20 +599,23 @@ final class RestrictedHarnessStorageTests: XCTestCase {
         var writes: [(String, String, Data)] = []
         let secret: (String, String) throws -> Data? = { _, _ in item }
         let write: (String, String, Data) throws -> Void = { service, account, data in writes.append((service, account, data)); item = data }
-        func exchange(writeBack: Bool = true) throws {
-            try RestrictedHarnessStorage.exchange(provider: .claudeCode, workspace: workspace, loginHome: home, secret: secret,
-                                                  writeSecret: writeBack ? write : nil)
+        func renew(_ renewal: String, writeBack: Bool = true) throws -> Bool {
+            try RestrictedHarnessStorage.refreshLogin(provider: .claudeCode, workspace: workspace, loginHome: home, secret: secret,
+                                                      writeSecret: writeBack ? write : nil) { _ in Data(renewal.utf8) }
+        }
+        func exchange() throws {
+            try RestrictedHarnessStorage.exchange(provider: .claudeCode, workspace: workspace, loginHome: home, secret: secret)
         }
         try RestrictedHarnessStorage.prepare(provider: .claudeCode, workspace: workspace, loginHome: home, secret: secret)
         let copy = try WorkspaceMailbox(workspace: workspace, path: ".noodle/home/.claude")
 
-        // Where nobody may write the Keychain, a bot's refresh stays among the bots.
-        try copy.writeData(Data(#"{"claudeAiOauth":{"accessToken":"hub","refreshToken":"hub"}}"#.utf8), named: ".credentials.json")
-        try exchange(writeBack: false)
+        // Where nobody may write the Keychain, as on a Hub, a renewal stays among the bots.
+        XCTAssertTrue(try renew(#"{"claudeAiOauth":{"accessToken":"hub","refreshToken":"hub"}}"#, writeBack: false))
         XCTAssertTrue(writes.isEmpty)
-
-        try copy.writeData(Data(#"{"claudeAiOauth":{"accessToken":"second","refreshToken":"two"}}"#.utf8), named: ".credentials.json")
         try exchange()
+        XCTAssertEqual(try oauth(copy.read(".credentials.json", limit: 4096)), ["accessToken": "hub", "refreshToken": ""])
+
+        XCTAssertTrue(try renew(#"{"claudeAiOauth":{"accessToken":"second","refreshToken":"two"}}"#))
         XCTAssertEqual(writes.count, 1)
         XCTAssertEqual(writes.first?.0, "Claude Code-credentials")
         XCTAssertEqual(writes.first?.1, NSUserName())
@@ -566,21 +624,24 @@ final class RestrictedHarnessStorageTests: XCTestCase {
         XCTAssertEqual(payload["mcpOAuth"] as? [String: String], ["kept": "yes"], "Only the Claude.ai login is replaced")
         try exchange()
         XCTAssertEqual(writes.count, 1, "The written login is not mistaken for a new sign-in")
-        XCTAssertEqual(try oauth(copy.read(".credentials.json", limit: 4096)), ["accessToken": "second", "refreshToken": "two"])
+        XCTAssertEqual(try oauth(copy.read(".credentials.json", limit: 4096)), ["accessToken": "second", "refreshToken": ""])
 
-        // Nothing malformed, or that kept the old refresh token, is written.
+        // Nothing malformed, or that kept the old refresh token, is written to the item.
         for bad in [#"{"claudeAiOauth":{"accessToken":"third"}}"#, #"{"claudeAiOauth":{"accessToken":"third","refreshToken":"two"}}"#, "junk"] {
-            try copy.writeData(Data(bad.utf8), named: ".credentials.json")
-            try exchange()
+            _ = try renew(bad)
         }
         XCTAssertEqual(writes.count, 1)
+        XCTAssertEqual(try oauth(item), ["accessToken": "second", "refreshToken": "two"])
 
-        // A new sign-in in the Keychain wins over a bot's refresh made from the old login.
-        try copy.writeData(Data(#"{"claudeAiOauth":{"accessToken":"stale","refreshToken":"three"}}"#.utf8), named: ".credentials.json")
-        item = Data(#"{"claudeAiOauth":{"accessToken":"new-sign-in","refreshToken":"four"}}"#.utf8)
-        try exchange()
+        // A new sign-in in the Keychain while a renewal runs wins over that renewal.
+        XCTAssertTrue(try RestrictedHarnessStorage.refreshLogin(provider: .claudeCode, workspace: workspace, loginHome: home,
+                                                                secret: secret, writeSecret: write) { _ in
+            item = Data(#"{"claudeAiOauth":{"accessToken":"new-sign-in","refreshToken":"four"}}"#.utf8)
+            return Data(#"{"claudeAiOauth":{"accessToken":"stale","refreshToken":"five"}}"#.utf8)
+        })
         XCTAssertEqual(writes.count, 1)
-        XCTAssertEqual(try oauth(copy.read(".credentials.json", limit: 4096))["accessToken"], "new-sign-in")
+        try exchange()
+        XCTAssertEqual(try oauth(copy.read(".credentials.json", limit: 4096)), ["accessToken": "new-sign-in", "refreshToken": ""])
     }
 
     func testEveryCopiedLoginIsHandedBackAndNotOnlyCodex() throws {

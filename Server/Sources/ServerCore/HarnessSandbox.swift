@@ -251,6 +251,10 @@ extension HarnessSandbox: HarnessIsolation {
             if provider == .codex {
                 SharedLogins.shared.refreshCodexIfDue(loginHome: loginHome, executable: program, environment: logins.environment(login))
             }
+            // Where the bot's copy holds no refresh token, a login about to expire is renewed before it starts on it.
+            if provider == .claudeCode {
+                SharedLogins.shared.refreshClaudeIfDue(workspace: workspace, loginHome: loginHome, executable: program)
+            }
             // A login the harness refused is not tried again until someone signs in, or a while has passed.
             if RestrictedHarnessStorage.refusedAgain(provider: provider, workspace: workspace, loginHome: loginHome, secret: { _, _ in nil }) {
                 throw RestrictedHarnessStorage.refused(provider)
