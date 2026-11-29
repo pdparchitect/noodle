@@ -10,7 +10,7 @@ enum BotAvatar {
         if let data = agent.avatarImageData, let file = imageFile(data, for: agent) {
             return Xaml.load("""
             <PersonPicture xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-                           Width="\(size)" Height="\(size)" DisplayName="\(escaped(name))" ProfilePicture="\(file.absoluteString)"/>
+                           Width="\(size)" Height="\(size)" DisplayName="\(escaped(name))" ProfilePicture="\(escaped(file.absoluteString))"/>
             """) as! FrameworkElement
         }
         return badge(glyph: glyph(agent.avatarSymbolName), colour: agent.avatarColorIndex ?? agent.accentSeed, size: size)
@@ -89,8 +89,13 @@ enum BotAvatar {
         }
     }
 
-    private static func escaped(_ text: String) -> String {
-        text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "\"", with: "&quot;")
+    /// Text for an attribute: XML's own escapes, and a leading brace marked as text rather than a markup extension,
+    /// so a bot named `{Binding}` is shown by its name.
+    static func escaped(_ text: String) -> String {
+        // XML has no way to write most control characters, and a name has no use for them.
+        let text = String(String.UnicodeScalarView(text.unicodeScalars.filter { $0.value >= 0x20 }))
+        let escaped = text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "\"", with: "&quot;")
             .replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
+        return escaped.hasPrefix("{") ? "{}" + escaped : escaped
     }
 }
