@@ -262,6 +262,30 @@ plans lend. Its bots are restricted bots, with the same limits and the same gaps
   Hub, a device paired with it can use every bot, browser, computer and noodlet
   on it. Remove a lost device in **Settings → Hub**.
 
+## Noodle Server
+
+[Noodle Server](../Server/README.md) is a Noodle Hub for Linux, the Mac and Windows: everything
+above about a Hub applies to it too. It runs its bots in a sandbox it makes itself.
+
+- **On Linux and the Mac, a bot sees only its own.** It can change only its own workspace, and read
+  only the system's programs and the harness it runs on. The server's other data, your home
+  folder, other bots and the other programs running on the machine are not there for it.
+- **On Linux, a bot is kept further from the system.** It cannot use the parts of the system most
+  ways out of a sandbox go through, and cannot run 32-bit programs.
+- **On Windows, the sandbox is lighter.** A bot writes only in its own folder, but can read whatever
+  the account running the server can.
+- **Server bots can reach your network.** Like Hub bots, they can connect to the internet, to other
+  devices on your network, and to services on the server that accept network connections.
+- **Limits are yours to set.** On Linux, `limits` in the server's file caps the memory and processes
+  of all its bots together, and a plan's `limits` those of each person on it. Without them, one bot
+  can use as much of the machine as it likes. Disk space has no limit.
+- **Run the server under an account of its own.** Should a bot ever get out of its sandbox, it would
+  have whatever the account running the server has. Setup, and the steps in the server's README, make
+  a `noodled` account for this. Run the server as yourself only on a machine nobody else uses.
+- **The server's log shows who did what.** It keeps who paired, connected and left, what it refused
+  and why, devices that are not paired being turned away, and why a bot cannot run. On Linux, read
+  it with `journalctl -u noodled`.
+
 ## Noodle Computer
 
 [Noodle Computer](../Computer/README.md) runs Linux workspaces that cannot see

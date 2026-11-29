@@ -31,7 +31,8 @@ Code or Codex. It asks what to call the server, how devices away from home reach
 name; writes the configuration; installs the service; signs the server in to each harness; starts
 it; and prints a link and QR code that pair your first device. It asks before every change. Run
 it again on a server already set up and it keeps your configuration, or moves it aside with the
-date in its name if you choose to start over.
+date in its name if you choose to start over. On Linux other than Ubuntu and Debian, install what it
+needs first, as [Other Linux distributions](#other-linux-distributions) says.
 
 The rest of this page is what setup does, for doing it by hand, and how to run the server after.
 
@@ -62,7 +63,33 @@ sudo install -D -m 644 noodled.yaml /etc/noodled/noodled.yaml
 sudo install -m 644 noodled.service /etc/systemd/system/
 ```
 
-To update, download it again, replace `/usr/local/bin/noodled` and restart the service.
+To update, download it again and replace `/usr/local/bin/noodled` and the service, then restart it:
+
+```
+sudo install -m 755 noodled /usr/local/bin/
+sudo install -m 644 noodled.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl restart noodled
+```
+
+Running `sudo noodled/noodled setup` from the new download does the same and keeps your configuration.
+
+## Other Linux distributions
+
+Noodle Server runs on any Linux with systemd. It needs the same things as on Ubuntu, under much the
+same names:
+
+- **bubblewrap**, 0.8 or later, from your distribution's packages.
+- **msquic**: from Microsoft's packages where there are some for your distribution; on Arch Linux,
+  the `msquic` package in the AUR; otherwise built from Microsoft's source. Noodle Server looks for
+  `libmsquic.so.2`.
+- **curl, libxml2 and SQLite**, which most distributions have already.
+
+Setup installs what is missing only on Ubuntu and Debian. Elsewhere, install bubblewrap, msquic and
+your harnesses first: setup checks for them before it changes anything, then carries on as above.
+
+Name each harness in the configuration by its full path, where the `noodled` account can run it. A
+harness installed under your home folder, as mise, nvm or a harness's own installer puts it, is out
+of that account's reach: install it for the whole system, or copy it to `/usr/local/bin`.
 
 ## Harnesses
 

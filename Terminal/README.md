@@ -39,6 +39,10 @@ curl -fsSL https://packages.microsoft.com/config/ubuntu/24.04/packages-microsoft
 sudo dpkg -i /tmp/microsoft.deb && sudo apt update && sudo apt install libmsquic
 ```
 
+On other distributions, install msquic from Microsoft's packages where there are some for yours; on
+Arch Linux, from the `msquic` package in the AUR; otherwise build it from Microsoft's source. Noodle
+Terminal looks for `libmsquic.so.2`.
+
 Then put the `noodle` command on your `PATH` and run it:
 
 ```
