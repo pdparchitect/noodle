@@ -7,7 +7,13 @@ import WinUI
 /// MarkdownLine and InlineMarkdown, as Noodle Terminal reads it, since Foundation parses markdown only on Apple platforms.
 enum MessageText {
     static func element(_ body: String) -> FrameworkElement {
-        Xaml.load(markup(body)) as! FrameworkElement
+        if let element = (try? XamlReader.load(markup(body))) as? FrameworkElement { return element }
+        // Markup WinUI would not read: the words as written, rather than a crash.
+        let text = TextBlock()
+        text.text = body
+        text.textWrapping = .wrap
+        text.isTextSelectionEnabled = true
+        return text
     }
 
     static func markup(_ body: String) -> String {

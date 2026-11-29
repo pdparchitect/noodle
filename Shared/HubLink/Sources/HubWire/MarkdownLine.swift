@@ -17,11 +17,12 @@ public enum MarkdownLine: Equatable, Sendable {
     case quote(String)
     case text(String)
 
-    /// Each line of `body` as what it is. The fences around a code block are left out.
+    /// Each line of `body` as what it is. The fences around a code block are left out. Lines end at any newline, so
+    /// `\r\n` and a lone `\r` end them as `\n` does.
     public static func lines(of body: String) -> [MarkdownLine] {
         var lines: [MarkdownLine] = []
         var inCode = false
-        for raw in body.split(separator: "\n", omittingEmptySubsequences: false) {
+        for raw in body.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
             let line = String(raw)
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if trimmed.hasPrefix("```") {

@@ -23,6 +23,11 @@ final class MarkdownLineTests: XCTestCase {
                        [.code("# not a heading"), .code("- not a bullet")])
     }
 
+    func testAnyNewlineEndsALine() {
+        XCTAssertEqual(MarkdownLine.lines(of: "# Title\r\n- one\rtwo\r\n\r\nend"),
+                       [.heading("Title"), .bullet(indent: "", text: "one"), .text("two"), .blank, .text("end")])
+    }
+
     func testMarkersNeedTheirSpace() {
         XCTAssertEqual(MarkdownLine.lines(of: "#hashtag\n-5 degrees\n1.5 litres"),
                        [.text("#hashtag"), .text("-5 degrees"), .text("1.5 litres")])
