@@ -145,6 +145,14 @@ final class TextTests: XCTestCase {
         XCTAssertEqual(dayName(now.addingTimeInterval(-3 * 86_400), now: now, calendar: calendar, locale: locale), "Friday")
         XCTAssertTrue(dayName(now.addingTimeInterval(-400 * 86_400), now: now, calendar: calendar, locale: locale).contains("2024"))
     }
+
+    func testTheRuleBetweenDaysIsFainterThanTheDaysName() {
+        let line = dayLine("Today", width: 20)
+        XCTAssertEqual(plain([line]), [" ───── Today ─────"])
+        XCTAssertTrue(line.contains(Style.dim.code + " Today "))
+        XCTAssertTrue(line.hasPrefix(Style.faint.code + " ─────"))
+        XCTAssertNotEqual(Style.faint.code, Style.dim.code)
+    }
 }
 
 /// Lists, the message field and commands.

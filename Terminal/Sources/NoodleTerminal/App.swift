@@ -429,7 +429,7 @@ struct Command {
         for message in chats.messages(of: thread) {
             if previous.map({ !calendar.isDate(message.createdAt, inSameDayAs: $0) }) ?? true {
                 if !lines.isEmpty { lines.append("") }
-                lines.append(Self.separator(dayName(message.createdAt), width: width))
+                lines.append(dayLine(dayName(message.createdAt), width: width))
             }
             previous = message.createdAt
             lines.append("")
@@ -458,12 +458,6 @@ struct Command {
             spans[message.id] = start..<lines.count
         }
         return (lines, spans)
-    }
-
-    private static func separator(_ text: String, width: Int) -> String {
-        let label = " \(fitted(text, to: max(1, width - 8))) "
-        let side = max(1, (width - 2 - columns(of: label)) / 2)
-        return (" " + String(repeating: "─", count: side) + label + String(repeating: "─", count: side)).styled(.dim)
     }
 
     /// A message's words as drawn, worked out once for each width and wording.

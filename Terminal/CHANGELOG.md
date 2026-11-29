@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- The line between days is fainter than the day's name, so "Today" stands out from it.
+
 ### Fixed
 
 - Terminal marks downloaded attachments as coming from the internet on Mac and Windows. Opening an executable attachment shows it in its folder.

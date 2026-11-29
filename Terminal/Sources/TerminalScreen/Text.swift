@@ -86,18 +86,21 @@ public struct Style: OptionSet, Hashable, Sendable {
     /// Magenta: bots.
     public static let bot = Style(rawValue: 1 << 8)
     public static let red = Style(rawValue: 1 << 9)
+    /// Dimmer than dim, for lines that only divide: the theme's dark grey, dimmed.
+    public static let faint = Style(rawValue: 1 << 10)
 
     /// The escape sequence that sets exactly this style, from plain.
     public var code: String {
         var parts = ["0"]
         if contains(.bold) { parts.append("1") }
-        if contains(.dim) { parts.append("2") }
+        if contains(.dim) || contains(.faint) { parts.append("2") }
         if contains(.italic) { parts.append("3") }
         if contains(.underline) { parts.append("4") }
         if contains(.inverse) { parts.append("7") }
         if contains(.strikethrough) { parts.append("9") }
         if contains(.red) { parts.append("31") } else if contains(.accent) { parts.append("33") }
         else if contains(.bot) { parts.append("35") } else if contains(.person) { parts.append("36") }
+        else if contains(.faint) { parts.append("90") }
         return "\u{1B}[" + parts.joined(separator: ";") + "m"
     }
 
@@ -366,4 +369,12 @@ public func dayName(_ date: Date, now: Date = Date(), calendar: Calendar = .curr
             ? date.formatted(style.weekday(.abbreviated).day().month(.abbreviated))
             : date.formatted(style.day().month(.abbreviated).year())
     }
+}
+
+/// The line between days, a day's name centred in a rule `width` columns wide. The rule is fainter than the name,
+/// so the name stands out from it.
+public func dayLine(_ name: String, width: Int) -> String {
+    let label = " \(fitted(name, to: max(1, width - 8))) "
+    let rule = String(repeating: "─", count: max(1, (width - 2 - columns(of: label)) / 2))
+    return (" " + rule).styled(.faint) + label.styled(.dim) + rule.styled(.faint)
 }
