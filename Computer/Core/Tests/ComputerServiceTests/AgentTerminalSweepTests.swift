@@ -1,7 +1,6 @@
 import Foundation
 import XCTest
-@testable import ComputerEngine
-@testable import NoodleComputer
+@testable import ComputerService
 
 final class AgentTerminalSweepTests: XCTestCase {
     private let start = Date(timeIntervalSince1970: 1_000_000)

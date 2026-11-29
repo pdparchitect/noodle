@@ -45,6 +45,7 @@ let package = Package(
             "NeptuneTransport",
             .product(name: "ProductIdentity", package: "Product"),
             .product(name: "ComputerCore", package: "Core"),
+            .product(name: "ComputerService", package: "Core"),
             .product(name: "ComputerBridge", package: "Bridge"),
             .product(name: "LocalMacCore", package: "LocalMac"),
             .product(name: "SwiftTerm", package: "SwiftTerm"),
@@ -90,6 +91,7 @@ let package = Package(
         .testTarget(name: "NeptuneTransportTests", dependencies: ["NeptuneTransport"]),
         .testTarget(name: "ComputerExternalTests", dependencies: ["ComputerExternal"]),
         .testTarget(name: "ComputerStorageTests", dependencies: ["ComputerEngine", "NoodleComputer", "ComputerExternal",
+            .product(name: "ComputerService", package: "Core"),
             .product(name: "NIOCore", package: "swift-nio"), .product(name: "NIOPosix", package: "swift-nio"),
             .product(name: "NIOSSH", package: "swift-nio-ssh")])
     ],

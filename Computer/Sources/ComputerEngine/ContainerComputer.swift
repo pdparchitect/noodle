@@ -2,6 +2,7 @@
 // Containerization, vminit, journaled rootfs, and NAT with guest DHCP.
 import ComputerBridge
 import ComputerCore
+import ComputerService
 import Containerization
 import ContainerizationError
 import ContainerizationEXT4

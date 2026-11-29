@@ -1,7 +1,6 @@
 import ComputerBridge
 import XCTest
-@testable import ComputerEngine
-@testable import NoodleComputer
+@testable import ComputerService
 
 final class ComputerIdleWatchTests: XCTestCase {
     private let computer = UUID(), agent = UUID(), start = Date(timeIntervalSince1970: 1_000_000)

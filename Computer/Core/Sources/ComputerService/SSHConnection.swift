@@ -1,17 +1,23 @@
 import ComputerCore
+#if canImport(CryptoKit)
 import CryptoKit
+#else
+import Crypto
+#endif
 import Foundation
 import NIOCore
 import NIOPosix
 import NIOSSH
+#if canImport(Security)
 import Security
+#endif
 
 /// What an SSH computer signs in with, besides asking for nothing first.
 public enum SSHSecret: Equatable, Sendable {
     case key(SSHKey)
     case password(String)
 
-    var credential: SSHDestination.Credential {
+    public var credential: SSHDestination.Credential {
         switch self { case .key: .key; case .password: .password }
     }
 }
@@ -19,8 +25,8 @@ public enum SSHSecret: Equatable, Sendable {
 /// A private key in a form the Keychain can keep and NIOSSH can sign with. RSA is not supported by NIOSSH.
 public struct SSHKey: Equatable, Sendable {
     public enum Kind: String, Codable, Sendable { case ed25519, p256, p384, p521 }
-    let kind: Kind
-    let raw: Data
+    public let kind: Kind
+    public let raw: Data
 
     public static func generate() -> SSHKey { SSHKey(kind: .ed25519, raw: Curve25519.Signing.PrivateKey().rawRepresentation) }
 
@@ -129,13 +135,20 @@ struct SSHWireReader {
 
 /// The key or password for each SSH computer, in this app's Keychain.
 public struct SSHSecretStore: Sendable {
-    var save: @Sendable (SSHSecret, UUID) throws -> Void
-    var load: @Sendable (UUID) throws -> SSHSecret?
-    var delete: @Sendable (UUID) -> Void
+    public var save: @Sendable (SSHSecret, UUID) throws -> Void
+    public var load: @Sendable (UUID) throws -> SSHSecret?
+    public var delete: @Sendable (UUID) -> Void
+
+    public init(save: @escaping @Sendable (SSHSecret, UUID) throws -> Void, load: @escaping @Sendable (UUID) throws -> SSHSecret?,
+                delete: @escaping @Sendable (UUID) -> Void) {
+        self.save = save; self.load = load; self.delete = delete
+    }
 
     private struct Stored: Codable { var kind: String; var data: Data }
     private static let service = "Noodle Computer SSH"
 
+    #if canImport(Security)
+    // Where there is no Keychain, as on Linux, ncomputerd keeps sign-ins its own way.
     public static let keychain = SSHSecretStore(save: { secret, id in
         let stored: Stored
         switch secret {
@@ -168,24 +181,25 @@ public struct SSHSecretStore: Sendable {
                                     kSecAttrAccount as String: id.uuidString]
         SecItemDelete(query as CFDictionary)
     })
+    #endif
 }
 
-struct SSHHostKeyChanged: LocalizedError {
-    var errorDescription: String? {
+public struct SSHHostKeyChanged: LocalizedError {
+    public var errorDescription: String? {
         "The server's key has changed since it was added, so Noodle Computer did not sign in. If you expect this, such as after reinstalling the server, choose Forget Server Key in Edit Computer."
     }
 }
 
 /// One signed-in SSH connection. Shells, files and commands each open their own channel on it.
-final class SSHConnection: @unchecked Sendable {
+public final class SSHConnection: @unchecked Sendable {
     let channel: Channel
     /// The server's key in OpenSSH form, as it answered this time.
-    let hostKey: String
+    public let hostKey: String
 
     private init(channel: Channel, hostKey: String) { self.channel = channel; self.hostKey = hostKey }
 
     /// Asks for nothing first, as Tailscale SSH and other network-trusting servers expect, then the secret if there is one.
-    static func connect(to destination: SSHDestination, secret: SSHSecret?, timeout: TimeAmount = .seconds(120),
+    public static func connect(to destination: SSHDestination, secret: SSHSecret?, timeout: TimeAmount = .seconds(120),
                         notice: @escaping @Sendable (String) -> Void = { _ in }) async throws -> SSHConnection {
         let signIn = SSHSignIn(user: destination.user, secret: secret)
         let hostKeys = SSHHostKeyCheck(expected: destination.hostKey)
@@ -223,8 +237,8 @@ final class SSHConnection: @unchecked Sendable {
         return SSHConnection(channel: channel, hostKey: presented)
     }
 
-    var closed: EventLoopFuture<Void> { channel.closeFuture }
-    func close() { channel.close(promise: nil) }
+    public var closed: EventLoopFuture<Void> { channel.closeFuture }
+    public func close() { channel.close(promise: nil) }
 
     /// A session channel with `handler` at the end of its pipeline.
     func openSession(_ handler: @escaping @Sendable () -> ChannelHandler) async throws -> Channel {
@@ -244,7 +258,7 @@ final class SSHConnection: @unchecked Sendable {
         catch { throw ComputerError("The server did not open a session: \(Self.describe(error))") }
     }
 
-    static func describe(_ error: Error) -> String {
+    public static func describe(_ error: Error) -> String {
         if let error = error as? LocalizedError, let text = error.errorDescription { return text }
         if let error = error as? NIOConnectionError {
             return error.connectionErrors.first.map { describe($0.error) } ?? "the connection failed."
@@ -358,9 +372,9 @@ private final class SSHReadyHandler: ChannelInboundHandler, @unchecked Sendable 
 }
 
 /// An interactive login shell on a pseudo-terminal.
-final class SSHShell: ChannelDuplexHandler, @unchecked Sendable {
-    typealias InboundIn = SSHChannelData
-    typealias OutboundIn = Never
+public final class SSHShell: ChannelDuplexHandler, @unchecked Sendable {
+    public typealias InboundIn = SSHChannelData
+    public typealias OutboundIn = Never
     private let columns: Int, rows: Int
     private let output: @Sendable (Data) -> Void
     private let exited: @Sendable () -> Void
@@ -370,7 +384,7 @@ final class SSHShell: ChannelDuplexHandler, @unchecked Sendable {
         self.columns = max(columns, 20); self.rows = max(rows, 5); self.output = output; self.exited = exited
     }
 
-    static func open(on connection: SSHConnection, columns: Int, rows: Int,
+    public static func open(on connection: SSHConnection, columns: Int, rows: Int,
                      output: @escaping @Sendable (Data) -> Void, exited: @escaping @Sendable () -> Void) async throws -> Channel {
         let channel = try await connection.openSession { SSHShell(columns: columns, rows: rows, output: output, exited: exited) }
         let terminal = SSHChannelRequestEvent.PseudoTerminalRequest(wantReply: true, term: "xterm-256color",
@@ -386,33 +400,33 @@ final class SSHShell: ChannelDuplexHandler, @unchecked Sendable {
         return channel
     }
 
-    static func write(_ data: Data, to channel: Channel) {
+    public static func write(_ data: Data, to channel: Channel) {
         guard !data.isEmpty else { return }
         channel.writeAndFlush(SSHChannelData(type: .channel, data: .byteBuffer(ByteBuffer(bytes: data))), promise: nil)
     }
 
-    static func resize(_ channel: Channel, columns: Int, rows: Int) {
+    public static func resize(_ channel: Channel, columns: Int, rows: Int) {
         let change = SSHChannelRequestEvent.WindowChangeRequest(terminalCharacterWidth: max(columns, 20), terminalRowHeight: max(rows, 5),
                                                                terminalPixelWidth: 0, terminalPixelHeight: 0)
         channel.triggerUserOutboundEvent(change, promise: nil)
     }
 
-    func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+    public func channelRead(context: ChannelHandlerContext, data: NIOAny) {
         let message = unwrapInboundIn(data)
         guard case .byteBuffer(var buffer) = message.data, let bytes = buffer.readBytes(length: buffer.readableBytes) else { return }
         output(Data(bytes))
     }
 
-    func userInboundEventTriggered(context: ChannelHandlerContext, event: Any) {
+    public func userInboundEventTriggered(context: ChannelHandlerContext, event: Any) {
         // The shell ending closes its input too, so the channel ends with it.
         if event is ChannelEvent, case .inputClosed = event as! ChannelEvent { context.close(promise: nil) }
         context.fireUserInboundEventTriggered(event)
     }
 
-    func channelInactive(context: ChannelHandlerContext) {
+    public func channelInactive(context: ChannelHandlerContext) {
         exited()
         context.fireChannelInactive()
     }
 
-    func errorCaught(context: ChannelHandlerContext, error: Error) { context.close(promise: nil) }
+    public func errorCaught(context: ChannelHandlerContext, error: Error) { context.close(promise: nil) }
 }

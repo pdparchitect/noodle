@@ -4,12 +4,12 @@ import NIOCore
 import NIOSSH
 
 /// SFTP version 3, as OpenSSH and most servers speak it: only what Files and transfers need.
-final class SFTPClient: @unchecked Sendable {
-    struct Attributes: Equatable, Sendable {
-        var size: UInt64?
-        var permissions: UInt32?
-        var modified: UInt32?
-        var kind: String {
+public final class SFTPClient: @unchecked Sendable {
+    public struct Attributes: Equatable, Sendable {
+        public var size: UInt64?
+        public var permissions: UInt32?
+        public var modified: UInt32?
+        public var kind: String {
             switch (permissions ?? 0) & 0o170000 {
             case 0o040000: "directory"
             case 0o100000: "file"
@@ -18,13 +18,13 @@ final class SFTPClient: @unchecked Sendable {
             }
         }
         /// Changes when the file does, as far as SFTP can tell.
-        var version: String { "\(size ?? 0):\(modified ?? 0)" }
+        public var version: String { "\(size ?? 0):\(modified ?? 0)" }
     }
 
-    struct Failure: LocalizedError {
-        let code: UInt32
-        let message: String
-        var errorDescription: String? {
+    public struct Failure: LocalizedError {
+        public let code: UInt32
+        public let message: String
+        public var errorDescription: String? {
             switch code {
             case 2: "No such file or folder."
             case 3: "Permission denied."
@@ -37,7 +37,7 @@ final class SFTPClient: @unchecked Sendable {
         case open = 3, close = 4, read = 5, write = 6, lstat = 7, fstat = 8, opendir = 11, readdir = 12, remove = 13,
              mkdir = 14, rmdir = 15, realpath = 16, stat = 17, rename = 18
     }
-    static let chunk = 32 * 1024
+    public static let chunk = 32 * 1024
 
     private let channel: Channel
     private let lock = NSLock()
@@ -48,7 +48,7 @@ final class SFTPClient: @unchecked Sendable {
 
     private init(channel: Channel) { self.channel = channel }
 
-    static func open(on connection: SSHConnection) async throws -> SFTPClient {
+    public static func open(on connection: SSHConnection) async throws -> SFTPClient {
         let framer = SFTPFramer()
         let channel = try await connection.openSession { framer }
         let client = SFTPClient(channel: channel)
@@ -67,8 +67,8 @@ final class SFTPClient: @unchecked Sendable {
         return client
     }
 
-    var isOpen: Bool { lock.withLock { closedError == nil } && channel.isActive }
-    func close() { channel.close(promise: nil) }
+    public var isOpen: Bool { lock.withLock { closedError == nil } && channel.isActive }
+    public func close() { channel.close(promise: nil) }
 
     private func send(_ body: Data) {
         var packet = Data(); packet.append(uint32: UInt32(body.count)); packet.append(body)
@@ -148,19 +148,19 @@ final class SFTPClient: @unchecked Sendable {
         throw ComputerError("The server sent an unexpected reply.")
     }
 
-    func realpath(_ path: String) async throws -> String {
+    public func realpath(_ path: String) async throws -> String {
         var (type, reader) = try await request(.realpath) { $0.append(string: path) }
         guard type == 104 else { try status((type, reader)); throw ComputerError("The server sent an unexpected reply.") }
         guard try reader.uint32() >= 1 else { throw ComputerError("The server did not resolve \(path).") }
         return String(decoding: try reader.string(), as: UTF8.self)
     }
 
-    func lstat(_ path: String) async throws -> Attributes { try attributes(await request(.lstat) { $0.append(string: path) }) }
-    func stat(_ path: String) async throws -> Attributes { try attributes(await request(.stat) { $0.append(string: path) }) }
-    func fstat(_ handle: Data) async throws -> Attributes { try attributes(await request(.fstat) { $0.append(string: handle) }) }
+    public func lstat(_ path: String) async throws -> Attributes { try attributes(await request(.lstat) { $0.append(string: path) }) }
+    public func stat(_ path: String) async throws -> Attributes { try attributes(await request(.stat) { $0.append(string: path) }) }
+    public func fstat(_ handle: Data) async throws -> Attributes { try attributes(await request(.fstat) { $0.append(string: handle) }) }
 
     /// Every entry but `.` and `..`, with the attributes the server gives without following links.
-    func list(_ path: String, limit: Int) async throws -> [(name: Data, attributes: Attributes)] {
+    public func list(_ path: String, limit: Int) async throws -> [(name: Data, attributes: Attributes)] {
         let handle = try handle(await request(.opendir) { $0.append(string: path) })
         defer { Task { try? await self.closeHandle(handle) } }
         var entries: [(Data, Attributes)] = []
@@ -184,23 +184,24 @@ final class SFTPClient: @unchecked Sendable {
         return entries
     }
 
-    struct OpenFlags: OptionSet {
-        let rawValue: UInt32
-        static let read = OpenFlags(rawValue: 0x1), write = OpenFlags(rawValue: 0x2), create = OpenFlags(rawValue: 0x8),
+    public struct OpenFlags: OptionSet, Sendable {
+        public let rawValue: UInt32
+        public init(rawValue: UInt32) { self.rawValue = rawValue }
+        public static let read = OpenFlags(rawValue: 0x1), write = OpenFlags(rawValue: 0x2), create = OpenFlags(rawValue: 0x8),
                    exclusive = OpenFlags(rawValue: 0x20)
     }
 
-    func openFile(_ path: String, _ flags: OpenFlags, permissions: UInt32? = nil) async throws -> Data {
+    public func openFile(_ path: String, _ flags: OpenFlags, permissions: UInt32? = nil) async throws -> Data {
         try handle(await request(.open) {
             $0.append(string: path); $0.append(uint32: flags.rawValue)
             if let permissions { $0.append(uint32: 0x4); $0.append(uint32: permissions) } else { $0.append(uint32: 0) }
         })
     }
 
-    func closeHandle(_ handle: Data) async throws { try status(await request(.close) { $0.append(string: handle) }) }
+    public func closeHandle(_ handle: Data) async throws { try status(await request(.close) { $0.append(string: handle) }) }
 
     /// Nil at the end of the file.
-    func read(_ handle: Data, offset: UInt64, length: Int) async throws -> Data? {
+    public func read(_ handle: Data, offset: UInt64, length: Int) async throws -> Data? {
         var (type, reader) = try await request(.read) { $0.append(string: handle); $0.append(uint64: offset); $0.append(uint32: UInt32(length)) }
         if type == 103 { return try reader.string() }
         var status = reader
@@ -209,22 +210,22 @@ final class SFTPClient: @unchecked Sendable {
         throw ComputerError("The server sent an unexpected reply.")
     }
 
-    func write(_ handle: Data, offset: UInt64, data: Data) async throws {
+    public func write(_ handle: Data, offset: UInt64, data: Data) async throws {
         try status(await request(.write) { $0.append(string: handle); $0.append(uint64: offset); $0.append(string: data) })
     }
 
-    func mkdir(_ path: String) async throws {
+    public func mkdir(_ path: String) async throws {
         try status(await request(.mkdir) { $0.append(string: path); $0.append(uint32: 0x4); $0.append(uint32: 0o755) })
     }
-    func rmdir(_ path: String) async throws { try status(await request(.rmdir) { $0.append(string: path) }) }
-    func remove(_ path: String) async throws { try status(await request(.remove) { $0.append(string: path) }) }
+    public func rmdir(_ path: String) async throws { try status(await request(.rmdir) { $0.append(string: path) }) }
+    public func remove(_ path: String) async throws { try status(await request(.remove) { $0.append(string: path) }) }
     /// SFTP 3 renames never replace an existing item.
-    func rename(_ old: String, to new: String) async throws {
+    public func rename(_ old: String, to new: String) async throws {
         try status(await request(.rename) { $0.append(string: old); $0.append(string: new) })
     }
 
     /// Reads the whole file in order, keeping several requests in flight.
-    func download(_ handle: Data, size: UInt64, into output: (Data) throws -> Void) async throws {
+    public func download(_ handle: Data, size: UInt64, into output: (Data) throws -> Void) async throws {
         var offset: UInt64 = 0, requested: UInt64 = 0
         var inFlight: [Task<Data?, Error>] = []
         defer { for task in inFlight { task.cancel() } }
@@ -250,7 +251,7 @@ final class SFTPClient: @unchecked Sendable {
     }
 
     /// Writes chunks in order, keeping several requests in flight.
-    func upload<S: AsyncSequence>(_ handle: Data, from chunks: S) async throws -> UInt64 where S.Element == Data {
+    public func upload<S: AsyncSequence>(_ handle: Data, from chunks: S) async throws -> UInt64 where S.Element == Data {
         var offset: UInt64 = 0
         var inFlight: [Task<Void, Error>] = []
         defer { for task in inFlight { task.cancel() } }

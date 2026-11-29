@@ -1,6 +1,7 @@
 import AppKit
 import ComputerBridge
 import ComputerCore
+import ComputerService
 import Darwin
 import LocalMacCore
 import Virtualization
