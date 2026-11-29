@@ -36,7 +36,10 @@ let package = Package(
             .product(name: "Crypto", package: "swift-crypto", condition: withoutCryptoKit),
             .product(name: "WindowsPOSIX", package: "WindowsPOSIX", condition: .when(platforms: [.windows])),
             .target(name: "CWindowsSandbox", condition: .when(platforms: [.windows])),
+            .target(name: "CLinuxSandbox", condition: .when(platforms: [.linux])),
         ], linkerSettings: [.linkedLibrary("iphlpapi", .when(platforms: [.windows])), .linkedLibrary("ws2_32", .when(platforms: [.windows]))]),
+        /// The system call filter bots run under on Linux; empty elsewhere.
+        .target(name: "CLinuxSandbox"),
         /// Bots' sandboxes and jobs on Windows; empty elsewhere.
         .target(name: "CWindowsSandbox", linkerSettings: [.linkedLibrary("userenv", .when(platforms: [.windows])),
                                                           .linkedLibrary("advapi32", .when(platforms: [.windows])),
@@ -47,6 +50,7 @@ let package = Package(
         ]),
         .testTarget(name: "ServerCoreTests", dependencies: [
             "ServerCore",
+            .target(name: "CLinuxSandbox", condition: .when(platforms: [.linux])),
             .product(name: "HubCore", package: "Noodle"),
             .product(name: "NoodleCore", package: "Noodle"),
             .product(name: "HubWire", package: "HubLink"),

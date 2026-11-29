@@ -6,6 +6,10 @@
 
 - `heartbeat` in `noodled.yaml` sets how many minutes a bot with nothing to do waits before checking on its work, as Settings does in Noodle Hub, or `heartbeat: off` stops it. It stays every 30 minutes otherwise.
 
+### Security
+
+- On Linux, a bot's sandbox keeps it from the parts of the kernel most escapes go through: it can no longer make namespaces of its own, and io_uring, userfaultfd, eBPF, perf events, keyrings, mounting, kernel modules and 32-bit system calls are refused. Claude Code and Codex work as before. bubblewrap 0.8 or later is needed, as on Ubuntu 24.04.
+
 ### Fixed
 
 - On Linux, bots read your messages and reply. Until now each turn ran but every message, and every tool, failed with "Noodle stopped during the Messenger request", since a bot's sandbox has process IDs of its own and the bot took the server it could not see there for one that had stopped.

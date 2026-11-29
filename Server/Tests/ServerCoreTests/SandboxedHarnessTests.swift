@@ -181,6 +181,20 @@ import XCTest
         XCTAssertTrue(ended, "a background tool kept running")
     }
 
+    #if os(Linux)
+    /// A harness cannot reach the parts of the kernel most escapes go through: it makes no namespaces of its own,
+    /// where it would be root, and every system call it makes passes noodled's filter.
+    func testTheHarnessMakesNoNamespacesAndRunsUnderTheFilter() async throws {
+        _ = try await start(try harness("""
+        grep '^Seccomp:' /proc/self/status
+        unshare -U true 2>/dev/null && echo "namespace made" || echo "namespace refused"
+        """))
+        let status = try await waitForExit()
+        XCTAssertEqual(status, 0)
+        XCTAssertEqual(text, "Seccomp:\t2\nnamespace refused\n")
+    }
+    #endif
+
     /// The bot's messenger, run from inside its sandbox as a harness runs it, reaches the server's broker. On Linux
     /// the sandbox has process IDs of its own, where the server's is not there to see.
     func testTheMessengerReachesTheServerFromInsideTheSandbox() async throws {

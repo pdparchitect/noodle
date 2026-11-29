@@ -1,5 +1,6 @@
 #if canImport(Glibc)
 import Glibc
+import CLinuxSandbox
 #elseif os(Windows)
 import WindowsPOSIX
 #endif
@@ -48,8 +49,10 @@ public struct HarnessSandbox: Sendable {
         // bubblewrap shares the network or takes it away; it cannot keep it to one local port.
         if policy.egressPort != nil { throw HarnessSetupError("noodled cannot keep a bot to the silo on Linux yet.") }
         let workspace = policy.workspace
-        var arguments = ["--unshare-all", "--share-net", "--die-with-parent", "--new-session", "--cap-drop", "ALL", "--clearenv",
-                         "--ro-bind", "/usr", "/usr"]
+        // No namespaces of the bot's own, where it would be root and reach more of the kernel; and every system
+        // call it makes passes the filter on descriptor 9, which `launch` opens.
+        var arguments = ["--seccomp", "9", "--unshare-all", "--unshare-user", "--disable-userns", "--share-net",
+                         "--die-with-parent", "--new-session", "--cap-drop", "ALL", "--clearenv", "--ro-bind", "/usr", "/usr"]
         // Merged-/usr systems link these into /usr; older ones keep them as folders.
         for name in ["bin", "sbin", "lib", "lib32", "lib64", "libx32"] {
             let path = "/" + name
@@ -84,19 +87,23 @@ public struct HarnessSandbox: Sendable {
         let workspace = FileManager.default.temporaryDirectory
             .appendingPathComponent("noodled-check-\(UUID().uuidString)/bot/workspace", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: workspace.deletingLastPathComponent().deletingLastPathComponent()) }
+        guard FileManager.default.isExecutableFile(atPath: bubblewrap.path) else {
+            return "bubblewrap is not installed at \(bubblewrap.path); install the bubblewrap package."
+        }
         let probe = Process()
-        probe.executableURL = bubblewrap
         let program = URL(fileURLWithPath: "/bin/true").resolvingSymlinksInPath()
-        probe.arguments = try? arguments(policy: Self.policy(workspace: workspace, program: program), program: program,
-                                         command: [], environment: [:])
         let errors = Pipe()
         probe.standardError = errors
         probe.standardOutput = FileHandle.nullDevice
         do {
             try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
+            let plan = try launch(policy: Self.policy(workspace: workspace, program: program), program: program,
+                                  command: [], environment: [:])
+            probe.executableURL = plan.executable
+            probe.arguments = plan.arguments
             try probe.run()
         } catch {
-            return "bubblewrap is not installed at \(bubblewrap.path); install the bubblewrap package."
+            return "bubblewrap cannot make a sandbox for bots here (\(error.localizedDescription))."
         }
         let detail = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -155,10 +162,22 @@ public struct HarnessSandbox: Sendable {
 extension HarnessSandbox: HarnessIsolation {
     /// bubblewrap itself, with the harness's whole environment in its arguments. Ending it ends everything in
     /// the sandbox.
+    ///
+    /// bubblewrap reads the system call filter from an open descriptor, which Process cannot hand it, so a shell
+    /// opens the filter, written beside the bot where it can only read it, and becomes bubblewrap.
     public func launch(policy: HarnessSandboxPolicy, program: URL, command: [String], environment: [String: String]) throws -> HarnessLaunchPlan {
-        HarnessLaunchPlan(name: "bubblewrap", executable: bubblewrap,
-                          arguments: try arguments(policy: policy, program: program, command: command, environment: environment),
-                          environment: [:], directory: nil, endsGroup: false)
+        let arguments = try arguments(policy: policy, program: program, command: command, environment: environment)
+        var bytes = [UInt8](repeating: 0, count: 4096)
+        let size = noodle_bot_syscall_filter(&bytes, bytes.count)
+        guard size > 0 else { throw HarnessSetupError("noodled has no system call filter for this processor.") }
+        let folder = AgentStorageLayout(workspace: policy.workspace).runtime
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let filter = folder.appendingPathComponent("syscalls.bpf")
+        try Data(bytes[..<size]).write(to: filter, options: .atomic)
+        return HarnessLaunchPlan(name: "bubblewrap", executable: URL(fileURLWithPath: "/bin/sh"),
+                                 arguments: ["-c", #"f=$1; b=$2; shift 2; exec "$b" "$@" 9<"$f""#, "sh", filter.path, bubblewrap.path]
+                                    + arguments,
+                                 environment: [:], directory: nil, endsGroup: false)
     }
 }
 #endif
