@@ -1,3 +1,4 @@
+import ComputerBridge
 import ComputerCore
 import XCTest
 @testable import ComputerEngine
@@ -46,6 +47,37 @@ import XCTest
 
     var servicesReady: Bool { ready }
     var shutsDownOnQuit: Bool { quitsGracefully }
+
+    /// Shells clients opened, oldest first.
+    private(set) var shells: [StandInShell] = []
+    func openShell() async throws -> any ComputerShell {
+        let shell = StandInShell()
+        shells.append(shell)
+        return shell
+    }
+
+    var terminalError: Error?
+    func openTerminal(in session: ComputerSession, store: ComputerStore) async throws {
+        calls.append("open terminal")
+        if let terminalError { throw terminalError }
+        session.terminal = GuestTerminal()
+    }
+}
+
+/// A client's shell that echoes what it is sent.
+@MainActor final class StandInShell: ReplayedShell {
+    let id = UUID()
+    var replay = TerminalReplay()
+    var exited = false
+    var running: Bool?
+    private(set) var written: [Data] = []
+    private(set) var size: (columns: Int, rows: Int)?
+    private(set) var closed = false
+
+    func write(_ data: Data) async throws { written.append(data); replay.append(data) }
+    func resize(columns: Int, rows: Int) async throws { size = (columns, rows) }
+    func runsCommand() async -> Bool? { running }
+    func close() async { closed = true; exited = true }
 }
 
 @MainActor final class ComputerLifecycleTests: XCTestCase {
@@ -307,5 +339,247 @@ import XCTest
         XCTAssertTrue(store.sessions.isEmpty)
         XCTAssertNil(store.selection)
         XCTAssertFalse(FileManager.default.fileExists(atPath: store.library.directory(for: session.id).path))
+    }
+}
+
+/// Clients' requests take one path whatever the kind: shells come from the runtime, belong to the agent that
+/// opened them, and go with the runtime they ran in.
+@MainActor final class ComputerProviderRequestTests: XCTestCase {
+    private let peer = "com.pdparchitect.noodle.integration"
+    private var root: URL!
+    /// Held here: the provider holds its store weakly.
+    private var store: ComputerStore!
+
+    override func tearDown() {
+        store = nil
+        if let root { try? FileManager.default.removeItem(at: root) }
+        super.tearDown()
+    }
+
+    private func make(_ runtime: StandInRuntime) throws -> (store: ComputerStore, provider: ComputerProvider, session: ComputerSession) {
+        root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = try ComputerStore(root: root)
+        store.makeRuntime = { _, _ in runtime }
+        store.guestShutdownWait = { _ in }
+        let session = ComputerSession(ComputerTemplate.shell.makeComputer(name: "Stand-in"))
+        store.sessions = [session]
+        self.store = store
+        let provider = try ComputerProvider(store: store, socket: root.appendingPathComponent("p.sock"), listens: false)
+        return (store, provider, session)
+    }
+
+    private func open(_ provider: ComputerProvider, _ session: ComputerSession, agent: UUID) async throws -> UUID {
+        let reply = try await provider.handle(.init(.terminalOpen, computerID: session.id, agentID: agent), peer: peer)
+        return try XCTUnwrap(reply.terminalID)
+    }
+
+    func testAShellIsItsAgentsFromOpenToClose() async throws {
+        let runtime = StandInRuntime()
+        let (_, provider, session) = try make(runtime)
+        let agent = UUID(), other = UUID()
+        _ = try await provider.handle(.init(.start, computerID: session.id, agentID: agent), peer: peer)
+        XCTAssertEqual(session.phase, .running)
+        let id = try await open(provider, session, agent: agent)
+        let shell = try XCTUnwrap(runtime.shells.first)
+        XCTAssertEqual(id, shell.id)
+
+        _ = try await provider.handle(.init(.terminalWrite, computerID: session.id, agentID: agent, terminalID: id, data: Data("ls\r".utf8)), peer: peer)
+        XCTAssertEqual(shell.written, [Data("ls\r".utf8)])
+        let read = ComputerRequest(.terminalRead, computerID: session.id, agentID: agent, terminalID: id, offset: 0)
+        let output = try await provider.handle(read, peer: peer)
+        XCTAssertEqual(output.data, Data("ls\r".utf8))
+        XCTAssertEqual(output.offset, 3)
+        XCTAssertEqual(output.exited, false)
+        _ = try await provider.handle(.init(.terminalResize, computerID: session.id, agentID: agent, terminalID: id, columns: 80, rows: 24), peer: peer)
+        XCTAssertEqual(shell.size?.columns, 80)
+        XCTAssertEqual(shell.size?.rows, 24)
+
+        var theirs = read; theirs.agentID = other
+        do { _ = try await provider.handle(theirs, peer: peer); XCTFail("Another agent read the shell") } catch {}
+        shell.running = true
+        let mine = try await provider.handle(.init(.terminalList, computerID: session.id, agentID: agent), peer: peer).terminals ?? []
+        XCTAssertEqual(mine.map(\.id), [id])
+        XCTAssertEqual(mine.first?.running, true)
+        let listed = try await provider.handle(.init(.terminalList, computerID: session.id, agentID: other), peer: peer).terminals
+        XCTAssertEqual(listed, [], "each agent lists its own")
+
+        let preview = try await provider.handle(.init(.preview, computerID: session.id, agentID: agent), peer: peer)
+        XCTAssertEqual(preview.view, "terminal", "a computer without a screen shows its shell")
+        XCTAssertEqual(preview.terminalID, id)
+        XCTAssertEqual(preview.computerID, session.id)
+        XCTAssertEqual(preview.data, Data("ls\r".utf8))
+
+        _ = try await provider.handle(.init(.terminalClose, computerID: session.id, agentID: agent, terminalID: id), peer: peer)
+        XCTAssertTrue(shell.closed)
+        do { _ = try await provider.handle(read, peer: peer); XCTFail("A closed shell was read") } catch {}
+    }
+
+    func testShellsGoWithTheRuntimeTheyRanIn() async throws {
+        let first = StandInRuntime(), second = StandInRuntime()
+        let (store, provider, session) = try make(first)
+        let agent = UUID()
+        await store.start(session)
+        let id = try await open(provider, session, agent: agent)
+        let resolve = ComputerRequest(.terminalResolve, agentID: agent, terminalID: id)
+        let resolved = try await provider.handle(resolve, peer: peer)
+        XCTAssertEqual(resolved.computerID, session.id)
+
+        await store.stop(session)
+        store.makeRuntime = { _, _ in second }
+        await store.start(session)
+        XCTAssertTrue(session.runtime === second)
+        do {
+            _ = try await provider.handle(.init(.terminalRead, computerID: session.id, agentID: agent, terminalID: id), peer: peer)
+            XCTFail("A shell outlived its runtime")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "Terminal session is unavailable or belongs to another agent.")
+        }
+        do { _ = try await provider.handle(resolve, peer: peer); XCTFail("A shell outlived its runtime") } catch {}
+        let listed = try await provider.handle(.init(.terminalList, computerID: session.id, agentID: agent), peer: peer).terminals
+        XCTAssertEqual(listed, [])
+    }
+
+    func testRevokingClosesOnlyThatAgentsShells() async throws {
+        let runtime = StandInRuntime()
+        let (store, provider, session) = try make(runtime)
+        await store.start(session)
+        let agent = UUID(), other = UUID()
+        _ = try await open(provider, session, agent: agent)
+        let kept = try await open(provider, session, agent: other)
+
+        _ = try await provider.handle(.init(.revoke, computerID: session.id, agentID: agent), peer: peer)
+        XCTAssertEqual(runtime.shells.map(\.closed), [true, false])
+        let listed = try await provider.handle(.init(.terminalList, computerID: session.id, agentID: other), peer: peer).terminals ?? []
+        XCTAssertEqual(listed.map(\.id), [kept])
+    }
+
+    func testEachComputerHoldsSixteenRunningAgentShells() async throws {
+        let runtime = StandInRuntime()
+        let (store, provider, session) = try make(runtime)
+        await store.start(session)
+        for _ in 0..<16 { _ = try await open(provider, session, agent: UUID()) }
+        do { _ = try await open(provider, session, agent: UUID()); XCTFail("A 17th shell opened") } catch {}
+        runtime.shells[0].exited = true
+        _ = try await open(provider, session, agent: UUID())
+        XCTAssertEqual(runtime.shells.count, 17)
+    }
+
+    func testAStoppedOrStartingComputerSaysSo() async throws {
+        let runtime = StandInRuntime()
+        runtime.ready = false
+        let (store, provider, session) = try make(runtime)
+        let request = ComputerRequest(.terminalOpen, computerID: session.id, agentID: UUID())
+        do { _ = try await provider.handle(request, peer: peer); XCTFail("A stopped computer opened a shell") } catch {
+            XCTAssertEqual(error.localizedDescription,
+                           "Computer is stopped. Start it in \(ComputerAppIdentity.name) or with computer start --computer \(session.id.uuidString).")
+        }
+        await store.start(session)
+        do { _ = try await provider.handle(request, peer: peer); XCTFail("A computer still starting opened a shell") } catch {
+            XCTAssertEqual(error.localizedDescription, "Linux Container is still starting. Try again in a minute.")
+        }
+        XCTAssertTrue(runtime.shells.isEmpty)
+    }
+}
+
+/// The window asks the runtime and the kind's capabilities, never the kind, what it shows and offers.
+@MainActor final class ComputerWindowTests: XCTestCase {
+    private var root: URL!
+
+    override func tearDown() {
+        if let root { try? FileManager.default.removeItem(at: root) }
+        super.tearDown()
+    }
+
+    private func start(_ runtime: StandInRuntime, kind: ComputerKind? = nil) async throws -> (ComputerStore, ComputerSession) {
+        root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = try ComputerStore(root: root)
+        store.makeRuntime = { _, _ in runtime }
+        let session = ComputerSession(kind.map { Computer(name: "Stand-in", kind: $0) } ?? ComputerTemplate.shell.makeComputer(name: "Stand-in"))
+        await store.start(session)
+        return (store, session)
+    }
+
+    func testTerminalOpensThroughTheRuntimeOnce() async throws {
+        let runtime = StandInRuntime()
+        let (store, session) = try await start(runtime)
+        XCTAssertNil(session.terminal)
+        if case .none = session.surface {} else { XCTFail("A shell has no surface") }
+
+        await store.selectDisplay(.files, in: session)
+        XCTAssertEqual(session.displayMode, .files)
+        await store.selectDisplay(.terminal, in: session)
+        XCTAssertEqual(session.displayMode, .terminal)
+        let terminal = try XCTUnwrap(session.terminal)
+        await store.selectDisplay(.files, in: session)
+        await store.selectDisplay(.terminal, in: session)
+        XCTAssertTrue(session.terminal === terminal, "An open terminal stays open")
+        XCTAssertEqual(runtime.calls, ["start", "open terminal"])
+        XCTAssertNil(store.error)
+    }
+
+    func testATerminalThatCannotOpenSaysSoAndKeepsTheView() async throws {
+        let runtime = StandInRuntime()
+        runtime.terminalError = ComputerError("The guest is busy.")
+        let (store, session) = try await start(runtime)
+        await store.selectDisplay(.files, in: session)
+        await store.selectDisplay(.terminal, in: session)
+        XCTAssertEqual(session.displayMode, .files)
+        XCTAssertFalse(session.openingTerminal)
+        XCTAssertEqual(store.error, "Could not open the terminal: The guest is busy.")
+    }
+
+    func testTerminalAndFilesWaitForTheComputersServices() async throws {
+        let runtime = StandInRuntime()
+        runtime.ready = false
+        let (store, session) = try await start(runtime)
+        await store.selectDisplay(.files, in: session)
+        await store.selectDisplay(.terminal, in: session)
+        XCTAssertFalse(session.showingFiles)
+        XCTAssertEqual(runtime.calls, ["start"])
+    }
+
+    func testAVirtualMachineOffersOnlyItsScreen() async throws {
+        let runtime = StandInRuntime()
+        let (store, session) = try await start(runtime, kind: .linux)
+        await store.selectDisplay(.files, in: session)
+        await store.selectDisplay(.terminal, in: session)
+        XCTAssertFalse(session.showingFiles)
+        XCTAssertFalse(session.showingTerminal)
+        XCTAssertEqual(runtime.calls, ["start"])
+    }
+
+    func testKindsSayWhatTheyOffer() {
+        let kinds: [ComputerKind] = [.macOS, .linux, .container, .localMac, .ssh, .windows]
+        XCTAssertEqual(kinds.filter { $0.capabilities.gracefulShutdown }, [.macOS, .linux, .windows])
+        XCTAssertEqual(kinds.filter { $0.capabilities.terminalAndFiles }, [.container, .localMac, .ssh, .windows])
+        XCTAssertEqual(kinds.filter { $0.capabilities.imageUpgrade }, [.container])
+        XCTAssertEqual(kinds.filter { $0.capabilities.resourceEditing }, [.macOS, .linux, .container, .windows])
+    }
+
+    func testDeletingSaysWhatGoes() {
+        let local = Computer(name: "Ada", kind: .localMac), ssh = Computer(name: "Box", kind: .ssh)
+        let shell = ComputerTemplate.shell.makeComputer(name: "Shell")
+        XCTAssertEqual(ComputerDeletion.title(local), "Delete Ada and its account?")
+        XCTAssertEqual(ComputerDeletion.action(local), "Delete Account")
+        XCTAssertEqual(ComputerDeletion.title(ssh), "Delete Box?")
+        XCTAssertEqual(ComputerDeletion.action(ssh), "Delete")
+        XCTAssertEqual(ComputerDeletion.message(ssh), "Its key or password is removed from this Mac. Nothing changes on the server.")
+        XCTAssertEqual(ComputerDeletion.title(shell), "Move Shell to Trash?")
+        XCTAssertEqual(ComputerDeletion.action(shell), "Move to Trash")
+    }
+
+    func testAnEmptyWindowSaysWhatStartingOpens() {
+        let shell = ComputerSession(ComputerTemplate.shell.makeComputer(name: "Shell"))
+        XCTAssertEqual(shell.idleMessage, "Start this computer to open its terminal.")
+        shell.phase = .starting
+        XCTAssertEqual(shell.idleMessage, "Opening the terminal…")
+        let ssh = ComputerSession(Computer(name: "Box", kind: .ssh))
+        XCTAssertEqual(ssh.idleMessage, "Start this computer to connect.")
+        ssh.phase = .starting
+        XCTAssertEqual(ssh.idleMessage, "Connecting…")
+        let windows = ComputerSession(Computer(name: "Windows", kind: .windows))
+        XCTAssertEqual(windows.idleMessage, "Start this computer to open its screen.")
+        windows.phase = .running
+        XCTAssertEqual(windows.idleMessage, "Connecting to the desktop…")
     }
 }

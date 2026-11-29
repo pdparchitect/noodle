@@ -1,4 +1,5 @@
 import AppKit
+import ComputerBridge
 import ComputerCore
 import Darwin
 import ObjectiveC
@@ -561,6 +562,13 @@ final class WindowsGPU: NSObject, VZCustomVirtioDeviceConfigurationDelegate, VZC
 
     private static func words(_ values: UInt32...) -> Data {
         values.reduce(into: Data()) { data, value in withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }
+    }
+}
+
+extension WindowsScreen {
+    /// The screen, or nothing on systems older than macOS 27, where Windows never runs.
+    @MainActor @ViewBuilder public var display: some View {
+        if #available(macOS 27, *), let computer = computer as? WindowsComputer { WindowsDisplay(computer: computer) }
     }
 }
 
@@ -1141,15 +1149,105 @@ extension WindowsComputer: ComputerRuntime {
     public var servicesReady: Bool { agentConnected }
 
     public var shutsDownOnQuit: Bool { true }
+
+    /// A PowerShell console through the agent.
+    public func openShell() async throws -> any ComputerShell { WindowsShell(runtime: self) }
+
+    public func transfer(_ direction: ComputerFileTransfer, path: String, staging: URL) async throws -> (path: String, bytes: Int64) {
+        let files = WindowsFileService { [weak self] in self?.agent }
+        return try await direction.run(path: path, staging: staging, upload: { try await files.upload($0, to: $1, progress: { _ in }) },
+                                       download: { try await files.download($0, to: $1) })
+    }
+
+    public func hasScreen(in session: ComputerSession) -> Bool { true }
+
+    public func surface(in session: ComputerSession) -> ComputerSurface { .windows(WindowsScreen(computer: self)) }
+
+    public func makeFilesModel(computerID: UUID) -> ComputerFilesModel? {
+        ComputerFilesModel(service: WindowsFileService { [weak self] in self?.agent }, computerID: computerID, workspace: nil)
+    }
+
+    /// A PowerShell console through the agent, in place of one that exited or went with a restart.
+    public func openTerminal(in session: ComputerSession, store: ComputerStore) async throws {
+        session.terminalConnection?.close()
+        let terminal = GuestTerminal()
+        let connection = WindowsTerminalConnection(agent: agent, terminal: terminal)
+        connection.start()
+        session.terminalConnection = connection
+        session.terminal = terminal
+    }
+
+    /// Clients see the screen in previews but do not control the desktop.
+    public func previewImage(in session: ComputerSession, store: ComputerStore) async throws -> Data? {
+        await ComputerPreviewSnapshot.capture(valid: { session.runtime === self && session.phase == .running }) {
+            guard let frame = lastFrame else { throw ComputerError("Windows has not drawn its screen yet.") }
+            return frame
+        }
+    }
+}
+
+/// A client's PowerShell console in Windows, with its output kept for reading back.
+@available(macOS 27, *)
+@MainActor final class WindowsShell: ReplayedShell {
+    let id = UUID()
+    private weak var runtime: WindowsComputer?
+    private let agent: WindowsAgent
+    private let channel: UInt32
+    var replay = TerminalReplay()
+    private var ended = false
+    /// It ends with the agent it was opened through, as when Windows starts again.
+    var exited: Bool { ended || runtime?.agent !== agent }
+
+    init(runtime: WindowsComputer) {
+        self.runtime = runtime
+        let agent = runtime.agent
+        self.agent = agent
+        var number: UInt32 = 0
+        weak var weakSelf: WindowsShell?
+        number = agent.open { frame in
+            Task { @MainActor in
+                switch frame.type {
+                case 101: weakSelf?.replay.append(frame.payload)
+                case 102, 111: weakSelf?.ended = true
+                default: break
+                }
+            }
+        }
+        channel = number
+        weakSelf = self
+        let request: [String: Any] = ["cmd": "powershell.exe -NoLogo", "pty": true, "cols": 120, "rows": 30]
+        agent.send(1, channel: channel, payload: (try? JSONSerialization.data(withJSONObject: request)) ?? Data())
+    }
+
+    func write(_ data: Data) async throws { agent.send(2, channel: channel, payload: data) }
+
+    func resize(columns: Int, rows: Int) async throws {
+        var size = Data()
+        withUnsafeBytes(of: Int16(clamping: columns).littleEndian) { size.append(contentsOf: $0) }
+        withUnsafeBytes(of: Int16(clamping: rows).littleEndian) { size.append(contentsOf: $0) }
+        agent.send(3, channel: channel, payload: size)
+    }
+
+    func close() async {
+        ended = true
+        agent.send(5, channel: channel)
+        agent.close(channel)
+    }
 }
 
 struct WindowsKindBehavior: ComputerKindBehavior {
-    let capabilities = ComputerResourceCapabilities(resourceEditing: true, diskGrowth: true)
+    let capabilities = ComputerKindCapabilities(resourceEditing: true, diskGrowth: true, terminalAndFiles: true, gracefulShutdown: true)
+
+    /// Not offered to clients on systems older than macOS 27, which Windows needs. A live view is not offered.
+    var clientService: ComputerClientService? {
+        guard #available(macOS 27, *) else { return nil }
+        return ComputerClientService(liveView: false)
+    }
 
     /// Windows needs macOS 27, so this is the only place that has to ask.
     @MainActor func makeRuntime(for session: ComputerSession, in store: ComputerStore) async throws -> any ComputerRuntime {
         guard #available(macOS 27, *) else { throw ComputerError("Windows computers need macOS 27 or later.") }
-        if let previous = session.windows, let machine = previous.machine, machine.state != .stopped {
+        if let previous = session.runtime as? WindowsComputer, let machine = previous.machine, machine.state != .stopped {
             throw ComputerError("Windows has not stopped yet. Use Force Stop before starting it again.")
         }
         return WindowsComputer(computer: session.computer, directory: store.library.directory(for: session.id))

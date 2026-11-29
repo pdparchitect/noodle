@@ -41,7 +41,7 @@ import Foundation
                     throw ComputerError(store.error ?? "Latest template creation failed")
                 }
                 if session.phase != .running { await store.start(session) }
-                guard session.phase == .running, let runtime = session.container else {
+                guard session.phase == .running, let runtime = session.runtime as? ContainerComputer else {
                     throw ComputerError("Latest \(template.defaultName) startup failed: \(session.console)")
                 }
                 try await check(runtime, ContainerComputer.overlayCheckCommand)
@@ -146,7 +146,7 @@ import Foundation
         let store = try ComputerStore(root: root)
         let session = ComputerSession(ComputerTemplate.shell.makeComputer(name: "Overlay UI fixture"))
         session.phase = .running
-        session.container = ContainerComputer()
+        session.runtime = ContainerComputer()
         store.sessions = [session]
         store.selection = session.id
         return store

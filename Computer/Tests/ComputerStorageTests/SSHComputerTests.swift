@@ -195,7 +195,7 @@ import XCTest
 
         await store.stop(session)
         XCTAssertEqual(session.phase, .stopped)
-        XCTAssertNil(session.sshRuntime)
+        XCTAssertNil(session.runtime)
         XCTAssertNil(session.terminal)
         XCTAssertTrue(session.canDelete)
     }

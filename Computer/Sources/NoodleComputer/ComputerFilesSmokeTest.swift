@@ -17,7 +17,7 @@ import Foundation
         do {
             guard await store.create(computer, source: nil), let session = store.selected else { throw ComputerError(store.error ?? "Could not create files fixture") }
             if session.phase != .running { await store.start(session) }
-            guard let runtime = session.container, session.phase == .running else { throw ComputerError("Fixture did not start") }
+            guard let runtime = session.runtime as? ContainerComputer, session.phase == .running else { throw ComputerError("Fixture did not start") }
             let files = GuestFiles(runtime: runtime)
             let source = root.appendingPathComponent("source.bin")
             let bytes = Data((0..<262_144).map { UInt8(truncatingIfNeeded: $0) })
@@ -30,7 +30,7 @@ import Foundation
             try await files.read(binary, path: GuestFile.path("/workspace", unusual), to: result, preview: false)
             guard try Data(contentsOf: result) == bytes else { throw ComputerError("Binary transfer was corrupted") }
             print("PASS: binary upload/export and literal punctuation/newline filenames")
-            let browser = session.filesModel(for: runtime)
+            guard let browser = session.filesModel() else { throw ComputerError("Fixture has no Files") }
             let promised = root.appendingPathComponent("Promised", isDirectory: true)
             try FileManager.default.createDirectory(at: promised, withIntermediateDirectories: false)
             let promiseDelegate = FileExportPromise(model: browser, file: binary, path: try GuestFile.path("/workspace", unusual))

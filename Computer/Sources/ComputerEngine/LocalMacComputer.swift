@@ -1,5 +1,7 @@
 import AppKit
+import ComputerBridge
 import ComputerCore
+import Darwin
 import Foundation
 import LocalMacCore
 import ProductIdentity
@@ -544,11 +546,103 @@ extension LocalMacComputer: ComputerRuntime {
         close()
         return true
     }
+
+    public func surface(in session: ComputerSession) -> ComputerSurface { .localMac(self) }
+
+    public func makeFilesModel(computerID: UUID) -> ComputerFilesModel? {
+        ComputerFilesModel(service: LocalMacFileService(runtime: self), computerID: computerID)
+    }
+
+    public func openTerminal(in session: ComputerSession, store: ComputerStore) async throws {
+        let terminal = GuestTerminal()
+        let connection = LocalMacTerminalConnection(runtime: self, terminal: terminal)
+        try await connection.start()
+        guard session.runtime === self, session.phase == .running else {
+            connection.close()
+            return
+        }
+        session.terminalConnection = connection; session.terminal = terminal
+    }
+
+    /// The helper opens the shell and keeps its output.
+    public func openShell() async throws -> any ComputerShell {
+        let reply = try await call(.init(.terminalOpen))
+        guard let id = reply.terminalID else { throw ComputerError("The computer stopped while opening its terminal.") }
+        return LocalMacShell(id: id, runtime: self)
+    }
+
+    /// Paths go to the helper as the client wrote them.
+    public func transfer(_ direction: ComputerFileTransfer, path: String, staging: URL) async throws -> (path: String, bytes: Int64) {
+        switch direction {
+        case .upload:
+            let fd = try ComputerTransferFiles.openSource(staging); Darwin.close(fd)
+            return (path, try await upload(staging, to: path))
+        case .download:
+            return (path, try await download(path, to: staging))
+        }
+    }
+
+    public func hasScreen(in session: ComputerSession) -> Bool { true }
+
+    public func previewImage(in session: ComputerSession, store: ComputerStore) async throws -> Data? {
+        try await call(.init(.screenshot)).data
+    }
+
+    /// Keyed by connection: a restarted Local Mac gets a new desktop, so a new stream.
+    public func liveScreen(in session: ComputerSession) -> ComputerLiveScreen? {
+        ComputerLiveScreen(key: "desktop:\(session.id):\(ObjectIdentifier(self).hashValue)", capture: { [weak self] in
+            self?.image.flatMap(LocalMacLiveView.picture)
+        }, apply: { [weak self] input in
+            guard let self, let size = image?.size else { return }
+            LocalMacLiveView.events(for: input, size: size).forEach(send)
+        })
+    }
+}
+
+/// A client's shell in the account. The helper keeps its output and says whether a command runs in it.
+@MainActor final class LocalMacShell: ComputerShell {
+    let id: UUID
+    private let runtime: LocalMacComputer
+    private(set) var exited = false
+
+    init(id: UUID, runtime: LocalMacComputer) { self.id = id; self.runtime = runtime }
+
+    private func call(_ operation: LocalMacOperation, _ edit: (inout LocalMacRequest) -> Void = { _ in }) async throws -> ComputerResponse {
+        var request = LocalMacRequest(operation); request.terminalID = id
+        edit(&request)
+        let reply = try await runtime.call(request)
+        if reply.exited == true { exited = true }
+        return .init(terminalID: id, data: reply.data, offset: reply.offset, exited: reply.exited)
+    }
+
+    func read(from offset: Int64) async throws -> ComputerResponse { try await call(.terminalRead) { $0.offset = offset } }
+    /// All the helper keeps.
+    func recent(_ bytes: Int) async throws -> ComputerResponse { try await read(from: 0) }
+    func write(_ data: Data) async throws { _ = try await call(.terminalWrite) { $0.data = data } }
+    func resize(columns: Int, rows: Int) async throws { _ = try await call(.terminalResize) { $0.width = columns; $0.height = rows } }
+
+    /// Asked without reading its output. Nil from a helper older than this question, or one that cannot answer.
+    func runsCommand() async -> Bool? {
+        var read = LocalMacRequest(.terminalRead); read.terminalID = id; read.offset = .max
+        guard let reply = try? await runtime.call(read) else { return nil }
+        if reply.exited == true { exited = true; return false }
+        return reply.running
+    }
+
+    func close() async {
+        exited = true
+        var close = LocalMacRequest(.terminalClose); close.terminalID = id
+        _ = try? await runtime.call(close)
+    }
 }
 
 struct LocalMacKindBehavior: ComputerKindBehavior {
-    let capabilities = ComputerResourceCapabilities(resourceEditing: false, diskGrowth: false)
+    let capabilities = ComputerKindCapabilities(terminalAndFiles: true)
     let deletionStopsComputer = true
+    /// The account always has a desktop. Agents' shells go on while a person watches it, and a client that finds
+    /// it stopped is sent to the app.
+    let clientService: ComputerClientService? = ComputerClientService(
+        agentsWaitWhileWatched: false, desktop: true, stoppedMessage: { _ in "Start this Local Mac in \(ComputerAppIdentity.name)." })
 
     /// Creating a library entry does not install services or change accounts; the first start resumes the
     /// separately approved setup.
@@ -556,7 +650,7 @@ struct LocalMacKindBehavior: ComputerKindBehavior {
         try await LocalMacSetup.check()
         var saved = session.computer; saved.localMacSetupRequested = true
         session.computer = try store.library.save(saved)
-        session.localMac?.close()
+        (session.runtime as? LocalMacComputer)?.close()
         let runtime = LocalMacComputer()
         runtime.accountID = session.id
         return runtime
@@ -565,6 +659,11 @@ struct LocalMacKindBehavior: ComputerKindBehavior {
     /// A failed desktop connection does not prove that its account signed out.
     @MainActor func stopWithoutRuntime(_ id: UUID) async throws {
         try await LocalMacSetup.stop(id)
+    }
+
+    func deletion(of name: String) -> (title: String, action: String, message: String) {
+        ("Delete \(name) and its account?", "Delete Account",
+         "This permanently deletes the managed account and its home directory. Stop preserves them; Delete removes them.")
     }
 }
 
