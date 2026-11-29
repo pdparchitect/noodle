@@ -33,6 +33,11 @@ OPTIONS:
   --config <path>    The configuration file (default: \(ServerConfiguration.defaultFile.path)).
 """
 
+#if !os(Windows)
+// Under systemd the output is a pipe, which the journal would otherwise see only when noodled stops.
+ServerOutput.writeEachLine(stdout)
+#endif
+
 var arguments = Array(CommandLine.arguments.dropFirst())
 var configurationFile = ServerConfiguration.defaultFile
 if let index = arguments.firstIndex(of: "--config") {
