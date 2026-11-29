@@ -1,12 +1,17 @@
-#!/bin/zsh
+#!/bin/sh
 # PreToolUse hook: a shell command that builds or tests Swift code runs at a low scheduling priority,
 # as scripts/build-priority.sh runs the scripts' own builds, so agents building at once leave the
 # laptop usable. CI runs keep full speed.
-[[ -z "${CI:-}" ]] || exit 0
+# POSIX sh on purpose: it runs on macOS and Linux whatever shells are installed, and the rewritten
+# command runs under the user's own login shell ($SHELL), falling back to /bin/sh.
+[ -z "${CI:-}" ] || exit 0
 command="$(jq -r '.tool_input.command // empty')"
-[[ "$command" =~ '(^|[^[:alnum:]_-])(swift +(build|test)|xcodebuild)([^[:alnum:]_-]|$)' ]] || exit 0
-[[ "$command" != "nice "* ]] || exit 0
-jq -n --arg command "nice -n 15 /bin/zsh -c $(jq -rn --arg c "$command" '$c | @sh')" '{
+printf '%s\n' "$command" |
+  grep -Eq '(^|[^[:alnum:]_-])(swift +(build|test)|xcodebuild)([^[:alnum:]_-]|$)' || exit 0
+case "$command" in "nice "*) exit 0 ;; esac
+shell="${SHELL:-/bin/sh}"
+[ -x "$shell" ] || shell=/bin/sh
+jq -n --arg command "nice -n 15 $shell -c $(jq -rn --arg c "$command" '$c | @sh')" '{
   hookSpecificOutput: {
     hookEventName: "PreToolUse",
     updatedInput: {command: $command}

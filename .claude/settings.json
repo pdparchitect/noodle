@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "zsh \"$CLAUDE_PROJECT_DIR/.claude/hooks/build-priority.sh\""
+            "command": "sh \"$CLAUDE_PROJECT_DIR/.claude/hooks/build-priority.sh\""
           }
         ]
       }
