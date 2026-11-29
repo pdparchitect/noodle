@@ -51,3 +51,6 @@ Incubator/Rook/Derived/
 Incubator/Rook/Scenarios/*/shots/
 Incubator/Rook/Scenarios/*/recordings/
 Incubator/Rook/Scenarios/.cache/
+
+# Python bytecode from running the scripts and their tests.
+__pycache__/
