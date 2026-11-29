@@ -5,6 +5,7 @@
 ### Changed
 
 - The line between days is fainter than the day's name, so "Today" stands out from it.
+- The message field and the chosen row in lists are marked with a bolder `❯`.
 
 ### Fixed
 

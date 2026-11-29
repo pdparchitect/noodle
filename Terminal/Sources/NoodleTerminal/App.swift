@@ -503,7 +503,7 @@ struct Command {
             let cell = padded(name, to: nameWidth)
             let about = fitted(detail, to: max(0, width - nameWidth - 8))
             lines.append(index == selection
-                ? (" › " + cell + "    " + about).styled(.accent)
+                ? (" ❯ " + cell + "    " + about).styled(.accent)
                 : "   " + cell + "    " + about.styled(.dim))
         }
         let below = entries.count - window.upperBound
@@ -512,7 +512,7 @@ struct Command {
     }
 
     private let promptWidth = 3
-    private static let promptMark = " › ".styled(.accent)
+    private static let promptMark = " ❯ ".styled(.accent)
 
     /// The message field, wrapped, at most five lines, showing the part around the cursor.
     private func fieldLines(_ row: TerminalHubs.Row?) -> [String] {
