@@ -14,6 +14,8 @@ final class ConversationPane {
     var onSent: ((UUID) -> Void)?
     private let title: TextBlock
     private let detail: TextBlock
+    /// What the bot says it is doing, with when it said so.
+    private let status: TextBlock
     private let messages: ListView
     /// The composer and Send, hidden while no conversation is shown.
     private let composerBar: Grid
@@ -29,6 +31,7 @@ final class ConversationPane {
         root = Xaml.load(Self.layout) as! Grid
         title = Xaml.find(root, "Title")
         detail = Xaml.find(root, "Detail")
+        status = Xaml.find(root, "Status")
         messages = Xaml.find(root, "Messages")
         composerBar = Xaml.find(root, "ComposerBar")
         composer = Xaml.find(root, "Composer")
@@ -46,6 +49,7 @@ final class ConversationPane {
         title.text = name
         detail.text = store.detail(of: conversation) ?? ""
         composerBar.visibility = .visible
+        showStatus(of: conversation, in: store)
         let unavailable = store.composerUnavailableReason(for: conversation)
         composer.isEnabled = unavailable == nil
         composer.placeholderText = unavailable ?? "Message \(name)"
@@ -58,10 +62,22 @@ final class ConversationPane {
         conversation = nil
         title.text = problem
         self.detail.text = detail
+        status.visibility = .collapsed
         messages.items.clear()
         composer.isEnabled = false
         send.isEnabled = false
         composerBar.visibility = .collapsed
+    }
+
+    /// A bot's own status, faded once older than a heartbeat as on the Mac, since it may no longer hold.
+    private func showStatus(of conversation: BotConversation, in store: Store) {
+        guard let text = store.statusLine(of: conversation) else {
+            status.visibility = .collapsed
+            return
+        }
+        status.text = text.line
+        status.opacity = text.isStale ? 0.6 : 1
+        status.visibility = .visible
     }
 
     private func showMessages(scrollingToEnd: Bool) {
@@ -150,6 +166,8 @@ final class ConversationPane {
       <StackPanel Padding="24,16,24,8" Spacing="2">
         <TextBlock x:Name="Title" Style="{StaticResource SubtitleTextBlockStyle}" TextTrimming="CharacterEllipsis"/>
         <TextBlock x:Name="Detail" Style="{StaticResource CaptionTextBlockStyle}"
+                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
+        <TextBlock x:Name="Status" Style="{StaticResource CaptionTextBlockStyle}" Visibility="Collapsed"
                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
       </StackPanel>
       <ListView x:Name="Messages" Grid.Row="1" SelectionMode="None" Padding="8,0,8,8"/>

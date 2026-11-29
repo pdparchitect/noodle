@@ -87,7 +87,8 @@ final class MainWindow {
             ? BotAvatar.element(for: conversation.participants(among: store.agents).first, name: title, size: 24)
             : BotAvatar.group(conversation.id, size: 24))
         if store.unread.contains(conversation.id) { item.infoBadge = InfoBadge() }
-        if let about = store.about(conversation) { try? ToolTipService.setToolTip(item, about) }
+        let tip = [store.about(conversation), store.statusLine(of: conversation)?.line].compactMap { $0 }.joined(separator: "\n")
+        if !tip.isEmpty { try? ToolTipService.setToolTip(item, tip) }
         return item
     }
 
