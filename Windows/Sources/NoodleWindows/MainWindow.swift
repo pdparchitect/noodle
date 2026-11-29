@@ -74,17 +74,18 @@ final class MainWindow {
     private func item(for conversation: BotConversation, in store: Store) -> NavigationViewItem {
         let item = ConversationItem(conversationID: conversation.id)
         let title = conversation.title(among: store.agents)
-        // The name, and on its right when anything was last said there.
+        // The picture, the name, and on its right when anything was last said there.
         let row = Xaml.load(Self.row) as! Grid
         (Xaml.find(row, "Title") as TextBlock).text = title
         (Xaml.find(row, "Time") as TextBlock).text = SidebarTimestamp.text(for: store.lastMessageDate(of: conversation))
         item.content = row
         // Screen readers say the name alone, as they did when it was the row's only content.
         try? AutomationProperties.setName(item, title)
-        let icon = FontIcon()
-        // Contact for a bot, People for a group, from Segoe Fluent Icons.
-        icon.glyph = conversation.kind == .direct ? "\u{E77B}" : "\u{E716}"
-        item.icon = icon
+        // The bot's picture, or for a group the People glyph on a gradient, before the name.
+        let picture: Grid = Xaml.find(row, "Picture")
+        picture.children.append(conversation.kind == .direct
+            ? BotAvatar.element(for: conversation.participants(among: store.agents).first, name: title, size: 24)
+            : BotAvatar.group(conversation.id, size: 24))
         if store.unread.contains(conversation.id) { item.infoBadge = InfoBadge() }
         if let about = store.about(conversation) { try? ToolTipService.setToolTip(item, about) }
         return item
@@ -99,11 +100,13 @@ final class MainWindow {
     <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
           xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" ColumnSpacing="8">
       <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="Auto"/>
         <ColumnDefinition Width="*"/>
         <ColumnDefinition Width="Auto"/>
       </Grid.ColumnDefinitions>
-      <TextBlock x:Name="Title" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-      <TextBlock x:Name="Time" Grid.Column="1" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center"
+      <Grid x:Name="Picture" Width="24" Height="24" VerticalAlignment="Center"/>
+      <TextBlock x:Name="Title" Grid.Column="1" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+      <TextBlock x:Name="Time" Grid.Column="2" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center"
                  Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
     </Grid>
     """
