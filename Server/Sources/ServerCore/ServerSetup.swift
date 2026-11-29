@@ -127,18 +127,33 @@ public struct ServerSetup {
 
     // MARK: The machine
 
+    /// The package manager this machine has: how setup installs with it without asking, and how a person would.
+    private var manager: (installs: [String], byHand: String)? {
+        if system.program("apt-get") != nil { return (["apt-get", "install", "-y"], "sudo apt-get install") }
+        if system.program("dnf") != nil { return (["dnf", "install", "-y"], "sudo dnf install") }
+        if system.program("zypper") != nil { return (["zypper", "--non-interactive", "install"], "sudo zypper install") }
+        if system.program("pacman") != nil { return (["pacman", "-S", "--needed", "--noconfirm"], "sudo pacman -S") }
+        return nil
+    }
+
     private func checkMachine() throws {
         if !system.hasPackage("bubblewrap") {
-            guard system.program("apt-get") != nil,
+            guard let manager,
                   conversation.confirm("Noodle Server keeps each bot in a sandbox made by bubblewrap. Install bubblewrap?", default: true) else {
-                throw SetupError("Noodle Server needs bubblewrap. Install it with: sudo apt-get install bubblewrap")
+                throw SetupError("Noodle Server needs bubblewrap. Install it with"
+                                 + (manager.map { ": \($0.byHand) bubblewrap" } ?? " your distribution's packages."))
             }
-            try runOrFail(["apt-get", "install", "-y", "bubblewrap"])
+            try runOrFail(manager.installs + ["bubblewrap"])
         }
         if !system.hasPackage("libmsquic") {
-            let packages = microsoftPackages()
-            guard system.program("apt-get") != nil, let packages,
-                  conversation.confirm("Devices connect to Noodle Server through msquic, from Microsoft's packages. Install msquic?", default: true) else {
+            // Microsoft's packages carry msquic for Ubuntu and Debian, which setup installs from; elsewhere it says where.
+            guard system.program("apt-get") != nil, let packages = microsoftPackages() else {
+                throw SetupError("Noodle Server needs msquic, which devices connect to it through. Install it from "
+                                 + (system.program("pacman") != nil ? "the msquic package in the AUR"
+                                    : "Microsoft's packages for this distribution, or build it from Microsoft's source")
+                                 + ", then run setup again.")
+            }
+            guard conversation.confirm("Devices connect to Noodle Server through msquic, from Microsoft's packages. Install msquic?", default: true) else {
                 throw SetupError("Noodle Server needs msquic. Its README shows how to install it from Microsoft's packages.")
             }
             try runOrFail(["apt-get", "install", "-y", "curl", "ca-certificates"])
@@ -194,7 +209,10 @@ public struct ServerSetup {
             }
             guard conversation.confirm("Install \(harness.provider.displayName)\(hasNode ? "" : ", with Node.js")?", default: true) else { continue }
             if !hasNode {
-                try runOrFail(["apt-get", "install", "-y", "nodejs", "npm"])
+                guard let manager else {
+                    throw SetupError("Install Node.js and npm with your distribution's packages, then run setup again.")
+                }
+                try runOrFail(manager.installs + ["nodejs", "npm"])
                 hasNode = true
             }
             try runOrFail(["npm", "install", "-g", harness.package])

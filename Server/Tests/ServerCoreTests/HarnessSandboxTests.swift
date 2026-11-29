@@ -102,4 +102,16 @@ final class HarnessSandboxTests: XCTestCase {
         XCTAssertEqual(codex.environment["DO_NOT_TRACK"], "1")
         XCTAssertTrue(codex.arguments.joined(separator: " ").contains("-c analytics.enabled=false"))
     }
+
+    /// How Swift reports a crash is the admin's to choose, for the server and the messengers its bots run, which are
+    /// noodled too; nothing else of the server's environment reaches a bot.
+    func testSwiftsCrashReportsFollowTheServersSetting() throws {
+        let set = try HarnessSandbox.command(provider: .claudeCode, workspace: workspace, sessionID: UUID(), resumeSession: false,
+                                             model: nil, effort: nil, inherited: ["SWIFT_BACKTRACE": "enable=no", "API_KEY": "secret"])
+        XCTAssertEqual(set.environment["SWIFT_BACKTRACE"], "enable=no")
+        XCTAssertNil(set.environment["API_KEY"])
+        let unset = try HarnessSandbox.command(provider: .codex, workspace: workspace, sessionID: nil, resumeSession: false,
+                                               model: nil, effort: nil, inherited: [:])
+        XCTAssertNil(unset.environment["SWIFT_BACKTRACE"])
+    }
 }

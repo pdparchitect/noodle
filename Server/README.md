@@ -31,8 +31,8 @@ Code or Codex. It asks what to call the server, how devices away from home reach
 name; writes the configuration; installs the service; signs the server in to each harness; starts
 it; and prints a link and QR code that pair your first device. It asks before every change. Run
 it again on a server already set up and it keeps your configuration, or moves it aside with the
-date in its name if you choose to start over. On Linux other than Ubuntu and Debian, install what it
-needs first, as [Other Linux distributions](#other-linux-distributions) says.
+date in its name if you choose to start over. On Linux other than Ubuntu and Debian, install msquic
+first, as [Other Linux distributions](#other-linux-distributions) says.
 
 The rest of this page is what setup does, for doing it by hand, and how to run the server after.
 
@@ -84,8 +84,9 @@ same names:
   `libmsquic.so.2`.
 - **curl, libxml2 and SQLite**, which most distributions have already.
 
-Setup installs what is missing only on Ubuntu and Debian. Elsewhere, install bubblewrap, msquic and
-your harnesses first: setup checks for them before it changes anything, then carries on as above.
+Setup installs bubblewrap, and Node.js for the harnesses it installs, with apt, dnf, zypper or pacman.
+msquic it installs only on Ubuntu and Debian: elsewhere, install it first, and setup says where to get
+it if it is missing.
 
 Name each harness in the configuration by its full path, where the `noodled` account can run it. A
 harness installed under your home folder, as mise, nvm or a harness's own installer puts it, is out

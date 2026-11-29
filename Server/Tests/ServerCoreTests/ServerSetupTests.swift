@@ -14,13 +14,19 @@ final class ServerSetupTests: XCTestCase {
         var packages: Set<String>
         var users: Set<String> = []
         var sandbox: String?
-        let osRelease = "ID=ubuntu\nVERSION_ID=\"24.04\"\n"
+        var osRelease = "ID=ubuntu\nVERSION_ID=\"24.04\"\n"
+        /// The package manager this machine has, by its program.
+        var manager = "apt-get"
 
         init(answers: [String], programs: [String: String] = [:], packages: Set<String> = ["bubblewrap", "libmsquic"]) {
             self.answers = answers
             self.programs = programs
             self.packages = packages
         }
+
+        /// What each package manager installs with, without asking.
+        static let installs = [["apt-get", "install", "-y"], ["dnf", "install", "-y"], ["zypper", "--non-interactive", "install"],
+                               ["pacman", "-S", "--needed", "--noconfirm"]]
 
         func say(_ text: String) { said.append(text) }
         func ask(_ question: String, default value: String?) -> String {
@@ -35,7 +41,10 @@ final class ServerSetupTests: XCTestCase {
 
         func run(_ command: [String], interactive: Bool) -> Int32 {
             ran.append(command)
-            if command.starts(with: ["apt-get", "install", "-y"]) { packages.formUnion(command.dropFirst(3)) }
+            if let install = Self.installs.first(where: { command.starts(with: $0) }) {
+                packages.formUnion(command.dropFirst(install.count))
+                if command.contains("npm") { programs["npm"] = "/usr/bin/npm" }
+            }
             if command.first == "npm" {
                 if command.contains("@anthropic-ai/claude-code") { programs["claude"] = "/usr/local/bin/claude" }
                 if command.contains("@openai/codex") { programs["codex"] = "/usr/local/bin/codex" }
@@ -43,7 +52,7 @@ final class ServerSetupTests: XCTestCase {
             if command.first == "useradd", let name = command.last { users.insert(name) }
             return 0
         }
-        func program(_ name: String) -> String? { name == "apt-get" ? "/usr/bin/apt-get" : programs[name] }
+        func program(_ name: String) -> String? { name == manager ? "/usr/bin/\(name)" : programs[name] }
         func isProgram(_ path: String) -> Bool { programs.values.contains(path) }
         func hasPackage(_ name: String) -> Bool { packages.contains(name) }
         func hasUser(_ name: String) -> Bool { users.contains(name) }
@@ -67,6 +76,40 @@ final class ServerSetupTests: XCTestCase {
                    service: root.appendingPathComponent("etc/systemd/system/noodled.service"),
                    installed: root.appendingPathComponent("usr/local/bin/noodled"),
                    running: root.appendingPathComponent("download/noodled"))
+    }
+
+    /// Elsewhere than Ubuntu and Debian, setup installs what the distribution has with its own package manager.
+    func testOtherDistributionsInstallWithTheirOwnPackageManager() throws {
+        for (manager, install, release) in [("dnf", ["dnf", "install", "-y"], "ID=fedora\nVERSION_ID=41\n"),
+                                            ("zypper", ["zypper", "--non-interactive", "install"], "ID=opensuse-tumbleweed\n"),
+                                            ("pacman", ["pacman", "-S", "--needed", "--noconfirm"], "ID=arch\n")] {
+            // Install bubblewrap, the name, the address, install Claude Code (with Node.js) but not Codex, the admin.
+            let machine = Machine(answers: ["y", "", "", "y", "n", "Ada", "n"], packages: ["libmsquic"])
+            machine.manager = manager
+            machine.osRelease = release
+            try FileManager.default.removeItem(at: root)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            try ServerSetup(conversation: machine, system: machine, paths: paths(), now: Date(timeIntervalSince1970: 0)).run()
+            XCTAssertTrue(machine.ran.contains(install + ["bubblewrap"]), "\(manager): \(machine.ran)")
+            XCTAssertTrue(machine.ran.contains(install + ["nodejs", "npm"]), "\(manager): \(machine.ran)")
+            XCTAssertFalse(machine.ran.contains { $0.first == "apt-get" }, "\(manager): \(machine.ran)")
+            XCTAssertEqual(try ServerConfiguration(contentsOf: paths().configuration).harnesses.keys.sorted { $0.rawValue < $1.rawValue },
+                           [.claudeCode], manager)
+        }
+    }
+
+    /// msquic comes from Microsoft's packages only on Ubuntu and Debian; elsewhere setup says where to get it.
+    func testElsewhereSetupSaysWhereMsquicComesFrom() throws {
+        for (manager, release, hint) in [("pacman", "ID=arch\n", "the msquic package in the AUR"),
+                                         ("dnf", "ID=fedora\nVERSION_ID=41\n", "Microsoft's packages for this distribution")] {
+            let machine = Machine(answers: [], packages: ["bubblewrap"])
+            machine.manager = manager
+            machine.osRelease = release
+            XCTAssertThrowsError(try ServerSetup(conversation: machine, system: machine, paths: paths()).run(), manager) {
+                XCTAssertTrue($0.localizedDescription.contains(hint), $0.localizedDescription)
+            }
+            XCTAssertEqual(machine.ran, [], "nothing is installed before msquic is there")
+        }
     }
 
     func testAFreshMachineEndsWithARunningServerAndAnInvitation() throws {
