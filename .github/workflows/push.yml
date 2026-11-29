@@ -37,7 +37,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Test Noodle Push on Linux
-        run: swift test --package-path Push --scratch-path .build/push
+        run: swift test --package-path Push --scratch-path .build/push --force-resolved-versions
 
   worker:
     runs-on: ubuntu-latest

@@ -411,7 +411,7 @@ jobs:
           curl -fsSL https://packages.microsoft.com/config/ubuntu/24.04/packages-microsoft-prod.deb -o /tmp/microsoft.deb
           dpkg -i /tmp/microsoft.deb && apt-get update && apt-get install -y --no-install-recommends libmsquic
       - name: Test the terminal app on Linux
-        run: swift test --package-path Terminal --scratch-path .build/terminal-linux
+        run: swift test --package-path Terminal --scratch-path .build/terminal-linux --force-resolved-versions
 
   test-terminal-windows:
     needs: [versions]
@@ -476,13 +476,13 @@ jobs:
           curl -fsSL https://packages.microsoft.com/config/ubuntu/24.04/packages-microsoft-prod.deb -o /tmp/microsoft.deb
           dpkg -i /tmp/microsoft.deb && apt-get update && apt-get install -y --no-install-recommends libmsquic
       - name: Test live views' wire on Linux
-        run: swift test --package-path Shared/Surface --scratch-path .build/linux-surface
+        run: swift test --package-path Shared/Surface --scratch-path .build/linux-surface --force-resolved-versions
       - name: Test the Hub link's wire on Linux
-        run: swift test --package-path Shared/HubLink --scratch-path .build/linux-hub-link
+        run: swift test --package-path Shared/HubLink --scratch-path .build/linux-hub-link --force-resolved-versions
       - name: Test the Hub engine on Linux
         run: swift test --scratch-path .build/linux
       - name: Test Noodle Server
-        run: swift test --package-path Server --scratch-path .build/linux-server
+        run: swift test --package-path Server --scratch-path .build/linux-server --force-resolved-versions
 
   # One check for main's ruleset to require: every test job passed or was skipped.
   ci-passed:

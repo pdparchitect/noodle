@@ -14,7 +14,8 @@ esac
 [[ -z "${NOODLE_DEV_HOOKS:-}" ]] || { echo 'Unset NOODLE_DEV_HOOKS for a release build.' >&2; exit 1; }
 
 # The Swift runtime goes inside the command, so a computer needs no Swift installed.
-build=(swift build -c release --package-path "$root/Terminal" --scratch-path "$root/.build/terminal-linux-release"
+# The versions Package.resolved records, without rewriting it for what only a Mac builds.
+build=(swift build -c release --package-path "$root/Terminal" --scratch-path "$root/.build/terminal-linux-release" --force-resolved-versions
        --product noodle --static-swift-stdlib)
 "${build[@]}"
 binary="$("${build[@]}" --show-bin-path)/noodle"
