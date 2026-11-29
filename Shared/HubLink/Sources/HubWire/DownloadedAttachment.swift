@@ -3,11 +3,14 @@ import Foundation
 import Darwin
 #endif
 
+/// Files a message carried, which a bot or another device may have sent: marked as from the internet once saved,
+/// and opened only when they cannot run. Shared by Noodle Terminal and Noodle for Windows.
 public enum DownloadedAttachment {
-    public static func mark(_ file: URL) throws {
+    /// `app` is named in the mark, as the one that saved the file.
+    public static func mark(_ file: URL, by app: String) throws {
         #if os(macOS)
         let timestamp = String(Int(Date().timeIntervalSince1970), radix: 16)
-        let value = Array("0001;\(timestamp);Noodle Terminal;".utf8)
+        let value = Array("0001;\(timestamp);\(app);".utf8)
         let result = file.path.withCString { path in
             value.withUnsafeBytes { bytes in
                 setxattr(path, "com.apple.quarantine", bytes.baseAddress, bytes.count, 0, XATTR_NOFOLLOW)

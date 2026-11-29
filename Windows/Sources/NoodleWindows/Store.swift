@@ -13,6 +13,7 @@ struct Store {
     let pinned: [BotConversation], bots: [BotConversation], groups: [BotConversation]
     let unread: Set<UUID>
     private let messagesByConversation: [UUID: [ChatMessage]]
+    private let attachmentsByID: [UUID: ConversationAttachment]
 
     /// NOODLE_DATA when set, else %LOCALAPPDATA%\Noodle.
     static var defaultFolder: URL {
@@ -34,6 +35,8 @@ struct Store {
         let shown = try repository.loadConversations().filter { $0.isShownHere && !$0.isArchived(among: agents) }
         let messages = Dictionary(uniqueKeysWithValues: shown.map { ($0.id, (try? repository.loadMessages(conversationID: $0.id)) ?? []) })
         messagesByConversation = messages
+        attachmentsByID = Dictionary(shown.flatMap { (try? repository.loadAttachments(conversationID: $0.id)) ?? [] }.map { ($0.id, $0) },
+                                     uniquingKeysWith: { first, _ in first })
         let sections = ConversationOrder.standard.sections(shown, pinned: try repository.loadPinnedConversationIDs(),
                                                            lastActivity: { $0.lastMessageDate(in: messages[$0.id] ?? []) },
                                                            isUnread: { unread.contains($0.id) })
@@ -49,6 +52,11 @@ struct Store {
     func agent(_ id: UUID) -> AgentRecord? { agents.first { $0.id == id } }
 
     func messages(in conversation: BotConversation) -> [ChatMessage] { messagesByConversation[conversation.id] ?? [] }
+
+    /// A message's attachments still in the store, in the order it lists them.
+    func attachments(of message: ChatMessage) -> [ConversationAttachment] { message.attachments.compactMap { attachmentsByID[$0] } }
+
+    func file(of attachment: ConversationAttachment) -> URL { repository.attachmentFileURL(attachment) }
 
     func lastMessageDate(of conversation: BotConversation) -> Date { conversation.lastMessageDate(in: messages(in: conversation)) }
 
