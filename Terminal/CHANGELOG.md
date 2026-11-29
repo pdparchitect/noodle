@@ -9,6 +9,7 @@
 
 ### Fixed
 
+- A message written with Windows line endings shows its headings, lists, quotes and code blocks line by line, as other messages do.
 - Terminal marks downloaded attachments as coming from the internet on Mac and Windows. Opening an executable attachment shows it in its folder.
 
 ## [0.3.0] - 2026-11-28

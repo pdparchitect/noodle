@@ -122,8 +122,8 @@ final class ConversationPane {
         name.text = author
         let time: TextBlock = Xaml.find(row, "Time")
         time.text = message.createdAt.formatted(date: .omitted, time: .shortened)
-        let body: TextBlock = Xaml.find(row, "Body")
-        body.text = message.body
+        let body: Grid = Xaml.find(row, "Body")
+        body.children.append(MessageText.element(message.body))
         // Under the person's own message: whether it reached the conversation, and whether a bot got it.
         if message.author == .user {
             let delivery: TextBlock = Xaml.find(row, "Delivery")
@@ -181,7 +181,7 @@ final class ConversationPane {
           <TextBlock x:Name="Time" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center"
                      Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
         </StackPanel>
-        <TextBlock x:Name="Body" TextWrapping="Wrap" IsTextSelectionEnabled="True"/>
+        <Grid x:Name="Body"/>
         <TextBlock x:Name="Delivery" Style="{StaticResource CaptionTextBlockStyle}" Visibility="Collapsed"
                    Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
       </StackPanel>
