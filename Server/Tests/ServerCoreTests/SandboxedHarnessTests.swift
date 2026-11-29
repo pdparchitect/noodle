@@ -268,10 +268,10 @@ import XCTest
         try Data(#"{"claudeAiOauth":{"accessToken":"the-login","refreshToken":"r","expiresAt":\#(soon)}}"#.utf8)
             .write(to: account.appendingPathComponent(".credentials.json"))
         // As Claude Code renews a login about to expire when it starts, which the server has it do on its own copy.
+        // Only that copy holds the refresh token; a bot given it would wait here and never exit.
         _ = try await start(try harness("""
-        if [ "$1" = "-p" ]; then
-          /usr/bin/grep -q '"refreshToken":"r"' "$CLAUDE_CONFIG_DIR/.credentials.json" &&
-            printf '%s' '{"claudeAiOauth":{"accessToken":"renewed","refreshToken":"r2","expiresAt":4102444800000}}' > "$CLAUDE_CONFIG_DIR/.credentials.json"
+        if /usr/bin/grep -q '"refreshToken":"r"' "$CLAUDE_CONFIG_DIR/.credentials.json"; then
+          printf '%s' '{"claudeAiOauth":{"accessToken":"renewed","refreshToken":"r2","expiresAt":4102444800000}}' > "$CLAUDE_CONFIG_DIR/.credentials.json"
           exec /bin/sleep 30
         fi
         echo "login=$(cat "$CLAUDE_CONFIG_DIR/.credentials.json")"
