@@ -65,9 +65,7 @@ struct AgentConfigurationFields: View {
             let configuration = try? WorkspaceMailbox(workspace: workspace, path: "").read("opencode.json", limit: 1_048_576)
             return OpenCodeProtocol.models(shared, configuration: configuration)
         }
-        return (lentHarness?.models ?? []).map {
-            HarnessModel(id: $0.id, displayName: $0.name, description: "", supportedEfforts: [], defaultEffort: "", isDefault: false)
-        }
+        return (lentHarness?.models ?? []).map(\.harnessModel)
     }
 
     private var selectedModel: HarnessModel? {
@@ -163,7 +161,8 @@ struct AgentConfigurationFields: View {
                     )
                 }
 
-                if hubChoice == nil, selectedProvider != .apple || selectedModel?.supportedEfforts.isEmpty == false {
+                // A Hub says which efforts each of its models offers; Apple's models only sometimes have any.
+                if selectedModel?.supportedEfforts.isEmpty == false || (hubChoice == nil && selectedProvider != .apple) {
                     Divider().padding(.leading, 44)
                     EffortControl(model: selectedModel, selection: $selectedEffort)
                 }
