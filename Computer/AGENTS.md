@@ -28,3 +28,49 @@ files and terminals, and the provider that serves them to Noodle. It is a librar
 host computers too. `Sources/NoodleComputer` is Noodle Computer's own app: its windows, settings,
 updater and launch checks. Put what a computer does in the engine and what the app shows around it
 in the app; the engine never depends on the app.
+
+## Linux: ncomputerd, and what the Mac and Linux share
+
+Noodle Computer is one product with a host per platform. On the Mac the engine runs inside the app.
+On Linux it runs inside `ncomputerd`, a service: its own account in the `kvm` group, as a system
+service on a server (socket `/run/ncomputerd/ncomputerd.sock`) or a `systemctl --user` service on a
+desktop. Everything on Linux is a client of that daemon over the Bridge protocol: noodled, the
+`ncomputer` command (and `ncomputer mcp` for agents) and, one day, a Linux app. A Linux UI never hosts
+the engine itself. Linux computers run on QEMU/KVM only; there is no Docker or Podman kind. Separate
+downloads: noodled never bundles or installs ncomputerd, it only connects to its socket when
+`noodled.yaml` has a `computers:` section.
+
+Where the code goes:
+
+- `Bridge`: the protocol and the local connection. It builds on the Mac and Linux. The Mac checks a
+  caller's code signature; Linux checks its account with the kernel's peer credentials
+  (`ComputerConnection.authenticatePeer`).
+- `Core`: what a computer is, and the pieces both hosts run. It must build and pass its tests on
+  Linux, and CI's test-server-linux job runs them. Put Apple frameworks behind `canImport` and keep
+  anything only the Mac needs out of it.
+- `Sources/ComputerEngine`: the Mac's kinds (Virtualization, Containerization, Local Mac) and its
+  provider. It stays Mac-only.
+- `Linux/` (to come): `ncomputerd`, its QEMU kinds, and `ncomputer`.
+
+The sharing is staged, so the Mac app's core changes only when someone can check it by hand.
+
+1. Now. Move into `Core`'s `ComputerService` the self-contained pieces both hosts need, with their
+   tests. Done: the shell contract, the SSH client and a client's SSH shell, the idle watch, the
+   terminal sweep and the guest shell setup. `ComputerEngine` re-exports `ComputerService`. Left: the
+   bookkeeping of clients' terminals, written in `ComputerService` for ncomputerd's own request
+   dispatcher; the Mac's `ComputerProvider` keeps its own until stage 3.
+2. Then. ncomputerd's kinds: SSH first, then Windows on QEMU (the Windows guest agent and its
+   virtio-serial ports carry over as they are), then Linux guests built from `Images`. Live views come
+   last.
+3. Later, once a Mac can be checked by hand. Put `ComputerStore` behind what the dispatcher needs, and
+   fold the Mac's `ComputerProvider` onto ncomputerd's dispatcher, so one dispatcher serves both.
+
+Until stage 3 there are two dispatchers. A change to how a request is answered, such as a new
+operation, capability, ownership rule or terminal rule, goes into both in the same change. Where that
+isn't possible yet, say so in a comment beside each. New protocol features are additive and
+announced in `ComputerCapabilities`, because each host releases on its own.
+
+When stage 3 lands and one dispatcher serves both hosts, delete the staged plan and the two-dispatcher
+rule above, along with the sentence pointing here from the root `AGENTS.md`. Keep only what still
+holds: the hosts, and where the code goes. Update this section as each stage lands, so it never
+describes work that is already done.
