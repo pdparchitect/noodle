@@ -10,6 +10,10 @@ name: Home Server
 # The port devices connect to.
 # port: 38415
 
+# How many minutes a bot doing nothing waits before it is woken to check on its work, from 1 to 1440,
+# or off.
+# heartbeat: 30
+
 # How devices away from this network reach the server, such as a domain name, with a port if it is
 # not the one above. Devices on the same network find it without this.
 # address: noodle.example.com

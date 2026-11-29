@@ -65,6 +65,8 @@ public struct ServerConfiguration: Equatable, Sendable {
     public var profiles: [HarnessProvider: [String]]
     public var plans: [Plan]
     public var users: [User]
+    /// How many minutes a bot doing nothing waits before it is woken to check on its work; nil when bots are never woken so.
+    public var heartbeat: Int?
 
     public init(contentsOf url: URL) throws {
         try self.init(yaml: String(decoding: try Data(contentsOf: url), as: UTF8.self))
@@ -77,11 +79,12 @@ public struct ServerConfiguration: Equatable, Sendable {
         } catch {
             throw ServerConfigurationError("noodled.yaml is not valid YAML: \(error)")
         }
-        let settings = try Self.settings(root, at: "", known: ["name", "data", "port", "address", "harnesses", "plans", "users"])
+        let settings = try Self.settings(root, at: "", known: ["name", "data", "port", "address", "heartbeat", "harnesses", "plans", "users"])
         name = try settings["name"].map { try Self.text($0, at: "name") } ?? Self.hostName
         data = try settings["data"].map { URL(fileURLWithPath: try Self.text($0, at: "data")) } ?? Self.defaultData
         port = try settings["port"].map { try Self.port($0) } ?? 38_415
         address = try settings["address"].map { try Self.text($0, at: "address", expected: "expected a host name or address, with a port if it is not the server's.") }
+        heartbeat = try settings["heartbeat"].map { try Self.heartbeat($0) } ?? 30
 
         var harnesses: [HarnessProvider: String] = [:], profiles: [HarnessProvider: [String]] = [:]
         for (key, value) in try Self.named(settings["harnesses"], at: "harnesses", expected: "expected each harness by name, with the path to it.") {
@@ -218,6 +221,13 @@ public struct ServerConfiguration: Equatable, Sendable {
             throw ServerConfigurationError("port: expected a number from 1 to 65535.")
         }
         return UInt16(value)
+    }
+
+    /// Minutes, as far apart as Noodle allows on a Mac, or off; YAML also reads off as false.
+    private static func heartbeat(_ node: Node) throws -> Int? {
+        if let minutes = node.int, (1...1_440).contains(minutes) { return minutes }
+        if node.int == nil, node.bool == false { return nil }
+        throw ServerConfigurationError("heartbeat: expected a number of minutes from 1 to 1440, or off.")
     }
 
     private static func harness(_ name: String, at path: String) throws -> HarnessProvider {

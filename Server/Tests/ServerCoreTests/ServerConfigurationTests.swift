@@ -78,6 +78,19 @@ final class ServerConfigurationTests: XCTestCase {
         XCTAssertEqual(configuration.users.map(\.plan), ["Default"])
     }
 
+    /// Bots doing nothing are woken every 30 minutes, as on a Mac, unless the file says otherwise or turns it off.
+    func testHeartbeatsComeEveryThirtyMinutesUnlessTheFileSays() throws {
+        XCTAssertEqual(try ServerConfiguration(yaml: "users:\n  Ada: {}\n").heartbeat, 30)
+        XCTAssertEqual(try ServerConfiguration(yaml: "heartbeat: 10\n").heartbeat, 10)
+        XCTAssertNil(try ServerConfiguration(yaml: "heartbeat: off\n").heartbeat)
+        XCTAssertNil(try ServerConfiguration(yaml: "heartbeat: false\n").heartbeat)
+        for yaml in ["heartbeat: 0\n", "heartbeat: 1441\n", "heartbeat: often\n", "heartbeat: on\n"] {
+            XCTAssertThrowsError(try ServerConfiguration(yaml: yaml), yaml) {
+                XCTAssertEqual($0.localizedDescription, "heartbeat: expected a number of minutes from 1 to 1440, or off.", yaml)
+            }
+        }
+    }
+
     /// A misspelt setting or a wrong kind of value is named with where it is, never left out quietly.
     func testMistakesInTheFileSayWhereTheyAre() {
         let cases: [(String, String)] = [

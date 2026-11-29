@@ -40,6 +40,8 @@ import NoodleRuntime
         #else
         runtime = AgentRuntimeCoordinator(discovery: HarnessDiscovery(fixed: configuration.harnesses), harnesses: HarnessSelection())
         #endif
+        // The file's heartbeat, whatever the runtime kept from before.
+        runtime.configureHeartbeats(enabled: configuration.heartbeat != nil, intervalMinutes: configuration.heartbeat ?? 30)
         runtime.remoteModels = RemoteModelAccountStore(repository: root)
         runtime.harnessProfiles = repository.harnessProfiles
         usage = UsageHistory(url: root.appendingPathComponent("usage.sqlite"))

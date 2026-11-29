@@ -8,6 +8,25 @@ import XCTest
 /// and is refused what the server does not keep, over the link it really uses: msquic on Linux, and on
 /// a Mac the listener Noodle Hub uses.
 @MainActor final class ServerHubTests: XCTestCase {
+    /// The file's heartbeat is what the server's bots run on, whatever was set before.
+    func testBotsRunOnTheFilesHeartbeat() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("noodled-\(UUID())")
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        #if os(Linux) || os(Windows)
+        let listen = QUICListener.listen(certificates: root.appendingPathComponent("Certificates"))
+        #else
+        let listen = LinkServer.listen
+        #endif
+        func hub(_ heartbeat: String) throws -> ServerHub {
+            try ServerHub(configuration: ServerConfiguration(yaml: "data: \(root.path)\nheartbeat: \(heartbeat)\n"), listen: listen)
+        }
+        let every10 = try hub("10").runtime.heartbeatConfiguration
+        XCTAssertTrue(every10.isEnabled)
+        XCTAssertEqual(every10.intervalMinutes, 10)
+        XCTAssertFalse(try hub("off").runtime.heartbeatConfiguration.isEnabled)
+        XCTAssertTrue(try hub("45").runtime.heartbeatConfiguration.isEnabled, "a later file turns them back on")
+    }
+
     func testSomeoneInTheFilePairsKeepsABotAndIsRefusedTheRest() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("noodled-\(UUID())")
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
