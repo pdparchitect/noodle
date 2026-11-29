@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- On Linux, `noodled login` no longer hangs without a word: the harness's sign-in can talk to you in your terminal, where until now it was stopped the moment it did. `noodled setup` signs in the same way and no longer hangs there either.
+
 ## [0.6.1] - 2026-11-27
 
 ### Added

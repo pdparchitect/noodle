@@ -329,12 +329,7 @@ public struct LiveSetupSystem: SetupSystem {
 
     public func run(_ command: [String], interactive: Bool) -> Int32 {
         print("$ " + command.joined(separator: " "))
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        process.arguments = command
-        do { try process.run() } catch { return -1 }
-        process.waitUntilExit()
-        return process.terminationStatus
+        return (try? TerminalCommand.run("/usr/bin/env", arguments: command)) ?? -1
     }
 
     public func program(_ name: String) -> String? {

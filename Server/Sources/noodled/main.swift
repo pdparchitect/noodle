@@ -232,14 +232,9 @@ case "login":
         let logins = ServerLogins(configuration: configuration, profiles: HarnessProfileStore(root: configuration.data))
         let login = try logins.login(provider, profile: profile)
         let command = try logins.signIn(provider, login: login)
-        let harness = Process()
-        harness.executableURL = URL(fileURLWithPath: program)
-        harness.arguments = command.arguments
-        harness.environment = command.environment
-        try harness.run()
-        harness.waitUntilExit()
+        let status = try TerminalCommand.run(program, arguments: command.arguments, environment: command.environment)
         let name = profile.map { "\(provider.displayName)'s \($0) profile" } ?? provider.displayName
-        guard harness.terminationStatus == 0, logins.isSignedIn(login) else {
+        guard status == 0, logins.isSignedIn(login) else {
             print("\(name) is not signed in.")
             exit(1)
         }
