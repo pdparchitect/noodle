@@ -17,6 +17,11 @@ struct DownloadedAttachmentTests {
         try Data("echo hello".utf8).write(to: script)
         #expect(try !DownloadedAttachment.canOpen(script))
 
+        // Windows Script Host runs JavaScript on a double-click.
+        let javascript = directory.appendingPathComponent("invoice.pdf.js")
+        try Data("WScript.Echo(1)".utf8).write(to: javascript)
+        #expect(try !DownloadedAttachment.canOpen(javascript))
+
         let renamed = directory.appendingPathComponent("renamed.txt")
         try Data([0x4d, 0x5a, 0x00, 0x00]).write(to: renamed)
         #expect(try !DownloadedAttachment.canOpen(renamed))
