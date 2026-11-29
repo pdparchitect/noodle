@@ -52,6 +52,15 @@ struct Store {
 
     func lastMessageDate(of conversation: BotConversation) -> Date { conversation.lastMessageDate(in: messages(in: conversation)) }
 
+    /// A direct conversation's bot status and when it was set, stale once older than the heartbeat bots run on.
+    func statusLine(of conversation: BotConversation, now: Date = Date()) -> (line: String, isStale: Bool)? {
+        guard conversation.kind == .direct, let bot = conversation.participants(among: agents).first,
+              let status = bot.status, !status.isEmpty else { return nil }
+        let heartbeat = TimeInterval(AgentHeartbeatConfiguration.load(from: .standard).intervalMinutes * 60)
+        let line = bot.statusSetAt.map { "\(status) \u{00B7} set \($0.formatted(.relative(presentation: .named, unitsStyle: .abbreviated)))" } ?? status
+        return (line, bot.isStatusStale(at: now, after: heartbeat))
+    }
+
     /// What the bot or group is for.
     func about(_ conversation: BotConversation) -> String? {
         conversation.kind == .direct ? conversation.participants(among: agents).first?.publicDescription : conversation.publicDescription
