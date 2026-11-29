@@ -1,5 +1,9 @@
 import ComputerBridge
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import NoodleCore
 
@@ -126,18 +130,18 @@ public struct ComputerToolProvider: ToolProvider {
         defer { try? FileManager.default.removeItem(at: payload.deletingLastPathComponent()) }
         let response: ComputerResponse
         if upload {
-            let destination = Darwin.open(payload.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+            let destination = open(payload.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
             guard destination >= 0 else { throw ComputerBridgeError("Cannot stage the upload.") }
             let count: Int64
-            do { defer { Darwin.close(destination) }; count = try ComputerTransferFiles.copy(source: file.handle.fileDescriptor, destination: destination) }
+            do { defer { _ = close(destination) }; count = try ComputerTransferFiles.copy(source: file.handle.fileDescriptor, destination: destination) }
             response = try await perform(request, authorize: authorize)
             guard response.byteCount == count else { throw ComputerBridgeError("The provider did not confirm the complete upload. Check the guest file before retrying.") }
         } else {
             response = try await perform(request, authorize: authorize)
             guard let size = response.byteCount, size >= 0, size <= ComputerTransferFiles.limit else { throw ComputerBridgeError("The provider returned an invalid download size.") }
-            let source = Darwin.open(payload.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+            let source = open(payload.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
             guard source >= 0 else { throw ComputerBridgeError("The downloaded file is missing.") }
-            defer { Darwin.close(source) }
+            defer { _ = close(source) }
             guard try ComputerTransferFiles.copy(source: source, destination: file.handle.fileDescriptor) == size else {
                 throw ComputerBridgeError("The downloaded file is incomplete.")
             }

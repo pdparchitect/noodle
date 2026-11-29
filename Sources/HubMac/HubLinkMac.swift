@@ -42,13 +42,6 @@ extension HubLinkService {
     }
 }
 
-/// A live view Noodle Computer, Browser or Applet streams to this Mac, relayed as it comes.
-struct SurfaceLiveView: HubLiveView {
-    let socket: SurfaceSocket
-
-    func relay(to stream: any LinkServerStream) { LinkSurface.relay(socket, to: stream) }
-}
-
 extension AppletController: HubNoodletRunning {
     public func liveView(_ request: AppletRequest) async throws -> any HubLiveView {
         SurfaceLiveView(socket: try await companionSurface(request))

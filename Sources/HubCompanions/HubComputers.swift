@@ -5,8 +5,8 @@ import HubLink
 import NoodleComputerTools
 import NoodleCore
 
-/// The computers people keep through the Hub, in Noodle Computer on the Hub's Mac. Each belongs
-/// to the user it was made for and reaches a bot only when that user assigns it.
+/// The computers people keep through the Hub, in Noodle Computer on the Hub's Mac or ncomputerd on Linux.
+/// Each belongs to the user it was made for and reaches a bot only when that user assigns it.
 @MainActor public final class HubComputers {
     /// Called after grants change, so bots' skills follow.
     public var onAssignmentsChange: (() -> Void)?
@@ -20,16 +20,27 @@ import NoodleCore
     /// Computers being made for each user, which count towards their plan's limit already.
     private var making: [UUID: Int] = [:]
 
+    #if os(macOS)
     /// `surface` opens a live view of a computer; by default in Noodle Computer on this Mac.
+    public convenience init(root: URL, access: HubAccess, tools: ToolProviderRegistry, assignments: ToolAssignmentStore,
+                            stagingRoot: @escaping @Sendable () throws -> URL = ComputerToolProvider.liveStagingRoot,
+                            call: @escaping ComputerToolProvider.Transport,
+                            surface: (@Sendable (ComputerRequest) async throws -> SurfaceSocket)? = nil) {
+        self.init(root: root, access: access, tools: tools, assignments: assignments, stagingRoot: stagingRoot, call: call,
+                  openSurface: surface ?? { try await ComputerConnection.openSurface($0, socket: ComputerConnection.socketURL(), team: ComputerConnection.signingTeam()) })
+    }
+    #endif
+
+    /// `stagingRoot` is where files pass between bots and the computers, which the provider reads too;
+    /// `openSurface` opens a live view of a computer.
     public init(root: URL, access: HubAccess, tools: ToolProviderRegistry, assignments: ToolAssignmentStore,
-                stagingRoot: @escaping @Sendable () throws -> URL = ComputerToolProvider.liveStagingRoot,
-                call: @escaping ComputerToolProvider.Transport,
-                surface: (@Sendable (ComputerRequest) async throws -> SurfaceSocket)? = nil) {
+                stagingRoot: @escaping @Sendable () throws -> URL, call: @escaping ComputerToolProvider.Transport,
+                openSurface: @escaping @Sendable (ComputerRequest) async throws -> SurfaceSocket) {
         self.root = root
         self.access = access
         self.assignments = assignments
         self.call = call
-        self.surface = surface ?? { try await ComputerConnection.openSurface($0, socket: ComputerConnection.socketURL(), team: ComputerConnection.signingTeam()) }
+        self.surface = openSurface
         registry = (try? ComputerAssignments.load(root: root)) ?? ComputerAssignments()
         try? tools.register(ComputerToolProvider(stagingRoot: stagingRoot, transport: call))
         publish()
@@ -285,6 +296,11 @@ extension HubComputers: HubComputing {
     }
 
     public func liveView(computer: UUID, terminal: UUID?, bot: UUID, for user: HubUser) async throws -> any HubLiveView {
+        #if canImport(Surface)
         SurfaceLiveView(socket: try await openSurface(computer: computer, terminal: terminal, bot: bot, for: user))
+        #else
+        try owned(computer, by: user)
+        throw LinkError("This Hub cannot show computers live yet.")
+        #endif
     }
 }
