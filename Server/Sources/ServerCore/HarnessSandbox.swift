@@ -32,9 +32,13 @@ public struct HarnessSandbox: Sendable {
                              executable: program.path)
     }
 
+    /// A built noodled for tests to run as a bot's messenger, since noodled is not what runs them.
+    nonisolated(unsafe) static var messengerForTests: URL?
+
     /// What each bot's workspace links its messenger to: noodled itself, which is the messenger when started under
     /// that name. Nil when something else is running, such as tests.
     public static var messenger: URL? {
+        if let messengerForTests { return messengerForTests }
         guard let program = Bundle.main.executableURL, program.deletingPathExtension().lastPathComponent == "noodled" else { return nil }
         return program
     }

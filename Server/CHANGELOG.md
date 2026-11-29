@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- On Linux, bots read your messages and reply. Until now each turn ran but every message, and every tool, failed with "Noodle stopped during the Messenger request", since a bot's sandbox has process IDs of its own and the bot took the server it could not see there for one that had stopped.
 - On Linux, `noodled login` no longer hangs without a word: the harness's sign-in can talk to you in your terminal, where until now it was stopped the moment it did. `noodled setup` signs in the same way and no longer hangs there either.
 - What noodled says shows in `journalctl -u noodled` as it happens, such as that it is serving; until now it showed only once the server stopped.
 

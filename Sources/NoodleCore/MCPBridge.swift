@@ -38,7 +38,29 @@ public struct MCPBridgeRequest: Codable, Sendable {
 public struct MCPBridgeSession: Codable, Sendable {
     public let token: String
     public let processID: Int32
-    public init(token: String, processID: Int32) { self.token = token; self.processID = processID }
+    /// The process IDs `processID` belongs to, where the system keeps more than one set: on Linux, bubblewrap
+    /// gives each bot its own, where the app's process is not there to see. Nil from an app that did not say.
+    public let processNamespace: String?
+    public init(token: String, processID: Int32, processNamespace: String? = MCPBridgeSession.currentProcessNamespace()) {
+        self.token = token; self.processID = processID; self.processNamespace = processNamespace
+    }
+
+    /// The process IDs this process sees, or nil on a system with only one set.
+    public static func currentProcessNamespace() -> String? {
+        #if os(Linux)
+        try? FileManager.default.destinationOfSymbolicLink(atPath: "/proc/self/ns/pid")
+        #else
+        nil
+        #endif
+    }
+
+    /// Whether the app that wrote this session is known to have stopped. Only a process this bot can see may be
+    /// looked up; a bot in a sandbox with process IDs of its own ends with the app anyway, since it is started
+    /// to die with it.
+    public var appStopped: Bool {
+        guard processNamespace == Self.currentProcessNamespace() else { return false }
+        return kill(processID, 0) != 0 && errno != EPERM
+    }
 }
 public struct MCPBridgeResponse: Codable, Sendable {
     public let result: Data?

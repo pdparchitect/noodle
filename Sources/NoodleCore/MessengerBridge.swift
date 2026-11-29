@@ -43,7 +43,7 @@ public enum MessengerBridgeClient {
             if let data = try? mailbox.read(stem + ".response", limit: maxResponseBytes) {
                 return try JSONDecoder().decode(MessengerCommandResult.self, from: data)
             }
-            if kill(session.processID, 0) != 0, errno != EPERM {
+            if session.appStopped {
                 throw HarnessSetupError("\(ProductIdentity.current.name) stopped during the Messenger request. Check the conversation before retrying a send.")
             }
             Thread.sleep(forTimeInterval: 0.05)

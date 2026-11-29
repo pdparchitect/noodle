@@ -12,6 +12,8 @@ import XCTest
 /// ends when it is stopped or exits. Skipped where the isolation cannot be made.
 @MainActor final class SandboxedHarnessTests: XCTestCase {
     private var root: URL!
+    private var repository: WorkspaceRepository!
+    private var bot: AgentRecord!
     private var workspace: URL!
     private var logins: ServerLogins!
     private var output = Data()
@@ -24,8 +26,9 @@ import XCTest
         if let problem = PlatformHarnessIsolation().problem() { throw XCTSkip(problem) }
 
         root = FileManager.default.temporaryDirectory.appendingPathComponent("noodled-\(UUID())").resolvingSymlinksInPath()
-        let repository = WorkspaceRepository(rootURL: root)
-        workspace = repository.directory(for: try repository.createAgent(named: "Alfred", harnessIdentifier: "claude-code").agent)
+        repository = WorkspaceRepository(rootURL: root)
+        bot = try repository.createAgent(named: "Alfred", harnessIdentifier: "claude-code").agent
+        workspace = repository.directory(for: bot)
         logins = ServerLogins(configuration: try ServerConfiguration(yaml: "harnesses:\n  claude-code: /bin/sh\n"),
                               profiles: repository.harnessProfiles)
         // The server's Claude Code login, as `noodled login claude-code` leaves it.
@@ -176,6 +179,39 @@ import XCTest
         XCTAssertEqual(status, 4)
         let ended = try await beatStopped()
         XCTAssertTrue(ended, "a background tool kept running")
+    }
+
+    /// The bot's messenger, run from inside its sandbox as a harness runs it, reaches the server's broker. On Linux
+    /// the sandbox has process IDs of its own, where the server's is not there to see.
+    func testTheMessengerReachesTheServerFromInsideTheSandbox() async throws {
+        let noodled = try Self.builtNoodled()
+        HarnessSandbox.messengerForTests = noodled
+        defer { HarnessSandbox.messengerForTests = nil }
+        let skill = workspace.appendingPathComponent(".agents/skills/messenger", isDirectory: true)
+        try FileManager.default.createDirectory(at: skill, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: skill.appendingPathComponent("messenger"), withDestinationURL: noodled)
+        let broker = MessengerBroker(repository: repository)
+        try broker.start(agents: [bot])
+        defer { broker.stop() }
+
+        _ = try await start(try harness("""
+        ./.agents/skills/messenger/messenger --list-conversations 2>&1
+        echo "exit=$?"
+        """))
+        let status = try await waitForExit(within: 30)
+        XCTAssertEqual(status, 0)
+        XCTAssertTrue(text.contains("exit=0\n"), text)
+        XCTAssertTrue(text.contains(bot.id.uuidString), text)
+    }
+
+    /// noodled as `swift test` built it beside these tests, which the sandbox runs as the bot's messenger.
+    private static func builtNoodled() throws -> URL {
+        let bundle = Bundle(for: SandboxedHarnessTests.self).bundleURL
+        let candidates = [bundle, bundle.deletingLastPathComponent()].map { $0.appendingPathComponent("noodled") }
+        if let found = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0.path) }) { return found }
+        let reason = "noodled is not built beside the tests, in \(bundle.deletingLastPathComponent().path)."
+        if ProcessInfo.processInfo.environment["CI"] == "true" { throw HarnessSetupError(reason) }
+        throw XCTSkip(reason)
     }
 
     func testOnlyClaudeCodeAndCodexRun() async throws {

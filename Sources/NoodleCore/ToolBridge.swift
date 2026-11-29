@@ -39,7 +39,7 @@ public enum ToolBridgeClient {
                 guard let result = response.result else { throw ToolProviderError("Empty tool bridge response.") }
                 return result
             }
-            if kill(session.processID, 0) != 0, errno != EPERM {
+            if session.appStopped {
                 throw ToolProviderError("\(ProductIdentity.current.name) stopped during the tool call. Verify any action before retrying.")
             }
             Thread.sleep(forTimeInterval: 0.05)
