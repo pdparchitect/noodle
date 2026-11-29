@@ -13,9 +13,16 @@ import NoodleRuntime
 /// and every other bot are not there at all. The network is shared; nothing else is.
 public struct HarnessSandbox: Sendable {
     public var bubblewrap: URL
+    /// The control group the bot joins before anything of it runs: its person's, which holds it to their plan's
+    /// limits and the server's. Nil where the file sets none.
+    public var group: URL?
+    /// Why the bot may not run at all, such as when it could not be held to its limits.
+    public var refusal: String?
 
-    public init(bubblewrap: URL = URL(fileURLWithPath: "/usr/bin/bwrap")) {
+    public init(bubblewrap: URL = URL(fileURLWithPath: "/usr/bin/bwrap"), group: URL? = nil, refusal: String? = nil) {
         self.bubblewrap = bubblewrap
+        self.group = group
+        self.refusal = refusal
     }
 
     /// What in `/etc` programs need to resolve names, check certificates, know the time and find users.
@@ -164,8 +171,10 @@ extension HarnessSandbox: HarnessIsolation {
     /// the sandbox.
     ///
     /// bubblewrap reads the system call filter from an open descriptor, which Process cannot hand it, so a shell
-    /// opens the filter, written beside the bot where it can only read it, and becomes bubblewrap.
+    /// opens the filter, written beside the bot where it can only read it, and becomes bubblewrap. Before that, it
+    /// joins the bot's group, so nothing of the bot ever runs outside it; a bot that cannot join does not run.
     public func launch(policy: HarnessSandboxPolicy, program: URL, command: [String], environment: [String: String]) throws -> HarnessLaunchPlan {
+        if let refusal { throw HarnessSetupError(refusal) }
         let arguments = try arguments(policy: policy, program: program, command: command, environment: environment)
         var bytes = [UInt8](repeating: 0, count: 4096)
         let size = noodle_bot_syscall_filter(&bytes, bytes.count)
@@ -174,9 +183,15 @@ extension HarnessSandbox: HarnessIsolation {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let filter = folder.appendingPathComponent("syscalls.bpf")
         try Data(bytes[..<size]).write(to: filter, options: .atomic)
+        let script = #"""
+        f=$1; b=$2; g=$3; shift 3
+        if [ -n "$g" ] && ! echo $$ 2>/dev/null > "$g/cgroup.procs"; then
+            echo "noodled could not hold this bot to its limits, in $g." >&2; exit 70
+        fi
+        exec "$b" "$@" 9<"$f"
+        """#
         return HarnessLaunchPlan(name: "bubblewrap", executable: URL(fileURLWithPath: "/bin/sh"),
-                                 arguments: ["-c", #"f=$1; b=$2; shift 2; exec "$b" "$@" 9<"$f""#, "sh", filter.path, bubblewrap.path]
-                                    + arguments,
+                                 arguments: ["-c", script, "sh", filter.path, bubblewrap.path, group?.path ?? ""] + arguments,
                                  environment: [:], directory: nil, endsGroup: false)
     }
 }

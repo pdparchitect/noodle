@@ -14,6 +14,13 @@ name: Home Server
 # or off.
 # heartbeat: 30
 
+# What all bots together may use of this machine, on Linux: memory as a size, such as 8G, or a share of the
+# machine, such as 75%; and how many processes at once. Each plan can set its own for each person on it, which
+# can only be tighter. Leave them out for no limits.
+# limits:
+#   memory: 75%
+#   processes: 4096
+
 # How devices away from this network reach the server, such as a domain name, with a port if it is
 # not the one above. Devices on the same network find it without this.
 # address: noodle.example.com
@@ -38,6 +45,9 @@ plans:
     harnesses: [codex/Work]
     models:
       codex: [gpt-5-codex]
+    limits:
+      memory: 2G
+      processes: 256
 
 # The people the server runs bots for, by name. Someone left out keeps their data but can no longer
 # use the server. An admin manages the other users from Noodle.

@@ -8,6 +8,43 @@ import XCTest
 /// and is refused what the server does not keep, over the link it really uses: msquic on Linux, and on
 /// a Mac the listener Noodle Hub uses.
 @MainActor final class ServerHubTests: XCTestCase {
+    #if os(Linux)
+    /// Each bot runs in its owner's group, held to their plan's limits as the file says when it starts.
+    func testEachBotRunsInItsOwnersGroupWithTheirPlansLimits() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("noodled-\(UUID())")
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let cgroup = root.appendingPathComponent("cgroup", isDirectory: true)
+        try FileManager.default.createDirectory(at: cgroup, withIntermediateDirectories: true)
+        try Data("memory pids\n".utf8).write(to: cgroup.appendingPathComponent("cgroup.controllers"))
+        let groups = BotGroups(root: cgroup, memory: 1 << 30)
+        try groups.prepare(limits: nil)
+        let hub = try ServerHub(configuration: ServerConfiguration(yaml: """
+        data: \(root.appendingPathComponent("Data").path)
+        plans:
+          Family:
+            limits:
+              processes: 10
+        users:
+          Ada:
+            plan: Family
+          Bob: {}
+        """), listen: QUICListener.listen(certificates: root.appendingPathComponent("Certificates")), groups: groups)
+        func pids(_ group: URL?) throws -> String {
+            try String(contentsOf: XCTUnwrap(group).appendingPathComponent("pids.max"), encoding: .utf8)
+        }
+        let ada = try XCTUnwrap(hub.access.users.first { $0.name == "Ada" })
+        let bob = try XCTUnwrap(hub.access.users.first { $0.name == "Bob" })
+        let adasBot = UUID(), bobsBot = UUID()
+        hub.access.setOwner(ada, ofBot: adasBot)
+        hub.access.setOwner(bob, ofBot: bobsBot)
+        let adas = try hub.placement.group(forBot: adasBot)
+        XCTAssertEqual(adas, cgroup.appendingPathComponent("bots/\(ada.id.uuidString.lowercased())", isDirectory: true))
+        XCTAssertEqual(try pids(adas), "10")
+        XCTAssertEqual(try pids(try hub.placement.group(forBot: bobsBot)), "max")
+        XCTAssertEqual(try hub.placement.group(forBot: UUID()), cgroup.appendingPathComponent("bots/nobody", isDirectory: true))
+    }
+    #endif
+
     /// The file's heartbeat is what the server's bots run on, whatever was set before.
     func testBotsRunOnTheFilesHeartbeat() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("noodled-\(UUID())")

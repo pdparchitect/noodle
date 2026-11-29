@@ -23,15 +23,33 @@ import NoodleRuntime
     let runtime: AgentRuntimeCoordinator
     private let usage: UsageHistory
     private let tokenLimits: HubTokenLimits
+    /// Which group each bot runs in, for the file's limits.
+    let placement: BotPlacement
 
-    public init(configuration: ServerConfiguration, listen: @escaping LinkListen) throws {
+    /// `groups` are where bots are held to the file's limits, made ready before anything starts; nil without any.
+    public init(configuration: ServerConfiguration, listen: @escaping LinkListen, groups: BotGroups? = nil) throws {
         let root = configuration.data
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         repository = WorkspaceRepository(rootURL: root, launcherExecutableURL: HarnessSandbox.messenger)
         try repository.prepare()
         // Bots run the harnesses the file names, from where it says, by the server itself: under bubblewrap on
         // Linux, under Seatbelt on a Mac, and with a restricted token on Windows.
-        #if os(Linux) || os(macOS) || os(Windows)
+        let placement = BotPlacement(groups: groups, configuration: configuration)
+        self.placement = placement
+        #if os(Linux)
+        // Each bot in its owner's group, when the file sets limits.
+        let logins = ServerLogins(configuration: configuration, profiles: repository.harnessProfiles)
+        runtime = AgentRuntimeCoordinator(discovery: HarnessDiscovery(fixed: configuration.harnesses), harnesses: HarnessSelection(),
+                                          makeProcess: { [logins, placement] launch in
+            launch.makeProcess {
+                SandboxedHarnessConnection(workspace: launch.workspaceURL, logins: logins, profileOverride: launch.profileOverride,
+                                           isolation: placement.isolation(forWorkspace: launch.workspaceURL))
+            }
+        }, connectHarness: { [logins, placement] _, workspace in
+            SandboxedHarnessConnection(workspace: workspace, logins: logins, profileOverride: nil,
+                                       isolation: placement.isolation(forWorkspace: workspace))
+        })
+        #elseif os(macOS) || os(Windows)
         let logins = ServerLogins(configuration: configuration, profiles: repository.harnessProfiles)
         runtime = AgentRuntimeCoordinator(discovery: HarnessDiscovery(fixed: configuration.harnesses), harnesses: HarnessSelection(),
                                           makeProcess: { [logins] launch in
@@ -48,6 +66,7 @@ import NoodleRuntime
         access = HubAccess(url: root.appendingPathComponent("access.json"))
         access.log = HubActivityLog(url: root.appendingPathComponent("activity.jsonl"))
         try ServerAccess.apply(configuration, to: access, profiles: repository.harnessProfiles)
+        placement.access = access
         tokenLimits = HubTokenLimits(access: access, usage: usage)
         // Tokens count against the plan of whoever owns the bot when it uses them.
         runtime.onUsage = { [usage, access, tokenLimits] sample in

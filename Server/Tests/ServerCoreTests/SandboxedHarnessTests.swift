@@ -56,8 +56,9 @@ import XCTest
         return program
     }
 
-    private func start(_ program: URL, provider: HarnessProvider = .claudeCode) async throws -> SandboxedHarnessConnection {
-        let connection = SandboxedHarnessConnection(workspace: workspace, logins: logins)
+    private func start(_ program: URL, provider: HarnessProvider = .claudeCode,
+                       isolation: any HarnessIsolation = PlatformHarnessIsolation()) async throws -> SandboxedHarnessConnection {
+        let connection = SandboxedHarnessConnection(workspace: workspace, logins: logins, profileOverride: nil, isolation: isolation)
         connection.onData = { [unowned self] data, isError in isError ? errors.append(data) : output.append(data) }
         connection.onExit = { [unowned self] in
             exited = $0
@@ -192,6 +193,27 @@ import XCTest
         let status = try await waitForExit()
         XCTAssertEqual(status, 0)
         XCTAssertEqual(text, "Seccomp:\t2\nnamespace refused\n")
+    }
+
+    /// A bot joins its person's control group before anything of it runs, so it is never outside their limits.
+    func testTheHarnessJoinsItsPersonsGroupBeforeItRuns() async throws {
+        let group = root.appendingPathComponent("group", isDirectory: true)
+        try FileManager.default.createDirectory(at: group, withIntermediateDirectories: true)
+        try Data().write(to: group.appendingPathComponent("cgroup.procs"))
+        _ = try await start(try harness("echo ran"), isolation: HarnessSandbox(group: group))
+        let status = try await waitForExit()
+        XCTAssertEqual(status, 0)
+        XCTAssertEqual(text, "ran\n")
+        let joined = try String(contentsOf: group.appendingPathComponent("cgroup.procs"), encoding: .utf8)
+        XCTAssertNotNil(Int32(joined.trimmingCharacters(in: .whitespacesAndNewlines)), joined)
+    }
+
+    /// Rather than running without the limits it should have.
+    func testABotThatCannotJoinItsGroupDoesNotRun() async throws {
+        _ = try await start(try harness("echo ran"), isolation: HarnessSandbox(group: root.appendingPathComponent("gone")))
+        let status = try await waitForExit()
+        XCTAssertNotEqual(status, 0)
+        XCTAssertFalse(text.contains("ran"), text)
     }
     #endif
 

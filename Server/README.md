@@ -84,7 +84,9 @@ Everything is in `/etc/noodled/noodled.yaml`, which explains each setting:
   tokens;
 - the people the server runs bots for, by name, each with their plan;
 - how often a bot with nothing to do checks on its work: every 30 minutes unless you say otherwise,
-  or never.
+  or never;
+- on Linux, how much memory and how many processes all bots together may use, and each person on a
+  plan with all their bots; none unless you say.
 
 Check it after every change:
 

@@ -98,6 +98,27 @@ case "run":
         exit(1)
     }
     #endif
+    // Bots held to the file's limits, in groups made before anything of theirs starts.
+    var groups: BotGroups?
+    if configuration.limitsBots {
+        #if os(Linux)
+        guard let found = BotGroups.current() else {
+            print("noodled could not start: this machine has no control groups to hold bots to the file's limits.")
+            exit(1)
+        }
+        if let problem = found.problem() {
+            print("noodled could not start: \(problem)")
+            exit(1)
+        }
+        do { try found.prepare(limits: configuration.limits) } catch {
+            print("noodled could not start: \(error.localizedDescription)")
+            exit(1)
+        }
+        groups = found
+        #else
+        print("noodled holds bots to limits only on Linux, so the file's limits are not kept here.")
+        #endif
+    }
     #if os(Linux) || os(Windows)
     let listen = QUICListener.listen(certificates: configuration.data.appendingPathComponent("Link/Certificates", isDirectory: true))
     #else
@@ -105,7 +126,7 @@ case "run":
     #endif
     Task { @MainActor in
         do {
-            let hub = try ServerHub(configuration: configuration, listen: listen)
+            let hub = try ServerHub(configuration: configuration, listen: listen, groups: groups)
             try await hub.start()
             guard case .listening(let port) = hub.link.state else {
                 print("noodled could not start: \(hub.link.state)")

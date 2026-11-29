@@ -15,14 +15,17 @@ public struct ServerConfiguration: Equatable, Sendable {
         /// The models a bot may use on a harness, whichever of its logins; a harness missing here may use any.
         public var models: [HarnessProvider: [String]]
         public var tokens: TokenLimit?
+        /// What each person on the plan may use with all their bots, within the server's own limits.
+        public var limits: ResourceLimits?
 
         public init(name: String, harnesses: [HarnessProvider], profiles: [HarnessProvider: [String]] = [:],
-                    models: [HarnessProvider: [String]], tokens: TokenLimit?) {
+                    models: [HarnessProvider: [String]], tokens: TokenLimit?, limits: ResourceLimits? = nil) {
             self.name = name
             self.harnesses = harnesses
             self.profiles = profiles
             self.models = models
             self.tokens = tokens
+            self.limits = limits
         }
     }
 
@@ -67,6 +70,10 @@ public struct ServerConfiguration: Equatable, Sendable {
     public var users: [User]
     /// How many minutes a bot doing nothing waits before it is woken to check on its work; nil when bots are never woken so.
     public var heartbeat: Int?
+    /// What all the server's bots together may use of the machine.
+    public var limits: ResourceLimits?
+    /// Whether any limit is set, so the server keeps its bots in groups the kernel holds to them.
+    public var limitsBots: Bool { limits != nil || plans.contains { $0.limits != nil } }
 
     public init(contentsOf url: URL) throws {
         try self.init(yaml: String(decoding: try Data(contentsOf: url), as: UTF8.self))
@@ -79,12 +86,13 @@ public struct ServerConfiguration: Equatable, Sendable {
         } catch {
             throw ServerConfigurationError("noodled.yaml is not valid YAML: \(error)")
         }
-        let settings = try Self.settings(root, at: "", known: ["name", "data", "port", "address", "heartbeat", "harnesses", "plans", "users"])
+        let settings = try Self.settings(root, at: "", known: ["name", "data", "port", "address", "heartbeat", "limits", "harnesses", "plans", "users"])
         name = try settings["name"].map { try Self.text($0, at: "name") } ?? Self.hostName
         data = try settings["data"].map { URL(fileURLWithPath: try Self.text($0, at: "data")) } ?? Self.defaultData
         port = try settings["port"].map { try Self.port($0) } ?? 38_415
         address = try settings["address"].map { try Self.text($0, at: "address", expected: "expected a host name or address, with a port if it is not the server's.") }
         heartbeat = try settings["heartbeat"].map { try Self.heartbeat($0) } ?? 30
+        limits = try settings["limits"].map { try Self.limits($0, at: "limits") }
 
         var harnesses: [HarnessProvider: String] = [:], profiles: [HarnessProvider: [String]] = [:]
         for (key, value) in try Self.named(settings["harnesses"], at: "harnesses", expected: "expected each harness by name, with the path to it.") {
@@ -105,7 +113,7 @@ public struct ServerConfiguration: Equatable, Sendable {
 
         plans = try Self.named(settings["plans"], at: "plans", expected: "expected each plan by name, with its settings.").map { name, node in
             let path = "plans.\(name)"
-            let plan = try Self.settings(node, at: path, known: ["harnesses", "models", "tokens"])
+            let plan = try Self.settings(node, at: path, known: ["harnesses", "models", "tokens", "limits"])
             var models: [HarnessProvider: [String]] = [:]
             for (key, value) in try Self.named(plan["models"], at: "\(path).models", expected: "expected the models of each harness by its name.") {
                 models[try Self.harness(key, at: "\(path).models.\(key)")] = try Self.list(value, at: "\(path).models.\(key)")
@@ -117,7 +125,8 @@ public struct ServerConfiguration: Equatable, Sendable {
                 if parts.count == 2 { lent[provider, default: []].append(parts[1]) } else { own.append(provider) }
             }
             return Plan(name: name, harnesses: own, profiles: lent, models: models,
-                        tokens: try plan["tokens"].map { try Self.tokens($0, at: "\(path).tokens") })
+                        tokens: try plan["tokens"].map { try Self.tokens($0, at: "\(path).tokens") },
+                        limits: try plan["limits"].map { try Self.limits($0, at: "\(path).limits") })
         }
 
         users = try Self.named(settings["users"], at: "users", expected: "expected each user by name, with their settings.").map { name, node in
@@ -235,6 +244,28 @@ public struct ServerConfiguration: Equatable, Sendable {
             throw ServerConfigurationError("\(path): there is no harness called \(name).")
         }
         return provider
+    }
+
+    /// Memory as a size, `8G` or `512M`, or a share of the machine, `50%`; and a number of processes.
+    private static func limits(_ node: Node, at path: String) throws -> ResourceLimits {
+        let settings = try settings(node, at: path, known: ["memory", "processes"])
+        var limits = ResourceLimits()
+        if let memory = settings["memory"] {
+            let text = (memory.string ?? "").trimmingCharacters(in: .whitespaces).uppercased()
+            let units: [Character: UInt64] = ["K": 1 << 10, "M": 1 << 20, "G": 1 << 30, "T": 1 << 40]
+            if text.hasSuffix("%"), let percent = Int(text.dropLast()), (1...100).contains(percent) {
+                limits.memory = .share(percent)
+            } else if let unit = text.last.flatMap({ units[$0] }), let size = UInt64(text.dropLast()), size > 0 {
+                limits.memory = .bytes(size * unit)
+            } else {
+                throw ServerConfigurationError("\(path).memory: expected a size such as 8G or 512M, or a share of the machine such as 50%.")
+            }
+        }
+        if let processes = settings["processes"] {
+            guard let count = processes.int, count > 0 else { throw ServerConfigurationError("\(path).processes: expected a number above 0.") }
+            limits.processes = count
+        }
+        return limits
     }
 
     private static func tokens(_ node: Node, at path: String) throws -> TokenLimit {

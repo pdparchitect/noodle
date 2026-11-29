@@ -15,6 +15,8 @@ StateDirectory=noodled
 StateDirectoryMode=0700
 UMask=0077
 NoNewPrivileges=yes
+# Lets noodled hold its bots to the limits in its file, in groups of their own.
+Delegate=memory pids
 PrivateTmp=yes
 ProtectSystem=full
 

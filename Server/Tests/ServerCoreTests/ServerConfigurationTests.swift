@@ -78,6 +78,44 @@ final class ServerConfigurationTests: XCTestCase {
         XCTAssertEqual(configuration.users.map(\.plan), ["Default"])
     }
 
+    /// Limits on what bots may use: all of them together, and each person on a plan. Neither unless the file says.
+    func testLimitsAreForAllBotsAndForEachPersonOnAPlan() throws {
+        let configuration = try ServerConfiguration(yaml: """
+        limits:
+          memory: 75%
+          processes: 4096
+        plans:
+          Family:
+            limits:
+              memory: 8G
+              processes: 512
+          Guests:
+            limits:
+              memory: 512M
+          Open: {}
+        """)
+        XCTAssertEqual(configuration.limits, ResourceLimits(memory: .share(75), processes: 4096))
+        XCTAssertEqual(configuration.plans.map(\.limits), [
+            ResourceLimits(memory: .bytes(8 << 30), processes: 512), ResourceLimits(memory: .bytes(512 << 20)), nil,
+        ])
+        XCTAssertTrue(configuration.limitsBots)
+        let unlimited = try ServerConfiguration(yaml: "plans:\n  Family: {}\n")
+        XCTAssertNil(unlimited.limits)
+        XCTAssertFalse(unlimited.limitsBots)
+        XCTAssertEqual(ResourceLimits.Memory.share(25).bytes(of: 16 << 30), 4 << 30)
+
+        let mistakes: [(String, String)] = [
+            ("limits:\n  memory: 0%\n", "limits.memory: expected a size such as 8G or 512M, or a share of the machine such as 50%."),
+            ("limits:\n  memory: 101%\n", "limits.memory: expected a size such as 8G or 512M, or a share of the machine such as 50%."),
+            ("limits:\n  memory: lots\n", "limits.memory: expected a size such as 8G or 512M, or a share of the machine such as 50%."),
+            ("plans:\n  Family:\n    limits:\n      processes: 0\n", "plans.Family.limits.processes: expected a number above 0."),
+            ("limits:\n  cpu: 2\n", "limits.cpu: noodled has no such setting."),
+        ]
+        for (yaml, message) in mistakes {
+            XCTAssertThrowsError(try ServerConfiguration(yaml: yaml), yaml) { XCTAssertEqual($0.localizedDescription, message, yaml) }
+        }
+    }
+
     /// Bots doing nothing are woken every 30 minutes, as on a Mac, unless the file says otherwise or turns it off.
     func testHeartbeatsComeEveryThirtyMinutesUnlessTheFileSays() throws {
         XCTAssertEqual(try ServerConfiguration(yaml: "users:\n  Ada: {}\n").heartbeat, 30)

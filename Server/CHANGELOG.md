@@ -5,6 +5,7 @@
 ### Added
 
 - `heartbeat` in `noodled.yaml` sets how many minutes a bot with nothing to do waits before checking on its work, as Settings does in Noodle Hub, or `heartbeat: off` stops it. It stays every 30 minutes otherwise.
+- `limits` in `noodled.yaml`, on Linux, sets how much memory and how many processes all bots together may use, as a size such as `8G` or a share of the machine such as `75%`; each plan can set its own `limits` for each person on it, with all their bots, which can only be tighter. There are none unless you set them. The service comes with `Delegate=memory pids` for this; a service installed before needs it added.
 
 ### Security
 
