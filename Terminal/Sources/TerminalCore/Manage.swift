@@ -252,7 +252,7 @@ extension HubChats {
         let destination = Self.freeName(for: attachment.filename, in: folder)
         do {
             try await pairing.download(attachment, from: message.conversationID, to: destination)
-            try DownloadedAttachment.mark(destination)
+            try DownloadedAttachment.mark(destination, by: "Noodle Terminal")
         } catch {
             try? FileManager.default.removeItem(at: destination)
             throw error

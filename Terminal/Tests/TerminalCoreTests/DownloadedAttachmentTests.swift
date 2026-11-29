@@ -1,4 +1,5 @@
 import Foundation
+import HubLink
 import Testing
 @testable import TerminalCore
 

@@ -75,6 +75,7 @@ public final class NoodleApp: Application, IXamlMetadataProvider {
     }
 }
 
-private extension String {
+/// A string as Windows APIs take it: UTF-16, ending in a zero.
+extension String {
     var wide: [UInt16] { Array(utf16) + [0] }
 }
