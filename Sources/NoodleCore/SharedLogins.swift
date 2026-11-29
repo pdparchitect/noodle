@@ -1,8 +1,8 @@
 import Foundation
 
 /// Keeps every running bot on a harness login using the same, current copy of it.
-/// A restricted bot's refresh is handed to the others as soon as it lands, and a
-/// Codex login is refreshed here before its bots would each try to.
+/// A restricted bot's refresh is handed to the others as soon as it lands. Claude Code
+/// and Codex logins are renewed here, since their bots hold no refresh token.
 public final class SharedLogins: @unchecked Sendable {
     public static let shared = SharedLogins()
 
@@ -55,36 +55,45 @@ public final class SharedLogins: @unchecked Sendable {
         for bot in running where bot.provider == .codex && refreshed.insert(bot.loginHome).inserted {
             refreshCodexIfDue(loginHome: bot.loginHome, executable: bot.executable, environment: bot.environment)
         }
-        var renewed = Set<URL>()
-        for bot in running where bot.provider == .claudeCode && bot.restricted && renewed.insert(bot.loginHome).inserted {
-            refreshClaudeIfDue(workspace: bot.workspace, loginHome: bot.loginHome, executable: bot.executable)
-        }
         // Each Keychain item is read once per round, however many bots share it.
         var items: [String: Data?] = [:]
+        func key(_ bot: Bot, _ service: String, _ account: String) -> String {
+            [bot.loginHome.path, service, account].joined(separator: "\n")
+        }
+        func secret(_ bot: Bot) -> (String, String) throws -> Data? {
+            { service, account in
+                if let item = items[key(bot, service, account)] { return item }
+                let item = try? bot.secret(service, account)
+                items[key(bot, service, account)] = item
+                return item
+            }
+        }
+        var renewed = Set<URL>()
+        for bot in running where bot.provider == .claudeCode && bot.restricted && renewed.insert(bot.loginHome).inserted {
+            refreshClaudeIfDue(workspace: bot.workspace, loginHome: bot.loginHome, executable: bot.executable, secret: secret(bot),
+                               writeSecret: bot.writeSecret.map { write in
+                                   { service, account, data in
+                                       try write(service, account, data)
+                                       items[key(bot, service, account)] = data
+                                   }
+                               })
+        }
         // The first pass collects a refresh; the second passes it to the bots before it.
         for _ in 0..<2 {
             for bot in running where bot.restricted {
-                let key = { (service: String, account: String) in [bot.loginHome.path, service, account].joined(separator: "\n") }
                 try? RestrictedHarnessStorage.exchange(provider: bot.provider, workspace: bot.workspace, loginHome: bot.loginHome,
-                    secret: { service, account in
-                        if let item = items[key(service, account)] { return item }
-                        let item = try? bot.secret(service, account)
-                        items[key(service, account)] = item
-                        return item
-                    },
-                    writeSecret: bot.writeSecret.map { write in
-                        { service, account, data in
-                            try write(service, account, data)
-                            items[key(service, account)] = data
-                        }
-                    })
+                                                       secret: secret(bot))
             }
         }
     }
 
-    /// Renews a Claude login in one bot's copy before Claude Code would; the exchange
-    /// that follows hands the renewal to every other bot on the login.
-    public func refreshClaudeIfDue(workspace: URL, loginHome: URL, executable: URL) {
+    /// Renews the Claude login a bot starts or runs on before Claude Code would, where Noodle
+    /// keeps it, and in the Keychain item given `writeSecret`. Bots hold no refresh token, so
+    /// they cannot renew it themselves; the exchange that follows hands every bot on the login
+    /// its new access token. Waits for the renewal, so a bot starting on a due login starts on the new one.
+    public func refreshClaudeIfDue(workspace: URL, loginHome: URL, executable: URL,
+                                   secret: @escaping (String, String) throws -> Data? = { _, _ in nil },
+                                   writeSecret: ((String, String, Data) throws -> Void)? = nil) {
         refreshQueue.sync {
             let key = loginHome.appendingPathComponent(".claude", isDirectory: true)
             guard failedRefreshes[key].map({ Date().timeIntervalSince($0) > 300 }) ?? true else { return }
@@ -92,7 +101,8 @@ public final class SharedLogins: @unchecked Sendable {
             var due: Data?
             let renewed: Bool
             do {
-                renewed = try RestrictedHarnessStorage.refreshLogin(provider: .claudeCode, workspace: workspace) { login in
+                renewed = try RestrictedHarnessStorage.refreshLogin(provider: .claudeCode, workspace: workspace, loginHome: loginHome,
+                                                                    secret: secret, writeSecret: writeSecret) { login in
                     guard ClaudeLoginRefresh.isDue(login) else { return nil }
                     due = login
                     HarnessLoginLog.logger.notice("refresh-start bot=\(bot, privacy: .public) harness=claude-code login=\(HarnessLoginLog.fingerprint(login), privacy: .public) expires-in=\(ClaudeLoginRefresh.expiresIn(login) ?? 0)s")

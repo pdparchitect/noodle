@@ -18,6 +18,10 @@ All notable changes to Noodle are documented here, following
 - Bots' Computer instructions describe each kind of computer, Windows included: its PowerShell terminals, file paths that start with the drive letter and that it needs a minute after starting, as well as what Linux, Local Mac and SSH computers offer.
 - A row in the sidebar shows when its last message came, as its place in the list does, instead of when the group was last edited.
 
+### Security
+
+- Restricted Claude Code and Codex bots no longer get the refresh token of the sign-in they work on. A bot holds only the access token, which expires, and Noodle renews the sign-in itself and gives the bot the new one. A sign-in taken from a bot now stops working within hours for Claude Code and about ten days for Codex, instead of lasting until you sign out everywhere. An API key, as Codex can use instead of a sign-in, stays as it is.
+
 ## [0.99.0] - 2026-11-27
 
 ### Added

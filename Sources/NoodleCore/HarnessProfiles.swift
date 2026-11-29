@@ -340,14 +340,19 @@ public struct HarnessProfileStore: Sendable {
 /// Denying lsopen is not enough: Grok Build has CoreServicesUIAgent open the page
 /// for it, so neither service may be reached. A process already in the app sandbox
 /// cannot apply another, so it runs the harness as it is. So does a missing harness,
-/// whose launch must still fail rather than end as sandbox-exec's exit status.
+/// whose launch must still fail rather than end as sandbox-exec's exit status. Other
+/// systems have neither sandbox-exec nor these services, so the harness runs as it is there.
 public enum BrowserlessLaunch {
     public static func wrap(_ executable: URL, arguments: [String]) -> (executable: URL, arguments: [String]) {
+        #if os(macOS)
         guard ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] == nil,
               FileManager.default.isExecutableFile(atPath: executable.path) else { return (executable, arguments) }
         let profile = #"(version 1)(allow default)(deny lsopen)"#
             + #"(deny mach-lookup (global-name "com.apple.coreservices.launchservicesd") (global-name "com.apple.coreservices.uiagent"))"#
         return (URL(fileURLWithPath: "/usr/bin/sandbox-exec"), ["-p", profile, executable.path] + arguments)
+        #else
+        return (executable, arguments)
+        #endif
     }
 
     public static func configure(_ process: Process, executable: URL, arguments: [String]) {

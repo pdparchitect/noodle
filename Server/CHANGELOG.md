@@ -15,9 +15,11 @@
 ### Security
 
 - On Linux, a bot's sandbox keeps it from the parts of the kernel most escapes go through: it can no longer make namespaces of its own, and io_uring, userfaultfd, eBPF, perf events, keyrings, mounting, kernel modules and 32-bit system calls are refused. Claude Code and Codex work as before. bubblewrap 0.8 or later is needed, as on Ubuntu 24.04.
+- On Linux and macOS, Claude Code and Codex bots no longer get the refresh token of the login their plan lends them. A bot holds only the access token, which expires, and noodled renews the login itself and gives the bot the new one, renewing a Claude Code login about to expire before a bot starts on it. A login taken from a bot now stops working within hours for Claude Code and about ten days for Codex. On Windows bots keep the refresh token for now.
 
 ### Fixed
 
+- On Linux, noodled renews Claude Code and Codex logins itself before they expire, as on a Mac. Until now it tried to start the harness for this through a tool only macOS has.
 - On Linux, bots read your messages and reply. Until now each turn ran but every message, and every tool, failed with "Noodle stopped during the Messenger request", since a bot's sandbox has process IDs of its own and the bot took the server it could not see there for one that had stopped.
 - On Linux, `noodled login` no longer hangs without a word: the harness's sign-in can talk to you in your terminal, where until now it was stopped the moment it did. `noodled setup` signs in the same way and no longer hangs there either.
 - What noodled says shows in `journalctl -u noodled` as it happens, such as that it is serving; until now it showed only once the server stopped.
