@@ -1,7 +1,9 @@
 #if canImport(CoreGraphics)
 import CoreGraphics
 import CoreText
+#endif
 import Foundation
+import SurfaceWire
 
 /// A terminal as a surface: its latest output drawn as text, and keys as the bytes a shell expects.
 public enum TerminalSurface {
@@ -14,6 +16,7 @@ public enum TerminalSurface {
                                          with: "", options: .regularExpression)
     }
 
+    #if canImport(CoreGraphics)
     /// The last screenful of `output`, and its size in points.
     public static func picture(_ output: Data) -> (image: CGImage, size: CGSize)? {
         var lines: [String] = []
@@ -41,6 +44,7 @@ public enum TerminalSurface {
         guard let image = context.makeImage() else { return nil }
         return (image, CGSize(width: width, height: height))
     }
+    #endif
 
     /// What to write to the shell for a key or text; nil for pointer input, which a terminal ignores.
     public static func bytes(for input: SurfaceInput) -> Data? {
@@ -58,4 +62,3 @@ public enum TerminalSurface {
         }
     }
 }
-#endif

@@ -1,3 +1,5 @@
+// The proof is of the Mac's signed apps; elsewhere it only says so.
+#if os(macOS)
 import ComputerBridge
 import Foundation
 import Darwin
@@ -29,3 +31,8 @@ import Darwin
         }
     }
 }
+#else
+@main enum Probe {
+    static func main() { print("The computer connection proof runs on a Mac.") }
+}
+#endif

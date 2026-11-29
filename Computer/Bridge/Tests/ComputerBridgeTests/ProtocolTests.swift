@@ -1,3 +1,8 @@
+#if canImport(Darwin)
+import Darwin
+#else
+import Glibc
+#endif
 import XCTest
 @testable import ComputerBridge
 
@@ -243,9 +248,11 @@ final class ProtocolTests: XCTestCase {
     }
     /// A terminal shows its latest output, without colour codes, and takes keys as the bytes a shell expects.
     func testTerminalsBecomeSurfaces() throws {
+        #if canImport(CoreGraphics)
         let frame = try XCTUnwrap(TerminalSurface.picture(Data("\u{1b}[32muser@box\u{1b}[0m:~$ ls\r\nnotes.txt\r\n".utf8)))
         XCTAssertGreaterThan(frame.size.width, 0)
         XCTAssertGreaterThan(frame.image.width, 0)
+        #endif
         XCTAssertEqual(TerminalSurface.plainText(Data("\u{1b}[1;31mred\u{1b}[0m text".utf8)), "red text")
         XCTAssertEqual(TerminalSurface.bytes(for: .text("ls")), Data("ls".utf8))
         XCTAssertEqual(TerminalSurface.bytes(for: .key(.enter)), Data("\r".utf8))
@@ -263,10 +270,11 @@ final class ProtocolTests: XCTestCase {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try Data("keep".utf8).write(to: url)
         defer { try? FileManager.default.removeItem(at: url) }
-        XCTAssertThrowsError(try ComputerConnectionServer(socket: url, team: "1234567890") { _, _ in .init() })
+        XCTAssertThrowsError(try ComputerConnectionServer(socket: url, authenticate: { _ in "test" }) { _, _ in .init() })
         XCTAssertEqual(try Data(contentsOf: url), Data("keep".utf8))
     }
 
+    #if canImport(Darwin)
     /// A long home folder name must not push the connection past the platform's socket path limit.
     func testLongConnectionPathRegistersAndAnswers() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(String(repeating: "x", count: 110))
@@ -279,6 +287,7 @@ final class ProtocolTests: XCTestCase {
         }
         withExtendedLifetime(server) {}
     }
+    #endif
 
     /// Whom Noodle Hub keeps a computer for travels in its list, never in a card anyone in a conversation can read.
     func testOwnersReachTheListAndStayOutOfCards() throws {
@@ -302,6 +311,25 @@ final class ProtocolTests: XCTestCase {
         XCTAssertThrowsError(try ComputerRequest(.setOwner).validate(), "An owner for no computer")
     }
 
+    /// A request goes out and its answer comes back whole, with the caller named as the provider's check named it,
+    /// through the same socket calls on the Mac and on Linux.
+    func testARequestAndItsAnswerCrossTheConnection() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("c.sock")
+        let large = String(repeating: "x", count: 600_000)
+        let server = try ComputerConnectionServer(socket: url, authenticate: { _ in "client" }) { request, caller in
+            .init(computers: [.init(id: UUID(), name: caller, description: large, kind: "Shell", state: "Running", symbol: "terminal")])
+        }
+        let checked = DispatchSemaphore(value: 0)
+        let response = try await ComputerConnection.call(.init(.list), socket: url) { _ in checked.signal(); return "provider" }
+        XCTAssertEqual(checked.wait(timeout: .now()), .success, "The client checks whoever answers before sending")
+        XCTAssertEqual(response.computers?.first?.name, "client")
+        XCTAssertEqual(response.computers?.first?.description, large)
+        withExtendedLifetime(server) {}
+    }
+
     /// Requests waiting on a computer that never answers must not turn other callers away.
     func testStuckRequestsLeaveRoomForOthers() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -315,21 +343,25 @@ final class ProtocolTests: XCTestCase {
             try? await Task.sleep(for: .seconds(86_400))
             return .init()
         }
-        func connect() throws -> Int32 {
+        func dial() throws -> Int32 {
+            #if canImport(Darwin)
             let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+            #else
+            let fd = socket(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0)
+            #endif
             ComputerConnection.configure(fd, seconds: 5)
-            XCTAssertEqual(try ComputerConnection.withAddress(url) { Darwin.connect(fd, $0, $1) }, 0)
+            XCTAssertEqual(try ComputerConnection.withAddress(url) { connect(fd, $0, $1) }, 0)
             return fd
         }
         let waiting = try (0..<16).map { _ in
-            let fd = try connect()
+            let fd = try dial()
             try ComputerConnection.send(JSONEncoder().encode(ComputerRequest(.list)), fd)
             XCTAssertEqual(stuck.wait(timeout: .now() + 5), .success)
             return fd
         }
-        defer { waiting.forEach { Darwin.close($0) } }
-        let fd = try connect()
-        defer { Darwin.close(fd) }
+        defer { waiting.forEach { _ = close($0) } }
+        let fd = try dial()
+        defer { _ = close(fd) }
         try ComputerConnection.send(JSONEncoder().encode(ComputerRequest(.templates)), fd)
         XCTAssertNoThrow(try ComputerConnection.receive(fd), "Sixteen stuck requests turn the next caller away")
         withExtendedLifetime(server) {}
