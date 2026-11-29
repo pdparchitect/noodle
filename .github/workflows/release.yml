@@ -321,6 +321,8 @@ jobs:
         run: xcodebuild -downloadComponent MetalToolchain
       - name: Test Computer
         run: swift test --disable-sandbox --package-path Computer --scratch-path .build/computer
+      - name: Test what Noodle Computer shares with ncomputerd
+        run: swift test --disable-sandbox --package-path Computer/Core --scratch-path .build/computer-core
       - name: Test Local Mac account boundaries and update recovery
         run: swift test --disable-sandbox --package-path Computer/LocalMac --scratch-path .build/localmac
 
@@ -458,7 +460,8 @@ jobs:
   test-server-linux:
     needs: [versions]
     if: contains(fromJSON(needs.versions.outputs.suites), 'server-linux')
-    # Noodle Server on Linux and what it builds on: the wire, NoodleCore and NoodleToolConnections, with the tests that run there.
+    # Noodle Server on Linux and what it builds on: the wire, NoodleCore and NoodleToolConnections, and the computer packages
+    # ncomputerd shares with Noodle Computer, with the tests that run there.
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # The toolchain image Noodle Push builds with.
@@ -481,6 +484,10 @@ jobs:
         run: swift test --package-path Shared/HubLink --scratch-path .build/linux-hub-link --force-resolved-versions
       - name: Test the Hub engine on Linux
         run: swift test --scratch-path .build/linux
+      - name: Test the computer connection ncomputerd serves on Linux
+        run: swift test --package-path Computer/Bridge --scratch-path .build/linux-computer-bridge
+      - name: Test what a computer is, which ncomputerd shares with Noodle Computer, on Linux
+        run: swift test --package-path Computer/Core --scratch-path .build/linux-computer-core --force-resolved-versions
       - name: Test Noodle Server
         run: swift test --package-path Server --scratch-path .build/linux-server --force-resolved-versions
 

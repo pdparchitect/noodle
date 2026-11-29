@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationXML)
+import FoundationXML
+#endif
 
 /// Microsoft's catalogue of Windows 11 installation images (ESD files), as the Media Creation Tool reads it.
 public enum WindowsCatalog {

@@ -257,6 +257,7 @@ public struct ComputerLibrary: Sendable {
         computer.description = description?.isEmpty == false ? description : nil
         var importedURL: URL?
         do {
+            #if canImport(AVFoundation)
             if let file = computer.appearance?.backgroundFile {
                 let name = "\(UUID().uuidString.lowercased()).\(file.url.pathExtension)"
                 guard ComputerAppearance.validBackgroundFilename(name) else {
@@ -272,6 +273,7 @@ public struct ComputerLibrary: Sendable {
                 computer.appearance?.backgroundFile = nil
                 computer.appearance?.backgroundPreset = nil
             }
+            #endif
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             try encoder.encode(computer).write(to: directory.appendingPathComponent("computer.json"), options: .atomic)

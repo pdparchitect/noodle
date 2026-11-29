@@ -232,6 +232,7 @@ let project = Project(
     packages: [
         .local(path: "."),
         .local(path: "Bridge"),
+        .local(path: "Core"),
         .local(path: "LocalMac"),
         .local(path: "../Shared/SettingsUI"),
         .local(path: "../Shared/LaunchChecks"),

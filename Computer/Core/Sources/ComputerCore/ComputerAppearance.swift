@@ -8,9 +8,15 @@ public struct ComputerAppearance: Codable, Equatable, Sendable {
     public var backgroundPreset: String?
     public var backgroundFilename: String?
     public var backgroundMediaKind: BackgroundMediaKind?
+    #if canImport(AVFoundation)
     /// Owned temporary import, retained across nested appearance/create sheets.
     /// Only the committed filename and kind are written to computer.json.
     public var backgroundFile: PreparedBackgroundFile? = nil
+    private var importedBackground: (url: URL, kind: BackgroundMediaKind)? { backgroundFile.map { ($0.url, $0.kind) } }
+    #else
+    // Pictures are imported only where a sheet shows them; elsewhere only committed media is kept.
+    private var importedBackground: (url: URL, kind: BackgroundMediaKind)? { nil }
+    #endif
     public var terminalForeground = "FFFFFF"
     public var terminalBackground = "000000"
     public var terminalOpacity = 1.0
@@ -25,19 +31,21 @@ public struct ComputerAppearance: Codable, Equatable, Sendable {
 
     public var background: ConversationBackground {
         ConversationBackground(preset: backgroundPreset.flatMap(ConversationBackgroundPreset.init(rawValue:)),
-            imageFilename: backgroundFile?.url.lastPathComponent ?? backgroundFilename,
-            mediaKind: backgroundFile?.kind ?? backgroundMediaKind)
+            imageFilename: importedBackground?.url.lastPathComponent ?? backgroundFilename,
+            mediaKind: importedBackground?.kind ?? backgroundMediaKind)
     }
 
+    #if canImport(AVFoundation)
     /// Choosing a preset or an imported file replaces the committed media.
     public mutating func chooseBackground(preset: ConversationBackgroundPreset?, file: PreparedBackgroundFile?) {
         backgroundFile = file
         backgroundPreset = file == nil ? preset?.rawValue : nil
         backgroundFilename = nil; backgroundMediaKind = nil
     }
+    #endif
 
     public func backgroundURL(in directory: URL?) -> URL? {
-        if let backgroundFile { return backgroundFile.url }
+        if let importedBackground { return importedBackground.url }
         guard let name = backgroundFilename, Self.validBackgroundFilename(name) else { return nil }
         return directory?.appendingPathComponent("Backgrounds", isDirectory: true).appendingPathComponent(name)
     }
@@ -59,7 +67,7 @@ public struct ComputerAppearance: Codable, Equatable, Sendable {
         if let name = backgroundFilename, !Self.validBackgroundFilename(name) {
             throw ComputerError("Invalid computer background filename.")
         }
-        if backgroundFile == nil {
+        if importedBackground == nil {
             guard (backgroundFilename == nil) == (backgroundMediaKind == nil) else {
                 throw ComputerError("Computer background media is missing its filename or type.")
             }

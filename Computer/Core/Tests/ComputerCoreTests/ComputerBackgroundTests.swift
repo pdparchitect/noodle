@@ -1,3 +1,5 @@
+// Importing pictures needs AVFoundation, as the sheets that do it.
+#if canImport(AVFoundation)
 import XCTest
 import AVFoundation
 import ImageIO
@@ -196,3 +198,4 @@ final class ComputerBackgroundTests: XCTestCase {
         XCTAssertEqual(writer.status, .completed)
     }
 }
+#endif
