@@ -261,15 +261,16 @@ final class ServerConfigurationTests: XCTestCase {
         let defaults = try XCTUnwrap(try ServerConfiguration(yaml: "computers: {}\n").computers)
         XCTAssertEqual(defaults.socket, URL(fileURLWithPath: "/run/ncomputerd/ncomputerd.sock"))
         XCTAssertEqual(defaults.account, "ncomputerd")
-        XCTAssertEqual(defaults.transfers, URL(fileURLWithPath: "/var/lib/ncomputerd/Transfers"), "Where ncomputerd keeps it")
         XCTAssertEqual(try ServerConfiguration(yaml: "computers:\n").computers, defaults)
         XCTAssertEqual(try ServerConfiguration(yaml: """
         computers:
           socket: /run/other/c.sock
           account: computers
-          transfers: /srv/transfers
-        """).computers, ServerConfiguration.Computers(socket: URL(fileURLWithPath: "/run/other/c.sock"), account: "computers",
-                                                       transfers: URL(fileURLWithPath: "/srv/transfers")))
+        """).computers, ServerConfiguration.Computers(socket: URL(fileURLWithPath: "/run/other/c.sock"), account: "computers"))
+        // Files pass to ncomputerd on each transfer's connection, so there is no folder for the two to share.
+        XCTAssertThrowsError(try ServerConfiguration(yaml: "computers:\n  transfers: /srv/transfers\n")) {
+            XCTAssertEqual($0.localizedDescription, "computers.transfers: noodled has no such setting.")
+        }
     }
 
     /// The example that ships beside noodled reads, and has no problem but the harnesses it names.

@@ -72,7 +72,6 @@ import XCTest
         computers:
           socket: \(socket.path)
           account: \(account)
-          transfers: \(root.appendingPathComponent("Transfers").path)
         plans:
           Family:
             computers:

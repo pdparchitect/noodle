@@ -45,19 +45,15 @@ public struct ServerConfiguration: Equatable, Sendable {
         }
     }
 
-    /// Where Noodle Computer on this machine, ncomputerd, lends its computers: the socket it answers, the account
-    /// it runs as, which alone the server trusts to answer there, and the folder files pass through on their way
-    /// to and from a computer, which both read and write.
+    /// Where Noodle Computer on this machine, ncomputerd, lends its computers: the socket it answers, and the account
+    /// it runs as, which alone the server trusts to answer there.
     public struct Computers: Equatable, Sendable {
         public var socket: URL
         public var account: String
-        public var transfers: URL
 
-        public init(socket: URL = URL(fileURLWithPath: "/run/ncomputerd/ncomputerd.sock"), account: String = "ncomputerd",
-                    transfers: URL = URL(fileURLWithPath: "/var/lib/ncomputerd/Transfers")) {
+        public init(socket: URL = URL(fileURLWithPath: "/run/ncomputerd/ncomputerd.sock"), account: String = "ncomputerd") {
             self.socket = socket
             self.account = account
-            self.transfers = transfers
         }
     }
 
@@ -128,11 +124,10 @@ public struct ServerConfiguration: Equatable, Sendable {
         heartbeat = try settings["heartbeat"].map { try Self.heartbeat($0) } ?? 30
         limits = try settings["limits"].map { try Self.limits($0, at: "limits") }
         computers = try settings["computers"].map { node in
-            let settings = try Self.settings(node, at: "computers", known: ["socket", "account", "transfers"])
+            let settings = try Self.settings(node, at: "computers", known: ["socket", "account"])
             var computers = Computers()
             if let socket = settings["socket"] { computers.socket = URL(fileURLWithPath: try Self.text(socket, at: "computers.socket")) }
             if let account = settings["account"] { computers.account = try Self.text(account, at: "computers.account") }
-            if let transfers = settings["transfers"] { computers.transfers = URL(fileURLWithPath: try Self.text(transfers, at: "computers.transfers")) }
             return computers
         }
 

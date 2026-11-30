@@ -87,7 +87,8 @@ let allowed = users
 let server: ComputerConnectionServer
 do {
     // Anyone may reach the socket; the kernel says who connected, and only the accounts allowed are answered.
-    server = try ComputerConnectionServer(socket: options.socket, permissions: 0o666,
+    let transfers = MainActor.assumeIsolated { computers.transfers }
+    server = try ComputerConnectionServer(socket: options.socket, permissions: 0o666, transfers: transfers,
                                           authenticate: { try ComputerConnection.authenticatePeer($0, users: allowed) },
                                           handler: { request, peer in await computers.respond(request, peer: peer) },
                                           surface: { request, peer, socket in await computers.surface(request, peer: peer, socket: socket) })

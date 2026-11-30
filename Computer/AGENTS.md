@@ -74,8 +74,8 @@ The sharing is staged, so the Mac app's core changes only when someone can check
    and types and points through its USB keyboard and tablet (`QEMUScreen`), with no VNC.
    Linux computers' images are checked every 12 hours, as on the Mac, and `ncomputerctl update` takes a newer one
    through the Bridge's `updateImage`, which only ncomputerd's own account may send until #400 opens it to owners.
-   Next: file transfers between accounts (the Mac's staging folder needs both ends to be the same
-   account; they work when noodled and ncomputerd share one).
+   Files move between accounts: noodled stages in its own folder and hands each file to ncomputerd on its
+   request's connection (`TransferHandover`, Linux only), where the Mac's apps share a staging folder.
    Windows on QEMU is done: it runs Noodle Computer's agent over virtio-serial as on the Mac, with the Mac's
    own guest files from `Resources/Windows/guest`, and every Windows computer is a thin disk on one base, as the
    Mac clones its base. Its account is `agent`; the Mac's is still `noodle`, because its answer file is baked into

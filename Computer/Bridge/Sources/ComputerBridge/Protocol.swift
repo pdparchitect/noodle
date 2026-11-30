@@ -266,6 +266,9 @@ public struct ComputerCapabilities: Codable, Equatable, Sendable {
     public var features: Set<String> = requiredFeatures.union(["file-transfer-v1", "document-preview-v1", "computer-management-v1",
                                                                "terminal-list-v1", SurfaceSocket.feature])
     public init() {}
+    /// A provider that takes a transfer's file handed over on its connection, as ncomputerd does for a client that
+    /// runs as another account.
+    public static let transferHandover = "file-transfer-handover-v1"
     public static func requireCompatible(_ capabilities: Self?) throws {
         guard let capabilities else {
             throw ComputerBridgeError("Update Noodle Computer: this version does not advertise the capabilities Noodle needs.")

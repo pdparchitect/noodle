@@ -12,6 +12,7 @@ All notable changes to Noodle are documented here, following
 - Press Command-Return or Control-Return to send immediately. In a group, this applies to the bots you mention.
 - A Noodle Server on Linux shows a computer's desktop live, as a Noodle Hub on a Mac does, when Noodle Computer on that server runs it.
 - A Noodle Server on Linux shows Windows computers live too, screen, keyboard and mouse, where a Mac shows Windows only in Noodle Computer's own window.
+- A Noodle Server moves bots' files to and from Noodle Computer's computers when the two run as separate accounts, as their system services do.
 
 ### Fixed
 

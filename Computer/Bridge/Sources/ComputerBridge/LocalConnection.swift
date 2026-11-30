@@ -140,19 +140,36 @@ public enum ComputerConnection {
         }
         return data
     }
-    static func receive(_ fd: Int32) throws -> Data {
-        let header = try read(fd, count: 4)
+    static func receive(_ fd: Int32) throws -> Data { try receiveHandingOver(fd).0 }
+    /// A message, and the file a client attached to it, as with a transfer's on Linux.
+    static func receiveHandingOver(_ fd: Int32) throws -> (Data, Int32?) {
+        #if os(Linux)
+        var (header, file) = try TransferHandover.receive(4, from: fd)
+        do { if header.count < 4 { header += try read(fd, count: 4 - header.count) } } catch { if let file { close(file) }; throw error }
+        #else
+        let header = try read(fd, count: 4), file: Int32? = nil
+        #endif
         let count = header.reduce(0) { ($0 << 8) | Int($1) }
-        guard count > 0, count <= maxFrame else { throw ComputerBridgeError("Invalid computer message size.") }
-        return try read(fd, count: count)
+        do {
+            guard count > 0, count <= maxFrame else { throw ComputerBridgeError("Invalid computer message size.") }
+            return (try read(fd, count: count), file)
+        } catch {
+            if let file { _ = close(file) }
+            throw error
+        }
     }
-    static func send(_ data: Data, _ fd: Int32) throws {
+    static func send(_ data: Data, _ fd: Int32, attaching file: Int32? = nil) throws {
         guard !data.isEmpty, data.count <= maxFrame else { throw ComputerBridgeError("Computer response is too large.") }
         var count = UInt32(data.count).bigEndian
         var packet = withUnsafeBytes(of: &count) { Data($0) }
         packet.append(data)
+        #if os(Linux)
+        let first = try file.map { try TransferHandover.send(packet, on: fd, attaching: $0) } ?? 0
+        #else
+        let first = 0
+        #endif
         try packet.withUnsafeBytes { buffer in
-            var offset = 0
+            var offset = first
             while offset < buffer.count {
                 let written = systemWrite(fd, buffer.baseAddress!.advanced(by: offset), buffer.count - offset)
                 if written < 0 && errno == EINTR { continue }
@@ -161,8 +178,10 @@ public enum ComputerConnection {
             }
         }
     }
-    /// Asks the provider at `url`, once `authenticate` accepts whoever answers there.
-    public static func call(_ request: ComputerRequest, socket url: URL,
+    /// Asks the provider at `url`, once `authenticate` accepts whoever answers there. On Linux, a file transfer
+    /// staged in the caller's own folder `staging` hands its file over on the connection, for a provider that runs
+    /// as another account; without `staging` the provider looks in the folder both share.
+    public static func call(_ request: ComputerRequest, socket url: URL, staging: URL? = nil,
                             authenticate: @escaping @Sendable (Int32) throws -> String) async throws -> ComputerResponse {
         try request.validate()
         return try await Task.detached(priority: .userInitiated) {
@@ -174,7 +193,13 @@ public enum ComputerConnection {
                 throw ComputerBridgeError("Computer is unavailable.", unavailable: true)
             }
             _ = try authenticate(fd)
-            do { try send(JSONEncoder().encode(request), fd) }
+            #if os(Linux)
+            let file = try TransferHandover.open(for: request, staging: staging)
+            #else
+            let file: Int32? = nil
+            #endif
+            defer { if let file { _ = close(file) } }
+            do { try send(JSONEncoder().encode(request), fd, attaching: file) }
             catch {
                 if let reply = try? JSONDecoder().decode(ComputerResponse.self, from: receive(fd)), let message = reply.error {
                     throw ComputerBridgeError(message)
@@ -225,7 +250,10 @@ public final class ComputerConnectionServer: @unchecked Sendable {
     #endif
     /// `authenticate` names the caller at the other end of a socket, or refuses it: the Mac checks its signed
     /// apps, Linux the account. `permissions` are the socket's own, wider where a group of accounts may connect.
-    public init(socket url: URL, permissions: mode_t = 0o600, authenticate: @escaping @Sendable (Int32) throws -> String,
+    /// `transfers` is the provider's own staging folder, where a file a client hands over with its transfer is put
+    /// for `handler` to find, on Linux.
+    public init(socket url: URL, permissions: mode_t = 0o600, transfers: URL? = nil,
+                authenticate: @escaping @Sendable (Int32) throws -> String,
                 handler: @escaping @Sendable (ComputerRequest, String) async -> ComputerResponse,
                 surface: (@Sendable (ComputerRequest, String, SurfaceSocket) async -> ComputerResponse)? = nil) throws {
         self.url = url
@@ -265,17 +293,22 @@ public final class ComputerConnectionServer: @unchecked Sendable {
                 // The limit covers only checking the caller and reading its request, which hold this
                 // thread; the work then waits without one, however long a computer takes to answer.
                 let identity: String, request: ComputerRequest
+                var file: Int32?
                 do {
                     identity = try authenticate(peer)
-                    request = try ComputerRequest.read(ComputerConnection.receive(peer))
+                    let message: Data
+                    (message, file) = try ComputerConnection.receiveHandingOver(peer)
+                    request = try ComputerRequest.read(message)
                     try request.validate()
                 } catch {
+                    if let file { _ = close(file) }
                     try? ComputerConnection.send(JSONEncoder().encode(ComputerResponse(error: error.localizedDescription)), peer)
                     closeSocket(peer); permits.signal()
                     return
                 }
                 permits.signal()
                 if request.operation == .surfaceStream {
+                    if let file { _ = close(file) }
                     // The answer goes first; then the socket belongs to the live view.
                     let socket = SurfaceSocket(fd: peer, held: true)
                     Task {
@@ -288,7 +321,11 @@ public final class ComputerConnectionServer: @unchecked Sendable {
                 }
                 let reply = PendingReply(peer)
                 Task {
+                    #if os(Linux)
+                    let response = await TransferHandover.answer(request, file: file, transfers: transfers) { await handler(request, identity) }
+                    #else
                     let response = await handler(request, identity)
+                    #endif
                     reply.finish((try? JSONEncoder().encode(response)) ?? Data())
                 }
             }

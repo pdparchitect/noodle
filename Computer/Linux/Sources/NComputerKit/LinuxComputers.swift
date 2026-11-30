@@ -42,8 +42,8 @@ import SurfaceWire
     private var idle = ComputerIdleWatch()
     public var now: () -> Date = Date.init
 
-    /// Where clients stage the files they move to and from computers. Only a client running as ncomputerd's own
-    /// account can share it, as noodled in a desktop's user service.
+    /// Where the files clients move to and from computers are staged: those they hand over on their connection, as
+    /// noodled does, or that a client running as ncomputerd's own account puts there itself.
     public let transfers: URL
 
     public init(data: URL, windows: (any WindowsHost)? = nil, containers: (any ContainerHost)? = nil, transfers: URL? = nil) throws {
@@ -109,7 +109,12 @@ import SurfaceWire
     static var containerTemplates: [ComputerTemplate] { ContainerRegistry.bundled.templates }
 
     /// What this provider does, so a client asks only for that.
-    static var capabilities: ComputerCapabilities { ComputerCapabilities() }
+    static var capabilities: ComputerCapabilities {
+        var capabilities = ComputerCapabilities()
+        // Its connection takes a transfer's file from a client that runs as another account.
+        capabilities.features.insert(ComputerCapabilities.transferHandover)
+        return capabilities
+    }
 
     // MARK: The administrator's
 

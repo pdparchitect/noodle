@@ -1,0 +1,97 @@
+#if os(Linux)
+import Glibc
+import XCTest
+@testable import ComputerBridge
+
+/// Linux's client and provider may be separate accounts, as noodled and ncomputerd are on a server, each with its
+/// own private staging folder neither can open. The client hands the open file over on the request's connection,
+/// and the provider finds it in its own folder, as when both share one.
+final class TransferHandoverTests: XCTestCase {
+    private var folder: URL!
+    private var client: URL { folder.appendingPathComponent("client") }
+    private var provider: URL { folder.appendingPathComponent("provider") }
+
+    override func setUpWithError() throws {
+        folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        for place in [client, provider] {
+            try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        }
+    }
+
+    override func tearDownWithError() throws { try? FileManager.default.removeItem(at: folder) }
+
+    /// A provider that keeps uploads as its own staging folder had them, and downloads `downloaded`.
+    private func serve(keeping uploads: Mutex) throws -> (URL, ComputerConnectionServer) {
+        let url = folder.appendingPathComponent("c.sock")
+        let provider = provider
+        let server = try ComputerConnectionServer(socket: url, transfers: provider,
+                                                  authenticate: { try ComputerConnection.authenticatePeer($0, users: [getuid()]) }) { request, _ in
+            do {
+                let payload = try ComputerTransferFiles.staging(root: provider, id: request.transferID!, create: false)
+                var response = ComputerResponse()
+                if request.operation == .fileUpload {
+                    let data = try Data(contentsOf: payload)
+                    uploads.set(data)
+                    response.byteCount = Int64(data.count)
+                } else {
+                    try Data("downloaded".utf8).write(to: payload)
+                    response.byteCount = 10
+                }
+                return response
+            } catch { return ComputerResponse(error: error.localizedDescription) }
+        }
+        return (url, server)
+    }
+
+    private func request(_ operation: ComputerOperation, _ id: UUID) -> ComputerRequest {
+        var request = ComputerRequest(operation, computerID: UUID())
+        request.transferID = id
+        request.path = "/home/agent/file"
+        return request
+    }
+
+    private let authenticate: @Sendable (Int32) throws -> String = { try ComputerConnection.authenticatePeer($0, users: [getuid()]) }
+
+    func testAnUploadReachesTheProvidersOwnFolder() async throws {
+        let uploads = Mutex()
+        let (url, server) = try serve(keeping: uploads)
+        let id = UUID()
+        try Data("uploaded".utf8).write(to: try ComputerTransferFiles.staging(root: client, id: id, create: true))
+        let response = try await ComputerConnection.call(request(.fileUpload, id), socket: url, staging: client, authenticate: authenticate)
+        XCTAssertEqual(response.byteCount, 8)
+        XCTAssertEqual(uploads.value, Data("uploaded".utf8))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: provider.appendingPathComponent("file-transfers").path), [],
+                       "The provider's copy is gone once answered")
+        withExtendedLifetime(server) {}
+    }
+
+    func testADownloadComesBackIntoTheClientsFile() async throws {
+        let (url, server) = try serve(keeping: Mutex())
+        let id = UUID()
+        let payload = try ComputerTransferFiles.staging(root: client, id: id, create: true)
+        let response = try await ComputerConnection.call(request(.fileDownload, id), socket: url, staging: client, authenticate: authenticate)
+        XCTAssertEqual(response.byteCount, 10)
+        XCTAssertEqual(try Data(contentsOf: payload), Data("downloaded".utf8))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: provider.appendingPathComponent("file-transfers").path), [])
+        withExtendedLifetime(server) {}
+    }
+
+    /// Without a file handed over, a provider answers from its own folder as before, where both share one.
+    func testATransferWithoutAHandoverUsesTheSharedFolder() async throws {
+        let uploads = Mutex()
+        let (url, server) = try serve(keeping: uploads)
+        let id = UUID()
+        try Data("shared".utf8).write(to: try ComputerTransferFiles.staging(root: provider, id: id, create: true))
+        _ = try await ComputerConnection.call(request(.fileUpload, id), socket: url, authenticate: authenticate)
+        XCTAssertEqual(uploads.value, Data("shared".utf8))
+        withExtendedLifetime(server) {}
+    }
+}
+
+private final class Mutex: @unchecked Sendable {
+    private let lock = NSLock()
+    private var data: Data?
+    func set(_ value: Data) { lock.lock(); data = value; lock.unlock() }
+    var value: Data? { lock.lock(); defer { lock.unlock() }; return data }
+}
+#endif
