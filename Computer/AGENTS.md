@@ -48,6 +48,8 @@ Where the code goes:
 - `Core`: what a computer is, and the pieces both hosts run. It must build and pass its tests on
   Linux, and CI's test-server-linux job runs them. Put Apple frameworks behind `canImport` and keep
   anything only the Mac needs out of it.
+- `Containers`: Linux computers' images, disks and overlay, and clients' shells in them, on Containerization. Both
+  hosts build on it, and it pins the same Containerization (a fork until #397 is done).
 - `Sources/ComputerEngine`: the Mac's kinds (Virtualization, Containerization, Local Mac) and its
   provider. It stays Mac-only.
 - `Linux/`: `ncomputerd`, its kinds, and `ncomputer`. Linux only.
@@ -60,9 +62,12 @@ The sharing is staged, so the Mac app's core changes only when someone can check
    `ComputerEngine` re-exports `ComputerService`. The Mac's `ComputerProvider` keeps its own terminal
    bookkeeping until stage 3.
 2. Now. ncomputerd's kinds. Done: SSH computers, which the administrator adds with `ncomputer`, with
-   terminals for bots; its dispatcher is `LinuxComputers`. Next: file transfers between accounts (the
-   Mac's staging folder needs both ends to be the same account; they work when noodled and ncomputerd
-   share one), then Linux guests built from `Images`. Live views come last.
+   terminals for bots; its dispatcher is `LinuxComputers`. The Shell, from the Mac's catalogue, runs under
+   Cloud Hypervisor through Containerization's Linux backend, with the Mac's kernel and `Containers`; its
+   running side (`ContainerMachine`) is still separate from the Mac's `ContainerComputer` and folds into it in
+   stage 3. Next: the Desktop, which needs to run without a screen device there, then file transfers between
+   accounts (the Mac's staging folder needs both ends to be the same account; they work when noodled and
+   ncomputerd share one). Live views come last.
    Windows on QEMU is done: it runs Noodle Computer's agent over virtio-serial as on the Mac, with the Mac's
    own guest files from `Resources/Windows/guest`, and every Windows computer is a thin disk on one base, as the
    Mac clones its base. Its account is `agent`; the Mac's is still `noodle`, because its answer file is baked into

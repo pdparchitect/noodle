@@ -54,11 +54,8 @@ let options: Options
 do { options = try Options(Array(CommandLine.arguments.dropFirst())) } catch { fail("\(error.localizedDescription)\n\n\(usage)") }
 
 // Containers' networks need capabilities a service is given by its unit, or a program by setcap.
-if NetworkCapabilities.prepare() {
-    print("ncomputerd: containers get a network")
-} else {
-    print("ncomputerd: without CAP_NET_ADMIN and CAP_NET_RAW, containers get no network")
-}
+let networking = NetworkCapabilities.prepare()
+print(networking ? "ncomputerd: containers get a network" : "ncomputerd: without CAP_NET_ADMIN and CAP_NET_RAW, containers get no network")
 
 // Its own account, for ncomputer on this machine, and each client that exists here.
 var users: Set<uid_t> = [getuid()]
@@ -72,7 +69,12 @@ for name in options.clients {
 
 let computers: LinuxComputers
 do {
-    computers = try MainActor.assumeIsolated { try LinuxComputers(data: options.data, windows: QEMUWindows(data: options.data)) }
+    computers = try MainActor.assumeIsolated {
+        // Linux computers' virtual machines keep their sockets beside ncomputerd's own.
+        let machines = options.socket.deletingLastPathComponent().appendingPathComponent("ncomputerd-vms", isDirectory: true)
+        return try LinuxComputers(data: options.data, windows: QEMUWindows(data: options.data),
+                                  containers: CloudHypervisorContainers(data: options.data, runtime: machines, networking: networking))
+    }
 } catch {
     fail("cannot keep computers in \(options.data.path): \(error.localizedDescription)")
 }

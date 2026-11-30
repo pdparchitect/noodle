@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- When a registry refuses to download a container image, the message says registry sign-in is not supported yet, without naming the app.
+
 ### Fixed
 
 - noodle-computer's help and MCP instructions describe each kind of computer, Windows and SSH included: Windows terminals are PowerShell, its file paths start with the drive letter, it needs macOS 27, it can only be lent and it needs a minute after starting.

@@ -16,6 +16,8 @@ import NIOCore
     let secrets: SSHSecretStore
     /// Runs Windows computers; nil where ncomputerd makes none.
     private let windows: (any WindowsHost)?
+    /// Runs Linux container computers; nil where ncomputerd makes none.
+    private let containers: (any ContainerHost)?
     /// The computers running now, each with the connection its shells and transfers share.
     private var runs: [UUID: any ComputerRun] = [:]
     /// Computers installing now, with what they are doing.
@@ -36,12 +38,13 @@ import NIOCore
     /// account can share it, as noodled in a desktop's user service.
     public let transfers: URL
 
-    public init(data: URL, windows: (any WindowsHost)? = nil, transfers: URL? = nil) throws {
+    public init(data: URL, windows: (any WindowsHost)? = nil, containers: (any ContainerHost)? = nil, transfers: URL? = nil) throws {
         library = try ComputerLibrary(root: data)
         self.transfers = transfers ?? data.appendingPathComponent("Transfers", isDirectory: true)
         try FileManager.default.createDirectory(at: self.transfers, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         secrets = .files(in: data.appendingPathComponent("Secrets", isDirectory: true))
         self.windows = windows
+        self.containers = containers
         if let data = try? Data(contentsOf: noticesFile), let kept = try? JSONDecoder().decode([ComputerIdleNotice].self, from: data) {
             notices = kept
         }
@@ -93,6 +96,10 @@ import NIOCore
         id: "windows", name: "Windows",
         description: "Windows 11 Pro for Arm, with PowerShell for bots. The first one downloads Windows from Microsoft (about 5 GB) and installs it, which takes a while.",
         symbol: "pc")
+
+    /// The Linux computers clients make here: the Mac's Shell. Its Desktop waits until it is known to run here without
+    /// a screen.
+    static var containerTemplates: [ComputerTemplate] { ContainerRegistry.bundled.templates.filter { $0.type == .shell } }
 
     /// What this provider does, so a client asks only for that: no live views yet.
     static var capabilities: ComputerCapabilities {
@@ -178,14 +185,27 @@ import NIOCore
             return response
         case .templates:
             var response = ComputerResponse()
-            response.templates = []
+            // What this machine can run; why not, when it can run none.
+            var problems: [String] = []
+            var templates: [ComputerTemplateSummary] = []
             if let windows {
-                if let problem = windows.unavailable() { throw ComputerBridgeError(problem) }
-                response.templates = [Self.windowsTemplate]
+                if let problem = windows.unavailable() { problems.append(problem) } else { templates.append(Self.windowsTemplate) }
             }
+            if let containers {
+                if let problem = containers.unavailable() { problems.append(problem) } else {
+                    templates += Self.containerTemplates.map {
+                        ComputerTemplateSummary(id: $0.id, name: $0.name, description: $0.description, symbol: $0.symbol)
+                    }
+                }
+            }
+            if templates.isEmpty, let problem = problems.first { throw ComputerBridgeError(problem) }
+            response.templates = templates
             return response
         case .create:
-            return ComputerResponse(computers: [remote(try makeWindows(request.computer))])
+            if request.computer?.template == Self.windowsTemplate.id {
+                return ComputerResponse(computers: [remote(try makeWindows(request.computer))])
+            }
+            return ComputerResponse(computers: [remote(try await makeContainer(request.computer))])
         default:
             break
         }
@@ -215,10 +235,13 @@ import NIOCore
             try computer.validate()
             return ComputerResponse(computers: [remote(try library.save(computer))])
         case .delete:
-            guard computer.kind == .windows else { throw ComputerBridgeError("Remove this computer on its server with ncomputer.") }
+            // Clients make Windows and container computers, so they delete them too.
+            guard computer.kind == .windows || computer.kind == .container else {
+                throw ComputerBridgeError("Remove this computer on its server with ncomputer.")
+            }
             guard installing[id] == nil else { throw ComputerBridgeError("Windows is still installing. Try again when it finishes.") }
             await stop(id)
-            await windows?.stop(in: library.directory(for: id))
+            if computer.kind == .windows { await windows?.stop(in: library.directory(for: id)) }
             try FileManager.default.removeItem(at: library.directory(for: id))
             secrets.delete(id)
             failed[id] = nil
@@ -316,9 +339,35 @@ import NIOCore
 
     // MARK: Running
 
-    /// The computers clients may use: those reached over SSH, and Windows computers it runs.
+    /// The computers clients may use: those reached over SSH, and the Windows and container computers it runs.
     private func served() throws -> [Computer] {
-        try library.load().filter { $0.kind == .ssh || ($0.kind == .windows && windows != nil) }
+        try library.load().filter { $0.kind == .ssh || ($0.kind == .windows && windows != nil) || ($0.kind == .container && containers != nil) }
+    }
+
+    /// A Linux computer from the Mac's catalogue for whoever asked, listed once its image is downloaded and its disks
+    /// made, as Noodle Computer makes them for its clients.
+    private func makeContainer(_ draft: ComputerDraft?) async throws -> Computer {
+        guard let draft, let template = Self.containerTemplates.first(where: { $0.id == draft.template }), let containers else {
+            throw ComputerBridgeError("This Noodle Computer does not make that kind of computer.")
+        }
+        if let problem = containers.unavailable() { throw ComputerBridgeError(problem) }
+        var computer = template.makeComputer(name: draft.name.trimmingCharacters(in: .whitespacesAndNewlines))
+        computer.description = draft.description
+        var appearance = ComputerAppearance()
+        appearance.iconSymbol = draft.symbol ?? template.symbol
+        appearance.iconColour = draft.colour ?? 0
+        computer.appearance = appearance
+        try computer.validate()
+        let staging = library.stagingDirectory(for: computer.id)
+        do {
+            try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: false)
+            try await containers.prepare(computer, in: staging) { doing in print("ncomputerd: \(computer.name): \(doing)") }
+            computer.installationComplete = true
+            return try library.commit(computer)
+        } catch {
+            try? FileManager.default.removeItem(at: staging)
+            throw error
+        }
     }
 
     /// A Windows computer for whoever asked, installing in the background; it is running once installed.
@@ -378,6 +427,17 @@ import NIOCore
     private func start(_ computer: Computer) async throws -> any ComputerRun {
         if let run = runs[computer.id] { return run }
         if computer.kind == .windows { return try await startWindows(computer) }
+        if computer.kind == .container {
+            guard let containers else { throw ComputerBridgeError("This Noodle Computer does not run Linux computers.") }
+            let run = try await containers.start(computer, in: library.directory(for: computer.id))
+            if let running = runs[computer.id] {
+                // Another request started it meanwhile.
+                run.close()
+                return running
+            }
+            adopt(run, for: computer.id)
+            return run
+        }
         guard let destination = computer.ssh else { throw ComputerBridgeError("This computer has no address.") }
         let secret = destination.credential == nil ? nil : try secrets.load(computer.id)
         if destination.credential != nil, secret == nil {
@@ -460,8 +520,18 @@ import NIOCore
     func stop(in folder: URL) async
 }
 
+/// What runs Linux container computers: Cloud Hypervisor on this machine, or a stand-in in tests.
+@MainActor public protocol ContainerHost: AnyObject {
+    /// Why this machine cannot run them, or nil when it can.
+    func unavailable() -> String?
+    /// Downloads `computer`'s image and makes its disks in `folder`, saying what it does as it goes.
+    func prepare(_ computer: Computer, in folder: URL, progress: @escaping @MainActor (String) -> Void) async throws
+    /// Starts the computer whose disks are in `folder`; returns once its shells can open.
+    func start(_ computer: Computer, in folder: URL) async throws -> any ComputerRun
+}
+
 /// A computer while it runs: what its shells and transfers go through.
-@MainActor protocol ComputerRun: AnyObject {
+@MainActor public protocol ComputerRun: AnyObject {
     /// Runs once, when it ends by itself, as when the connection closed.
     var onEnd: (() -> Void)? { get set }
     func openShell() async throws -> any ComputerShell

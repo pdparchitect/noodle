@@ -275,21 +275,7 @@ public actor ContainerComputer {
     // owns a distinct PTY, while all sessions share this computer's filesystem.
     func makeProviderTerminal(io: GuestTerminalIO, id: UUID) async throws -> LinuxProcess {
         guard let pod else { throw ComputerError("Start the computer first.") }
-        let guest = guestConfiguration
-        let process = try await pod.execInContainer("workspace", processID: "noodle-\(id.uuidString.lowercased())") { config in
-            config.arguments = ["/bin/sh", "-c", GuestShell.command]
-            config.user = guest.user
-            config.environmentVariables = GuestShell.environment(inheriting: guest.environmentVariables) + [GuestShell.terminalVariable + "=" + id.uuidString.lowercased()]
-            config.terminal = true; config.stdin = io; config.stdout = io
-        }
-        do {
-            try await process.start()
-            try await process.resize(to: .init(width: 100, height: 30))
-            return process
-        } catch {
-            try? await process.kill(.kill); try? await process.delete(); io.finish()
-            throw error
-        }
+        return try await ContainerProcesses.terminal(in: pod, guest: guestConfiguration, io: io, id: id)
     }
 
     private func terminalExited(id: UUID, process: LinuxProcess, io: GuestTerminalIO,
@@ -340,33 +326,15 @@ public actor ContainerComputer {
     /// Whether a command runs in the foreground of provider terminal `id`, rather than its shell
     /// waiting at the prompt; nil when the guest cannot tell.
     func providerTerminalRunsCommand(_ id: UUID) async -> Bool? {
-        let output = ComputerOutput()
-        guard let process = try? await makeFileProcess(arguments: ["/bin/sh", "-c", GuestShell.foregroundCheck, "sh", id.uuidString.lowercased(), "/proc"],
-                                                       output: output, errors: ComputerOutput()) else { return nil }
-        do {
-            try await process.start()
-            _ = try await process.wait(timeoutInSeconds: 10)
-            try? await process.delete()
-        } catch {
-            try? await process.kill(.kill); try? await process.delete()
-            return nil
-        }
-        return GuestShell.runsCommand(output.text())
+        guard let pod else { return nil }
+        return await ContainerProcesses.runsCommand(in: pod, guest: guestConfiguration, terminal: id)
     }
 
     // Independent, non-PTY binary channel. The guest's paths are argv values.
     func makeFileProcess(arguments: [String], input: (any ReaderStream)? = nil,
                          output: any Writer, errors: any Writer) async throws -> LinuxProcess {
         guard let pod else { throw ComputerError("Start the computer to browse its files.") }
-        let guest = guestConfiguration
-        return try await pod.execInContainer("workspace", processID: "files-\(UUID().uuidString)") { config in
-            config.arguments = arguments
-            config.user = guest.user
-            config.environmentVariables = GuestShell.environment(inheriting: guest.environmentVariables, terminal: false)
-            config.stdin = input
-            config.stdout = output
-            config.stderr = errors
-        }
+        return try await ContainerProcesses.file(in: pod, guest: guestConfiguration, arguments: arguments, input: input, output: output, errors: errors)
     }
 
     public func stop() async throws {
@@ -445,7 +413,7 @@ extension ContainerComputer: ComputerRuntime {
     @MainActor public func openShell() async throws -> any ComputerShell {
         let id = UUID(), io = GuestTerminalIO()
         let process = try await makeProviderTerminal(io: io, id: id)
-        return ContainerShell(id: id, io: io, process: process, runtime: self)
+        return ContainerShell(id: id, io: io, process: process, foreground: { await self.providerTerminalRunsCommand(id) })
     }
 
     @MainActor public func transfer(_ direction: ComputerFileTransfer, path: String, staging: URL) async throws -> (path: String, bytes: Int64) {
@@ -495,48 +463,6 @@ extension ContainerComputer: ComputerRuntime {
             try await display.surface.send(input)
         })
     }
-}
-
-/// A client's shell in the container: its own PTY, separate from the app's terminal, sharing the computer's files.
-@MainActor final class ContainerShell: ReplayedShell {
-    let id: UUID
-    private let io: GuestTerminalIO
-    private let process: LinuxProcess
-    private let runtime: ContainerComputer
-    var replay = TerminalReplay()
-    private(set) var exited = false
-    private var outputTask: Task<Void, Never>?
-    private var exitTask: Task<Void, Never>?
-
-    init(id: UUID, io: GuestTerminalIO, process: LinuxProcess, runtime: ContainerComputer) {
-        self.id = id; self.io = io; self.process = process; self.runtime = runtime
-        outputTask = Task { [weak self] in
-            for await data in io.received { self?.replay.append(data) }
-        }
-        exitTask = Task { [weak self] in
-            _ = try? await process.wait()
-            self?.exited = true
-            try? await process.delete()
-            io.finish()
-        }
-    }
-
-    func write(_ data: Data) async throws { io.send(data) }
-
-    func resize(columns: Int, rows: Int) async throws {
-        try await process.resize(to: .init(width: UInt16(clamping: columns), height: UInt16(clamping: rows)))
-    }
-
-    func runsCommand() async -> Bool? { await runtime.providerTerminalRunsCommand(id) }
-
-    func close() async {
-        exited = true
-        try? await process.kill(.kill)
-        try? await process.delete()
-        io.finish(); outputTask?.cancel(); exitTask?.cancel()
-    }
-
-    deinit { outputTask?.cancel(); exitTask?.cancel(); io.finish() }
 }
 
 struct ContainerKindBehavior: ComputerKindBehavior {

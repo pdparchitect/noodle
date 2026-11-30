@@ -1,5 +1,11 @@
 #include "CNComputer.h"
+#include <errno.h>
+#include <fcntl.h>
 #include <linux/capability.h>
+#include <linux/if.h>
+#include <linux/if_tun.h>
+#include <string.h>
+#include <sys/ioctl.h>
 #include <sys/prctl.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -14,3 +20,23 @@ int ncomputer_raise_ambient(int capability) {
     if (syscall(SYS_capset, &header, data) != 0) return -1;
     return prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_RAISE, capability, 0, 0);
 }
+
+// A TAP only one open file may hold, unless it is persistent and let go of: Containerization's own TAPDevice keeps
+// its file open, so Cloud Hypervisor's open by name fails as busy.
+static int tap_persist(const char *name, int persist) {
+    if (name == NULL || strlen(name) == 0 || strlen(name) >= IFNAMSIZ) return -EINVAL;
+    int fd = open("/dev/net/tun", O_RDWR | O_CLOEXEC);
+    if (fd < 0) return -errno;
+    struct ifreq ifr;
+    memset(&ifr, 0, sizeof(ifr));
+    ifr.ifr_flags = IFF_TAP | IFF_NO_PI;
+    strncpy(ifr.ifr_name, name, IFNAMSIZ - 1);
+    int result = 0;
+    if (ioctl(fd, TUNSETIFF, &ifr) < 0 || ioctl(fd, TUNSETPERSIST, persist) < 0) result = -errno;
+    close(fd);
+    return result;
+}
+
+int ncomputer_tap_create(const char *name) { return tap_persist(name, 1); }
+
+int ncomputer_tap_delete(const char *name) { return tap_persist(name, 0); }
