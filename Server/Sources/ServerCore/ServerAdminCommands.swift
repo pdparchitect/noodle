@@ -40,17 +40,17 @@ public enum ServerAdminCommands {
         return 0
     }
 
-    /// `harnesses list`: each login the file names, signed in or how to sign it in, the plans lending it, and from
-    /// the running server how much of its subscription it has used; without one, the rest.
-    public static func harnesses(_ file: URL) -> Int32 {
+    /// `harnesses list`: each login the file names, whether its harness accepts it and whose it is, the plans lending
+    /// it and its usage; from the running server too, when one that ran out comes back.
+    @MainActor public static func harnesses(_ file: URL) async -> Int32 {
         guard let configuration = Self.configuration(file) else { return 1 }
         let statuses: [ServerLoginStatus]
         if let running = try? ServerControl.harnesses(socket: configuration.socket) {
             statuses = running
         } else {
             do {
-                statuses = try ServerHarnesses.statuses(configuration: configuration,
-                    logins: ServerLogins(configuration: configuration, profiles: HarnessProfileStore(root: configuration.data)), usage: nil)
+                statuses = try await ServerHarnesses.statuses(configuration: configuration,
+                    logins: ServerLogins(configuration: configuration, profiles: HarnessProfileStore(root: configuration.data)), returns: nil)
             } catch {
                 print(error.localizedDescription)
                 return 1
@@ -81,44 +81,59 @@ public enum ServerAdminCommands {
         return ServerConfiguration.Login(provider: provider, profile: profile)
     }
 
-    /// `harnesses login <harness>[/<profile>]`, or with `--profile <name>`: the harness's own sign-in, in this terminal, as the account the server
-    /// runs as, so the server can read what it writes.
-    public static func login(_ arguments: [String], file: URL) -> Int32 {
+    /// `harnesses login <harness>[/<profile>]`, or with `--profile <name>`, as the account the server runs as, so it
+    /// can read what is written. Codex signs in as Noodle Hub signs it in, through the same shared code: its device
+    /// code and page, shown alone, then the account. Claude Code's own sign-in runs in this terminal, where it may ask
+    /// for a code back.
+    @MainActor public static func login(_ arguments: [String], file: URL, say: @escaping (String) -> Void = { print($0) }) async -> Int32 {
         guard let target = target(arguments) else {
             FileHandle.standardError.write(Data("noodlectl harnesses login needs a login, as noodlectl harnesses list names it: claude-code, codex, or one of their profiles, such as claude-code/Work.\n".utf8))
             return 64
         }
-        let provider = target.provider, profile = target.profile
+        let provider = target.provider, name = target.written
         guard let configuration = Self.configuration(file) else { return 1 }
         guard let program = configuration.harnesses[provider] else {
-            print("\(provider.rawValue) is not one of the harnesses in \(file.path).")
+            say("\(provider.rawValue) is not one of the harnesses in \(file.path).")
             return 1
         }
         // Logins signed in by another account, such as root, would be out of the server's reach.
         if let owner = (try? FileManager.default.attributesOfItem(atPath: configuration.data.path))?[.ownerAccountID] as? NSNumber,
            owner.uint32Value != getuid() {
-            print("Sign in as the account noodled runs as, which owns \(configuration.data.path), such as: sudo -u noodled noodlectl harnesses login \(provider.rawValue)")
+            say("Sign in as the account noodled runs as, which owns \(configuration.data.path), such as: sudo -u noodled noodlectl harnesses login \(name)")
             return 1
         }
         do {
             let logins = ServerLogins(configuration: configuration, profiles: HarnessProfileStore(root: configuration.data))
-            let login = try logins.login(provider, profile: profile)
+            let login = try logins.login(provider, profile: target.profile)
+            // The login's own folder and environment, which keep it in a file where a server has no keyring.
             let command = try logins.signIn(provider, login: login)
-            let status = try TerminalCommand.run(program, arguments: command.arguments, environment: command.environment)
-            let name = profile.map { "\(provider.displayName)'s \($0) profile" } ?? provider.displayName
-            guard status == 0, logins.isSignedIn(login) else {
-                print("\(name) is not signed in.")
+            var account: String?
+            let signedIn: Bool
+            if provider == .codex {
+                let setup = CodexSetupProvider(codexHome: logins.profiles.accountHome(login), environment: command.environment)
+                setup.onAccount = { account = $0 }
+                let status = try await setup.signIn(for: HarnessInstallation(provider: .codex, executablePath: program)) { challenge in
+                    say("Sign in to \(name): open \(challenge.url.absoluteString) and enter \(challenge.code). Waiting…")
+                }
+                signedIn = status == .authenticated
+            } else {
+                signedIn = try TerminalCommand.run(program, arguments: command.arguments, environment: command.environment) == 0
+                account = signedIn ? await logins.status(login).account : nil
+            }
+            guard signedIn, logins.isSignedIn(login) else {
+                say("\(name) is not signed in.")
                 return 1
             }
+            let who = account.map { " as \($0)" } ?? ""
             // The running server restarts the bots waiting on it; without one, they use it from their next start.
-            if (try? ServerControl.signedIn(target.written, socket: configuration.socket)) != nil {
-                print("Signed in to \(name). Bots waiting on it start again.")
+            if (try? ServerControl.signedIn(name, socket: configuration.socket)) != nil {
+                say("Signed in to \(name)\(who). Bots waiting on it start again.")
             } else {
-                print("Signed in to \(name). Bots on it use this login from their next start.")
+                say("Signed in to \(name)\(who). Bots on it use this login from their next start.")
             }
             return 0
         } catch {
-            print(error.localizedDescription)
+            say(error.localizedDescription)
             return 1
         }
     }

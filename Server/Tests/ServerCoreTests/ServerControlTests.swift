@@ -113,7 +113,8 @@ import WinSDK
         let listed = try await Task.detached { try ServerControl.harnesses(socket: socket) }.value
         XCTAssertEqual(listed.map(\.name), ["codex", "codex/Work"])
         XCTAssertEqual(listed.map(\.plans), [[], ["Family"]])
-        XCTAssertEqual(listed.map(\.windows), [[], []], "From the running server, which has heard of no usage yet")
+        XCTAssertEqual(listed.map(\.signedIn), [false, false])
+        XCTAssertEqual(listed.map(\.windows), [nil, nil], "Neither the harness nor the running server knows any usage yet")
     }
 
     /// noodlectl tells the running server when someone signs in to one of its logins, so bots waiting on it start

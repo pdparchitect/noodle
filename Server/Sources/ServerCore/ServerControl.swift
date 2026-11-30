@@ -105,11 +105,11 @@ import NoodleCore
         if request.harnesses == true {
             let runtime = hub.runtime
             do {
-                return Reply(logins: try ServerHarnesses.statuses(
+                return Reply(logins: try await ServerHarnesses.statuses(
                     configuration: hub.configuration,
                     logins: ServerLogins(configuration: hub.configuration, profiles: HarnessProfileStore(root: hub.configuration.data)),
-                    usage: .init(windows: { runtime.subscriptionUsage.usage($0, profile: $1)?.current(at: Date()) ?? [] },
-                                 returns: { runtime.usageReturns($0, profile: $1) })))
+                    returns: { runtime.usageReturns($0, profile: $1) },
+                    reported: { runtime.subscriptionUsage.usage($0, profile: $1)?.current(at: Date()) ?? [] }))
             } catch { return Reply(error: error.localizedDescription) }
         }
         return Reply(error: "noodled did not understand the request.")

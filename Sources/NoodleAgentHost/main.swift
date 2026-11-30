@@ -954,22 +954,9 @@ private final class HostSession: NSObject, AgentHostService {
     /// `onAccount` hears the signed-in account's email address, the only detail of the login that leaves the host.
     private func claudeAuthenticationStatus(_ executable: URL, environment: [String: String]? = nil,
                                             onAccount: ((String) -> Void)? = nil) throws -> Bool {
-        let process = Process(), output = Pipe()
-        BrowserlessLaunch.configure(process, executable: executable, arguments: ["auth", "status", "--json"])
-        process.currentDirectoryURL = FileManager.default.temporaryDirectory
-        process.standardInput = FileHandle.nullDevice
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        process.environment = environment ?? accountEnvironment
-        try process.run()
-        process.waitUntilExit()
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let loggedIn = object["loggedIn"] as? Bool else {
-            throw HostError("Claude Code returned an unsupported account response.")
-        }
-        if loggedIn, let email = HarnessAccountName.from(object["email"]) { onAccount?(email) }
-        return loggedIn
+        let status = try ClaudeAccountStatus.read(executable: executable, environment: environment ?? accountEnvironment)
+        if let email = status.email { onAccount?(email) }
+        return status.loggedIn
     }
 }
 

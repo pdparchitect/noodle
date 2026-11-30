@@ -1,0 +1,65 @@
+#if os(Linux) || os(macOS)
+import Foundation
+import NoodleCore
+@testable import ServerCore
+import XCTest
+
+/// Whether a server's login works, whose it is and, for Codex, how much of its subscription is used, as the harness
+/// itself says: the same checks Noodle on the Mac makes, not a look for the login's files.
+@MainActor final class ServerLoginStatusTests: XCTestCase {
+    private let root = URL(fileURLWithPath: "/tmp/ls-\(UUID().uuidString.prefix(8))")
+
+    private func program(_ name: String, _ text: String) throws -> String {
+        let file = root.appendingPathComponent("bin/\(name)")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+        return file.path
+    }
+
+    func testEachHarnessSaysWhetherItsLoginWorksAndWhoseItIs() async throws {
+        addTeardownBlock { [root] in try? FileManager.default.removeItem(at: root) }
+        let claude = try program("claude", """
+        #!/bin/sh
+        [ "$1 $2 $3" = "auth status --json" ] && printf '%s' '{"loggedIn":true,"email":"ada@example.com"}'
+        """)
+        let codex = try program("codex", #"""
+        #!/usr/bin/env python3
+        import json, sys
+        for line in sys.stdin:
+            m = json.loads(line); method, i = m.get("method"), m.get("id")
+            if method == "initialize": print(json.dumps({"id": i, "result": {}}), flush=True)
+            elif method == "account/read": print(json.dumps({"id": i, "result": {"account": {"type": "chatgpt", "email": "bob@example.com"}}}), flush=True)
+            elif method == "account/rateLimits/read":
+                print(json.dumps({"id": i, "result": {"rateLimits": {"primary": {"usedPercent": 42, "windowDurationMins": 300, "resetsAt": 1900000000}}}}), flush=True)
+        """#)
+        let configuration = try ServerConfiguration(yaml: "data: \(root.path)/data\nharnesses:\n  claude-code: \(claude)\n  codex: \(codex)\n")
+        let logins = ServerLogins(configuration: configuration, profiles: HarnessProfileStore(root: configuration.data))
+
+        let claudeLogin = try logins.login(.claudeCode, profile: nil)
+        let claudeStatus = await logins.status(claudeLogin)
+        XCTAssertEqual(claudeStatus.signedIn, true, "Claude Code says so, though no file was written")
+        XCTAssertEqual(claudeStatus.account, "ada@example.com")
+
+        let codexStatus = await logins.status(try logins.login(.codex, profile: nil))
+        XCTAssertEqual(codexStatus.signedIn, true)
+        XCTAssertEqual(codexStatus.account, "bob@example.com")
+        XCTAssertEqual(codexStatus.usage?.windows.first?.usedPercent, 42)
+        XCTAssertEqual(codexStatus.usage?.windows.first?.minutes, 300)
+    }
+
+    func testALoginTheHarnessDoesNotAcceptIsNotSignedInWhateverFilesItHas() async throws {
+        addTeardownBlock { [root] in try? FileManager.default.removeItem(at: root) }
+        let claude = try program("claude", "#!/bin/sh\nprintf '%s' '{\"loggedIn\":false}'\n")
+        let configuration = try ServerConfiguration(yaml: "data: \(root.path)/data\nharnesses:\n  claude-code: \(claude)\n")
+        let logins = ServerLogins(configuration: configuration, profiles: HarnessProfileStore(root: configuration.data))
+        let login = try logins.login(.claudeCode, profile: nil)
+        let home = logins.profiles.accountHome(login)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: home.appendingPathComponent(".credentials.json"))  // expired, or revoked
+        let status = await logins.status(login)
+        XCTAssertEqual(status.signedIn, false)
+        XCTAssertNil(status.account)
+    }
+}
+#endif

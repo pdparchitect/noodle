@@ -45,8 +45,12 @@ guard let command = arguments.first, !["help", "--help", "-h"].contains(command)
 // These read the file alone, whether or not noodled is running.
 switch (command, arguments.dropFirst().first) {
 case ("check", _): exit(ServerAdminCommands.check(file))
-case ("harnesses", "list"?): exit(ServerAdminCommands.harnesses(file))
-case ("harnesses", "login"?): exit(ServerAdminCommands.login(Array(arguments.dropFirst(2)), file: file))
+case ("harnesses", "list"?):
+    Task { @MainActor in exit(await ServerAdminCommands.harnesses(file)) }
+    dispatchMain()
+case ("harnesses", "login"?):
+    Task { @MainActor in exit(await ServerAdminCommands.login(Array(arguments.dropFirst(2)), file: file)) }
+    dispatchMain()
 case ("harnesses", _): fail("Use noodlectl harnesses list or login.", code: 64)
 default: break
 }

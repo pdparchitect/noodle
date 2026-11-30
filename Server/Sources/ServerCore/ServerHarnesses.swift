@@ -1,25 +1,18 @@
 import Foundation
 import NoodleCore
 
-/// Each login `noodled.yaml` names, as `noodlectl harnesses list` shows it: a harness's own, then its profiles,
-/// whether it is signed in, which plans lend it and, from the running server, how much of its subscription it has
-/// used and when one that ran out comes back.
+/// Each login `noodled.yaml` names, as `noodlectl harnesses list` shows it: a harness's own, then its profiles. Whether
+/// its harness accepts it, whose it is and how much of its subscription is used come from the harness itself, as on
+/// the Mac; when one that ran out comes back, from the running server.
 public struct ServerLoginStatus: Codable, Equatable, Sendable {
-    public struct Window: Codable, Equatable, Sendable {
-        /// How long the window is, in minutes, such as 300 for five hours; nil when the harness does not say.
-        public var minutes: Int?
-        /// The model the window counts, where it counts one alone.
-        public var model: String?
-        public var usedPercent: Double?
-        public var resetsAt: Date?
-    }
-
     public var harness: String
     public var profile: String?
     public var signedIn: Bool
+    /// The account's email address, where the harness says.
+    public var account: String?
     public var plans: [String]
-    /// Nil without the running server, which alone knows; empty when its harness has reported nothing yet.
-    public var windows: [Window]?
+    /// Each usage limit, where the harness or the running server knows it; nil where nothing does.
+    public var windows: [SubscriptionUsageWindow]?
     /// When a login that ran out of usage can be used again; nil while it has usage left, or without the server.
     public var usableAgain: Date?
 
@@ -28,19 +21,12 @@ public struct ServerLoginStatus: Codable, Equatable, Sendable {
 }
 
 public enum ServerHarnesses {
-    /// What the running server knows of a login's usage.
-    public struct Usage {
-        public var windows: (HarnessProvider, UUID?) -> [SubscriptionUsageWindow]
-        public var returns: (HarnessProvider, UUID?) -> Date?
-        public init(windows: @escaping (HarnessProvider, UUID?) -> [SubscriptionUsageWindow],
-                    returns: @escaping (HarnessProvider, UUID?) -> Date?) {
-            self.windows = windows
-            self.returns = returns
-        }
-    }
-
-    /// Every login in the file, in the file's order of harnesses by name; usage only where `usage` is given.
-    public static func statuses(configuration: ServerConfiguration, logins: ServerLogins, usage: Usage?) throws -> [ServerLoginStatus] {
+    /// Every login in the file, by harness name, read from each harness. `returns` is the running server's word on
+    /// when a login that ran out comes back, and `reported` its readings where the harness gives none; both nil
+    /// without the server.
+    @MainActor public static func statuses(configuration: ServerConfiguration, logins: ServerLogins,
+                                           returns: ((HarnessProvider, UUID?) -> Date?)?,
+                                           reported: ((HarnessProvider, UUID?) -> [SubscriptionUsageWindow])? = nil) async throws -> [ServerLoginStatus] {
         var statuses: [ServerLoginStatus] = []
         for provider in configuration.harnesses.keys.sorted(by: { $0.rawValue < $1.rawValue }) {
             for name in [nil] + (configuration.profiles[provider] ?? []).map(Optional.some) {
@@ -50,60 +36,43 @@ public enum ServerHarnesses {
                 let plans = configuration.plans.filter { plan in
                     name.map { (plan.profiles[provider] ?? []).contains($0) } ?? plan.harnesses.contains(provider)
                 }.map(\.name).sorted()
+                let reading = await logins.status(login)
+                let heard = reported?(provider, profile) ?? []
                 statuses.append(ServerLoginStatus(
-                    harness: provider.rawValue, profile: name, signedIn: logins.isSignedIn(login), plans: plans,
-                    windows: usage.map { $0.windows(provider, profile).map { .init(minutes: $0.minutes, model: $0.model, usedPercent: $0.usedPercent, resetsAt: $0.resetsAt) } },
-                    usableAgain: usage?.returns(provider, profile)))
+                    harness: provider.rawValue, profile: name, signedIn: reading.signedIn, account: reading.account, plans: plans,
+                    windows: reading.usage?.windows ?? (heard.isEmpty ? nil : heard), usableAgain: returns?(provider, profile)))
             }
         }
         return statuses
     }
 
-    /// A line for each login: whether it is signed in or how to sign it in, the plans lending it, and how much of
-    /// each usage window it has used and when that resets, or when one that ran out comes back.
+    /// A line for each login: whose it is, or how to sign it in; the plans lending it; and each usage limit in the
+    /// words Noodle uses on the Mac, or when one that ran out comes back.
     public static func text(_ statuses: [ServerLoginStatus], now: Date = Date(), timeZone: TimeZone = .current) -> String {
         let nameWidth = statuses.map(\.name.count).max() ?? 0
-        let planWidth = statuses.filter(\.signedIn).map { $0.plans.joined(separator: ", ").count }.max() ?? 0
+        let signedIn = statuses.filter(\.signedIn)
+        let whoWidth = signedIn.map { ($0.account ?? "signed in").count }.max() ?? 0
+        let planWidth = signedIn.map { $0.plans.joined(separator: ", ").count }.max() ?? 0
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
         return statuses.map { status in
             let name = status.name.padding(toLength: nameWidth, withPad: " ", startingAt: 0)
-            guard status.signedIn else {
-                return "\(name)  not signed in: noodlectl harnesses login \(status.name)"
-            }
+            guard status.signedIn else { return "\(name)  not signed in: noodlectl harnesses login \(status.name)" }
+            let who = (status.account ?? "signed in").padding(toLength: whoWidth, withPad: " ", startingAt: 0)
             let plans = status.plans.joined(separator: ", ").padding(toLength: planWidth, withPad: " ", startingAt: 0)
             let usage: String
             if let back = status.usableAgain {
-                usage = "out of usage until \(time(back, now: now, timeZone: timeZone))"
-            } else if let windows = status.windows {
-                usage = windows.map { window in
-                    var line = (window.model.map { "\($0) " } ?? "") + length(window.minutes)
-                    if let used = window.usedPercent { line += " \(Int(used.rounded()))%" }
-                    if let resets = window.resetsAt { line += ", resets \(time(resets, now: now, timeZone: timeZone))" }
-                    return line
-                }.joined(separator: " · ")
+                let formatter = DateFormatter()
+                formatter.locale = Locale(identifier: "en_US_POSIX")
+                formatter.timeZone = timeZone
+                formatter.dateFormat = calendar.isDate(back, inSameDayAs: now) ? "HH:mm" : "MMM d HH:mm"
+                usage = "out of usage until \(formatter.string(from: back))"
             } else {
-                usage = "usage: noodled is not running"
+                usage = (status.windows ?? []).map {
+                    "\(SubscriptionUsageFormat.title($0)): \(SubscriptionUsageFormat.detail($0, now: now, calendar: calendar, locale: Locale(identifier: "en_US_POSIX")))"
+                }.joined(separator: "; ")
             }
-            return "\(name)  signed in  \(plans)  \(usage)".replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression)
+            return "\(name)  \(who)  \(plans)  \(usage)".replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression)
         }.joined(separator: "\n")
-    }
-
-    /// A window's length as people say it: 5 hours, week.
-    private static func length(_ minutes: Int?) -> String {
-        guard let minutes else { return "window" }
-        if minutes == 10080 { return "week" }
-        if minutes % 1440 == 0 { return minutes == 1440 ? "day" : "\(minutes / 1440) days" }
-        if minutes % 60 == 0 { return minutes == 60 ? "hour" : "\(minutes / 60) hours" }
-        return "\(minutes) minutes"
-    }
-
-    /// The time alone today, with the date otherwise.
-    private static func time(_ date: Date, now: Date, timeZone: TimeZone) -> String {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = timeZone
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = timeZone
-        formatter.dateFormat = calendar.isDate(date, inSameDayAs: now) ? "HH:mm" : "MMM d HH:mm"
-        return formatter.string(from: date)
     }
 }

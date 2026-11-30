@@ -4,7 +4,7 @@
 
 ### Added
 
-- `noodlectl harnesses list` shows each harness and profile in `noodled.yaml`: whether it is signed in, the plans lending it, and while the server runs, how much of each usage window it has used and when that resets, or when a login that ran out comes back.
+- `noodlectl harnesses list` shows each harness and profile in `noodled.yaml`: whose account it is, or how to sign it in, the plans lending it, how much of each usage limit it has used and when that resets, as Noodle shows them, and while the server runs, when a login that ran out comes back. `noodlectl harnesses login` signs Codex in as Noodle Hub does, showing only the page and the code, then the account.
 - `fallback` on a plan in `noodled.yaml` says where a bot continues when its own login runs out of usage, such as `fallback: [codex, codex/Work, claude-code/Work]`: first the logins on its own harness, such as another profile, then the others, each in the order written, as Noodle does. Only logins the plan lends can be listed, and `noodled check` says so of any other. Without it a bot waits until its own login has usage again.
 - A user's groups can have bots that run on their own Mac beside the server's bots. Only the bot's owner adds it. While its Mac is not connected it is listed to the other bots as offline and they carry on without it.
 - `noodlectl`, the admin's tool, comes with the server on Linux and `noodled setup` installs it. `noodlectl invite` does what `noodled invite` does, and `noodlectl computers list`, `lend <computer> --to <user>` and `return <computer>` hand computers Noodle Computer keeps on the server, such as an SSH computer added with `ncomputerctl add`, to people and take them back.
@@ -29,6 +29,7 @@
 
 ### Fixed
 
+- A login whose harness no longer accepts it, such as an expired one, is no longer counted as signed in: the server asks the harness, as Noodle does, instead of looking for its files.
 - A bot starting on a login due for renewal no longer holds up the whole server for up to 30 seconds, nor leaves the renewal failed for an hour.
 - A bot that cannot start for want of a login waits for sign-in instead of being reported broken, and starts again by itself once someone signs in, at once when it is with `noodlectl harnesses login`. Its message says how to sign in on the server.
 - In a group, a bot's message wakes the group's other bots at once, as in a group on a Mac, rather than waiting for something else to wake them.

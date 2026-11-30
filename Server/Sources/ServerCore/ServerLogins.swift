@@ -45,6 +45,41 @@ public struct ServerLogins: Sendable {
         return FileManager.default.fileExists(atPath: profiles.accountHome(login).appendingPathComponent(file).path)
     }
 
+    /// What a login's harness says of it: whether it works, whose it is and, where the harness says, how much of its
+    /// subscription is used. Asked as Noodle on the Mac asks, through the shared checks; where the harness cannot be
+    /// asked, signed in means its login is there.
+    public struct Reading: Sendable {
+        public var signedIn: Bool
+        public var account: String?
+        public var usage: SubscriptionUsage?
+    }
+
+    @MainActor public func status(_ login: HarnessProfile) async -> Reading {
+        let fallback = Reading(signedIn: isSignedIn(login))
+        guard let program = configuration.harnesses[login.provider] else { return fallback }
+        let environment = environment(login)
+        switch login.provider {
+        case .claudeCode:
+            // On a thread of its own: it waits for Claude Code to answer.
+            let read: Reading? = await withCheckedContinuation { answer in
+                Thread {
+                    let status = try? ClaudeAccountStatus.read(executable: URL(fileURLWithPath: program), environment: environment)
+                    answer.resume(returning: status.map { Reading(signedIn: $0.loggedIn, account: $0.email) })
+                }.start()
+            }
+            return read ?? fallback
+        case .codex:
+            let setup = CodexSetupProvider(codexHome: profiles.accountHome(login), environment: environment)
+            var account: String?, usage: SubscriptionUsage?
+            setup.onAccount = { account = $0 }
+            setup.onUsage = { usage = $0 }
+            guard let status = try? await setup.status(for: HarnessInstallation(provider: .codex, executablePath: program)) else { return fallback }
+            return Reading(signedIn: status == .authenticated, account: account, usage: usage)
+        default:
+            return fallback
+        }
+    }
+
     /// Every login in the file nobody has signed in to yet, each with how to.
     public func unsigned() -> [String] {
         configuration.harnesses.keys.filter(ServerConfiguration.supported.contains).sorted { $0.rawValue < $1.rawValue }.flatMap { provider in
