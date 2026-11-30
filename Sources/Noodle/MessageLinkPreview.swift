@@ -47,6 +47,21 @@ struct LinkPreviewCard: View {
     @State private var loading = false
     @State private var requestID = UUID()
 
+    /// Whether a page's picture fills the card's picture area, as a wide one made for link cards does. A square or tall
+    /// one, such as the site's logo or icon shown when the page has no picture, sits whole in the middle instead: filling
+    /// the card's width, GitHub's round logo was cut to its top half and read as one huge picture.
+    static func fillsCard(_ picture: CGSize) -> Bool {
+        picture.height > 0 && picture.width / picture.height >= 4.0 / 3.0
+    }
+
+    /// A picture that does not fill the card, whole, with a margin, and no larger than it is.
+    static func fittedSize(_ picture: CGSize) -> CGSize {
+        guard picture.width > 0, picture.height > 0 else { return .zero }
+        let margin: CGFloat = 12
+        let scale = min(1, (Self.cardWidth - 2 * margin) / picture.width, (Self.imageHeight - 2 * margin) / picture.height)
+        return CGSize(width: picture.width * scale, height: picture.height * scale)
+    }
+
     @MainActor init(url: URL, shouldLoad: Bool, cache: LinkPreviewMetadataCache? = nil) {
         self.url = url; self.shouldLoad = shouldLoad
         let cache = cache ?? .shared
@@ -62,12 +77,19 @@ struct LinkPreviewCard: View {
         VStack(alignment: .leading, spacing: 0) {
             ZStack {
                 Color.black.opacity(0.28)
-                if let previewImage {
+                if let previewImage, Self.fillsCard(previewImage.size) {
                     Image(nsImage: previewImage)
                         .resizable()
                         .scaledToFill()
                         .frame(width: cardWidth, height: imageHeight, alignment: .topLeading)
                         .clipped()
+                        .transition(.opacity)
+                } else if let previewImage {
+                    let shown = Self.fittedSize(previewImage.size)
+                    Image(nsImage: previewImage)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: shown.width, height: shown.height)
                         .transition(.opacity)
                 } else if loading {
                     ProgressView()

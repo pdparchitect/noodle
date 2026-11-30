@@ -155,6 +155,20 @@ import Testing
         #expect(size.height > 190, "\(size)")
     }
 
+    /// A square or tall picture, such as a site's round logo, was blown up to the card's width and cut to its top half.
+    /// It now sits whole inside the card's picture area, no larger than it is; a wide one still fills the card.
+    @MainActor @Test func aSquarePictureSitsWholeInsideItsCard() {
+        #expect(LinkPreviewCard.fillsCard(CGSize(width: 1200, height: 630)))
+        for picture in [CGSize(width: 512, height: 512), CGSize(width: 300, height: 600), CGSize(width: 32, height: 32)] {
+            #expect(!LinkPreviewCard.fillsCard(picture), "\(picture)")
+            let shown = LinkPreviewCard.fittedSize(picture)
+            #expect(shown.width < LinkPreviewCard.width && shown.height < LinkPreviewCard.pictureHeight, "\(picture) is shown \(shown)")
+            #expect(shown.width <= picture.width, "\(picture) was enlarged")
+            #expect(abs(shown.width / shown.height - picture.width / picture.height) < 0.01, "\(picture) is distorted")
+        }
+        #expect(LinkPreviewCard.fittedSize(CGSize(width: 32, height: 32)) == CGSize(width: 32, height: 32))
+    }
+
     /// A bubble is drawn again whenever its conversation changes; what it shows from its text is worked out once.
     @MainActor @Test func aBubbleDrawnAgainDoesNotParseItsTextAgain() {
         let body = "See [the oven](https://www.example.com/\(UUID().uuidString)) first.\n\n| Model | Price |\n|---|---|\n| Series 4 | 499 |"

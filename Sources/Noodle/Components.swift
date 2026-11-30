@@ -4,6 +4,7 @@ import NoodleRuntime
 import NoodleRuntimeSettings
 import HubLink
 import NoodleHubClient
+import NoodleWallpaper
 
 struct ConversationAvatar: View {
     let participants: [AgentRecord]
@@ -258,6 +259,41 @@ struct ConversationStatusAvatar: View {
     }
 }
 
+/// Who wrote a message, as the picture beside it shows. Deleting a bot keeps its messages in groups but nothing
+/// else of it, not even its name, so a bot gone from this Mac, deleted or no longer on its Hub, shows as a deleted bot.
+enum MessageAuthorPicture: Equatable {
+    case agent(AgentRecord)
+    case departed
+
+    static let departedName = "Deleted bot"
+
+    /// Beside a bot's message, the bot or its stand-in; nothing beside a person's or Noodle's.
+    static func beside(_ author: MessageAuthor, agents: [AgentRecord]) -> MessageAuthorPicture? {
+        guard case .agent(let id) = author else { return nil }
+        return agents.first { $0.id == id }.map(Self.agent) ?? .departed
+    }
+
+    static func name(of author: MessageAuthor, agents: [AgentRecord]) -> String {
+        switch author {
+        case .user: "You"
+        case .agent(let id): agents.first { $0.id == id }?.displayName ?? departedName
+        case .system: "Noodle"
+        }
+    }
+}
+
+/// A bot gone from this Mac, beside what it wrote: its initials when its name is known, or else a person, on gray.
+struct DepartedAuthorAvatar: View {
+    var name: String?
+    let size: CGFloat
+
+    var body: some View {
+        IconBadge(appearance: IconAppearance(), symbol: "person.fill", size: size,
+                  initials: name.map(LinkAvatar.initials(of:)).flatMap { $0.isEmpty ? nil : $0 })
+            .grayscale(1)
+    }
+}
+
 struct MessageBubble: View {
     @Environment(NoodleStore.self) private var store
     @Environment(\.forwardAttachment) private var forwardAttachment
@@ -328,8 +364,8 @@ struct MessageBubble: View {
         HStack(alignment: .bottom, spacing: 8) {
             if isUser { Spacer(minLength: sideGap) }
 
-            if !isUser, case .agent(let id) = message.author,
-               let agent = store.agents.first(where: { $0.id == id }) {
+            switch MessageAuthorPicture.beside(message.author, agents: store.agents) {
+            case .agent(let agent):
                 if let showAgentProfile {
                     Button { showAgentProfile(agent) } label: {
                         BotAvatar(agent: agent, size: 27)
@@ -347,6 +383,11 @@ struct MessageBubble: View {
                             if store.runsHere(agent.id) { Button("Show Activity") { store.showActivity(for: agent) } }
                         }
                 }
+            case .departed:
+                DepartedAuthorAvatar(size: 27)
+                    .help(MessageAuthorPicture.departedName)
+            case nil:
+                EmptyView()
             }
 
             VStack(alignment: isUser ? .trailing : .leading, spacing: Self.contentSpacing) {
@@ -469,13 +510,7 @@ struct MessageBubble: View {
 
     @ViewBuilder private var cornerReactions: some View {
         if hasReactions {
-            MessageReactionBadges(message: message, name: { author in
-                switch author {
-                case .user: "You"
-                case .agent(let id): store.agents.first { $0.id == id }?.displayName ?? "Bot"
-                case .system: "Noodle"
-                }
-            }, change: { store.changeReaction($0, to: $1, on: message) }, remove: { store.removeReaction($0, on: message) })
+            MessageReactionBadges(message: message, name: { MessageAuthorPicture.name(of: $0, agents: store.agents) }, change: { store.changeReaction($0, to: $1, on: message) }, remove: { store.removeReaction($0, on: message) })
                 .fixedSize(horizontal: true, vertical: false)
                 .offset(x: 5, y: -Self.reactionOverhang)
         }
