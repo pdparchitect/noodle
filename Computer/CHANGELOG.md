@@ -5,9 +5,11 @@
 ### Changed
 
 - When a registry refuses to download a container image, the message says registry sign-in is not supported yet, without naming the app.
+- On Linux, a Desktop or Shell made from an image another computer already uses is ready in moments: computers share the image's unpacked system instead of each unpacking it again.
 
 ### Fixed
 
+- While a Linux computer's image is unpacked, its progress says "Preparing the image…" rather than still "Checking and downloading the current image…".
 - noodle-computer's help and MCP instructions describe each kind of computer, Windows and SSH included: Windows terminals are PowerShell, its file paths start with the drive letter, it needs macOS 27, it can only be lent and it needs a minute after starting.
 - A Windows computer keeps its network address across restarts: every start gives its network card the hardware address it was made with instead of a new one.
 - An agent's `noodle-computer mcp` connection keeps working after Noodle Computer updates: before its next call the tool restarts as the new version, on the same connection, instead of being refused as not the signed app it should be.

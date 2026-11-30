@@ -23,7 +23,7 @@ public enum ContainerImages {
         """#
 
     public static func prepareImage(computer: Computer, directory: URL, cache: URL,
-                             previous: ContainerDiskState?,
+                             previous: ContainerDiskState?, systemDisks: SystemDisks? = nil,
                              status: @escaping @Sendable (String, TransferProgress?) async -> Void) async throws -> ContainerDiskState? {
         try validateImageReference(computer.imageReference)
         let store = try ImageStore(path: cache.appendingPathComponent("Images"))
@@ -43,10 +43,20 @@ public enum ContainerImages {
         let layers = state.directory(in: directory)
         try FileManager.default.createDirectory(at: layers, withIntermediateDirectories: true)
         do {
-            await status("Preparing the image…", nil)
-            _ = try await EXT4Unpacker(capacityInBytes: UInt64(computer.diskGiB) * 1_073_741_824, journal: .default)
-                .unpack(image, for: .current, at: layers.appendingPathComponent("Base.ext4"),
-                        progress: { await progress.update($0) })
+            let preparing = "Preparing the image…"
+            await status(preparing, nil)
+            let unpacking = ImageDownloadProgress(label: preparing, report: status)
+            let unpack = { (disk: URL) in
+                _ = try await EXT4Unpacker(capacityInBytes: UInt64(computer.diskGiB) * 1_073_741_824, journal: .default)
+                    .unpack(image, for: .current, at: disk, progress: { await unpacking.update($0) })
+            }
+            let base = layers.appendingPathComponent("Base.ext4")
+            if let systemDisks {
+                systemDisks.prune(keeping: Set(((try? await store.list()) ?? []).map(\.digest)))
+                try await systemDisks.place(digest: image.digest, diskGiB: computer.diskGiB, at: base, unpack: unpack)
+            } else {
+                try await unpack(base)
+            }
             let configuration = try await image.config(for: .current)
             try JSONEncoder().encode(configuration).write(to: layers.appendingPathComponent("ImageConfig.json"))
             await status(previous == nil ? "Creating your writable disk…" : "Preserving your writable disk…", nil)

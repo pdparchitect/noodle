@@ -242,7 +242,9 @@ enum ContainerDesktop {
     }
 
     public func prepare(_ computer: Computer, in folder: URL, progress: @escaping @MainActor (String) -> Void) async throws {
-        let state = try await ContainerImages.prepareImage(computer: computer, directory: folder, cache: cache, previous: nil) { label, transfer in
+        let systems = SystemDisks(folder: cache.appendingPathComponent("Systems", isDirectory: true))
+        let state = try await ContainerImages.prepareImage(computer: computer, directory: folder, cache: cache, previous: nil,
+                                                           systemDisks: systems) { label, transfer in
             var text = label
             if let transfer, transfer.expected > 0 { text += " \(min(100, Int(transfer.received * 100 / transfer.expected)))%" }
             let said = text
