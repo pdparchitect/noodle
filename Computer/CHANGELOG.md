@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.36.0] - 2026-11-30
+
 ### Changed
 
 - When a registry refuses to download a container image, the message says registry sign-in is not supported yet, without naming the app.

@@ -6,6 +6,8 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+## [0.100.0] - 2026-11-30
+
 ### Added
 
 - A group on a Noodle Hub can have this Mac's own bots too: choose them in New Group or Group Info for a group on the Hub. They run on this Mac and take part from here, hear what you write on iPhone and what the Hub's bots say, and answer there. While this Mac is not connected they don't answer and the Hub's bots carry on; bots see them listed as offline.

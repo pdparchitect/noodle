@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.34.7] - 2026-11-30
+
 ### Changed
 
 - Noodle Applet's launch lines in the Mac's log come under the category `lifecycle`, until now `Launch`.

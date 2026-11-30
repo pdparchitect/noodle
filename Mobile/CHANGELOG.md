@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.62.0] - 2026-11-30
+
 ### Added
 
 - A group on a Noodle Hub can have the bots your Mac runs and keeps on that Hub: choose them in New Group or Group Info. The group shows one as offline while its Mac is not connected.
