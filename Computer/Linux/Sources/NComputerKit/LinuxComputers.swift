@@ -308,6 +308,10 @@ import SurfaceWire
             break
         }
 
+        // Windows that ran on while ncomputerd restarted is running: reach its agent again, as start would.
+        if runs[id] == nil, computer.kind == .windows, windows?.isRunning(in: library.directory(for: id)) == true {
+            _ = try await start(computer)
+        }
         guard let run = runs[id] else {
             throw ComputerBridgeError("Computer is stopped. Start it first, as with computer start --computer \(id.uuidString).")
         }

@@ -243,6 +243,24 @@ import XCTest
         XCTAssertEqual(told.map(\.computerID), [made.id])
     }
 
+    /// Windows runs on while ncomputerd restarts; the next call reaches it again, as start would, rather than calling it
+    /// stopped while it runs.
+    func testWindowsStillRunningAfterARestartIsReachedAgain() async throws {
+        let host = StandInWindows()
+        let first = try LinuxComputers(data: data, windows: host)
+        let made = try await create(first)
+        try await waitUntil { host.isInstalling }
+        host.finish()
+        try await waitUntil { try await first.handle(ComputerRequest(.list), peer: self.peer).computers?.first?.state == "Running" }
+
+        let again = try LinuxComputers(data: data, windows: host)
+        var open = ComputerRequest(.terminalOpen, computerID: made.id)
+        open.agentID = UUID()
+        let terminal = try await again.handle(open, peer: peer).terminalID
+        XCTAssertNotNil(terminal)
+        XCTAssertEqual(host.started, 0, "Reached, not started again")
+    }
+
     func testAnInstallationThatFailsSaysWhy() async throws {
         let host = StandInWindows()
         let computers = try LinuxComputers(data: data, windows: host)
