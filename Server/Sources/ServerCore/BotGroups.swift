@@ -77,7 +77,16 @@ public final class BotGroups {
 
     /// Moves noodled aside and makes the group all bots share, held to the server's `limits`. Before anything starts.
     public func prepare(limits: ResourceLimits?) throws {
-        try write("\(getpid())", to: make("server").appendingPathComponent("cgroup.procs"))
+        let server = try make("server").appendingPathComponent("cgroup.procs")
+        try write("\(getpid())", to: server)
+        // Whatever else shares noodled's group goes with it, as a container's other processes do: a group still
+        // holding processes cannot hand controllers to the groups inside it. One that ended meanwhile is gone already.
+        for _ in 0..<10 {
+            let left = ((try? String(contentsOf: root.appendingPathComponent("cgroup.procs"), encoding: .utf8)) ?? "")
+                .split(whereSeparator: \.isNewline)
+            if left.isEmpty { break }
+            for process in left { try? write(String(process), to: server) }
+        }
         try write("+memory +pids", to: root.appendingPathComponent("cgroup.subtree_control"))
         let bots = try make("bots")
         try hold(bots, to: limits)
