@@ -4,6 +4,9 @@ import CryptoKit
 import Crypto
 #endif
 import Foundation
+#if canImport(Glibc)
+import Glibc
+#endif
 #if canImport(LocalAuthentication)
 import LocalAuthentication
 #endif
@@ -834,6 +837,11 @@ public enum ClaudeLoginRefresh {
         try process.run()
         defer {
             if process.isRunning { process.terminate() }
+            // Started from a Dispatch or Swift task thread on Linux, it began with nearly every signal blocked, the
+            // request to end included; it cannot block being killed.
+            let patience = Date().addingTimeInterval(2)
+            while process.isRunning, Date() < patience { Thread.sleep(forTimeInterval: 0.05) }
+            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
             process.waitUntilExit()
             try? input.fileHandleForWriting.close()
         }

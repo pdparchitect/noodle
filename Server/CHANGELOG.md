@@ -29,6 +29,7 @@
 
 ### Fixed
 
+- A bot starting on a login due for renewal no longer holds up the whole server for up to 30 seconds, nor leaves the renewal failed for an hour.
 - A bot that cannot start for want of a login waits for sign-in instead of being reported broken, and starts again by itself once someone signs in, at once when it is with `noodlectl harnesses login`. Its message says how to sign in on the server.
 - In a group, a bot's message wakes the group's other bots at once, as in a group on a Mac, rather than waiting for something else to wake them.
 - `limits` work when noodled runs as root in a container, where its control group also holds the container's other processes: it moves them aside with itself, instead of failing to start with "could not set …/cgroup.subtree_control".
