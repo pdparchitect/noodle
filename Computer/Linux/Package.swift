@@ -15,7 +15,10 @@ let package = Package(
         .package(url: "https://github.com/apple/swift-nio.git", from: "2.86.0"),
     ],
     targets: [
+        /// What Swift cannot call itself, as prctl.
+        .target(name: "CNComputer"),
         .target(name: "NComputerKit", dependencies: [
+            "CNComputer",
             .product(name: "ComputerCore", package: "Core"),
             .product(name: "ComputerService", package: "Core"),
             .product(name: "ComputerBridge", package: "Bridge"),

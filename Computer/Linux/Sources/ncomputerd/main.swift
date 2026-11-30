@@ -53,6 +53,13 @@ setvbuf(stdout, nil, _IOLBF, 0)
 let options: Options
 do { options = try Options(Array(CommandLine.arguments.dropFirst())) } catch { fail("\(error.localizedDescription)\n\n\(usage)") }
 
+// Containers' networks need capabilities a service is given by its unit, or a program by setcap.
+if NetworkCapabilities.prepare() {
+    print("ncomputerd: containers get a network")
+} else {
+    print("ncomputerd: without CAP_NET_ADMIN and CAP_NET_RAW, containers get no network")
+}
+
 // Its own account, for ncomputer on this machine, and each client that exists here.
 var users: Set<uid_t> = [getuid()]
 for name in options.clients {

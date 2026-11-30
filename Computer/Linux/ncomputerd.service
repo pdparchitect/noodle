@@ -15,8 +15,13 @@ Restart=on-failure
 RestartSec=5
 # Its computers run on their own and outlive a restart of ncomputerd, as after an update.
 KillMode=process
-# Its socket, which noodled reaches, and its computers, kept for ncomputerd alone.
-RuntimeDirectory=ncomputerd
+# Containers' networks: their bridge and TAP devices, and the iptables that gives them NAT. Containers also need
+# forwarding on: net.ipv4.ip_forward = 1, as in /etc/sysctl.d.
+AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
+# Its socket, which noodled reaches; the state of containers' bridge, where Containerization keeps it; and its
+# computers, kept for ncomputerd alone.
+RuntimeDirectory=ncomputerd containerization
 RuntimeDirectoryMode=0755
 StateDirectory=ncomputerd
 StateDirectoryMode=0700
