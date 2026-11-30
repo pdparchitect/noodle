@@ -193,6 +193,14 @@ public enum WindowsPath {
         return drive.uppercased() + ":\\" + parts.dropFirst().joined(separator: "\\")
     }
 
+    /// A path as Windows writes it, `C:\Users` or `C:/Users`, as the slash path `/C/Users`; any other is left as it is.
+    public static func slashed(_ path: String) -> String {
+        let characters = Array(path)
+        guard characters.count >= 2, characters[0].isASCII, characters[0].isLetter, characters[1] == ":",
+              characters.count == 2 || characters[2] == "\\" || characters[2] == "/" else { return path }
+        return "/" + characters[0].uppercased() + String(characters.dropFirst(2)).replacingOccurrences(of: "\\", with: "/")
+    }
+
     public static func guest(_ path: String) throws -> String {
         guard let drive = drive(String(path.prefix(3))) else { throw ComputerError("Windows returned a path without a drive.") }
         let rest = path.dropFirst(3).split(separator: "\\").map(String.init)

@@ -71,6 +71,19 @@ final class ProtocolTests: XCTestCase {
         let decoded = try JSONDecoder().decode(ComputerResponse.self, from: JSONEncoder().encode(response))
         XCTAssertEqual(decoded.path, response.path); XCTAssertEqual(decoded.byteCount, response.byteCount)
     }
+    // Bots write a Windows computer's paths as Windows does; a path relative to a drive's current folder is still refused.
+    func testTransfersTakeWindowsDrivePaths() {
+        for operation in [ComputerOperation.fileUpload, .fileDownload] {
+            var request = ComputerRequest(operation, computerID: UUID(), agentID: UUID())
+            request.transferID = UUID()
+            for path in [#"C:\Users\noodle\a.txt"#, "c:/Users/noodle/a.txt", "/C/Users/noodle/a.txt", #"D:\"#] {
+                request.path = path; XCTAssertNoThrow(try request.validate(), path)
+            }
+            for path in ["C:a.txt", "C:", #"Users\noodle\a.txt"#, #"\\server\share\a.txt"#, "1:/a.txt", "CD:/a.txt"] {
+                request.path = path; XCTAssertThrowsError(try request.validate(), path)
+            }
+        }
+    }
     func testTransferStagingRejectsSymlinksAndRecoversAbandonedFiles() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

@@ -150,6 +150,20 @@ final class WindowsTests: XCTestCase {
         XCTAssertNil(WindowsPath.drive("C"))
     }
 
+    // Bots write Windows paths as Windows does; each way names the same file.
+    func testWindowsPathsMayBeWrittenAsWindowsWritesThem() throws {
+        XCTAssertEqual(WindowsPath.slashed(#"C:\Users\noodle\a.txt"#), "/C/Users/noodle/a.txt")
+        XCTAssertEqual(WindowsPath.slashed("c:/Users/noodle/a.txt"), "/C/Users/noodle/a.txt")
+        XCTAssertEqual(WindowsPath.slashed("/C/Users/noodle/a.txt"), "/C/Users/noodle/a.txt")
+        XCTAssertEqual(WindowsPath.slashed(#"C:\"#), "/C/")
+        XCTAssertEqual(WindowsPath.slashed("D:"), "/D")
+        XCTAssertEqual(WindowsPath.slashed("C:a.txt"), "C:a.txt", "a path relative to a drive's current folder stays refused")
+        XCTAssertEqual(WindowsPath.slashed(#"Users\noodle"#), #"Users\noodle"#)
+        for path in [#"C:\Users\noodle\a.txt"#, "C:/Users/noodle/a.txt", "/C/Users/noodle/a.txt"] {
+            XCTAssertEqual(try WindowsPath.windows(WindowsPath.slashed(path)), #"C:\Users\noodle\a.txt"#, path)
+        }
+    }
+
     func testFirmwareSessionsAreToldApartFromWindowsAndRebootsSeen() {
         var detector = FirmwareSessionDetector()
         let start = Date(timeIntervalSinceReferenceDate: 1000)

@@ -53,6 +53,7 @@ final class ComputerTransferTests: XCTestCase {
         for path in ["/etc/passwd", "../escape", "link/../file", ""] {
             XCTAssertThrowsError(try ComputerWorkspaceFiles.relativePath(path, currentDirectory: root, workspace: root))
         }
-        XCTAssertEqual(ComputerOperation.fileUpload.timeout, 600, "transfers keep their ten-minute limit")
+        XCTAssertEqual(ComputerOperation.fileUpload.timeout, 8 * 1024 + 600, "an 8 GB transfer at 1 MB/s, and staging")
+        XCTAssertEqual(ComputerOperation.fileDownload.timeout, ComputerOperation.fileUpload.timeout)
     }
 }

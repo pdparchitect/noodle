@@ -229,6 +229,10 @@ public actor GuestFiles: ComputerFileService {
         }
     }
 
+    /// Seconds a file of `bytes` may take to move: five minutes, or as long as it takes at 1 MB/s, so a file of
+    /// several GB is not cut off on a busy Mac.
+    static func transferTimeout(_ bytes: Int64) -> Int64 { max(300, bytes / 1_048_576) }
+
     public func list(_ path: String) async throws -> [GuestFile] {
         let helper = try await helper()
         let data = try await run(arguments: [helper, "list", path], limit: 4 * 1024 * 1024)
@@ -246,7 +250,7 @@ public actor GuestFiles: ComputerFileService {
         let limit: Int64 = preview ? PreviewPolicy.fileLimit : 8 * 1024 * 1024 * 1024
         guard file.regular, file.size <= limit else { throw ComputerError(preview ? "This file is too large to preview." : "Only regular files up to 8 GB can be exported.") }
         let helper = try await helper()
-        _ = try await run(arguments: [helper, "read", path, file.version, String(limit)], limit: min(limit, file.size), destination: destination, expected: file.size, timeout: preview ? 2 : 300, progress: progress)
+        _ = try await run(arguments: [helper, "read", path, file.version, String(limit)], limit: min(limit, file.size), destination: destination, expected: file.size, timeout: preview ? 2 : Self.transferTimeout(file.size), progress: progress)
     }
 
     func download(_ path: String, to destination: URL) async throws -> Int64 {
@@ -264,7 +268,7 @@ public actor GuestFiles: ComputerFileService {
             throw ComputerError("Choose a regular file up to 8 GB.")
         }
         let helper = try await helper()
-        _ = try await run(arguments: [helper, "write", path, String(size)], input: FileInput(url: source, limit: Int64(size), progress: progress), limit: 4096, timeout: 300)
+        _ = try await run(arguments: [helper, "write", path, String(size)], input: FileInput(url: source, limit: Int64(size), progress: progress), limit: 4096, timeout: Self.transferTimeout(Int64(size)))
     }
 
     public func importItems(_ urls: [URL], to folder: String, progress: @escaping @Sendable (FileTransferProgress) async -> Void) async throws {

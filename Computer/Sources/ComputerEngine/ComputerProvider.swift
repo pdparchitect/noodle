@@ -156,6 +156,9 @@ public enum ComputerExternalPeer {
             if let failure { throw ComputerBridgeError(failure) }
             return ComputerResponse(computers: [Self.remote(session)])
         }
+        // Anything else, such as an update without its changes or an image update, is not answered as if the
+        // computer were stopped or the caller's terminal gone.
+        guard Self.handledPerComputer.contains(request.operation) else { throw ComputerBridgeError("Unsupported computer operation.") }
         if request.operation == .delete {
             // Only kinds clients make: this Mac itself is set up and removed in Noodle Computer.
             guard service.deletion else {
@@ -282,6 +285,11 @@ public enum ComputerExternalPeer {
         }
         return .init()
     }
+
+    /// What `handle` does with one computer, past its edits.
+    static let handledPerComputer: Set<ComputerOperation> = [.delete, .stop, .revoke, .start, .surfaceStream, .fileUpload, .fileDownload,
+                                                             .terminalOpen, .terminalList, .preview, .terminalRead, .terminalWrite,
+                                                             .terminalResize, .terminalClose]
 
     /// Opens a client's shell. `person` for the person's own terminal, which is never closed for being idle.
     private func openTerminal(on session: ComputerSession, runtime: any ComputerRuntime, owner: String, person: Bool) async throws -> UUID {

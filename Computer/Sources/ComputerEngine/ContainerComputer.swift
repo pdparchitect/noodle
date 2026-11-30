@@ -34,8 +34,9 @@ public actor ContainerComputer {
     }
 
     /// `network` puts a computer behind a gateway instead of NAT; it gives itself the slot's address, so it needs no DHCP.
+    /// Without `desktop`, a desktop's image starts without its desktop, as an image update's check does.
     public func start(computer: Computer, directory: URL, cache: URL, kernel: URL,
-               preparedState: ContainerDiskState? = nil, network: ComputerNetwork = .nat) async throws -> String {
+               preparedState: ContainerDiskState? = nil, network: ComputerNetwork = .nat, desktop: Bool = true) async throws -> String {
         var behindGateway: GatewayAttachment?
         if case .gateway(let attachment) = network { behindGateway = attachment }
         let usesNAT = computer.networkEnabled && behindGateway == nil
@@ -57,6 +58,8 @@ public actor ContainerComputer {
         var display: NativeDisplay?
         if computer.hasDesktop {
             try ContainerImages.requireNativeDesktop(labels: savedImage.config?.labels)
+        }
+        if computer.hasDesktop, desktop {
             display = NativeDisplay { [weak self] in
                 guard let self else { throw ComputerError("The computer is not running.") }
                 return try await self.dialDesktopSurface()

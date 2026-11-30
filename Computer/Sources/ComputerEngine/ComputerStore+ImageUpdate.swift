@@ -42,6 +42,14 @@ extension ComputerStore {
         var verifier: ContainerComputer?
         var committed = false
         defer { session.updateStatus = nil; session.updateProgress = nil }
+        // One already current is left as it is, running or not; when the registry cannot say, the update finds out.
+        session.updateStatus = "Checking for a new image…"
+        if (try? await imageIsCurrent(session.computer, directory, cache)) == true {
+            session.append("\nThe computer already has the current image.\n")
+            session.updateResult = "The computer image is already up to date."
+            session.imageUpdateAvailable = false
+            return
+        }
         do {
             let previous = try ContainerDiskState.load(in: directory)
             if session.runsFromDisks { await stop(session, force: true) }
@@ -64,8 +72,11 @@ extension ComputerStore {
                 session.updateProgress = nil
                 let runtime = ContainerComputer()
                 verifier = runtime
-                _ = try await runtime.start(computer: computer, directory: directory, cache: cache,
-                                            kernel: kernel, preparedState: candidate)
+                // The check needs no network or desktop: without them it is quicker, and a network problem cannot fail it.
+                var offline = computer
+                offline.networkEnabled = false
+                _ = try await runtime.start(computer: offline, directory: directory, cache: cache,
+                                            kernel: kernel, preparedState: candidate, desktop: false)
                 let check = try await runtime.execute(ContainerImages.overlayCheckCommand)
                 guard check.contains("[Exit 0]") else { throw ComputerError("The updated writable filesystem did not start correctly.") }
                 try await runtime.stop()

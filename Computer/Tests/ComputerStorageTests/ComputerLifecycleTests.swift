@@ -464,6 +464,24 @@ import XCTest
         XCTAssertEqual(runtime.shells.count, 17)
     }
 
+    // An operation it does not handle, such as an update without its changes or an image update, says so, whether the computer runs or not.
+    func testAnUnhandledOperationIsUnsupported() async throws {
+        let runtime = StandInRuntime()
+        let (store, provider, session) = try make(runtime)
+        for running in [false, true] {
+            if running { await store.start(session) }
+            for operation in [ComputerOperation.update, .borrow, .updateImage] {
+                do {
+                    _ = try await provider.handle(.init(operation, computerID: session.id, agentID: UUID()), peer: peer)
+                    XCTFail("\(operation) was answered")
+                } catch {
+                    XCTAssertEqual(error.localizedDescription, "Unsupported computer operation.", "\(operation), running: \(running)")
+                }
+            }
+        }
+        XCTAssertEqual(session.computer.name, "Stand-in")
+    }
+
     func testAStoppedOrStartingComputerSaysSo() async throws {
         let runtime = StandInRuntime()
         runtime.ready = false

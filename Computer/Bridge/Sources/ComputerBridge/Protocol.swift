@@ -97,7 +97,10 @@ public enum ComputerOperation: String, Codable, Sendable {
         }
     }
     /// A new computer may first download its image, and so may an updated one.
-    public var timeout: Int { [.create, .updateImage].contains(self) ? 1800 : isFileTransfer ? 600 : (self == .start || self == .stop ? 180 : 120) }
+    public var timeout: Int { [.create, .updateImage].contains(self) ? 1800 : isFileTransfer ? Self.transferTimeout : (self == .start || self == .stop ? 180 : 120) }
+    /// A transfer moves a file of up to 8 GB, and Noodle Computer gives a file 1 s per MB to move into or out of a
+    /// computer, 8192 s for the largest; a client waits that long, and the ten minutes it had before for staging.
+    public static let transferTimeout = 8 * 1024 + 600
 }
 
 /// What a client sets on a computer it makes or edits. Nil fields stay as they are.
@@ -164,6 +167,13 @@ public struct ComputerRequest: Codable, Sendable {
         do { return try JSONDecoder().decode(Self.self, from: data) }
         catch { throw ComputerBridgeError("This needs a newer \(ComputerBuildIdentity.current.appName). Update it.") }
     }
+    /// An absolute path on a computer: `/home/me/a.txt`, or on Windows `C:\Users\me\a.txt` or `C:/Users/me/a.txt` as
+    /// well as `/C/Users/me/a.txt`. A path relative to a drive's current folder, `C:a.txt`, is not one.
+    static func isAbsoluteGuestPath(_ path: String) -> Bool {
+        if path.hasPrefix("/") { return true }
+        let start = Array(path.prefix(3))
+        return start.count == 3 && start[0].isASCII && start[0].isLetter && start[1] == ":" && (start[2] == "\\" || start[2] == "/")
+    }
     public func validate() throws {
         guard version == 1, (data?.count ?? 0) <= 65_536, (offset ?? 0) >= 0 else {
             throw ComputerBridgeError("Unsupported or oversized computer request.")
@@ -194,8 +204,8 @@ public struct ComputerRequest: Codable, Sendable {
             throw ComputerBridgeError("Computer details require a create or update operation.")
         }
         if operation.isFileTransfer {
-            // A full path, or one in the computer's home, `~` or `~/…`, which the provider finds.
-            guard let path, path.hasPrefix("/") || path == "~" || path.hasPrefix("~/"), !path.utf8.contains(0), path.utf8.count <= 4096,
+            // A full path, Windows' `C:\…` too, or one in the computer's home, `~` or `~/…`, which the provider finds.
+            guard let path, path == "~" || path.hasPrefix("~/") || Self.isAbsoluteGuestPath(path), !path.utf8.contains(0), path.utf8.count <= 4096,
                   terminalID == nil, data == nil else {
                 throw ComputerBridgeError("Specify an absolute guest file path; file transfers do not use a terminal or inline data.")
             }

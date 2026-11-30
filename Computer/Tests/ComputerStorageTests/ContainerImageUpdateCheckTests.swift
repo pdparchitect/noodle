@@ -37,6 +37,30 @@ import SystemPackage
     }
 }
 
+@MainActor final class ContainerImageCurrentTests: XCTestCase {
+    // The registry is asked first: a computer whose image is current keeps running, rather than being stopped and
+    // started again for nothing.
+    func testACurrentImageLeavesTheComputerRunning() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try ComputerStore(root: root)
+        let runtime = StandInRuntime()
+        store.makeRuntime = { _, _ in runtime }
+        let session = ComputerSession(ComputerTemplate.shell.makeComputer(name: "Shell"))
+        store.sessions = [session]
+        store.imageIsCurrent = { _, _, _ in true }
+        await store.start(session)
+        session.imageUpdateAvailable = true
+        await store.updateImage(session)
+        XCTAssertEqual(session.phase, .running)
+        XCTAssertTrue(session.runtime === runtime)
+        XCTAssertEqual(runtime.calls, ["start"], "neither stopped nor started again")
+        XCTAssertEqual(session.updateResult, "The computer image is already up to date.")
+        XCTAssertFalse(session.imageUpdateAvailable)
+        XCTAssertNil(store.error)
+    }
+}
+
 @MainActor final class ComputerImageUpgradeWindowTests: XCTestCase {
     // The upgrade's own window shows how it ended: the result, or why it failed, as when the Mac's disk is full; only
     // a cancelled upgrade closes it.
