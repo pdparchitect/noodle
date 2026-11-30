@@ -18,6 +18,8 @@ let package = Package(
         .package(path: "../Shared/WindowsPOSIX"),
         // The connection to Noodle Computer on the same machine, ncomputerd, on Linux.
         .package(path: "../Computer/Bridge"),
+        // Whether noodled.yaml is noodled's own to trust.
+        .package(path: "../Shared/TrustedFiles"),
         .package(url: "https://github.com/jpsim/Yams.git", from: "5.1.0"),
         .package(url: "https://github.com/apple/swift-certificates", from: "1.10.0"),
         .package(url: "https://github.com/apple/swift-crypto.git", "3.0.0" ..< "6.0.0"),
@@ -35,6 +37,7 @@ let package = Package(
             .product(name: "HubWire", package: "HubLink"),
             .product(name: "HubLink", package: "HubLink"),
             .product(name: "Yams", package: "Yams"),
+            .product(name: "TrustedFiles", package: "TrustedFiles"),
             .product(name: "X509", package: "swift-certificates"),
             .product(name: "QRCodeGenerator", package: "swift-qrcode-generator"),
             .product(name: "Crypto", package: "swift-crypto", condition: withoutCryptoKit),

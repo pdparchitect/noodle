@@ -7,13 +7,14 @@
 - When a registry refuses to download a container image, the message says registry sign-in is not supported yet, without naming the app.
 - On Linux, a Desktop or Shell made from an image another computer already uses is ready in moments: computers share the image's unpacked system instead of each unpacking it again.
 - On Linux, ncomputerd checks Linux computers' images for a newer version every 12 hours, and `ncomputerctl update` moves a computer to it, keeping people's files, as the Update button does on the Mac. `ncomputerctl list` shows which have one.
-- On Linux, `ncomputerctl set` changes a stopped computer's processors, memory and network, and grows a Windows computer's disk, as Noodle Computer's window does on the Mac; `ncomputerctl list` shows what each runs with.
+- On Linux, `ncomputerctl set` changes a stopped computer's processors, memory and network, and grows its disk, Windows' and a Linux computer's alike (a Linux computer's needs e2fsprogs on the machine), as Noodle Computer's window does on the Mac; `ncomputerctl list` shows what each runs with.
 - On Linux, ncomputerd reads its settings from `ncomputerd.yaml` (`/etc/ncomputerd/` for the system service, `~/.config/ncomputerd/` for your own): where it keeps its computers, where clients connect and which accounts may. `ncomputerctl` reads the same file, so it finds ncomputerd wherever the file puts it; `--config` names another file.
 - On Linux, `ncomputer` lets you and your agents use the computers: the same commands as the Mac's `noodle-computer` (terminals, files, making computers) and `ncomputer mcp` for agents such as Claude Code, plus `ncomputer cp` to copy a file to or from a computer as scp does, as `ncomputer cp key.pem "Build box:.ssh/key.pem"`, straight from your disk without passing through a conversation. A path without a leading slash, or starting with `~`, is in the computer's home. It never replaces a file on either side. The Mac's `noodle-computer` gains `cp` too.
 - On Linux, bots are asked to stop a Windows computer left running unused when it came up by itself, once installed or after ncomputerd restarted, as they are for a computer they started.
 
 ### Fixed
 
+- On Linux, ncomputerd and `ncomputerctl` read `ncomputerd.yaml` only when nobody but ncomputerd's account and root can change it or a folder above it, so another account can't point it elsewhere or add itself to its clients.
 - While a Linux computer's image is unpacked, its progress says "Preparing the image…" rather than still "Checking and downloading the current image…".
 - noodle-computer's help and MCP instructions describe each kind of computer, Windows and SSH included: Windows terminals are PowerShell, its file paths start with the drive letter, it needs macOS 27, it can only be lent and it needs a minute after starting.
 - A Windows computer keeps its network address across restarts: every start gives its network card the hardware address it was made with instead of a new one.
