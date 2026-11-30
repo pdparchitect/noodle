@@ -6,6 +6,10 @@
 
 - Press and hold Send to choose **Send Immediately**. In a group, this applies to the bots you mention.
 
+### Fixed
+
+- New Computer and New Browser for a bot on a Noodle Hub that keeps no computers or browsers, such as Noodle Server, say so and can't be filled in.
+
 ## [0.61.2] - 2026-11-27
 
 ### Changed
