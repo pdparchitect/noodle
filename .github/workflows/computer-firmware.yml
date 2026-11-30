@@ -1,0 +1,31 @@
+name: Build Noodle Computer's Windows firmware
+
+# The firmware ncomputerd runs Windows with on Linux: edk2's ArmVirtQemu at a pinned release with our framebuffer patch
+# (Computer/Linux/Firmware). Its build is not reproducible, so the artifact built here, with its checksums, is the one
+# releases carry and ncomputerd pins.
+on:
+  pull_request:
+    paths:
+      - 'Computer/Linux/Firmware/**'
+      - '.github/workflows/computer-firmware.yml'
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install the build tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential uuid-dev acpica-tools python3 git
+      - name: Build the firmware
+        run: Computer/Linux/Firmware/build-firmware.sh "$RUNNER_TEMP/firmware" "$RUNNER_TEMP/work"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ncomputerd-windows-firmware-arm64
+          path: ${{ runner.temp }}/firmware/
+          if-no-files-found: error

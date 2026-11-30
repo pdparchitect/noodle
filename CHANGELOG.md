@@ -8,6 +8,7 @@ All notable changes to Noodle are documented here, following
 
 ### Added
 
+- A bot is told when Edit Bot gives it a computer or browser, or takes one away, and is woken to hear it, so it knows to use it or to stop, rather than finding out on its own later.
 - Choose **Set Away…** from the Noodle menu to tell the bots on this Mac when you’ll be back and leave a note. While you’re away they can still send messages, and new calls are unavailable until you return.
 - Press Command-Return or Control-Return to send immediately. In a group, this applies to the bots you mention.
 - A Noodle Server on Linux shows a computer's desktop live, as a Noodle Hub on a Mac does, when Noodle Computer on that server runs it.
@@ -16,6 +17,7 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- Noodle Server reads `noodled.yaml` only when nobody but its own account and root can change it or a folder above it, as sshd checks its files, so another account on the machine can't let itself in or move the server's data; it says what to fix.
 - Making a Desktop on a Hub no longer fails with "Computer disconnected or timed out" while Noodle Computer downloads its image.
 - New Computer and New Browser for a bot on a Noodle Hub that keeps no computers or browsers, such as Noodle Server, say so and can't be filled in.
 - Edit Bot offers the efforts a Hub's model has, so a bot on a Noodle Hub or Noodle Server can be set to one from the Mac, as from iPhone and iPad.

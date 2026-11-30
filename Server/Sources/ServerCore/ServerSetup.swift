@@ -268,6 +268,11 @@ public struct ServerSetup {
     private func install(_ configuration: ServerConfiguration) throws {
         if paths.running.standardizedFileURL != paths.installed.standardizedFileURL {
             try runOrFail(["install", "-m", "755", paths.running.path, paths.installed.path])
+            // The admin's noodlectl, which the download carries beside noodled.
+            let tool = paths.running.deletingLastPathComponent().appendingPathComponent("noodlectl")
+            if FileManager.default.fileExists(atPath: tool.path) {
+                try runOrFail(["install", "-m", "755", tool.path, paths.installed.deletingLastPathComponent().appendingPathComponent("noodlectl").path])
+            }
         }
         if !system.hasUser("noodled") {
             try runOrFail(["useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin", "noodled"])

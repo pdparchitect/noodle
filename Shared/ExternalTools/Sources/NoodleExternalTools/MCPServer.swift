@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 /// The tools an MCP server offers, as MCP JSON: a `tools/list` array and `tools/call` results.
@@ -79,7 +83,7 @@ public struct MCPServer: Sendable {
             DispatchQueue.global().async {
                 var buffer = [UInt8](repeating: 0, count: 65_536)
                 var count: Int
-                repeat { count = Darwin.read(descriptor, &buffer, buffer.count) } while count < 0 && errno == EINTR
+                repeat { count = readDescriptor(descriptor, &buffer, buffer.count) } while count < 0 && errno == EINTR
                 continuation.resume(returning: count > 0 ? Data(buffer[..<count]) : Data())
             }
         }
@@ -105,7 +109,7 @@ public struct MCPServer: Sendable {
         // A client's own answers carry no method; notifications carry no id. Neither is answered.
         guard let method = message["method"] as? String, let id = message["id"] else { return nil }
         // An id is a string or a number; JSON's true and false arrive as numbers too.
-        let usable = id is String || (id as? NSNumber).map { CFGetTypeID($0) != CFBooleanGetTypeID() } == true
+        let usable = id is String || (id as? NSNumber).map { !isBoolean($0) } == true
         guard usable else { return Self.answer(id: NSNull(), error: (-32600, "Invalid Request")) }
         let params = message["params"] as? [String: Any] ?? [:]
         switch method {
@@ -146,4 +150,15 @@ public struct MCPServer: Sendable {
         init(handle: FileHandle) { self.handle = handle }
         func write(_ data: Data) { handle.write(data + Data("\n".utf8)) }
     }
+}
+
+private func readDescriptor(_ descriptor: Int32, _ buffer: UnsafeMutableRawPointer, _ count: Int) -> Int { read(descriptor, buffer, count) }
+
+/// Whether JSON said true or false, which Foundation hands over as a number too.
+private func isBoolean(_ number: NSNumber) -> Bool {
+    #if canImport(Darwin)
+    CFGetTypeID(number) == CFBooleanGetTypeID()
+    #else
+    String(cString: number.objCType) == "c"
+    #endif
 }

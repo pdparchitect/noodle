@@ -8,12 +8,15 @@ let package = Package(
     products: [
         .executable(name: "ncomputerd", targets: ["ncomputerd"]),
         .executable(name: "ncomputerctl", targets: ["ncomputerctl"]),
+        .executable(name: "ncomputer", targets: ["ncomputer"]),
     ],
     dependencies: [
         .package(path: "../Core"),
         // Linux computers' images, disks and shells, as the Mac makes them.
         .package(path: "../Containers"),
         .package(path: "../Bridge"),
+        .package(path: "../../Shared/ExternalTools"),
+        .package(path: "../../Shared/TrustedFiles"),
         .package(url: "https://github.com/apple/swift-nio.git", from: "2.86.0"),
         .package(url: "https://github.com/apple/swift-crypto.git", "3.0.0" ..< "5.0.0"),
         .package(url: "https://github.com/jpsim/Yams.git", from: "5.1.0"),
@@ -28,6 +31,7 @@ let package = Package(
         .target(name: "CSurfaceEncoding", linkerSettings: [.linkedLibrary("openh264"), .linkedLibrary("turbojpeg")]),
         .target(name: "NComputerKit", dependencies: [
             .product(name: "Yams", package: "Yams"),
+            .product(name: "TrustedFiles", package: "TrustedFiles"),
             "CNComputer", "CSurfaceEncoding",
             .product(name: "ComputerCore", package: "Core"),
             .product(name: "ComputerService", package: "Core"),
@@ -41,6 +45,10 @@ let package = Package(
             .product(name: "NIOCore", package: "swift-nio"),
         ]),
         .executableTarget(name: "ncomputerd", dependencies: ["NComputerKit", .product(name: "ComputerBridge", package: "Bridge")]),
+        .executableTarget(name: "ncomputer", dependencies: [
+            "NComputerKit", .product(name: "ComputerBridge", package: "Bridge"), .product(name: "ComputerTool", package: "Bridge"),
+            .product(name: "NoodleExternalTools", package: "ExternalTools"),
+        ]),
         .executableTarget(name: "ncomputerctl", dependencies: [
             "NComputerKit", .product(name: "ComputerService", package: "Core"), .product(name: "ComputerCore", package: "Core"),
             .product(name: "ComputerBridge", package: "Bridge"),

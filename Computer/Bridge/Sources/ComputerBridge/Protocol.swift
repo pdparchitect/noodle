@@ -194,7 +194,8 @@ public struct ComputerRequest: Codable, Sendable {
             throw ComputerBridgeError("Computer details require a create or update operation.")
         }
         if operation.isFileTransfer {
-            guard let path, path.hasPrefix("/"), !path.utf8.contains(0), path.utf8.count <= 4096,
+            // A full path, or one in the computer's home, `~` or `~/…`, which the provider finds.
+            guard let path, path.hasPrefix("/") || path == "~" || path.hasPrefix("~/"), !path.utf8.contains(0), path.utf8.count <= 4096,
                   terminalID == nil, data == nil else {
                 throw ComputerBridgeError("Specify an absolute guest file path; file transfers do not use a terminal or inline data.")
             }

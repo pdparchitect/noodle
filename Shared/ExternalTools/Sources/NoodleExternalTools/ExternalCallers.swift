@@ -1,12 +1,8 @@
+#if os(macOS)
 import Darwin
 import Foundation
 import Security
 
-public struct ExternalToolsError: LocalizedError, Sendable {
-    public let message: String
-    public init(_ message: String) { self.message = message }
-    public var errorDescription: String? { message }
-}
 
 /// The app a command-line call comes from, such as Claude Code or Terminal. People approve it
 /// by name; `key` is what is remembered.
@@ -155,3 +151,4 @@ public enum ExternalAncestry {
         return process
     }
 }
+#endif

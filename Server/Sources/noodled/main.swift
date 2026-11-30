@@ -23,9 +23,7 @@ COMMANDS:
   setup            Sets up this Linux machine as a Noodle Server, step by step, asking before each change.
   check            Reads the configuration and reports every problem in it.
   run              Serves devices until stopped.
-  invite <user>    Prints a link that pairs one device for someone in the configuration.
-                   --qr          Also draws the link's QR code, for a phone to scan.
-                   --png <file>  Also saves the QR code as a PNG picture.
+  invite <user>    As noodlectl invite: a link that pairs one device for someone in the configuration.
   login <harness>  Signs the server in to claude-code or codex, with the harness's own sign-in.
                    --profile <name>  Signs in that profile of the harness instead.
 
@@ -167,43 +165,8 @@ case "run":
     }
     dispatchMain()
 case "invite":
-    var options = Array(arguments.dropFirst())
-    let drawsCode = options.contains("--qr")
-    options.removeAll { $0 == "--qr" }
-    var picture: URL?
-    if let index = options.firstIndex(of: "--png") {
-        guard index + 1 < options.count else {
-            FileHandle.standardError.write(Data("--png needs the file to save the QR code in.\n".utf8))
-            exit(64)
-        }
-        picture = URL(fileURLWithPath: options[index + 1])
-        options.removeSubrange(index...index + 1)
-    }
-    guard options.count == 1, !options[0].hasPrefix("--") else {
-        FileHandle.standardError.write(Data("noodled invite needs the name of a user in the configuration.\n".utf8))
-        exit(64)
-    }
-    let user = options[0]
-    let configuration = loadConfiguration()
-    do {
-        let link = try ServerControl.invite(user, data: configuration.data)
-        print("Send \(user) this link. It pairs one device and works for \(Int(LinkInvitation.lifetime / 60)) minutes:\n\n\(link)")
-        if drawsCode || picture != nil {
-            let code = try InvitationCode(link: link)
-            if drawsCode { print("\nOr scan this with Noodle on \(user)'s phone:\n\n\(code.terminal)") }
-            if let picture {
-                // Whoever has the picture can pair a device, so only the admin may read it.
-                guard FileManager.default.createFile(atPath: picture.path, contents: code.png(), attributes: [.posixPermissions: 0o600]) else {
-                    print("Could not save the QR code to \(picture.path).")
-                    exit(1)
-                }
-                print("\nThe QR code is in \(picture.path).")
-            }
-        }
-    } catch {
-        print(error.localizedDescription)
-        exit(1)
-    }
+    // noodlectl invite, kept here for those used to it.
+    exit(ServerInviteCommand.run(Array(arguments.dropFirst()), data: loadConfiguration().data, command: "noodled"))
 case "setup":
     #if !os(Linux)
     print("noodled setup is for Linux. Here, write \(configurationFile.path) from the example beside noodled, then run noodled check and noodled run.")

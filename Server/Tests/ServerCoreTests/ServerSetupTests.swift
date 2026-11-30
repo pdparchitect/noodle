@@ -112,6 +112,18 @@ final class ServerSetupTests: XCTestCase {
         }
     }
 
+    /// noodlectl, which the download carries beside noodled, is installed beside it, for the admin to run.
+    func testSetupInstallsNoodlectlBesideNoodled() throws {
+        let download = paths().running.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: download, withIntermediateDirectories: true)
+        try Data().write(to: download.appendingPathComponent("noodlectl"))
+        let machine = Machine(answers: ["y", "y", "", "noodle.example.com", "y", "y", "Ada", "y", "y"], packages: [])
+        try ServerSetup(conversation: machine, system: machine, paths: paths(), now: Date(timeIntervalSince1970: 0)).run()
+        let installed = paths().installed.deletingLastPathComponent().appendingPathComponent("noodlectl")
+        XCTAssertTrue(machine.ran.contains(["install", "-m", "755", download.appendingPathComponent("noodlectl").path, installed.path]),
+                      "\(machine.ran)")
+    }
+
     func testAFreshMachineEndsWithARunningServerAndAnInvitation() throws {
         // Install bubblewrap and msquic, the name, the address, install both harnesses, the admin's name, and
         // sign in to each.

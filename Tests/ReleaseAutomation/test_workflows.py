@@ -930,7 +930,9 @@ class PathScopeTests(unittest.TestCase):
             (['Package.swift', 'Package.resolved', 'VERSION'], root),
             # Mobile bundles the voice previews from the root's Support folder.
             (['Support/VoicePreviews/ava.m4a'], ['checks', 'noodle', 'noodle-macos27', 'hub', 'mobile', 'server', 'server-linux', 'server-windows']),
-            (['Shared/ExternalTools/Sources/NoodleExternalTools/Access.swift'], ['checks', 'shared', 'computer', 'browser']),
+            # The Bridge's ncomputer client opens files with it, so everything built on the Bridge follows.
+            (['Shared/ExternalTools/Sources/NoodleExternalTools/Access.swift'],
+             ['checks', 'noodle', 'shared', 'noodle-macos27', 'computer', 'bridge', 'browser', 'hub', 'server', 'server-linux', 'server-windows']),
             (['Shared/HubLink/Sources/HubLink/Pairing.swift'], ['checks', 'noodle', 'shared', 'noodle-macos27', 'hub', 'mobile', 'terminal', 'terminal-linux', 'terminal-windows', 'server', 'server-linux', 'server-windows']),
             (['Terminal/Sources/NoodleTerminal/App.swift', 'Terminal/Package.swift'], ['checks', 'terminal', 'terminal-linux', 'terminal-windows']),
             (['Shared/Patch/Sources/NoodlePatch/Patch.swift'], ['checks', 'noodle', 'shared', 'noodle-macos27', 'hub', 'mobile', 'server', 'server-linux', 'server-windows']),
@@ -941,7 +943,7 @@ class PathScopeTests(unittest.TestCase):
             (['Browser/BrowserProtocol/Sources/BrowserBridge/Bridge.swift'],
              ['checks', 'noodle', 'noodle-macos27', 'browser', 'hub', 'server', 'server-linux', 'server-windows']),
             (['Shared/SettingsUI/Sources/NoodleSettingsUI/Window.swift'],
-             [suite for suite in self.everything if suite not in ['bridge', 'mobile', 'terminal', 'terminal-linux', 'terminal-windows']]),
+             [suite for suite in self.everything if suite not in ['mobile', 'terminal', 'terminal-linux', 'terminal-windows']]),
             # Every protocol is built on the live views.
             (['Shared/Surface/Sources/NoodleSurface/Surface.swift'], self.everything),
             (['scripts/mobile.sh'], ['checks', 'mobile']),

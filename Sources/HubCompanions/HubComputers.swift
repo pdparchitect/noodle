@@ -10,6 +10,11 @@ import NoodleCore
 @MainActor public final class HubComputers {
     /// Called after grants change, so bots' skills follow.
     public var onAssignmentsChange: (() -> Void)?
+    /// Called with what to tell a bot whose computers changed, so it knows to use them, or to stop.
+    public var onNote: ((_ bot: UUID, _ note: String) -> Void)?
+    /// Called with the person whose computers changed other than from their own devices, as when the admin lends
+    /// them one or takes it back, so their devices list them again.
+    public var onChanged: ((_ user: UUID) -> Void)?
 
     private let root: URL
     private let access: HubAccess
@@ -109,6 +114,7 @@ import NoodleCore
     public func delete(_ id: UUID, for user: HubUser) async throws {
         try owned(id, by: user)
         _ = try await manage(ComputerRequest(.delete, computerID: id))
+        let before = registry
         var next = registry
         next.computers.removeAll { $0.id == id }
         for key in next.agents.keys { next.agents[key]?.remove(id) }
@@ -116,6 +122,7 @@ import NoodleCore
         registry = next
         access.setOwner(nil, ofComputer: id)
         publish()
+        tell(changedFrom: before)
     }
 
     /// A live view of one of the user's computers, its display or the bot's terminal: video down
@@ -139,12 +146,27 @@ import NoodleCore
         guard access.owner(ofBot: bot) == user.id else { throw LinkError("That bot is not yours.") }
         for id in ids { try owned(id, by: user) }
         let taken = registry.assigned(to: bot).subtracting(ids)
+        let before = registry
         var next = registry
         next.agents[bot.uuidString] = ids.isEmpty ? nil : ids
         try next.save(root: root)
         registry = next
         publish()
         revoke(taken, from: bot)
+        tell(changedFrom: before)
+    }
+
+    /// Tells each bot whose computers differ from `before` what it was given and what it no longer has.
+    private func tell(changedFrom before: ComputerAssignments) {
+        guard let onNote else { return }
+        for key in Set(before.agents.keys).union(registry.agents.keys).sorted() {
+            guard let bot = UUID(uuidString: key) else { continue }
+            let had = before.assigned(to: bot), has = registry.assigned(to: bot)
+            guard had != has else { continue }
+            let note = ToolAssignmentNote.computers(before: before.computers.filter { had.contains($0.id) },
+                                                    after: registry.computers.filter { has.contains($0.id) })
+            if let note { onNote(bot, note) }
+        }
     }
 
     public func assigned(to bot: UUID, for user: HubUser) -> Set<UUID> {
@@ -240,6 +262,63 @@ import NoodleCore
         handshake.capabilitiesOnly = true
         try ComputerCapabilities.requireManagement(try await call(handshake).checked().capabilities)
         return try await call(request).checked()
+    }
+
+    // MARK: The administrator's
+
+    /// Every computer Noodle Computer lends this Hub, with whom the Hub keeps each for, if anyone: those people made,
+    /// and those added on Noodle Computer's side that nobody has yet, as an SSH computer added with ncomputerctl.
+    public func everyComputer() async throws -> [(computer: RemoteComputer, owner: HubUser?)] {
+        let listed = try await call(ComputerRequest(.list)).checked().computers ?? []
+        return listed.map { computer in (computer, access.owner(ofComputer: computer.id).flatMap { id in access.users.first { $0.id == id } }) }
+    }
+
+    /// Hands a computer, by name or ID, to `user`, as one they made is theirs: listed for them, given to their bots as
+    /// they choose. One already someone else's is not taken from them.
+    public func lend(_ computer: String, to user: HubUser) async throws -> RemoteComputer {
+        let (found, owner) = try await named(computer)
+        if let owner {
+            guard owner.id == user.id else {
+                throw LinkError("\(found.name) is \(owner.name)'s. Take it back first, with noodlectl computers return.")
+            }
+            return found
+        }
+        access.setOwner(user, ofComputer: found.id)
+        try remember(found)
+        publish()
+        onChanged?(user.id)
+        await synchronizeOwners()
+        return found
+    }
+
+    /// Takes a computer back from whoever has it, and from their bots; Noodle Computer keeps it, nobody's.
+    public func takeBack(_ computer: String) async throws -> RemoteComputer {
+        let (found, owner) = try await named(computer)
+        let before = registry
+        var next = registry
+        next.computers.removeAll { $0.id == found.id }
+        for key in next.agents.keys { next.agents[key]?.remove(found.id) }
+        try next.save(root: root)
+        registry = next
+        access.setOwner(nil, ofComputer: found.id)
+        publish()
+        tell(changedFrom: before)
+        if let owner { onChanged?(owner.id) }
+        var request = ComputerRequest(.setOwner, computerID: found.id)
+        request.owner = nil
+        _ = try? await call(request).checked()
+        return found
+    }
+
+    /// A computer by its ID, or its name whatever its case and apostrophes (James’s or James's).
+    private func named(_ name: String) async throws -> (computer: RemoteComputer, owner: HubUser?) {
+        let all = try await everyComputer()
+        if let id = UUID(uuidString: name), let found = all.first(where: { $0.computer.id == id }) { return found }
+        func plain(_ text: String) -> String { text.replacingOccurrences(of: "[’‘ʼ]", with: "'", options: .regularExpression).lowercased() }
+        let matches = all.filter { plain($0.computer.name) == plain(name) }
+        guard matches.count < 2 else { throw LinkError("More than one computer is named \(name); name it by its ID, from noodlectl computers list.") }
+        guard let found = matches.first else { throw LinkError("Noodle Computer has no computer named \(name).") }
+        return found
     }
 
     private func remember(_ computer: RemoteComputer) throws {

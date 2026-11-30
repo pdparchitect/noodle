@@ -10,6 +10,8 @@ import NoodleCore
 @MainActor public final class HubBrowsers {
     /// Called after grants change, so bots' skills follow.
     public var onAssignmentsChange: (() -> Void)?
+    /// Called with what to tell a bot whose browsers changed, so it knows to use them, or to stop.
+    public var onNote: ((_ bot: UUID, _ note: String) -> Void)?
 
     private let root: URL
     private let access: HubAccess
@@ -84,6 +86,7 @@ import NoodleCore
     public func delete(_ id: UUID, for user: HubUser) async throws {
         try owned(id, by: user)
         _ = try await call(BrowserRequest(.delete, browserID: id)).checked()
+        let before = registry
         var next = registry
         next.browsers.removeAll { $0.id == id }
         for key in next.agents.keys { next.agents[key]?.remove(id) }
@@ -91,6 +94,7 @@ import NoodleCore
         registry = next
         access.setOwner(nil, ofBrowser: id)
         publish()
+        tell(changedFrom: before)
     }
 
     /// A live view of a tab of one of the user's browsers: video down the socket, what the person
@@ -147,11 +151,26 @@ import NoodleCore
     public func assign(_ ids: Set<UUID>, to bot: UUID, for user: HubUser) throws {
         guard access.owner(ofBot: bot) == user.id else { throw LinkError("That bot is not yours.") }
         for id in ids { try owned(id, by: user) }
+        let before = registry
         var next = registry
         next.agents[bot.uuidString] = ids.isEmpty ? nil : ids
         try next.save(root: root)
         registry = next
         publish()
+        tell(changedFrom: before)
+    }
+
+    /// Tells each bot whose browsers differ from `before` what it was given and what it no longer has.
+    private func tell(changedFrom before: BrowserAssignments) {
+        guard let onNote else { return }
+        for key in Set(before.agents.keys).union(registry.agents.keys).sorted() {
+            guard let bot = UUID(uuidString: key) else { continue }
+            let had = before.assigned(to: bot), has = registry.assigned(to: bot)
+            guard had != has else { continue }
+            let note = ToolAssignmentNote.browsers(before: before.browsers.filter { had.contains($0.id) },
+                                                   after: registry.browsers.filter { has.contains($0.id) })
+            if let note { onNote(bot, note) }
+        }
     }
 
     public func assigned(to bot: UUID, for user: HubUser) -> Set<UUID> {

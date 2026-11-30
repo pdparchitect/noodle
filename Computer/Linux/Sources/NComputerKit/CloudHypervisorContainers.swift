@@ -268,6 +268,12 @@ enum ContainerDesktop {
         return current
     }
 
+    public func growDisk(_ computer: Computer, in folder: URL, to gibibytes: Int) async throws {
+        await stopping[computer.id]?.value
+        let upper = try ContainerDiskState.load(in: folder).directory(in: folder).appendingPathComponent("Upper.ext4")
+        try await Task.detached { try ContainerDisks.grow(upper, to: UInt64(gibibytes) * 1_073_741_824) }.value
+    }
+
     public func updateImage(_ computer: Computer, in folder: URL, progress: @escaping @MainActor (String) -> Void) async throws -> ImageUpdate {
         await stopping[computer.id]?.value
         guard let kernel, let hypervisor = ContainerTools.hypervisor(beside: ContainerTools.program, data: data) else {
@@ -359,6 +365,17 @@ enum ContainerDesktop {
 
 /// A Linux computer while it runs: its virtual machine, the workspace container in it, and clients' shells and files.
 @MainActor final class ContainerMachine: ComputerRun {
+    private var knownHome: String?
+    /// The computer's user's home, as its own shell has it.
+    func home() async throws -> String {
+        if let knownHome { return knownHome }
+        let output = ComputerOutput()
+        let result = try await run(#"printf '%s' "$HOME""#, [], output: output, timeout: 10)
+        let home = output.text()
+        guard result.code == 0, home.hasPrefix("/") else { throw ComputerBridgeError("The computer did not say where its home is.") }
+        knownHome = home
+        return home
+    }
     private let pod: LinuxPod
     private let guest: LinuxProcessConfiguration
     var onEnd: (() -> Void)?

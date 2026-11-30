@@ -13,7 +13,8 @@ import XCTest
 /// place, and a stand-in guest the agent's.
 @MainActor final class WindowsComputersTests: XCTestCase {
     private var data: URL!
-    private let peer = "uid:1000"
+    // The account running the tests, which ncomputerd takes for its administrator, as it does in CI as root.
+    private let peer = "uid:\(getuid())"
 
     override func setUp() async throws {
         data = FileManager.default.temporaryDirectory.appendingPathComponent("ncomputerd-\(UUID().uuidString)")
@@ -111,6 +112,14 @@ import XCTest
         XCTAssertEqual(received, 11)
         XCTAssertEqual(try Data(contentsOf: staged), Data("for Windows".utf8))
 
+        // ~ is Windows' home, as its agent says.
+        upload.transferID = UUID()
+        upload.path = "~/key.pem"
+        try Data("key".utf8).write(to: try ComputerTransferFiles.staging(root: transfers, id: upload.transferID!, create: true))
+        let landed = try await computers.handle(upload, peer: peer).path
+        XCTAssertEqual(landed, "/C/Users/agent/key.pem")
+        XCTAssertEqual(host.files["C:\\Users\\agent\\key.pem"], Data("key".utf8))
+
         // Stopping shuts Windows down.
         var stop = start
         stop.operation = .stop
@@ -207,6 +216,66 @@ import XCTest
         _ = try await computers.handle(change, peer: peer)
         XCTAssertEqual(host.grown, [size + 64])
         XCTAssertEqual(try computers.library.load().first?.diskGiB, size + 64)
+    }
+
+    /// Windows comes up running with no bot behind it, once installed or still running when ncomputerd starts again;
+    /// left unused, its bots are asked to stop it, as a computer a bot started and left is.
+    func testWindowsLeftRunningByItselfIsReportedToItsBots() async throws {
+        let host = StandInWindows()
+        var clock = Date()
+        let computers = try LinuxComputers(data: data, windows: host)
+        computers.now = { clock }
+        let made = try await create(computers)
+        try await waitUntil { host.isInstalling }
+        host.finish()
+        try await waitUntil { try await computers.handle(ComputerRequest(.list), peer: self.peer).computers?.first?.state == "Running" }
+        _ = try await computers.handle(ComputerRequest(.idle), peer: peer)  // Its install notice.
+        clock = clock.addingTimeInterval(31 * 60)
+        var told = try await computers.handle(ComputerRequest(.idle), peer: peer).idle ?? []
+        XCTAssertEqual(told.map(\.computerID), [made.id])
+        XCTAssertEqual(told.first?.assigned, true)
+        XCTAssertTrue(told.first?.note.hasPrefix("Build box has been running for 31 minutes") == true, told.first?.note ?? "")
+
+        // ncomputerd starts again; Windows ran on.
+        let again = try LinuxComputers(data: data, windows: host)
+        again.now = { clock }
+        clock = clock.addingTimeInterval(31 * 60)
+        told = try await again.handle(ComputerRequest(.idle), peer: peer).idle ?? []
+        XCTAssertEqual(told.map(\.computerID), [made.id])
+    }
+
+    /// Windows runs on while ncomputerd restarts; the next call reaches it again, as start would, rather than calling it
+    /// stopped while it runs.
+    func testWindowsStillRunningAfterARestartIsReachedAgain() async throws {
+        let host = StandInWindows()
+        let first = try LinuxComputers(data: data, windows: host)
+        let made = try await create(first)
+        try await waitUntil { host.isInstalling }
+        host.finish()
+        try await waitUntil { try await first.handle(ComputerRequest(.list), peer: self.peer).computers?.first?.state == "Running" }
+
+        let again = try LinuxComputers(data: data, windows: host)
+        var open = ComputerRequest(.terminalOpen, computerID: made.id)
+        open.agentID = UUID()
+        let terminal = try await again.handle(open, peer: peer).terminalID
+        XCTAssertNotNil(terminal)
+        XCTAssertEqual(host.started, 0, "Reached, not started again")
+    }
+
+    /// Only ncomputerd judges an installation under way: ncomputerctl, which reads the computers without running any,
+    /// leaves it be rather than calling it stopped and telling its bots it failed.
+    func testOnlyNcomputerdJudgesAnInstallationUnderWay() async throws {
+        let host = StandInWindows()
+        let computers = try LinuxComputers(data: data, windows: host)
+        let made = try await create(computers)
+        try await waitUntil { host.isInstalling }
+
+        let administrator = try LinuxComputers(data: data)
+        XCTAssertEqual(try administrator.library.load().first?.id, made.id)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: computers.library.directory(for: made.id).appendingPathComponent("failed").path))
+        let told = try await administrator.handle(ComputerRequest(.idle), peer: peer).idle ?? []
+        XCTAssertEqual(told.count, 0, "Its bots are not told it failed")
+        host.finish()
     }
 
     func testAnInstallationThatFailsSaysWhy() async throws {

@@ -164,6 +164,29 @@ import XCTest
         XCTAssertEqual(renamed.name, "Office")
     }
 
+    /// A bot given one of its person's browsers is woken to hear it, and again when the browser is deleted.
+    func testABotIsWokenWhenItIsGivenABrowserOrLosesIt() async throws {
+        let (hub, ada, _) = try hub()
+        let alfred = try hub.bots.create(LinkBotDraft(name: "Alfred", provider: "claude-code"), for: ada)
+        let made = try await hub.browsers.create(BrowserDraft(name: "Work"), for: ada)
+
+        try hub.browsers.assign([made.id], to: alfred.id, for: ada)
+        var notes: [String] = []
+        for _ in 0..<50 where notes.isEmpty {
+            try await Task.sleep(for: .milliseconds(20))
+            notes = try hub.repository.listWakes(agentID: alfred.id).due.map(\.note)
+        }
+        XCTAssertTrue(notes.first?.contains("You were given the browser Work.") == true, "\(notes)")
+
+        try await hub.browsers.delete(made.id, for: ada)
+        notes = []
+        for _ in 0..<50 where notes.isEmpty {
+            try await Task.sleep(for: .milliseconds(20))
+            notes = try hub.repository.listWakes(agentID: alfred.id).due.map(\.note)
+        }
+        XCTAssertTrue(notes.first?.contains("You no longer have the browser Work") == true, "\(notes)")
+    }
+
     func testOnlyItsOwnerUsesOrDeletesABrowser() async throws {
         let (hub, ada, bob) = try hub()
         let made = try await hub.browsers.create(BrowserDraft(name: "Work"), for: ada)

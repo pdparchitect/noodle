@@ -65,7 +65,7 @@ import Glibc
         // Windows' own first start, then the first sign-in that sets up Noodle Computer's agent.
         let agent = try await reach(machine, within: .seconds(60 * 60))
         try? FileManager.default.removeItem(at: answers)
-        return agent
+        return try await settle(agent, machine)
     }
 
     /// Makes the base unless a current one is there; a second computer made meanwhile waits for the same one.
@@ -157,7 +157,34 @@ import Glibc
         guard let firmware = WindowsFirmware.find(data: data) else { throw ComputerError(unavailable() ?? "Windows cannot run here.") }
         let machine = try prepare(computer, in: folder, firmware: firmware)
         try await launch(machine, installing: nil)
-        return try await reach(machine, within: Self.agentWait)
+        return try await settle(try await reach(machine, within: Self.agentWait), machine)
+    }
+
+    /// Windows on firmware it has not run on before keeps the display layout of the last, as a base installed at
+    /// 800x600 does on firmware that shows 1280x800: its desktop takes part of the screen. Its layout is cleared once
+    /// and Windows restarted, so it fills the screen; then the firmware is remembered.
+    private func settle(_ agent: WindowsAgent, _ machine: WindowsMachine) async throws -> WindowsAgent {
+        guard machine.firmware.isNew(to: machine.folder) else { return agent }
+        do {
+            let (output, status) = try await agent.run(WindowsDisplay.clearLayout)
+            print("ncomputerd: Windows on new firmware: its display layout was cleared (\(status)): \(output.trimmingCharacters(in: .whitespacesAndNewlines))")
+            try await agent.restart()
+        } catch {
+            // Its desktop stays as it is, in part of the screen; nothing else depends on it.
+            print("ncomputerd: could not clear Windows' display layout: \(error.localizedDescription)")
+            return agent
+        }
+        try? machine.firmware.remember(in: machine.folder)
+        // The connection stays open through Windows' restart, and its agent says hello again on it, as on the Mac;
+        // QEMU takes no second one meanwhile.
+        let deadline = ContinuousClock.now + Self.agentWait
+        while ContinuousClock.now < deadline {
+            guard isRunning(in: machine.folder) else { throw ComputerError("Windows stopped.") }
+            if agent.hello != nil { return agent }
+            agent.ping()
+            try await Task.sleep(for: .seconds(3))
+        }
+        throw ComputerError("Windows restarted to fill its screen, but Noodle Computer's agent in it did not answer. Stop the computer and start it again.")
     }
 
     public func awaitInstallation(in folder: URL) async throws -> WindowsAgent {
@@ -273,13 +300,13 @@ import Glibc
     private func media(progress: @escaping @MainActor (String) -> Void, windows wanted: Bool) async throws -> (windows: URL?, drivers: URL) {
         try FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: true)
         let drivers = downloads.appendingPathComponent("virtio-win.iso")
-        if !FileManager.default.fileExists(atPath: drivers.path) {
+        if !Self.usable(drivers) {
             progress("Downloading Windows drivers")
             try await download(Self.drivers, to: drivers, size: nil, progress: { _ in })
         }
         guard wanted else { return (nil, drivers) }
         let discs = ((try? FileManager.default.contentsOfDirectory(at: downloads, includingPropertiesForKeys: nil)) ?? [])
-            .filter { $0.pathExtension == "iso" && $0.lastPathComponent != drivers.lastPathComponent }
+            .filter { $0.pathExtension == "iso" && $0.lastPathComponent != drivers.lastPathComponent && Self.usable($0) }
         if let windows = discs.sorted(by: { $0.lastPathComponent > $1.lastPathComponent }).first { return (windows, drivers) }
 
         progress("Downloading Windows")
@@ -364,6 +391,14 @@ import Glibc
         }
     }
 
+    /// Whether a download is there to use. One left as a link to a file that has gone, as when the folder it pointed into
+    /// was removed, is not, and the link goes, so a new download can take its name.
+    nonisolated static func usable(_ file: URL) -> Bool {
+        if FileManager.default.fileExists(atPath: file.path) { return true }
+        if (try? FileManager.default.destinationOfSymbolicLink(atPath: file.path)) != nil { try? FileManager.default.removeItem(at: file) }
+        return false
+    }
+
     // MARK: Programs
 
     static func program(_ name: String) -> String? {
@@ -436,7 +471,7 @@ import Glibc
     }
 
     /// A connection to a local socket, or nil while nothing listens there.
-    static func connectSocket(_ path: URL) -> Int32? {
+    nonisolated static func connectSocket(_ path: URL) -> Int32? {
         let fd = socket(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0)
         guard fd >= 0 else { return nil }
         var address = sockaddr_un()
@@ -444,10 +479,15 @@ import Glibc
         let bytes = Array(path.path.utf8)
         guard bytes.count < MemoryLayout.size(ofValue: address.sun_path) else { close(fd); return nil }
         withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: bytes) }
+        // Never waits: QEMU takes one connection at a time, and while its queue is full a connect would block
+        // whatever called it, all of ncomputerd's work with it. Not now is said at once, and tried again later.
+        let flags = fcntl(fd, F_GETFL)
+        _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK)
         let connected = withUnsafePointer(to: &address) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Glibc.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
         }
         guard connected == 0 else { close(fd); return nil }
+        _ = fcntl(fd, F_SETFL, flags)
         _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
         return fd
     }
