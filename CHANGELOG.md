@@ -24,6 +24,8 @@ All notable changes to Noodle are documented here, following
 - A row in the sidebar shows when its last message came, as its place in the list does, instead of when the group was last edited.
 - Bots know a computer that is still being made or installing is busy, and are told when one assigned to them finishes installing, rather than checking on it.
 - Bots' Computer instructions say Windows also runs on a Linux Noodle Server, not only on a Mac with macOS 27.
+- In a group, messages from a bot you deleted, or one no longer on its Hub, show a gray picture, named "Deleted bot" when you point at it, instead of no picture.
+- A link card whose page has only a square picture, such as GitHub's logo, shows it whole in the middle of the card instead of blown up and cut off.
 
 ### Security
 

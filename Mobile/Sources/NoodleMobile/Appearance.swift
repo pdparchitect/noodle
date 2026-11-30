@@ -415,6 +415,13 @@ struct PersonAvatar: View {
         .clipShape(Circle())
         .accessibilityHidden(true)
     }
+
+    /// A bot no longer on this Hub, beside what it wrote: its initials when its name is known, or else a person, on gray.
+    static func departed(name: String? = nil, size: CGFloat) -> some View {
+        let initials = name.map(LinkAvatar.initials(of:)).flatMap { $0.isEmpty ? nil : $0 }
+        return PersonAvatar(name: name ?? "", avatar: initials == nil ? LinkAvatar(symbol: "person.fill") : nil, size: size)
+            .grayscale(1)
+    }
 }
 
 /// Edits this user's picture on a Hub, as everyone there sees it: a photo, or a symbol or their

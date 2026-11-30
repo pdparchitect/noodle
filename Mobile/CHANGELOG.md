@@ -9,6 +9,13 @@
 ### Fixed
 
 - New Computer and New Browser for a bot on a Noodle Hub that keeps no computers or browsers, such as Noodle Server, say so and can't be filled in.
+- In a group, messages from a bot no longer on the Hub, deleted or moved to another, show a gray picture and the name "Deleted bot" instead of no picture or name.
+- A link card whose page has only a square picture, such as GitHub's logo, shows it whole in the middle of the card instead of blown up and cut off.
+
+### What to Test
+
+- Delete a bot that wrote in a group, then open the group. Its messages show a gray picture with a person, and "Deleted bot" over them.
+- Send a link whose page has a square picture or logo. The card shows it whole in the middle; a page with a wide picture still fills the card.
 
 ## [0.61.2] - 2026-11-27
 
