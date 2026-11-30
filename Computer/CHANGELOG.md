@@ -17,7 +17,7 @@
 - On Linux, ncomputerd and `ncomputerctl` read `ncomputerd.yaml` only when nobody but ncomputerd's account and root can change it or a folder above it, so another account can't point it elsewhere or add itself to its clients.
 - On Linux, making a Windows computer no longer fails with "A file with the same name already exists" when a downloaded disc it kept is a link to a file that has since gone; it downloads the disc again.
 - While a Linux computer's image is unpacked, its progress says "Preparing the image…" rather than still "Checking and downloading the current image…".
-- Copying a large file to or from a Shell or Desktop computer, in Files or by a bot, no longer fails after five minutes: a larger file gets longer, enough for one of 8 GB.
+- Copying a large file to or from a Shell or Desktop computer, in Files or by a bot, no longer fails after five minutes, or after ten for a bot: a larger file gets longer, enough for one of 8 GB.
 - Upgrading a computer's image checks the new image without its network or desktop, so the check is quicker and a network problem no longer fails the upgrade.
 - Upgrading a running computer whose image is already current leaves it running, instead of stopping it and starting it again.
 - Bots can copy files to and from a Windows computer with paths written as Windows writes them, such as C:\Users\NAME\a.txt or C:/Users/NAME/a.txt, as well as /C/Users/NAME/a.txt.

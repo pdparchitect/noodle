@@ -1,3 +1,4 @@
+import ComputerBridge
 import XCTest
 @testable import ComputerEngine
 @testable import NoodleComputer
@@ -18,6 +19,8 @@ final class FileBrowserTests: XCTestCase {
         XCTAssertEqual(GuestFiles.transferTimeout(100 * 1_048_576), 300)
         XCTAssertEqual(GuestFiles.transferTimeout(1024 * 1_048_576), 1024)
         XCTAssertEqual(GuestFiles.transferTimeout(8 * 1024 * 1_048_576), 8192, "8 GB at 1 MB/s")
+        // A bot's transfer waits on the connection: it must not give up before the largest file has moved.
+        XCTAssertGreaterThan(Int64(ComputerOperation.fileUpload.timeout), GuestFiles.transferTimeout(8 * 1024 * 1_048_576))
     }
 
     func testEmptyFolderExplainsWhyNothingIsShown() {
