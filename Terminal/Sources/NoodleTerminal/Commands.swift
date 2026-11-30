@@ -16,10 +16,10 @@ extension App {
                     options: { [unowned self] in rows.map { Picker.Item(id: Self.itemID($0.id), label: $0.thread.name, detail: Self.kind(of: $0, among: hubs)) } }) {
                 [unowned self] in switchTo($0)
             },
-            Command(name: "bots", summary: "Choose a bot", isAvailable: { [unowned self] in rows.contains { $0.thread.bot != nil } }) {
+            Command(name: "bot", summary: "Choose a bot", isAvailable: { [unowned self] in rows.contains { $0.thread.bot != nil } }) {
                 [unowned self] _ in showThreads("bots", groups: false)
             },
-            Command(name: "groups", summary: "Choose a group", isAvailable: { [unowned self] in rows.contains { $0.thread.group != nil } }) {
+            Command(name: "group", summary: "Choose a group", isAvailable: { [unowned self] in rows.contains { $0.thread.group != nil } }) {
                 [unowned self] _ in showThreads("groups", groups: true)
             },
             Command(name: "search", argument: "text", summary: "Find bots, groups and messages", fills: true, isAvailable: { [unowned self] in !hubs.chats.isEmpty }) {
@@ -88,10 +88,10 @@ extension App {
             Command(name: "symbol", argument: "name", summary: "Choose the bot's symbol, such as sparkles", isAvailable: ownBot) {
                 [unowned self] in changeSymbol($0)
             },
-            Command(name: "members", summary: "Choose the group's bots", isAvailable: isGroup) { [unowned self] _ in changeMembers() },
-            Command(name: "tools", summary: "Choose the tools the bot can use", isAvailable: ownBot) { [unowned self] _ in chooseTools(.connection) },
-            Command(name: "computers", summary: "Choose the computers the bot can use", isAvailable: ownBot) { [unowned self] _ in chooseTools(.computer) },
-            Command(name: "browsers", summary: "Choose the browsers the bot can use", isAvailable: ownBot) { [unowned self] _ in chooseTools(.browser) },
+            Command(name: "member", summary: "Choose the group's bots", isAvailable: isGroup) { [unowned self] _ in changeMembers() },
+            Command(name: "tool", summary: "Choose the tools the bot can use", isAvailable: ownBot) { [unowned self] _ in chooseTools(.connection) },
+            Command(name: "computer", summary: "Choose the computers the bot can use", isAvailable: ownBot) { [unowned self] _ in chooseTools(.computer) },
+            Command(name: "browser", summary: "Choose the browsers the bot can use", isAvailable: ownBot) { [unowned self] _ in chooseTools(.browser) },
             Command(name: "share", summary: "Choose who else on the Hub can talk to the bot",
                     isAvailable: { [unowned self] in ownedBot?.row.chats.canShareBots == true }) {
                 [unowned self] _ in share()
@@ -109,7 +109,7 @@ extension App {
             },
             Command(name: "delete", summary: "Delete it from the Hub for all your devices", isAvailable: ownThread) { [unowned self] _ in delete() },
             Command(name: "join", argument: "link", summary: "Join a Hub with an invitation link or code", fills: true) { [unowned self] in join($0) },
-            Command(name: "hubs", summary: "Your Hubs: whether they're connected, how groups notify you, leaving",
+            Command(name: "hub", summary: "Your Hubs: whether they're connected, how groups notify you, leaving",
                     isAvailable: { [unowned self] in !hubs.chats.isEmpty }) {
                 [unowned self] _ in showHubs()
             },
@@ -117,7 +117,7 @@ extension App {
                     isAvailable: { [unowned self] in hubs.chats.contains { $0.pairing.status?.canPairDevices == true } }) {
                 [unowned self] _ in pairDevice()
             },
-            Command(name: "users", summary: "Manage the people on your Hub",
+            Command(name: "user", summary: "Manage the people on your Hub",
                     isAvailable: { [unowned self] in hubs.chats.contains { $0.pairing.status?.isAdmin == true } }) {
                 [unowned self] _ in manageUsers()
             },
@@ -129,14 +129,14 @@ extension App {
     /// Why a command does nothing where it was typed.
     static func unavailable(_ name: String) -> String {
         switch name {
-        case "switch", "bots", "groups", "archive": "There are no bots or groups yet: /new bot"
-        case "search", "new", "hubs": "Join a Hub first: paste an invitation link or code."
+        case "switch", "bot", "group", "archive": "There are no bots or groups yet: /new bot"
+        case "search", "new", "hub": "Join a Hub first: paste an invitation link or code."
         case "earlier": "All the messages are shown."
         case "space": "You have one Hub; /join adds another."
         case "pin": "It's pinned already."
         case "unpin": "It isn't pinned."
         case "archived": "Nothing is archived."
-        case "notify", "members": "/\(name) is for groups."
+        case "notify", "member": "/\(name) is for groups."
         case "copy", "react", "open", "save": "There are no messages yet."
         case "retry": "Only the newest message, if it wasn't delivered, can be sent again."
         case "discard": "Only a message that wasn't delivered can be deleted here."
@@ -147,7 +147,7 @@ extension App {
         case "organize": "Only a ready bot can organize."
         case "kick": "Only a bot that stopped or waits for a kick can be kicked."
         case "pair": "Your Hub doesn't let you pair devices."
-        case "users": "Only a Hub's admins manage its users."
+        case "user": "Only a Hub's admins manage its users."
         default: "Only your own bots and groups can be changed."
         }
     }
