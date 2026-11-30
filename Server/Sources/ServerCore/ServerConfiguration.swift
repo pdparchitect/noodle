@@ -66,6 +66,16 @@ public struct ServerConfiguration: Equatable, Sendable {
         public var plan: String
         public var isAdmin: Bool
         public var canPairDevices: Bool
+        /// Computers ncomputerd keeps that are lent to this person, by their names there.
+        public var computers: [String]
+
+        public init(name: String, plan: String, isAdmin: Bool, canPairDevices: Bool, computers: [String] = []) {
+            self.name = name
+            self.plan = plan
+            self.isAdmin = isAdmin
+            self.canPairDevices = canPairDevices
+            self.computers = computers
+        }
     }
 
     #if os(macOS)
@@ -174,11 +184,12 @@ public struct ServerConfiguration: Equatable, Sendable {
 
         users = try Self.named(settings["users"], at: "users", expected: "expected each user by name, with their settings.").map { name, node in
             let path = "users.\(name)"
-            let user = try Self.settings(node, at: path, known: ["plan", "admin", "pair-devices"])
+            let user = try Self.settings(node, at: path, known: ["plan", "admin", "pair-devices", "computers"])
             return User(name: name,
                         plan: try user["plan"].map { try Self.text($0, at: "\(path).plan") } ?? Self.defaultPlan,
                         isAdmin: try user["admin"].map { try Self.flag($0, at: "\(path).admin") } ?? false,
-                        canPairDevices: try user["pair-devices"].map { try Self.flag($0, at: "\(path).pair-devices") } ?? false)
+                        canPairDevices: try user["pair-devices"].map { try Self.flag($0, at: "\(path).pair-devices") } ?? false,
+                        computers: try user["computers"].map { try Self.list($0, at: "\(path).computers") } ?? [])
         }
     }
 
@@ -212,6 +223,9 @@ public struct ServerConfiguration: Equatable, Sendable {
         let planNames = Set(plans.map(\.name) + [Self.defaultPlan])
         for user in users where !planNames.contains(user.plan) {
             problems.append("users.\(user.name).plan: there is no plan named \(user.plan).")
+        }
+        for user in users where computers == nil && !user.computers.isEmpty {
+            problems.append("users.\(user.name).computers: the server lends computers only with a computers section.")
         }
         return problems
     }

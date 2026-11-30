@@ -105,6 +105,20 @@ import NoodleCore
         return changed
     }
 
+    /// Every computer the provider serves, whoever it is kept for, as when a server's file lends some by name.
+    public func available() async throws -> [RemoteComputer] {
+        try await call(ComputerRequest(.list)).checked().computers ?? []
+    }
+
+    /// Lends the user a computer the Hub did not make, such as one a server's file names. It reaches no bot until
+    /// the user assigns it.
+    public func adopt(_ computer: RemoteComputer, for user: HubUser) throws {
+        guard access.owner(ofComputer: computer.id) != user.id || !registry.computers.contains(where: { $0.id == computer.id }) else { return }
+        try remember(computer)
+        access.setOwner(user, ofComputer: computer.id)
+        publish()
+    }
+
     /// Moves one of the user's computers to the Trash on the Hub's Mac; its bots lose it.
     public func delete(_ id: UUID, for user: HubUser) async throws {
         try owned(id, by: user)

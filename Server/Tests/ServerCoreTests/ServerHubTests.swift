@@ -96,6 +96,54 @@ import XCTest
         guard case .computers(let computers) = try await device.request(.computers) else { return XCTFail("no computers") }
         XCTAssertEqual(computers, [])
     }
+
+    /// A computer the file lends someone reaches their devices, kept for them, so they can give it to their bots.
+    func testAComputerTheFileLendsSomeoneIsTheirs() async throws {
+        let root = URL(fileURLWithPath: "/tmp/noodled-\(UUID().uuidString.prefix(8))")
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let socket = root.appendingPathComponent("c.sock")
+        let windows = RemoteComputer(id: UUID(), name: "Windows", kind: "SSH", state: "Stopped", symbol: "network")
+        let owners = OwnersSeen()
+        let provider = try ComputerConnectionServer(socket: socket, authenticate: { try ComputerConnection.authenticatePeer($0, users: [getuid()]) }) { request, _ in
+            var response = ComputerResponse()
+            response.capabilities = ComputerCapabilities()
+            if request.operation == .list, request.capabilitiesOnly != true {
+                response.computers = [windows, RemoteComputer(id: UUID(), name: "Someone else's", kind: "SSH", state: "Stopped", symbol: "network")]
+            }
+            if request.operation == .setOwner { owners.append(request.owner?.name) }
+            return response
+        }
+        addTeardownBlock { withExtendedLifetime(provider) {} }
+        let account = try XCTUnwrap(getpwuid(getuid())).pointee.pw_name.map { String(cString: $0) } ?? ""
+        var configuration = try ServerConfiguration(yaml: """
+        data: \(root.appendingPathComponent("Data").path)
+        computers:
+          socket: \(socket.path)
+          account: \(account)
+        users:
+          Ada:
+            computers: [windows]
+          Bob: {}
+        """)
+        configuration.port = 0
+        let hub = try ServerHub(configuration: configuration, listen: QUICListener.listen(certificates: root.appendingPathComponent("Certificates")))
+        try await hub.start()
+        addTeardownBlock { await MainActor.run { hub.stop() } }
+        guard case .listening = hub.link.state else { throw XCTSkip("Could not listen: \(hub.link.state)") }
+
+        let ada = try XCTUnwrap(hub.access.users.first { $0.name == "Ada" })
+        let bob = try XCTUnwrap(hub.access.users.first { $0.name == "Bob" })
+        for _ in 0..<100 where hub.computers?.computers(for: ada).isEmpty != false { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(hub.computers?.computers(for: ada).map(\.name), ["Windows"], "Matched by name whatever its case")
+        XCTAssertEqual(hub.computers?.computers(for: bob).map(\.name), [])
+        let device = HubPairing(directory: root.appendingPathComponent("Device"), deviceName: "Mac")
+        await device.join(hub.link.invite(ada).url().absoluteString)
+        guard case .computers(let computers) = try await device.request(.computers) else { return XCTFail("no computers") }
+        XCTAssertEqual(computers.map(\.name), ["Windows"])
+        for _ in 0..<100 where owners.all.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(Set(owners.all), ["Ada"], "ncomputerd is told whom it is kept for, and only that")
+    }
     #endif
 
     /// Whoever looks after the server finds in its log who paired, connected and left, what was refused, and
@@ -239,6 +287,14 @@ import XCTest
             XCTAssertEqual(error.localizedDescription, "This Noodle Hub does not keep computers.")
         }
     }
+}
+
+/// The owners a stand-in ncomputerd was told of.
+private final class OwnersSeen: @unchecked Sendable {
+    private let lock = NSLock()
+    private var names: [String?] = []
+    func append(_ name: String?) { lock.withLock { names.append(name) } }
+    var all: [String?] { lock.withLock { names } }
 }
 
 /// Lines the Hub wrote to its log, as a test reads them.
