@@ -25,6 +25,8 @@ import NoodleRuntime
     public let link: HubLinkService
     private let repository: WorkspaceRepository
     let runtime: AgentRuntimeCoordinator
+    /// The file it started with, for what noodlectl asks of its logins.
+    let configuration: ServerConfiguration
     private let usage: UsageHistory
     private let tokenLimits: HubTokenLimits
     /// Which group each bot runs in, for the file's limits.
@@ -37,6 +39,7 @@ import NoodleRuntime
     /// `groups` are where bots are held to the file's limits, made ready before anything starts; nil without any.
     public init(configuration: ServerConfiguration, listen: @escaping LinkListen, groups: BotGroups? = nil) throws {
         let root = configuration.data
+        self.configuration = configuration
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         repository = WorkspaceRepository(rootURL: root, launcherExecutableURL: HarnessSandbox.messenger)
         try repository.prepare()

@@ -40,7 +40,27 @@ public enum ServerAdminCommands {
         return 0
     }
 
-    /// `login <harness> [--profile <name>]`: the harness's own sign-in, in this terminal, as the account the server
+    /// `harnesses list`: each login the file names, signed in or how to sign it in, the plans lending it, and from
+    /// the running server how much of its subscription it has used; without one, the rest.
+    public static func harnesses(_ file: URL) -> Int32 {
+        guard let configuration = Self.configuration(file) else { return 1 }
+        let statuses: [ServerLoginStatus]
+        if let running = try? ServerControl.harnesses(socket: configuration.socket) {
+            statuses = running
+        } else {
+            do {
+                statuses = try ServerHarnesses.statuses(configuration: configuration,
+                    logins: ServerLogins(configuration: configuration, profiles: HarnessProfileStore(root: configuration.data)), usage: nil)
+            } catch {
+                print(error.localizedDescription)
+                return 1
+            }
+        }
+        if statuses.isEmpty { print("\(file.path) names no harnesses.") } else { print(ServerHarnesses.text(statuses)) }
+        return 0
+    }
+
+    /// `harnesses login <harness> [--profile <name>]`: the harness's own sign-in, in this terminal, as the account the server
     /// runs as, so the server can read what it writes.
     public static func login(_ arguments: [String], file: URL) -> Int32 {
         var options = arguments
@@ -55,7 +75,7 @@ public enum ServerAdminCommands {
         }
         guard options.count == 1, let provider = HarnessProvider(rawValue: options[0] == "claude" ? "claude-code" : options[0]),
               ServerConfiguration.supported.contains(provider) else {
-            FileHandle.standardError.write(Data("noodlectl login needs claude-code or codex.\n".utf8))
+            FileHandle.standardError.write(Data("noodlectl harnesses login needs claude-code or codex; noodlectl harnesses list shows each login.\n".utf8))
             return 64
         }
         guard let configuration = Self.configuration(file) else { return 1 }
@@ -66,7 +86,7 @@ public enum ServerAdminCommands {
         // Logins signed in by another account, such as root, would be out of the server's reach.
         if let owner = (try? FileManager.default.attributesOfItem(atPath: configuration.data.path))?[.ownerAccountID] as? NSNumber,
            owner.uint32Value != getuid() {
-            print("Sign in as the account noodled runs as, which owns \(configuration.data.path), such as: sudo -u noodled noodlectl login \(provider.rawValue)")
+            print("Sign in as the account noodled runs as, which owns \(configuration.data.path), such as: sudo -u noodled noodlectl harnesses login \(provider.rawValue)")
             return 1
         }
         do {

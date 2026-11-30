@@ -3,7 +3,7 @@ import NoodleCore
 @testable import ServerCore
 import XCTest
 
-/// Each harness, and each of its profiles, has one login on the server, signed in with `noodlectl login`.
+/// Each harness, and each of its profiles, has one login on the server, signed in with `noodlectl harnesses login`.
 /// A bot works on its own copy of the login its plan lends it.
 final class ServerLoginsTests: XCTestCase {
     private var root: URL!
@@ -27,7 +27,7 @@ final class ServerLoginsTests: XCTestCase {
       codex: /usr/local/bin/codex
     """)
 
-    /// What `noodlectl login` signs in, as the harness keeps it in the login's own folder.
+    /// What `noodlectl harnesses login` signs in, as the harness keeps it in the login's own folder.
     private func signIn(_ provider: HarnessProvider, profile: String? = nil) throws {
         let login = try logins.login(provider, profile: profile)
         let account = logins.profiles.accountHome(login)
@@ -95,18 +95,18 @@ final class ServerLoginsTests: XCTestCase {
     func testABotOnALoginNobodySignedInToSaysHowToSignIn() throws {
         XCTAssertThrowsError(try logins.prepare(.claudeCode, login: try logins.login(.claudeCode, profile: "Work"), workspace: workspace)) {
             XCTAssertEqual($0.localizedDescription,
-                           "Nobody has signed in to Claude Code's Work profile on this server. Run: noodlectl login claude-code --profile Work")
+                           "Nobody has signed in to Claude Code's Work profile on this server. Run: noodlectl harnesses login claude-code --profile Work")
         }
         XCTAssertThrowsError(try logins.prepare(.codex, login: try logins.login(.codex, profile: nil), workspace: workspace)) {
-            XCTAssertEqual($0.localizedDescription, "Nobody has signed in to Codex on this server. Run: noodlectl login codex")
+            XCTAssertEqual($0.localizedDescription, "Nobody has signed in to Codex on this server. Run: noodlectl harnesses login codex")
         }
     }
 
     func testACheckListsTheLoginsNobodySignedInTo() throws {
         XCTAssertEqual(logins.unsigned(), [
-            "Nobody has signed in to Claude Code on this server. Run: noodlectl login claude-code",
-            "Nobody has signed in to Claude Code's Work profile on this server. Run: noodlectl login claude-code --profile Work",
-            "Nobody has signed in to Codex on this server. Run: noodlectl login codex",
+            "Nobody has signed in to Claude Code on this server. Run: noodlectl harnesses login claude-code",
+            "Nobody has signed in to Claude Code's Work profile on this server. Run: noodlectl harnesses login claude-code --profile Work",
+            "Nobody has signed in to Codex on this server. Run: noodlectl harnesses login codex",
         ])
         try signIn(.claudeCode)
         try signIn(.claudeCode, profile: "Work")

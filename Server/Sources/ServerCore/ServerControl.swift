@@ -9,6 +9,7 @@ import WinSDK
 import Foundation
 import HubCore
 import HubWire
+import NoodleCore
 
 /// What the server's own account asks the running server for, such as an invitation, which lives only in
 /// its memory. The socket is where the file says, and only that account and root are answered, as the kernel says
@@ -18,6 +19,8 @@ import HubWire
     private struct Request: Codable {
         var invite: String?
         var computers: ComputersRequest?
+        /// Asks for every login the file names, with its usage.
+        var harnesses: Bool?
     }
     private struct ComputersRequest: Codable {
         enum Action: String, Codable { case list, lend, `return` }
@@ -30,6 +33,7 @@ import HubWire
         var error: String?
         var computers: [Computer]?
         var message: String?
+        var logins: [ServerLoginStatus]?
     }
 
     /// A computer as noodlectl lists it: whose it is on this Hub, if anyone's.
@@ -91,6 +95,16 @@ import HubWire
             return Reply(link: hub.link.invite(user).url().absoluteString)
         }
         if let asked = request.computers { return await answer(asked) }
+        if request.harnesses == true {
+            let runtime = hub.runtime
+            do {
+                return Reply(logins: try ServerHarnesses.statuses(
+                    configuration: hub.configuration,
+                    logins: ServerLogins(configuration: hub.configuration, profiles: HarnessProfileStore(root: hub.configuration.data)),
+                    usage: .init(windows: { runtime.subscriptionUsage.usage($0, profile: $1)?.current(at: Date()) ?? [] },
+                                 returns: { runtime.usageReturns($0, profile: $1) })))
+            } catch { return Reply(error: error.localizedDescription) }
+        }
         return Reply(error: "noodled did not understand the request.")
     }
 
@@ -370,6 +384,13 @@ import HubWire
     public nonisolated static func computers(socket: URL) throws -> [Computer] {
         let reply = try ask(Request(computers: ComputersRequest(action: .list)), socket: socket)
         if let computers = reply.computers { return computers }
+        throw ServerControlError(reply.error ?? "noodled did not answer.")
+    }
+
+    /// Every login the server's file names, with what the running server knows of its usage.
+    public nonisolated static func harnesses(socket: URL) throws -> [ServerLoginStatus] {
+        let reply = try ask(Request(harnesses: true), socket: socket)
+        if let logins = reply.logins { return logins }
         throw ServerControlError(reply.error ?? "noodled did not answer.")
     }
 

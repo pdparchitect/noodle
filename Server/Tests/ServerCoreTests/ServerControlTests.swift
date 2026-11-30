@@ -93,6 +93,29 @@ import WinSDK
         #endif
     }
 
+    /// The running server lists each login the file names, with what it knows of their usage.
+    func testTheRunningServerListsItsLogins() async throws {
+        let other = URL(fileURLWithPath: "/tmp/nd-\(UUID().uuidString.prefix(8))")
+        addTeardownBlock { try? FileManager.default.removeItem(at: other) }
+        let configuration = try ServerConfiguration(yaml: """
+        data: \(other.path)
+        harnesses:
+          codex: { path: /bin/sh, profiles: [Work] }
+        plans:
+          Family:
+            harnesses: [codex/Work]
+        """)
+        let hub = try ServerHub(configuration: configuration, listen: { _, _, _, _ in throw LinkError("not listening") })
+        let socket = other.appendingPathComponent("noodled.sock")
+        let control = ServerControl(hub: hub, socket: socket)
+        try control.start()
+        addTeardownBlock { @MainActor in control.stop() }
+        let listed = try await Task.detached { try ServerControl.harnesses(socket: socket) }.value
+        XCTAssertEqual(listed.map(\.name), ["codex", "codex/Work"])
+        XCTAssertEqual(listed.map(\.plans), [[], ["Family"]])
+        XCTAssertEqual(listed.map(\.windows), [[], []], "From the running server, which has heard of no usage yet")
+    }
+
     func testSomeoneNotInTheFileIsNotInvited() async {
         do {
             _ = try await invite("Zed")

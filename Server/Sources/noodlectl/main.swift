@@ -12,7 +12,9 @@ Manages a Noodle Server. Run it as the account noodled runs as.
 COMMANDS:
   check                                 Reads the configuration, reports every problem in it, and lists the
                                         logins nobody has signed in to yet.
-  login <harness>                       Signs the server in to claude-code or codex, with the harness's own sign-in.
+  harnesses list                        Lists each harness and profile: signed in or not, the plans lending it, and
+                                        while noodled runs, how much of each usage window it has used.
+  harnesses login <harness>             Signs the server in to claude-code or codex, with the harness's own sign-in.
                                         --profile <name>  Signs in that profile of the harness instead.
   invite <user>                         Prints a link that pairs one device for someone in the configuration.
                                         --qr          Also draws the link's QR code, for a phone to scan.
@@ -41,9 +43,11 @@ if let index = arguments.firstIndex(of: "--config") {
 guard let command = arguments.first, !["help", "--help", "-h"].contains(command) else { print(usage); exit(0) }
 
 // These read the file alone, whether or not noodled is running.
-switch command {
-case "check": exit(ServerAdminCommands.check(file))
-case "login": exit(ServerAdminCommands.login(Array(arguments.dropFirst()), file: file))
+switch (command, arguments.dropFirst().first) {
+case ("check", _): exit(ServerAdminCommands.check(file))
+case ("harnesses", "list"?): exit(ServerAdminCommands.harnesses(file))
+case ("harnesses", "login"?): exit(ServerAdminCommands.login(Array(arguments.dropFirst(2)), file: file))
+case ("harnesses", _): fail("Use noodlectl harnesses list or login.", code: 64)
 default: break
 }
 

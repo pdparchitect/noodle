@@ -132,11 +132,18 @@ It lists every mistake with where it is in the file, and the logins nobody has s
 Sign the server in to each harness, and to each profile, as the `noodled` account:
 
 ```
-sudo -u noodled noodlectl login claude-code
-sudo -u noodled noodlectl login codex --profile Work
+sudo -u noodled noodlectl harnesses login claude-code
+sudo -u noodled noodlectl harnesses login codex --profile Work
 ```
 
 Each runs the harness's own sign-in. Bots use the login from their next start.
+
+To see every login, whether it is signed in, which plans lend it and how much of each usage window it
+has used while the server runs:
+
+```
+sudo -u noodled noodlectl harnesses list
+```
 
 ## Starting
 
@@ -198,7 +205,7 @@ The server keeps its data beside the file, in `Data`. Then check it, sign in and
 
 ```
 noodled/noodlectl check
-noodled/noodlectl login claude-code
+noodled/noodlectl harnesses login claude-code
 noodled/noodled run
 ```
 
@@ -232,7 +239,7 @@ check it, sign in and start it:
 ```
 cd "$env:LOCALAPPDATA\Programs\Noodle Server"
 .\noodlectl check
-.\noodlectl login claude-code
+.\noodlectl harnesses login claude-code
 .\noodled run
 ```
 

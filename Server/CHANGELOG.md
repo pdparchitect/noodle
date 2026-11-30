@@ -4,6 +4,7 @@
 
 ### Added
 
+- `noodlectl harnesses list` shows each harness and profile in `noodled.yaml`: whether it is signed in, the plans lending it, and while the server runs, how much of each usage window it has used and when that resets, or when a login that ran out comes back.
 - `fallback` on a plan in `noodled.yaml` says where a bot continues when its own login runs out of usage, such as `fallback: [codex, codex/Work, claude-code/Work]`: first the logins on its own harness, such as another profile, then the others, each in the order written, as Noodle does. Only logins the plan lends can be listed, and `noodled check` says so of any other. Without it a bot waits until its own login has usage again.
 - A user's groups can have bots that run on their own Mac beside the server's bots. Only the bot's owner adds it. While its Mac is not connected it is listed to the other bots as offline and they carry on without it.
 - `noodlectl`, the admin's tool, comes with the server on Linux and `noodled setup` installs it. `noodlectl invite` does what `noodled invite` does, and `noodlectl computers list`, `lend <computer> --to <user>` and `return <computer>` hand computers Noodle Computer keeps on the server, such as an SSH computer added with `ncomputerctl add`, to people and take them back.
@@ -17,7 +18,7 @@
 ### Changed
 
 - noodled and noodlectl find their configuration, data and socket where Noodle Computer's ncomputerd finds its own: a person's own folders for their own server, such as `~/.config/noodled/noodled.yaml`, so noodlectl needs no `--config` there, and the system's for the `noodled` service. `socket` in `noodled.yaml` puts noodlectl's socket anywhere, such as when the data folder's path is too long for one. noodled answers only the account it runs as and root, and noodlectl talks only to such a noodled.
-- `noodlectl login` and `noodlectl check` replace `noodled login` and `noodled check`, and `noodlectl invite` replaces `noodled invite`: noodlectl is the one tool for the server's admin, and noodled only runs the server and sets it up. noodlectl now comes with the server on the Mac and Windows too.
+- `noodlectl harnesses login` and `noodlectl check` replace `noodled login` and `noodled check`, and `noodlectl invite` replaces `noodled invite`: noodlectl is the one tool for the server's admin, and noodled only runs the server and sets it up. noodlectl now comes with the server on the Mac and Windows too.
 - Calls and notifications through Noodle Push show in the journal as `com.pdparchitect.noodle.hub calls` and `com.pdparchitect.noodle.hub notifications`, like the server's other lines, instead of `HubCore Calls` and `HubCore Notifications`. Debug and info lines are written only with `NOODLE_LOG_DETAIL=1` in the service's environment.
 - What the server does itself, and its admin's `noodled` commands such as `noodled invite`, show as done by "The server" in Activity and the journal, no longer by "This Mac".
 
