@@ -279,7 +279,7 @@ import NoodleCore
         let (found, owner) = try await named(computer)
         if let owner {
             guard owner.id == user.id else {
-                throw LinkError("\(found.name) is \(owner.name)'s. Take it back first, with noodlectl computers return.")
+                throw LinkError("\(found.name) is \(owner.name)'s. Take it back first, with noodlectl computer return.")
             }
             return found
         }
@@ -314,7 +314,7 @@ import NoodleCore
     private func named(_ name: String) async throws -> (computer: RemoteComputer, owner: HubUser?) {
         // As Noodle Computer's own tools find one.
         let matches = ComputerName.matches(try await everyComputer(), named: name, id: \.computer.id, name: \.computer.name)
-        guard matches.count < 2 else { throw LinkError("More than one computer is named \(name); name it by its ID, from noodlectl computers list.") }
+        guard matches.count < 2 else { throw LinkError("More than one computer is named \(name); name it by its ID, from noodlectl computer list.") }
         guard let found = matches.first else { throw LinkError("Noodle Computer has no computer named \(name).") }
         return found
     }

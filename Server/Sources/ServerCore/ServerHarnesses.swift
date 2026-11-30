@@ -1,7 +1,7 @@
 import Foundation
 import NoodleCore
 
-/// Each login `noodled.yaml` names, as `noodlectl harnesses list` shows it: a harness's own, then its profiles. Whether
+/// Each login `noodled.yaml` names, as `noodlectl harness` shows it: a harness's own, then its profiles. Whether
 /// its harness accepts it, whose it is and how much of its subscription is used come from the harness itself, as on
 /// the Mac; when one that ran out comes back, from the running server.
 public struct ServerLoginStatus: Codable, Equatable, Sendable {
@@ -57,7 +57,7 @@ public enum ServerHarnesses {
         calendar.timeZone = timeZone
         return statuses.map { status in
             let name = status.name.padding(toLength: nameWidth, withPad: " ", startingAt: 0)
-            guard status.signedIn else { return "\(name)  not signed in: noodlectl harnesses login \(status.name)" }
+            guard status.signedIn else { return "\(name)  not signed in: noodlectl harness login \(status.name)" }
             let who = (status.account ?? "signed in").padding(toLength: whoWidth, withPad: " ", startingAt: 0)
             let plans = status.plans.joined(separator: ", ").padding(toLength: planWidth, withPad: " ", startingAt: 0)
             let usage: String

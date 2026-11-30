@@ -2,7 +2,7 @@ import Foundation
 import NoodleCore
 
 /// The server's logins: each harness's own and each of its profiles', kept as files in the Hub's harness
-/// profiles inside the data folder. `noodlectl harnesses login` signs one in with the harness's own sign-in; a bot
+/// profiles inside the data folder. `noodlectl harness login` signs one in with the harness's own sign-in; a bot
 /// works on its own copy of the one its plan lends, and refreshed logins go back to be shared.
 public struct ServerLogins: Sendable {
     public let configuration: ServerConfiguration
@@ -32,7 +32,7 @@ public struct ServerLogins: Sendable {
     /// What says nobody has signed in to a login, and how to.
     private func unsigned(_ provider: HarnessProvider, profile name: String?) -> String {
         let login = name.map { "\(provider.displayName)'s \($0) profile" } ?? provider.displayName
-        let command = "noodlectl harnesses login \(provider.rawValue)" + (name.map { "/\($0)" } ?? "")
+        let command = "noodlectl harness login \(provider.rawValue)" + (name.map { "/\($0)" } ?? "")
         return "Nobody has signed in to \(login) on this server. Run: \(command)"
     }
 

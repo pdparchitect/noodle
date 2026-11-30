@@ -4,7 +4,7 @@ import NoodleCore
 @testable import ServerCore
 import XCTest
 
-/// What `noodlectl harnesses list` says of each login the file names: whether its harness accepts it and whose it
+/// What `noodlectl harness` says of each login the file names: whether its harness accepts it and whose it
 /// is, which plans lend it, how much of its subscription it has used and, from the running server, when one that ran
 /// out comes back. The words for usage are Noodle's own on the Mac.
 @MainActor final class ServerHarnessesTests: XCTestCase {
@@ -58,7 +58,7 @@ import XCTest
         ]
         XCTAssertEqual(ServerHarnesses.text(statuses, now: now, timeZone: utc), """
         claude-code       ada@example.com  Family          5-hour limit: 42% used · Resets in 1 h
-        claude-code/Work  not signed in: noodlectl harnesses login claude-code/Work
+        claude-code/Work  not signed in: noodlectl harness login claude-code/Work
         codex             signed in        Family, Guests  out of usage until 08:30
         """)
     }

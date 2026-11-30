@@ -132,8 +132,8 @@ It lists every mistake with where it is in the file, and the logins nobody has s
 Sign the server in to each harness, and to each profile, as the `noodled` account:
 
 ```
-sudo -u noodled noodlectl harnesses login claude-code
-sudo -u noodled noodlectl harnesses login codex/Work
+sudo -u noodled noodlectl harness login claude-code
+sudo -u noodled noodlectl harness login codex/Work
 ```
 
 Each runs the harness's own sign-in. Bots use the login from their next start.
@@ -142,7 +142,7 @@ To see every login, whether it is signed in, which plans lend it and how much of
 has used while the server runs:
 
 ```
-sudo -u noodled noodlectl harnesses list
+sudo -u noodled noodlectl harness
 ```
 
 ## Starting
@@ -176,9 +176,9 @@ computer you add yourself, such as an SSH computer added with `ncomputerctl add`
 until you lend it to someone:
 
 ```
-sudo -u noodled noodlectl computers list
-sudo -u noodled noodlectl computers lend "Build box" --to Ada
-sudo -u noodled noodlectl computers return "Build box"
+sudo -u noodled noodlectl computer
+sudo -u noodled noodlectl computer lend "Build box" --to Ada
+sudo -u noodled noodlectl computer return "Build box"
 ```
 
 Once lent, the computer is Ada's as if Ada had made it: it shows in Noodle and Ada can give it to
@@ -205,7 +205,7 @@ The server keeps its data beside the file, in `Data`. Then check it, sign in and
 
 ```
 noodled/noodlectl check
-noodled/noodlectl harnesses login claude-code
+noodled/noodlectl harness login claude-code
 noodled/noodled run
 ```
 
@@ -239,7 +239,7 @@ check it, sign in and start it:
 ```
 cd "$env:LOCALAPPDATA\Programs\Noodle Server"
 .\noodlectl check
-.\noodlectl harnesses login claude-code
+.\noodlectl harness login claude-code
 .\noodled run
 ```
 

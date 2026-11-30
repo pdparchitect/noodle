@@ -151,8 +151,8 @@ final class ServerSetupTests: XCTestCase {
             "useradd --system --no-create-home --shell /usr/sbin/nologin noodled",
             // The system service's own data folder, whoever runs setup.
             "install -d -m 700 -o noodled -g noodled /var/lib/noodled",
-            "runuser -u noodled -- \(paths().installed.deletingLastPathComponent().appendingPathComponent("noodlectl").path) harnesses login claude-code --config \(paths().configuration.path)",
-            "runuser -u noodled -- \(paths().installed.deletingLastPathComponent().appendingPathComponent("noodlectl").path) harnesses login codex --config \(paths().configuration.path)",
+            "runuser -u noodled -- \(paths().installed.deletingLastPathComponent().appendingPathComponent("noodlectl").path) harness login claude-code --config \(paths().configuration.path)",
+            "runuser -u noodled -- \(paths().installed.deletingLastPathComponent().appendingPathComponent("noodlectl").path) harness login codex --config \(paths().configuration.path)",
             "systemctl daemon-reload",
             "systemctl enable --now noodled",
             "runuser -u noodled -- \(paths().installed.deletingLastPathComponent().appendingPathComponent("noodlectl").path) invite Ada --qr --config \(paths().configuration.path)",

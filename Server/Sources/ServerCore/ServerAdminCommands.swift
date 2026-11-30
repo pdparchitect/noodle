@@ -40,7 +40,7 @@ public enum ServerAdminCommands {
         return 0
     }
 
-    /// `harnesses list`: each login the file names, whether its harness accepts it and whose it is, the plans lending
+    /// `harness`: each login the file names, whether its harness accepts it and whose it is, the plans lending
     /// it and its usage; from the running server too, when one that ran out comes back.
     @MainActor public static func harnesses(_ file: URL) async -> Int32 {
         guard let configuration = Self.configuration(file) else { return 1 }
@@ -81,13 +81,13 @@ public enum ServerAdminCommands {
         return ServerConfiguration.Login(provider: provider, profile: profile)
     }
 
-    /// `harnesses login <harness>[/<profile>]`, or with `--profile <name>`, as the account the server runs as, so it
+    /// `harness login <harness>[/<profile>]`, or with `--profile <name>`, as the account the server runs as, so it
     /// can read what is written. Codex signs in as Noodle Hub signs it in, through the same shared code: its device
     /// code and page, shown alone, then the account. Claude Code's own sign-in runs in this terminal, where it may ask
     /// for a code back.
     @MainActor public static func login(_ arguments: [String], file: URL, say: @escaping (String) -> Void = { print($0) }) async -> Int32 {
         guard let target = target(arguments) else {
-            FileHandle.standardError.write(Data("noodlectl harnesses login needs a login, as noodlectl harnesses list names it: claude-code, codex, or one of their profiles, such as claude-code/Work.\n".utf8))
+            FileHandle.standardError.write(Data("noodlectl harness login needs a login, as noodlectl harness names it: claude-code, codex, or one of their profiles, such as claude-code/Work.\n".utf8))
             return 64
         }
         let provider = target.provider, name = target.written
@@ -99,7 +99,7 @@ public enum ServerAdminCommands {
         // Logins signed in by another account, such as root, would be out of the server's reach.
         if let owner = (try? FileManager.default.attributesOfItem(atPath: configuration.data.path))?[.ownerAccountID] as? NSNumber,
            owner.uint32Value != getuid() {
-            say("Sign in as the account noodled runs as, which owns \(configuration.data.path), such as: sudo -u noodled noodlectl harnesses login \(name)")
+            say("Sign in as the account noodled runs as, which owns \(configuration.data.path), such as: sudo -u noodled noodlectl harness login \(name)")
             return 1
         }
         do {

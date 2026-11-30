@@ -2,7 +2,7 @@ import Foundation
 @testable import ServerCore
 import XCTest
 
-/// `noodlectl harnesses login` and `noodled setup` run harnesses' sign-ins in the person's terminal.
+/// `noodlectl harness login` and `noodled setup` run harnesses' sign-ins in the person's terminal.
 final class TerminalCommandTests: XCTestCase {
     #if os(Linux)
     /// A terminal lets only its foreground process group read and write; a program in a group of its own

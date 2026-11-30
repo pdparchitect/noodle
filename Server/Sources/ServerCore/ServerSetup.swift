@@ -301,10 +301,10 @@ public struct ServerSetup {
                 if let login = try? logins.login(provider, profile: profile), logins.isSignedIn(login) { continue }
                 let name = profile.map { "\(provider.displayName)'s \($0) profile" } ?? provider.displayName
                 guard conversation.confirm("Sign in to \(name) now?", default: true) else {
-                    conversation.say("Later: sudo -u noodled noodlectl harnesses login \(provider.rawValue)" + (profile.map { "/\($0)" } ?? ""))
+                    conversation.say("Later: sudo -u noodled noodlectl harness login \(provider.rawValue)" + (profile.map { "/\($0)" } ?? ""))
                     continue
                 }
-                var command = noodlectl(["harnesses", "login", provider.rawValue])
+                var command = noodlectl(["harness", "login", provider.rawValue])
                 if let profile { command.insert(contentsOf: ["--profile", profile], at: command.count - 2) }
                 if system.run(command, interactive: true) != 0 { conversation.say("\(name) is not signed in yet.") }
             }
