@@ -114,6 +114,22 @@ private func client(_ computers: [RemoteComputer], environment: [String: String]
         }
     }
 
+    /// A Windows path is taken as Windows writes it, with either slash, and as transfers write it.
+    @Test func aWindowsPathIsTakenHoweverItIsWritten() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let local = root.appendingPathComponent("notes.txt")
+        try Data("notes".utf8).write(to: local)
+        for written in [#"C:\Users\agent\notes.txt"#, "C:/Users/agent/notes.txt", "/C/Users/agent/notes.txt", "c:\\Users\\agent\\notes.txt"] {
+            let calls = Calls()
+            _ = try await client([dev], root: root, calls: calls) { request, _ in
+                var response = ComputerResponse(); response.byteCount = 5; response.path = request.path; return response
+            }.run(.fileUpload, options: ["source": local.path, "destination": written])
+            #expect(calls.all.last?.path == "/C/Users/agent/notes.txt", "\(written)")
+        }
+    }
+
     @Test func theToolsAreWhatOutsideAppsMayCall() throws {
         let names = Set(ComputerClient.tools().compactMap { $0["name"] as? String })
         #expect(names == Set(ComputerOperation.externalCases.map(\.command)))

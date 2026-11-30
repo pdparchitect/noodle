@@ -5,6 +5,15 @@ import Foundation
 /// What `ncomputer cp` moves: a file between this machine and one computer, named on its side as
 /// `<computer>:<full path>`, the computer by its name or its ID. A Windows path may be written as Windows writes it.
 public struct ComputerCopy: Equatable, Sendable {
+    /// A path in a computer as transfers write it: a Windows one written as Windows writes it, `C:\\Users\\agent` or
+    /// `C:/Users/agent`, becomes `/C/Users/agent`; any other stays as it is.
+    public static func guestPath(_ written: String) -> String {
+        let characters = Array(written)
+        guard characters.count >= 3, characters[0].isLetter, characters[0].isASCII, characters[1] == ":",
+              characters[2] == "\\" || characters[2] == "/" else { return written }
+        return "/" + String(characters[0]).uppercased() + "/" + String(characters[3...]).replacingOccurrences(of: "\\", with: "/")
+    }
+
     public enum Direction: Sendable { case up, down }
     public var direction: Direction
     public var local: String
@@ -31,11 +40,8 @@ public struct ComputerCopy: Equatable, Sendable {
         guard let colon = argument.firstIndex(of: ":") else { return nil }
         let name = String(argument[..<colon]), rest = String(argument[argument.index(after: colon)...])
         guard !name.isEmpty, !name.contains("/") else { return nil }
-        if rest.hasPrefix("/") || rest == "~" || rest.hasPrefix("~/") { return (name, rest) }
-        let characters = Array(rest)
-        if characters.count >= 3, characters[0].isLetter, characters[1] == ":", characters[2] == "\\" || characters[2] == "/" {
-            return (name, "/" + String(characters[0]).uppercased() + "/" + String(characters[3...]).replacingOccurrences(of: "\\", with: "/"))
-        }
+        let path = guestPath(rest)
+        if path.hasPrefix("/") || path == "~" || path.hasPrefix("~/") { return (name, path) }
         // As with scp: the name alone is the home, and a path without a leading slash is in it.
         return (name, rest.isEmpty ? "~" : "~/" + rest)
     }

@@ -246,7 +246,7 @@ public struct ComputerClient: Sendable {
         if [.create, .update].contains(operation) {
             request.computer = ComputerDraft(template: operation == .create ? text("template") : nil, name: text("name") ?? "", description: text("description"))
         }
-        if operation.isFileTransfer { request.path = text(operation == .fileUpload ? "destination" : "source") }
+        if operation.isFileTransfer { request.path = text(operation == .fileUpload ? "destination" : "source").map(ComputerCopy.guestPath) }
         return request
     }
 
