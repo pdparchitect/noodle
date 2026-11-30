@@ -62,8 +62,8 @@ public final class BotGroups {
     public func problem() -> String? {
         let controllers = ((try? String(contentsOf: root.appendingPathComponent("cgroup.controllers"), encoding: .utf8)) ?? "")
             .split(whereSeparator: \.isWhitespace)
-        let writable = ["cgroup.subtree_control", "cgroup.procs"].allSatisfy { access(root.appendingPathComponent($0).path, W_OK) == 0 }
-            && access(root.path, W_OK) == 0
+        let writable = ["cgroup.subtree_control", "cgroup.procs"].allSatisfy { FileManager.default.isWritableFile(atPath: root.appendingPathComponent($0).path) }
+            && FileManager.default.isWritableFile(atPath: root.path)
         // In a person's own session every group under their manager is theirs to write, delegated or not, and
         // systemd may undo what it was not told about; so where noodled runs as a unit, systemd is asked.
         let unit = root.lastPathComponent
