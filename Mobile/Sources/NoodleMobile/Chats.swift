@@ -1025,10 +1025,14 @@ final class ChatsCacheFile: @unchecked Sendable {
     func authorName(of message: LinkMessage, in thread: HubThread) -> String {
         switch message.author {
         case .you: "You"
-        case .bot(let id): agent(id)?.draft.name ?? thread.name
+        case .bot(let id): agent(id)?.draft.name ?? (thread.group == nil ? thread.name : Self.departedBotName)
         case .system: thread.name
         }
     }
+
+    /// A group's messages keep only their bot's ID, so a bot no longer on this Hub, deleted or moved to another,
+    /// shows by this name and a stand-in picture.
+    static let departedBotName = "Deleted bot"
 
     func latestMessage(of conversation: some HubConversation) -> LinkMessage? { messages(of: conversation).last }
 
@@ -1061,10 +1065,15 @@ final class ChatsCacheFile: @unchecked Sendable {
         var labels: [UUID: String] = [:]
         var previous: LinkMessage.Author?
         for message in messages {
-            if case .bot(let id) = message.author, message.author != previous, let name = name(id) { labels[message.id] = name }
+            if case .bot(let id) = message.author, message.author != previous { labels[message.id] = name(id) ?? departedBotName }
             previous = message.author
         }
         return labels
+    }
+
+    /// The picture beside a group message: its bot's, or a stand-in once the bot is no longer on this Hub.
+    static func authorAvatar(_ id: UUID?, bot: (UUID) -> LinkBot?) -> AuthorAvatar? {
+        id.map { id in bot(id).map(AuthorAvatar.bot) ?? .departed }
     }
 
     /// In a group, the bot whose picture sits beside the last of each run of its messages, by message.
@@ -3501,7 +3510,7 @@ struct ChatView: View {
                             CallCardRow(name: thread.name, message: message, record: record, live: liveCard == message.id ? call : nil)
                         } else {
                             Bubble(chats: chats, thread: thread, message: message, author: authors[message.id],
-                                   avatar: avatars[message.id].flatMap(chats.agent), besideAvatars: thread.group != nil,
+                                   avatar: HubChats.authorAvatar(avatars[message.id], bot: chats.agent), besideAvatars: thread.group != nil,
                                    delivery: message.id == latestOwn || chats.isUnsent(message) ? chats.delivery(of: message) : nil,
                                    sideRoom: ReadableWidth.sideRoom(rowWidth: width - 24))
                         }
@@ -4128,6 +4137,13 @@ struct AgentProfile: View {
     }
 }
 
+/// The picture beside a bot's messages in a group.
+enum AuthorAvatar: Equatable {
+    case bot(LinkBot)
+    /// The bot is no longer on this Hub.
+    case departed
+}
+
 private struct Bubble: View {
     let chats: HubChats
     let thread: HubThread
@@ -4135,7 +4151,7 @@ private struct Bubble: View {
     /// In a group, the bot's name above the first of its messages in a row.
     let author: String?
     /// In a group, the bot's picture beside the last of its messages in a row, which opens its profile.
-    let avatar: LinkBot?
+    let avatar: AuthorAvatar?
     /// Whether bot messages keep room for a picture beside them, so a run of them lines up.
     let besideAvatars: Bool
     /// Shown under your latest message, and under any that did not go through.
@@ -4187,13 +4203,16 @@ private struct Bubble: View {
             .padding(.top, Self.reactionOverhang - Self.rowSpacing)
         case .bot:
             HStack(alignment: .bottom, spacing: 6) {
-                if let avatar {
-                    Button { showAgent(avatar) } label: { AgentAvatar(face: BotFace(avatar), size: Self.avatarSize) }
+                switch avatar {
+                case .bot(let bot):
+                    Button { showAgent(bot) } label: { AgentAvatar(face: BotFace(bot), size: Self.avatarSize) }
                         .buttonStyle(.plain)
                         .hoverEffect(.lift)
-                        .accessibilityLabel("Show profile for \(avatar.draft.name)")
-                } else if besideAvatars {
-                    Color.clear.frame(width: Self.avatarSize, height: 0)
+                        .accessibilityLabel("Show profile for \(bot.draft.name)")
+                case .departed:
+                    PersonAvatar.departed(size: Self.avatarSize)
+                case nil:
+                    if besideAvatars { Color.clear.frame(width: Self.avatarSize, height: 0) }
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     if let author {

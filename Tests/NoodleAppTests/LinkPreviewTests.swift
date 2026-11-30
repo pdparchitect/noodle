@@ -165,6 +165,25 @@ import XCTest
         }
     }
 
+    /// A page with no picture of its own shows its site's icon, such as GitHub's round 512-point logo. Filling the card's
+    /// width cut it to its top half and drew it as one huge picture; it now sits whole inside the card's picture area.
+    func testASquareOrTallPictureSitsWholeInsideItsCard() {
+        let area = CGSize(width: LinkPreviewCard.cardWidth, height: LinkPreviewCard.imageHeight)
+        XCTAssertTrue(LinkPreviewCard.fillsCard(CGSize(width: 1200, height: 630)), "A page's own card picture fills the card")
+        XCTAssertTrue(LinkPreviewCard.fillsCard(CGSize(width: 632, height: 316)))
+        for picture in [CGSize(width: 512, height: 512), CGSize(width: 300, height: 600), CGSize(width: 32, height: 32)] {
+            XCTAssertFalse(LinkPreviewCard.fillsCard(picture), "\(picture) filled the card")
+            let shown = LinkPreviewCard.fittedSize(picture)
+            XCTAssertLessThan(shown.width, area.width, "\(picture) is shown \(shown) on a \(area) picture area")
+            XCTAssertLessThan(shown.height, area.height, "\(picture) is shown \(shown) on a \(area) picture area")
+            XCTAssertLessThanOrEqual(shown.width, picture.width, "\(picture) was enlarged")
+            XCTAssertEqual(shown.width / shown.height, picture.width / picture.height, accuracy: 0.01, "\(picture) is distorted")
+        }
+        XCTAssertEqual(LinkPreviewCard.fittedSize(CGSize(width: 32, height: 32)), CGSize(width: 32, height: 32))
+        XCTAssertFalse(LinkPreviewCard.fillsCard(.zero))
+        XCTAssertEqual(LinkPreviewCard.fittedSize(.zero), .zero)
+    }
+
     /// The page's own metadata holds its full picture and icon; a remembered preview kept them for the whole launch.
     func testARememberedPreviewKeepsNoneOfThePagesPictures() async throws {
         let f = loader(); var result: LinkPreviewMetadataCache.Result?

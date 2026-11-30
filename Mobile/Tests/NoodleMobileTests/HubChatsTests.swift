@@ -2231,6 +2231,24 @@ private actor RecordedSubscriptions: PushSubscriptions {
         #expect(avatars[messages[1].id] == scout)
     }
 
+    /// A group keeps a bot's messages after the bot leaves the Hub, deleted or moved to another. They had no name over
+    /// them and no picture beside them, and their preview named the group as their author.
+    @Test func aBotNoLongerOnTheHubShowsAsADeletedBot() {
+        let (scout, gone, conversation) = (UUID(), UUID(), UUID())
+        let messages = [LinkMessage.Author.bot(scout), .bot(gone), .bot(gone)].enumerated()
+            .map { LinkMessage(id: UUID(), conversationID: conversation, author: $0.element, body: "\($0.offset)",
+                               createdAt: Date(timeIntervalSince1970: TimeInterval($0.offset)), delivered: true) }
+        let bot = LinkBot(id: scout, conversationID: UUID(), draft: LinkBotDraft(name: "Scout", provider: "claude"), createdAt: Date())
+        let bots = [scout: bot]
+
+        let labels = HubChats.authorLabels(in: messages) { bots[$0]?.draft.name }
+        #expect(messages.compactMap { labels[$0.id] } == ["Scout", "Deleted bot"])
+
+        #expect(HubChats.authorAvatar(scout, bot: { bots[$0] }) == .bot(bot))
+        #expect(HubChats.authorAvatar(gone, bot: { bots[$0] }) == .departed)
+        #expect(HubChats.authorAvatar(nil, bot: { bots[$0] }) == nil)
+    }
+
     /// A bot's picture in a group offers what the Mac's profile does: reply, its own conversation, a call, editing.
     @Test func groupBotProfileOffersTheMacsActions() {
         let draft = LinkBotDraft(name: "Scout", provider: "claude")
