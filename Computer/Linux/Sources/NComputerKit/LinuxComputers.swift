@@ -59,6 +59,10 @@ import SurfaceWire
         // Why an installation failed is kept with the computer. One that was under way when ncomputerd stopped is
         // watched still while its Windows runs; one whose Windows stopped too never will finish: it is marked so,
         // and its bots are told, once.
+        // Windows that ran on while ncomputerd was away came up with no bot behind it.
+        for computer in (try? library.load()) ?? [] where computer.kind == .windows && computer.installationComplete {
+            if windows?.isRunning(in: library.directory(for: computer.id)) == true { idle.cameUp(computer.id, at: Date()) }
+        }
         for computer in (try? library.load()) ?? [] where computer.kind == .windows && !computer.installationComplete {
             if let reason = try? String(contentsOf: failure(of: computer.id), encoding: .utf8) {
                 failed[computer.id] = reason
@@ -84,6 +88,7 @@ import SurfaceWire
         current.installationComplete = true
         _ = try? library.save(current)
         adopt(AgentRun(agent: agent), for: id)
+        idle.cameUp(id, at: now())
         installing[id] = nil
         print("ncomputerd: \(current.name): installed")
         notices.append(ComputerIdleNotice(computerID: id, agentID: nil, note: "\(current.name) finished installing Windows and is running. You can use it now.", assigned: true))
@@ -192,7 +197,7 @@ import SurfaceWire
         case .idle:
             var response = ComputerResponse()
             response.idle = notices + idle.due(for: peer, at: now()) { id in
-                guard runs[id] != nil, let computer = try? served().first(where: { $0.id == id }) else { return nil }
+                guard let computer = try? served().first(where: { $0.id == id }), state(of: computer) == "Running" else { return nil }
                 return .init(name: computer.name, watched: isWatched(id))
             }
             notices = []

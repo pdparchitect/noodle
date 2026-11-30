@@ -2,8 +2,9 @@ import ComputerBridge
 import Foundation
 
 /// Computers an agent started and then left running unused. Each is reported once per idle
-/// stretch to the app whose agent started it, so the agent can be asked to stop it. Computers
-/// a person starts are never reported.
+/// stretch to the app whose agent started it, so the agent can be asked to stop it. One that came
+/// up running with no agent behind it is reported to the agents it is assigned to. Computers a
+/// person starts are never reported.
 public struct ComputerIdleWatch {
     public static let running: TimeInterval = 30 * 60, unused: TimeInterval = 15 * 60
     public struct Running {
@@ -11,13 +12,19 @@ public struct ComputerIdleWatch {
         public var watched: Bool
         public init(name: String, watched: Bool) { self.name = name; self.watched = watched }
     }
-    private struct Use { var caller: String; var agentID: UUID?; var started: Date; var used: Date; var reported = false }
+    /// `caller` is nil for a computer no agent started, which any app may hear of for its assigned agents.
+    private struct Use { var caller: String?; var agentID: UUID?; var started: Date; var used: Date; var reported = false }
     private var uses: [UUID: Use] = [:]
 
     public init() {}
 
     public mutating func started(_ computer: UUID, caller: String, agentID: UUID?, at date: Date) {
         uses[computer] = Use(caller: caller, agentID: agentID, started: date, used: date)
+    }
+    /// A computer running with no agent behind it, as Windows once it installed, or one still running after its
+    /// provider restarted. An agent's own start, before or after, is the one told.
+    public mutating func cameUp(_ computer: UUID, at date: Date) {
+        if uses[computer] == nil { uses[computer] = Use(caller: nil, agentID: nil, started: date, used: date) }
     }
     /// Use by anyone counts, and starts a new stretch.
     public mutating func used(_ computer: UUID, at date: Date) {
@@ -31,11 +38,12 @@ public struct ComputerIdleWatch {
         for (computer, use) in uses.sorted(by: { $0.value.started < $1.value.started }) {
             guard let state = running(computer) else { uses[computer] = nil; continue }
             if state.watched { used(computer, at: now); continue }
-            guard use.caller == caller, !use.reported, now.timeIntervalSince(use.started) >= Self.running,
+            guard use.caller == nil || use.caller == caller, !use.reported, now.timeIntervalSince(use.started) >= Self.running,
                   now.timeIntervalSince(use.used) >= Self.unused else { continue }
             uses[computer]?.reported = true
             let minutes = { (since: Date) in Int(now.timeIntervalSince(since) / 60) }
-            due.append(ComputerIdleNotice(computerID: computer, agentID: use.agentID, note: "\(state.name) has been running for \(minutes(use.started)) minutes and nothing has used it for \(minutes(use.used)). If you no longer need it, stop it; its files stay."))
+            due.append(ComputerIdleNotice(computerID: computer, agentID: use.agentID, note: "\(state.name) has been running for \(minutes(use.started)) minutes and nothing has used it for \(minutes(use.used)). If you no longer need it, stop it; its files stay.",
+                                          assigned: use.caller == nil ? true : nil))
         }
         return due
     }

@@ -209,6 +209,32 @@ import XCTest
         XCTAssertEqual(try computers.library.load().first?.diskGiB, size + 64)
     }
 
+    /// Windows comes up running with no bot behind it, once installed or still running when ncomputerd starts again;
+    /// left unused, its bots are asked to stop it, as a computer a bot started and left is.
+    func testWindowsLeftRunningByItselfIsReportedToItsBots() async throws {
+        let host = StandInWindows()
+        var clock = Date()
+        let computers = try LinuxComputers(data: data, windows: host)
+        computers.now = { clock }
+        let made = try await create(computers)
+        try await waitUntil { host.isInstalling }
+        host.finish()
+        try await waitUntil { try await computers.handle(ComputerRequest(.list), peer: self.peer).computers?.first?.state == "Running" }
+        _ = try await computers.handle(ComputerRequest(.idle), peer: peer)  // Its install notice.
+        clock = clock.addingTimeInterval(31 * 60)
+        var told = try await computers.handle(ComputerRequest(.idle), peer: peer).idle ?? []
+        XCTAssertEqual(told.map(\.computerID), [made.id])
+        XCTAssertEqual(told.first?.assigned, true)
+        XCTAssertTrue(told.first?.note.hasPrefix("Build box has been running for 31 minutes") == true, told.first?.note ?? "")
+
+        // ncomputerd starts again; Windows ran on.
+        let again = try LinuxComputers(data: data, windows: host)
+        again.now = { clock }
+        clock = clock.addingTimeInterval(31 * 60)
+        told = try await again.handle(ComputerRequest(.idle), peer: peer).idle ?? []
+        XCTAssertEqual(told.map(\.computerID), [made.id])
+    }
+
     func testAnInstallationThatFailsSaysWhy() async throws {
         let host = StandInWindows()
         let computers = try LinuxComputers(data: data, windows: host)
