@@ -41,6 +41,8 @@ import XCTest
 
     private let root = FileManager.default.temporaryDirectory.appendingPathComponent("fallback-\(UUID().uuidString)")
     private var processes: [StandInProcess] = []
+    /// The Hub's people and plans, from the last `hub`.
+    private var access: HubAccess!
 
     /// A Hub whose fallback list is Claude Code, and Ada's bot on Codex; her plan lends Codex, and Claude Code
     /// when `lendsClaude`.
@@ -66,6 +68,7 @@ import XCTest
         let repository = WorkspaceRepository(rootURL: root.appendingPathComponent("data"))
         try repository.prepare()
         let access = HubAccess(url: root.appendingPathComponent("data/access.json"))
+        self.access = access
         let plan = try access.addPlan(named: "Codex")
         access.set(HubHarness(provider: .codex, profile: nil), included: true, in: plan)
         if lendsClaude { access.set(HubHarness(provider: .claudeCode, profile: nil), included: true, in: plan) }
@@ -118,6 +121,22 @@ import XCTest
         runtime.start(agent: other, repository: repository)
         try XCTUnwrap(processes.last).runOutOfUsage()
         XCTAssertNil(runtime.runningHarness(for: other.id), "An empty list falls back nowhere")
+        withExtendedLifetime(bots) {}
+    }
+
+    /// As on the Mac, a bot first tries another login on its own harness, then the others: entries on its own
+    /// harness come first, in the list's order, whatever their place in it.
+    func testABotTriesItsOwnHarnessesLoginsBeforeOthers() throws {
+        let (bots, runtime, repository, bot) = try hub(lendsClaude: true)
+        let work = try repository.harnessProfiles.create(provider: .codex, named: "Work")
+        runtime.harnessProfiles = repository.harnessProfiles
+        access.plans.first { $0.name == "Codex" }.map { access.set(HubHarness(provider: .codex, profile: work.id), included: true, in: $0) }
+        runtime.fallbackTargets = { _ in [HarnessFallbackTarget(provider: .claudeCode), HarnessFallbackTarget(provider: .codex, profile: work.id)] }
+        runtime.start(agent: bot, repository: repository)
+        try XCTUnwrap(processes.last).runOutOfUsage()
+
+        XCTAssertEqual(runtime.runningHarness(for: bot.id), .codex, "Codex's Work login comes before Claude Code")
+        XCTAssertEqual(processes.last?.launch.profileOverride, work.id)
         withExtendedLifetime(bots) {}
     }
 

@@ -1725,7 +1725,10 @@ public final class AgentRuntimeCoordinator {
         if let next = localOrder.first(where: { harnesses.allowsUsageRetries($0) && usable($0) }) { return next }
 
         let list: [HarnessFallbackTarget]
-        if let own = fallbackTargets?(agent) { list = own } else {
+        if let own = fallbackTargets?(agent) {
+            // As on the Mac: another login on the same harness first, then the others, each in the list's order.
+            list = own.filter { $0.provider == current.provider } + own.filter { $0.provider != current.provider }
+        } else {
             guard harnesses.fallbackIsOn else { return nil }
             list = harnesses.fallbackTargets
         }
