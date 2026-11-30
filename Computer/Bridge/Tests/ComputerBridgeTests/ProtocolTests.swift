@@ -254,6 +254,9 @@ final class ProtocolTests: XCTestCase {
         XCTAssertGreaterThan(frame.image.width, 0)
         #endif
         XCTAssertEqual(TerminalSurface.plainText(Data("\u{1b}[1;31mred\u{1b}[0m text".utf8)), "red text")
+        // Windows' console: its window's title, its cursor and screen codes, then the output.
+        XCTAssertEqual(TerminalSurface.plainText(Data("\u{1b}]0;Administrator: C:\\WINDOWS\\powershell.exe\u{07}\u{1b}[?25l\u{1b}[2J\u{1b}[HPS C:\\Users\\agent> ".utf8)),
+                       "PS C:\\Users\\agent> ")
         XCTAssertEqual(TerminalSurface.bytes(for: .text("ls")), Data("ls".utf8))
         XCTAssertEqual(TerminalSurface.bytes(for: .key(.enter)), Data("\r".utf8))
         XCTAssertEqual(TerminalSurface.bytes(for: .key(.up)), Data("\u{1b}[A".utf8))

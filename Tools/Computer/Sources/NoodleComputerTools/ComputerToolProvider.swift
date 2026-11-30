@@ -157,8 +157,8 @@ public struct ComputerToolProvider: ToolProvider {
             throw ComputerBridgeError("This computer is unavailable.")
         }
         let response = try await perform(request, authorize: authorize)
-        let text = String(decoding: response.data ?? Data(), as: UTF8.self)
-            .replacingOccurrences(of: "\u{1b}\\[[0-?]*[ -/]*[@-~]", with: "", options: .regularExpression)
+        // Without the codes a terminal draws with, as the window titles Windows' console sends.
+        let text = TerminalSurface.plainText(response.data ?? Data())
         let view = response.view ?? request.view ?? (request.terminalID != nil ? "terminal" : (computer.hasWebDisplay == true ? "web" : "terminal"))
         guard view != "web" || computer.hasWebDisplay == true else { throw ComputerBridgeError("This computer has no web display.") }
         let terminal = view == "terminal" ? (response.terminalID ?? request.terminalID) : nil

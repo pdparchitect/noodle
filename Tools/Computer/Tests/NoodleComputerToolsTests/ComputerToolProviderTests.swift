@@ -227,7 +227,8 @@ final class ComputerToolProviderTests: XCTestCase {
         let conversation = UUID()
         transport.respond = { [mine, terminal] request, _ in
             if request.operation == .list { return ComputerResponse(computers: [RemoteComputer(id: mine, name: "Build box", kind: "Shell", state: "Running", symbol: "terminal", hasWebDisplay: false)]) }
-            var response = ComputerResponse(terminalID: terminal, data: Data("\u{1b}[32mok\u{1b}[0m done".utf8)); response.view = request.view ?? "terminal"; return response
+            // As Windows' console starts: its window's title first, then the output.
+            var response = ComputerResponse(terminalID: terminal, data: Data("\u{1b}]0;Administrator: C:\\WINDOWS\\powershell.exe\u{07}\u{1b}[32mok\u{1b}[0m done".utf8)); response.view = request.view ?? "terminal"; return response
         }
         let result = try await call("present", ["computer": mine.uuidString, "terminal": terminal.uuidString, "conversation": conversation.uuidString], conversations: [conversation])
         XCTAssertEqual(result["isError"] as? Bool, false, String(describing: result["content"]))
@@ -235,7 +236,7 @@ final class ComputerToolProviderTests: XCTestCase {
         XCTAssertEqual([post.post.mediaType, post.post.filename, post.post.message], [ComputerCard.mediaType, "Build box", "Open Build box"])
         let reference = try JSONDecoder().decode(ComputerReference.self, from: post.post.data)
         XCTAssertEqual([reference.computer.id, reference.terminalID], [mine, terminal])
-        XCTAssertEqual(reference.terminalPreview, "ok done", "terminal colour codes are not stored in a card")
+        XCTAssertEqual(reference.terminalPreview, "ok done", "terminal colour and window title codes are not stored in a card")
         XCTAssertEqual(transport.requests.first { $0.operation == .preview }?.agentID, agent)
         XCTAssertFalse(String(describing: result).contains("ok done"), "the preview stays in the card")
 
