@@ -1,7 +1,11 @@
 import ComputerBridge
+import ComputerContainers
 import ComputerCore
 import ComputerService
 import Foundation
+import Glibc
+import SurfaceWire
+import Synchronization
 import XCTest
 @testable import NComputerKit
 
@@ -132,6 +136,76 @@ import XCTest
         XCTAssertEqual(leftovers, [])
     }
 
+    /// A person watching a Desktop sees it live, as H.264 from its surface, and has it to themselves until they
+    /// close the view; a bot's card of it is a picture.
+    func testADesktopIsShownLiveAndItsCardIsAPicture() async throws {
+        let computers = try LinuxComputers(data: data, containers: StandInContainers())
+        let made = try await create(computers, template: "desktop")
+        XCTAssertEqual(made.hasWebDisplay, true)
+        var start = ComputerRequest(.start, computerID: made.id)
+        start.agentID = UUID()
+        _ = try await computers.handle(start, peer: peer)
+
+        var preview = start
+        preview.operation = .preview
+        let card = try await computers.handle(preview, peer: peer)
+        XCTAssertEqual(card.view, "web")
+        XCTAssertEqual(Array(card.previewImage?.prefix(2) ?? Data()), [0xFF, 0xD8], "A JPEG")
+
+        var fds: [Int32] = [0, 0]
+        XCTAssertEqual(socketpair(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0, &fds), 0)
+        let companion = SurfaceSocket(fd: fds[0], held: true), viewer = SurfaceSocket(fd: fds[1])
+        var watch = ComputerRequest(.surfaceStream, computerID: made.id)
+        watch.agentID = start.agentID
+        let opened = await computers.surface(watch, peer: peer, socket: companion)
+        XCTAssertNil(opened.error)
+        companion.start(with: try JSONEncoder().encode(opened))
+        var frames = viewer.frames.makeAsyncIterator()
+        _ = await frames.next()  // The answer.
+        let next = await frames.next()
+        let video = try XCTUnwrap(next)
+        let packet = try XCTUnwrap(SurfacePacket.decode(video)?.first)
+        XCTAssertTrue(packet.keyFrame)
+        XCTAssertEqual(packet.width, 160)
+        XCTAssertEqual(packet.height, 120)
+        XCTAssertEqual(packet.parameterSets.count, 2)
+
+        // What the person types reaches the desktop.
+        viewer.send(SurfaceControl.input(.text("hi")).encoded)
+        try await waitUntil { StandInDesktop.typed.withLock { $0 } == ["hi"] }
+
+        var open = start
+        open.operation = .terminalOpen
+        do {
+            _ = try await computers.handle(open, peer: peer)
+            XCTFail("A bot used the desktop while a person watched")
+        } catch { XCTAssertEqual(error.localizedDescription, "A person is using this computer right now. Try again when they're done.") }
+        viewer.close()
+        try await waitUntil { (try? await computers.handle(open, peer: self.peer)) != nil }
+    }
+
+    /// A computer with no desktop cannot be shown live from here yet.
+    func testOnlyADesktopIsShownLive() async throws {
+        let computers = try LinuxComputers(data: data, containers: StandInContainers())
+        let made = try await create(computers)
+        XCTAssertEqual(made.hasWebDisplay, false)
+        var fds: [Int32] = [0, 0]
+        XCTAssertEqual(socketpair(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0, &fds), 0)
+        defer { close(fds[1]) }
+        var watch = ComputerRequest(.surfaceStream, computerID: made.id)
+        watch.agentID = UUID()
+        let answer = await computers.surface(watch, peer: peer, socket: SurfaceSocket(fd: fds[0], held: true))
+        XCTAssertEqual(answer.error, "This computer can be watched live once it has a desktop: ncomputerd shows only a Desktop's screen.")
+    }
+
+    private func waitUntil(_ condition: @escaping () async throws -> Bool) async throws {
+        for _ in 0..<200 {
+            if try await condition() { return }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTFail("Timed out")
+    }
+
     func testADesktopIsMadeAsTheMacMakesIt() async throws {
         let computers = try LinuxComputers(data: data, containers: StandInContainers())
         let made = try await create(computers, template: "desktop")
@@ -164,13 +238,15 @@ import XCTest
 
     func start(_ computer: Computer, in folder: URL) async throws -> any ComputerRun {
         started += 1
-        return Run(host: self)
+        return Run(host: self, desktop: computer.hasDesktop ? StandInDesktop() : nil)
     }
 
     final class Run: ComputerRun {
         let host: StandInContainers
+        let desktop: StandInDesktop?
         var onEnd: (() -> Void)?
-        init(host: StandInContainers) { self.host = host }
+        init(host: StandInContainers, desktop: StandInDesktop?) { self.host = host; self.desktop = desktop }
+        var surface: DesktopSurfaceConnection? { desktop?.connection }
         func openShell() async throws -> any ComputerShell { Echo() }
         func upload(_ staging: URL, to path: String) async throws -> Int64 {
             let data = try Data(contentsOf: staging)
@@ -204,4 +280,42 @@ import XCTest
     func isRunning(in folder: URL) -> Bool { false }
     func connect(in folder: URL) async throws -> WindowsAgent { throw CancellationError() }
     func stop(in folder: URL) async {}
+}
+
+/// A Desktop image's desktop-surface helper in a test: a 160x120 screen of stripes, every frame the whole of it.
+private final class StandInDesktop: @unchecked Sendable {
+    let connection: DesktopSurfaceConnection
+    /// Text typed into any stand-in desktop.
+    static let typed = Mutex<[String]>([])
+
+    init() {
+        var fds: [Int32] = [0, 0]
+        socketpair(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0, &fds)
+        let ours = fds[0], guest = fds[1]
+        connection = DesktopSurfaceConnection { FileHandle(fileDescriptor: ours, closeOnDealloc: true) }
+        Thread.detachNewThread {
+            func take(_ count: Int) -> [UInt8]? {
+                var bytes = [UInt8](repeating: 0, count: count), done = 0
+                while done < count {
+                    let got = bytes.withUnsafeMutableBytes { read(guest, $0.baseAddress! + done, count - done) }
+                    if got <= 0 { return nil }
+                    done += got
+                }
+                return bytes
+            }
+            func words(_ values: [UInt32]) -> [UInt8] { values.flatMap { value in withUnsafeBytes(of: value.littleEndian) { Array($0) } } }
+            let screen = words([160, 120, 1]) + words([0, 0, 160, 120]) + (0..<(160 * 120)).flatMap { $0 % 8 < 4 ? [UInt8](repeating: 230, count: 4) : [0, 0, 0, 0] }
+            while let request = take(1)?.first {
+                switch request {
+                case 1: _ = screen.withUnsafeBytes { write(guest, $0.baseAddress, screen.count) }
+                case 2: _ = take(9)
+                case 3: _ = take(16)
+                case 4: _ = take(4)
+                default:
+                    guard let length = take(4), let text = take(Int(length.withUnsafeBytes { $0.load(as: UInt32.self) })) else { return }
+                    if request == 5 { StandInDesktop.typed.withLock { $0.append(String(decoding: text, as: UTF8.self)) } }
+                }
+            }
+        }
+    }
 }

@@ -323,6 +323,8 @@ enum ContainerDesktop {
     private var watch: Task<Void, Never>?
     /// A Desktop's supervisor, the image's /init.
     private var desktop: LinuxProcess?
+    /// A Desktop's screen, through the image's desktop-surface helper on its vsock port, as on the Mac.
+    private(set) var surface: DesktopSurfaceConnection?
 
     private init(pod: LinuxPod, guest: LinuxProcessConfiguration) {
         self.pod = pod
@@ -384,7 +386,10 @@ enum ContainerDesktop {
                 try await process.delete()
                 guard status.exitCode == 0 else { throw ComputerBridgeError("Could not configure the computer's DNS.") }
             }
-            if computer.hasDesktop { machine.desktop = try await launchDesktop(in: pod, guest: guest) }
+            if computer.hasDesktop {
+                machine.desktop = try await launchDesktop(in: pod, guest: guest)
+                machine.surface = DesktopSurfaceConnection { try await pod.withVirtualMachineInstance { try await $0.dial(DesktopSurfaceConnection.port) } }
+            }
         } catch {
             try? await pod.stop()
             throw ComputerBridgeError("The computer did not start: \(error.localizedDescription)\n\(output.text())")
@@ -494,8 +499,9 @@ enum ContainerDesktop {
         guard !stopped else { return }
         stopped = true
         watch?.cancel()
-        let pod = pod, desktop = desktop
+        let pod = pod, desktop = desktop, surface = surface
         let task = Task {
+            await surface?.close()
             if let desktop {
                 try? await desktop.kill(.term)
                 if (try? await desktop.wait(timeoutInSeconds: 3)) == nil { try? await desktop.kill(.kill) }

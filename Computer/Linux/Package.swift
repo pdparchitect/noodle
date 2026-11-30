@@ -22,8 +22,11 @@ let package = Package(
     targets: [
         /// What Swift cannot call itself, as prctl.
         .target(name: "CNComputer"),
+        /// H.264 for live views and JPEG for previews, through openh264 (BSD) and libjpeg-turbo, as the system
+        /// installs them: openh264 and libjpeg-turbo, or libopenh264-dev and libturbojpeg0-dev.
+        .target(name: "CSurfaceEncoding", linkerSettings: [.linkedLibrary("openh264"), .linkedLibrary("turbojpeg")]),
         .target(name: "NComputerKit", dependencies: [
-            "CNComputer",
+            "CNComputer", "CSurfaceEncoding",
             .product(name: "ComputerCore", package: "Core"),
             .product(name: "ComputerService", package: "Core"),
             .product(name: "ComputerBridge", package: "Bridge"),
@@ -45,6 +48,7 @@ let package = Package(
             .product(name: "ComputerService", package: "Core"),
             .product(name: "ComputerServiceTesting", package: "Core"),
             .product(name: "ComputerBridge", package: "Bridge"),
+            .product(name: "ComputerContainers", package: "Containers"),
         ]),
     ],
     swiftLanguageModes: [.v5]

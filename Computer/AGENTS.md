@@ -65,9 +65,12 @@ The sharing is staged, so the Mac app's core changes only when someone can check
    terminals for bots; its dispatcher is `LinuxComputers`. The Desktop and Shell, from the Mac's catalogue, run
    under Cloud Hypervisor through Containerization's Linux backend, with the Mac's kernel and `Containers`; a
    Desktop's X server draws into memory there, as there is no GPU. Their running side (`ContainerMachine`) is
-   still separate from the Mac's `ContainerComputer` and folds into it in stage 3. Next: live views, then file
-   transfers between accounts (the Mac's staging folder needs both ends to be the same account; they work when
-   noodled and ncomputerd share one).
+   still separate from the Mac's `ContainerComputer` and folds into it in stage 3. A Desktop is shown live and in
+   bots' cards from the image's desktop surface, as on the Mac, encoded with openh264 (`DesktopStreamer`) where the
+   Mac uses VideoToolbox; the surface's client (`DesktopSurfaceConnection`) is in `Containers`, and the Mac's own
+   `DesktopSurface` folds onto it in stage 3. Next: other computers' terminals live, which the Mac draws with
+   CoreText, then file transfers between accounts (the Mac's staging folder needs both ends to be the same
+   account; they work when noodled and ncomputerd share one).
    Windows on QEMU is done: it runs Noodle Computer's agent over virtio-serial as on the Mac, with the Mac's
    own guest files from `Resources/Windows/guest`, and every Windows computer is a thin disk on one base, as the
    Mac clones its base. Its account is `agent`; the Mac's is still `noodle`, because its answer file is baked into

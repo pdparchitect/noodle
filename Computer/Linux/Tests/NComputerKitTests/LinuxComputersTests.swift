@@ -69,7 +69,7 @@ import XCTest
         XCTAssertNoThrow(try ComputerCapabilities.requireManagement(capabilities))
         XCTAssertNoThrow(try ComputerCapabilities.requireTerminalList(capabilities))
         XCTAssertNoThrow(try ComputerCapabilities.requireFileTransfer(capabilities))
-        XCTAssertFalse(capabilities?.features.contains(SurfaceSocket.feature) ?? true, "Nor live views")
+        XCTAssertTrue(capabilities?.features.contains(SurfaceSocket.feature) ?? false, "And live views, of Desktops")
         let templates = try await computers.handle(request(.templates), peer: peer).templates
         XCTAssertEqual(templates, [])
     }

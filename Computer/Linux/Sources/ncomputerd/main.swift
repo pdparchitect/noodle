@@ -85,9 +85,9 @@ let server: ComputerConnectionServer
 do {
     // Anyone may reach the socket; the kernel says who connected, and only the accounts allowed are answered.
     server = try ComputerConnectionServer(socket: options.socket, permissions: 0o666,
-                                          authenticate: { try ComputerConnection.authenticatePeer($0, users: allowed) }) { request, peer in
-        await computers.respond(request, peer: peer)
-    }
+                                          authenticate: { try ComputerConnection.authenticatePeer($0, users: allowed) },
+                                          handler: { request, peer in await computers.respond(request, peer: peer) },
+                                          surface: { request, peer, socket in await computers.surface(request, peer: peer, socket: socket) })
 } catch { fail("cannot serve \(options.socket.path): \(error.localizedDescription)") }
 print("ncomputerd: serving the computers in \(options.data.path) at \(options.socket.path)")
 

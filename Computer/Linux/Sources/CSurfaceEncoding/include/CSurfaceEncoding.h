@@ -1,0 +1,24 @@
+#ifndef CSURFACEENCODING_H
+#define CSURFACEENCODING_H
+
+#include <stdint.h>
+
+/// An H.264 encoder for a desktop's pictures, through openh264: screen content, real time, a key frame only when asked.
+typedef struct nc_h264 nc_h264;
+
+/// `width` and `height` are even. Returns NULL when openh264 cannot make one.
+nc_h264 *nc_h264_open(int width, int height, int fps, int bit_rate);
+void nc_h264_close(nc_h264 *encoder);
+void nc_h264_set_bit_rate(nc_h264 *encoder, int bit_rate);
+
+/// Encodes a picture of BGRX pixels, `stride` bytes a row, as large as the encoder. On success `*out` holds its NAL
+/// units with start codes, valid until the next call, and the result is their length: 0 when openh264 skipped the
+/// picture. `*key` says whether it is a key frame. Returns -1 on failure.
+int nc_h264_encode(nc_h264 *encoder, const uint8_t *bgrx, int stride, int force_key, uint64_t milliseconds,
+                   const uint8_t **out, int *key);
+
+/// A JPEG of BGRX pixels. Returns 0 and sets `*out` and `*size`, to free with nc_jpeg_free, or -1.
+int nc_jpeg_encode(const uint8_t *bgrx, int width, int height, int stride, int quality, uint8_t **out, unsigned long *size);
+void nc_jpeg_free(uint8_t *data);
+
+#endif

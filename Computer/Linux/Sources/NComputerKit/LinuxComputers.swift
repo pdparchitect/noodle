@@ -1,9 +1,11 @@
 import ComputerBridge
+import ComputerContainers
 import ComputerCore
 import ComputerService
 import Foundation
 import Glibc
 import NIOCore
+import SurfaceWire
 
 /// The computers ncomputerd keeps and serves: the administrator adds them with ncomputer, and clients (noodled for its
 /// bots, `ncomputer mcp` for agents) use them over the Bridge protocol. Each is a folder in `data`, as Noodle Computer
@@ -20,6 +22,8 @@ import NIOCore
     private let containers: (any ContainerHost)?
     /// The computers running now, each with the connection its shells and transfers share.
     private var runs: [UUID: any ComputerRun] = [:]
+    /// The live views of running Desktops.
+    private var streamers: [UUID: DesktopStreamer] = [:]
     /// Computers installing now, with what they are doing.
     private var installing: [UUID: String] = [:]
     /// Computers whose installation failed, with why.
@@ -100,12 +104,8 @@ import NIOCore
     /// The Linux computers clients make here: the Mac's own catalogue, its Desktop and Shell.
     static var containerTemplates: [ComputerTemplate] { ContainerRegistry.bundled.templates }
 
-    /// What this provider does, so a client asks only for that: no live views yet.
-    static var capabilities: ComputerCapabilities {
-        var capabilities = ComputerCapabilities()
-        capabilities.features.remove(SurfaceSocket.feature)
-        return capabilities
-    }
+    /// What this provider does, so a client asks only for that.
+    static var capabilities: ComputerCapabilities { ComputerCapabilities() }
 
     // MARK: The administrator's
 
@@ -152,13 +152,19 @@ import NIOCore
         do { return try await handle(request, peer: peer) } catch { return ComputerResponse(error: error.localizedDescription) }
     }
 
+    /// Answers a person opening a live view, on `socket`, which carries the view once the answer is written.
+    public func surface(_ request: ComputerRequest, peer: String, socket: SurfaceSocket) async -> ComputerResponse {
+        do { return try await handle(request, peer: peer, socket: socket) } catch { return ComputerResponse(error: error.localizedDescription) }
+    }
+
     /// Answers a client. `peer` names the account that asked, as the connection's check named it.
-    public func handle(_ request: ComputerRequest, peer: String) async throws -> ComputerResponse {
+    public func handle(_ request: ComputerRequest, peer: String, socket: SurfaceSocket? = nil) async throws -> ComputerResponse {
         let owner = peer + ":" + (request.agentID?.uuidString ?? "human")
         // A computer ncomputer removed while it ran is let go.
         let current = Set(try served().map(\.id))
         for (id, run) in runs where !current.contains(id) {
             runs[id] = nil
+            streamers.removeValue(forKey: id)?.stop()
             run.close()
         }
         prune()
@@ -258,13 +264,29 @@ import NIOCore
             if agentStarts { idle.started(id, caller: peer, agentID: request.agentID, at: now()) }
             return .init()
         case .surfaceStream:
-            throw ComputerBridgeError("This computer cannot be shown live yet.")
+            guard let socket else { throw ComputerBridgeError("A live view needs a connection of its own.") }
+            // TODO: Show other computers' terminals live, as the Mac draws them, once ncomputerd can draw text.
+            guard computer.hasDesktop else {
+                throw ComputerBridgeError("This computer can be watched live once it has a desktop: ncomputerd shows only a Desktop's screen.")
+            }
+            // A person opening a stopped computer wakes it, as a bot starting it does.
+            let run = try await start(computer)
+            guard let surface = run.surface else { throw ComputerBridgeError("The desktop is still starting. Try again in a minute.") }
+            let streamer = streamers[id] ?? DesktopStreamer(surface: surface)
+            streamers[id] = streamer
+            streamer.attach(socket)
+            return .init()
         default:
             break
         }
 
         guard let run = runs[id] else {
             throw ComputerBridgeError("Computer is stopped. Start it first, as with computer start --computer \(id.uuidString).")
+        }
+        // A person using the computer live has it to themselves until they close the view.
+        if streamers[id]?.isWatched == true,
+           [.terminalOpen, .terminalWrite, .terminalResize, .fileUpload, .fileDownload].contains(request.operation) {
+            throw ComputerBridgeError("A person is using this computer right now. Try again when they're done.")
         }
         if request.operation.isFileTransfer {
             guard let transfer = request.transferID, let path = request.path else {
@@ -294,6 +316,14 @@ import NIOCore
             response.terminals = await terminals.list(of: owner, on: id)
             return response
         case .preview:
+            // A Desktop's card shows its screen, unless a terminal is asked for.
+            if let surface = run.surface, (request.view ?? (request.terminalID != nil ? "terminal" : "web")) == "web" {
+                var response = ComputerResponse()
+                response.previewImage = await PreviewPicture.capture(surface)
+                response.computerID = id
+                response.view = "web"
+                return response
+            }
             // A card shows the bot's terminal: the one named, else its only open one.
             if let named = request.terminalID { _ = try terminals.owned(named, by: owner, on: id, run: run) }
             let shown = try ComputerPresentation.terminal(explicit: request.terminalID, active: Array(terminals.open(of: owner, on: id).keys))
@@ -418,6 +448,7 @@ import NIOCore
             Task { @MainActor in
                 guard let self, let run, self.runs[id] === run else { return }
                 self.runs[id] = nil
+                self.streamers.removeValue(forKey: id)?.stop()
                 self.prune()
             }
         }
@@ -468,6 +499,7 @@ import NIOCore
     }
 
     private func stop(_ id: UUID) async {
+        streamers.removeValue(forKey: id)?.stop()
         guard let run = runs.removeValue(forKey: id) else { return }
         prune()
         run.close()
@@ -493,7 +525,7 @@ import NIOCore
         return RemoteComputer(id: computer.id, name: computer.name, description: computer.description, kind: computer.displayType,
                               state: state(of: computer),
                               symbol: appearance?.iconSymbol ?? computer.displaySymbol, colour: appearance?.iconColour ?? 0,
-                              icon: (icon?.count ?? 0) <= 65_536 ? icon : nil, hasWebDisplay: false,
+                              icon: (icon?.count ?? 0) <= 65_536 ? icon : nil, hasWebDisplay: computer.hasDesktop,
                               owner: computer.hubOwner.map { ComputerOwner(id: $0.id, name: $0.name) })
     }
 }
@@ -539,6 +571,12 @@ import NIOCore
     /// Fetches the file at `path` into the staging file the client waits on; returns its size.
     func download(_ path: String, to staging: URL) async throws -> Int64
     func close()
+    /// A Desktop's screen, once it shows.
+    var surface: DesktopSurfaceConnection? { get }
+}
+
+extension ComputerRun {
+    public var surface: DesktopSurfaceConnection? { nil }
 }
 
 /// A computer reached over SSH: one signed-in connection, shells on its own channels and files over SFTP.

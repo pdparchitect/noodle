@@ -1,0 +1,172 @@
+import ComputerBridge
+import ComputerContainers
+import Foundation
+import SurfaceWire
+
+/// A Desktop's live views, as Noodle Computer's `SurfaceStreamer` serves them on the Mac: while anyone watches, it
+/// reads the desktop on a steady beat, encodes each new picture once and pushes it to every viewer. A viewer that
+/// joins or asks gets a key frame; one that falls behind misses frames and picks up again at the next key frame.
+/// What viewers do comes back on their sockets and reaches the desktop in order. Once the picture settles it is
+/// looked at only a few times a second, until it changes or a viewer does something. The desktop's helper says
+/// what changed, so an unchanged picture is not encoded at all.
+@MainActor final class DesktopStreamer {
+    private struct Viewer {
+        let socket: SurfaceSocket
+        /// Skipping frames until a key frame, as a new viewer and one that fell behind do.
+        var waiting = true
+        /// Bits per second the viewer's link takes, once it has said.
+        var rate: Double?
+    }
+
+    /// Frames a viewer may have queued before it counts as behind.
+    static let behind = 3
+    static let fps = 30
+    /// What a desktop's picture takes, until a viewer's link says less.
+    static let bitRate = 6_000_000
+    /// How often a settled picture is looked at, and how long full pace lasts after a viewer acts.
+    private static let settledInterval = Duration.milliseconds(100)
+    private static let busyAfterAction = Duration.seconds(1)
+
+    private let surface: DesktopSurfaceConnection
+    private var viewers: [ObjectIdentifier: Viewer] = [:]
+    private var loop: Task<Void, Never>?
+    private var sequence: UInt64 = 0
+    private var wantsKeyFrame = false
+    private var busyUntil = ContinuousClock.now
+    private let began = ContinuousClock.now
+    private let encoding = EncoderQueue()
+
+    init(surface: DesktopSurfaceConnection) { self.surface = surface }
+
+    /// Someone is watching, which keeps bots off the desktop until they leave.
+    var isWatched: Bool { !viewers.isEmpty }
+
+    /// Starts pushing video to `socket` and taking its viewer's controls, until either side closes it.
+    func attach(_ socket: SurfaceSocket) {
+        let id = ObjectIdentifier(socket)
+        viewers[id] = Viewer(socket: socket)
+        wantsKeyFrame = true
+        wake()
+        if loop == nil { start() }
+        Task { [weak self] in
+            for await frame in socket.frames {
+                guard let control = SurfaceControl(frame) else { continue }
+                await self?.handle(control, from: id)
+            }
+            self?.leave(id)
+        }
+    }
+
+    func stop() {
+        loop?.cancel()
+        loop = nil
+        viewers.values.forEach { $0.socket.close() }
+        viewers = [:]
+    }
+
+    private func leave(_ id: ObjectIdentifier) {
+        guard viewers.removeValue(forKey: id) != nil else { return }
+        encoding.setBitRate(rate)
+    }
+
+    private func handle(_ control: SurfaceControl, from id: ObjectIdentifier) async {
+        switch control {
+        case .input(let input):
+            wake()
+            try? await surface.send(input)
+        case .keyFrame, .recover:
+            // No recovery frames here: a viewer that lost its place starts again at a key frame.
+            viewers[id]?.waiting = true
+            wantsKeyFrame = true
+            wake()
+        case .rate(let bitsPerSecond):
+            viewers[id]?.rate = bitsPerSecond
+            encoding.setBitRate(rate)
+        case .view, .shown:
+            break
+        }
+    }
+
+    /// One encoding serves every viewer, so it goes at the pace of the slowest link.
+    private var rate: Int { viewers.values.compactMap(\.rate).min().map { max(250_000, Int($0)) } ?? Self.bitRate }
+
+    private func wake() { busyUntil = .now + Self.busyAfterAction }
+
+    private func start() {
+        loop = Task { [weak self] in
+            var settled = false
+            while let self, !Task.isCancelled, self.isWatched {
+                let changed = await self.step()
+                if changed { settled = false } else if ContinuousClock.now >= self.busyUntil { settled = true }
+                try? await Task.sleep(for: settled ? Self.settledInterval : .milliseconds(1000 / Self.fps))
+            }
+            self?.loop = nil
+        }
+    }
+
+    /// Reads the desktop and sends what changed; whether anything did.
+    private func step() async -> Bool {
+        guard let frame = try? await surface.frame() else { return false }
+        let keyFrame = wantsKeyFrame
+        guard frame.changed || keyFrame else { return false }
+        wantsKeyFrame = false
+        let taken = (ContinuousClock.now - began) / .seconds(1)
+        guard let encoded = await encoding.encode(frame, keyFrame: keyFrame, at: taken, rate: rate) else {
+            if keyFrame { wantsKeyFrame = true }
+            return frame.changed
+        }
+        send(encoded, width: frame.width, height: frame.height)
+        return true
+    }
+
+    private func send(_ encoded: H264Frame, width: Int, height: Int) {
+        sequence += 1
+        let packet = SurfacePacket(sequence: sequence, keyFrame: encoded.keyFrame, width: Double(width), height: Double(height),
+                                   parameterSets: encoded.parameterSets, sample: encoded.sample)
+        let data = SurfacePacket.encode([packet])
+        for (id, viewer) in viewers {
+            if viewer.waiting, !encoded.keyFrame { continue }
+            if viewer.socket.pending >= Self.behind {
+                viewers[id]?.waiting = true
+                wantsKeyFrame = true
+                continue
+            }
+            viewers[id]?.waiting = false
+            viewer.socket.send(data)
+        }
+    }
+}
+
+/// openh264 on a queue of its own, so encoding a picture never holds the main thread, and made again when the
+/// desktop's size changes. Nothing touches the encoder except on that queue.
+private final class EncoderQueue: @unchecked Sendable {
+    private var encoder: H264Encoder?
+    private var bitRate = DesktopStreamer.bitRate
+    private let queue = DispatchQueue(label: "ncomputerd.surface-encoder", qos: .userInteractive)
+
+    func encode(_ frame: DesktopSurfaceConnection.Frame, keyFrame: Bool, at time: Double, rate: Int) async -> H264Frame? {
+        await withCheckedContinuation { done in
+            queue.async { [self] in
+                // H.264 takes even sizes: an odd last row or column is left out.
+                let width = frame.width & ~1, height = frame.height & ~1
+                var fresh = false
+                if encoder?.width != width || encoder?.height != height {
+                    encoder = try? H264Encoder(width: width, height: height, fps: DesktopStreamer.fps, bitRate: rate)
+                    bitRate = rate
+                    fresh = true
+                }
+                if rate != bitRate { encoder?.setBitRate(rate); bitRate = rate }
+                let encoded = try? encoder?.encode(frame.pixels, stride: frame.width * 4, keyFrame: keyFrame || fresh, at: time)
+                done.resume(returning: encoded ?? nil)
+            }
+        }
+    }
+
+    func setBitRate(_ rate: Int) {
+        queue.async { [self] in
+            guard rate != bitRate else { return }
+            encoder?.setBitRate(rate)
+            bitRate = rate
+        }
+    }
+}
