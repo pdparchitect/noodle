@@ -136,6 +136,22 @@ final class WindowsTests: XCTestCase {
         XCTAssertThrowsError(try huge.append(Data([0xff, 0xff, 0xff, 0x7f])))
     }
 
+    /// A Windows path however it is typed, as Windows writes it, with forward slashes, as Noodle's slash path or as
+    /// Windows' OpenSSH names it, is the path Windows' agent takes; on the Mac and on Linux alike.
+    func testAWindowsPathIsTakenHoweverItIsTyped() throws {
+        for typed in [#"C:\Users\agent\a.txt"#, "c:/Users/agent/a.txt", "/C/Users/agent/a.txt", "/c:/Users/agent/a.txt"] {
+            XCTAssertEqual(try WindowsPath.agent(typed), #"C:\Users\agent\a.txt"#, typed)
+        }
+        XCTAssertEqual(try WindowsPath.agent("D:"), #"D:\"#)
+        XCTAssertThrowsError(try WindowsPath.agent("Users/agent")) {
+            XCTAssertEqual($0.localizedDescription, #"Windows paths start with a drive letter, such as C:\Users."#)
+        }
+        XCTAssertThrowsError(try WindowsPath.agent(#"C:\a?b"#)) {
+            XCTAssertEqual($0.localizedDescription, "Windows file names cannot contain : * ? \" < > |.")
+        }
+        XCTAssertThrowsError(try WindowsPath.agent(#"C:\Users\..\x"#))
+    }
+
     func testGuestPathsMapToWindowsPaths() throws {
         XCTAssertNil(try WindowsPath.windows("/"))
         XCTAssertEqual(try WindowsPath.windows("/C"), #"C:\"#)
