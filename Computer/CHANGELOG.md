@@ -9,6 +9,8 @@
 - On Linux, ncomputerd checks Linux computers' images for a newer version every 12 hours, and `ncomputerctl update` moves a computer to it, keeping people's files, as the Update button does on the Mac. `ncomputerctl list` shows which have one.
 - On Linux, `ncomputerctl set` changes a stopped computer's processors, memory and network, and grows a Windows computer's disk, as Noodle Computer's window does on the Mac; `ncomputerctl list` shows what each runs with.
 - On Linux, ncomputerd reads its settings from `ncomputerd.yaml` (`/etc/ncomputerd/` for the system service, `~/.config/ncomputerd/` for your own): where it keeps its computers, where clients connect and which accounts may. `ncomputerctl` reads the same file, so it finds ncomputerd wherever the file puts it; `--config` names another file.
+- On Linux, `ncomputer` lets you use the computers yourself: `ncomputer list`, `start`, `stop`, and `ncomputer cp` to copy a file to or from a computer, as `ncomputer cp key.pem "Build box:/home/agent/.ssh/key.pem"`, straight from your disk without passing through a conversation. It never replaces a file on either side.
+- On Linux, bots are asked to stop a Windows computer left running unused when it came up by itself, once installed or after ncomputerd restarted, as they are for a computer they started.
 
 ### Fixed
 

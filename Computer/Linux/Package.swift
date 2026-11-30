@@ -8,6 +8,7 @@ let package = Package(
     products: [
         .executable(name: "ncomputerd", targets: ["ncomputerd"]),
         .executable(name: "ncomputerctl", targets: ["ncomputerctl"]),
+        .executable(name: "ncomputer", targets: ["ncomputer"]),
     ],
     dependencies: [
         .package(path: "../Core"),
@@ -41,6 +42,9 @@ let package = Package(
             .product(name: "NIOCore", package: "swift-nio"),
         ]),
         .executableTarget(name: "ncomputerd", dependencies: ["NComputerKit", .product(name: "ComputerBridge", package: "Bridge")]),
+        .executableTarget(name: "ncomputer", dependencies: [
+            "NComputerKit", .product(name: "ComputerCore", package: "Core"), .product(name: "ComputerBridge", package: "Bridge"),
+        ]),
         .executableTarget(name: "ncomputerctl", dependencies: [
             "NComputerKit", .product(name: "ComputerService", package: "Core"), .product(name: "ComputerCore", package: "Core"),
             .product(name: "ComputerBridge", package: "Bridge"),

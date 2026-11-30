@@ -442,7 +442,7 @@ import SurfaceWire
                 if try await containers.isCurrent(computer, in: library.directory(for: computer.id)) {
                     try? FileManager.default.removeItem(at: updateMark(of: computer.id))
                 } else if !imageUpdateAvailable(computer.id) {
-                    FileManager.default.createFile(atPath: updateMark(of: computer.id).path, contents: nil)
+                    _ = FileManager.default.createFile(atPath: updateMark(of: computer.id).path, contents: nil)
                     print("ncomputerd: \(computer.name): a newer image is out; ncomputerctl update takes it")
                 }
             } catch {

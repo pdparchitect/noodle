@@ -35,8 +35,9 @@ Noodle Computer is one product with a host per platform. On the Mac the engine r
 On Linux it runs inside `ncomputerd`, a service: its own account in the `kvm` group, as a system
 service on a server (socket `/run/ncomputerd/ncomputerd.sock`) or a `systemctl --user` service on a
 desktop. Everything on Linux is a client of that daemon: noodled, the `ncomputerctl` command for its
-administrator, `noodle-computer` for agents (as on the Mac, with `noodle-computer mcp`) and, one day, a
-Linux app. A Linux UI never hosts the engine itself. Linux computers run on QEMU/KVM only; there is no Docker or Podman kind. Separate
+administrator, `ncomputer` for people and agents and, one day, a Linux app. `ncomputer` is one client on every
+system: what it does is `ComputerClient` in `Bridge`, and only how it reaches its provider differs; the Mac's
+`noodle-computer` becomes it (#436). A Linux UI never hosts the engine itself. Linux computers run on QEMU/KVM only; there is no Docker or Podman kind. Separate
 downloads: noodled never bundles or installs ncomputerd, it only connects to its socket when
 `noodled.yaml` has a `computers:` section.
 
@@ -52,7 +53,7 @@ Where the code goes:
   hosts build on it, and it pins the same Containerization (a fork until #397 is done).
 - `Sources/ComputerEngine`: the Mac's kinds (Virtualization, Containerization, Local Mac) and its
   provider. It stays Mac-only.
-- `Linux/`: `ncomputerd`, its kinds, and `ncomputerctl`. Linux only.
+- `Linux/`: `ncomputerd`, its kinds, `ncomputerctl`, and Linux's `ncomputer`. Linux only.
 
 The sharing is staged, so the Mac app's core changes only when someone can check it by hand.
 
