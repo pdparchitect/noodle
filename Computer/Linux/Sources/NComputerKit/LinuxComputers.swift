@@ -129,7 +129,7 @@ import SurfaceWire
     public func addSSH(name: String, address: String, secret: SSHSecret?) async throws -> Computer {
         var destination = try SSHDestination(address: address)
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard try !library.load().contains(where: { ComputerName.same($0.name, trimmed) }) else {
+        guard try !library.load().contains(where: { NameMatching.same($0.name, trimmed) }) else {
             throw ComputerError("There is already a computer named \(trimmed).")
         }
         let connection = try await SSHConnection.connect(to: destination, secret: secret)
@@ -153,7 +153,7 @@ import SurfaceWire
 
     /// The computer `typed` names, however it was typed, or by its ID, as Noodle Computer's other tools find one.
     public func named(_ typed: String) throws -> Computer {
-        let matches = ComputerName.matches(try library.load(), named: typed, id: \.id, name: \.name)
+        let matches = NameMatching.matches(try library.load(), named: typed, id: \.id, name: \.name)
         guard matches.count < 2 else { throw ComputerError("Several computers are named \(typed); name it by its ID, from ncomputerctl list.") }
         guard let computer = matches.first else { throw ComputerError("There is no computer named \(typed).") }
         return computer

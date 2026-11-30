@@ -66,12 +66,12 @@ import ProductIdentity
     @ObservationIgnored public var shareOnHub: ((UUID, String, [UUID]) async throws -> [LinkHubSharing])?
     @ObservationIgnored private let identity: LinkIdentity
     @ObservationIgnored private let directory: URL
-    @ObservationIgnored private let access: HubAccess
+    @ObservationIgnored let access: HubAccess
     @ObservationIgnored private let profiles: HarnessProfilesController
-    @ObservationIgnored private let bots: HubBots?
-    @ObservationIgnored private let connections: HubConnections?
-    @ObservationIgnored private let computers: (any HubComputing)?
-    @ObservationIgnored private let browsers: (any HubBrowsing)?
+    @ObservationIgnored let bots: HubBots?
+    @ObservationIgnored let connections: HubConnections?
+    @ObservationIgnored let computers: (any HubComputing)?
+    @ObservationIgnored let browsers: (any HubBrowsing)?
     @ObservationIgnored private let noodlets: HubNoodlets?
     /// Open event streams, by the key of the device holding each.
     @ObservationIgnored private var streams: [ObjectIdentifier: any LinkServerStream] = [:]
@@ -1106,7 +1106,7 @@ import ProductIdentity
     }
 
     private func admin(_ key: LinkPublicKey) throws -> HubAdmin {
-        try HubAdmin(try user(key), access: access, isConnected: isConnected)
+        try HubAdmin(try user(key), access: access, link: self, isConnected: isConnected)
     }
 
     /// Removes a user with their devices and everything they keep on the Hub.

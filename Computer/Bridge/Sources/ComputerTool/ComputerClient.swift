@@ -209,7 +209,7 @@ public struct ComputerClient: Sendable {
         if let name, let id = UUID(uuidString: name) { return id }
         let computers = try await transport(ComputerRequest(.list)).checked().computers ?? []
         if let name {
-            let matches = computers.filter { ComputerName.same($0.name, name) }
+            let matches = computers.filter { NameMatching.same($0.name, name) }
             guard matches.count == 1 else {
                 throw ComputerBridgeError(matches.isEmpty ? "No computer named \(name). Run list." : "Several computers are named \(name). Use an ID from list.")
             }

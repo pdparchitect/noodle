@@ -1,8 +1,8 @@
 import Foundation
 
-/// A computer named however it was typed. One rule for Noodle Computer's tools on every system and for the Hub: a
+/// Something named however it was typed: a computer, a person, a bot. One rule for Noodle Computer's tools on every system and for the Hub: a
 /// name typed on a Mac or a phone has typographic apostrophes and quotes (James’s), which a terminal does not type.
-public enum ComputerName {
+public enum NameMatching {
     /// Whether two names are the same, whatever case or kind of apostrophe and quote they were typed with.
     public static func same(_ one: String, _ other: String) -> Bool {
         func plain(_ name: String) -> String {

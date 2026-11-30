@@ -215,7 +215,7 @@ struct HubPairView: View {
                 guard let found = access.users.first(where: { $0.id == id }) else { return }
                 chosen = found
             case .new:
-                chosen = try access.addUser(named: trimmedName)
+                chosen = try HubAdministration(hub.link, as: .hub).add(HubPersonDraft(name: trimmedName))
                 choice = .user(chosen.id)
                 name = ""
             case nil:

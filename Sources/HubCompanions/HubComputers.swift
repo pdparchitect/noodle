@@ -313,7 +313,7 @@ import NoodleCore
     /// A computer by its ID, or its name whatever its case, apostrophes and quotes (James’s or James's).
     private func named(_ name: String) async throws -> (computer: RemoteComputer, owner: HubUser?) {
         // As Noodle Computer's own tools find one.
-        let matches = ComputerName.matches(try await everyComputer(), named: name, id: \.computer.id, name: \.computer.name)
+        let matches = NameMatching.matches(try await everyComputer(), named: name, id: \.computer.id, name: \.computer.name)
         guard matches.count < 2 else { throw LinkError("More than one computer is named \(name); name it by its ID, from noodlectl computer list.") }
         guard let found = matches.first else { throw LinkError("Noodle Computer has no computer named \(name).") }
         return found

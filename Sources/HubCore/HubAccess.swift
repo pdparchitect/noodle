@@ -308,9 +308,11 @@ public struct HubCallPush: Codable, Hashable, Sendable {
         log?.record(who: actor.who, what: what, refusal: refusal, users: Set(users + [actor.user].compactMap { $0 }))
     }
 
-    @discardableResult public func addUser(named name: String) throws -> HubUser {
+    /// `id` pins a known ID, as a scripted setup gives the same person the same one each time.
+    @discardableResult public func addUser(named name: String, id: UUID = UUID()) throws -> HubUser {
         guard !isPersonal else { throw LinkError("This Mac is only yours; nobody else can be added.") }
-        let user = HubUser(name: try ConversationName.validated(name))
+        guard !users.contains(where: { $0.id == id }) else { throw LinkError("Someone on this Hub already has the ID \(id.uuidString).") }
+        let user = HubUser(id: id, name: try ConversationName.validated(name))
         users.append(user)
         save()
         note("Added \(user.name)", about: [user.id])

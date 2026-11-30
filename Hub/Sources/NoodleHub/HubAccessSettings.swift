@@ -24,6 +24,11 @@ struct HubUsersSettingsView: View {
 
     private var access: HubAccess { host.hub.access }
 
+    /// The Hub's admin actions, as noodlectl and admins' devices use them, so Settings keeps the same rules.
+    private func administer(_ change: (HubAdministration) throws -> Void) {
+        do { try change(HubAdministration(host.hub.link, as: .hub)) } catch { self.error = error.localizedDescription }
+    }
+
     var body: some View {
         Form {
             Section {
@@ -46,13 +51,13 @@ struct HubUsersSettingsView: View {
         .accessFooter("Add User…") { naming = NamingRequest(.create, name: "") }
         .namingAlert($naming, create: "New User", rename: "Rename User", field: "Name") { request in
             switch request.kind {
-            case .create: try access.addUser(named: request.name)
-            case .rename(let user): try access.rename(user, to: request.name)
+            case .create: try HubAdministration(host.hub.link, as: .hub).add(HubPersonDraft(name: request.name))
+            case .rename(let user): try HubAdministration(host.hub.link, as: .hub).rename(user, to: request.name)
             }
         } failed: { error = $0 }
         .alert("Remove User?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
                presenting: removing) { user in
-            Button("Remove", role: .destructive) { host.hub.remove(user) }
+            Button("Remove", role: .destructive) { administer { try $0.remove(user) } }
             Button("Cancel", role: .cancel) {}.keyboardShortcut(.defaultAction)
         } message: { user in
             Text("“\(user.name)”, their devices and their bots are removed from this Hub.")
@@ -120,13 +125,13 @@ struct HubUsersSettingsView: View {
                 }
             }
             Spacer(minLength: 8)
-            Button("Invite") { inviting = Invitation(user: user, invitation: host.hub.link.invite(user)) }
+            Button("Invite") { administer { inviting = Invitation(user: user, invitation: try $0.invite(user)) } }
                 .buttonStyle(.accentLink)
                 .disabled(user.isSuspended)
             Menu {
                 Picker("Plan", selection: Binding(
                     get: { user.plan },
-                    set: { id in access.plans.first { $0.id == id }.map { access.move(user, to: $0) } }
+                    set: { id in administer { try $0.move(user, toPlan: id.uuidString) } }
                 )) {
                     ForEach(access.plans) { Text($0.name).tag($0.id) }
                 }
@@ -134,15 +139,15 @@ struct HubUsersSettingsView: View {
                 Divider()
                 Toggle("Suspended", isOn: Binding(
                     get: { user.isSuspended },
-                    set: { access.setSuspended($0, for: user) }
+                    set: { suspended in administer { try $0.setSuspended(suspended, for: user) } }
                 ))
                 Toggle("Can Pair Devices", isOn: Binding(
                     get: { user.canPairDevices },
-                    set: { access.setCanPairDevices($0, for: user) }
+                    set: { canPair in administer { try $0.setCanPairDevices(canPair, for: user) } }
                 ))
                 Toggle("Admin", isOn: Binding(
                     get: { user.isAdmin },
-                    set: { access.setAdmin($0, for: user) }
+                    set: { isAdmin in administer { try $0.setAdmin(isAdmin, for: user) } }
                 ))
                 Divider()
                 Button("Rename…") { naming = NamingRequest(.rename(user), name: user.name) }
