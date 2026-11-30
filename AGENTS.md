@@ -18,7 +18,9 @@ Do not publish a release unless the user explicitly asks.
 
 READMEs and `docs/` are for people using the apps. Code is documented only in its own comments; follow the `no-code-docs` skill.
 
-# One business logic: a hard rule
+# Hard Rules
+
+## One business logic
 
 This rule cannot be broken. Noodle is one coherent system: each piece of business logic exists once, in shared code, and every product and host uses that one implementation. Never fork it into a copy per app, platform or host.
 
