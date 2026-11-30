@@ -8,16 +8,19 @@ USAGE: ncomputerd [--socket <path>] [--data <folder>] [--client <account> ...]
 
 Serves the computers in <folder> over the socket, to the accounts named with --client and to its own.
 
+As its own account's system service it keeps to /run/ncomputerd and /var/lib/ncomputerd; as someone's user
+service, to their runtime folder and ~/.local/share/ncomputerd.
+
 OPTIONS:
-  --socket <path>     Where clients connect (default: /run/ncomputerd/ncomputerd.sock).
-  --data <folder>     Where the computers are kept (default: /var/lib/ncomputerd).
+  --socket <path>     Where clients connect (default: \(NComputerPlaces.current.socket.path)).
+  --data <folder>     Where the computers are kept (default: \(NComputerPlaces.current.data.path)).
   --client <account>  An account that may use the computers, such as noodled (default: noodled). Repeat for more.
 """
 
 /// Its settings from the command line.
 struct Options {
-    var socket = URL(fileURLWithPath: "/run/ncomputerd/ncomputerd.sock")
-    var data = URL(fileURLWithPath: "/var/lib/ncomputerd")
+    var socket = NComputerPlaces.current.socket
+    var data = NComputerPlaces.current.data
     var clients: [String] = []
 
     init(_ arguments: [String]) throws {

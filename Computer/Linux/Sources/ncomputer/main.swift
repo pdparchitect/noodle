@@ -7,8 +7,8 @@ import NComputerKit
 let usage = """
 USAGE: ncomputer <command> [--data <folder>]
 
-Adds, lists and removes the computers ncomputerd serves. Run it as ncomputerd's account, as with
-sudo -u ncomputerd ncomputer list; ncomputerd sees each change at once.
+Adds, lists and removes the computers ncomputerd serves; ncomputerd sees each change at once. Run it as the
+account ncomputerd runs as: yourself for your own user service, or as with sudo -u ncomputerd ncomputer list.
 
 COMMANDS:
   add <name> <user@host[:port]>  Adds a computer reached over SSH, once it signs in, trusting the key it answers with.
@@ -19,7 +19,7 @@ COMMANDS:
   remove <name>                  Removes a computer and its sign-in.
 
 OPTIONS:
-  --data <folder>  Where ncomputerd keeps its computers (default: /var/lib/ncomputerd).
+  --data <folder>  Where ncomputerd keeps its computers (default: \(NComputerPlaces.current.data.path)).
 """
 
 func fail(_ message: String) -> Never {
@@ -28,7 +28,7 @@ func fail(_ message: String) -> Never {
 }
 
 var arguments = Array(CommandLine.arguments.dropFirst())
-var data = URL(fileURLWithPath: "/var/lib/ncomputerd")
+var data = NComputerPlaces.current.data
 var key: String?
 var password = false
 var words: [String] = []
