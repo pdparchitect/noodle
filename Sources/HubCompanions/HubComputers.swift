@@ -105,20 +105,6 @@ import NoodleCore
         return changed
     }
 
-    /// Every computer the provider serves, whoever it is kept for, as when a server's file lends some by name.
-    public func available() async throws -> [RemoteComputer] {
-        try await call(ComputerRequest(.list)).checked().computers ?? []
-    }
-
-    /// Lends the user a computer the Hub did not make, such as one a server's file names. It reaches no bot until
-    /// the user assigns it.
-    public func adopt(_ computer: RemoteComputer, for user: HubUser) throws {
-        guard access.owner(ofComputer: computer.id) != user.id || !registry.computers.contains(where: { $0.id == computer.id }) else { return }
-        try remember(computer)
-        access.setOwner(user, ofComputer: computer.id)
-        publish()
-    }
-
     /// Moves one of the user's computers to the Trash on the Hub's Mac; its bots lose it.
     public func delete(_ id: UUID, for user: HubUser) async throws {
         try owned(id, by: user)
@@ -305,8 +291,14 @@ extension HubComputers: HubComputing {
         computers(for: user).contains { $0.id == computer }
     }
 
+    /// Each notice for the bot it names; one for a computer's bots for each bot it is assigned to.
     public func idleNotices() async -> [HubIdleNotice] {
-        await idle().map { HubIdleNotice(agentID: $0.agentID, note: $0.note) }
+        await idle().flatMap { notice -> [HubIdleNotice] in
+            guard notice.assigned == true else { return [HubIdleNotice(agentID: notice.agentID, note: notice.note)] }
+            return registry.agents.compactMap { key, ids in ids.contains(notice.computerID) ? UUID(uuidString: key) : nil }
+                .sorted { $0.uuidString < $1.uuidString }
+                .map { HubIdleNotice(agentID: $0, note: notice.note) }
+        }
     }
 
     public func liveView(computer: UUID, terminal: UUID?, bot: UUID, for user: HubUser) async throws -> any HubLiveView {

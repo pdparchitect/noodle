@@ -227,11 +227,14 @@ public struct ComputerResponse: Codable, Sendable {
 /// A computer an agent started and then left running unused, with the note it is given.
 public struct ComputerIdleNotice: Codable, Equatable, Sendable {
     public var computerID: UUID
-    /// The bot that started it; nil when an app outside Noodle did.
+    /// The bot that started it; nil when an app outside Noodle did, or when the notice is for every assigned bot.
     public var agentID: UUID?
     public var note: String
-    public init(computerID: UUID, agentID: UUID?, note: String) {
-        self.computerID = computerID; self.agentID = agentID; self.note = note
+    /// For every bot the computer is assigned to, as when it finished installing. A provider that knows nothing of
+    /// assignments says so; nil from one that never does.
+    public var assigned: Bool?
+    public init(computerID: UUID, agentID: UUID?, note: String, assigned: Bool? = nil) {
+        self.computerID = computerID; self.agentID = agentID; self.note = note; self.assigned = assigned
     }
 }
 

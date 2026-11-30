@@ -330,6 +330,15 @@ final class ProtocolTests: XCTestCase {
         withExtendedLifetime(server) {}
     }
 
+    /// A notice can be for every bot a computer is assigned to, as when it finished installing; one from a provider
+    /// that never says so is for the bot it names alone.
+    func testANoticeCanBeForEveryBotTheComputerIsAssignedTo() throws {
+        let notice = ComputerIdleNotice(computerID: UUID(), agentID: nil, note: "Build box finished installing.", assigned: true)
+        XCTAssertEqual(try JSONDecoder().decode(ComputerIdleNotice.self, from: JSONEncoder().encode(notice)), notice)
+        let older = try JSONDecoder().decode(ComputerIdleNotice.self, from: Data(#"{"computerID":"\#(UUID().uuidString)","note":"Stop it."}"#.utf8))
+        XCTAssertNil(older.assigned)
+    }
+
     /// Requests waiting on a computer that never answers must not turn other callers away.
     func testStuckRequestsLeaveRoomForOthers() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
