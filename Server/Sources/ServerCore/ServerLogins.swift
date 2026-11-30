@@ -32,7 +32,7 @@ public struct ServerLogins: Sendable {
     /// What says nobody has signed in to a login, and how to.
     private func unsigned(_ provider: HarnessProvider, profile name: String?) -> String {
         let login = name.map { "\(provider.displayName)'s \($0) profile" } ?? provider.displayName
-        let command = "noodlectl harnesses login \(provider.rawValue)" + (name.map { " --profile \($0)" } ?? "")
+        let command = "noodlectl harnesses login \(provider.rawValue)" + (name.map { "/\($0)" } ?? "")
         return "Nobody has signed in to \(login) on this server. Run: \(command)"
     }
 

@@ -14,8 +14,8 @@ COMMANDS:
                                         logins nobody has signed in to yet.
   harnesses list                        Lists each harness and profile: signed in or not, the plans lending it, and
                                         while noodled runs, how much of each usage window it has used.
-  harnesses login <harness>             Signs the server in to claude-code or codex, with the harness's own sign-in.
-                                        --profile <name>  Signs in that profile of the harness instead.
+  harnesses login <login>               Signs the server in to a login, as the list names it: claude-code, codex,
+                                        or a profile such as claude-code/Work, with the harness's own sign-in.
   invite <user>                         Prints a link that pairs one device for someone in the configuration.
                                         --qr          Also draws the link's QR code, for a phone to scan.
                                         --png <file>  Also saves the QR code as a PNG picture.

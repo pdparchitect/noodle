@@ -60,24 +60,35 @@ public enum ServerAdminCommands {
         return 0
     }
 
-    /// `harnesses login <harness> [--profile <name>]`: the harness's own sign-in, in this terminal, as the account the server
-    /// runs as, so the server can read what it writes.
-    public static func login(_ arguments: [String], file: URL) -> Int32 {
+    /// The login `arguments` name, as the list and the file write it (`claude-code/Work`), or with `--profile`;
+    /// nil for none, or for a harness the server does not run.
+    static func target(_ arguments: [String]) -> ServerConfiguration.Login? {
         var options = arguments
         var profile: String?
         if let index = options.firstIndex(of: "--profile") {
-            guard index + 1 < options.count else {
-                FileHandle.standardError.write(Data("--profile needs the name of one of the harness's profiles.\n".utf8))
-                return 64
-            }
+            guard index + 1 < options.count else { return nil }
             profile = options[index + 1]
             options.removeSubrange(index...index + 1)
         }
-        guard options.count == 1, let provider = HarnessProvider(rawValue: options[0] == "claude" ? "claude-code" : options[0]),
-              ServerConfiguration.supported.contains(provider) else {
-            FileHandle.standardError.write(Data("noodlectl harnesses login needs claude-code or codex; noodlectl harnesses list shows each login.\n".utf8))
+        guard options.count == 1 else { return nil }
+        let parts = options[0].split(separator: "/", maxSplits: 1).map(String.init)
+        if parts.count == 2 {
+            guard profile == nil else { return nil }
+            profile = parts[1]
+        }
+        guard let provider = HarnessProvider(rawValue: parts[0] == "claude" ? "claude-code" : parts[0]),
+              ServerConfiguration.supported.contains(provider) else { return nil }
+        return ServerConfiguration.Login(provider: provider, profile: profile)
+    }
+
+    /// `harnesses login <harness>[/<profile>]`, or with `--profile <name>`: the harness's own sign-in, in this terminal, as the account the server
+    /// runs as, so the server can read what it writes.
+    public static func login(_ arguments: [String], file: URL) -> Int32 {
+        guard let target = target(arguments) else {
+            FileHandle.standardError.write(Data("noodlectl harnesses login needs a login, as noodlectl harnesses list names it: claude-code, codex, or one of their profiles, such as claude-code/Work.\n".utf8))
             return 64
         }
+        let provider = target.provider, profile = target.profile
         guard let configuration = Self.configuration(file) else { return 1 }
         guard let program = configuration.harnesses[provider] else {
             print("\(provider.rawValue) is not one of the harnesses in \(file.path).")

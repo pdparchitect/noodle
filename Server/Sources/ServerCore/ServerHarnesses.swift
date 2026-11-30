@@ -67,7 +67,7 @@ public enum ServerHarnesses {
         return statuses.map { status in
             let name = status.name.padding(toLength: nameWidth, withPad: " ", startingAt: 0)
             guard status.signedIn else {
-                return "\(name)  not signed in: noodlectl harnesses login \(status.harness)" + (status.profile.map { " --profile \($0)" } ?? "")
+                return "\(name)  not signed in: noodlectl harnesses login \(status.name)"
             }
             let plans = status.plans.joined(separator: ", ").padding(toLength: planWidth, withPad: " ", startingAt: 0)
             let usage: String

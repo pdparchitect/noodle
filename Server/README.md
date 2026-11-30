@@ -133,7 +133,7 @@ Sign the server in to each harness, and to each profile, as the `noodled` accoun
 
 ```
 sudo -u noodled noodlectl harnesses login claude-code
-sudo -u noodled noodlectl harnesses login codex --profile Work
+sudo -u noodled noodlectl harnesses login codex/Work
 ```
 
 Each runs the harness's own sign-in. Bots use the login from their next start.

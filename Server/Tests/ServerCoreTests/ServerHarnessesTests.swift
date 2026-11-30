@@ -69,10 +69,20 @@ import XCTest
         ]
         XCTAssertEqual(ServerHarnesses.text(statuses, now: now, timeZone: utc), """
         claude-code       signed in  Family          5 hours 42%, resets 09:00 · week 13%, resets Jan 18 08:00
-        claude-code/Work  not signed in: noodlectl harnesses login claude-code --profile Work
+        claude-code/Work  not signed in: noodlectl harnesses login claude-code/Work
         codex             signed in  Family, Guests  out of usage until 08:30
         """)
         XCTAssertTrue(ServerHarnesses.text(statuses.map { var s = $0; s.windows = nil; return s }, now: now, timeZone: utc)
             .hasPrefix("claude-code       signed in  Family          usage: noodled is not running"))
+    }
+
+    /// A login is named as the list and the file name it, `claude-code/Work`, or with --profile.
+    func testALoginIsNamedAsTheListNamesIt() {
+        XCTAssertEqual(ServerAdminCommands.target(["claude-code/CBK.AI"]), .init(provider: .claudeCode, profile: "CBK.AI"))
+        XCTAssertEqual(ServerAdminCommands.target(["codex", "--profile", "Work"]), .init(provider: .codex, profile: "Work"))
+        XCTAssertEqual(ServerAdminCommands.target(["claude"]), .init(provider: .claudeCode, profile: nil))
+        XCTAssertNil(ServerAdminCommands.target(["claude-code/A", "--profile", "B"]), "One profile, named once")
+        XCTAssertNil(ServerAdminCommands.target([]))
+        XCTAssertNil(ServerAdminCommands.target(["grok"]))
     }
 }

@@ -95,7 +95,7 @@ final class ServerLoginsTests: XCTestCase {
     func testABotOnALoginNobodySignedInToSaysHowToSignIn() throws {
         XCTAssertThrowsError(try logins.prepare(.claudeCode, login: try logins.login(.claudeCode, profile: "Work"), workspace: workspace)) {
             XCTAssertEqual($0.localizedDescription,
-                           "Nobody has signed in to Claude Code's Work profile on this server. Run: noodlectl harnesses login claude-code --profile Work")
+                           "Nobody has signed in to Claude Code's Work profile on this server. Run: noodlectl harnesses login claude-code/Work")
         }
         XCTAssertThrowsError(try logins.prepare(.codex, login: try logins.login(.codex, profile: nil), workspace: workspace)) {
             XCTAssertEqual($0.localizedDescription, "Nobody has signed in to Codex on this server. Run: noodlectl harnesses login codex")
@@ -105,7 +105,7 @@ final class ServerLoginsTests: XCTestCase {
     func testACheckListsTheLoginsNobodySignedInTo() throws {
         XCTAssertEqual(logins.unsigned(), [
             "Nobody has signed in to Claude Code on this server. Run: noodlectl harnesses login claude-code",
-            "Nobody has signed in to Claude Code's Work profile on this server. Run: noodlectl harnesses login claude-code --profile Work",
+            "Nobody has signed in to Claude Code's Work profile on this server. Run: noodlectl harnesses login claude-code/Work",
             "Nobody has signed in to Codex on this server. Run: noodlectl harnesses login codex",
         ])
         try signIn(.claudeCode)
