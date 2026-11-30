@@ -9,6 +9,7 @@
 
 ### Fixed
 
+- In a group, a bot one of your devices runs, such as one on your Mac, speaks under its own name instead of the group's, and a bot that has left the group shows as a deleted bot.
 - A message written with Windows line endings shows its headings, lists, quotes and code blocks line by line, as other messages do.
 - Terminal marks downloaded attachments as coming from the internet on Mac and Windows. Opening an executable attachment shows it in its folder.
 

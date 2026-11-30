@@ -1038,18 +1038,13 @@ final class ChatsCacheFile: @unchecked Sendable {
 
     func messages(of conversation: some HubConversation) -> [LinkMessage] { observedMessages(of: conversation.conversationID) ?? [] }
 
-    /// Who wrote a message, as its preview and a comment on it say.
+    /// Who wrote a message, as its preview and a comment on it say, as every device names them.
     func authorName(of message: LinkMessage, in thread: HubThread) -> String {
-        switch message.author {
-        case .you: "You"
-        case .bot(let id): agent(id)?.draft.name ?? hostedMember(id)?.draft.name ?? (thread.group == nil ? thread.name : Self.departedBotName)
-        case .system: thread.name
-        }
+        LinkAuthorName.of(message, bots: agents, hosted: groups.flatMap { $0.hostedMembers ?? [] } + hostedMembers,
+                          conversation: thread.name, isGroup: thread.group != nil)
     }
 
-    /// A group's messages keep only their bot's ID, so a bot no longer on this Hub, deleted or moved to another,
-    /// shows by this name and a stand-in picture.
-    static let departedBotName = "Deleted bot"
+    static let departedBotName = LinkAuthorName.departedBot
 
     func latestMessage(of conversation: some HubConversation) -> LinkMessage? { messages(of: conversation).last }
 
