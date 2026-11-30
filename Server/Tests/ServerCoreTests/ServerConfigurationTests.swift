@@ -272,21 +272,6 @@ final class ServerConfigurationTests: XCTestCase {
                                                        transfers: URL(fileURLWithPath: "/srv/transfers")))
     }
 
-    /// Someone can be lent computers ncomputerd keeps, by their names there, once the server lends computers.
-    func testSomeoneIsLentComputersByName() throws {
-        let configuration = try ServerConfiguration(yaml: """
-        computers: {}
-        users:
-          Ada:
-            computers: [Windows, Build box]
-          Bob: {}
-        """)
-        XCTAssertEqual(configuration.users.first { $0.name == "Ada" }?.computers, ["Windows", "Build box"])
-        XCTAssertEqual(configuration.users.first { $0.name == "Bob" }?.computers, [])
-        let without = try ServerConfiguration(yaml: "users:\n  Ada:\n    computers: [Windows]\n")
-        XCTAssertTrue(without.problems(isProgram: { _ in true }).contains("users.Ada.computers: the server lends computers only with a computers section."))
-    }
-
     /// The example that ships beside noodled reads, and has no problem but the harnesses it names.
     func testTheShippedExampleIsSound() throws {
         let example = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()

@@ -32,9 +32,6 @@ import NoodleRuntime
     #if os(Linux)
     /// The computers the server lends, when the file asks for them.
     let computers: HubComputers?
-    /// The computers the file lends each person, by name.
-    private let lent: [String: [String]]
-    private var lending: Task<Void, Never>?
     #endif
 
     /// `groups` are where bots are held to the file's limits, made ready before anything starts; nil without any.
@@ -99,7 +96,6 @@ import NoodleRuntime
             computers = ServerComputers.make(lent, root: root, access: access, tools: tools, assignments: assignments)
         }
         self.computers = computers
-        lent = Dictionary(configuration.users.map { ($0.name, $0.computers) }, uniquingKeysWith: { first, _ in first })
         #else
         let computers: (any HubComputing)? = nil
         #endif
@@ -137,17 +133,9 @@ import NoodleRuntime
     public func start() async throws {
         try bots.start()
         await link.start()
-        #if os(Linux)
-        if let computers {
-            lending = Task { [lent, access] in await ServerComputers.lend(lent, from: computers, access: access) }
-        }
-        #endif
     }
 
     public func stop() {
-        #if os(Linux)
-        lending?.cancel()
-        #endif
         link.stop()
     }
 }

@@ -21,31 +21,6 @@ enum ServerComputers {
         }, openSurface: { _ in throw LinkError("This Hub cannot show computers live yet.") })
     }
 
-    /// Lends each person the computers the file names for them, matched by name whatever its case, once ncomputerd
-    /// answers, trying again every half minute until it does. A name it does not keep is reported, not guessed at.
-    @MainActor static func lend(_ names: [String: [String]], from computers: HubComputers, access: HubAccess) async {
-        guard names.values.contains(where: { !$0.isEmpty }) else { return }
-        while !Task.isCancelled {
-            do {
-                let available = try await computers.available()
-                for (person, wanted) in names.sorted(by: { $0.key < $1.key }) {
-                    guard let user = access.users.first(where: { $0.name == person }) else { continue }
-                    for name in wanted {
-                        guard let computer = available.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else {
-                            print("noodled: Noodle Computer has no computer named \(name) to lend \(person).")
-                            continue
-                        }
-                        try computers.adopt(computer, for: user)
-                    }
-                }
-                return
-            } catch {
-                print("noodled: cannot lend computers yet: \(error.localizedDescription) Trying again in 30 seconds.")
-                try? await Task.sleep(for: .seconds(30))
-            }
-        }
-    }
-
     /// The account Noodle Computer runs as, by its name.
     static func user(named name: String) throws -> uid_t {
         guard let entry = getpwnam(name) else {
