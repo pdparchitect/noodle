@@ -277,7 +277,8 @@ final class ServerConfigurationTests: XCTestCase {
     func testTheShippedExampleIsSound() throws {
         let example = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().appendingPathComponent("noodled.yaml")
-        let configuration = try ServerConfiguration(contentsOf: example)
+        // Its text, read without the trust check: a checkout may belong to another account, as CI's does.
+        let configuration = try ServerConfiguration(yaml: String(decoding: try Data(contentsOf: example), as: UTF8.self))
         XCTAssertEqual(configuration.problems(isProgram: { _ in true }), [])
         XCTAssertEqual(configuration.users.map(\.name), ["Ada", "Bob"])
     }
