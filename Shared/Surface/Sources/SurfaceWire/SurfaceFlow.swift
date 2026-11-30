@@ -285,6 +285,8 @@ public final class SurfaceDelivery: @unchecked Sendable {
     }
 }
 
+// Windows has no POSIX sockets, so there the relay is not built, as SurfaceSocket is not.
+#if !os(Windows)
 public extension SurfaceSocket {
     /// Passes this companion's video on to one viewer, through `send`, only as fast as the
     /// viewer's link takes it; `backlog` is the bytes sent that have not left yet, and `delivery`
@@ -329,3 +331,4 @@ public extension SurfaceSocket {
         }
     }
 }
+#endif

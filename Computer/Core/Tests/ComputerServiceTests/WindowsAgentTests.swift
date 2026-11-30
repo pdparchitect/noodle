@@ -28,6 +28,8 @@ final class WindowsAgentTests: XCTestCase {
     @MainActor func testAClientsShellIsPowerShellOnAConsoleKeptForReadingBack() async throws {
         let agent = WindowsAgent()
         let opened = expectation(description: "opened")
+        // The stand-in outlives the test, so a console opened again as the shell closes must not count twice.
+        opened.assertForOverFulfill = false
         let guest = StandInGuest(agent.guest!) { frame, guest in
             switch frame.type {
             case 1:
