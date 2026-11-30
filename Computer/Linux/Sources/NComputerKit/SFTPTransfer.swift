@@ -86,10 +86,16 @@ enum SFTPTransfer {
         defer { close(fd) }
         let handle = try await sftp.openFile(path, .read)
         do {
+            // The file opened is the one looked at, and it does not change while it is read, as the Mac checks.
+            let changed = ComputerBridgeError("The file changed while it downloaded. Try again.")
+            let opened = try await sftp.fstat(handle)
+            guard opened.kind == "file", opened.size == attributes.size, opened.modified == attributes.modified else { throw changed }
             try await sftp.download(handle, size: size) { data in
                 let written = data.withUnsafeBytes { write(fd, $0.baseAddress, data.count) }
                 guard written == data.count else { throw ComputerBridgeError("Cannot stage the download.") }
             }
+            let read = try await sftp.fstat(handle)
+            guard read.size == opened.size, read.modified == opened.modified else { throw changed }
             try await sftp.closeHandle(handle)
         } catch {
             try? await sftp.closeHandle(handle)

@@ -14,7 +14,10 @@ public final class TestSFTPServer {
     private var directories: [Data: (folder: String, names: [String])] = [:]
     private var next = 0
 
-    public init(root: URL) { self.root = root }
+    /// Runs before each read is answered, as a test that changes a file during a download wants.
+    private let onRead: (@Sendable () -> Void)?
+
+    public init(root: URL, onRead: (@Sendable () -> Void)? = nil) { self.root = root; self.onRead = onRead }
 
     private func local(_ path: String) -> String {
         // Windows' OpenSSH names C:\x as /C:/x; this server keeps both under its folder.
@@ -122,6 +125,7 @@ public final class TestSFTPServer {
             return status(id, 0)
         case 5:
             guard let fd = handles[try reader.string()] else { return status(id, 4) }
+            onRead?()
             let offset = try reader.uint64(), length = Int(try reader.uint32())
             var bytes = [UInt8](repeating: 0, count: length)
             let count = pread(fd, &bytes, length, off_t(offset))

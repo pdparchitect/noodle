@@ -206,6 +206,31 @@ import XCTest
         XCTAssertEqual(try Data(contentsOf: staging), content)
     }
 
+    /// A file that changes while it downloads is not handed over cut short, as the Mac checks too.
+    func testADownloadOfAFileThatChangesSaysSo() async throws {
+        let files = data.appendingPathComponent("guest-files")
+        let transfers = data.appendingPathComponent("transfers")
+        for folder in [files, transfers] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]) }
+        let log = files.appendingPathComponent("build.log")
+        try Data(repeating: 65, count: 100_000).write(to: log)
+        server = try await EchoSSHServer.start(files: files, onRead: {
+            // The log grows while it is read, as a running build's does.
+            if let handle = try? FileHandle(forWritingTo: log) { _ = try? handle.seekToEnd(); try? handle.write(contentsOf: Data(repeating: 66, count: 10)); try? handle.close() }
+        })
+        let computers = try LinuxComputers(data: data, transfers: transfers)
+        let computer = try await computers.addSSH(name: "Build box", address: "me@127.0.0.1:\(server.port)", secret: nil)
+        let bot = UUID()
+        _ = try await computers.handle(request(.start, computer, agent: bot), peer: peer)
+        var download = request(.fileDownload, computer, agent: bot)
+        download.transferID = UUID()
+        download.path = "/build.log"
+        _ = try ComputerTransferFiles.staging(root: transfers, id: download.transferID!, create: true)
+        do {
+            _ = try await computers.handle(download, peer: peer)
+            XCTFail("Handed over a file that changed")
+        } catch { XCTAssertEqual(error.localizedDescription, "The file changed while it downloaded. Try again.") }
+    }
+
     /// Bots name Windows paths as Windows does; Windows' SSH names them /C:/ over SFTP.
     func testWindowsPathsReachSFTPInWindowsForm() throws {
         XCTAssertEqual(try GuestPaths.sftp("C:\\Users\\agent\\a.txt", windows: true), "/C:/Users/agent/a.txt")

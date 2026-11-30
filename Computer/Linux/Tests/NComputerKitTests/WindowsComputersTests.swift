@@ -157,6 +157,34 @@ import XCTest
         viewer.close()
     }
 
+    /// An agent older than the one ncomputerd brings is replaced, as Noodle Computer replaces it on the Mac, once a
+    /// run, so one that does not build is not tried again and again.
+    func testAnOlderAgentIsUpdatedOnce() async throws {
+        let host = StandInWindows()
+        host.agentVersion = "2"
+        let computers = try LinuxComputers(data: data, windows: host)
+        let made = try await create(computers)
+        try await waitUntil { host.isInstalling }
+        host.finish()
+        try await waitUntil { host.agentUpdates == 1 }
+        _ = try await computers.handle(ComputerRequest(.stop, computerID: made.id), peer: peer)
+        var start = ComputerRequest(.start, computerID: made.id)
+        start.agentID = UUID()
+        _ = try await computers.handle(start, peer: peer)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(host.agentUpdates, 1)
+
+        let current = StandInWindows()
+        current.agentVersion = "test"
+        let others = try LinuxComputers(data: data.appendingPathComponent("other"), windows: current)
+        _ = try await create(others)
+        try await waitUntil { current.isInstalling }
+        current.finish()
+        try await waitUntil { try await others.handle(ComputerRequest(.list), peer: self.peer).computers?.first?.state == "Running" }
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(current.agentUpdates, 0, "One already current is left alone")
+    }
+
     func testAnInstallationThatFailsSaysWhy() async throws {
         let host = StandInWindows()
         let computers = try LinuxComputers(data: data, windows: host)
@@ -308,6 +336,10 @@ import XCTest
     func stop(in folder: URL) async {
         if running.removeValue(forKey: folder) != nil { stopped += 1 }
     }
+
+    var agentVersion: String?
+    private(set) var agentUpdates = 0
+    func updateAgent(_ agent: WindowsAgent) async throws { agentUpdates += 1 }
 
     let screen = StandInScreen()
     func screen(in folder: URL) -> (any WindowsScreen)? { running[folder] == nil ? nil : screen }

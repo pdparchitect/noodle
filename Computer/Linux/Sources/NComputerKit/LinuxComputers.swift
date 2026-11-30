@@ -530,6 +530,7 @@ import SurfaceWire
 
     private func adopt(_ run: any ComputerRun, for id: UUID) {
         runs[id] = run
+        if let agent = (run as? AgentRun)?.agent { updateAgentIfOlder(agent, of: id) }
         run.onEnd = { [weak self, weak run] in
             Task { @MainActor in
                 guard let self, let run, self.runs[id] === run else { return }
@@ -633,6 +634,18 @@ import SurfaceWire
         }
     }
 
+    /// Windows computers whose agent was sent a newer one since ncomputerd started.
+    private var agentsUpdated: Set<UUID> = []
+
+    /// Replaces an agent older than the one ncomputerd brings, as Noodle Computer does on the Mac, at most once a run
+    /// for each computer, so one that does not build is not sent again and again. The new agent says hello on its own.
+    private func updateAgentIfOlder(_ agent: WindowsAgent, of id: UUID) {
+        guard let windows, let bundled = windows.agentVersion, let running = agent.hello?.agent, running != bundled,
+              agentsUpdated.insert(id).inserted else { return }
+        print("ncomputerd: updating a Windows computer's agent from \(running) to \(bundled)")
+        Task { do { try await windows.updateAgent(agent) } catch { print("ncomputerd: the agent update did not go: \(error.localizedDescription)") } }
+    }
+
     /// Whether a person is watching computer `id` live, which keeps bots off it.
     private func isWatched(_ id: UUID) -> Bool { streamers.values.contains { $0.computer == id && $0.streamer.isWatched } }
 
@@ -704,6 +717,11 @@ import SurfaceWire
     func stop(in folder: URL) async
     /// The screen of the Windows running in `folder`, with its keyboard and mouse, or nil when it cannot be shown.
     func screen(in folder: URL) -> (any WindowsScreen)?
+    /// The version of Noodle Computer's agent this host puts in Windows, when it knows it.
+    var agentVersion: String? { get }
+    /// Sends `agent`'s Windows this host's agent and has it put in place of the running one, which ends; the new
+    /// one says hello once it runs.
+    func updateAgent(_ agent: WindowsAgent) async throws
 }
 
 /// A Windows computer's screen as its machine shows it, and its keyboard and mouse.

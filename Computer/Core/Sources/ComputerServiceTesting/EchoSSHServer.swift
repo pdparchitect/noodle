@@ -12,8 +12,8 @@ public final class EchoSSHServer: @unchecked Sendable {
 
     private init(channel: Channel, hostKeyLine: String) { self.channel = channel; self.hostKeyLine = hostKeyLine }
 
-    /// `files`, when given, is the folder its SFTP serves.
-    public static func start(password: String? = nil, files: URL? = nil) async throws -> EchoSSHServer {
+    /// `files`, when given, is the folder its SFTP serves; `onRead` runs before it answers each read.
+    public static func start(password: String? = nil, files: URL? = nil, onRead: (@Sendable () -> Void)? = nil) async throws -> EchoSSHServer {
         let hostKey = NIOSSHPrivateKey(ed25519Key: .init())
         let channel = try await ServerBootstrap(group: MultiThreadedEventLoopGroup.singleton)
             .childChannelInitializer { channel in
@@ -21,7 +21,7 @@ public final class EchoSSHServer: @unchecked Sendable {
                     let configuration = SSHServerConfiguration(hostKeys: [hostKey], userAuthDelegate: Auth(password: password))
                     try channel.pipeline.syncOperations.addHandler(NIOSSHHandler(role: .server(configuration), allocator: channel.allocator) { child, _ in
                         child.eventLoop.makeCompletedFuture {
-                            try child.pipeline.syncOperations.addHandler(Echo(files: files))
+                            try child.pipeline.syncOperations.addHandler(Echo(files: files, onRead: onRead))
                         }.flatMap { child.setOption(ChannelOptions.allowRemoteHalfClosure, value: true) }
                     })
                 }
@@ -47,7 +47,8 @@ public final class EchoSSHServer: @unchecked Sendable {
         typealias InboundIn = SSHChannelData
         let files: URL?
         var sftp: TestSFTPServer?
-        init(files: URL?) { self.files = files }
+        let onRead: (@Sendable () -> Void)?
+        init(files: URL?, onRead: (@Sendable () -> Void)?) { self.files = files; self.onRead = onRead }
 
         func userInboundEventTriggered(context: ChannelHandlerContext, event: Any) {
             switch event {
@@ -56,7 +57,7 @@ public final class EchoSSHServer: @unchecked Sendable {
             case let shell as SSHChannelRequestEvent.ShellRequest:
                 if shell.wantReply { context.triggerUserOutboundEvent(ChannelSuccessEvent(), promise: nil) }
             case let subsystem as SSHChannelRequestEvent.SubsystemRequest where subsystem.subsystem == "sftp" && files != nil:
-                sftp = TestSFTPServer(root: files!)
+                sftp = TestSFTPServer(root: files!, onRead: onRead)
                 if subsystem.wantReply { context.triggerUserOutboundEvent(ChannelSuccessEvent(), promise: nil) }
             default: context.fireUserInboundEventTriggered(event)
             }
