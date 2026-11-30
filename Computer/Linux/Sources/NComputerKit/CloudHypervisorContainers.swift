@@ -59,6 +59,7 @@ enum ContainerTools {
 
 /// The network Linux computers share: a bridge on this machine, with NAT to its own network, and each running
 /// computer's TAP device on it.
+// TODO: Use LinuxBridgedNetwork for TAPs and addresses once its TAPDevice lets Cloud Hypervisor attach (#398).
 enum ContainerNetwork {
     static let bridge = "ncomputer0"
     static let subnet = "10.213.64.0/24"

@@ -23,6 +23,7 @@ int ncomputer_raise_ambient(int capability) {
 
 // A TAP only one open file may hold, unless it is persistent and let go of: Containerization's own TAPDevice keeps
 // its file open, so Cloud Hypervisor's open by name fails as busy.
+// TODO: Remove with ContainerNetwork's TAPs once Containerization persists its own (#398).
 static int tap_persist(const char *name, int persist) {
     if (name == NULL || strlen(name) == 0 || strlen(name) >= IFNAMSIZ) return -EINVAL;
     int fd = open("/dev/net/tun", O_RDWR | O_CLOEXEC);
