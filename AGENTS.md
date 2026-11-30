@@ -21,6 +21,22 @@ Do not publish a release unless the user explicitly asks.
 READMEs and `docs/` are for people using the apps. Code is documented only in
 its own comments; follow the `no-code-docs` skill.
 
+# One business logic: a hard rule
+
+This rule cannot be broken. Noodle is one coherent system: each piece of business logic exists once, in shared
+code, and every product and host uses that one implementation. Never fork it into a copy per app, platform or host.
+
+- Before writing behaviour, find where it already exists: NoodleCore, NoodleRuntime, HubCore, the Computer
+  Core and Bridge packages, and the Mac's apps, Hub and Agent Host. Use it as it is.
+- If it lives in code only one platform builds, move it into shared code and have both sides use it. Do not
+  write a second version.
+- If the existing logic is wrong or weak, fix it once, in the shared code, for every host. Never fix one copy and
+  leave the others.
+- A host keeps only what truly differs: its window or command line, its sandbox, where it stores files, its
+  operating system calls. Each is a thin layer over the shared logic.
+- A fix or a feature for one host that leaves another on different logic is not finished.
+- If sharing is impossible right now, stop and say why, and file a ticket to fold it, before writing anything.
+
 # Products and their hosts
 
 A product is a role, and each platform hosts it its own way. Noodle Hub is the menu bar app on a Mac
