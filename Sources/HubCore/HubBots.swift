@@ -143,6 +143,8 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         connections.store.bots = { [repository] in
             Dictionary(((try? repository.loadAgents()) ?? []).map { ($0.id, $0.displayName) }) { first, _ in first }
         }
+        // A bot falls back only to logins its owner's plan lends, whatever the Hub's own fallback list holds (#456).
+        runtime.fallbackAllowed = { [weak self] agent, target in self?.lendsFallback(target, to: agent) ?? false }
         computers?.onAssignmentsChange = { [weak self] in self?.toolBroker?.synchronizeSkills() }
         browsers?.onAssignmentsChange = { [weak self] in self?.toolBroker?.synchronizeSkills() }
         // A bot given a computer or browser, or losing one, is woken to hear it, as Noodle on the Mac does.
@@ -1994,6 +1996,15 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         }
         forgetMarks(of: conversations)
         return joined.contains { $0.kind == .group }
+    }
+
+    /// Whether the bot's owner's plan lends `target`, with the model the bot would run on it there: its own on its
+    /// own harness, the harness's default on another.
+    private func lendsFallback(_ target: HarnessFallbackTarget, to agent: AgentRecord) -> Bool {
+        guard !access.isPersonal else { return true }
+        guard let owner = access.owner(ofBot: agent.id), let user = access.users.first(where: { $0.id == owner }) else { return false }
+        let model = agent.harnessIdentifier == target.provider.rawValue ? agent.modelIdentifier : nil
+        return access.lends(HubHarness(provider: target.provider, profile: target.profile), model: model, to: user)
     }
 
     /// Whether the user's plan lends the harness and model the bot runs on.

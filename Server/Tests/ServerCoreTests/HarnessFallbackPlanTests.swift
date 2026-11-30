@@ -1,0 +1,103 @@
+import Foundation
+import HubCore
+import NoodleCore
+@testable import NoodleRuntime
+import NoodleToolConnections
+import XCTest
+
+/// A bot whose login runs out of usage continues only on a login its owner's plan lends: the Hub's fallback list
+/// is the Hub's, and a person's bot never reaches past their plan through it (#456).
+@MainActor final class HarnessFallbackPlanTests: XCTestCase {
+    /// A harness that starts at once and fails when told to.
+    @MainActor final class StandInProcess: AgentRuntimeProcess {
+        let launch: AgentRuntimeLaunch
+        var configuration: AgentRecord { launch.agent }
+        var snapshot: AgentRuntimeSnapshot
+        var isAlive = false
+        var hasInterruptedWork = false
+        var canReceiveHeartbeat = false
+        init(_ launch: AgentRuntimeLaunch) {
+            self.launch = launch
+            snapshot = .init(agentID: launch.agent.id, phase: .offline, detail: "Stand-in")
+        }
+        func runOutOfUsage() {
+            snapshot.phase = .failed
+            snapshot.failure = .usageLimit
+            launch.onSnapshot(snapshot)
+        }
+        func start() {
+            isAlive = true
+            snapshot.phase = .ready
+            launch.onSnapshot(snapshot)
+        }
+        func stop(completion: @escaping (Bool) -> Void) { isAlive = false; completion(true) }
+        func notify(immediately: Bool) -> UUID { UUID() }
+        func promoteNotification(_ id: UUID) {}
+        func heartbeat() {}
+        func wake() {}
+        func organize() {}
+    }
+
+    private let root = FileManager.default.temporaryDirectory.appendingPathComponent("fallback-\(UUID().uuidString)")
+    private var processes: [StandInProcess] = []
+
+    /// A Hub whose fallback list is Claude Code, and Ada's bot on Codex; her plan lends Codex, and Claude Code
+    /// when `lendsClaude`.
+    private func hub(lendsClaude: Bool) throws -> (bots: HubBots, runtime: AgentRuntimeCoordinator, repository: WorkspaceRepository, bot: AgentRecord) {
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("bin"), withIntermediateDirectories: true)
+        addTeardownBlock { [root] in try? FileManager.default.removeItem(at: root) }
+        var harnesses: [HarnessProvider: String] = [:]
+        for (provider, name) in [(HarnessProvider.codex, "codex"), (.claudeCode, "claude")] {
+            let program = root.appendingPathComponent("bin/\(name)")
+            try Data("#!/bin/sh\nexit 0\n".utf8).write(to: program)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program.path)
+            harnesses[provider] = program.path
+        }
+        let selection = HarnessSelection()
+        selection.setFallbackTargets([HarnessFallbackTarget(provider: .claudeCode)])
+        selection.setFallback(on: true)
+        let runtime = AgentRuntimeCoordinator(discovery: HarnessDiscovery(fixed: harnesses), harnesses: selection,
+                                              makeProcess: { [unowned self] launch in
+            let process = StandInProcess(launch)
+            processes.append(process)
+            return process
+        }, inspectHost: { _ in throw CancellationError() })
+        let repository = WorkspaceRepository(rootURL: root.appendingPathComponent("data"))
+        try repository.prepare()
+        let access = HubAccess(url: root.appendingPathComponent("data/access.json"))
+        let plan = try access.addPlan(named: "Codex")
+        access.set(HubHarness(provider: .codex, profile: nil), included: true, in: plan)
+        if lendsClaude { access.set(HubHarness(provider: .claudeCode, profile: nil), included: true, in: plan) }
+        let ada = try access.addUser(named: "Ada")
+        access.move(ada, to: plan)
+        let bot = try repository.createAgent(named: "Alfred", harnessIdentifier: HarnessProvider.codex.rawValue).agent
+        access.setOwner(ada, ofBot: bot.id)
+        let tools = ToolProviderRegistry(), assignments = ToolAssignmentStore()
+        let bots = HubBots(repository: repository, runtime: runtime, access: access,
+                           connections: HubConnections(root: root, access: access, service: ToolConnectionService(namespace: "test"),
+                                                       tools: tools, assignments: assignments),
+                           computers: nil, browsers: nil, applets: nil, uploads: root.appendingPathComponent("Uploads"),
+                           readMarks: root.appendingPathComponent("read.json"), pins: nil, notifications: nil)
+        return (bots, runtime, repository, bot)
+    }
+
+    func testABotDoesNotFallBackToALoginItsOwnersPlanDoesNotLend() throws {
+        let (bots, runtime, repository, bot) = try hub(lendsClaude: false)
+        runtime.start(agent: bot, repository: repository)
+        try XCTUnwrap(processes.last).runOutOfUsage()
+
+        XCTAssertNil(runtime.runningHarness(for: bot.id), "Ada's plan lends no Claude Code, so her bot waits for Codex")
+        XCTAssertFalse(processes.contains { $0.launch.provider == .claudeCode })
+        withExtendedLifetime(bots) {}
+    }
+
+    func testABotFallsBackToALoginItsOwnersPlanLends() throws {
+        let (bots, runtime, repository, bot) = try hub(lendsClaude: true)
+        runtime.start(agent: bot, repository: repository)
+        try XCTUnwrap(processes.last).runOutOfUsage()
+
+        XCTAssertEqual(runtime.runningHarness(for: bot.id), .claudeCode)
+        XCTAssertEqual(processes.last?.launch.provider, .claudeCode)
+        withExtendedLifetime(bots) {}
+    }
+}
