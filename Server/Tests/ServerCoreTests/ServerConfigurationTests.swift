@@ -281,4 +281,22 @@ final class ServerConfigurationTests: XCTestCase {
         XCTAssertEqual(configuration.problems(isProgram: { _ in true }), [])
         XCTAssertEqual(configuration.users.map(\.name), ["Ada", "Bob"])
     }
+
+    #if !os(Windows)
+    /// noodled reads its file only when nobody but its own account and root can change it: otherwise any account on
+    /// the machine, a person or an agent, could let itself in or move the server's data.
+    func testAFileOtherAccountsCanChangeIsNotRead() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("noodled-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("noodled.yaml")
+        try Data("name: Box\n".utf8).write(to: file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
+        XCTAssertEqual(try ServerConfiguration(contentsOf: file).name, "Box")
+        try FileManager.default.setAttributes([.posixPermissions: 0o666], ofItemAtPath: file.path)
+        XCTAssertThrowsError(try ServerConfiguration(contentsOf: file)) {
+            XCTAssertTrue($0.localizedDescription.hasPrefix("noodled will not read \(file.path): other accounts can change it."), $0.localizedDescription)
+        }
+    }
+    #endif
 }

@@ -1,6 +1,7 @@
 import Foundation
 import HubWire
 import NoodleCore
+import TrustedFiles
 import Yams
 
 /// What `noodled.yaml` says: where the server keeps its data, which harnesses it runs, and the plans and
@@ -105,7 +106,10 @@ public struct ServerConfiguration: Equatable, Sendable {
     /// Whether any limit is set, so the server keeps its bots in groups the kernel holds to them.
     public var limitsBots: Bool { limits != nil || plans.contains { $0.limits != nil } }
 
+    /// Only a file nobody but noodled's own account and root can change: any other could let itself in or move the
+    /// server's data.
     public init(contentsOf url: URL) throws {
+        try TrustedFile.check(url, service: "noodled")
         try self.init(yaml: String(decoding: try Data(contentsOf: url), as: UTF8.self))
     }
 

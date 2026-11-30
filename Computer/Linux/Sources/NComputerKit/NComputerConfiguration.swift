@@ -1,5 +1,6 @@
 import ComputerCore
 import Foundation
+import TrustedFiles
 import Yams
 
 /// What ncomputerd.yaml says: where ncomputerd keeps its computers, where its clients reach it, and which accounts
@@ -41,8 +42,10 @@ public struct NComputerConfiguration: Equatable, Sendable {
     }
 
     /// The file at `file`, or where `places` says when nil; no file there is the defaults, but a named file must be.
-    public static func load(_ file: URL?, places: NComputerPlaces) throws -> NComputerConfiguration {
+    /// `trusting` names the service, ncomputerd, when the file must be one nobody but its account and root can change.
+    public static func load(_ file: URL?, places: NComputerPlaces, trusting service: String? = nil) throws -> NComputerConfiguration {
         let url = file ?? places.configuration
+        if let service { try TrustedFile.check(url, service: service) }
         guard let text = try? String(contentsOf: url, encoding: .utf8) else {
             if file == nil, !FileManager.default.fileExists(atPath: url.path) { return try NComputerConfiguration(yaml: "", defaults: places) }
             throw ComputerError("Cannot read \(url.path).")

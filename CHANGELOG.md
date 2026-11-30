@@ -16,6 +16,7 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- Noodle Server reads `noodled.yaml` only when nobody but its own account and root can change it or a folder above it, as sshd checks its files, so another account on the machine can't let itself in or move the server's data; it says what to fix.
 - Making a Desktop on a Hub no longer fails with "Computer disconnected or timed out" while Noodle Computer downloads its image.
 - New Computer and New Browser for a bot on a Noodle Hub that keeps no computers or browsers, such as Noodle Server, say so and can't be filled in.
 - Edit Bot offers the efforts a Hub's model has, so a bot on a Noodle Hub or Noodle Server can be set to one from the Mac, as from iPhone and iPad.

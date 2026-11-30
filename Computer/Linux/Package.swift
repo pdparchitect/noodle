@@ -14,6 +14,7 @@ let package = Package(
         // Linux computers' images, disks and shells, as the Mac makes them.
         .package(path: "../Containers"),
         .package(path: "../Bridge"),
+        .package(path: "../../Shared/TrustedFiles"),
         .package(url: "https://github.com/apple/swift-nio.git", from: "2.86.0"),
         .package(url: "https://github.com/apple/swift-crypto.git", "3.0.0" ..< "5.0.0"),
         .package(url: "https://github.com/jpsim/Yams.git", from: "5.1.0"),
@@ -28,6 +29,7 @@ let package = Package(
         .target(name: "CSurfaceEncoding", linkerSettings: [.linkedLibrary("openh264"), .linkedLibrary("turbojpeg")]),
         .target(name: "NComputerKit", dependencies: [
             .product(name: "Yams", package: "Yams"),
+            .product(name: "TrustedFiles", package: "TrustedFiles"),
             "CNComputer", "CSurfaceEncoding",
             .product(name: "ComputerCore", package: "Core"),
             .product(name: "ComputerService", package: "Core"),
