@@ -80,6 +80,11 @@ import Glibc
         let (windows, drivers) = try await media(progress: progress, windows: true)
         guard let windows else { throw ComputerError("Windows' install disc is missing.") }
         progress("Installing Windows")
+        // One left making the base when ncomputerd stopped is turned off: this one starts again.
+        if isRunning(in: base.staging) {
+            try? await QEMUMonitor.send(base.staging.appendingPathComponent("run/qmp.sock"), "quit")
+            if let pid = Self.number(in: base.staging.appendingPathComponent("run/qemu.pid")) { kill(pid_t(pid), SIGKILL) }
+        }
         try? FileManager.default.removeItem(at: base.staging)
         try FileManager.default.createDirectory(at: base.staging, withIntermediateDirectories: true)
         let machine = WindowsMachine(folder: base.staging, firmware: firmware, cpus: min(6, max(2, ProcessInfo.processInfo.activeProcessorCount)), memoryGiB: 8)
@@ -148,6 +153,11 @@ import Glibc
         let machine = try prepare(computer, in: folder, firmware: firmware)
         try await launch(machine, installing: nil)
         return try await reach(machine, within: Self.agentWait)
+    }
+
+    public func awaitInstallation(in folder: URL) async throws -> WindowsAgent {
+        guard let firmware = WindowsFirmware.find(data: data) else { throw ComputerError(unavailable() ?? "Windows cannot run here.") }
+        return try await reach(WindowsMachine(folder: folder, firmware: firmware, cpus: 1, memoryGiB: 1), within: .seconds(60 * 60))
     }
 
     public func isRunning(in folder: URL) -> Bool {

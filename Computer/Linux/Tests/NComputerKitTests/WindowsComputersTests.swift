@@ -163,6 +163,40 @@ import XCTest
         } catch { XCTAssertTrue(error.localizedDescription.contains("ncomputerd stopped while it installed"), "The reason is kept") }
     }
 
+    /// A notice waiting to be collected is kept, so a restart of ncomputerd does not lose it.
+    func testANoticeWaitingSurvivesARestart() async throws {
+        let host = StandInWindows()
+        let computers = try LinuxComputers(data: data, windows: host)
+        let made = try await create(computers)
+        try await waitUntil { host.isInstalling }
+        host.finish()
+        try await waitUntil { try await computers.handle(ComputerRequest(.list), peer: self.peer).computers?.first?.state == "Running" }
+        let restarted = try LinuxComputers(data: data, windows: host)
+        let told = try await restarted.handle(ComputerRequest(.idle), peer: peer).idle
+        XCTAssertEqual(told?.map(\.computerID), [made.id])
+        let again = try await LinuxComputers(data: data, windows: host).handle(ComputerRequest(.idle), peer: peer).idle
+        XCTAssertEqual(again, [], "Told once")
+    }
+
+    /// An installation whose Windows still runs when ncomputerd restarts is watched still, not given up on.
+    func testAnInstallationUnderWayCarriesOnAfterARestart() async throws {
+        let host = StandInWindows()
+        let computers = try LinuxComputers(data: data, windows: host)
+        let made = try await create(computers)
+        try await waitUntil { host.isInstalling }
+        host.keepRunningWhileInstalling(computers.library.directory(for: made.id))
+
+        let restarted = try LinuxComputers(data: data, windows: host)
+        let state = try await restarted.handle(ComputerRequest(.list), peer: peer).computers?.first?.state
+        XCTAssertEqual(state, "Setting up Windows")
+        try await waitUntil { host.isResuming }
+        host.finishResuming()
+        try await waitUntil { try await restarted.handle(ComputerRequest(.list), peer: self.peer).computers?.first?.state == "Running" }
+        XCTAssertEqual(try restarted.library.load().first?.installationComplete, true)
+        let told = try await restarted.handle(ComputerRequest(.idle), peer: peer).idle?.first?.note
+        XCTAssertEqual(told, "Build box finished installing Windows and is running. You can use it now.")
+    }
+
     func testItsMakerDeletesItWithEverythingItKept() async throws {
         let host = StandInWindows()
         let computers = try LinuxComputers(data: data, windows: host)
@@ -213,7 +247,20 @@ import XCTest
         return try await boot(folder)
     }
 
-    func isRunning(in folder: URL) -> Bool { running[folder] != nil }
+    /// The machine runs while it installs, as when ncomputerd restarted then.
+    private var installingIn: Set<URL> = []
+    func keepRunningWhileInstalling(_ folder: URL) { installingIn.insert(folder) }
+    private var resuming: CheckedContinuation<Void, Never>?
+    var isResuming: Bool { resuming != nil }
+    func finishResuming() { resuming?.resume(); resuming = nil }
+
+    func awaitInstallation(in folder: URL) async throws -> WindowsAgent {
+        await withCheckedContinuation { resuming = $0 }
+        installingIn.remove(folder)
+        return try await boot(folder)
+    }
+
+    func isRunning(in folder: URL) -> Bool { running[folder] != nil || installingIn.contains(folder) }
 
     func connect(in folder: URL) async throws -> WindowsAgent {
         guard let agent = running[folder]?.0 else { throw ComputerError("Windows is not running.") }

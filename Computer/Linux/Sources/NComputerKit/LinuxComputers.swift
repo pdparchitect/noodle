@@ -22,8 +22,12 @@ import NIOCore
     private var installing: [UUID: String] = [:]
     /// Computers whose installation failed, with why.
     private var failed: [UUID: String] = [:]
-    /// What the bots a computer is assigned to are told next, once, as that it finished installing.
-    private var notices: [ComputerIdleNotice] = []
+    /// What the bots a computer is assigned to are told next, once, as that it finished installing. Kept in a file
+    /// until a client collects them, so a restart of ncomputerd does not lose them.
+    private var notices: [ComputerIdleNotice] = [] {
+        didSet { try? JSONEncoder().encode(notices).write(to: noticesFile, options: .atomic) }
+    }
+    private var noticesFile: URL { library.root.appendingPathComponent("notices.json") }
     let terminals = ClientTerminals()
     private var idle = ComputerIdleWatch()
     public var now: () -> Date = Date.init
@@ -38,15 +42,40 @@ import NIOCore
         try FileManager.default.createDirectory(at: self.transfers, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         secrets = .files(in: data.appendingPathComponent("Secrets", isDirectory: true))
         self.windows = windows
-        // Why an installation failed is kept with the computer. One that was under way when ncomputerd stopped never
-        // will finish: it is marked so, and its bots are told, once.
+        if let data = try? Data(contentsOf: noticesFile), let kept = try? JSONDecoder().decode([ComputerIdleNotice].self, from: data) {
+            notices = kept
+        }
+        // Why an installation failed is kept with the computer. One that was under way when ncomputerd stopped is
+        // watched still while its Windows runs; one whose Windows stopped too never will finish: it is marked so,
+        // and its bots are told, once.
         for computer in (try? library.load()) ?? [] where computer.kind == .windows && !computer.installationComplete {
             if let reason = try? String(contentsOf: failure(of: computer.id), encoding: .utf8) {
                 failed[computer.id] = reason
+            } else if let windows, windows.isRunning(in: library.directory(for: computer.id)) {
+                let id = computer.id, folder = library.directory(for: id)
+                installing[id] = "Setting up Windows"
+                Task { [weak self] in
+                    do { self?.installed(computer, agent: try await windows.awaitInstallation(in: folder)) } catch {
+                        self?.installing[id] = nil
+                        self?.fail(computer, because: error.localizedDescription)
+                    }
+                }
             } else {
                 fail(computer, because: "ncomputerd stopped while it installed.")
             }
         }
+    }
+
+    /// A Windows computer whose agent said hello at the end of its installation: running, and its bots are told.
+    private func installed(_ computer: Computer, agent: WindowsAgent) {
+        let id = computer.id
+        var current = (try? library.load().first { $0.id == id }) ?? computer
+        current.installationComplete = true
+        _ = try? library.save(current)
+        adopt(AgentRun(agent: agent), for: id)
+        installing[id] = nil
+        print("ncomputerd: \(current.name): installed")
+        notices.append(ComputerIdleNotice(computerID: id, agentID: nil, note: "\(current.name) finished installing Windows and is running. You can use it now.", assigned: true))
     }
 
     private func failure(of id: UUID) -> URL { library.directory(for: id).appendingPathComponent("failed") }
@@ -323,14 +352,7 @@ import NIOCore
                     // Each step but a download's every percent, for whoever looks after the machine.
                     if !doing.hasSuffix("%") || doing.hasSuffix("0%") { print("ncomputerd: \(computer.name): \(doing)") }
                 }
-                guard let self else { return }
-                var installed = try self.library.load().first { $0.id == id } ?? computer
-                installed.installationComplete = true
-                try self.library.save(installed)
-                self.adopt(AgentRun(agent: agent), for: id)
-                self.installing[id] = nil
-                print("ncomputerd: \(computer.name): installed")
-                self.notices.append(ComputerIdleNotice(computerID: id, agentID: nil, note: "\(installed.name) finished installing Windows and is running. You can use it now.", assigned: true))
+                self?.installed(computer, agent: agent)
             } catch {
                 print("ncomputerd: \(computer.name) did not install: \(error.localizedDescription)")
                 guard let self else { return }
@@ -425,6 +447,9 @@ import NIOCore
     /// agent in it said hello, and leaves it running.
     func install(_ computer: Computer, in folder: URL,
                  progress: @escaping @MainActor (String) -> Void) async throws -> WindowsAgent
+    /// Waits for an installation already under way in `folder`, as when ncomputerd restarted during it, until its
+    /// agent says hello.
+    func awaitInstallation(in folder: URL) async throws -> WindowsAgent
     /// Starts the installed Windows in `folder`; returns its agent once it said hello.
     func start(_ computer: Computer, in folder: URL) async throws -> WindowsAgent
     /// Whether the Windows in `folder` runs, as after ncomputerd restarted.
