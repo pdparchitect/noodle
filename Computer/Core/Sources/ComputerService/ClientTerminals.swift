@@ -2,8 +2,8 @@ import ComputerBridge
 import Foundation
 
 /// Clients' shells on a provider's computers: whose each is, on which computer and in which run of it, within limits,
-/// and closed when an agent leaves one idle. ncomputerd keeps its shells here. Noodle Computer's `ComputerProvider` on
-/// the Mac keeps the same rules itself until both hosts share one dispatcher; change them in both.
+/// and closed when an agent leaves one idle. ncomputerd and Noodle Computer's `ComputerProvider` on the Mac both keep
+/// their shells here.
 @MainActor public final class ClientTerminals {
     /// One client's shell.
     @MainActor public final class Terminal {
