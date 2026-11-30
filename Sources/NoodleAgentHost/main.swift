@@ -678,7 +678,11 @@ private final class HostSession: NSObject, AgentHostService {
         queue.async {
             do {
                 if let codex = try self.codexProfile(profileID, executablePath: executablePath) {
-                    return self.runCodexAccount(codex.executable, home: codex.home, signIn: false, reply: reply)
+                    // Asked about a copy, as every host asks, never the login bots share.
+                    guard let copy = HarnessLoginInspection(provider: .codex, loginHome: codex.home.deletingLastPathComponent()) else {
+                        return reply(false, nil)
+                    }
+                    return self.runCodexAccount(codex.executable, home: copy.account, signIn: false, then: copy.discard, reply: reply)
                 }
                 let account = try self.profileAccount(profileID, executablePath: executablePath)
                 reply(try account.status(), nil)
@@ -737,10 +741,13 @@ private final class HostSession: NSObject, AgentHostService {
     /// Codex reports its account over its own app-server protocol, not a login
     /// command. The app runs this itself for a Codex it can execute; a copy Noodle
     /// installed sits in the app's container, where only this host can run it.
-    private func runCodexAccount(_ executable: URL, home: URL, signIn: Bool, reply: @escaping (Bool, String?) -> Void) {
+    /// `then` runs once Codex has answered.
+    private func runCodexAccount(_ executable: URL, home: URL, signIn: Bool, then finish: @escaping @Sendable () -> Void = {},
+                                 reply: @escaping (Bool, String?) -> Void) {
         let environment = accountEnvironment
         codexAccount?.cancel()
         codexAccount = Task { @MainActor [weak self] in
+            defer { finish() }
             let provider = CodexSetupProvider(codexHome: home, environment: environment)
             let installation = HarnessInstallation(provider: .codex, executablePath: executable.path)
             // Only plan limits and the account's email address cross back, never the login itself.
@@ -801,7 +808,13 @@ private final class HostSession: NSObject, AgentHostService {
             case .antigravity:
                 return try AntigravityInspection.authenticated(executable: executable, environment: environment)
             case .claudeCode:
-                return try self.claudeAuthenticationStatus(executable, environment: environment) { self.client?.accountName($0) }
+                // Asked about a copy, as every host asks, never the login bots share.
+                guard let copy = HarnessLoginInspection(provider: .claudeCode, loginHome: profiles.loginHome(profile),
+                                                        secret: profiles.loginSecret(profile)) else { return false }
+                defer { copy.discard() }
+                return try self.claudeAuthenticationStatus(executable, environment: environment.merging(copy.environment) { _, copy in copy }) {
+                    self.client?.accountName($0)
+                }
             case .fx:
                 return try FxInspection.status(executable: executable, environment: environment).authenticated
             case .openCode:

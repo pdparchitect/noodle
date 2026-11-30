@@ -56,16 +56,15 @@ public struct ServerLogins: Sendable {
 
     @MainActor public func status(_ login: HarnessProfile) async -> Reading {
         let fallback = Reading(signedIn: isSignedIn(login))
-        guard let program = configuration.harnesses[login.provider], let folder = login.provider.accountFolder,
-              let copy = try? scratchCopy(of: login, folder: folder) else { return fallback }
-        defer { try? FileManager.default.removeItem(at: copy) }
-        let account = copy.appendingPathComponent(folder, isDirectory: true)
-        // Pointed at the copy, as the login's own environment points at the login.
-        var environment = environment(login)
-        environment["HOME"] = copy.path
+        guard let program = configuration.harnesses[login.provider], [.claudeCode, .codex].contains(login.provider) else { return fallback }
+        // No login to copy is no login, whatever files are left.
+        guard let copy = HarnessLoginInspection(provider: login.provider, loginHome: profiles.loginHome(login)) else {
+            return Reading(signedIn: false)
+        }
+        defer { copy.discard() }
+        let environment = environment(login).merging(copy.environment) { _, copy in copy }
         switch login.provider {
         case .claudeCode:
-            environment["CLAUDE_CONFIG_DIR"] = account.path
             // On a thread of its own: it waits for Claude Code to answer.
             let read: Reading? = await withCheckedContinuation { answer in
                 Thread {
@@ -75,8 +74,7 @@ public struct ServerLogins: Sendable {
             }
             return read ?? fallback
         case .codex:
-            environment["CODEX_HOME"] = account.path
-            let setup = CodexSetupProvider(codexHome: account, environment: environment)
+            let setup = CodexSetupProvider(codexHome: copy.account, environment: environment)
             var name: String?, usage: SubscriptionUsage?
             setup.onAccount = { name = $0 }
             setup.onUsage = { usage = $0 }
@@ -85,23 +83,6 @@ public struct ServerLogins: Sendable {
         default:
             return fallback
         }
-    }
-
-    /// A throwaway copy of `login`'s account files for a harness to answer from: asked about a login, a harness may
-    /// renew or sign out what it runs on, and only the server's own renewal may change the login it shares with bots.
-    private func scratchCopy(of login: HarnessProfile, folder: String) throws -> URL {
-        let home = FileManager.default.temporaryDirectory.appendingPathComponent("noodled-status-\(UUID().uuidString)", isDirectory: true)
-        let source = profiles.accountHome(login), target = home.appendingPathComponent(folder, isDirectory: true)
-        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        for name in ["auth.json", "config.toml", ".credentials.json"] where FileManager.default.fileExists(atPath: source.appendingPathComponent(name).path) {
-            try FileManager.default.copyItem(at: source.appendingPathComponent(name), to: target.appendingPathComponent(name))
-        }
-        // Claude Code's settings beside its folder, which say whose the login is.
-        let settings = profiles.loginHome(login).appendingPathComponent(".claude.json")
-        if login.provider == .claudeCode, FileManager.default.fileExists(atPath: settings.path) {
-            try FileManager.default.copyItem(at: settings, to: home.appendingPathComponent(".claude.json"))
-        }
-        return home
     }
 
     /// Every login in the file nobody has signed in to yet, each with how to.

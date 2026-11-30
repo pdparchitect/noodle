@@ -1,0 +1,57 @@
+import Foundation
+
+/// A throwaway copy of a login for a harness to answer about, whose it is, whether it works, how much is used, on
+/// every host. A harness answering may renew or sign out the login it runs on, and a renewal spends the refresh token
+/// everyone else holds, so it never runs on a login Noodle shares with bots: the copy holds no refresh token, as a
+/// bot's copy does, and only Noodle's own renewal changes the login. Signing in still runs on the login itself.
+public struct HarnessLoginInspection: Sendable {
+    /// The stand-in for the home folder, which `discard` removes.
+    public let home: URL
+    /// What points the harness at the copy, over the environment it would run with on the login.
+    public let environment: [String: String]
+
+    /// Nil for a harness this does not cover, or a login nobody has signed in to. `secret` reads the Keychain item
+    /// Claude Code keeps a login in on a Mac, which comes before its file there.
+    public init?(provider: HarnessProvider, loginHome: URL,
+                 secret: (String, String) throws -> Data? = { _, _ in nil }) {
+        guard provider == .claudeCode || provider == .codex, let folder = provider.accountFolder else { return nil }
+        let source = loginHome.appendingPathComponent(folder, isDirectory: true)
+        let name = provider == .claudeCode ? ".credentials.json" : "auth.json"
+        let file = try? Data(contentsOf: source.appendingPathComponent(name))
+        let found = provider == .claudeCode
+            ? ((try? secret("Claude Code-credentials", NSUserName())) ?? file).flatMap { try? RestrictedHarnessStorage.claudeLogin($0) }
+            : file
+        guard let found, let login = try? RestrictedHarnessStorage.withoutRefreshToken(found, provider: provider) else { return nil }
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("noodle-login-\(UUID().uuidString)", isDirectory: true)
+        let account = home.appendingPathComponent(folder, isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: account, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            try login.write(to: account.appendingPathComponent(name), options: .atomic)
+            switch provider {
+            case .claudeCode:
+                // Claude Code's settings beside its folder say whose the login is.
+                let settings = loginHome.appendingPathComponent(".claude.json")
+                if FileManager.default.fileExists(atPath: settings.path) {
+                    try FileManager.default.copyItem(at: settings, to: home.appendingPathComponent(".claude.json"))
+                }
+            default:
+                // As a bot's copy: the login in its file, never the system's keyring.
+                try Data("cli_auth_credentials_store = \"file\"\n".utf8).write(to: account.appendingPathComponent("config.toml"))
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: home)
+            return nil
+        }
+        self.home = home
+        environment = provider == .claudeCode
+            ? ["HOME": home.path, "CLAUDE_CONFIG_DIR": account.path]
+            : ["HOME": home.path, "CODEX_HOME": account.path]
+    }
+
+    /// The copy's account folder, such as CODEX_HOME.
+    public var account: URL {
+        URL(fileURLWithPath: environment["CLAUDE_CONFIG_DIR"] ?? environment["CODEX_HOME"] ?? home.path, isDirectory: true)
+    }
+
+    public func discard() { try? FileManager.default.removeItem(at: home) }
+}

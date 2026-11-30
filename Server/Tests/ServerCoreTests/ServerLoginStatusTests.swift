@@ -36,12 +36,18 @@ import XCTest
         let configuration = try ServerConfiguration(yaml: "data: \(root.path)/data\nharnesses:\n  claude-code: \(claude)\n  codex: \(codex)\n")
         let logins = ServerLogins(configuration: configuration, profiles: HarnessProfileStore(root: configuration.data))
 
-        let claudeLogin = try logins.login(.claudeCode, profile: nil)
+        let claudeLogin = try logins.login(.claudeCode, profile: nil), codexLogin = try logins.login(.codex, profile: nil)
+        for (login, name, text) in [(claudeLogin, ".credentials.json", #"{"claudeAiOauth":{"accessToken":"a","refreshToken":"r","expiresAt":0}}"#),
+                                    (codexLogin, "auth.json", #"{"tokens":{"access_token":"a","refresh_token":"r"}}"#)] {
+            let home = logins.profiles.accountHome(login)
+            try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: home.appendingPathComponent(name))
+        }
         let claudeStatus = await logins.status(claudeLogin)
-        XCTAssertEqual(claudeStatus.signedIn, true, "Claude Code says so, though no file was written")
+        XCTAssertEqual(claudeStatus.signedIn, true, "Claude Code says so, though the login's file says it expired")
         XCTAssertEqual(claudeStatus.account, "ada@example.com")
 
-        let codexStatus = await logins.status(try logins.login(.codex, profile: nil))
+        let codexStatus = await logins.status(codexLogin)
         XCTAssertEqual(codexStatus.signedIn, true)
         XCTAssertEqual(codexStatus.account, "bob@example.com")
         XCTAssertEqual(codexStatus.usage?.windows.first?.usedPercent, 42)

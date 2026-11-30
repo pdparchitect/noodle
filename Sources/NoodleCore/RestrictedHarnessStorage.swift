@@ -336,7 +336,7 @@ public enum RestrictedHarnessStorage {
     }
 
     /// Only the Claude.ai OAuth login, never other integrations in the payload.
-    private static func claudeLogin(_ data: Data) throws -> Data? {
+    static func claudeLogin(_ data: Data) throws -> Data? {
         guard let payload = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let oauth = payload["claudeAiOauth"] as? [String: Any],
               let token = oauth["accessToken"] as? String, !token.isEmpty else { return nil }
