@@ -105,22 +105,25 @@ import XCTest
         withExtendedLifetime(bots) {}
     }
 
-    /// A host can give each bot its own fallback list, as noodled gives each its owner's plan's, in place of the
-    /// runtime's one list; a bot whose host gives it none does not fall back.
-    func testEachBotFallsBackAlongTheListItsHostGivesIt() throws {
+    /// Each plan says where its people's bots fall back, on every Hub: a bot follows its owner's plan's list, in
+    /// place of the Hub's own, and a plan whose list is empty falls back nowhere. A plan with no list of its own
+    /// leaves the Hub's in charge, as the first tests here show.
+    func testABotFallsBackAlongItsOwnersPlansList() throws {
         let (bots, runtime, repository, bot) = try hub(lendsClaude: true)
         runtime.harnesses.setFallback(on: false)
-        var given: [HarnessFallbackTarget]? = [HarnessFallbackTarget(provider: .claudeCode)]
-        runtime.fallbackTargets = { _ in given }
+        let plan = try XCTUnwrap(access.plans.first { $0.name == "Codex" })
+        access.setFallback([HubHarness(provider: .claudeCode, profile: nil)], in: plan)
         runtime.start(agent: bot, repository: repository)
         try XCTUnwrap(processes.last).runOutOfUsage()
-        XCTAssertEqual(runtime.runningHarness(for: bot.id), .claudeCode, "Its own list, though the runtime's is off")
+        XCTAssertEqual(runtime.runningHarness(for: bot.id), .claudeCode, "The plan's list, though the Hub's is off")
 
-        given = []
+        runtime.harnesses.setFallback(on: true)
+        access.setFallback([], in: plan)
         let other = try repository.createAgent(named: "Jeeves", harnessIdentifier: HarnessProvider.codex.rawValue).agent
+        access.setOwner(try XCTUnwrap(access.users.first { $0.name == "Ada" }), ofBot: other.id)
         runtime.start(agent: other, repository: repository)
         try XCTUnwrap(processes.last).runOutOfUsage()
-        XCTAssertNil(runtime.runningHarness(for: other.id), "An empty list falls back nowhere")
+        XCTAssertNil(runtime.runningHarness(for: other.id), "An empty list falls back nowhere, whatever the Hub's says")
         withExtendedLifetime(bots) {}
     }
 
@@ -131,7 +134,8 @@ import XCTest
         let work = try repository.harnessProfiles.create(provider: .codex, named: "Work")
         runtime.harnessProfiles = repository.harnessProfiles
         access.plans.first { $0.name == "Codex" }.map { access.set(HubHarness(provider: .codex, profile: work.id), included: true, in: $0) }
-        runtime.fallbackTargets = { _ in [HarnessFallbackTarget(provider: .claudeCode), HarnessFallbackTarget(provider: .codex, profile: work.id)] }
+        access.setFallback([HubHarness(provider: .claudeCode, profile: nil), HubHarness(provider: .codex, profile: work.id)],
+                           in: try XCTUnwrap(access.plans.first { $0.name == "Codex" }))
         runtime.start(agent: bot, repository: repository)
         try XCTUnwrap(processes.last).runOutOfUsage()
 
@@ -140,9 +144,11 @@ import XCTest
         withExtendedLifetime(bots) {}
     }
 
-    /// noodled's list for a bot is its owner's plan's, each entry the login the file names.
-    func testAPlansFallbackIsTheLoginsTheFileNames() throws {
+    /// noodled fills each plan's list from its file, each entry the Hub's login for the harness or profile it names;
+    /// a plan whose file has none has no list of its own.
+    func testTheFileFillsEachPlansFallback() throws {
         let repository = WorkspaceRepository(rootURL: root.appendingPathComponent("logins"))
+        addTeardownBlock { [root] in try? FileManager.default.removeItem(at: root) }
         let configuration = try ServerConfiguration(yaml: """
         harnesses:
           claude-code: /bin/sh
@@ -151,12 +157,14 @@ import XCTest
           Family:
             harnesses: [claude-code, codex/Work]
             fallback: [codex/Work, claude-code]
+          Guests:
+            harnesses: [claude-code]
         """)
-        let logins = ServerLogins(configuration: configuration, profiles: repository.harnessProfiles)
-        let work = try logins.login(.codex, profile: "Work").id
-        XCTAssertEqual(try ServerFallback.targets(plan: "Family", configuration: configuration, logins: logins),
-                       [HarnessFallbackTarget(provider: .codex, profile: work), HarnessFallbackTarget(provider: .claudeCode)])
-        XCTAssertEqual(try ServerFallback.targets(plan: "Default", configuration: configuration, logins: logins), [])
-        addTeardownBlock { [root] in try? FileManager.default.removeItem(at: root) }
+        let access = HubAccess(url: root.appendingPathComponent("access.json"))
+        try ServerAccess.apply(configuration, to: access, profiles: repository.harnessProfiles)
+        let work = try ServerLogins(configuration: configuration, profiles: repository.harnessProfiles).login(.codex, profile: "Work").id
+        XCTAssertEqual(access.plans.first { $0.name == "Family" }?.fallback,
+                       [HubHarness(provider: .codex, profile: work), HubHarness(provider: .claudeCode, profile: nil)])
+        XCTAssertNil(access.plans.first { $0.name == "Guests" }?.fallback)
     }
 }

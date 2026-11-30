@@ -31,6 +31,14 @@ import NoodleCore
             for harness in wanted {
                 access.setModels(plan.models[harness.provider].map(Set.init), for: harness, in: record)
             }
+            // The plan's own list where the file gives one; otherwise none, and with the Hub's list off, no fallback.
+            access.setFallback(plan.fallback.isEmpty ? nil : try plan.fallback.map { login in
+                guard let name = login.profile else { return HubHarness(provider: login.provider, profile: nil) }
+                guard let id = ids[login.provider]?[name] else {
+                    throw ServerConfigurationError("plans.\(plan.name).fallback: \(login.written) is not one of the profiles in harnesses.\(login.provider.rawValue).")
+                }
+                return HubHarness(provider: login.provider, profile: id)
+            }, in: record)
             access.setTokenLimit(plan.tokens, in: record)
             access.setComputerLimit(plan.computers?.limit, in: record)
             access.setComputerTypes(plan.computers?.types.map(Set.init), in: record)

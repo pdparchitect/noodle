@@ -145,6 +145,8 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         }
         // A bot falls back only to logins its owner's plan lends, whatever the Hub's own fallback list holds (#456).
         runtime.fallbackAllowed = { [weak self] agent, target in self?.lendsFallback(target, to: agent) ?? false }
+        // And along its owner's plan's list, where the plan has one (#457).
+        runtime.fallbackTargets = { [weak self] agent in self?.planFallback(for: agent) }
         computers?.onAssignmentsChange = { [weak self] in self?.toolBroker?.synchronizeSkills() }
         browsers?.onAssignmentsChange = { [weak self] in self?.toolBroker?.synchronizeSkills() }
         // A bot given a computer or browser, or losing one, is woken to hear it, as Noodle on the Mac does.
@@ -1996,6 +1998,14 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         }
         forgetMarks(of: conversations)
         return joined.contains { $0.kind == .group }
+    }
+
+    /// The bot's owner's plan's fallback list, nil where the plan has none or the bot has no owner.
+    private func planFallback(for agent: AgentRecord) -> [HarnessFallbackTarget]? {
+        guard !access.isPersonal, let owner = access.owner(ofBot: agent.id),
+              let user = access.users.first(where: { $0.id == owner }),
+              let list = access.plans.first(where: { $0.id == user.plan })?.fallback else { return nil }
+        return list.map { HarnessFallbackTarget(provider: $0.provider, profile: $0.profile) }
     }
 
     /// Whether the bot's owner's plan lends `target`, with the model the bot would run on it there: its own on its

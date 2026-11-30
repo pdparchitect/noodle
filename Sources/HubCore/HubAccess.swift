@@ -32,6 +32,10 @@ public struct HubPlan: Identifiable, Codable, Hashable, Sendable {
     public var tokenLimit: HubTokenLimit?
     /// The kinds of computer each user on it may make, by the template Noodle Computer makes them from; nil for every kind.
     public var computerTypes: Set<String>?
+    /// Where its users' bots continue when their own login runs out of usage: logins it lends. A bot tries those on
+    /// its own harness first, then the others, each in this order. Empty, they fall back nowhere; nil, the Hub's own
+    /// fallback list applies.
+    public var fallback: [HubHarness]?
 
     public init(id: UUID = UUID(), name: String, harnesses: Set<HubHarness> = [], models: [HubHarness: Set<String>] = [:],
                 computerLimit: Int? = nil, browserLimit: Int? = nil, tokenLimit: HubTokenLimit? = nil, computerTypes: Set<String>? = nil) {
@@ -45,7 +49,7 @@ public struct HubPlan: Identifiable, Codable, Hashable, Sendable {
         self.computerTypes = computerTypes
     }
 
-    private enum CodingKeys: String, CodingKey { case id, name, harnesses, models, computerLimit, browserLimit, tokenLimit, computerTypes }
+    private enum CodingKeys: String, CodingKey { case id, name, harnesses, models, computerLimit, browserLimit, tokenLimit, computerTypes, fallback }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -59,6 +63,7 @@ public struct HubPlan: Identifiable, Codable, Hashable, Sendable {
         tokenLimit = try? c.decodeIfPresent(HubTokenLimit.self, forKey: .tokenLimit)
         // Plans saved before computer types let their users make every kind.
         computerTypes = try c.decodeIfPresent(Set<String>.self, forKey: .computerTypes)
+        fallback = try c.decodeIfPresent([HubHarness].self, forKey: .fallback)
     }
 
     public var isDefault: Bool { id == Self.defaultID }
@@ -563,6 +568,12 @@ public struct HubCallPush: Codable, Hashable, Sendable {
 
     /// Limits the tokens each user's bots on the plan may use in a period; nil lets them use any number.
     /// It applies straight away, to tokens already used in the period too.
+    /// Where the plan's users' bots fall back; nil leaves the Hub's own list in charge.
+    public func setFallback(_ list: [HubHarness]?, in plan: HubPlan) {
+        guard let current = plans.first(where: { $0.id == plan.id }), current.fallback != list else { return }
+        update(plan) { $0.fallback = list }
+    }
+
     public func setTokenLimit(_ limit: HubTokenLimit?, in plan: HubPlan) {
         guard let current = plans.first(where: { $0.id == plan.id }), current.tokenLimit != limit else { return }
         update(plan) { $0.tokenLimit = limit }
