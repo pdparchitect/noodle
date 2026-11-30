@@ -6,6 +6,10 @@
 
 - The Hub writes to the Mac's log (Console, or `log stream --predicate 'subsystem ENDSWITH ".hub"'`) what its Activity window keeps, refusals included, and also each device connecting and disconnecting, any device that is not paired being turned away, named by its key's fingerprint and at most once an hour, and each bot that cannot run, whose it is and why. Tokens and what anyone says are never written.
 
+### Security
+
+- Restricted Claude Code and Codex bots, guests' bots on a lent plan included, no longer get the refresh token of the sign-in they work on. A bot holds only the access token, which expires, and the Hub renews the sign-in itself and gives the bot the new one. A sign-in taken from a bot now stops working within hours for Claude Code and about ten days for Codex, instead of lasting until the owner signs out everywhere.
+
 ## [0.62.0] - 2026-11-27
 
 ### Added

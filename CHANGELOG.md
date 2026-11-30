@@ -17,13 +17,17 @@ All notable changes to Noodle are documented here, following
 ### Fixed
 
 - Making a Desktop on a Hub no longer fails with "Computer disconnected or timed out" while Noodle Computer downloads its image.
-
+- New Computer and New Browser for a bot on a Noodle Hub that keeps no computers or browsers, such as Noodle Server, say so and can't be filled in.
 - Edit Bot offers the efforts a Hub's model has, so a bot on a Noodle Hub or Noodle Server can be set to one from the Mac, as from iPhone and iPad.
 - Attachments saved or dragged out of a conversation are marked as downloads so macOS can apply its usual checks when they are opened.
 - Bots' Computer instructions describe each kind of computer, Windows included: its PowerShell terminals, file paths that start with the drive letter and that it needs a minute after starting, as well as what Linux, Local Mac and SSH computers offer.
 - A row in the sidebar shows when its last message came, as its place in the list does, instead of when the group was last edited.
 - Bots know a computer that is still being made or installing is busy, and are told when one assigned to them finishes installing, rather than checking on it.
 - Bots' Computer instructions say Windows also runs on a Linux Noodle Server, not only on a Mac with macOS 27.
+
+### Security
+
+- Restricted Claude Code and Codex bots no longer get the refresh token of the sign-in they work on. A bot holds only the access token, which expires, and Noodle renews the sign-in itself and gives the bot the new one. A sign-in taken from a bot now stops working within hours for Claude Code and about ten days for Codex, instead of lasting until you sign out everywhere. An API key, as Codex can use instead of a sign-in, stays as it is.
 
 ## [0.99.0] - 2026-11-27
 

@@ -23,8 +23,8 @@ private enum HostPaths {
         profile.map { profiles.loginSecret($0) } ?? { _, _ in nil }
     }
 
-    /// Where a bot's refresh of that login goes back to, so a bot with extended access,
-    /// which reads the item itself, is not left holding the token the refresh spent.
+    /// Where Noodle's renewal of that login goes back to, so a bot with extended access,
+    /// which reads the item itself, is not left holding the token the renewal spent.
     /// A Hub runs bots for other people, who must not change a login in its Keychain.
     static func loginWriter(_ profile: HarnessProfile?) -> ((String, String, Data) throws -> Void)? {
         guard Bundle.main.object(forInfoDictionaryKey: "NoodleHostServesOtherPeople") as? Bool != true else { return nil }
@@ -235,8 +235,7 @@ if CommandLine.arguments.count == 13, CommandLine.arguments[1] == "--harness-chi
             let settingsHome = harnessProfile?.id == HarnessProfileStore.defaultID(provider) ? HostPaths.home : nil
             try RestrictedHarnessStorage.prepare(provider: provider, workspace: workspace, loginHome: loginHome,
                                                  settingsHome: settingsHome,
-                                                 secret: HostPaths.loginSecret(harnessProfile),
-                                                 writeSecret: HostPaths.loginWriter(harnessProfile))
+                                                 secret: HostPaths.loginSecret(harnessProfile))
             let privateHome = RestrictedHarnessStorage.home(workspace: workspace)
             let codexHome = privateHome.appendingPathComponent(".codex", isDirectory: true)
             let temporary = workspace.appendingPathComponent(".noodle/tmp", isDirectory: true)
@@ -429,6 +428,11 @@ private final class HostSession: NSObject, AgentHostService {
                 let profile = try HostPaths.profiles.selected(workspace: workspace, provider: provider, override: profileOverride)
                 let loginHome = profile.map(HostPaths.profiles.loginHome) ?? HostPaths.home
                 if provider == .codex { SharedLogins.shared.refreshCodexIfDue(loginHome: loginHome, executable: executable, environment: HostPaths.accountEnvironment) }
+                // A restricted bot gets no refresh token, so a login about to expire is renewed before it starts on it.
+                if restricted, provider == .claudeCode {
+                    SharedLogins.shared.refreshClaudeIfDue(workspace: workspace, loginHome: loginHome, executable: executable,
+                                                           secret: HostPaths.loginSecret(profile), writeSecret: HostPaths.loginWriter(profile))
+                }
                 // Refused before the child starts, so the bot never shows as ready on a login that cannot work.
                 if restricted, RestrictedHarnessStorage.refusedAgain(provider: provider, workspace: workspace, loginHome: loginHome,
                                                                      secret: HostPaths.loginSecret(profile)) {

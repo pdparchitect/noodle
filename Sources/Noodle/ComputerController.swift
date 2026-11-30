@@ -366,6 +366,8 @@ struct NewComputerSheet: View {
     @State private var description = ""
     @State private var making = false
     @State private var failure: String?
+    /// The Hub keeps no computers, so there is nothing to fill in.
+    @State private var unavailable = false
 
     init(bot: String, templates: @escaping () async throws -> [ComputerTemplateSummary],
          create: @escaping (ComputerDraft) async throws -> RemoteComputer, onCreated: @escaping (RemoteComputer) -> Void) {
@@ -396,7 +398,7 @@ struct NewComputerSheet: View {
                 TextField("Description", text: $description, prompt: Text("Optional"), axis: .vertical).lineLimit(2...3)
                 if making { ProgressView("Creating…").controlSize(.small).help("A new computer may first download its image.") }
                 if let failure { Text(failure).font(.caption).foregroundStyle(.red) }
-            }.formStyle(.grouped).disabled(making)
+            }.formStyle(.grouped).disabled(making || unavailable)
         }
         .frame(width: 420)
         .noodleSheetSizing()
@@ -404,7 +406,10 @@ struct NewComputerSheet: View {
             do {
                 available = try await templates()
                 if template.isEmpty, let first = available.first { template = first.id }
-            } catch { failure = error.localizedDescription }
+            } catch {
+                failure = error.localizedDescription
+                unavailable = true
+            }
         }
     }
 
