@@ -12,6 +12,14 @@ final class FileBrowserTests: XCTestCase {
         XCTAssertThrowsError(try GuestFile.normalize("~/Documents"))
     }
 
+    // Files up to 8 GB move through the guest's helper; a large one must not be cut off after five minutes.
+    func testTransfersHaveTimeForTheirSize() {
+        XCTAssertEqual(GuestFiles.transferTimeout(0), 300)
+        XCTAssertEqual(GuestFiles.transferTimeout(100 * 1_048_576), 300)
+        XCTAssertEqual(GuestFiles.transferTimeout(1024 * 1_048_576), 1024)
+        XCTAssertEqual(GuestFiles.transferTimeout(8 * 1024 * 1_048_576), 8192, "8 GB at 1 MB/s")
+    }
+
     func testEmptyFolderExplainsWhyNothingIsShown() {
         func file(_ name: String) -> GuestFile { GuestFile(name: name, kind: "file", size: 0, modified: 0, version: "") }
         XCTAssertEqual(ComputerFilesModel.EmptyFolder(files: [], showHidden: false, filter: ""), .empty)

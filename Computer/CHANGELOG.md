@@ -17,6 +17,11 @@
 - On Linux, ncomputerd and `ncomputerctl` read `ncomputerd.yaml` only when nobody but ncomputerd's account and root can change it or a folder above it, so another account can't point it elsewhere or add itself to its clients.
 - On Linux, making a Windows computer no longer fails with "A file with the same name already exists" when a downloaded disc it kept is a link to a file that has since gone; it downloads the disc again.
 - While a Linux computer's image is unpacked, its progress says "Preparing the image…" rather than still "Checking and downloading the current image…".
+- Copying a large file to or from a Shell or Desktop computer, in Files or by a bot, no longer fails after five minutes: a larger file gets longer, enough for one of 8 GB.
+- Upgrading a computer's image checks the new image without its network or desktop, so the check is quicker and a network problem no longer fails the upgrade.
+- Upgrading a running computer whose image is already current leaves it running, instead of stopping it and starting it again.
+- Bots can copy files to and from a Windows computer with paths written as Windows writes them, such as C:\Users\NAME\a.txt or C:/Users/NAME/a.txt, as well as /C/Users/NAME/a.txt.
+- A request Noodle Computer does not handle, such as a change to a computer that leaves out what to change, is answered "Unsupported computer operation." instead of saying the computer is stopped or the terminal is gone.
 - noodle-computer's help and MCP instructions describe each kind of computer, Windows and SSH included: Windows terminals are PowerShell, its file paths start with the drive letter, it needs macOS 27, it can only be lent and it needs a minute after starting.
 - A Windows computer keeps its network address across restarts: every start gives its network card the hardware address it was made with instead of a new one.
 - An agent's `noodle-computer mcp` connection keeps working after Noodle Computer updates: before its next call the tool restarts as the new version, on the same connection, instead of being refused as not the signed app it should be.
