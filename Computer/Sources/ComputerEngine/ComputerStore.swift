@@ -1,5 +1,6 @@
 import AppKit
 import ComputerBridge
+import ComputerContainers
 import ComputerCore
 import ComputerService
 import Darwin
@@ -165,7 +166,7 @@ public enum ComputerDisplayMode: String {
     public var imageUpdateTasks: [UUID: Task<Void, Never>] = [:]
     /// Whether a computer's image is still the registry's newest; tests answer in place of a registry.
     public var imageIsCurrent: (Computer, URL, URL) async throws -> Bool? = { computer, directory, cache in
-        try await ContainerComputer.imageIsCurrent(computer: computer, directory: directory, cache: cache)
+        try await ContainerImages.imageIsCurrent(computer: computer, directory: directory, cache: cache)
     }
     /// Builds the runtime a computer starts with; tests stand in runtimes of their own.
     var makeRuntime: @MainActor (ComputerSession, ComputerStore) async throws -> any ComputerRuntime = { session, store in

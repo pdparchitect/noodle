@@ -1,5 +1,6 @@
 // Adapted from ChatBotKit Studio's StorageMaintenance.swift.
 // Copyright 2026 CBK.AI LTD. Licensed under Apache-2.0.
+import ComputerContainers
 import ComputerCore
 import Containerization
 import ContainerizationOCI
@@ -155,7 +156,7 @@ enum StorageMaintenance {
 
     /// Images still needed once cleanup has removed the recovery copies, so their images go too.
     static func protectedImages(library: ComputerLibrary) throws -> Set<String>? {
-        var keep = try Set([ContainerComputer.initReference, Computer.shellImage].map(normalized))
+        var keep = try Set([ContainerImages.initReference, Computer.shellImage].map(normalized))
         for computer in try library.load() where computer.kind == .container {
             keep.insert(try normalized(computer.imageReference))
             // Missing/corrupt disk metadata means we cannot prove an image unused.

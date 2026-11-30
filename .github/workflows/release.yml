@@ -323,6 +323,8 @@ jobs:
         run: swift test --disable-sandbox --package-path Computer --scratch-path .build/computer
       - name: Test what Noodle Computer shares with ncomputerd
         run: swift test --disable-sandbox --package-path Computer/Core --scratch-path .build/computer-core
+      - name: Test Linux computers' images and disks, which Noodle Computer shares with ncomputerd
+        run: swift test --disable-sandbox --package-path Computer/Containers --scratch-path .build/computer-containers
       - name: Test Local Mac account boundaries and update recovery
         run: swift test --disable-sandbox --package-path Computer/LocalMac --scratch-path .build/localmac
 
@@ -488,6 +490,8 @@ jobs:
         run: swift test --package-path Computer/Bridge --scratch-path .build/linux-computer-bridge
       - name: Test what a computer is, which ncomputerd shares with Noodle Computer, on Linux
         run: swift test --package-path Computer/Core --scratch-path .build/linux-computer-core --force-resolved-versions
+      - name: Test Linux computers' images and disks, which ncomputerd shares with Noodle Computer, on Linux
+        run: swift test --package-path Computer/Containers --scratch-path .build/linux-computer-containers --force-resolved-versions
       - name: Test ncomputerd, Noodle Computer on Linux
         run: swift test --package-path Computer/Linux --scratch-path .build/linux-computer-linux --force-resolved-versions
       - name: Test Noodle Server

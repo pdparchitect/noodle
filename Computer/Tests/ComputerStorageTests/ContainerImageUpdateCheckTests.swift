@@ -6,36 +6,6 @@ import SystemPackage
 @testable import ComputerEngine
 @testable import NoodleComputer
 
-final class ContainerImageUpdateCheckTests: XCTestCase {
-    private let old = "sha256:" + String(repeating: "a", count: 64)
-    private let new = "sha256:" + String(repeating: "b", count: 64)
-    private let synthesized = "sha256:" + String(repeating: "c", count: 64)
-
-    func testMultiPlatformIndexComparesTheRootDigest() {
-        let current = Descriptor(mediaType: MediaTypes.index, digest: old, size: 1)
-        let newer = Descriptor(mediaType: MediaTypes.index, digest: new, size: 1)
-        XCTAssertEqual(ContainerComputer.imageIsCurrent(stored: old, remote: current) { _ in nil }, true)
-        XCTAssertEqual(ContainerComputer.imageIsCurrent(stored: old, remote: newer) { _ in nil }, false)
-    }
-
-    // A single-manifest image is stored under an index the pull synthesized,
-    // so its digest never matches the registry's; look inside that index.
-    func testSingleManifestComparesTheManifestInsideTheSynthesizedIndex() throws {
-        let manifest = Descriptor(mediaType: MediaTypes.imageManifest, digest: old, size: 1)
-        let index = try JSONEncoder().encode(Index(schemaVersion: 2, manifests: [manifest]))
-        let content: (String) -> Data? = { $0 == self.synthesized ? index : nil }
-        XCTAssertEqual(ContainerComputer.imageIsCurrent(stored: synthesized, remote: manifest, content: content), true)
-        let newer = Descriptor(mediaType: MediaTypes.imageManifest, digest: new, size: 1)
-        XCTAssertEqual(ContainerComputer.imageIsCurrent(stored: synthesized, remote: newer, content: content), false)
-    }
-
-    // Without the stored index the answer is unknown, never a false "update available".
-    func testMissingLocalIndexIsUnknown() {
-        let remote = Descriptor(mediaType: MediaTypes.dockerManifest, digest: new, size: 1)
-        XCTAssertNil(ContainerComputer.imageIsCurrent(stored: synthesized, remote: remote) { _ in nil })
-    }
-}
-
 @MainActor final class ContainerImageUpgradeOfferTests: XCTestCase {
     // Upgrade is offered only once the check has found a newer image.
     func testUpgradeIsOfferedOnlyWhenANewerImageIsAvailable() {
@@ -120,9 +90,9 @@ final class ContainerUpgradeSystemChangeTests: XCTestCase {
         try disk(ubuntu, files: ["/usr/lib/os-release": "NAME=\"Ubuntu\"\nID=ubuntu\nVERSION_CODENAME=noble\n"],
                  links: ["/etc/os-release": "../usr/lib/os-release"])
         try disk(kali, files: ["/etc/os-release": "ID=kali\nID_LIKE=debian\nVERSION_ID=\"2026.4\"\nVERSION_CODENAME=kali-rolling\n"])
-        XCTAssertEqual(ContainerComputer.imageSystem(ofDisk: ubuntu), "ubuntu noble")
-        XCTAssertEqual(ContainerComputer.imageSystem(ofDisk: kali), "kali kali-rolling", "a rolling release is one system")
-        XCTAssertNil(ContainerComputer.imageSystem(ofDisk: directory.appendingPathComponent("Missing.ext4")))
+        XCTAssertEqual(ContainerImages.imageSystem(ofDisk: ubuntu), "ubuntu noble")
+        XCTAssertEqual(ContainerImages.imageSystem(ofDisk: kali), "kali kali-rolling", "a rolling release is one system")
+        XCTAssertNil(ContainerImages.imageSystem(ofDisk: directory.appendingPathComponent("Missing.ext4")))
     }
 
     // On another system the old programs, package records and library index break the new one: nmap missing its
@@ -137,7 +107,7 @@ final class ContainerUpgradeSystemChangeTests: XCTestCase {
             "/diff/var/lib/dpkg/status": "Package: nmap", "/diff/home/agent/notes.txt": "findings",
             "/diff/workspace/report.md": "# Report", "/diff/root/.bash_history": "nmap -sV"
         ], links: ["/diff/home/agent/latest": "notes.txt"], owner: 1000)
-        try ContainerComputer.keepPeoplesFiles(from: old, to: new, size: 64 * 1_048_576)
+        try ContainerImages.keepPeoplesFiles(from: old, to: new, size: 64 * 1_048_576)
         let reader = try EXT4.EXT4Reader(blockDevice: FilePath(new.path))
         XCTAssertEqual(String(decoding: try reader.readFile(at: FilePath("/diff/home/agent/notes.txt")), as: UTF8.self), "findings")
         XCTAssertEqual(try reader.stat(FilePath("/diff/home/agent/notes.txt")).inode.uid, 1000)

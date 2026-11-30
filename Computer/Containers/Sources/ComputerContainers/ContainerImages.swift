@@ -6,7 +6,12 @@ import ContainerizationExtras
 import ContainerizationOCI
 import Foundation
 
-extension ContainerComputer {
+/// A Linux computer's image and disks, as Noodle Computer makes them on the Mac and ncomputerd on Linux: the startup
+/// disk every computer boots from, the image's read-only base, the computer's writable disk over it, and the
+/// overlay that joins them inside the computer.
+public enum ContainerImages {
+    public static let initReference = "ghcr.io/apple/containerization/vminit:0.43.0"
+
     // Read the kernel's filesystem name; BusyBox stat may report the numeric
     // OverlayFS magic as UNKNOWN instead of the GNU stat name "overlayfs".
     public static let overlayCheckCommand = #"""
@@ -17,7 +22,7 @@ extension ContainerComputer {
         test "$overlay_found" = yes
         """#
 
-    static func prepareImage(computer: Computer, directory: URL, cache: URL,
+    public static func prepareImage(computer: Computer, directory: URL, cache: URL,
                              previous: ContainerDiskState?,
                              status: @escaping @Sendable (String, TransferProgress?) async -> Void) async throws -> ContainerDiskState? {
         try validateImageReference(computer.imageReference)
@@ -74,7 +79,7 @@ extension ContainerComputer {
     }
 
     /// The startup disk every Linux computer and gateway boots from, downloaded once into `cache`.
-    static func prepareInitDisk(cache: URL, store: ImageStore,
+    public static func prepareInitDisk(cache: URL, store: ImageStore,
                                 status: @escaping @Sendable (String, TransferProgress?) async -> Void) async throws {
         let initDisk = initDisk(in: cache)
         guard !FileManager.default.fileExists(atPath: initDisk.path) else { return }
@@ -94,11 +99,11 @@ extension ContainerComputer {
         }
     }
 
-    static func initDisk(in cache: URL) -> URL { cache.appendingPathComponent("initfs-0.43.0.ext4") }
+    public static func initDisk(in cache: URL) -> URL { cache.appendingPathComponent("initfs-0.43.0.ext4") }
 
     /// Asks the registry for the image's current digest without downloading it.
     /// Nil when the answer is unknown, so no update is suggested by mistake.
-    static func imageIsCurrent(computer: Computer, directory: URL, cache: URL) async throws -> Bool? {
+    public static func imageIsCurrent(computer: Computer, directory: URL, cache: URL) async throws -> Bool? {
         let state = try ContainerDiskState.load(in: directory)
         let reference = try Reference.parse(computer.imageReference)
         guard let tag = reference.tag ?? reference.digest else { return nil }
@@ -114,7 +119,7 @@ extension ContainerComputer {
 
     /// A pull stores a single-manifest image under an index it synthesizes, so
     /// its digest is compared with the manifest inside that index instead.
-    static func imageIsCurrent(stored: String, remote: Descriptor, content: (String) -> Data?) -> Bool? {
+    public static func imageIsCurrent(stored: String, remote: Descriptor, content: (String) -> Data?) -> Bool? {
         if stored == remote.digest { return true }
         if remote.mediaType == MediaTypes.index || remote.mediaType == MediaTypes.dockerManifestList { return false }
         guard let data = content(stored), let index = try? JSONDecoder().decode(Index.self, from: data) else { return nil }
@@ -123,7 +128,7 @@ extension ContainerComputer {
 
     /// ImageStore.pull requires an explicit registry and tag/digest. Validate before
     /// downloading even the startup image, and offer a complete, copyable correction.
-    static func validateImageReference(_ reference: String) throws {
+    public static func validateImageReference(_ reference: String) throws {
         let example = "docker.io/library/nginx:alpine"
         guard !reference.isEmpty else {
             throw ComputerError("Enter a container image name, for example \(example).")
@@ -161,7 +166,7 @@ extension ContainerComputer {
                 let advice: String
                 switch response.code {
                 case 401, 403:
-                    advice = "The registry denied access. Check the image name and choose an image that allows public downloads; \(ComputerAppIdentity.name) does not currently support registry sign-in."
+                    advice = "The registry denied access. Check the image name and choose an image that allows public downloads; registry sign-in is not supported yet."
                 case 404 where URL(string: url)?.path.contains("/manifests/") == true:
                     advice = "The image or tag could not be found. Check the repository name and tag on the registry’s image page, and confirm the image is public."
                 case 404:
@@ -181,7 +186,7 @@ extension ContainerComputer {
     }
 
     /// Also made at start for a computer whose networking was turned on after it was created without.
-    static func prepareNetworkDisk(computer: Computer, layers: URL, store: ImageStore, image: Containerization.Image? = nil) async throws {
+    public static func prepareNetworkDisk(computer: Computer, layers: URL, store: ImageStore, image: Containerization.Image? = nil) async throws {
         let networkImage = if let image, computer.template == .shell { image } else {
             try await registryRequest(reference: Computer.shellImage) {
                 try await store.pull(reference: Computer.shellImage, platform: .current)
@@ -195,7 +200,7 @@ extension ContainerComputer {
     }
 
     /// Whether the new image is built on another system than the old: then only people's own files come across.
-    static func movesSystem(from old: URL, to new: URL) -> Bool {
+    public static func movesSystem(from old: URL, to new: URL) -> Bool {
         guard let before = imageSystem(ofDisk: old.appendingPathComponent("Base.ext4")),
               let after = imageSystem(ofDisk: new.appendingPathComponent("Base.ext4")) else { return false }
         return before != after
@@ -203,7 +208,7 @@ extension ContainerComputer {
 
     /// The system an image is built on, from its /etc/os-release: the distribution and its release, as "ubuntu noble",
     /// "kali kali-rolling" or "alpine 3.22". Nil when the disk does not say.
-    static func imageSystem(ofDisk url: URL) -> String? {
+    public static func imageSystem(ofDisk url: URL) -> String? {
         guard let reader = try? EXT4.EXT4Reader(blockDevice: .init(url.path)),
               let data = try? reader.readFile(at: .init("/etc/os-release")) else { return nil }
         var fields: [String: String] = [:]
@@ -219,7 +224,7 @@ extension ContainerComputer {
 
     /// A new writable disk with only people's own files from an old one: home folders and /workspace. For an image on
     /// another system, where the old system's programs, package records and library index break the new one.
-    static func keepPeoplesFiles(from source: URL, to destination: URL, size: UInt64) throws {
+    public static func keepPeoplesFiles(from source: URL, to destination: URL, size: UInt64) throws {
         let reader = try EXT4.EXT4Reader(blockDevice: .init(source.path))
         let formatter = try EXT4.Formatter(.init(destination.path), minDiskSize: size, journal: .default)
         func copy(_ path: String) throws {
@@ -252,12 +257,12 @@ extension ContainerComputer {
         try formatter.close()
     }
 
-    private static func emptyDisk(at url: URL, size: UInt64, journal: Bool) throws {
+    static func emptyDisk(at url: URL, size: UInt64, journal: Bool) throws {
         let formatter = try EXT4.Formatter(.init(url.path), minDiskSize: size, journal: journal ? .default : nil)
         try formatter.close()
     }
 
-    static func mountOverlay(in pod: LinuxPod, hosts: Hosts) async throws {
+    public static func mountOverlay(in pod: LinuxPod, hosts: Hosts) async throws {
         try await pod.withVirtualMachineInstance { vm in
             let agent = try await vm.dialAgent()
             do {
@@ -277,6 +282,31 @@ extension ContainerComputer {
                 try await agent.configureHosts(config: hosts, location: root)
                 try await agent.close()
             } catch { try? await agent.close(); throw error }
+        }
+    }
+
+    /// The container baseline plus managing the network. Network tools that Kali installs with file capabilities, such
+    /// as nmap, ask for it, and Linux refuses to start a program that asks for more than the computer grants, even as
+    /// root. It reaches only this computer's own network: each computer is its own virtual machine.
+    public static let workspaceCapabilities: Containerization.LinuxCapabilities = {
+        var capabilities = Containerization.LinuxCapabilities.defaultOCICapabilities
+        capabilities.bounding.append(.netAdmin)
+        capabilities.effective.append(.netAdmin)
+        capabilities.permitted.append(.netAdmin)
+        return capabilities
+    }()
+
+    /// The computer's /etc/hosts, written at every start: localhost, and its own name, which sudo looks up on every run.
+    public static func hosts(for hostname: String) -> Hosts {
+        var hosts = Hosts.default
+        hosts.entries.insert(.init(ipAddress: "127.0.1.1", hostnames: [hostname]), at: 1)
+        return hosts
+    }
+
+    /// Only images built for the native display can start their desktop; older ones need an image update.
+    public static func requireNativeDesktop(labels: [String: String]?) throws {
+        guard labels?["im.noodle.desktop.contract"] == "2" else {
+            throw ComputerError("This desktop’s image is out of date. Upgrade its image to start it. Your files are kept.")
         }
     }
 }

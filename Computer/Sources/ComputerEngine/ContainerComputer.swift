@@ -1,6 +1,7 @@
 // Runtime architecture follows ChatBotKit Studio (Apache-2.0): embedded
 // Containerization, vminit, journaled rootfs, and NAT with guest DHCP.
 import ComputerBridge
+import ComputerContainers
 import ComputerCore
 import ComputerService
 import Containerization
@@ -11,25 +12,8 @@ import ContainerizationOCI
 import Foundation
 import Virtualization
 
-public final class ComputerOutput: Writer, @unchecked Sendable {
-    private let lock = NSLock()
-    private var buffer = Data()
-    public init() {}
-    public func write(_ data: Data) throws {
-        lock.lock(); defer { lock.unlock() }
-        buffer.append(data)
-        if buffer.count > 262_144 { buffer.removeFirst(buffer.count - 262_144) }
-    }
-    public func close() throws {}
-    public func text() -> String {
-        lock.lock(); defer { lock.unlock() }
-        return String(decoding: buffer, as: UTF8.self)
-    }
-}
-
 public actor ContainerComputer {
     public init() {}
-    static let initReference = "ghcr.io/apple/containerization/vminit:0.43.0"
     private var pod: LinuxPod?
     private var commandProcess: LinuxProcess?
     private var desktopProcess: LinuxProcess?
@@ -42,8 +26,8 @@ public actor ContainerComputer {
 
     static func prepare(computer: Computer, directory: URL, cache: URL,
                         status: @escaping @Sendable (String, TransferProgress?) async -> Void) async throws {
-        guard let state = try await prepareImage(computer: computer, directory: directory, cache: cache,
-                                                previous: nil, status: status) else {
+        guard let state = try await ContainerImages.prepareImage(computer: computer, directory: directory, cache: cache,
+                                                                previous: nil, status: status) else {
             throw ComputerError("The computer image could not be prepared.")
         }
         try state.activate(in: directory)
@@ -60,19 +44,19 @@ public actor ContainerComputer {
         let state = try preparedState ?? ContainerDiskState.load(in: directory)
         let layers = state.directory(in: directory)
         if usesNAT, !FileManager.default.fileExists(atPath: layers.appendingPathComponent("Network.ext4").path) {
-            try await Self.prepareNetworkDisk(computer: computer, layers: layers,
+            try await ContainerImages.prepareNetworkDisk(computer: computer, layers: layers,
                                               store: ImageStore(path: cache.appendingPathComponent("Images")))
         }
         let savedImage = try JSONDecoder().decode(ContainerizationOCI.Image.self,
             from: Data(contentsOf: layers.appendingPathComponent("ImageConfig.json")))
         guestConfiguration = savedImage.config.map { LinuxProcessConfiguration(from: $0) } ?? LinuxProcessConfiguration()
         let vmm = VZVirtualMachineManager(kernel: Kernel(path: kernel, platform: .linuxArm),
-            initialFilesystem: .block(format: "ext4", source: Self.initDisk(in: cache).path,
+            initialFilesystem: .block(format: "ext4", source: ContainerImages.initDisk(in: cache).path,
                                       destination: "/", options: ["ro"]))
         let interface = try CIDRv4("192.0.2.2/24")
         var display: NativeDisplay?
         if computer.hasDesktop {
-            try Self.requireNativeDesktop(labels: savedImage.config?.labels)
+            try ContainerImages.requireNativeDesktop(labels: savedImage.config?.labels)
             display = NativeDisplay { [weak self] in
                 guard let self else { throw ComputerError("The computer is not running.") }
                 return try await self.dialDesktopSurface()
@@ -83,7 +67,7 @@ public actor ContainerComputer {
             config.cpus = computer.cpuCount
             config.memoryInBytes = UInt64(computer.memoryGiB) * 1_073_741_824
             config.hostname = ContainerRegistry.bundled.hostname
-            config.hosts = Self.hosts(for: ContainerRegistry.bundled.hostname)
+            config.hosts = ContainerImages.hosts(for: ContainerRegistry.bundled.hostname)
             config.volumes = [
                 .init(name: "noodle-base", source: .diskImage(path: layers.appendingPathComponent("Base.ext4"), readOnly: true), format: "ext4"),
                 .init(name: "noodle-upper", source: .diskImage(path: layers.appendingPathComponent("Upper.ext4")), format: "ext4")
@@ -135,7 +119,7 @@ public actor ContainerComputer {
             config.process.arguments = ["/bin/sh", "-c", "mkdir -p /workspace; trap 'exit 0' TERM INT; while :; do sleep 1; done"]
             config.process.environmentVariables = ["PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/root", "TERM=dumb"]
             // Every process started in the workspace inherits these.
-            config.process.capabilities = Self.workspaceCapabilities
+            config.process.capabilities = ContainerImages.workspaceCapabilities
             config.process.stdout = output
             config.process.stderr = output
         }
@@ -143,7 +127,7 @@ public actor ContainerComputer {
         pod = runtime
         do {
             try await runtime.create()
-            try await Self.mountOverlay(in: runtime, hosts: Self.hosts(for: ContainerRegistry.bundled.hostname))
+            try await ContainerImages.mountOverlay(in: runtime, hosts: ContainerImages.hosts(for: ContainerRegistry.bundled.hostname))
             try Task.checkCancellation()
             if usesNAT {
                 try await runtime.startContainer("network-init")
@@ -194,7 +178,7 @@ public actor ContainerComputer {
                         && ip route replace default via "$2" && printf 'nameserver %s\\n' "$2" > /etc/resolv.conf
                     """, "noodle-network", attachment.address, attachment.gateway]
                 config.environmentVariables = ["PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"]
-                config.capabilities = Self.workspaceCapabilities
+                config.capabilities = ContainerImages.workspaceCapabilities
                 config.stdout = output
                 config.stderr = output
             }
@@ -219,31 +203,6 @@ public actor ContainerComputer {
     static func requireSupportedImage(_ computer: Computer) throws {
         guard computer.template != nil else {
             throw ComputerError("This computer uses a container image that \(ComputerAppIdentity.name) no longer supports. Move it to the Trash and create a new computer.")
-        }
-    }
-
-    /// The container baseline plus managing the network. Network tools that Kali installs with file capabilities, such
-    /// as nmap, ask for it, and Linux refuses to start a program that asks for more than the computer grants, even as
-    /// root. It reaches only this computer's own network: each computer is its own virtual machine.
-    static let workspaceCapabilities: Containerization.LinuxCapabilities = {
-        var capabilities = Containerization.LinuxCapabilities.defaultOCICapabilities
-        capabilities.bounding.append(.netAdmin)
-        capabilities.effective.append(.netAdmin)
-        capabilities.permitted.append(.netAdmin)
-        return capabilities
-    }()
-
-    /// The computer's /etc/hosts, written at every start: localhost, and its own name, which sudo looks up on every run.
-    static func hosts(for hostname: String) -> Hosts {
-        var hosts = Hosts.default
-        hosts.entries.insert(.init(ipAddress: "127.0.1.1", hostnames: [hostname]), at: 1)
-        return hosts
-    }
-
-    /// Only images built for the native display can start their desktop; older ones need an image update.
-    static func requireNativeDesktop(labels: [String: String]?) throws {
-        guard labels?["im.noodle.desktop.contract"] == "2" else {
-            throw ComputerError("This desktop’s image is out of date. Upgrade its image to start it. Your files are kept.")
         }
     }
 

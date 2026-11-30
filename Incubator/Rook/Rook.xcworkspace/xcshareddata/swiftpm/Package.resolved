@@ -13,10 +13,9 @@
     {
       "identity" : "containerization",
       "kind" : "remoteSourceControl",
-      "location" : "https://github.com/apple/containerization.git",
+      "location" : "https://github.com/pdparchitect/containerization.git",
       "state" : {
-        "revision" : "2faaf9b4aff48a4745ef3d26c3f1450c1228fdf0",
-        "version" : "0.43.0"
+        "revision" : "ce3d6ba7212c3238b130691e8c4cfdda42104351"
       }
     },
     {

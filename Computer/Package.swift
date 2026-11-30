@@ -24,9 +24,12 @@ let package = Package(
         .package(path: "Bridge"),
         // What a computer is, shared with ncomputerd on Linux.
         .package(path: "Core"),
+        // Linux computers' images and disks, shared with ncomputerd.
+        .package(path: "Containers"),
         .package(path: "LocalMac"),
         .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.9.4"),
-        .package(url: "https://github.com/apple/containerization.git", exact: "0.43.0"),
+        // Apple's 0.43.0 with a fix for Linux, as ComputerContainers needs it (#397).
+        .package(url: "https://github.com/pdparchitect/containerization.git", revision: "ce3d6ba7212c3238b130691e8c4cfdda42104351"),
         .package(url: "https://github.com/migueldeicaza/SwiftTerm.git", exact: "1.20.0"),
         .package(url: "https://github.com/apple/swift-nio.git", from: "2.86.0"),
         .package(url: "https://github.com/apple/swift-nio-ssh.git", exact: "0.15.0")
@@ -46,6 +49,7 @@ let package = Package(
             .product(name: "ProductIdentity", package: "Product"),
             .product(name: "ComputerCore", package: "Core"),
             .product(name: "ComputerService", package: "Core"),
+            .product(name: "ComputerContainers", package: "Containers"),
             .product(name: "ComputerBridge", package: "Bridge"),
             .product(name: "LocalMacCore", package: "LocalMac"),
             .product(name: "SwiftTerm", package: "SwiftTerm"),

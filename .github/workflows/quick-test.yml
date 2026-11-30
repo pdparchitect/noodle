@@ -111,6 +111,7 @@ jobs:
             macos:Applet)               use runner=macos-26 lfs=true sandbox=true scratch=.build/applet ;;
             macos:Computer)             use runner=xcode-27 xcode=27.2 metal=true lfs=true sandbox=true scratch=.build/computer ;;
             macos:Computer/Core)        use runner=xcode-27 xcode=27.2 metal=true lfs=true sandbox=true scratch=.build/computer-core ;;
+            macos:Computer/Containers)  use runner=xcode-27 xcode=27.2 metal=true lfs=true sandbox=true scratch=.build/computer-containers ;;
             macos:Computer/LocalMac)    use runner=xcode-27 xcode=27.2 metal=true lfs=true sandbox=true scratch=.build/localmac ;;
             macos:Browser)              use runner=macos-26 lfs=true sandbox=true scratch=.build/browser ;;
             macos:Terminal)             use runner=xcode-27 xcode=27.2 sandbox=true scratch=.build/terminal ;;
@@ -123,6 +124,7 @@ jobs:
             linux:Push)                 use runner=ubuntu-latest scratch=.build/push ;;
             linux:Computer/Bridge)      use runner=ubuntu-latest privileged=true apt=libsqlite3-dev,bubblewrap scratch=.build/linux-computer-bridge ;;
             linux:Computer/Core)        use runner=ubuntu-latest privileged=true apt=libsqlite3-dev,bubblewrap scratch=.build/linux-computer-core ;;
+            linux:Computer/Containers)  use runner=ubuntu-latest privileged=true apt=libsqlite3-dev,bubblewrap scratch=.build/linux-computer-containers ;;
             linux:Computer/Linux)       use runner=ubuntu-latest privileged=true apt=libsqlite3-dev,bubblewrap scratch=.build/linux-computer-linux ;;
             windows:Shared/HubLink)     use runner=windows-2025 scratch=.build/windows-hub-link ;;
             windows:Terminal)           use runner=windows-2025 scratch=.build/terminal-windows ;;

@@ -17,23 +17,23 @@ final class ContainerImageErrorTests: XCTestCase {
             ("localhost:5000/image", "localhost:5000/image:latest")
         ]
         for (reference, correction) in examples {
-            XCTAssertThrowsError(try ContainerComputer.validateImageReference(reference)) { error in
+            XCTAssertThrowsError(try ContainerImages.validateImageReference(reference)) { error in
                 XCTAssertTrue(error.localizedDescription.contains(correction), error.localizedDescription)
                 XCTAssertFalse(error.localizedDescription.contains("invalid domain"))
             }
-            XCTAssertNoThrow(try ContainerComputer.validateImageReference(correction))
+            XCTAssertNoThrow(try ContainerImages.validateImageReference(correction))
         }
         for reference in ["ghcr.io/example/image:v1", "localhost:5000/image:v1",
                           "registry.example.com:5000/team/image@" + digest,
                           "[::1]:5000/image:latest"] {
-            XCTAssertNoThrow(try ContainerComputer.validateImageReference(reference))
+            XCTAssertNoThrow(try ContainerImages.validateImageReference(reference))
         }
     }
 
     func testMalformedReferencesExplainTheExpectedFormat() {
         for reference in ["", "https://hub.docker.com/r/kalilinux/kali-rolling", "docker pull alpine",
                           "docker.io/Bad/Image:latest", "docker.io/library/alpine:", "docker.io/image@sha256:bad"] {
-            XCTAssertThrowsError(try ContainerComputer.validateImageReference(reference)) { error in
+            XCTAssertThrowsError(try ContainerImages.validateImageReference(reference)) { error in
                 XCTAssertTrue(error.localizedDescription.contains("docker.io/library/nginx:alpine"), error.localizedDescription)
             }
         }
@@ -56,7 +56,7 @@ final class ContainerImageErrorTests: XCTestCase {
 
     func testInvalidReferenceNeverReachesTheRegistryOperation() async {
         do {
-            try await ContainerComputer.registryRequest(reference: "kalilinux/kali-rolling") {
+            try await ContainerImages.registryRequest(reference: "kalilinux/kali-rolling") {
                 XCTFail("An incomplete image name must not start a download")
             }
             XCTFail("An incomplete image name was accepted")
@@ -71,7 +71,7 @@ final class ContainerImageErrorTests: XCTestCase {
         let cases: [(RegistryClient.Error, String, String)] = [
             (.invalidStatus(url: manifest, .notFound), "Check the repository name and tag", "HTTP 404"),
             (.invalidStatus(url: "https://example.com/v2/image/blobs/sha256:abc", .notFound), "required download", "HTTP 404"),
-            (.invalidStatus(url: manifest, .unauthorized), "does not currently support registry sign-in", "HTTP 401"),
+            (.invalidStatus(url: manifest, .unauthorized), "registry sign-in is not supported yet", "HTTP 401"),
             (.invalidStatus(url: manifest, .forbidden), "choose an image that allows public downloads", "HTTP 403"),
             (.invalidStatus(url: manifest, .tooManyRequests), "Wait a while and try again", "HTTP 429"),
             (.invalidStatus(url: manifest, .serviceUnavailable), "Try again later", "HTTP 503"),
@@ -80,7 +80,7 @@ final class ContainerImageErrorTests: XCTestCase {
         ]
         for (failure, advice, detail) in cases {
             do {
-                try await ContainerComputer.registryRequest(reference: reference) { throw failure }
+                try await ContainerImages.registryRequest(reference: reference) { throw failure }
                 XCTFail("The failed download unexpectedly succeeded")
             } catch {
                 let message = error.localizedDescription
@@ -93,10 +93,10 @@ final class ContainerImageErrorTests: XCTestCase {
 
     func testSuccessfulRequestsAndCancellationPassThrough() async throws {
         let reference = "docker.io/kalilinux/kali-rolling:latest"
-        let result = try await ContainerComputer.registryRequest(reference: reference) { "downloaded" }
+        let result = try await ContainerImages.registryRequest(reference: reference) { "downloaded" }
         XCTAssertEqual(result, "downloaded")
         do {
-            try await ContainerComputer.registryRequest(reference: reference) { throw CancellationError() }
+            try await ContainerImages.registryRequest(reference: reference) { throw CancellationError() }
             XCTFail("Cancellation was swallowed")
         } catch {
             XCTAssertTrue(error is CancellationError)

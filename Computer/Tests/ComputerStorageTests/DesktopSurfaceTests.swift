@@ -85,8 +85,8 @@ final class DesktopSurfaceTests: XCTestCase {
     }
 
     func testOnlyContractTwoImagesStartTheirDesktop() {
-        XCTAssertNoThrow(try ContainerComputer.requireNativeDesktop(labels: ["im.noodle.desktop.contract": "2"]))
-        XCTAssertThrowsError(try ContainerComputer.requireNativeDesktop(labels: ["im.noodle.desktop.contract": "1"]))
-        XCTAssertThrowsError(try ContainerComputer.requireNativeDesktop(labels: nil))
+        XCTAssertNoThrow(try ContainerImages.requireNativeDesktop(labels: ["im.noodle.desktop.contract": "2"]))
+        XCTAssertThrowsError(try ContainerImages.requireNativeDesktop(labels: ["im.noodle.desktop.contract": "1"]))
+        XCTAssertThrowsError(try ContainerImages.requireNativeDesktop(labels: nil))
     }
 }

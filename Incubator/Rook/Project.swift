@@ -102,6 +102,7 @@ let project = Project(
         .local(path: "../../Computer"),
         .local(path: "../../Computer/Bridge"),
         .local(path: "../../Computer/Core"),
+        .local(path: "../../Computer/Containers"),
         .local(path: "../../Computer/LocalMac"),
         .remote(url: "https://github.com/sparkle-project/Sparkle", requirement: .exact("2.9.4")),
     ],
