@@ -34,7 +34,7 @@ import HubWire
 
     /// A computer as noodlectl lists it: whose it is on this Hub, if anyone's.
     public struct Computer: Codable, Sendable {
-        public var id: UUID
+        public var id: Foundation.UUID
         public var name: String
         public var kind: String
         public var state: String
