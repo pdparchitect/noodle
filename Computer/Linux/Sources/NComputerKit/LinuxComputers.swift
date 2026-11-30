@@ -28,6 +28,10 @@ import SurfaceWire
     private var installing: [UUID: String] = [:]
     /// Computers whose installation failed, with why.
     private var failed: [UUID: String] = [:]
+    /// Linux computers moving to their image's current version now, with what they are doing.
+    private var updating: [UUID: String] = [:]
+    /// The account ncomputerd runs as, which only its administrator uses, as with ncomputerctl.
+    private let administrator = "uid:\(getuid())"
     /// What the bots a computer is assigned to are told next, once, as that it finished installing. Kept in a file
     /// until a client collects them, so a restart of ncomputerd does not lose them.
     private var notices: [ComputerIdleNotice] = [] {
@@ -245,6 +249,7 @@ import SurfaceWire
                 throw ComputerBridgeError("Remove this computer on its server with ncomputerctl.")
             }
             guard installing[id] == nil else { throw ComputerBridgeError("Windows is still installing. Try again when it finishes.") }
+            guard updating[id] == nil else { throw ComputerBridgeError("This computer is updating its image. Try again when it finishes.") }
             await stop(id)
             if computer.kind == .windows { await windows?.stop(in: library.directory(for: id)) }
             try FileManager.default.removeItem(at: library.directory(for: id))
@@ -259,6 +264,16 @@ import SurfaceWire
         case .revoke:
             await terminals.revoke(owner: owner, on: id)
             return .init()
+        case .updateImage:
+            // Only here for now. Noodle Computer on a Mac updates an image when a person presses Update in its window,
+            // and offers clients no way to ask (#400).
+            guard peer == administrator else {
+                throw ComputerBridgeError("Only ncomputerd's administrator updates a computer's image, with ncomputerctl update.")
+            }
+            var response = ComputerResponse()
+            response.message = try await updateImage(computer)
+            response.computers = [remote(computer)]
+            return response
         case .start:
             _ = try await start(computer)
             if agentStarts { idle.started(id, caller: peer, agentID: request.agentID, at: now()) }
@@ -361,6 +376,71 @@ import SurfaceWire
 
     // MARK: Running
 
+    // MARK: Image updates
+
+    /// Where a Linux computer is marked as having a newer image, beside its disks, so ncomputerctl lists it too.
+    private func updateMark(of id: UUID) -> URL { library.directory(for: id).appendingPathComponent("image-update-available") }
+
+    /// Whether a newer image was found for the Linux computer `id` and it has not moved to it yet.
+    public func imageUpdateAvailable(_ id: UUID) -> Bool { FileManager.default.fileExists(atPath: updateMark(of: id).path) }
+
+    /// Marks the Linux computers whose registry has a newer image, as Noodle Computer checks on the Mac. One that
+    /// cannot be checked now keeps its mark.
+    public func checkImageUpdates() async {
+        guard let containers else { return }
+        for computer in (try? served()) ?? [] where computer.kind == .container && updating[computer.id] == nil {
+            do {
+                if try await containers.isCurrent(computer, in: library.directory(for: computer.id)) {
+                    try? FileManager.default.removeItem(at: updateMark(of: computer.id))
+                } else if !imageUpdateAvailable(computer.id) {
+                    FileManager.default.createFile(atPath: updateMark(of: computer.id).path, contents: nil)
+                    print("ncomputerd: \(computer.name): a newer image is out; ncomputerctl update takes it")
+                }
+            } catch {
+                print("ncomputerd: \(computer.name): cannot check for a newer image: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    /// Moves a Linux computer to its image's current version as the Mac's Update does: stopped meanwhile, then
+    /// running again if it ran. What happened, for whoever asked; a failure leaves the computer as it was.
+    private func updateImage(_ computer: Computer) async throws -> String {
+        let id = computer.id
+        guard computer.kind == .container, let containers else { throw ComputerBridgeError("Only Linux computers' images update.") }
+        guard updating[id] == nil else { throw ComputerBridgeError("This computer is updating its image already.") }
+        updating[id] = "Checking for a new image…"
+        defer { updating[id] = nil }
+        // One already current is left as it is, running or not; when the registry cannot say, the update finds out.
+        if (try? await containers.isCurrent(computer, in: library.directory(for: id))) == true {
+            try? FileManager.default.removeItem(at: updateMark(of: id))
+            return "The computer image is already up to date."
+        }
+        let wasRunning = runs[id] != nil
+        await stop(id)
+        let outcome: ImageUpdate
+        do {
+            outcome = try await containers.updateImage(computer, in: library.directory(for: id)) { [weak self] doing in
+                guard self?.updating[id] != nil, self?.updating[id] != doing else { return }
+                self?.updating[id] = doing
+                if !doing.hasSuffix("%") || doing.hasSuffix("0%") { print("ncomputerd: \(computer.name): \(doing)") }
+            }
+        } catch {
+            updating[id] = nil
+            if wasRunning { _ = try? await start(computer) }
+            throw ComputerBridgeError("The image could not be updated. The computer is unchanged.\n\n\(error.localizedDescription)")
+        }
+        try? FileManager.default.removeItem(at: updateMark(of: id))
+        updating[id] = nil
+        if wasRunning { _ = try await start(computer) }
+        print("ncomputerd: \(computer.name): \(outcome)")
+        switch outcome {
+        case .alreadyCurrent: return "The computer image is already up to date."
+        case .updated: return "The computer image is up to date."
+        case .movedSystem:
+            return "The computer image is up to date. It runs on another system now, so only home folders and /workspace were kept; install again any programs you added."
+        }
+    }
+
     /// The computers clients may use: those reached over SSH, and the Windows and container computers it runs.
     private func served() throws -> [Computer] {
         try library.load().filter { $0.kind == .ssh || ($0.kind == .windows && windows != nil) || ($0.kind == .container && containers != nil) }
@@ -458,6 +538,7 @@ import SurfaceWire
         if computer.kind == .windows { return try await startWindows(computer) }
         if computer.kind == .container {
             guard let containers else { throw ComputerBridgeError("This Noodle Computer does not run Linux computers.") }
+            guard updating[computer.id] == nil else { throw ComputerBridgeError("This computer is updating its image. Try again when it finishes.") }
             let run = try await containers.start(computer, in: library.directory(for: computer.id))
             if let running = runs[computer.id] {
                 // Another request started it meanwhile.
@@ -573,6 +654,7 @@ import SurfaceWire
 
     private func state(of computer: Computer) -> String {
         if failed[computer.id] != nil { return "Needs attention" }
+        if let doing = updating[computer.id] { return doing }
         if let doing = installing[computer.id] { return doing }
         if runs[computer.id] != nil { return "Running" }
         // Running still, as after ncomputerd restarted, until someone signs in again.
@@ -620,6 +702,23 @@ import SurfaceWire
     func apply(_ input: SurfaceInput) async throws
 }
 
+/// What updating a Linux computer's image did.
+public enum ImageUpdate: Sendable, CustomStringConvertible {
+    case alreadyCurrent
+    /// Moved to the image's current version, keeping the computer's writable layer.
+    case updated
+    /// Moved to a version on another system, keeping only home folders and /workspace.
+    case movedSystem
+
+    public var description: String {
+        switch self {
+        case .alreadyCurrent: "its image is current"
+        case .updated: "updated its image"
+        case .movedSystem: "updated its image, to another system"
+        }
+    }
+}
+
 /// What runs Linux container computers: Cloud Hypervisor on this machine, or a stand-in in tests.
 @MainActor public protocol ContainerHost: AnyObject {
     /// Why this machine cannot run them, or nil when it can.
@@ -628,6 +727,11 @@ import SurfaceWire
     func prepare(_ computer: Computer, in folder: URL, progress: @escaping @MainActor (String) -> Void) async throws
     /// Starts the computer whose disks are in `folder`; returns once its shells can open.
     func start(_ computer: Computer, in folder: URL) async throws -> any ComputerRun
+    /// Whether `computer`'s disks in `folder` are of its image's current version, as its registry says.
+    func isCurrent(_ computer: Computer, in folder: URL) async throws -> Bool
+    /// Moves the stopped `computer`'s disks in `folder` to its image's current version, keeping people's files, once
+    /// a computer started from them works, as Noodle Computer's Update does on the Mac; saying what it does as it goes.
+    func updateImage(_ computer: Computer, in folder: URL, progress: @escaping @MainActor (String) -> Void) async throws -> ImageUpdate
 }
 
 /// A computer while it runs: what its shells and transfers go through.

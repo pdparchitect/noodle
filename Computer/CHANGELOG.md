@@ -6,6 +6,7 @@
 
 - When a registry refuses to download a container image, the message says registry sign-in is not supported yet, without naming the app.
 - On Linux, a Desktop or Shell made from an image another computer already uses is ready in moments: computers share the image's unpacked system instead of each unpacking it again.
+- On Linux, ncomputerd checks Linux computers' images for a newer version every 12 hours, and `ncomputerctl update` moves a computer to it, keeping people's files, as the Update button does on the Mac. `ncomputerctl list` shows which have one.
 
 ### Fixed
 

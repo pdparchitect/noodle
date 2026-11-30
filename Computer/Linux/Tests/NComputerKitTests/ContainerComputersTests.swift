@@ -14,7 +14,7 @@ import XCTest
 /// place.
 @MainActor final class ContainerComputersTests: XCTestCase {
     private var data: URL!
-    private let peer = "uid:1000"
+    private let peer = "uid:\(getuid())"
 
     override func setUp() async throws {
         data = FileManager.default.temporaryDirectory.appendingPathComponent("ncomputerd-\(UUID().uuidString)")
@@ -184,6 +184,84 @@ import XCTest
         try await waitUntil { (try? await computers.handle(open, peer: self.peer)) != nil }
     }
 
+    /// A newer image is checked for as the Mac checks, and marked; the computer moves to it only when ncomputerd's
+    /// administrator asks, as a person presses Update on the Mac. Bots wait meanwhile, and a running computer runs
+    /// again afterwards.
+    func testANewerImageIsMarkedAndTakenOnlyWhenTheAdministratorAsks() async throws {
+        let host = StandInContainers()
+        let computers = try LinuxComputers(data: data, containers: host)
+        let made = try await create(computers)
+        var start = ComputerRequest(.start, computerID: made.id)
+        start.agentID = UUID()
+        _ = try await computers.handle(start, peer: peer)
+
+        await computers.checkImageUpdates()
+        XCTAssertFalse(computers.imageUpdateAvailable(made.id))
+        host.outdated.insert(made.id)
+        await computers.checkImageUpdates()
+        XCTAssertTrue(computers.imageUpdateAvailable(made.id))
+        XCTAssertEqual(host.updated, [], "Marked, not taken")
+
+        do {
+            _ = try await computers.handle(ComputerRequest(.updateImage, computerID: made.id), peer: "uid:4242")
+            XCTFail("Someone else updated it")
+        } catch { XCTAssertEqual(error.localizedDescription, "Only ncomputerd's administrator updates a computer's image, with ncomputerctl update.") }
+
+        host.holdUpdate = true
+        let updating = Task { try await computers.handle(ComputerRequest(.updateImage, computerID: made.id), peer: peer) }
+        try await waitUntil { host.isUpdating }
+        XCTAssertEqual(host.stopped, 1, "It stops first")
+        let state = try await computers.handle(ComputerRequest(.list), peer: peer).computers?.first?.state
+        XCTAssertEqual(state, "Preparing the image… 40%")
+        do {
+            _ = try await computers.handle(start, peer: peer)
+            XCTFail("A bot started it while it updated")
+        } catch { XCTAssertEqual(error.localizedDescription, "This computer is updating its image. Try again when it finishes.") }
+        host.finishUpdate()
+        let answer = try await updating.value
+        XCTAssertEqual(answer.message, "The computer image is up to date.")
+        XCTAssertEqual(host.updated, [made.id])
+        XCTAssertFalse(computers.imageUpdateAvailable(made.id))
+        XCTAssertEqual(host.started, 2, "It runs again, as it did")
+        XCTAssertEqual(answer.computers?.first?.state, "Running")
+    }
+
+    /// What an update says: already current, moved to another system with only people's files kept, or not done at
+    /// all, leaving the computer as it was.
+    func testAnUpdateSaysWhatItDidAndAFailedOneChangesNothing() async throws {
+        let host = StandInContainers()
+        let computers = try LinuxComputers(data: data, containers: host)
+        let made = try await create(computers)
+        let update = ComputerRequest(.updateImage, computerID: made.id)
+
+        var answer = try await computers.handle(update, peer: peer)
+        XCTAssertEqual(answer.message, "The computer image is already up to date.")
+        XCTAssertEqual(host.started, 0, "A stopped computer stays stopped")
+        var start = ComputerRequest(.start, computerID: made.id)
+        start.agentID = UUID()
+        _ = try await computers.handle(start, peer: peer)
+        answer = try await computers.handle(update, peer: peer)
+        XCTAssertEqual(answer.message, "The computer image is already up to date.")
+        XCTAssertEqual(host.stopped, 0, "A running computer whose image is current is left running")
+        _ = try await computers.handle(ComputerRequest(.stop, computerID: made.id), peer: peer)
+
+        host.outdated.insert(made.id)
+        host.movesSystem = true
+        answer = try await computers.handle(update, peer: peer)
+        XCTAssertEqual(answer.message, "The computer image is up to date. It runs on another system now, so only home folders and /workspace were kept; install again any programs you added.")
+
+        host.outdated.insert(made.id)
+        await computers.checkImageUpdates()
+        host.updateFailure = "The registry is down."
+        do {
+            _ = try await computers.handle(update, peer: peer)
+            XCTFail("Updated")
+        } catch { XCTAssertEqual(error.localizedDescription, "The image could not be updated. The computer is unchanged.\n\nThe registry is down.") }
+        XCTAssertTrue(computers.imageUpdateAvailable(made.id), "Still to take")
+        let after = try await computers.handle(ComputerRequest(.list), peer: peer).computers?.first?.state
+        XCTAssertEqual(after, "Stopped")
+    }
+
     /// A computer with no desktop is shown live as the bot's terminal, drawn as the Mac draws it, and what the person
     /// types goes to it.
     func testAShellIsShownLiveAsTheBotsTerminal() async throws {
@@ -260,6 +338,27 @@ import XCTest
         if let preparation { throw ComputerBridgeError(preparation) }
         try Data().write(to: folder.appendingPathComponent("disk"))
         prepared.append(computer.id)
+    }
+
+    /// Computers whose image has a newer version.
+    var outdated: Set<UUID> = []
+    var movesSystem = false
+    var updateFailure: String?
+    var holdUpdate = false
+    private(set) var updated: [UUID] = []
+    private var gate: CheckedContinuation<Void, Never>?
+    var isUpdating: Bool { gate != nil }
+    func finishUpdate() { gate?.resume(); gate = nil }
+
+    func isCurrent(_ computer: Computer, in folder: URL) async throws -> Bool { !outdated.contains(computer.id) }
+
+    func updateImage(_ computer: Computer, in folder: URL, progress: @escaping @MainActor (String) -> Void) async throws -> ImageUpdate {
+        progress("Preparing the image… 40%")
+        if holdUpdate { await withCheckedContinuation { gate = $0 } }
+        if let updateFailure { throw ComputerBridgeError(updateFailure) }
+        guard outdated.remove(computer.id) != nil else { return .alreadyCurrent }
+        updated.append(computer.id)
+        return movesSystem ? .movedSystem : .updated
     }
 
     func start(_ computer: Computer, in folder: URL) async throws -> any ComputerRun {

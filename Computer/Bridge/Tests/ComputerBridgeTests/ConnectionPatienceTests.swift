@@ -6,6 +6,7 @@ final class ConnectionPatienceTests: XCTestCase {
     /// operation may take, instead of giving up while the provider is still making it.
     func testACallWaitsForAComputerToBeMade() {
         XCTAssertEqual(ComputerConnection.patience(for: .create), ComputerOperation.create.timeout)
+        XCTAssertEqual(ComputerConnection.patience(for: .updateImage), ComputerOperation.updateImage.timeout, "An update may download too")
     }
 
     func testSlowOperationsGetTheirOwnTimeAndQuickOnesStayShort() {

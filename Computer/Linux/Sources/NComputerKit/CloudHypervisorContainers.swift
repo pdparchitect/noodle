@@ -241,17 +241,60 @@ enum ContainerDesktop {
         #endif
     }
 
-    public func prepare(_ computer: Computer, in folder: URL, progress: @escaping @MainActor (String) -> Void) async throws {
-        let systems = SystemDisks(folder: cache.appendingPathComponent("Systems", isDirectory: true))
-        let state = try await ContainerImages.prepareImage(computer: computer, directory: folder, cache: cache, previous: nil,
-                                                           systemDisks: systems) { label, transfer in
+    /// Unpacked images' systems, which new and updated computers share.
+    private var systems: SystemDisks { SystemDisks(folder: cache.appendingPathComponent("Systems", isDirectory: true)) }
+
+    /// What preparing an image says, as text with how far it got.
+    private static func reporting(_ progress: @escaping @MainActor (String) -> Void) -> @Sendable (String, TransferProgress?) async -> Void {
+        { label, transfer in
             var text = label
             if let transfer, transfer.expected > 0 { text += " \(min(100, Int(transfer.received * 100 / transfer.expected)))%" }
             let said = text
             await MainActor.run { progress(said) }
         }
+    }
+
+    public func prepare(_ computer: Computer, in folder: URL, progress: @escaping @MainActor (String) -> Void) async throws {
+        let state = try await ContainerImages.prepareImage(computer: computer, directory: folder, cache: cache, previous: nil,
+                                                           systemDisks: systems, status: Self.reporting(progress))
         guard let state else { throw ComputerBridgeError("The computer image could not be prepared.") }
         try state.activate(in: folder)
+    }
+
+    public func isCurrent(_ computer: Computer, in folder: URL) async throws -> Bool {
+        guard let current = try await ContainerImages.imageIsCurrent(computer: computer, directory: folder, cache: cache) else {
+            throw ComputerError("The registry does not say whether this image is current.")
+        }
+        return current
+    }
+
+    public func updateImage(_ computer: Computer, in folder: URL, progress: @escaping @MainActor (String) -> Void) async throws -> ImageUpdate {
+        await stopping[computer.id]?.value
+        guard let kernel, let hypervisor = ContainerTools.hypervisor(beside: ContainerTools.program, data: data) else {
+            throw ComputerBridgeError(unavailable() ?? "This machine cannot run Linux computers.")
+        }
+        let previous = try ContainerDiskState.load(in: folder)
+        guard let candidate = try await ContainerImages.prepareImage(computer: computer, directory: folder, cache: cache, previous: previous,
+                                                                     systemDisks: systems, status: Self.reporting(progress)) else {
+            return .alreadyCurrent
+        }
+        var committed = false
+        defer { if !committed { try? FileManager.default.removeItem(at: candidate.directory(in: folder)) } }
+        // As on the Mac: the new disks are taken only once a computer starts from them with its files in place. It
+        // needs no network or desktop for that.
+        progress("Checking that the updated computer starts…")
+        let check = try await ContainerMachine.start(computer: computer, folder: folder, cache: cache, kernel: kernel, hypervisor: hypervisor,
+                                                     runtime: runtime, interface: nil, resolvers: [], state: candidate, desktop: false)
+        let works = await check.succeeds(ContainerImages.overlayCheckCommand)
+        await check.closeAndWait()
+        guard works else { throw ComputerBridgeError("The updated writable filesystem did not start correctly.") }
+        try candidate.activate(in: folder)
+        committed = true
+        // One complete earlier pair of disks is kept, to go back to; never the one in use or the one just replaced.
+        if let obsolete = previous.previousGeneration, obsolete != previous.generation, obsolete != candidate.generation {
+            try? FileManager.default.removeItem(at: folder.appendingPathComponent("Layers").appendingPathComponent(obsolete.uuidString.lowercased()))
+        }
+        return ContainerImages.movesSystem(from: previous.directory(in: folder), to: candidate.directory(in: folder)) ? .movedSystem : .updated
     }
 
     public func start(_ computer: Computer, in folder: URL) async throws -> any ComputerRun {
@@ -334,10 +377,13 @@ enum ContainerDesktop {
     }
 
     /// Starts the computer whose disks are in `folder`, as Noodle Computer starts one on the Mac. Its network is
-    /// `interface`, an address on the computers' bridge, and `resolvers`; none without.
+    /// `interface`, an address on the computers' bridge, and `resolvers`; none without. `state` is the disks it
+    /// starts from, when not those in use, as an updated image's while they are checked; `desktop` is whether a
+    /// Desktop's desktop starts too.
     static func start(computer: Computer, folder: URL, cache: URL, kernel: URL, hypervisor: URL, runtime: URL,
-                      interface: (any Interface)?, resolvers: [String]) async throws -> ContainerMachine {
-        let state = try ContainerDiskState.load(in: folder)
+                      interface: (any Interface)?, resolvers: [String], state: ContainerDiskState? = nil,
+                      desktop: Bool = true) async throws -> ContainerMachine {
+        let state = try state ?? ContainerDiskState.load(in: folder)
         let layers = state.directory(in: folder)
         let image = try JSONDecoder().decode(ContainerizationOCI.Image.self, from: Data(contentsOf: layers.appendingPathComponent("ImageConfig.json")))
         let guest = image.config.map { LinuxProcessConfiguration(from: $0) } ?? LinuxProcessConfiguration()
@@ -388,7 +434,7 @@ enum ContainerDesktop {
                 try await process.delete()
                 guard status.exitCode == 0 else { throw ComputerBridgeError("Could not configure the computer's DNS.") }
             }
-            if computer.hasDesktop {
+            if computer.hasDesktop && desktop {
                 machine.desktop = try await launchDesktop(in: pod, guest: guest)
                 machine.surface = DesktopSurfaceConnection { try await pod.withVirtualMachineInstance { try await $0.dial(DesktopSurfaceConnection.port) } }
             }
@@ -495,6 +541,18 @@ enum ContainerDesktop {
         guard result.code == 0, !file.failed else { throw ComputerBridgeError(file.failed ? "Cannot stage the download." : result.errors) }
         guard file.written == expected else { throw ComputerBridgeError("The file changed while it downloaded.") }
         return file.written
+    }
+
+    /// Whether `script` succeeds in the computer.
+    func succeeds(_ script: String) async -> Bool { (try? await run(script, [], timeout: 30))?.code == 0 }
+
+    /// Stops it, as `close` does, and returns once it has.
+    func closeAndWait() async {
+        var stopping: Task<Void, Never>?
+        let told = onStop
+        onStop = { stopping = $0; told?($0) }
+        close()
+        await stopping?.value
     }
 
     func close() {

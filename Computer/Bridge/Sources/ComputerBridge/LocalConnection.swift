@@ -112,10 +112,10 @@ public enum ComputerConnection {
         } }
     }
     #endif
-    /// How long a call waits on the provider. Most answers are quick, and a stalled one frees its slot soon; making a
-    /// computer may first download its image, and starting, stopping and moving files take their own time.
+    /// How long a call waits on the provider. Most answers are quick, and a stalled one frees its slot soon; to make
+    /// or update a computer may first download its image, and starting, stopping and moving files take their own time.
     static func patience(for operation: ComputerOperation) -> Int {
-        operation.isFileTransfer || [.create, .start, .stop].contains(operation) ? operation.timeout : 30
+        operation.isFileTransfer || [.create, .updateImage, .start, .stop].contains(operation) ? operation.timeout : 30
     }
     static func configure(_ fd: Int32, seconds: Int = 10) {
         var timeout = timeval(tv_sec: seconds, tv_usec: 0)

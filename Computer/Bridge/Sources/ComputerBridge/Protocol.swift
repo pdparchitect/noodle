@@ -58,6 +58,8 @@ public enum ComputerOperation: String, Codable, Sendable {
     case idle
     /// The caller's own open terminals on a computer, so a bot can find and close ones it lost.
     case terminalList
+    /// The provider's administrator moving a Linux computer to its image's current version, keeping people's files.
+    case updateImage
     public var isFileTransfer: Bool { self == .fileUpload || self == .fileDownload }
     /// What bots call, in the order they are listed.
     public static let agentCases: [Self] = [.list, .start, .stop, .terminalOpen, .terminalRead, .terminalWrite, .terminalResize, .terminalClose,
@@ -94,8 +96,8 @@ public enum ComputerOperation: String, Codable, Sendable {
         default: []
         }
     }
-    /// A new computer may first download its image.
-    public var timeout: Int { self == .create ? 1800 : isFileTransfer ? 600 : (self == .start || self == .stop ? 180 : 120) }
+    /// A new computer may first download its image, and so may an updated one.
+    public var timeout: Int { [.create, .updateImage].contains(self) ? 1800 : isFileTransfer ? 600 : (self == .start || self == .stop ? 180 : 120) }
 }
 
 /// What a client sets on a computer it makes or edits. Nil fields stay as they are.
@@ -212,6 +214,8 @@ public struct ComputerResponse: Codable, Sendable {
     public var idle: [ComputerIdleNotice]?
     /// For terminalList.
     public var terminals: [RemoteTerminal]?
+    /// What the provider did, for a person to read, as after updating a computer's image.
+    public var message: String?
     public init(computers: [RemoteComputer]? = nil, terminalID: UUID? = nil, data: Data? = nil,
                 offset: Int64? = nil, truncated: Bool? = nil, exited: Bool? = nil, error: String? = nil) {
         self.computers = computers; self.terminalID = terminalID; self.data = data; self.offset = offset

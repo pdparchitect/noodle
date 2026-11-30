@@ -72,6 +72,8 @@ The sharing is staged, so the Mac app's core changes only when someone can check
    with a built-in bitmap font where the Mac uses CoreText; the screenful drawn is `TerminalSurface.screen` on both.
    Windows is shown live too, which the Mac does only in its own window: QEMU's monitor writes its screen out
    and types and points through its USB keyboard and tablet (`QEMUScreen`), with no VNC.
+   Linux computers' images are checked every 12 hours, as on the Mac, and `ncomputerctl update` takes a newer one
+   through the Bridge's `updateImage`, which only ncomputerd's own account may send until #400 opens it to owners.
    Next: file transfers between accounts (the Mac's staging folder needs both ends to be the same
    account; they work when noodled and ncomputerd share one).
    Windows on QEMU is done: it runs Noodle Computer's agent over virtio-serial as on the Mac, with the Mac's

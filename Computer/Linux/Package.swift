@@ -41,6 +41,7 @@ let package = Package(
         .executableTarget(name: "ncomputerd", dependencies: ["NComputerKit", .product(name: "ComputerBridge", package: "Bridge")]),
         .executableTarget(name: "ncomputerctl", dependencies: [
             "NComputerKit", .product(name: "ComputerService", package: "Core"), .product(name: "ComputerCore", package: "Core"),
+            .product(name: "ComputerBridge", package: "Bridge"),
         ]),
         .testTarget(name: "NComputerKitTests", dependencies: [
             "NComputerKit",

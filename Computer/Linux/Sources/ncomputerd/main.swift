@@ -101,4 +101,12 @@ Task { @MainActor in
         await computers.sweep()
     }
 }
+// Linux computers' images are checked for newer versions now and every 12 hours, as Noodle Computer checks on the Mac;
+// a computer moves to one only when its administrator says, with ncomputerctl update.
+Task { @MainActor in
+    while true {
+        await computers.checkImageUpdates()
+        try? await Task.sleep(for: .seconds(12 * 60 * 60))
+    }
+}
 withExtendedLifetime(server) { dispatchMain() }
