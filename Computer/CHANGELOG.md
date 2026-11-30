@@ -2,12 +2,19 @@
 
 ## [Unreleased]
 
-## [0.36.0] - 2026-11-30
-
 ### Changed
 
 - `noodle-computer` and `ncomputer` name their commands in the singular: `terminal` lists your terminals and `template` the kinds of computer you can create. Bots call them by the same names.
 - On Linux, `ncomputerd`, `ncomputerctl` and `ncomputer` no longer take `--socket` or `--data`: where ncomputerd keeps its computers and answers is said in `ncomputerd.yaml` alone, which they and Noodle Server all read, so none can be pointed somewhere the others do not look.
+
+### Fixed
+
+- On Linux, `ncomputerctl remove`, `set` and `update` find a computer by its ID or by its name however it is typed, typographic apostrophes and quotes included, as `ncomputer` does, and refuse a name two computers share instead of taking the first.
+
+## [0.36.0] - 2026-11-30
+
+### Changed
+
 - When a registry refuses to download a container image, the message says registry sign-in is not supported yet, without naming the app.
 - On Linux, a Desktop or Shell made from an image another computer already uses is ready in moments: computers share the image's unpacked system instead of each unpacking it again.
 - On Linux, ncomputerd checks Linux computers' images for a newer version every 12 hours, and `ncomputerctl update` moves a computer to it, keeping people's files, as the Update button does on the Mac. `ncomputerctl list` shows which have one.
@@ -19,7 +26,6 @@
 
 ### Fixed
 
-- On Linux, `ncomputerctl remove`, `set` and `update` find a computer by its ID or by its name however it is typed, typographic apostrophes and quotes included, as `ncomputer` does, and refuse a name two computers share instead of taking the first.
 - On Linux, ncomputerd and `ncomputerctl` read `ncomputerd.yaml` only when nobody but ncomputerd's account and root can change it or a folder above it, so another account can't point it elsewhere or add itself to its clients.
 - On Linux, making a Windows computer no longer fails with "A file with the same name already exists" when a downloaded disc it kept is a link to a file that has since gone; it downloads the disc again.
 - While a Linux computer's image is unpacked, its progress says "Preparing the image…" rather than still "Checking and downloading the current image…".

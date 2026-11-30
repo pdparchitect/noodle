@@ -2,17 +2,23 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Slash commands are singular: `/bot`, `/group`, `/member`, `/tool`, `/computer`, `/browser`, `/hub` and `/user`.
+
+### Fixed
+
+- In a group, a bot one of your devices runs, such as one on your Mac, speaks under its own name instead of the group's, and a bot that has left the group shows as a deleted bot.
+
 ## [0.3.1] - 2026-11-30
 
 ### Changed
 
-- Slash commands are singular: `/bot`, `/group`, `/member`, `/tool`, `/computer`, `/browser`, `/hub` and `/user`.
 - The line between days is fainter than the day's name, so "Today" stands out from it.
 - The message field and the chosen row in lists are marked with a bolder `❯`.
 
 ### Fixed
 
-- In a group, a bot one of your devices runs, such as one on your Mac, speaks under its own name instead of the group's, and a bot that has left the group shows as a deleted bot.
 - A message written with Windows line endings shows its headings, lists, quotes and code blocks line by line, as other messages do.
 - Terminal marks downloaded attachments as coming from the internet on Mac and Windows. Opening an executable attachment shows it in its folder.
 
