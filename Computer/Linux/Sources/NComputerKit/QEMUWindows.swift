@@ -196,24 +196,17 @@ import Glibc
         try await Self.run("qemu-img", ["resize", "-q", WindowsMachine.disk(in: folder).path, "\(gibibytes)G"])
     }
 
-    /// The agent's version, from the source it brings, as Noodle Computer reads its own on the Mac.
-    public var agentVersion: String? {
-        guard let source = guest.flatMap({ try? String(contentsOf: $0.appendingPathComponent("NoodleAgent.cs"), encoding: .utf8) }),
-              let range = source.range(of: #"const string Version = "[0-9]+""#, options: .regularExpression) else { return nil }
-        return source[range].split(separator: "\"").dropFirst().first.map(String.init)
-    }
+    /// The agent's version, from the source it brings, as the Mac reads its own.
+    public var agentVersion: String? { guest.flatMap(WindowsGuestAgent.version(in:)) }
 
-    /// As on the Mac: the agent's source and update.ps1 go to C:\noodle, and update.ps1 builds the agent, stops the
-    /// running one and starts the new one; a source that does not build leaves the old one running.
+    /// As on the Mac, through the same steps: here each file goes through the agent itself.
     public func updateAgent(_ agent: WindowsAgent) async throws {
         guard let guest else { throw ComputerError("Noodle Computer's Windows files are missing.") }
-        for name in ["NoodleAgent.cs", "update.ps1"] {
-            let data = try Data(contentsOf: guest.appendingPathComponent(name))
+        try await WindowsGuestAgent.update(from: guest, upload: { file, path in
+            let data = try Data(contentsOf: file)
             let chunks = AsyncStream<Data> { $0.yield(data); $0.finish() }
-            _ = try await agent.write(#"C:\noodle\"# + name, from: chunks, expected: Int64(data.count))
-        }
-        // update.ps1 stops this agent, so the call ends with it.
-        _ = try? await agent.run(#"start "" /b powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File C:\noodle\update.ps1 <nul >nul 2>&1"#)
+            _ = try await agent.write(path, from: chunks, expected: Int64(data.count))
+        }, run: { _ = try await agent.run($0) })
     }
 
     public func screen(in folder: URL) -> (any WindowsScreen)? {

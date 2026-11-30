@@ -72,13 +72,9 @@ private let windowsLog = log
         gpu.onGuestReboot = { [weak self] in Task { @MainActor in await self?.powerCycle() } }
     }
 
-    /// The bundled agent's version, from its source.
-    static let agentVersion: String = {
-        guard let url = Bundle.main.resourceURL?.appendingPathComponent("Windows/guest/NoodleAgent.cs"),
-              let source = try? String(contentsOf: url, encoding: .utf8),
-              let range = source.range(of: #"const string Version = "[0-9]+""#, options: .regularExpression) else { return "" }
-        return String(source[range].split(separator: "\"")[1])
-    }()
+    /// The bundled agent's version, from its source, as Linux reads its own.
+    static let agentVersion: String = Bundle.main.resourceURL
+        .flatMap { WindowsGuestAgent.version(in: $0.appendingPathComponent("Windows/guest")) } ?? ""
 
     /// Sends Windows the bundled agent, which update.ps1 builds and starts in place of the running one.
     private func updateAgent(from old: String) async {
@@ -88,17 +84,17 @@ private let windowsLog = log
         let files = WindowsFileService { agent }
         do {
             guard let guest = Bundle.main.resourceURL?.appendingPathComponent("Windows/guest") else { throw ComputerError("The agent is missing.") }
-            for name in ["NoodleAgent.cs", "update.ps1"] {
-                try await files.upload(guest.appendingPathComponent(name), to: "/C/noodle/" + name, progress: { _ in })
-            }
+            // As on Linux, through the same steps; here each file goes through Files, by its slash path.
+            // update.ps1 stops this agent, so its call ends with it; the new agent says hello.
+            try await WindowsGuestAgent.update(from: guest, upload: { file, path in
+                try await files.upload(file, to: try WindowsPath.guest(path), progress: { _ in })
+            }, run: { _ = try await agent.run($0) })
         } catch {
             // The agent that is there still works.
             log.error("agent update failed: \(error.localizedDescription)")
             if self.agent === agent { agentConnected = true }
             return
         }
-        // update.ps1 stops this agent, so the call ends with it; the new agent says hello.
-        _ = try? await agent.run(#"start "" /b powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File C:\noodle\update.ps1 <nul >nul 2>&1"#)
     }
 
     func start() async throws {
@@ -139,12 +135,7 @@ private let windowsLog = log
                 } else {
                     self.agentConnected = true
                     Task {
-                        do {
-                            let (output, status) = try await agent.run(WindowsDisk.extendSystemDrive)
-                            if status != 0 || output.contains("extended") {
-                                log.info("extending C: ended with \(status): \(output)")
-                            }
-                        } catch { log.error("extending C: failed: \(error.localizedDescription)") }
+                        if let said = await WindowsGuestAgent.extendSystemDrive(run: { try await agent.run($0) }) { log.info("\(said)") }
                     }
                 }
             }
