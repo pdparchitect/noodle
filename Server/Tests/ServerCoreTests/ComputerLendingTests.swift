@@ -46,7 +46,10 @@ import XCTest
         XCTAssertNil(all.first?.owner, "Nobody's yet")
         XCTAssertTrue(computers.computers(for: ada).isEmpty)
 
+        var changed: [UUID] = []
+        computers.onChanged = { changed.append($0) }
         let lent = try await computers.lend("build box", to: ada)
+        XCTAssertEqual(changed, [ada.id], "Ada's devices hear she has it")
         XCTAssertEqual(lent.id, provider.box.id)
         XCTAssertEqual(computers.computers(for: ada).map(\.id), [provider.box.id])
         XCTAssertEqual(provider.owners[provider.box.id]??.name, "Ada", "Noodle Computer lists it as Ada's")
@@ -63,7 +66,9 @@ import XCTest
 
         var told: [(bot: UUID, note: String)] = []
         computers.onNote = { told.append(($0, $1)) }
+        changed = []
         _ = try await computers.takeBack("Build box")
+        XCTAssertEqual(changed, [ada.id], "Ada's devices hear she no longer has it")
         XCTAssertEqual(told.map(\.bot), [bot], "Ada's bot is told it lost it")
         XCTAssertTrue(told.first?.note.contains("You no longer have the computer Build box") == true, "\(told)")
         XCTAssertTrue(computers.computers(for: ada).isEmpty)

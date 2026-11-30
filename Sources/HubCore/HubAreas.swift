@@ -28,6 +28,8 @@ public struct HubIdleNotice: Equatable, Sendable {
     var onAssignmentsChange: (() -> Void)? { get set }
     /// Called with what to tell a bot whose computers changed, so it knows to use them, or to stop.
     var onNote: ((_ bot: UUID, _ note: String) -> Void)? { get set }
+    /// Called with the person whose computers changed other than from their own devices, so they list them again.
+    var onChanged: ((_ user: UUID) -> Void)? { get set }
     func refresh() async
     func link(for user: HubUser) -> [LinkComputer]
     func linkTemplates(for user: HubUser) async throws -> [LinkComputerTemplate]

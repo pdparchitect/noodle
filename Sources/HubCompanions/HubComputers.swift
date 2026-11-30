@@ -12,6 +12,9 @@ import NoodleCore
     public var onAssignmentsChange: (() -> Void)?
     /// Called with what to tell a bot whose computers changed, so it knows to use them, or to stop.
     public var onNote: ((_ bot: UUID, _ note: String) -> Void)?
+    /// Called with the person whose computers changed other than from their own devices, as when the admin lends
+    /// them one or takes it back, so their devices list them again.
+    public var onChanged: ((_ user: UUID) -> Void)?
 
     private let root: URL
     private let access: HubAccess
@@ -283,13 +286,14 @@ import NoodleCore
         access.setOwner(user, ofComputer: found.id)
         try remember(found)
         publish()
+        onChanged?(user.id)
         await synchronizeOwners()
         return found
     }
 
     /// Takes a computer back from whoever has it, and from their bots; Noodle Computer keeps it, nobody's.
     public func takeBack(_ computer: String) async throws -> RemoteComputer {
-        let (found, _) = try await named(computer)
+        let (found, owner) = try await named(computer)
         let before = registry
         var next = registry
         next.computers.removeAll { $0.id == found.id }
@@ -299,6 +303,7 @@ import NoodleCore
         access.setOwner(nil, ofComputer: found.id)
         publish()
         tell(changedFrom: before)
+        if let owner { onChanged?(owner.id) }
         var request = ComputerRequest(.setOwner, computerID: found.id)
         request.owner = nil
         _ = try? await call(request).checked()
