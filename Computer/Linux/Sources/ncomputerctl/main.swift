@@ -112,9 +112,7 @@ func secret() throws -> SSHSecret? {
         }
     case "set":
         guard words.count == 2 else { throw ComputerError("Use ncomputerctl set <name> --cpus N --memory GB --disk GB --network on|off.") }
-        guard let computer = try computers.library.load().first(where: { $0.name.caseInsensitiveCompare(words[1]) == .orderedSame }) else {
-            throw ComputerError("There is no computer named \(words[1]).")
-        }
+        let computer = try computers.named(words[1])
         var request = ComputerRequest(.update, computerID: computer.id)
         request.computer = ComputerDraft(name: computer.name, cpus: cpus, memoryGiB: memory, diskGiB: disk, networkEnabled: network)
         guard request.computer?.changesResources == true else { throw ComputerError("Say what to change: --cpus, --memory, --disk or --network.") }
@@ -124,9 +122,7 @@ func secret() throws -> SSHSecret? {
         print("\(changed.name): \(changed.cpuCount) CPUs, \(changed.memoryGiB) GB memory, \(changed.diskGiB) GB disk, network \(changed.networkEnabled ? "on" : "off"), from its next start.")
     case "update":
         guard words.count == 2 else { throw ComputerError("Use ncomputerctl update <name>.") }
-        guard let computer = try computers.library.load().first(where: { $0.name.caseInsensitiveCompare(words[1]) == .orderedSame }) else {
-            throw ComputerError("There is no computer named \(words[1]).")
-        }
+        let computer = try computers.named(words[1])
         // ncomputerd does it, as it knows whether the computer runs; this says how it goes meanwhile.
         let authenticate: @Sendable (Int32) throws -> String = { try ComputerConnection.authenticatePeer($0, users: [getuid()]) }
         let socket = socket

@@ -16,6 +16,7 @@
 
 ### Fixed
 
+- On Linux, `ncomputerctl remove`, `set` and `update` find a computer by its ID or by its name however it is typed, typographic apostrophes and quotes included, as `ncomputer` does, and refuse a name two computers share instead of taking the first.
 - On Linux, ncomputerd and `ncomputerctl` read `ncomputerd.yaml` only when nobody but ncomputerd's account and root can change it or a folder above it, so another account can't point it elsewhere or add itself to its clients.
 - On Linux, making a Windows computer no longer fails with "A file with the same name already exists" when a downloaded disc it kept is a link to a file that has since gone; it downloads the disc again.
 - While a Linux computer's image is unpacked, its progress says "Preparing the image…" rather than still "Checking and downloading the current image…".

@@ -249,4 +249,24 @@ import XCTest
         }
         XCTFail("Timed out")
     }
+
+    /// The administrator names a computer however they type it, or by its ID, as Noodle Computer's other tools do; a
+    /// name two computers share is refused rather than taken for either.
+    func testTheAdministratorNamesAComputerHoweverTheyTypeIt() throws {
+        let computers = try LinuxComputers(data: data)
+        func kept(_ name: String) throws -> Computer {
+            var computer = Computer(name: name, kind: .ssh)
+            computer.ssh = try SSHDestination(address: "ada@example.com")
+            try FileManager.default.createDirectory(at: computers.library.stagingDirectory(for: computer.id), withIntermediateDirectories: false)
+            return try computers.library.commit(computer)
+        }
+        let james = try kept("James’s Computer"), lab = try kept("Lab"), other = try kept("lab")
+        XCTAssertEqual(try computers.named("james's computer").id, james.id)
+        XCTAssertEqual(try computers.named(lab.id.uuidString).id, lab.id)
+        XCTAssertThrowsError(try computers.named("LAB")) {
+            XCTAssertEqual($0.localizedDescription, "Several computers are named LAB; name it by its ID, from ncomputerctl list.")
+        }
+        XCTAssertThrowsError(try computers.named("Den")) { XCTAssertEqual($0.localizedDescription, "There is no computer named Den.") }
+        _ = other
+    }
 }
