@@ -18,7 +18,8 @@ final class HarnessLoginInspectionTests: XCTestCase {
     func testAClaudeCodeLoginIsAskedAboutAsACopyWithoutItsRefreshToken() throws {
         let login = #"{"claudeAiOauth":{"accessToken":"a","refreshToken":"r","expiresAt":4102444800000}}"#
         try write(login, to: "home/.claude/.credentials.json")
-        try write(#"{"oauthAccount":{"emailAddress":"ada@example.com"}}"#, to: "home/.claude.json")
+        // Pointed at its own folder, Claude Code keeps whose the login is there.
+        try write(#"{"oauthAccount":{"emailAddress":"ada@example.com"}}"#, to: "home/.claude/.claude.json")
         let copy = try XCTUnwrap(HarnessLoginInspection(provider: .claudeCode, loginHome: root.appendingPathComponent("home")))
         defer { copy.discard() }
 
@@ -28,7 +29,7 @@ final class HarnessLoginInspectionTests: XCTestCase {
         let oauth = try XCTUnwrap(copied?["claudeAiOauth"] as? [String: Any])
         XCTAssertEqual(oauth["accessToken"] as? String, "a")
         XCTAssertEqual(oauth["refreshToken"] as? String, "", "Nothing asked about the copy can spend the login's token")
-        XCTAssertTrue(FileManager.default.fileExists(atPath: copy.home.appendingPathComponent(".claude.json").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder + "/.claude.json"), "The copy says whose the login is")
         XCTAssertEqual(try String(contentsOf: root.appendingPathComponent("home/.claude/.credentials.json"), encoding: .utf8), login)
 
         copy.discard()

@@ -29,10 +29,13 @@ public struct HarnessLoginInspection: Sendable {
             try login.write(to: account.appendingPathComponent(name), options: .atomic)
             switch provider {
             case .claudeCode:
-                // Claude Code's settings beside its folder say whose the login is.
-                let settings = loginHome.appendingPathComponent(".claude.json")
-                if FileManager.default.fileExists(atPath: settings.path) {
-                    try FileManager.default.copyItem(at: settings, to: home.appendingPathComponent(".claude.json"))
+                // Claude Code's settings say whose the login is: in its folder when pointed at one, as here, else
+                // beside it.
+                for (from, to) in [(source, account), (loginHome, home)] {
+                    let settings = from.appendingPathComponent(".claude.json")
+                    if FileManager.default.fileExists(atPath: settings.path) {
+                        try FileManager.default.copyItem(at: settings, to: to.appendingPathComponent(".claude.json"))
+                    }
                 }
             default:
                 // As a bot's copy: the login in its file, never the system's keyring.
