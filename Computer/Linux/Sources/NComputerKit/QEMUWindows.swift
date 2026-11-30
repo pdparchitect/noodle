@@ -1,0 +1,353 @@
+import ComputerBridge
+import ComputerCore
+import ComputerService
+import Foundation
+import Glibc
+
+/// Windows 11 for Arm under QEMU and KVM on this machine, as the windev script runs it on an Asahi Mac. The Windows
+/// and VirtIO driver discs are made once in ncomputerd's `Downloads` folder and shared by every Windows computer.
+@MainActor public final class QEMUWindows: WindowsHost {
+    private let data: URL
+    private var downloads: URL { data.appendingPathComponent("Downloads", isDirectory: true) }
+    private static let tools = ["qemu-system-aarch64", "qemu-img", "swtpm", "xorriso", "wimlib-imagex", "bsdtar", "curl", "sha1sum"]
+    private static let drivers = URL(string: "https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/stable-virtio/virtio-win.iso")!
+
+    public init(data: URL) { self.data = data }
+
+    public func unavailable() -> String? {
+        #if !arch(arm64)
+        return "Windows computers need an Arm machine here for now."
+        #else
+        guard access("/dev/kvm", R_OK | W_OK) == 0 else { return "This machine has no KVM that Noodle Computer may use, which Windows needs." }
+        let missing = Self.tools.filter { Self.program($0) == nil }
+        guard missing.isEmpty else { return "Windows needs \(missing.joined(separator: ", ")) installed on this machine." }
+        guard WindowsFirmware.find(data: data) != nil else {
+            return "Windows needs UEFI firmware for Arm: install edk2's, or put QEMU_EFI.fd and QEMU_VARS.fd in \(data.appendingPathComponent("Firmware").path)."
+        }
+        return nil
+        #endif
+    }
+
+    public func install(_ computer: Computer, in folder: URL, key: SSHKey, password: String,
+                        progress: @escaping @MainActor (String) -> Void) async throws -> Int {
+        guard let firmware = WindowsFirmware.find(data: data) else { throw ComputerError(unavailable() ?? "Windows cannot run here.") }
+        let (windows, drivers) = try await media(progress: progress)
+        progress("Preparing Windows")
+        let machine = try prepare(computer, in: folder, firmware: firmware)
+        // New files there, the disk among them, skip a copy-on-write file system's copying.
+        _ = try? await Self.run("chattr", ["+C", folder.path])
+        try await Self.run("qemu-img", ["create", "-q", "-f", "qcow2", machine.disk.path, "\(computer.diskGiB)G"])
+
+        let answers = machine.run.appendingPathComponent("answers", isDirectory: true)
+        try? FileManager.default.removeItem(at: answers)
+        try FileManager.default.createDirectory(at: answers, withIntermediateDirectories: true)
+        try WindowsSetup.answerFile(computerName: computer.name, password: password).write(to: answers.appendingPathComponent("autounattend.xml"), atomically: true, encoding: .utf8)
+        try WindowsSetup.firstLogon.write(to: answers.appendingPathComponent("noodle-setup.ps1"), atomically: true, encoding: .utf8)
+        try (key.publicLine + "\n").write(to: answers.appendingPathComponent("noodle.pub"), atomically: true, encoding: .utf8)
+        let disc = machine.run.appendingPathComponent("answers.iso")
+        try await Self.run("xorriso", ["-as", "mkisofs", "-quiet", "-J", "-R", "-V", "NOODLE_SETUP", "-o", disc.path, answers.path])
+        try? FileManager.default.removeItem(at: answers)
+
+        try await launch(machine, installing: .init(windows: windows, drivers: drivers, answers: disc))
+        // A disc made without Microsoft's no-prompt boot file waits for a key to boot from it, for a few seconds right
+        // after the firmware starts. It is pressed then and only then: a press once Setup shows lands on its links
+        // and buttons, Cancel among them.
+        for _ in 0..<12 {
+            try? await Task.sleep(for: .seconds(1))
+            try? await QEMUMonitor.send(machine.monitor, "human-monitor-command", ["command-line": "sendkey ret"])
+        }
+        progress("Installing Windows")
+        // Done once the first sign-in has turned SSH on, which takes a while and a few restarts.
+        let destination = SSHDestination(host: "127.0.0.1", port: machine.sshPort, user: WindowsSetup.account)
+        for _ in 0..<720 {
+            guard sshPort(in: folder) != nil else { throw ComputerError("Windows stopped while installing.") }
+            if let connection = try? await SSHConnection.connect(to: destination, secret: .key(key), timeout: .seconds(10)) {
+                connection.close()
+                try? FileManager.default.removeItem(at: disc)
+                return machine.sshPort
+            }
+            try await Task.sleep(for: .seconds(10))
+        }
+        throw ComputerError("Windows did not finish installing in two hours.")
+    }
+
+    public func start(_ computer: Computer, in folder: URL) async throws -> Int {
+        guard let firmware = WindowsFirmware.find(data: data) else { throw ComputerError(unavailable() ?? "Windows cannot run here.") }
+        let machine = try prepare(computer, in: folder, firmware: firmware)
+        try await launch(machine, installing: nil)
+        return machine.sshPort
+    }
+
+    public func sshPort(in folder: URL) -> Int? {
+        let run = folder.appendingPathComponent("run", isDirectory: true)
+        guard let pid = Self.number(in: run.appendingPathComponent("qemu.pid")), kill(pid_t(pid), 0) == 0,
+              let command = try? String(contentsOfFile: "/proc/\(pid)/cmdline", encoding: .utf8), command.contains("qemu-system") else { return nil }
+        return Self.number(in: run.appendingPathComponent("ssh.port"))
+    }
+
+    public func stop(in folder: URL) async {
+        let run = folder.appendingPathComponent("run", isDirectory: true)
+        guard sshPort(in: folder) != nil, let pid = Self.number(in: run.appendingPathComponent("qemu.pid")) else { return }
+        let monitor = run.appendingPathComponent("qmp.sock")
+        try? await QEMUMonitor.send(monitor, "system_powerdown")
+        for _ in 0..<90 {
+            if kill(pid_t(pid), 0) != 0 { return }
+            try? await Task.sleep(for: .seconds(2))
+        }
+        // Windows did not shut down in three minutes: it is turned off.
+        try? await QEMUMonitor.send(monitor, "quit")
+        try? await Task.sleep(for: .seconds(2))
+        if kill(pid_t(pid), 0) == 0 { kill(pid_t(pid), SIGKILL) }
+    }
+
+    // MARK: Running
+
+    /// The computer's machine with a free port for its SSH, and its folders and firmware variables ready.
+    private func prepare(_ computer: Computer, in folder: URL, firmware: WindowsFirmware) throws -> WindowsMachine {
+        let machine = WindowsMachine(folder: folder, firmware: firmware, cpus: computer.cpuCount, memoryGiB: computer.memoryGiB, sshPort: try Self.freePort())
+        for directory in [machine.run, machine.tpm] { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
+        if !FileManager.default.fileExists(atPath: machine.variables.path) {
+            try FileManager.default.copyItem(at: firmware.variables, to: machine.variables)
+        }
+        return machine
+    }
+
+    private func launch(_ machine: WindowsMachine, installing: WindowsMachine.Installation?) async throws {
+        guard sshPort(in: machine.folder) == nil else { throw ComputerError("This computer is running already.") }
+        for stale in [machine.monitor, machine.tpmSocket] { try? FileManager.default.removeItem(at: stale) }
+        try "\(machine.sshPort)\n".write(to: machine.run.appendingPathComponent("ssh.port"), atomically: true, encoding: .utf8)
+        try await Self.startInBackground("swtpm", machine.tpmArguments, log: machine.run.appendingPathComponent("swtpm.log"))
+        var command = ["qemu-system-aarch64"] + machine.arguments(installing: installing)
+        if let cores = PerformanceCores.onThisMachine(), Self.program("taskset") != nil {
+            command = ["taskset", "-c", cores.map(String.init).joined(separator: ",")] + command
+        }
+        try await Self.startInBackground(command[0], Array(command.dropFirst()), log: machine.run.appendingPathComponent("qemu.log"))
+    }
+
+    // MARK: The Windows and driver discs
+
+    /// The Windows 11 Pro for Arm install disc and the VirtIO drivers disc, from `Downloads` or made there now.
+    private func media(progress: @escaping @MainActor (String) -> Void) async throws -> (windows: URL, drivers: URL) {
+        try FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: true)
+        let drivers = downloads.appendingPathComponent("virtio-win.iso")
+        if !FileManager.default.fileExists(atPath: drivers.path) {
+            progress("Downloading Windows drivers")
+            try await download(Self.drivers, to: drivers, size: nil, progress: { _ in })
+        }
+        let discs = ((try? FileManager.default.contentsOfDirectory(at: downloads, includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.pathExtension == "iso" && $0.lastPathComponent != drivers.lastPathComponent }
+        if let windows = discs.sorted(by: { $0.lastPathComponent > $1.lastPathComponent }).first { return (windows, drivers) }
+
+        progress("Downloading Windows")
+        let cabinet = downloads.appendingPathComponent("products.cab")
+        try await Self.run("curl", ["-fsSL", "-o", cabinet.path, WindowsCatalog.productsURL.absoluteString])
+        let catalogue = try await Self.output("bsdtar", ["-xOf", cabinet.path, "products.xml"])
+        try? FileManager.default.removeItem(at: cabinet)
+        let image = try WindowsCatalog.armProfessional(in: catalogue)
+        let esd = downloads.appendingPathComponent(image.fileName)
+        if !FileManager.default.fileExists(atPath: esd.path) {
+            let partial = downloads.appendingPathComponent(image.fileName + ".part")
+            try await download(image.url, to: partial, size: image.size) { percent in progress("Downloading Windows \(percent)%") }
+            progress("Checking the Windows download")
+            let sum = String(decoding: try await Self.output("sha1sum", [partial.path]), as: UTF8.self).prefix(40)
+            guard sum == image.sha1 else {
+                try? FileManager.default.removeItem(at: partial)
+                throw ComputerError("The Windows download did not match Microsoft's checksum.")
+            }
+            try FileManager.default.moveItem(at: partial, to: esd)
+        }
+        progress("Making the Windows installer")
+        let windows = try await installDisc(from: esd)
+        try? FileManager.default.removeItem(at: esd)
+        return (windows, drivers)
+    }
+
+    /// An install disc of Windows 11 Pro from Microsoft's image: its setup files, a boot image and the Pro edition.
+    private func installDisc(from esd: URL) async throws -> URL {
+        let media = downloads.appendingPathComponent("media", isDirectory: true)
+        try? FileManager.default.removeItem(at: media)
+        try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: media) }
+        let info = String(decoding: try await Self.output("wimlib-imagex", ["info", esd.path]), as: UTF8.self)
+        let count = info.split(separator: "\n").first { $0.hasPrefix("Image Count:") }.flatMap { Int($0.split(separator: ":").last!.trimmingCharacters(in: .whitespaces)) } ?? 0
+        var professional: Int?
+        for index in stride(from: 4, through: count, by: 1) {
+            let image = String(decoding: try await Self.output("wimlib-imagex", ["info", esd.path, "\(index)"]), as: UTF8.self)
+            if image.split(separator: "\n").contains(where: { $0.range(of: #"^Edition ?ID: *Professional$"#, options: .regularExpression) != nil }) {
+                professional = index
+                break
+            }
+        }
+        guard let professional else { throw ComputerError("Microsoft's Windows image has no Windows 11 Pro.") }
+        let sources = media.appendingPathComponent("sources")
+        try await Self.run("wimlib-imagex", ["apply", esd.path, "1", media.path])
+        try await Self.run("wimlib-imagex", ["export", esd.path, "2", sources.appendingPathComponent("boot.wim").path, "--compress=LZX"])
+        try await Self.run("wimlib-imagex", ["export", esd.path, "3", sources.appendingPathComponent("boot.wim").path, "--boot"])
+        let install = sources.appendingPathComponent("install.wim")
+        try await Self.run("wimlib-imagex", ["export", esd.path, "\(professional)", install.path, "--compress=LZX"])
+        // A CD's file system holds files under 4 GB; Setup reads a split install.swm the same.
+        if let size = (try? FileManager.default.attributesOfItem(atPath: install.path))?[.size] as? Int, size >= 4000 << 20 {
+            try await Self.run("wimlib-imagex", ["split", install.path, sources.appendingPathComponent("install.swm").path, "3800"])
+            try FileManager.default.removeItem(at: install)
+        }
+        let quiet = "efi/microsoft/boot/efisys_noprompt.bin"
+        let boot = FileManager.default.fileExists(atPath: media.appendingPathComponent(quiet).path) ? quiet : "efi/microsoft/boot/efisys.bin"
+        let disc = downloads.appendingPathComponent("Windows11-Pro-Arm64-\(esd.deletingPathExtension().lastPathComponent).iso")
+        let partial = disc.appendingPathExtension("part")
+        try await Self.run("xorriso", ["-as", "mkisofs", "-quiet", "-iso-level", "3", "-J", "-joliet-long", "-R", "-V", "WIN11_PRO_A64",
+                                       "-e", boot, "-no-emul-boot", "-o", partial.path, media.path])
+        try FileManager.default.moveItem(at: partial, to: disc)
+        return disc
+    }
+
+    /// Downloads `url` to `file`, picking up where an earlier try stopped, saying how far it got when `size` is known.
+    private func download(_ url: URL, to file: URL, size: Int64?, progress: @escaping @MainActor (Int) -> Void) async throws {
+        let partial = size == nil ? file.appendingPathExtension("part") : file
+        let watch = Task { @MainActor in
+            while !Task.isCancelled, let size, size > 0 {
+                let done = ((try? FileManager.default.attributesOfItem(atPath: partial.path))?[.size] as? Int64) ?? 0
+                progress(Int(min(99, done * 100 / size)))
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+        defer { watch.cancel() }
+        try await Self.run("curl", ["-fsSL", "-C", "-", "-o", partial.path, url.absoluteString])
+        if let size {
+            let done = ((try? FileManager.default.attributesOfItem(atPath: partial.path))?[.size] as? Int64) ?? 0
+            guard done == size else { throw ComputerError("The download is \(done) bytes, not \(size); making the computer again picks it up.") }
+        } else {
+            try FileManager.default.moveItem(at: partial, to: file)
+        }
+    }
+
+    // MARK: Programs
+
+    static func program(_ name: String) -> String? {
+        let path = ProcessInfo.processInfo.environment["PATH"] ?? "/usr/local/bin:/usr/bin:/bin"
+        return (path.split(separator: ":").map { "\($0)/\(name)" } + ["/usr/sbin/\(name)", "/sbin/\(name)"])
+            .first { access($0, X_OK) == 0 }
+    }
+
+    /// Runs a program to its end, throwing what it said when it fails.
+    @discardableResult static func run(_ name: String, _ arguments: [String]) async throws -> Data {
+        try await output(name, arguments)
+    }
+
+    static func output(_ name: String, _ arguments: [String]) async throws -> Data {
+        guard let path = program(name) else { throw ComputerError("\(name) is not installed on this machine.") }
+        return try await Task.detached {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: path)
+            process.arguments = arguments
+            let output = Pipe(), errors = Pipe()
+            process.standardOutput = output
+            process.standardError = errors
+            process.standardInput = FileHandle.nullDevice
+            try process.run()
+            let data = output.fileHandleForReading.readDataToEndOfFile()
+            let said = errors.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            guard process.terminationStatus == 0 else {
+                let message = String(decoding: said, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+                throw ComputerError("\(name) failed\(message.isEmpty ? "" : ": " + String(message.suffix(500)))")
+            }
+            return data
+        }.value
+    }
+
+    /// Starts a program that puts itself in the background and keeps running, as swtpm and QEMU do, returning once
+    /// the one that launched it is done. What they say goes to `log`: a copy left running would hold a pipe open for
+    /// ever, and reading it to its end would never end.
+    static func startInBackground(_ name: String, _ arguments: [String], log: URL) async throws {
+        guard let path = program(name) else { throw ComputerError("\(name) is not installed on this machine.") }
+        try await Task.detached {
+            // Spawned and waited for directly: Foundation's Process would wait for the copy left running too.
+            let fd = open(log.path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0o600)
+            guard fd >= 0 else { throw ComputerError("Cannot write \(log.path).") }
+            defer { close(fd) }
+            var actions = posix_spawn_file_actions_t()
+            posix_spawn_file_actions_init(&actions)
+            defer { posix_spawn_file_actions_destroy(&actions) }
+            posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
+            posix_spawn_file_actions_adddup2(&actions, fd, 1)
+            posix_spawn_file_actions_adddup2(&actions, fd, 2)
+            let words = ([path] + arguments).map { strdup($0) }
+            defer { words.forEach { free($0) } }
+            var argv = words + [nil]
+            var pid = pid_t()
+            let spawned = posix_spawn(&pid, path, &actions, nil, &argv, environ)
+            guard spawned == 0 else { throw ComputerError("Cannot start \(name) (\(spawned)).") }
+            var status: Int32 = 0
+            while waitpid(pid, &status, 0) < 0 && errno == EINTR {}
+            // Exited by itself, with a code of 0.
+            guard status & 0x7f == 0, (status >> 8) & 0xff == 0 else {
+                let said = ((try? String(contentsOf: log, encoding: .utf8)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                throw ComputerError("\(name) failed\(said.isEmpty ? "" : ": " + String(said.suffix(500)))")
+            }
+        }.value
+    }
+
+    private static func number(in file: URL) -> Int? {
+        (try? String(contentsOf: file, encoding: .utf8)).flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+    }
+
+    /// A port on the loopback address that nothing uses now.
+    private static func freePort() throws -> Int {
+        let fd = socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
+        guard fd >= 0 else { throw ComputerError("Cannot find a free port.") }
+        defer { close(fd) }
+        var address = sockaddr_in()
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        address.sin_port = 0
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let bound = withUnsafeMutablePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, length) == 0 && getsockname(fd, $0, &length) == 0 }
+        }
+        guard bound else { throw ComputerError("Cannot find a free port.") }
+        return Int(UInt16(bigEndian: address.sin_port))
+    }
+}
+
+/// QEMU's monitor, QMP: one command at a time over its socket.
+enum QEMUMonitor {
+    static func send(_ socket: URL, _ command: String, _ arguments: [String: String] = [:]) async throws {
+        try await Task.detached {
+            let fd = Glibc.socket(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0)
+            guard fd >= 0 else { throw ComputerError("Cannot reach the computer's monitor.") }
+            defer { close(fd) }
+            var timeout = timeval(tv_sec: 10, tv_usec: 0)
+            setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+            var address = sockaddr_un()
+            address.sun_family = sa_family_t(AF_UNIX)
+            let path = Array(socket.path.utf8)
+            guard path.count < MemoryLayout.size(ofValue: address.sun_path) else { throw ComputerError("The monitor's path is too long.") }
+            withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: path) }
+            let connected = withUnsafePointer(to: &address) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+            }
+            guard connected == 0 else { throw ComputerError("Cannot reach the computer's monitor.") }
+            func line() -> Data {
+                var data = Data(), byte: UInt8 = 0
+                while read(fd, &byte, 1) == 1, byte != 10 { data.append(byte) }
+                return data
+            }
+            func say(_ object: [String: Any]) throws {
+                var data = try JSONSerialization.data(withJSONObject: object)
+                data.append(10)
+                _ = data.withUnsafeBytes { write(fd, $0.baseAddress, data.count) }
+            }
+            _ = line()
+            try say(["execute": "qmp_capabilities"])
+            _ = line()
+            try say(arguments.isEmpty ? ["execute": command] : ["execute": command, "arguments": arguments])
+            // Events may come first; the answer is the line with a return or an error.
+            for _ in 0..<20 {
+                let reply = line()
+                guard !reply.isEmpty, let object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any] else { return }
+                if let error = object["error"] as? [String: Any] { throw ComputerError("The computer's monitor said: \(error["desc"] ?? "no")") }
+                if object["return"] != nil { return }
+            }
+        }.value
+    }
+}

@@ -164,7 +164,7 @@ import XCTest
         do {
             _ = try await computers.handle(request(.create), peer: peer)
             XCTFail("Made a computer")
-        } catch { XCTAssertEqual(error.localizedDescription, "Add computers on this server with ncomputer.") }
+        } catch { XCTAssertEqual(error.localizedDescription, "This Noodle Computer does not make that kind of computer.") }
         do {
             _ = try await computers.handle(request(.delete, computer), peer: peer)
             XCTFail("Deleted a computer")

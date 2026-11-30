@@ -13,16 +13,50 @@ import NIOCore
 @MainActor public final class LinuxComputers {
     public let library: ComputerLibrary
     let secrets: SSHSecretStore
+    /// Runs Windows computers; nil where ncomputerd makes none.
+    private let windows: (any WindowsHost)?
     /// The computers running now, each one signed-in connection that its shells share.
     private var runs: [UUID: SSHRun] = [:]
+    /// Computers installing now, with what they are doing.
+    private var installing: [UUID: String] = [:]
+    /// Computers whose installation failed, with why.
+    private var failed: [UUID: String] = [:]
+    /// What the bots a computer is assigned to are told next, once, as that it finished installing.
+    private var notices: [ComputerIdleNotice] = []
     let terminals = ClientTerminals()
     private var idle = ComputerIdleWatch()
     public var now: () -> Date = Date.init
 
-    public init(data: URL) throws {
+    public init(data: URL, windows: (any WindowsHost)? = nil) throws {
         library = try ComputerLibrary(root: data)
         secrets = .files(in: data.appendingPathComponent("Secrets", isDirectory: true))
+        self.windows = windows
+        // Why an installation failed is kept with the computer. One that was under way when ncomputerd stopped never
+        // will finish: it is marked so, and its bots are told, once.
+        for computer in (try? library.load()) ?? [] where computer.kind == .windows && !computer.installationComplete {
+            if let reason = try? String(contentsOf: failure(of: computer.id), encoding: .utf8) {
+                failed[computer.id] = reason
+            } else {
+                fail(computer, because: "ncomputerd stopped while it installed.")
+            }
+        }
     }
+
+    private func failure(of id: UUID) -> URL { library.directory(for: id).appendingPathComponent("failed") }
+
+    /// Keeps why `computer` did not install, and tells the bots it is assigned to.
+    private func fail(_ computer: Computer, because reason: String) {
+        failed[computer.id] = reason
+        try? reason.write(to: failure(of: computer.id), atomically: true, encoding: .utf8)
+        notices.append(ComputerIdleNotice(computerID: computer.id, agentID: nil, note:
+            "\(computer.name) could not install Windows: \(reason) Ask whoever made it to delete it and make another.", assigned: true))
+    }
+
+    /// The kind of computer clients make here.
+    static let windowsTemplate = ComputerTemplateSummary(
+        id: "windows", name: "Windows",
+        description: "Windows 11 Pro for Arm, with PowerShell for bots. The first one downloads Windows from Microsoft (about 5 GB) and installs it, which takes a while.",
+        symbol: "pc")
 
     /// What this provider does, so a client asks only for that: no file transfers or live views yet.
     static var capabilities: ComputerCapabilities {
@@ -100,18 +134,22 @@ import NIOCore
             return response
         case .idle:
             var response = ComputerResponse()
-            response.idle = idle.due(for: peer, at: now()) { id in
+            response.idle = notices + idle.due(for: peer, at: now()) { id in
                 guard runs[id] != nil, let computer = try? served().first(where: { $0.id == id }) else { return nil }
                 return .init(name: computer.name, watched: false)
             }
+            notices = []
             return response
         case .templates:
-            // Clients make no computers here yet; the administrator adds them.
             var response = ComputerResponse()
             response.templates = []
+            if let windows {
+                if let problem = windows.unavailable() { throw ComputerBridgeError(problem) }
+                response.templates = [Self.windowsTemplate]
+            }
             return response
         case .create:
-            throw ComputerBridgeError("Add computers on this server with ncomputer.")
+            return ComputerResponse(computers: [remote(try makeWindows(request.computer))])
         default:
             break
         }
@@ -141,9 +179,17 @@ import NIOCore
             try computer.validate()
             return ComputerResponse(computers: [remote(try library.save(computer))])
         case .delete:
-            throw ComputerBridgeError("Remove this computer on its server with ncomputer.")
+            guard computer.kind == .windows else { throw ComputerBridgeError("Remove this computer on its server with ncomputer.") }
+            guard installing[id] == nil else { throw ComputerBridgeError("Windows is still installing. Try again when it finishes.") }
+            await stop(id)
+            await windows?.stop(in: library.directory(for: id))
+            try FileManager.default.removeItem(at: library.directory(for: id))
+            secrets.delete(id)
+            failed[id] = nil
+            return .init()
         case .stop:
             await stop(id)
+            if computer.kind == .windows { await windows?.stop(in: library.directory(for: id)) }
             idle.stopped(id)
             return ComputerResponse(computers: [remote(computer)])
         case .revoke:
@@ -225,13 +271,108 @@ import NIOCore
 
     // MARK: Running
 
-    /// The computers clients may use: those reached over SSH, for now.
+    /// The computers clients may use: those reached over SSH, and Windows computers it runs.
     private func served() throws -> [Computer] {
-        try library.load().filter { $0.kind == .ssh }
+        try library.load().filter { $0.kind == .ssh || ($0.kind == .windows && windows != nil) }
+    }
+
+    /// A Windows computer for whoever asked, installing in the background; it is running once installed.
+    private func makeWindows(_ draft: ComputerDraft?) throws -> Computer {
+        guard let draft, draft.template == Self.windowsTemplate.id, let windows else {
+            throw ComputerBridgeError("This Noodle Computer does not make that kind of computer.")
+        }
+        if let problem = windows.unavailable() { throw ComputerBridgeError(problem) }
+        var computer = Computer(name: draft.name, kind: .windows, cpuCount: min(6, max(2, ProcessInfo.processInfo.activeProcessorCount)),
+                                memoryGiB: 8, diskGiB: 128)
+        computer.description = draft.description
+        var appearance = ComputerAppearance()
+        appearance.iconSymbol = draft.symbol ?? Self.windowsTemplate.symbol
+        appearance.iconColour = draft.colour ?? 0
+        computer.appearance = appearance
+        computer.ssh = SSHDestination(host: "127.0.0.1", port: 22, user: WindowsSetup.account, credential: .key)
+        try computer.validate()
+        let key = SSHKey.generate()
+        let password = Self.password()
+        try secrets.save(.key(key), computer.id)
+        do {
+            try FileManager.default.createDirectory(at: library.stagingDirectory(for: computer.id), withIntermediateDirectories: false)
+            computer = try library.commit(computer)
+        } catch {
+            try? FileManager.default.removeItem(at: library.stagingDirectory(for: computer.id))
+            secrets.delete(computer.id)
+            throw error
+        }
+        let id = computer.id, folder = library.directory(for: id)
+        // Bots sign in with the key; the password is kept, for this account alone, for Remote Desktop.
+        let kept = FileManager.default.createFile(atPath: folder.appendingPathComponent("password").path, contents: Data(password.utf8),
+                                                  attributes: [.posixPermissions: 0o600])
+        if !kept { print("ncomputerd: could not keep the password of \(computer.name).") }
+        installing[id] = "Installing…"
+        Task { [weak self] in
+            do {
+                let port = try await windows.install(computer, in: folder, key: key, password: password) { [weak self] doing in
+                    guard self?.installing[id] != nil, self?.installing[id] != doing else { return }
+                    self?.installing[id] = doing
+                    // Each step but a download's every percent, for whoever looks after the machine.
+                    if !doing.hasSuffix("%") || doing.hasSuffix("0%") { print("ncomputerd: \(computer.name): \(doing)") }
+                }
+                guard let self else { return }
+                var installed = try self.library.load().first { $0.id == id } ?? computer
+                installed.ssh?.port = port
+                guard let destination = installed.ssh else { throw ComputerBridgeError("This computer has no address.") }
+                let connection = try await Self.connect(to: destination, secret: .key(key))
+                installed.ssh?.hostKey = connection.hostKey
+                installed.installationComplete = true
+                try self.library.save(installed)
+                self.adopt(connection, for: id)
+                self.installing[id] = nil
+                print("ncomputerd: \(computer.name): installed")
+                self.notices.append(ComputerIdleNotice(computerID: id, agentID: nil, note: "\(installed.name) finished installing Windows and is running. You can use it now.", assigned: true))
+            } catch {
+                print("ncomputerd: \(computer.name) did not install: \(error.localizedDescription)")
+                guard let self else { return }
+                self.installing[id] = nil
+                let current = (try? self.library.load().first { $0.id == id }) ?? computer
+                self.fail(current, because: error.localizedDescription)
+            }
+        }
+        return computer
+    }
+
+    /// A password for the computer's account, which only Remote Desktop would ask for: bots sign in with its key.
+    private static func password() -> String {
+        let letters = Array("ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789")
+        return "Nd-" + String((0..<20).map { _ in letters.randomElement()! })
+    }
+
+    /// Signs in to a computer that may still be starting, trying for up to three minutes.
+    private static func connect(to destination: SSHDestination, secret: SSHSecret?) async throws -> SSHConnection {
+        var last: Error = ComputerBridgeError("The computer did not answer.")
+        for _ in 0..<60 {
+            do { return try await SSHConnection.connect(to: destination, secret: secret, timeout: .seconds(10)) } catch {
+                if error is SSHHostKeyChanged { throw error }
+                last = error
+                try await Task.sleep(for: .seconds(3))
+            }
+        }
+        throw last
+    }
+
+    private func adopt(_ connection: SSHConnection, for id: UUID) {
+        let run = SSHRun(connection: connection)
+        runs[id] = run
+        connection.closed.whenComplete { [weak self, weak run] _ in
+            Task { @MainActor in
+                guard let self, let run, self.runs[id] === run else { return }
+                self.runs[id] = nil
+                self.prune()
+            }
+        }
     }
 
     private func start(_ computer: Computer) async throws -> SSHRun {
         if let run = runs[computer.id] { return run }
+        if computer.kind == .windows { return try await startWindows(computer) }
         guard let destination = computer.ssh else { throw ComputerBridgeError("This computer has no address.") }
         let secret = destination.credential == nil ? nil : try secrets.load(computer.id)
         if destination.credential != nil, secret == nil {
@@ -255,6 +396,27 @@ import NIOCore
         return run
     }
 
+    /// Starts Windows, or finds it running, and signs in once it answers.
+    private func startWindows(_ computer: Computer) async throws -> SSHRun {
+        let id = computer.id
+        if installing[id] != nil { throw ComputerBridgeError("Windows is still installing. Try again when it finishes.") }
+        if let reason = failed[id] { throw ComputerBridgeError("Windows did not install: \(reason) Delete this computer and make another.") }
+        guard let windows, computer.installationComplete else {
+            throw ComputerBridgeError("Windows did not install. Delete this computer and make another.")
+        }
+        let folder = library.directory(for: id)
+        let port: Int
+        if let running = windows.sshPort(in: folder) { port = running } else { port = try await windows.start(computer, in: folder) }
+        guard case .key(let key)? = try secrets.load(id), var destination = computer.ssh else {
+            throw ComputerBridgeError("This computer's key is missing. Delete it and make another.")
+        }
+        destination.port = port
+        let connection = try await Self.connect(to: destination, secret: .key(key))
+        if let run = runs[id] { connection.close(); return run }
+        adopt(connection, for: id)
+        return runs[id]!
+    }
+
     private func stop(_ id: UUID) async {
         guard let run = runs.removeValue(forKey: id) else { return }
         prune()
@@ -266,15 +428,40 @@ import NIOCore
         terminals.prune { [runs] terminal in runs[terminal.computerID] === terminal.run }
     }
 
+    private func state(of computer: Computer) -> String {
+        if failed[computer.id] != nil { return "Needs attention" }
+        if let doing = installing[computer.id] { return doing }
+        if runs[computer.id] != nil { return "Running" }
+        // Running still, as after ncomputerd restarted, until someone signs in again.
+        if computer.kind == .windows, windows?.sshPort(in: library.directory(for: computer.id)) != nil { return "Running" }
+        return "Stopped"
+    }
+
     private func remote(_ computer: Computer) -> RemoteComputer {
         let appearance = computer.appearance
         let icon = appearance?.iconImage
         return RemoteComputer(id: computer.id, name: computer.name, description: computer.description, kind: computer.displayType,
-                              state: runs[computer.id] == nil ? "Stopped" : "Running",
+                              state: state(of: computer),
                               symbol: appearance?.iconSymbol ?? computer.displaySymbol, colour: appearance?.iconColour ?? 0,
                               icon: (icon?.count ?? 0) <= 65_536 ? icon : nil, hasWebDisplay: false,
                               owner: computer.hubOwner.map { ComputerOwner(id: $0.id, name: $0.name) })
     }
+}
+
+/// What runs Windows computers: QEMU on this machine, or a stand-in in tests.
+@MainActor public protocol WindowsHost: AnyObject {
+    /// Why this machine cannot run Windows, or nil when it can.
+    func unavailable() -> String?
+    /// Installs Windows for `computer` in its `folder`, its account letting in `key`, saying what it does as it goes.
+    /// Returns once Windows answers SSH, on this machine's port that it returns, and leaves it running.
+    func install(_ computer: Computer, in folder: URL, key: SSHKey, password: String,
+                 progress: @escaping @MainActor (String) -> Void) async throws -> Int
+    /// Starts the installed Windows in `folder`; returns the port its SSH answers on.
+    func start(_ computer: Computer, in folder: URL) async throws -> Int
+    /// The port SSH answers on while the Windows in `folder` runs; nil when it is not running.
+    func sshPort(in folder: URL) -> Int?
+    /// Shuts the Windows in `folder` down, turning it off if it does not finish in time.
+    func stop(in folder: URL) async
 }
 
 /// A computer while it runs: one signed-in SSH connection.

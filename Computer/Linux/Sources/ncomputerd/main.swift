@@ -64,7 +64,9 @@ for name in options.clients {
 }
 
 let computers: LinuxComputers
-do { computers = try MainActor.assumeIsolated { try LinuxComputers(data: options.data) } } catch {
+do {
+    computers = try MainActor.assumeIsolated { try LinuxComputers(data: options.data, windows: QEMUWindows(data: options.data)) }
+} catch {
     fail("cannot keep computers in \(options.data.path): \(error.localizedDescription)")
 }
 
