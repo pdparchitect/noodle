@@ -23,6 +23,7 @@
 
 ### Fixed
 
+- `limits` work when noodled runs as root in a container, where its control group also holds the container's other processes: it moves them aside with itself, instead of failing to start with "could not set …/cgroup.subtree_control".
 - On Linux, noodled renews Claude Code and Codex logins itself before they expire, as on a Mac. Until now it tried to start the harness for this through a tool only macOS has.
 - On Linux, bots read your messages and reply. Until now each turn ran but every message, and every tool, failed with "Noodle stopped during the Messenger request", since a bot's sandbox has process IDs of its own and the bot took the server it could not see there for one that had stopped.
 - On Linux, `noodled login` no longer hangs without a word: the harness's sign-in can talk to you in your terminal, where until now it was stopped the moment it did. `noodled setup` signs in the same way and no longer hangs there either.
