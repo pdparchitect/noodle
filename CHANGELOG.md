@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Changed
+
+- A group with one bot shows a group picture with that bot inside, instead of the bot's own picture.
+
 ## [0.100.0] - 2026-11-30
 
 ### Added

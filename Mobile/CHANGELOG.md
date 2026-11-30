@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Changed
+
+- A group with one bot shows a group picture with that bot inside, instead of the bot's own picture.
+
+### What to Test
+
+- Look at a group with one bot in the chat list. Its picture is a gray circle with the bot smaller in its upper left, as the first of two bots sits in a group with two.
+
 ## [0.62.0] - 2026-11-30
 
 ### Added
