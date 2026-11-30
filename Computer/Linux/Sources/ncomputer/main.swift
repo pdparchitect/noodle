@@ -14,20 +14,17 @@ func fail(_ message: String) -> Never {
     exit(1)
 }
 
-// Where ncomputerd answers: its file's socket, or --socket; the rest is the client's.
+// Where ncomputerd answers: its file's socket, as ncomputerd and noodled read it; the rest is the client's.
 var arguments = Array(CommandLine.arguments.dropFirst())
-var file: URL?, givenSocket: URL?
-for option in ["--config", "--socket"] {
-    while let index = arguments.firstIndex(of: option) {
-        guard index + 1 < arguments.count else { fail("\(option) needs a value.") }
-        let value = URL(fileURLWithPath: arguments[index + 1])
-        if option == "--config" { file = value } else { givenSocket = value }
-        arguments.removeSubrange(index...(index + 1))
-    }
+var file: URL?
+while let index = arguments.firstIndex(of: "--config") {
+    guard index + 1 < arguments.count else { fail("--config needs a value.") }
+    file = URL(fileURLWithPath: arguments[index + 1])
+    arguments.removeSubrange(index...(index + 1))
 }
 
 func client() throws -> ComputerClient {
-    let socket = try givenSocket ?? NComputerConfiguration.load(file, places: .current).socket
+    let socket = try NComputerConfiguration.load(file, places: .current).socket
     // Only the account that made the socket answers: ncomputerd's, as nobody else can write where it serves.
     var info = stat()
     guard lstat(socket.path, &info) == 0, info.st_mode & S_IFMT == S_IFSOCK else {
@@ -61,7 +58,7 @@ case let name? where arguments.dropFirst().contains("--help") || (name == "help"
     guard let usage = ComputerClient.usage(for: command) else { fail("Unknown command \(command). Run ncomputer help.") }
     print(usage, terminator: "")
 case nil, "help", "--help", "-h":
-    print(ComputerClient.usage + "\nOptions for every command: --config FILE (ncomputerd's file), --socket PATH (where it answers).")
+    print(ComputerClient.usage + "\nOptions for every command: --config FILE (ncomputerd's file, which says where it answers).")
 case "cp":
     do {
         guard arguments.count == 3 else { throw ComputerBridgeError("Use ncomputer cp FROM TO, one of them COMPUTER:PATH.") }
