@@ -2,11 +2,14 @@
 # Swift builds with on Windows, how Swift is run, and how a release folder is filled and zipped.
 
 # The machine's processor, not this process's: an x64 PowerShell emulated on Windows on Arm still says arm64.
+# Windows keeps the native processor in the registry; RuntimeInformation.OSArchitecture is not there in Windows
+# PowerShell 5.1 and reports the emulated processor in older .NET.
 function Get-MachineArchitecture {
-    switch ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture) {
-        'Arm64' { 'arm64' }
-        'X64' { 'x86_64' }
-        default { throw 'Noodle Terminal is built for arm64 and x86_64 only.' }
+    $native = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment').PROCESSOR_ARCHITECTURE
+    switch ($native) {
+        'ARM64' { 'arm64' }
+        'AMD64' { 'x86_64' }
+        default { throw "Noodle Terminal is built for arm64 and x86_64 only, not $native." }
     }
 }
 

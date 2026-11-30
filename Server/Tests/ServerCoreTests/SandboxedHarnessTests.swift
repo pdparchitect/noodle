@@ -19,6 +19,8 @@ import XCTest
     private var output = Data()
     private var errors = Data()
     private var exited: Int32?
+    /// The harness's process, to say what became of it when it does not seem to exit.
+    private var started: Int32 = 0
     /// What had arrived when the harness was reported gone.
     private var outputAtExit = Data()
 
@@ -68,7 +70,10 @@ import XCTest
         let failure: String? = await withCheckedContinuation { continuation in
             connection.startHarness(provider: provider, agentID: UUID(), executablePath: program.path, extendedAccess: false,
                                     appsEnabled: false, sessionID: UUID(), resumeSession: false, modelIdentifier: nil,
-                                    effortIdentifier: nil) { _, error in continuation.resume(returning: error) }
+                                    effortIdentifier: nil) { [unowned self] process, error in
+                started = process
+                continuation.resume(returning: error)
+            }
         }
         if let failure { throw HarnessSetupError(failure) }
         return connection
@@ -77,7 +82,11 @@ import XCTest
     private func waitForExit(within seconds: Double = 10) async throws -> Int32 {
         let deadline = Date().addingTimeInterval(seconds)
         while exited == nil, Date() < deadline { try await Task.sleep(for: .milliseconds(50)) }
-        return try XCTUnwrap(exited, "the harness did not exit; output: \(String(decoding: output, as: UTF8.self)) errors: \(String(decoding: errors, as: UTF8.self))")
+        // Running means it never ended; a zombie, that its end was never collected; gone, that its output never closed.
+        let state = (try? String(contentsOfFile: "/proc/\(started)/stat", encoding: .utf8))
+            .flatMap { $0.split(separator: ")").last?.split(separator: " ").first.map(String.init) }
+            ?? (FileManager.default.fileExists(atPath: "/proc/self/stat") ? "gone" : "unknown")
+        return try XCTUnwrap(exited, "the harness did not exit (process \(started): \(state)); output: \(String(decoding: output, as: UTF8.self)) errors: \(String(decoding: errors, as: UTF8.self))")
     }
 
     private var text: String { String(decoding: output, as: UTF8.self) }

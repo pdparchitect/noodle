@@ -4,7 +4,8 @@
 #
 #   .\generate-bindings.ps1                        # swiftwinrt.exe from nuget.org
 #   .\generate-bindings.ps1 -SwiftWinRT <path>     # a newer swiftwinrt.exe, such as one built from swift-winrt's main
-param([string]$SwiftWinRT = "")
+#   .\generate-bindings.ps1 -Architecture x86_64   # the Bootstrap DLL for another processor than Swift's default
+param([string]$SwiftWinRT = "", [ValidateSet("", "arm64", "x86_64")] [string]$Architecture = "")
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 
@@ -72,6 +73,9 @@ Move-Item (Join-Path $Output "Sources\*") $Output
 Remove-Item (Join-Path $Output "Sources")
 
 # An unpackaged app finds the Windows App Runtime through this DLL; the app loads it from beside itself or from here.
-$Architecture = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "arm64" } else { "x64" }
-Copy-Item (Join-Path $Packages "Microsoft.WindowsAppSDK.Foundation.$($Nuget['Microsoft.WindowsAppSDK.Foundation'])\runtimes\win-$Architecture\native\Microsoft.WindowsAppRuntime.Bootstrap.dll") $Bindings
+# It must match the processor Swift builds for: an x64 PowerShell emulated on Windows on Arm reports AMD64, and
+# an arm64 app cannot load an x64 DLL, so it would not start.
+if (!$Architecture) { . (Join-Path $PSScriptRoot "..\scripts\windows-common.ps1"); $Architecture = Get-SwiftTargetArchitecture }
+$Runtime = @{ arm64 = "arm64"; x86_64 = "x64" }[$Architecture]
+Copy-Item (Join-Path $Packages "Microsoft.WindowsAppSDK.Foundation.$($Nuget['Microsoft.WindowsAppSDK.Foundation'])\runtimes\win-$Runtime\native\Microsoft.WindowsAppRuntime.Bootstrap.dll") $Bindings
 "Bindings generated in $Output"
