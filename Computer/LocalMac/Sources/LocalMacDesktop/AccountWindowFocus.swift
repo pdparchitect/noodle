@@ -2,10 +2,10 @@ import AppKit
 import ApplicationServices
 import LocalMacCore
 import LocalMacPrivate
-import OSLog
+import ProductIdentity
 
 @MainActor enum AccountWindowFocus {
-    private static let logger = Logger(subsystem: "com.pdparchitect.noodle.computer", category: "WindowFocus")
+    private static let logger = ProductLog(.computer, .display)
     private static var lastDiagnostic: String?
     private static func report(_ message: String) {
         guard lastDiagnostic != message else { return }

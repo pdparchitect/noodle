@@ -1,8 +1,6 @@
 import Foundation
 import NoodleCore
-#if canImport(os)
-import os
-#endif
+import ProductIdentity
 
 /// Queue immediately, then optionally promote that same pending wake: at once
 /// for an obvious stop request, otherwise when the model says so. Inference
@@ -16,7 +14,7 @@ public final class MessageDeliveryRouter {
         let task: Task<Void, Never>
         let timeout: Task<Void, Never>
     }
-    private static let logger = Logger(subsystem: RuntimeDiagnostics.subsystem, category: "delivery")
+    private static let logger = ProductLog(.runtime, .bots)
     private var jobs: [UUID: Job] = [:]
     private let defaults: UserDefaults
     private let classifier: any MessageDeliveryClassifying

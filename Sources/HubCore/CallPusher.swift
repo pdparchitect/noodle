@@ -8,12 +8,7 @@ import Foundation
 import FoundationNetworking
 #endif
 import HubWire
-#if canImport(os)
-import os
-#else
-// NoodleCore stands in for the system log.
-import NoodleCore
-#endif
+import ProductIdentity
 
 /// Where the Hub posts its rings: Noodle Push, or a stand-in in tests.
 public protocol CallPushTransport: Sendable {
@@ -124,5 +119,5 @@ public struct NoodlePushTransport: CallPushTransport {
         reason.count <= 40 && reason.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) ? reason : "?"
     }
 
-    private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "HubCore", category: "Calls")
+    private static let logger = ProductLog(.hub, .calls)
 }

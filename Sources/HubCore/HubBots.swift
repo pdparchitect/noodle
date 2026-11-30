@@ -3,6 +3,7 @@ import Foundation
 import HubWire
 import NoodleCore
 import NoodleToolConnections
+import ProductIdentity
 import NoodleRuntime
 
 /// A bot that cannot answer because its owner's plan stopped lending its model, though it still lends the harness.
@@ -182,7 +183,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         runtime.onFailed = { [weak self] id, reason in
             guard let self, let agent = try? self.repository.loadAgents().first(where: { $0.id == id }) else { return }
             let owner = self.access.owner(ofBot: id).flatMap { owner in self.access.users.first { $0.id == owner } }
-            HubLog.bots.warning("\(agent.displayName), \(owner.map { "\($0.name)’s" } ?? "nobody’s") bot, could not run: \(reason)")
+            HubLog.bots.warning("\(agent.displayName, privacy: .public), \(owner.map { "\($0.name)’s" } ?? "nobody’s", privacy: .public) bot, could not run: \(reason, privacy: .public)")
         }
         let now = Date()
         // As on a Mac: a bot's first heartbeat counts from what was last said to it, or else from when it was made.

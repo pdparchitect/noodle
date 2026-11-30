@@ -6,6 +6,7 @@ import Glibc
 import HubCore
 import HubLink
 import HubWire
+import ProductIdentity
 @testable import ServerCore
 import XCTest
 
@@ -103,8 +104,8 @@ import XCTest
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("noodled-\(UUID())")
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let lines = LogLines()
-        HubLog.sink = { category, level, line in lines.append("\(category) \(level.rawValue): \(line)") }
-        addTeardownBlock { HubLog.sink = nil }
+        ProductLog.sink = { lines.append("\($0.category.rawValue) \($0.level.rawValue): \($0.line)") }
+        addTeardownBlock { ProductLog.sink = nil }
         var configuration = try ServerConfiguration(yaml: "data: \(root.appendingPathComponent("Data").path)\nusers:\n  Ada: {}\n")
         configuration.port = 0
         #if os(Linux) || os(Windows)
@@ -150,8 +151,8 @@ import XCTest
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("noodled-\(UUID())")
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let lines = LogLines()
-        HubLog.sink = { category, level, line in lines.append("\(category) \(level.rawValue): \(line)") }
-        addTeardownBlock { HubLog.sink = nil }
+        ProductLog.sink = { lines.append("\($0.category.rawValue) \($0.level.rawValue): \($0.line)") }
+        addTeardownBlock { ProductLog.sink = nil }
         let missing = root.appendingPathComponent("not-installed/claude").path
         let hub = try ServerHub(configuration: ServerConfiguration(yaml: """
         data: \(root.appendingPathComponent("Data").path)

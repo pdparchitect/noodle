@@ -1,8 +1,8 @@
 import Darwin
 import Foundation
-import os
+import ProductIdentity
 
-private let log = Logger(subsystem: "com.pdparchitect.noodle.computer", category: "WindowsRenderer")
+private let log = ProductLog(.computer, .display)
 
 struct VirglResourceArgs { var handle, target, format, bind, width, height, depth, array_size, last_level, nr_samples, flags: UInt32 }
 struct VirglBox { var x, y, z, w, h, d: UInt32 }
@@ -56,7 +56,7 @@ final class NativeNeptuneLibrary: @unchecked Sendable {
     private init?() {
         let location: RendererLocation
         do { location = try RendererLocation(executable: URL(fileURLWithPath: CommandLine.arguments[0])) }
-        catch { log.error("Reading the renderer installation failed: \(error.localizedDescription, privacy: .public)"); return nil }
+        catch { log.error("Reading the renderer installation failed: \(error.localizedDescription)"); return nil }
         let group = location.group, frameworks = location.frameworks
         let dxmt = frameworks + "/libdxmt-native.dylib"
         setenv("NPT_BACKEND", "dxmt", 1)
@@ -70,7 +70,7 @@ final class NativeNeptuneLibrary: @unchecked Sendable {
         guard let egl = dlopen(frameworks + "/EGL.framework/EGL", RTLD_NOW | RTLD_GLOBAL),
               dlopen(frameworks + "/GLESv2.framework/GLESv2", RTLD_NOW | RTLD_GLOBAL) != nil,
               let library = dlopen(frameworks + "/libvirglrenderer-neptune.dylib", RTLD_NOW | RTLD_LOCAL) else {
-            log.error("Neptune libraries did not load: \(String(cString: dlerror()), privacy: .public)")
+            log.error("Neptune libraries did not load: \(String(cString: dlerror()))")
             return nil
         }
         guard dlsym(library, "virgl_renderer_resource_create_blob_at") != nil else {

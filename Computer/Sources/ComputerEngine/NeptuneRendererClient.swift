@@ -1,9 +1,9 @@
 import Darwin
 import Foundation
 import NeptuneTransport
-import os
+import ProductIdentity
 
-private let rendererLog = Logger(subsystem: ComputerAppIdentity.subsystem, category: "WindowsRendererClient")
+private let rendererLog = ProductLog(.computer, .display)
 
 /// One child, pipe pair and shared arena per Windows GPU. No renderer library is loaded in the app.
 final class NeptuneLibrary: @unchecked Sendable {
@@ -54,7 +54,7 @@ final class NeptuneLibrary: @unchecked Sendable {
     private func fail(_ error: Error) {
         guard !failed else { return }
         failed = true
-        rendererLog.error("Windows renderer connection failed: \(String(describing: error), privacy: .public)")
+        rendererLog.error("Windows renderer connection failed: \(String(describing: error))")
         onFailure?()
     }
     private func perform(_ operation: NeptuneOperation, _ values: [UInt64] = [], data: Data = Data()) -> (NeptuneMessage, Data) {

@@ -126,7 +126,7 @@ let package = Package(
         /// Noodle Enterprise: managed preferences from a configuration profile. Source-available under
         /// Enterprise/LICENSE, not the Functional Source License; the rest of Noodle reaches it only
         /// through NoodleCore's OrganisationPolicy.
-        .target(name: "NoodleEnterprise", dependencies: ["NoodleCore"], path: "Enterprise/Sources/NoodleEnterprise"),
+        .target(name: "NoodleEnterprise", dependencies: ["NoodleCore", .product(name: "ProductIdentity", package: "Product")], path: "Enterprise/Sources/NoodleEnterprise"),
         .executableTarget(name: "NoodleEnterpriseFiles", dependencies: ["NoodleEnterprise"], path: "Enterprise/Sources/NoodleEnterpriseFiles"),
         .testTarget(name: "NoodleEnterpriseTests", dependencies: ["NoodleEnterprise", "NoodleCore"], path: "Enterprise/Tests/NoodleEnterpriseTests"),
         .target(name: "NoodleWidgets", dependencies: ["NoodleCore", .product(name: "NoodleWallpaper", package: "Wallpaper")],
@@ -147,6 +147,7 @@ let package = Package(
         .target(name: "NoodleVoicePeer", dependencies: ["NoodleCore", .product(name: "LiveKitWebRTC", package: "webrtc-xcframework")]),
         /// What serves paired devices: Noodle Hub for the people it lends to, and Noodle for its own owner.
         .target(name: "HubCore", dependencies: ["NoodleCore", "NoodleRuntime", "NoodleToolConnections", .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux, .windows])),
+                                                .product(name: "ProductIdentity", package: "Product"),
                                                 .product(name: "AppletBridge", package: "Protocol"),
                                                 .product(name: "HubWire", package: "HubLink")]),
         /// What a Hub lends through companions on the same machine: computers, from Noodle Computer on a Mac or
@@ -175,7 +176,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "Noodle",
-            dependencies: [.product(name: "BrowserBridge", package: "BrowserProtocol"), "NoodleCore", "NoodleAppletTools", "NoodleBrowserTools", "NoodleCalendarTools", "NoodleComputerTools", "NoodleContextFieldsTools", "NoodleImagesTools", "NoodleRemindersTools", "NoodleToolConnections", "NoodleSharing", "NoodleRuntime", "NoodleRuntimeSettings", "NoodleAgentBridge", "NoodleAudioCapture", "NoodleVoicePeer", "HubCore", "HubMac", .product(name: "NoodleLaunchChecks", package: "LaunchChecks"), .product(name: "NoodleSettingsUI", package: "SettingsUI"), .product(name: "NoodleWallpaper", package: "Wallpaper"), .product(name: "NoodleDocument", package: "Document"), .product(name: "NoodleBrand", package: "Brand"), .product(name: "Sparkle", package: "Sparkle"), .product(name: "ComputerBridge", package: "Bridge"), .product(name: "HubLink", package: "HubLink"), "NoodleHubClient", "NoodleEnterprise", .product(name: "NoodletRuntime", package: "Protocol")],
+            dependencies: [.product(name: "BrowserBridge", package: "BrowserProtocol"), "NoodleCore", "NoodleAppletTools", "NoodleBrowserTools", "NoodleCalendarTools", "NoodleComputerTools", "NoodleContextFieldsTools", "NoodleImagesTools", "NoodleRemindersTools", "NoodleToolConnections", "NoodleSharing", "NoodleRuntime", "NoodleRuntimeSettings", "NoodleAgentBridge", "NoodleAudioCapture", "NoodleVoicePeer", "HubCore", "HubMac", .product(name: "NoodleLaunchChecks", package: "LaunchChecks"), .product(name: "NoodleSettingsUI", package: "SettingsUI"), .product(name: "NoodleWallpaper", package: "Wallpaper"), .product(name: "NoodleDocument", package: "Document"), .product(name: "NoodleBrand", package: "Brand"), .product(name: "Sparkle", package: "Sparkle"), .product(name: "ComputerBridge", package: "Bridge"), .product(name: "HubLink", package: "HubLink"), "NoodleHubClient", "NoodleEnterprise", .product(name: "NoodletRuntime", package: "Protocol"), .product(name: "ProductIdentity", package: "Product")],
             swiftSettings: [
                 .unsafeFlags([
                     "-emit-const-values",
@@ -198,7 +199,7 @@ let package = Package(
             dependencies: ["NoodleCore", .product(name: "ProductIdentity", package: "Product")]
         ),
         /// NoodleCore's tests that also run on Linux.
-        .testTarget(name: "NoodleCorePortableTests", dependencies: ["NoodleCore"]),
+        .testTarget(name: "NoodleCorePortableTests", dependencies: ["NoodleCore", .product(name: "ProductIdentity", package: "Product")]),
         /// The tool connections' tests that also run on Linux.
         .testTarget(name: "NoodleToolConnectionsPortableTests", dependencies: ["NoodleToolConnections", "NoodleCore"]),
         .testTarget(

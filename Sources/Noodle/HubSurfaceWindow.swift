@@ -3,7 +3,7 @@ import HubLink
 import NoodleHubClient
 import NoodleRuntimeSettings
 import NoodletRuntime
-import os
+import ProductIdentity
 import SwiftUI
 
 /// A card in a Hub bot's conversation, opened live.
@@ -282,7 +282,7 @@ struct HubNoodletPage: View {
             .flatMap(NoodletPage.colour).map(Color.init)
     }
 
-    private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Noodle", category: "Noodlets")
+    private static let log = ProductLog(.app, .noodlets)
 
     var body: some View {
         ZStack {

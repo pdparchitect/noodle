@@ -1,6 +1,5 @@
 import Darwin
 import Foundation
-import OSLog
 import ProductIdentity
 import Security
 import NoodleCore
@@ -62,7 +61,7 @@ private enum HostPaths {
     /// through this host's proxy, to the addresses their harness lists. Unrestricted bots are left as they are.
     static var silo: Bool { Bundle.main.object(forInfoDictionaryKey: "NoodleHarnessSilo") as? Bool == true }
 
-    static let egressLog = Logger(subsystem: RuntimeDiagnostics.subsystem, category: "egress")
+    static let egressLog = ProductLog(.runtime, .audit)
 
     static var container: URL {
         HarnessStorage.systemHome.appendingPathComponent("Library/Containers/\(AgentHostIdentity.application)", isDirectory: true)

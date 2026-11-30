@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 import HubLink
 import NoodleCore
-import OSLog
+import ProductIdentity
 import SwiftUI
 import UniformTypeIdentifiers
 import UserNotifications
@@ -32,7 +32,7 @@ import UserNotifications
     /// Where the pictures are written for Notification Center, under the app's Caches.
     static var picturesFolder = ["NotificationPictures"]
 
-    private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.pdparchitect.noodle", category: "Notifications")
+    private static let logger = ProductLog(.app, .notifications)
 
     /// While the app is in front with a window open, its sidebar and conversations show what arrived.
     static var shouldPresentActivity: Bool {
@@ -49,7 +49,7 @@ import UserNotifications
         ], intentIdentifiers: [])])
         center.requestAuthorization(options: [.alert, .sound, .badge]) { _, error in
             if let error {
-                logger.error("Notification authorization failed: \(error.localizedDescription, privacy: .public)")
+                logger.error("Notification authorization failed: \(error.localizedDescription)")
             }
             // The saved unread count may have been applied before badges were authorized.
             Task { @MainActor in onAuthorized() }
@@ -203,7 +203,7 @@ import UserNotifications
     private static func add(_ content: UNMutableNotificationContent, identifier: String, agent: AgentRecord, pictureName: String) {
         if let attachment = pictureAttachment(for: agent, name: pictureName) { content.attachments = [attachment] }
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil)) { error in
-            if let error { logger.error("Unable to deliver notification: \(error.localizedDescription, privacy: .public)") }
+            if let error { logger.error("Unable to deliver notification: \(error.localizedDescription)") }
         }
     }
 
@@ -224,7 +224,7 @@ import UserNotifications
             return try UNNotificationAttachment(identifier: "bot-avatar", url: file,
                                                 options: [UNNotificationAttachmentOptionsTypeHintKey: UTType.png.identifier])
         } catch {
-            logger.error("Unable to attach the bot's picture: \(error.localizedDescription, privacy: .public)")
+            logger.error("Unable to attach the bot's picture: \(error.localizedDescription)")
             return nil
         }
     }

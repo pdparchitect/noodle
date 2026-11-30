@@ -2,7 +2,7 @@
 #if canImport(Darwin)
 import Darwin
 import Foundation
-import os
+import ProductIdentity
 
 /// Records in the system log every process a bot's harness runs, so a runaway or
 /// suspicious command can be traced back to its bot on Noodle and on Noodle Hub.
@@ -30,7 +30,7 @@ public final class HarnessProcessAudit: @unchecked Sendable {
         var source: DispatchSourceProcess?
     }
 
-    private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "NoodleAgentHost", category: "audit")
+    private static let logger = ProductLog(.runtime, .audit)
 
     private let prefix: String
     private let group: pid_t

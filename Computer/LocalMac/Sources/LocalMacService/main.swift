@@ -5,7 +5,7 @@ import OpenDirectory
 import Security
 import Darwin
 import MachO
-import OSLog
+import ProductIdentity
 import SystemConfiguration
 
 private let executable: URL = {
@@ -27,7 +27,7 @@ private let identity: LocalMacIdentity = {
     return identity
 }()
 private let serviceID = identity.serviceID
-private let log = Logger(subsystem: serviceID, category: "lifecycle")
+private let log = ProductLog(.computer, .lifecycle)
 private let machName = (app?.object(forInfoDictionaryKey: "NoodleComputerGroup") as? String ?? "") + ".localmac"
 
 private func sessions() -> [[String: Any]] { NLMCopySessions() as! [[String: Any]] }
@@ -109,7 +109,7 @@ private final class Accounts {
         return names.compactMap { name in
             guard name.hasSuffix(".json"), let id = UUID(uuidString: String(name.dropLast(5))) else { return nil }
             do { return try load(id, owner: nil) }
-            catch { log.error("Skipping Local Mac record \(id.uuidString, privacy: .public): \(error.localizedDescription, privacy: .public)"); return nil }
+            catch { log.error("Skipping Local Mac record \(id.uuidString, privacy: .public): \(error.localizedDescription)"); return nil }
         }
     }
     func load(_ id: UUID, owner: UInt32?) throws -> LocalMacAccount {
@@ -362,7 +362,7 @@ private final class Service: NSObject, NSXPCListenerDelegate {
                 try stop(account)
                 log.notice("Signed out unattached Local Mac \(account.computerID.uuidString, privacy: .public).")
             } catch {
-                log.error("Cannot sign out unattached Local Mac \(account.computerID.uuidString, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                log.error("Cannot sign out unattached Local Mac \(account.computerID.uuidString, privacy: .public): \(error.localizedDescription)")
             }
         }
     }
@@ -671,7 +671,7 @@ if CommandLine.arguments.dropFirst().elementsEqual(["--check-layout"]) {
     } catch { fputs(error.localizedDescription + "\n", stderr); exit(1) }
 }
 guard geteuid() == 0, validLayout, identity.permitsAccountService else {
-    log.error("Service startup refused: uid=\(geteuid()), layout=\(validLayout), executable=\(executable.path, privacy: .public)")
+    log.error("Service startup refused: uid=\(geteuid()), layout=\(validLayout), executable=\(executable.path)")
     exit(1)
 }
 do {
@@ -685,4 +685,4 @@ do {
     service.monitorConsoleUser()
     log.notice("Local Mac lifecycle service is ready.")
     RunLoop.current.run()
-} catch { log.error("Local Mac service startup failed: \(error.localizedDescription, privacy: .public)"); exit(1) }
+} catch { log.error("Local Mac service startup failed: \(error.localizedDescription)"); exit(1) }

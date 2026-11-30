@@ -7,6 +7,10 @@
 - A group on a Noodle Hub can have the bots your Mac runs and keeps on that Hub: choose them in New Group or Group Info. The group shows one as offline while its Mac is not connected.
 - Press and hold Send to choose **Send Immediately**. In a group, this applies to the bots you mention.
 
+### Changed
+
+- Noodle's lines in the device's log come under `com.pdparchitect.noodle.mobile` in lower-case categories such as `calls` and `notifications`, and error details show as `<private>`.
+
 ### Fixed
 
 - New Computer and New Browser for a bot on a Noodle Hub that keeps no computers or browsers, such as Noodle Server, say so and can't be filled in.

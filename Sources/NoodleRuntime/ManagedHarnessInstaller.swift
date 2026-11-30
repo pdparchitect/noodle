@@ -1,29 +1,26 @@
 import Foundation
 import NoodleCore
-#if canImport(OSLog)
-import OSLog
-#endif
 import ProductIdentity
 
 /// The sandboxed app downloads and unpacks. It cannot make the result runnable:
 /// the Agent Host checks the vendor's signature and moves it into place.
 @MainActor public final class ManagedHarnessInstaller: HarnessInstalling {
     private let store: ManagedHarnessStore
-    private let log = Logger(subsystem: ProductIdentity.current.identifier, category: "HarnessInstall")
+    private let log = ProductLog(.runtime, .lifecycle)
     public init(store: ManagedHarnessStore) { self.store = store }
 
     public func manages(_ installation: HarnessInstallation) -> Bool { store.manages(installation) }
 
     public func install(_ provider: HarnessProvider, progress: @escaping @MainActor (HarnessDownloadProgress) -> Void) async throws {
         let store = store, log = log
-        log.notice("install \(provider.rawValue, privacy: .public): staging into \(store.directory.path, privacy: .public)")
+        log.notice("install \(provider.rawValue, privacy: .public): staging into \(store.directory.path)")
         let staged: StagedHarness?
         do {
             staged = try await Task.detached(priority: .utility) {
                 try await HarnessDownloader().stage(provider, into: store) { update in Task { @MainActor in progress(update) } }
             }.value
         } catch {
-            log.error("install \(provider.rawValue, privacy: .public): staging failed: \(error.localizedDescription, privacy: .public)")
+            log.error("install \(provider.rawValue, privacy: .public): staging failed: \(error.localizedDescription)")
             throw error
         }
         guard let staged else {
@@ -34,9 +31,9 @@ import ProductIdentity
         do {
             let published = try await HarnessPublishOperation().run(staged)
             let found = store.executable(provider)?.path ?? "nothing"
-            log.notice("install \(provider.rawValue, privacy: .public): published \(published, privacy: .public); discovery sees \(found, privacy: .public)")
+            log.notice("install \(provider.rawValue, privacy: .public): published \(published); discovery sees \(found)")
         } catch {
-            log.error("install \(provider.rawValue, privacy: .public): publish failed: \(error.localizedDescription, privacy: .public)")
+            log.error("install \(provider.rawValue, privacy: .public): publish failed: \(error.localizedDescription)")
             try? FileManager.default.removeItem(at: store.staging(staged.staging))
             throw error
         }

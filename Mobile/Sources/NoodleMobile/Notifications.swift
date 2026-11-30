@@ -1,7 +1,7 @@
 import CloudKit
 import HubLink
 import Observation
-import os
+import ProductIdentity
 import UIKit
 import UserNotifications
 
@@ -89,7 +89,7 @@ struct CloudKitSubscriptions: PushSubscriptions {
                     listening.insert(topic)
                     Self.log.notice("Listening in CloudKit for a Hub's unread replies")
                 } catch {
-                    Self.log.error("CloudKit refused to listen for a Hub's unread replies: \(Self.describe(error), privacy: .public)")
+                    Self.log.error("CloudKit refused to listen for a Hub's unread replies: \(Self.describe(error))")
                 }
             }
             if !listening.contains(topic) { try? await subscriptions.unsubscribe(topic: topic) }
@@ -97,7 +97,7 @@ struct CloudKitSubscriptions: PushSubscriptions {
                 _ = try await pairing.request(.pushTopic(LinkPushTopic(topic: listening.contains(topic) ? topic : nil)))
                 Self.log.notice("A Hub was told \(listening.contains(topic) ? "where to notify this phone" : "not to notify this phone", privacy: .public)")
             } catch {
-                Self.log.error("A Hub could not be told where to notify this phone: \(error.localizedDescription, privacy: .public)")
+                Self.log.error("A Hub could not be told where to notify this phone: \(error.localizedDescription)")
             }
         }
         for topic in Set(defaults.stringArray(forKey: Self.listeningKey) ?? []).subtracting(listening) {
@@ -116,7 +116,7 @@ struct CloudKitSubscriptions: PushSubscriptions {
 
     /// What happens to notifications, without topics, keys or messages. Read in the Mac's Console
     /// with the phone connected.
-    static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "NoodleMobile", category: "Notifications")
+    static let log = ProductLog(.mobile, .notifications)
 
     /// CloudKit's code and reason, which name what it refused. Its description is left out: it names
     /// the subscription, and with it the topic.
@@ -173,7 +173,7 @@ extension AppBadge {
     }
 
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
-        HubNotifications.log.error("Could not register for push: \(error.localizedDescription, privacy: .public)")
+        HubNotifications.log.error("Could not register for push: \(error.localizedDescription)")
         finishRegistering(false)
     }
 

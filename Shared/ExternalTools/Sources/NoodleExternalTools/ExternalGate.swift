@@ -2,10 +2,10 @@
 #if os(macOS)
 import Combine
 import Foundation
-import os
+import ProductIdentity
 
-/// In the app's own subsystem, so `log show --predicate 'category == "agents"'` finds it.
-private let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "NoodleExternalTools", category: "agents")
+/// In the app's own subsystem, so `log show --predicate 'category == "access"'` finds it.
+private let log = ProductLog(.current, .access)
 
 /// A browser or computer the caller made, or one a person lent it.
 public struct ExternalResource: Codable, Hashable, Sendable {
@@ -73,7 +73,7 @@ public struct ExternalItem: Identifiable, Hashable, Sendable {
             readable = false
             failure = "Could not read the Agents settings, so agents are not allowed. Existing data was not changed."
             // Uptime tells a read during login apart from one later on.
-            log.error("Could not read \(url.path, privacy: .public) \(ProcessInfo.processInfo.systemUptime, format: .fixed(precision: 0), privacy: .public) s after boot: \(String(describing: error), privacy: .public)")
+            log.error("Could not read \(url.path) \(Int(ProcessInfo.processInfo.systemUptime)) s after boot: \(String(describing: error))")
         }
     }
 
@@ -214,7 +214,7 @@ public struct ExternalItem: Identifiable, Hashable, Sendable {
                 try JSONEncoder().encode(next).write(to: url, options: [.atomic, .completeFileProtectionUnlessOpen])
             } catch {
                 failure = "Could not save the Agents settings. \(error.localizedDescription)"
-                log.error("Could not save \(url.path, privacy: .public): \(String(describing: error), privacy: .public)")
+                log.error("Could not save \(url.path): \(String(describing: error))")
                 return
             }
         }

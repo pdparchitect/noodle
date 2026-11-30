@@ -1,7 +1,7 @@
 import CloudKit
 import Foundation
 import HubLink
-import os
+import ProductIdentity
 import UserNotifications
 
 /// The group the app shares with its notification and share extensions, named in each Info.plist.
@@ -91,7 +91,7 @@ struct PushWithdrawal: Equatable, Sendable {
 
 /// What a notification of unread replies shows: the bot or group, and what was said last.
 enum ReplyNotification {
-    static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "NoodleMobile", category: "Notifications")
+    static let log = ProductLog(.mobile, .notifications)
 
     struct Content: Equatable, Sendable {
         let title: String
@@ -110,7 +110,7 @@ enum ReplyNotification {
         let pairing = HubPairing(directory: directory, deviceName: "")
         let listed: LinkResponse
         do { listed = try await pairing.request(.bots) } catch {
-            log.error("The Hub could not be reached for a notification's reply: \(error.localizedDescription, privacy: .public)")
+            log.error("The Hub could not be reached for a notification's reply: \(error.localizedDescription)")
             return nil
         }
         guard case .bots(let unpictured) = listed else { return nil }

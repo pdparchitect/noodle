@@ -1,7 +1,7 @@
 import AppKit
 import BrowserBridge
 import ImageIO
-import os
+import ProductIdentity
 import WebKit
 
 /// Each tab has an app-owned rendering surface. Events go directly to this view,
@@ -807,7 +807,7 @@ struct BrowserPageFailure: Equatable {
 /// showing a bot's page on the desktop, and was never found, so every other request is refused
 /// and logged with whoever made it.
 final class BrowserSurfacePanel: NSPanel {
-    private static let log = Logger(subsystem: "com.pdparchitect.noodle.browser", category: "surface")
+    private static let log = ProductLog(.browser, .display)
     private var showing = false
 
     override init(contentRect: NSRect, styleMask style: NSWindow.StyleMask, backing backingStoreType: NSWindow.BackingStoreType, defer flag: Bool) {

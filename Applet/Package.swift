@@ -18,6 +18,7 @@ let package = Package(
         .package(path: "../Shared/LaunchChecks"),
         .package(path: "Protocol"),
         .package(path: "../Shared/Wallpaper"),
+        .package(path: "../Shared/Product"),
         .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.9.4"),
     ],
     targets: [
@@ -33,6 +34,7 @@ let package = Package(
                 .product(name: "NoodleLaunchChecks", package: "LaunchChecks"),
                 .product(name: "NoodleWallpaper", package: "Wallpaper"),
                 .product(name: "Sparkle", package: "Sparkle"),
+                .product(name: "ProductIdentity", package: "Product"),
             ],
             resources: [.copy("Resources")], swiftSettings: appSettings),
         .executableTarget(name: "NoodletPreview", dependencies: ["AppletCore", .product(name: "AppletBridge", package: "Protocol")], swiftSettings: [.unsafeFlags(["-application-extension"])], linkerSettings: [.unsafeFlags(["-Xlinker", "-e", "-Xlinker", "_NSExtensionMain"])]),

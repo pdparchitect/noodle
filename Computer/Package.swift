@@ -37,7 +37,7 @@ let package = Package(
     targets: [
         .target(name: "NeptunePOSIX"),
         .target(name: "NeptuneTransport", dependencies: ["NeptunePOSIX"]),
-        .executableTarget(name: "NoodleWindowsRenderer", dependencies: ["NeptuneTransport"]),
+        .executableTarget(name: "NoodleWindowsRenderer", dependencies: ["NeptuneTransport", .product(name: "ProductIdentity", package: "Product")]),
         // What the app and its command-line tool share to serve apps outside Noodle.
         .target(name: "ComputerExternal", dependencies: [.product(name: "ComputerBridge", package: "Bridge"),
             .product(name: "NoodleExternalTools", package: "ExternalTools")]),
