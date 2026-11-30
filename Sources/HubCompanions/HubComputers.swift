@@ -242,6 +242,59 @@ import NoodleCore
         return try await call(request).checked()
     }
 
+    // MARK: The administrator's
+
+    /// Every computer Noodle Computer lends this Hub, with whom the Hub keeps each for, if anyone: those people made,
+    /// and those added on Noodle Computer's side that nobody has yet, as an SSH computer added with ncomputerctl.
+    public func everyComputer() async throws -> [(computer: RemoteComputer, owner: HubUser?)] {
+        let listed = try await call(ComputerRequest(.list)).checked().computers ?? []
+        return listed.map { computer in (computer, access.owner(ofComputer: computer.id).flatMap { id in access.users.first { $0.id == id } }) }
+    }
+
+    /// Hands a computer, by name or ID, to `user`, as one they made is theirs: listed for them, given to their bots as
+    /// they choose. One already someone else's is not taken from them.
+    public func lend(_ computer: String, to user: HubUser) async throws -> RemoteComputer {
+        let (found, owner) = try await named(computer)
+        if let owner {
+            guard owner.id == user.id else {
+                throw LinkError("\(found.name) is \(owner.name)'s. Take it back first, with noodlectl computers return.")
+            }
+            return found
+        }
+        access.setOwner(user, ofComputer: found.id)
+        try remember(found)
+        publish()
+        await synchronizeOwners()
+        return found
+    }
+
+    /// Takes a computer back from whoever has it, and from their bots; Noodle Computer keeps it, nobody's.
+    public func takeBack(_ computer: String) async throws -> RemoteComputer {
+        let (found, _) = try await named(computer)
+        var next = registry
+        next.computers.removeAll { $0.id == found.id }
+        for key in next.agents.keys { next.agents[key]?.remove(found.id) }
+        try next.save(root: root)
+        registry = next
+        access.setOwner(nil, ofComputer: found.id)
+        publish()
+        var request = ComputerRequest(.setOwner, computerID: found.id)
+        request.owner = nil
+        _ = try? await call(request).checked()
+        return found
+    }
+
+    /// A computer by its ID, or its name whatever its case and apostrophes (James’s or James's).
+    private func named(_ name: String) async throws -> (computer: RemoteComputer, owner: HubUser?) {
+        let all = try await everyComputer()
+        if let id = UUID(uuidString: name), let found = all.first(where: { $0.computer.id == id }) { return found }
+        func plain(_ text: String) -> String { text.replacingOccurrences(of: "[’‘ʼ]", with: "'", options: .regularExpression).lowercased() }
+        let matches = all.filter { plain($0.computer.name) == plain(name) }
+        guard matches.count < 2 else { throw LinkError("More than one computer is named \(name); name it by its ID, from noodlectl computers list.") }
+        guard let found = matches.first else { throw LinkError("Noodle Computer has no computer named \(name).") }
+        return found
+    }
+
     private func remember(_ computer: RemoteComputer) throws {
         var next = registry
         if let index = next.computers.firstIndex(where: { $0.id == computer.id }) { next.computers[index] = computer }
