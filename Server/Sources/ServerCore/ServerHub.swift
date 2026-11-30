@@ -23,7 +23,7 @@ import NoodleRuntime
     public let access: HubAccess
     public let bots: HubBots
     public let link: HubLinkService
-    private let repository: WorkspaceRepository
+    let repository: WorkspaceRepository
     let runtime: AgentRuntimeCoordinator
     /// The file it started with, for what noodlectl asks of its logins.
     let configuration: ServerConfiguration

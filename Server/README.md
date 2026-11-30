@@ -177,6 +177,20 @@ to send. On a Mac, Ada chooses **Join** under Noodle Hubs in **Settings → Hub*
 Devices on the server's network find it by themselves. For devices away from it, forward UDP
 port 38415 to the server and set `address` in the file to the name or address they can reach.
 
+## Managing people's bots
+
+```
+sudo -u noodled noodlectl bot
+sudo -u noodled noodlectl bot heartbeat Alfred off --person Ada
+sudo -u noodled noodlectl bot archive Alfred --person Ada
+```
+
+`noodlectl bot` lists every bot people keep on the server, with whose it is, how it runs and
+what it's doing. You can turn a bot's heartbeat off or on, run it in its sandbox or with extended
+access where the server allows it, archive it and bring it back, or delete it, as its owner can
+in Noodle. Name a bot by its name, adding `--person` when several people's bots share it, or by
+its ID. Its owner's devices see the change, and the server's activity log says who made it.
+
 ## Lending computers
 
 When Noodle Computer runs on the same server, people make their own computers from Noodle. A

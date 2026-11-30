@@ -4,6 +4,7 @@
 
 ### Added
 
+- `noodlectl bot` lists every bot people keep on the server and manages each as its owner can in Noodle: heartbeat on or off, restricted or extended access, archive, bring back and delete. Each change is in the activity log, and the owner's devices see it.
 - `noodlectl user` manages the server's people as Noodle Hub's Settings do: add, rename, suspend, resume, move to another plan, make an admin, remove, and list them. People are named by name or ID however they're typed, and adding someone already there with the same settings changes nothing, so scripts can run it again; `--id` sets a known ID.
 - `noodlectl harness` shows each harness and profile in `noodled.yaml`: whose account it is, or how to sign it in, the plans lending it, how much of each usage limit it has used and when that resets, as Noodle shows them, and while the server runs, when a login that ran out comes back. `noodlectl harness login` signs Codex in as Noodle Hub does, showing only the page and the code, then the account.
 - `fallback` on a plan in `noodled.yaml` says where a bot continues when its own login runs out of usage, such as `fallback: [codex, codex/Work, claude-code/Work]`: first the logins on its own harness, such as another profile, then the others, each in the order written, as Noodle does. Only logins the plan lends can be listed, and `noodled check` says so of any other. Without it a bot waits until its own login has usage again.

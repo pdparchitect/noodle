@@ -1,4 +1,5 @@
 import AppletBridge
+import ComputerBridge
 import Foundation
 import HubWire
 import NoodleCore
@@ -2422,5 +2423,105 @@ extension LinkIncomingCall {
     init(_ request: AgentCallRequest, now: Date) {
         self.init(id: request.id, botID: request.agentID, conversationID: request.conversationID, reason: request.reason,
                   secondsLeft: max(0, request.expiresAt.timeIntervalSince(now)))
+    }
+}
+
+/// A bot as the Hub's admin sees it.
+public struct HubBotSummary: Codable, Equatable, Sendable {
+    public var id: UUID
+    public var name: String
+    public var owner: String?
+    public var harness: String?
+    public var model: String?
+    /// Restricted, in its sandbox, or extended.
+    public var access: String
+    public var heartbeat: Bool
+    public var state: String
+    public var archived: Bool
+}
+
+// MARK: The Hub's admin
+
+extension HubBots {
+    /// Every bot people keep on the Hub, or one person's, for its admin; archived ones only when asked. Bots one of
+    /// people's devices runs are their device's, not the Hub's.
+    public func everyBot(of person: HubUser? = nil, archived: Bool = false) throws -> [HubBotSummary] {
+        try adminBots(of: person).filter { archived || $0.archivedAt == nil }.map { agent in
+            HubBotSummary(id: agent.id, name: agent.displayName,
+                          owner: access.owner(ofBot: agent.id).flatMap { id in access.users.first { $0.id == id }?.name },
+                          harness: agent.harnessIdentifier, model: agent.modelIdentifier,
+                          access: runtime.accessConfiguration.isExtended(for: agent) ? "extended" : "restricted",
+                          heartbeat: runtime.heartbeatConfiguration.isEnabled(for: agent.id),
+                          state: runtime.snapshot(for: agent.id).phase.rawValue, archived: agent.archivedAt != nil)
+        }
+    }
+
+    /// The bot `typed` names, by ID or by name however it was typed; `person` narrows a name several people's bots
+    /// share.
+    public func adminBot(_ typed: String, of person: HubUser?) throws -> AgentRecord {
+        let matches = NameMatching.matches(try adminBots(of: person), named: typed, id: \.id, name: \.displayName)
+        guard let found = matches.first else {
+            throw LinkError(UUID(uuidString: typed) == nil ? "There is no bot called \(typed)\(person.map { " of \($0.name)'s" } ?? "")."
+                                                           : "That bot is no longer on this Hub.")
+        }
+        guard matches.count == 1 else {
+            throw LinkError("Several people's bots are called \(typed); say whose with --person, or name it by its ID.")
+        }
+        return found
+    }
+
+    /// Turns a bot's heartbeat on or off, within the Hub's: with heartbeats off for the whole Hub, none is turned on.
+    public func setHeartbeat(_ on: Bool, of agent: AgentRecord) throws {
+        guard !on || runtime.heartbeatConfiguration.isEnabled else {
+            throw LinkError("Heartbeats are off on this Hub, so no bot's can be turned on.")
+        }
+        guard runtime.heartbeatConfiguration.isEnabled(for: agent.id) != on else { return }
+        runtime.setHeartbeatEnabled(on, for: agent.id)
+        noteAdmin(on ? "Turned on the heartbeat of" : "Turned off the heartbeat of", agent)
+    }
+
+    /// Runs a bot in its sandbox, or with extended access where the Hub allows it, restarting it as the apps do.
+    public func setExtendedAccess(_ on: Bool, of agent: AgentRecord) throws {
+        let provider = HarnessProvider(rawValue: agent.harnessIdentifier ?? "")
+        if !on, provider?.supportsRestrictedAccess == false {
+            throw LinkError("\(agent.displayName) runs on \(provider!.displayName), which has no sandbox; it always has extended access.")
+        }
+        if on, !runtime.accessConfiguration.allowsUnrestrictedAccess {
+            throw LinkError("Extended access is not allowed on this Hub.")
+        }
+        guard runtime.accessConfiguration.isExtended(for: agent) != on else { return }
+        runtime.setExtendedAccess(on, agent: agent, repository: repository)
+        noteAdmin(on ? "Gave extended access to" : "Put back in its sandbox", agent)
+    }
+
+    /// Archives or brings back a bot, as its owner would.
+    public func adminSetArchived(_ archived: Bool, of agent: AgentRecord) throws {
+        guard (agent.archivedAt != nil) != archived else { return }
+        try setArchived(archived, id: agent.id)
+        noteAdmin(archived ? "Archived" : "Brought back", agent)
+    }
+
+    /// Deletes a bot, as its owner would: its workspace and conversations go.
+    public func adminDelete(_ agent: AgentRecord) throws {
+        guard let owner = access.owner(ofBot: agent.id), let user = access.users.first(where: { $0.id == owner }) else {
+            throw LinkError("\(agent.displayName) is nobody's, so it is not the Hub's to delete.")
+        }
+        noteAdmin("Deleted", agent)
+        try delete(agent.id, for: user)
+    }
+
+    private func adminBots(of person: HubUser?) throws -> [AgentRecord] {
+        try repository.loadAgents().filter { agent in
+            guard !isHidden(agent.id), access.host(ofBot: agent.id) == nil, let owner = access.owner(ofBot: agent.id) else { return false }
+            return person.map { $0.id == owner } ?? true
+        }
+    }
+
+    /// The activity log says who did what to whose bot, and tells the owner's devices.
+    private func noteAdmin(_ what: String, _ agent: AgentRecord) {
+        let owner = access.owner(ofBot: agent.id)
+        let whose = owner.flatMap { id in access.users.first { $0.id == id }?.name }.map { "\($0)'s bot " } ?? ""
+        access.note("\(what) \(whose)\(agent.displayName)", about: owner.map { [$0] } ?? [])
+        if let owner { onChange?(owner, .botsChanged) }
     }
 }

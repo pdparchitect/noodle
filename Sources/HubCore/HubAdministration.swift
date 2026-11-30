@@ -166,7 +166,7 @@ public struct HubPersonDraft: Codable, Equatable, Sendable {
         }
     }
 
-    private func checkHub(_ refusal: String) throws {
+    func checkHub(_ refusal: String) throws {
         try checkRole()
         guard role == .hub else { throw LinkError(refusal) }
     }
@@ -197,6 +197,12 @@ public enum HubAdminCommand: Codable, Equatable, Sendable {
     case setPairing(String, Bool)
     case removePerson(String)
     case invite(String)
+    /// Bots, with `person` narrowing them to one person's and a bot's name to theirs.
+    case bots(person: String?, archived: Bool)
+    case setHeartbeat(bot: String, person: String?, on: Bool)
+    case setAccess(bot: String, person: String?, extended: Bool)
+    case setArchived(bot: String, person: String?, archived: Bool)
+    case deleteBot(bot: String, person: String?)
 }
 
 /// What an admin action did: a sentence for people, and the records it listed or changed.
@@ -206,9 +212,11 @@ public struct HubAdminAnswer: Codable, Equatable, Sendable {
     public var person: HubPerson?
     /// An invitation's link.
     public var link: String?
+    public var bots: [HubBotSummary]?
 
-    public init(message: String? = nil, people: [HubPerson]? = nil, person: HubPerson? = nil, link: String? = nil) {
-        self.message = message; self.people = people; self.person = person; self.link = link
+    public init(message: String? = nil, people: [HubPerson]? = nil, person: HubPerson? = nil, link: String? = nil,
+                bots: [HubBotSummary]? = nil) {
+        self.message = message; self.people = people; self.person = person; self.link = link; self.bots = bots
     }
 }
 
@@ -252,6 +260,37 @@ extension HubAdministration {
         case .invite(let typed):
             let user = try person(typed)
             return HubAdminAnswer(person: summary(user), link: try invite(user).url().absoluteString)
+        case .bots(let typed, let archived):
+            return HubAdminAnswer(bots: try hubBots().everyBot(of: try typed.map(person), archived: archived))
+        case .setHeartbeat(let bot, let whose, let on):
+            let (bots, agent) = try namedBot(bot, of: whose)
+            try bots.setHeartbeat(on, of: agent)
+            return HubAdminAnswer(message: on ? "\(agent.displayName)'s heartbeat is on." : "\(agent.displayName)'s heartbeat is off.")
+        case .setAccess(let bot, let whose, let extended):
+            let (bots, agent) = try namedBot(bot, of: whose)
+            try bots.setExtendedAccess(extended, of: agent)
+            return HubAdminAnswer(message: extended ? "\(agent.displayName) has extended access now, and starts again with it."
+                                                    : "\(agent.displayName) runs in its sandbox now, and starts again in it.")
+        case .setArchived(let bot, let whose, let archived):
+            let (bots, agent) = try namedBot(bot, of: whose)
+            try bots.adminSetArchived(archived, of: agent)
+            return HubAdminAnswer(message: archived ? "Archived \(agent.displayName)." : "Brought back \(agent.displayName).")
+        case .deleteBot(let bot, let whose):
+            let (bots, agent) = try namedBot(bot, of: whose)
+            try bots.adminDelete(agent)
+            return HubAdminAnswer(message: "Deleted \(agent.displayName), with its workspace and conversations.")
         }
+    }
+
+    /// Bots are the Hub itself's to manage, never a device admin's.
+    private func hubBots() throws -> HubBots {
+        try checkHub("Only the Hub itself manages people's bots.")
+        guard let bots = link?.bots else { throw LinkError("This Hub keeps no bots.") }
+        return bots
+    }
+
+    private func namedBot(_ typed: String, of whose: String?) throws -> (HubBots, AgentRecord) {
+        let bots = try hubBots()
+        return (bots, try bots.adminBot(typed, of: try whose.map(person)))
     }
 }

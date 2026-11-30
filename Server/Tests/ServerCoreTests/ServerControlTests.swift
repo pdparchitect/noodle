@@ -1,5 +1,7 @@
 import Foundation
+import HubCore
 import HubWire
+import NoodleCore
 @testable import ServerCore
 import XCTest
 #if os(Windows)
@@ -180,6 +182,59 @@ import WinSDK
         XCTAssertNil(hub.access.users.first { $0.id == id })
         result = await run(["promote", "Ada"])
         XCTAssertEqual(result.code, 64)
+    }
+
+    /// noodlectl bot manages anyone's bot as its owner would in the apps: listed with whose it is, its heartbeat
+    /// turned off, archived and brought back, and deleted; extended access only where the Hub allows it.
+    func testTheAdminManagesPeoplesBotsThroughTheServer() async throws {
+        let socket = root.appendingPathComponent("noodled.sock")
+        func run(_ words: [String]) async -> (code: Int32, said: String) {
+            await Task.detached {
+                var said: [String] = []
+                let code = ServerBotCommand.run(words, socket: socket, confirm: { _ in true },
+                                                say: { said.append($0) }, complain: { said.append($0) })
+                return (code, said.joined(separator: "\n"))
+            }.value
+        }
+        let ada = try XCTUnwrap(hub.access.users.first { $0.name == "Ada" })
+        let bea = try hub.add("Bea")
+        func bot(_ name: String, of owner: HubUser) throws -> AgentRecord {
+            let agent = try hub.repository.createAgent(named: name, harnessIdentifier: "codex").agent
+            hub.access.setOwner(owner, ofBot: agent.id)
+            return agent
+        }
+        let alfred = try bot("Alfred", of: ada)
+        _ = try bot("Alfred", of: bea)
+
+        var result = await run([])
+        XCTAssertEqual(result.code, 0, result.said)
+        XCTAssertTrue(result.said.contains("Ada's") && result.said.contains("Bea's"), result.said)
+        result = await run(["heartbeat", "alfred", "off"])
+        XCTAssertEqual(result.said, "Several people's bots are called alfred; say whose with --person, or name it by its ID.")
+
+        result = await run(["heartbeat", "alfred", "off", "--person", "ada"])
+        XCTAssertEqual(result.code, 0, result.said)
+        XCTAssertFalse(hub.runtime.heartbeatConfiguration.isEnabled(for: alfred.id))
+        XCTAssertEqual(hub.access.log?.entries.last?.what, "Turned off the heartbeat of Ada's bot Alfred")
+        result = await run(["access", alfred.id.uuidString, "extended"])
+        XCTAssertEqual(result.said, "Extended access is not allowed on this Hub.")
+
+        result = await run(["archive", alfred.id.uuidString])
+        XCTAssertEqual(result.code, 0, result.said)
+        result = await run(["--person", "Ada"])
+        XCTAssertFalse(result.said.contains("Alfred"), "Archived bots are left out: \(result.said)")
+        result = await run(["--person", "Ada", "--archived"])
+        XCTAssertTrue(result.said.contains("archived"), result.said)
+        result = await run(["unarchive", alfred.id.uuidString])
+        XCTAssertEqual(result.code, 0, result.said)
+
+        result = await run(["delete", alfred.id.uuidString])
+        XCTAssertEqual(result.code, 0, result.said)
+        XCTAssertNil(try hub.repository.loadAgents().first { $0.id == alfred.id })
+        let refused = await Task.detached {
+            ServerBotCommand.run(["delete", "Alfred"], socket: socket, confirm: { _ in false }, say: { _ in }, complain: { _ in })
+        }.value
+        XCTAssertEqual(refused, 1, "Nothing is deleted without a yes")
     }
 
     func testSomeoneNotOnTheServerIsNotInvited() async {

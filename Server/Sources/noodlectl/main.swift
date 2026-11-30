@@ -17,6 +17,7 @@ COMMANDS:
   harness login <login>                 Signs the server in to a login, as the list names it: claude-code, codex,
                                         or a profile such as claude-code/Work, with the harness's own sign-in.
 \(ServerPeopleCommand.usage)
+\(ServerBotCommand.usage)
   invite <user>                         Prints a link that pairs one device for someone on the server.
                                         --qr          Also draws the link's QR code, for a phone to scan.
                                         --png <file>  Also saves the QR code as a PNG picture.
@@ -64,6 +65,8 @@ case ("invite", _):
     exit(ServerInviteCommand.run(Array(arguments.dropFirst()), socket: socket, command: "noodlectl"))
 case ("user", _):
     exit(ServerPeopleCommand.run(Array(arguments.dropFirst()), socket: socket))
+case ("bot", _):
+    exit(ServerBotCommand.run(Array(arguments.dropFirst()), socket: socket))
 case ("computer", nil), ("computer", "list"?):
     do {
         let computers = try ServerControl.computers(socket: socket)
