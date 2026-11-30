@@ -51,33 +51,6 @@ func client() throws -> ComputerClient {
     }
 }
 
-let arguments = Array(CommandLine.arguments.dropFirst())
-switch arguments.first {
-// `COMMAND --help` or `help COMMAND`: that command alone.
-case let name? where arguments.dropFirst().contains("--help") || (name == "help" && arguments.count > 1):
-    let command = name == "help" ? arguments[1] : name
-    guard let usage = ComputerClient.usage(for: command) else { fail("Unknown command \(command). Run noodle-computer help.") }
-    print(usage, terminator: "")
-case nil, "help", "--help", "-h":
-    print(ComputerClient.usage)
-case "cp":
-    do {
-        guard arguments.count == 3 else { throw ComputerBridgeError("Use noodle-computer cp FROM TO, one of them COMPUTER:PATH.") }
-        let result = try await client().copy(try ComputerCopy(arguments[1], arguments[2]))
-        let data = try JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
-        print(String(decoding: data, as: UTF8.self))
-    } catch { fail(error.localizedDescription) }
-case "mcp":
-    do {
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
-        await MCPServer(name: "noodle-computer", version: version, instructions: ComputerClient.instructions,
-                        source: ComputerMCPSource(client: try client())).run()
-    } catch { fail(error.localizedDescription) }
-default:
-    do {
-        let (operation, options) = try ComputerClient.parse(arguments)
-        let result = try await client().run(operation, options: options)
-        let data = try JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
-        print(String(decoding: data, as: UTF8.self))
-    } catch { fail(error.localizedDescription) }
-}
+// The same command line as Linux's ncomputer; only how it reaches the app is the Mac's.
+let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+exit(await ComputerCommandLine.run(Array(CommandLine.arguments.dropFirst()), name: "noodle-computer", version: version, client: client))

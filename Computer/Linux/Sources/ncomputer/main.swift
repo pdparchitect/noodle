@@ -46,32 +46,6 @@ func client() throws -> ComputerClient {
     }
 }
 
-func printJSON(_ object: [String: Any]) throws {
-    let data = try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
-    print(String(decoding: data, as: UTF8.self))
-}
-
-switch arguments.first {
-// `COMMAND --help` or `help COMMAND`: that command alone.
-case let name? where arguments.dropFirst().contains("--help") || (name == "help" && arguments.count > 1):
-    let command = name == "help" ? arguments[1] : name
-    guard let usage = ComputerClient.usage(for: command) else { fail("Unknown command \(command). Run ncomputer help.") }
-    print(usage, terminator: "")
-case nil, "help", "--help", "-h":
-    print(ComputerClient.usage + "\nOptions for every command: --config FILE (ncomputerd's file, which says where it answers).")
-case "cp":
-    do {
-        guard arguments.count == 3 else { throw ComputerBridgeError("Use ncomputer cp FROM TO, one of them COMPUTER:PATH.") }
-        try printJSON(try await client().copy(try ComputerCopy(arguments[1], arguments[2])))
-    } catch { fail(error.localizedDescription) }
-case "mcp":
-    do {
-        await MCPServer(name: "ncomputer", version: "0", instructions: ComputerClient.instructions,
-                        source: ComputerMCPSource(client: try client())).run()
-    } catch { fail(error.localizedDescription) }
-default:
-    do {
-        let (operation, options) = try ComputerClient.parse(arguments)
-        try printJSON(try await client().run(operation, options: options))
-    } catch { fail(error.localizedDescription) }
-}
+exit(await ComputerCommandLine.run(arguments, name: "ncomputer", version: "0",
+                                   help: "Options for every command: --config FILE (ncomputerd's file, which says where it answers).",
+                                   client: client))
