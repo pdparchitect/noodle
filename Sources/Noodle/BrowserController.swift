@@ -208,6 +208,8 @@ struct BrowserAssignmentPicker: View {
 
 /// Makes a browser, on this Mac or on a Noodle Hub.
 struct NewBrowserSheet: View {
+    /// Asks a Hub whether it keeps browsers before anything is filled in; nil on this Mac.
+    let check: (() async throws -> Void)?
     let create: (BrowserDraft) async throws -> RemoteBrowser
     let onCreated: (RemoteBrowser) -> Void
     @Environment(\.dismiss) private var dismiss
@@ -215,8 +217,11 @@ struct NewBrowserSheet: View {
     @State private var description = ""
     @State private var making = false
     @State private var failure: String?
+    @State private var unavailable = false
 
-    init(bot: String, create: @escaping (BrowserDraft) async throws -> RemoteBrowser, onCreated: @escaping (RemoteBrowser) -> Void) {
+    init(bot: String, check: (() async throws -> Void)? = nil, create: @escaping (BrowserDraft) async throws -> RemoteBrowser,
+         onCreated: @escaping (RemoteBrowser) -> Void) {
+        self.check = check
         self.create = create
         self.onCreated = onCreated
         _name = State(initialValue: companionName("Browser", for: bot))
@@ -230,17 +235,24 @@ struct NewBrowserSheet: View {
                 Text("New Browser").font(.headline)
                 Spacer()
                 Button("Create", action: make).buttonStyle(.sheetHeader).keyboardShortcut(.defaultAction)
-                    .disabled(making || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(making || unavailable || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }.padding(16)
             Divider()
             Form {
                 TextField("Name", text: $name)
                 TextField("Description", text: $description, prompt: Text("Optional"), axis: .vertical).lineLimit(2...3)
                 if let failure { Text(failure).font(.caption).foregroundStyle(.red) }
-            }.formStyle(.grouped).disabled(making)
+            }.formStyle(.grouped).disabled(making || unavailable)
         }
         .frame(width: 420)
         .noodleSheetSizing()
+        .task {
+            guard let check else { return }
+            do { try await check() } catch {
+                failure = error.localizedDescription
+                unavailable = true
+            }
+        }
     }
 
     private func make() {
@@ -287,7 +299,7 @@ struct HubBrowserPicker: View {
                 }
             })
         .sheet(isPresented: $creating) {
-            NewBrowserSheet(bot: bot, create: { draft in
+            NewBrowserSheet(bot: bot, check: { try await mirror.refreshBrowsers() }, create: { draft in
                 let made = try await mirror.createBrowser(LinkBrowserDraft(name: draft.name, description: draft.description,
                                                                            symbol: draft.symbol, colour: draft.colour))
                 return RemoteBrowser(id: made.id, name: made.name, description: made.description, symbol: made.symbol,

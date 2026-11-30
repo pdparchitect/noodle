@@ -13,6 +13,7 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- New Computer and New Browser for a bot on a Noodle Hub that keeps no computers or browsers, such as Noodle Server, say so and can't be filled in.
 - Edit Bot offers the efforts a Hub's model has, so a bot on a Noodle Hub or Noodle Server can be set to one from the Mac, as from iPhone and iPad.
 - Attachments saved or dragged out of a conversation are marked as downloads so macOS can apply its usual checks when they are opened.
 - Bots' Computer instructions describe each kind of computer, Windows included: its PowerShell terminals, file paths that start with the drive letter and that it needs a minute after starting, as well as what Linux, Local Mac and SSH computers offer.

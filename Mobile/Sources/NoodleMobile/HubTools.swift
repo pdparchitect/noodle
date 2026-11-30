@@ -667,6 +667,8 @@ private struct NewMachineSheet: View {
     @State private var template = ""
     @State private var working = false
     @State private var problem: String?
+    /// The Hub keeps no computers or browsers, so there is nothing to fill in.
+    @State private var unavailable = false
 
     init(chats: HubChats, agent: LinkBot, kind: HubTool) {
         self.chats = chats
@@ -687,20 +689,27 @@ private struct NewMachineSheet: View {
                 if working, kind == .computer { ProgressView("Creating…") }
                 if let problem { Text(problem).foregroundStyle(.red) }
             }
+            .disabled(unavailable)
             .navigationTitle(kind == .computer ? "New Computer" : "New Browser")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).disabled(working) }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Create", action: create).disabled(working || !canCreate)
+                    Button("Create", action: create).disabled(working || unavailable || !canCreate)
                 }
             }
             .task {
-                guard kind == .computer else { return }
                 do {
-                    templates = try await chats.computerTemplates()
-                    if let first = templates.first { template = first.id }
-                } catch { problem = error.localizedDescription }
+                    if kind == .computer {
+                        templates = try await chats.computerTemplates()
+                        if let first = templates.first { template = first.id }
+                    } else {
+                        try await chats.loadBrowsers()
+                    }
+                } catch {
+                    problem = error.localizedDescription
+                    unavailable = true
+                }
             }
         }
     }
