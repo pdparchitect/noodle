@@ -4,6 +4,7 @@
 
 ### Changed
 
+- `noodle-browser` names its commands in the singular: `tab` lists tabs, `bookmark` searches bookmarks, and `download` lists downloads or, given `--download`, copies that one. Bots call them by the same names.
 - Noodle Browser's lines in the Mac's log come under the categories `display`, until now `surface`, and `access`, until now `agents`, and error details and paths show as `<private>`.
 
 ### Fixed

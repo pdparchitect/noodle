@@ -29,7 +29,7 @@ public struct BrowserToolProvider: ToolProvider {
 
     // MARK: Tool list
 
-    static var operations: [BrowserOperation] { BrowserOperation.agentCases }
+    static var operations: [BrowserOperation] { BrowserOperation.commands(BrowserOperation.agentCases) }
 
     public func tools(context: ToolCallContext) async throws -> Data {
         try JSONSerialization.data(withJSONObject: ["tools": Self.operations.map(Self.tool)], options: [.sortedKeys])
@@ -43,7 +43,7 @@ public struct BrowserToolProvider: ToolProvider {
             required.append("browser")
         }
         if operation.needsTab || operation == .status {
-            properties["tab"] = string("Tab ID from open or tabs.")
+            properties["tab"] = string("Tab ID from open or tab.")
             if operation.needsTab { required.append("tab") }
         }
         let file: (String, String) -> [String: Any] = { ["type": "string", "format": "noodle-file", "noodle/access": $0, "description": $1] }
@@ -51,8 +51,8 @@ public struct BrowserToolProvider: ToolProvider {
             "url": string("HTTP or HTTPS URL."), "target": string("CSS selector."), "frame": string("Frame ID from the latest inspect."),
             "text": string("Text, keys or an async JavaScript function body."), "x": ["type": "number", "description": "Main-viewport x in points."],
             "y": ["type": "number", "description": "Main-viewport y in points."], "count": ["type": "integer", "description": "1 or 2 clicks."],
-            "download": string("Download ID from downloads."), "accept": ["type": "boolean", "description": "Accept or dismiss the dialog."],
-            "bookmark": string("Bookmark ID from bookmarks."), "title": string("Bookmark title."), "query": string("Search in titles and URLs."),
+            "download": string("Download ID from download."), "accept": ["type": "boolean", "description": "Accept or dismiss the dialog."],
+            "bookmark": string("Bookmark ID from bookmark."), "title": string("Bookmark title."), "query": string("Search in titles and URLs."),
             "limit": ["type": "integer", "description": "1–200 results."], "offset": ["type": "integer", "description": "Results to skip."],
             "tool": string("WebMCP tool ID from webmcp-list."), "args": ["type": "object", "description": "WebMCP tool arguments."],
             // Noodle verifies membership and does the posting; this extension only supplies the card.
@@ -62,15 +62,16 @@ public struct BrowserToolProvider: ToolProvider {
             "args-file": file("read", "UTF-8 JSON arguments in your workspace, instead of --args."),
             "source": file("read", "Workspace file to upload."), "output": file("write", "New workspace file to create.")]
         for name in operation.options { properties[name] = options[name] }
-        if operation.isFileTransfer { required.append(operation == .upload ? "source" : "output") }
+        // Naming no download lists them, with no file to write.
+        if operation.isFileTransfer, operation != .download { required.append(operation == .upload ? "source" : "output") }
         if operation == .present { required.append("conversation") }
         var tool: [String: Any] = [
-            "name": operation.rawValue, "description": BrowserToolGuidance.tool(operation),
+            "name": operation.command, "description": BrowserToolGuidance.tool(operation),
             // The broker's limit sits above the socket's so a slow launch still gets its answer.
             "_meta": ["noodle/timeout": operation.timeout + 30],
             "inputSchema": ["type": "object", "properties": properties, "required": required]]
         if operation == .list { tool["_meta"] = ["noodle/timeout": operation.timeout + 30, "noodle/resource-list": ["kind": "browser", "path": "browsers"]] }
-        if [.list, .status, .tabs, .inspect, .downloads, .history, .bookmarks, .webMCPList].contains(operation) {
+        if [.list, .status, .tabs, .inspect, .history, .bookmarks, .webMCPList].contains(operation) {
             tool["annotations"] = ["readOnlyHint": true, "idempotentHint": true]
         }
         return tool
@@ -80,10 +81,10 @@ public struct BrowserToolProvider: ToolProvider {
 
     public func call(_ tool: String, arguments: Data, files: [ToolFile], context: ToolCallContext) async throws -> Data {
         do {
-            guard let operation = BrowserOperation(rawValue: tool), Self.operations.contains(operation) else {
+            let options = try JSONSerialization.jsonObject(with: arguments) as? [String: Any] ?? [:]
+            guard let operation = BrowserOperation(command: tool, options: options.keys), BrowserOperation.agentCases.contains(operation) else {
                 throw BrowserError("Noodle Browser has no tool named \(tool).")
             }
-            let options = try JSONSerialization.jsonObject(with: arguments) as? [String: Any] ?? [:]
             var request = try Self.request(operation, options: options, files: files)
             // Noodle Browser records which bot opened a tab, to tell that bot alone when it goes unused.
             request.agentID = context.agentID

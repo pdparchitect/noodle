@@ -86,7 +86,8 @@ final class BrowserToolProviderTests: XCTestCase {
         XCTAssertEqual(provider.manifest.activation, .whenAssigned("browser"))
         let listed = try await provider.tools(context: .init(agentID: UUID(), workspace: workspace))
         let tools = try ToolDescriptor.list(mcp: listed)
-        XCTAssertEqual(Set(tools.map(\.name)), Set(BrowserOperation.agentCases.map(\.rawValue)))
+        XCTAssertEqual(Set(tools.map(\.name)), Set(BrowserOperation.commands(BrowserOperation.agentCases).map(\.command)))
+        XCTAssertTrue(Set(["tab", "bookmark", "download"]).isSubset(of: Set(tools.map(\.name))), "In the singular")
         XCTAssertEqual(tools.first { $0.name == "present" }?.conversationParameter, "conversation")
         for tool in tools {
             XCTAssertFalse(tool.description.isEmpty, tool.name)
@@ -111,7 +112,7 @@ final class BrowserToolProviderTests: XCTestCase {
     }
 
     func testUnassignedBrowsersNeverReachTheSocketAndListsAreFiltered() async throws {
-        do { _ = try await call("tabs", ["browser": secret.uuidString]); XCTFail("Expected a refusal.") } catch {}
+        do { _ = try await call("tab", ["browser": secret.uuidString]); XCTFail("Expected a refusal.") } catch {}
         XCTAssertTrue(transport.requests.isEmpty)
         transport.respond = { [mine, secret] _, _ in
             var response = BrowserResponse()

@@ -44,6 +44,27 @@ public enum BrowserOperation: String, Codable, CaseIterable, Sendable {
     /// What apps outside Noodle may call: what bots may, apart from posting into a conversation,
     /// and making, borrowing, changing and deleting browsers.
     public static var externalCases: [Self] { agentCases.filter { $0 != .present } + [.create, .borrow, .update, .delete] }
+    /// The name people, apps and bots call it by, in the singular: `download` alone lists the downloads, as
+    /// `download` naming one copies it.
+    public var command: String {
+        switch self {
+        case .tabs: "tab"
+        case .bookmarks: "bookmark"
+        case .downloads: "download"
+        default: rawValue
+        }
+    }
+    /// The operation `command` names, given the options it came with.
+    public init?(command: String, options: some Sequence<String>) {
+        if command == "download" {
+            self = options.contains("download") ? .download : .downloads
+            return
+        }
+        guard let operation = Self.allCases.first(where: { $0.command == command }) else { return nil }
+        self = operation
+    }
+    /// `cases`, each command once: listing downloads is `download` naming none.
+    public static func commands(_ cases: [Self]) -> [Self] { cases.filter { $0 != .downloads } }
     /// The options each operation takes besides the browser and tab, by their command-line names.
     public var options: [String] {
         switch self {
