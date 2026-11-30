@@ -77,7 +77,8 @@ enum ComputerToolGuidance {
           the account's home, so /workspace/a.txt is ~/workspace/a.txt; use ~/workspace
           in shell commands. present can show its screen. The main user's home and
           clipboard are not shared with it.
-        - Windows is experimental and needs macOS 27 on the host Mac. Its terminals are
+        - Windows is experimental: on a Mac it needs macOS 27, and on a Linux server
+          Noodle Computer runs it under QEMU. Its terminals are
           PowerShell consoles, through ConPTY: write PowerShell, not POSIX shell
           commands. Its transfer paths start with the drive letter, so
           /C/Users/NAME/a.txt is C:\\Users\\NAME\\a.txt. Right after it starts, calls

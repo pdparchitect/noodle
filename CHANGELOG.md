@@ -18,6 +18,7 @@ All notable changes to Noodle are documented here, following
 - Bots' Computer instructions describe each kind of computer, Windows included: its PowerShell terminals, file paths that start with the drive letter and that it needs a minute after starting, as well as what Linux, Local Mac and SSH computers offer.
 - A row in the sidebar shows when its last message came, as its place in the list does, instead of when the group was last edited.
 - Bots know a computer that is still being made or installing is busy, and are told when one assigned to them finishes installing, rather than checking on it.
+- Bots' Computer instructions say Windows also runs on a Linux Noodle Server, not only on a Mac with macOS 27.
 
 ## [0.99.0] - 2026-11-27
 

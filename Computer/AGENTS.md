@@ -61,9 +61,13 @@ The sharing is staged, so the Mac app's core changes only when someone can check
    bookkeeping until stage 3.
 2. Now. ncomputerd's kinds. Done: SSH computers, which the administrator adds with `ncomputer`, with
    terminals for bots; its dispatcher is `LinuxComputers`. Next: file transfers between accounts (the
-   Mac's staging folder needs both ends to be the same account), then Windows on QEMU (the Windows
-   guest agent and its virtio-serial ports carry over as they are), then Linux guests built from
-   `Images`. Live views come last.
+   Mac's staging folder needs both ends to be the same account; they work when noodled and ncomputerd
+   share one), then Linux guests built from `Images`. Live views come last.
+   Windows on QEMU is done: it runs Noodle Computer's agent over virtio-serial as on the Mac, with the Mac's
+   own guest files from `Resources/Windows/guest`, and every Windows computer is a thin disk on one base, as the
+   Mac clones its base. Its account is `agent`; the Mac's is still `noodle`, because its answer file is baked into
+   its base: rename it in `WindowsInstallation` the next time the Mac's `baseVersion` changes for another reason,
+   so Mac users are not made to install Windows again for a name alone.
 3. Later, once a Mac can be checked by hand. Put `ComputerStore` behind what the dispatcher needs, and
    fold the Mac's `ComputerProvider` onto ncomputerd's dispatcher, so one dispatcher serves both.
 
