@@ -237,6 +237,52 @@ import WinSDK
         XCTAssertEqual(refused, 1, "Nothing is deleted without a yes")
     }
 
+    /// noodlectl notify tells people in their conversations, as the Hub's own line, and wakes their bots with it as
+    /// the admin's notice; it says who it is for, and is in the activity log.
+    func testTheAdminsNoticeReachesPeopleInTheirConversationsAndWakesTheirBots() async throws {
+        let socket = root.appendingPathComponent("noodled.sock")
+        func run(_ words: [String]) async -> (code: Int32, said: String) {
+            await Task.detached {
+                var said: [String] = []
+                let code = ServerNoticeCommand.run(words, socket: socket, say: { said.append($0) }, complain: { said.append($0) })
+                return (code, said.joined(separator: "\n"))
+            }.value
+        }
+        let ada = try XCTUnwrap(hub.access.users.first { $0.name == "Ada" })
+        let bea = try hub.add("Bea")
+        func bot(_ name: String, of owner: HubUser) throws -> (AgentRecord, BotConversation) {
+            let made = try hub.repository.createAgent(named: name, harnessIdentifier: "codex")
+            hub.access.setOwner(owner, ofBot: made.agent.id)
+            return (made.agent, made.conversation)
+        }
+        let (alfred, adas) = try bot("Alfred", of: ada)
+        let (_, beas) = try bot("Jeeves", of: bea)
+
+        var result = await run(["Maintenance at 22:00."])
+        XCTAssertEqual(result.code, 64)
+        XCTAssertEqual(result.said, "Say who the notice is for: --bot, --group, --person or --everyone.")
+
+        result = await run(["--person", "ada", "Maintenance at 22:00."])
+        XCTAssertEqual(result.code, 0, result.said)
+        XCTAssertEqual(result.said, "Sent to 1 bot and posted in 1 conversation.")
+        let line = try XCTUnwrap(hub.repository.loadMessages(conversationID: adas.id).last)
+        XCTAssertEqual(line.author, .system)
+        XCTAssertEqual(line.body, "From this Hub's admin: Maintenance at 22:00.")
+        XCTAssertNotEqual(try hub.repository.loadMessages(conversationID: beas.id).last?.body, line.body, "Bea's are not Ada's")
+        XCTAssertEqual(hub.access.log?.entries.last?.what, "Sent a notice to Ada: Maintenance at 22:00.")
+        var notes: [String] = []
+        for _ in 0..<100 where notes.isEmpty {
+            try await Task.sleep(for: .milliseconds(20))
+            notes += try hub.repository.listWakes(agentID: alfred.id).due.map(\.note)
+        }
+        XCTAssertTrue(notes.contains { $0.contains("A notice from this Hub's admin, not a request") && $0.contains("Maintenance at 22:00.") },
+                      "Alfred is woken with it as the admin's notice: \(notes)")
+
+        result = await run(["--everyone", "Back by 23:00."])
+        XCTAssertEqual(result.said, "Sent to 2 bots and posted in 2 conversations.")
+        XCTAssertEqual(try hub.repository.loadMessages(conversationID: beas.id).last?.body, "From this Hub's admin: Back by 23:00.")
+    }
+
     func testSomeoneNotOnTheServerIsNotInvited() async {
         do {
             _ = try await invite("Zed")

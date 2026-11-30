@@ -203,6 +203,7 @@ public enum HubAdminCommand: Codable, Equatable, Sendable {
     case setAccess(bot: String, person: String?, extended: Bool)
     case setArchived(bot: String, person: String?, archived: Bool)
     case deleteBot(bot: String, person: String?)
+    case notify(HubNotice)
 }
 
 /// What an admin action did: a sentence for people, and the records it listed or changed.
@@ -279,6 +280,13 @@ extension HubAdministration {
             let (bots, agent) = try namedBot(bot, of: whose)
             try bots.adminDelete(agent)
             return HubAdminAnswer(message: "Deleted \(agent.displayName), with its workspace and conversations.")
+        case .notify(let notice):
+            let bots = try hubBots()
+            let reached = try bots.notify(notice.text, bots: try notice.bots.map { try bots.adminBot($0, of: nil) },
+                                          groups: try notice.groups.map(bots.adminGroup), people: try notice.people.map(person),
+                                          everyone: notice.everyone)
+            return HubAdminAnswer(message: "Sent to \(reached.bots) \(reached.bots == 1 ? "bot" : "bots") and posted in "
+                                  + "\(reached.conversations) \(reached.conversations == 1 ? "conversation" : "conversations").")
         }
     }
 

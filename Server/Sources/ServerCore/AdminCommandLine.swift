@@ -74,6 +74,13 @@ struct AdminWords {
         return words[index + 1]
     }
 
+    /// Every value given with `name`, which may come more than once.
+    mutating func options(_ name: String) throws -> [String] {
+        var values: [String] = []
+        while let value = try option(name) { values.append(value) }
+        return values
+    }
+
     /// What is left, when it is exactly `count` words and no options.
     func exactly(_ count: Int, _ shape: String) throws -> [String] {
         guard words.count == count, !words.contains(where: { $0.hasPrefix("--") }) else { throw Usage("Use noodlectl \(command) \(shape).") }

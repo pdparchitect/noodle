@@ -18,6 +18,7 @@ COMMANDS:
                                         or a profile such as claude-code/Work, with the harness's own sign-in.
 \(ServerPeopleCommand.usage)
 \(ServerBotCommand.usage)
+\(ServerNoticeCommand.usage)
   invite <user>                         Prints a link that pairs one device for someone on the server.
                                         --qr          Also draws the link's QR code, for a phone to scan.
                                         --png <file>  Also saves the QR code as a PNG picture.
@@ -67,6 +68,8 @@ case ("user", _):
     exit(ServerPeopleCommand.run(Array(arguments.dropFirst()), socket: socket))
 case ("bot", _):
     exit(ServerBotCommand.run(Array(arguments.dropFirst()), socket: socket))
+case ("notify", _):
+    exit(ServerNoticeCommand.run(Array(arguments.dropFirst()), socket: socket))
 case ("computer", nil), ("computer", "list"?):
     do {
         let computers = try ServerControl.computers(socket: socket)

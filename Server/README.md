@@ -191,6 +191,25 @@ access where the server allows it, archive it and bring it back, or delete it, a
 in Noodle. Name a bot by its name, adding `--person` when several people's bots share it, or by
 its ID. Its owner's devices see the change, and the server's activity log says who made it.
 
+## Telling everyone something
+
+```
+sudo -u noodled noodlectl notify --everyone "Maintenance tonight 22:00–23:00: the server restarts."
+```
+
+A notice reaches people in their conversations, as a line from the server, and wakes their bots
+with it, marked as yours rather than a request, so they can finish or save their work. Send it to
+`--everyone`, or to particular people (`--person`), groups (`--group`) or bots (`--bot`).
+
+The server keeps no schedule of its own. To warn ahead of maintenance, let cron send each notice,
+such as in `/etc/cron.d/noodled-maintenance`:
+
+```
+0 22 4 12 *  noodled  noodlectl notify --everyone "Maintenance tomorrow 22:00–23:00: the server restarts."
+0 21 5 12 *  noodled  noodlectl notify --everyone "Maintenance in an hour, 22:00–23:00."
+0 22 5 12 *  noodled  noodlectl notify --everyone "Maintenance starting now. Save your work; back by 23:00."
+```
+
 ## Lending computers
 
 When Noodle Computer runs on the same server, people make their own computers from Noodle. A
