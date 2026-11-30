@@ -13,7 +13,8 @@ import XCTest
 /// place, and a stand-in guest the agent's.
 @MainActor final class WindowsComputersTests: XCTestCase {
     private var data: URL!
-    private let peer = "uid:1000"
+    // The account running the tests, which ncomputerd takes for its administrator, as it does in CI as root.
+    private let peer = "uid:\(getuid())"
 
     override func setUp() async throws {
         data = FileManager.default.temporaryDirectory.appendingPathComponent("ncomputerd-\(UUID().uuidString)")
