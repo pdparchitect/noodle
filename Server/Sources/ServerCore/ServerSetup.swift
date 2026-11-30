@@ -60,6 +60,9 @@ public struct SetupPaths: Sendable {
 
 /// The service noodled runs as. The download carries the same file, which a test keeps identical.
 public enum ServerService {
+    /// Where the system service keeps its data and answers noodlectl, as systemd makes them for it.
+    public static let data = "/var/lib/noodled"
+    public static let socket = "/run/noodled/noodled.sock"
     public static let unit = """
     [Unit]
     Description=Noodle Server
@@ -76,6 +79,9 @@ public enum ServerService {
     # The data folder, kept for noodled alone.
     StateDirectory=noodled
     StateDirectoryMode=0700
+    # Where noodlectl reaches it, kept for noodled alone.
+    RuntimeDirectory=noodled
+    RuntimeDirectoryMode=0700
     UMask=0077
     NoNewPrivileges=yes
     # Lets noodled hold its bots to the limits in its file, in groups of their own.
@@ -250,7 +256,9 @@ public struct ServerSetup {
     static func yaml(name: String, address: String, harnesses: [(HarnessProvider, String)], admin: String) -> String {
         var lines = ["# Noodle Server's configuration, written by noodled setup. After changing it, run",
                      "# `noodlectl check`, then `sudo systemctl restart noodled`. The README explains every setting.", "",
-                     "name: \(quoted(name))"]
+                     "name: \(quoted(name))",
+                     // The system service's own places, whoever runs setup: the service runs as noodled.
+                     "data: \(ServerService.data)", "socket: \(ServerService.socket)"]
         if !address.isEmpty { lines.append("address: \(quoted(address))") }
         lines += ["", "harnesses:"] + harnesses.map { "  \($0.0.rawValue): \(quoted($0.1))" }
         lines += ["", "plans:", "  Everyone:", "    harnesses: [\(harnesses.map(\.0.rawValue).joined(separator: ", "))]"]
@@ -306,7 +314,7 @@ public struct ServerSetup {
     private func start(_ configuration: ServerConfiguration) throws {
         try runOrFail(["systemctl", "daemon-reload"])
         try runOrFail(["systemctl", "enable", "--now", "noodled"])
-        guard system.waitForServer(ServerControl.socket(in: configuration.data)) else {
+        guard system.waitForServer(configuration.socket) else {
             throw SetupError("noodled did not start. See why with: journalctl -u noodled")
         }
         let admin = configuration.users.first(where: \.isAdmin) ?? configuration.users.first

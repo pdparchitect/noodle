@@ -23,7 +23,7 @@ import WinSDK
           Ada: {}
         """)
         hub = try ServerHub(configuration: configuration, listen: { _, _, _, _ in throw LinkError("not listening") })
-        let control = ServerControl(hub: hub, data: root)
+        let control = ServerControl(hub: hub, socket: root.appendingPathComponent("noodled.sock"))
         try control.start()
         addTeardownBlock { @MainActor in control.stop() }
     }
@@ -32,10 +32,20 @@ import WinSDK
         if let root { try? FileManager.default.removeItem(at: root) }
     }
 
-    private func invite(_ name: String, data: URL? = nil) async throws -> String {
-        let data = data ?? root!
-        return try await Task.detached { try ServerControl.invite(name, data: data) }.value
+    private func invite(_ name: String, socket: URL? = nil) async throws -> String {
+        let socket = socket ?? root.appendingPathComponent("noodled.sock")
+        return try await Task.detached { try ServerControl.invite(name, socket: socket) }.value
     }
+
+    #if !os(Windows)
+    /// Whoever can reach the socket, only noodled's own account and root are answered, as ncomputerd answers only
+    /// those it serves: where the socket is no longer decides who may ask.
+    func testOnlyTheServersOwnAccountAndRootAreAnswered() {
+        XCTAssertTrue(ServerControl.answers(peer: getuid()))
+        XCTAssertTrue(ServerControl.answers(peer: 0))
+        if getuid() != 0 { XCTAssertFalse(ServerControl.answers(peer: getuid() + 1)) }
+    }
+    #endif
 
     func testAnInvitationPairsADeviceForThatPerson() async throws {
         let invitation = try LinkInvitation(text: try await invite("Ada"))
@@ -48,7 +58,7 @@ import WinSDK
     func testOnlyTheServersOwnAccountCanAsk() throws {
         #if os(Windows)
         // A named pipe there, which only this account, SYSTEM and Administrators may open.
-        let name = ServerControl.pipeName(ServerControl.socket(in: root).path)
+        let name = ServerControl.pipeName(root.appendingPathComponent("noodled.sock").path)
         let pipe = try XCTUnwrap(name.withCString(encodedAs: UTF16.self) {
             CreateFileW($0, DWORD(READ_CONTROL), 0, nil, DWORD(OPEN_EXISTING), 0, nil)
         })
@@ -78,7 +88,7 @@ import WinSDK
                           "someone else may open the control pipe")
         }
         #else
-        let permissions = try FileManager.default.attributesOfItem(atPath: ServerControl.socket(in: root).path)[.posixPermissions] as? Int
+        let permissions = try FileManager.default.attributesOfItem(atPath: root.appendingPathComponent("noodled.sock").path)[.posixPermissions] as? Int
         XCTAssertEqual(permissions, 0o600)
         #endif
     }
@@ -93,12 +103,12 @@ import WinSDK
     }
 
     func testAskingWhenTheServerIsNotRunningSaysSo() async {
-        let elsewhere = URL(fileURLWithPath: "/tmp/nd-\(UUID().uuidString.prefix(8))")
+        let elsewhere = URL(fileURLWithPath: "/tmp/nd-\(UUID().uuidString.prefix(8))/noodled.sock")
         do {
-            _ = try await invite("Ada", data: elsewhere)
+            _ = try await invite("Ada", socket: elsewhere)
             XCTFail("an invitation came from nowhere")
         } catch {
-            XCTAssertEqual(error.localizedDescription, "noodled is not running with its data in \(elsewhere.path).")
+            XCTAssertEqual(error.localizedDescription, "noodled is not running, or not answering at \(elsewhere.path).")
         }
     }
 }

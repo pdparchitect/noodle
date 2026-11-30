@@ -111,7 +111,7 @@ case "run":
                 print("noodled could not start: \(hub.link.state)")
                 exit(1)
             }
-            let asked = ServerControl(hub: hub, data: configuration.data)
+            let asked = ServerControl(hub: hub, socket: configuration.socket)
             try asked.start()
             control = asked
             print("noodled serves \(configuration.name) on port \(port), for \(configuration.users.count) \(configuration.users.count == 1 ? "user" : "users").")

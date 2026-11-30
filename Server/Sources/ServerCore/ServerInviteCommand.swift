@@ -2,9 +2,9 @@ import Foundation
 import HubWire
 
 /// `noodlectl invite <user> [--qr] [--png <file>]`: a link that pairs one device for
-/// someone on the server running with its data in `data`. Returns the exit code.
+/// someone on the server answering at `socket`. Returns the exit code.
 public enum ServerInviteCommand {
-    public static func run(_ arguments: [String], data: URL, command: String) -> Int32 {
+    public static func run(_ arguments: [String], socket: URL, command: String) -> Int32 {
         var options = arguments
         let drawsCode = options.contains("--qr")
         options.removeAll { $0 == "--qr" }
@@ -23,7 +23,7 @@ public enum ServerInviteCommand {
         }
         let user = options[0]
         do {
-            let link = try ServerControl.invite(user, data: data)
+            let link = try ServerControl.invite(user, socket: socket)
             print("Send \(user) this link. It pairs one device and works for \(Int(LinkInvitation.lifetime / 60)) minutes:\n\n\(link)")
             if drawsCode || picture != nil {
                 let code = try InvitationCode(link: link)

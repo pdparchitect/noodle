@@ -23,7 +23,7 @@ COMMANDS:
   computers return <computer>           Takes a computer back from whoever has it, and from their bots.
 
 OPTIONS:
-  --config <path>  noodled's configuration file, which says where its data is (default: \(ServerConfiguration.defaultFile.path)).
+  --config <path>  noodled's configuration file, which says where it answers (default: \(ServerConfiguration.defaultFile.path)).
 """
 
 func fail(_ message: String, code: Int32 = 1) -> Never {
@@ -47,15 +47,15 @@ case "login": exit(ServerAdminCommands.login(Array(arguments.dropFirst()), file:
 default: break
 }
 
-let data: URL
-do { data = try ServerConfiguration(contentsOf: file).data } catch { fail("\(file.path): \(error.localizedDescription)") }
+let socket: URL
+do { socket = try ServerConfiguration(contentsOf: file).socket } catch { fail("\(file.path): \(error.localizedDescription)") }
 
 switch (command, arguments.dropFirst().first) {
 case ("invite", _):
-    exit(ServerInviteCommand.run(Array(arguments.dropFirst()), data: data, command: "noodlectl"))
+    exit(ServerInviteCommand.run(Array(arguments.dropFirst()), socket: socket, command: "noodlectl"))
 case ("computers", "list"?):
     do {
-        let computers = try ServerControl.computers(data: data)
+        let computers = try ServerControl.computers(socket: socket)
         if computers.isEmpty { print("Noodle Computer lends this server no computers yet.") }
         for computer in computers {
             print("\(computer.name)\t\(computer.kind)\t\(computer.state)\t\(computer.owner.map { "\($0)'s" } ?? "nobody's")\t\(computer.id.uuidString)")
@@ -67,10 +67,10 @@ case ("computers", "lend"?):
     let user = rest[index + 1]
     rest.removeSubrange(index...index + 1)
     guard rest.count == 1 else { fail("Use noodlectl computers lend <computer> --to <user>.", code: 64) }
-    do { print(try ServerControl.lend(rest[0], to: user, data: data)) } catch { fail(error.localizedDescription) }
+    do { print(try ServerControl.lend(rest[0], to: user, socket: socket)) } catch { fail(error.localizedDescription) }
 case ("computers", "return"?):
     guard arguments.count == 3 else { fail("Use noodlectl computers return <computer>.", code: 64) }
-    do { print(try ServerControl.takeBack(arguments[2], data: data)) } catch { fail(error.localizedDescription) }
+    do { print(try ServerControl.takeBack(arguments[2], socket: socket)) } catch { fail(error.localizedDescription) }
 case ("computers", _):
     fail("Use noodlectl computers list, lend or return.", code: 64)
 default:

@@ -1,6 +1,7 @@
 import Foundation
 import NoodleCore
 @testable import ServerCore
+import TrustedFiles
 import XCTest
 
 final class ServerConfigurationTests: XCTestCase {
@@ -61,14 +62,18 @@ final class ServerConfigurationTests: XCTestCase {
         let folder = FileManager.default.homeDirectoryForCurrentUser.path + "/Library/Application Support/Noodle Server"
         XCTAssertEqual(configuration.data.path, folder + "/Data")
         XCTAssertEqual(ServerConfiguration.defaultFile.path, folder + "/noodled.yaml")
+        XCTAssertEqual(configuration.socket.path, folder + "/Data/noodled.sock")
         #elseif os(Windows)
         // On Windows too, with the account that runs it.
         let folder = URL(fileURLWithPath: ProcessInfo.processInfo.environment["LOCALAPPDATA"]!).appendingPathComponent("Noodle Server")
         XCTAssertEqual(configuration.data.standardizedFileURL.path, folder.appendingPathComponent("Data").standardizedFileURL.path)
         XCTAssertEqual(ServerConfiguration.defaultFile.path, folder.appendingPathComponent("noodled.yaml").path)
         #else
-        XCTAssertEqual(configuration.data, URL(fileURLWithPath: "/var/lib/noodled"))
-        XCTAssertEqual(ServerConfiguration.defaultFile.path, "/etc/noodled/noodled.yaml")
+        // Where ncomputerd's would be for the same account: a person's own folders, or the system's for noodled.
+        let places = ServicePlaces.current("noodled")
+        XCTAssertEqual(configuration.data, places.data)
+        XCTAssertEqual(ServerConfiguration.defaultFile, places.configuration)
+        XCTAssertEqual(configuration.socket, places.socket)
         #endif
         XCTAssertEqual(configuration.port, 38_415)
         XCTAssertNil(configuration.address)
@@ -138,6 +143,15 @@ final class ServerConfigurationTests: XCTestCase {
                        ["plans.Guests.fallback: claude-code is not one the plan lends; add it to plans.Guests.harnesses first."])
         XCTAssertEqual(try ServerConfiguration(yaml: "plans:\n  Family:\n    harnesses: [codex]\n").plans.first?.fallback, [],
                        "No fallback unless the file says")
+    }
+
+    /// The socket noodlectl reaches the server through can be anywhere the file says, as ncomputerd's can, but no
+    /// longer than a socket's path may be.
+    func testTheSocketIsWhereTheFileSaysAndFits() throws {
+        XCTAssertEqual(try ServerConfiguration(yaml: "socket: /run/noodle/noodled.sock\n").socket.path, "/run/noodle/noodled.sock")
+        let long = "/tmp/" + String(repeating: "folder/", count: 20) + "noodled.sock"
+        XCTAssertEqual(try ServerConfiguration(yaml: "socket: \(long)\n").problems(isProgram: { _ in true }),
+                       ["socket: \(long) is too long for a socket; a socket's path has at most 107 characters."])
     }
 
     func testHeartbeatsComeEveryThirtyMinutesUnlessTheFileSays() throws {

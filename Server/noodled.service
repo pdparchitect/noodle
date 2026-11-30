@@ -13,6 +13,9 @@ RestartSec=5
 # The data folder, kept for noodled alone.
 StateDirectory=noodled
 StateDirectoryMode=0700
+# Where noodlectl reaches it, kept for noodled alone.
+RuntimeDirectory=noodled
+RuntimeDirectoryMode=0700
 UMask=0077
 NoNewPrivileges=yes
 # Lets noodled hold its bots to the limits in its file, in groups of their own.

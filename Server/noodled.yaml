@@ -1,11 +1,15 @@
-# Noodle Server's configuration. After changing it, run `noodled check`, then restart the server.
+# Noodle Server's configuration. After changing it, run `noodlectl check`, then restart the server.
 
 # What devices call this server.
 name: Home Server
 
 # Where the server keeps its data; on a Mac, in Data beside this file. Only the account noodled runs
-# as may read it.
+# as may read it. On Linux, a person's own server keeps it in ~/.local/share/noodled instead.
 # data: /var/lib/noodled
+
+# Where noodlectl reaches the running server; on a Mac, in the data folder. It answers only the
+# account it runs as and root. On Linux, a person's own server answers in their runtime folder.
+# socket: /run/noodled/noodled.sock
 
 # The port devices connect to.
 # port: 38415

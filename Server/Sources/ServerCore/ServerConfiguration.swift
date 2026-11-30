@@ -83,9 +83,21 @@ public struct ServerConfiguration: Equatable, Sendable {
     public static let defaultFile = folder.appendingPathComponent("noodled.yaml")
     public static let defaultData = folder.appendingPathComponent("Data", isDirectory: true)
     #else
-    public static let defaultFile = URL(fileURLWithPath: "/etc/noodled/noodled.yaml")
-    public static let defaultData = URL(fileURLWithPath: "/var/lib/noodled")
+    /// Where ncomputerd's would be for the same account: a person's own folders for their user service, the
+    /// system's for noodled's own account and root.
+    public static let defaultFile = ServicePlaces.current("noodled").configuration
+    public static let defaultData = ServicePlaces.current("noodled").data
     #endif
+
+    /// Where noodlectl reaches the server unless the file says: on Linux where ncomputerd's socket would be for the
+    /// same account, elsewhere in the data folder.
+    static func defaultSocket(data: URL) -> URL {
+        #if os(Linux)
+        ServicePlaces.current("noodled").socket
+        #else
+        data.appendingPathComponent("noodled.sock")
+        #endif
+    }
     public static let defaultPlan = "Default"
 
     /// One of a harness's logins: its own, or one of its profiles by name, written `codex` or `codex/Work`.
@@ -100,6 +112,8 @@ public struct ServerConfiguration: Equatable, Sendable {
 
     public var name: String
     public var data: URL
+    /// Where noodlectl reaches the running server, which answers only its own account and root.
+    public var socket: URL
     public var port: UInt16
     /// Where devices away from the server's networks reach it, such as a domain, with a port when it is not `port`.
     public var address: String?
@@ -132,9 +146,10 @@ public struct ServerConfiguration: Equatable, Sendable {
         } catch {
             throw ServerConfigurationError("noodled.yaml is not valid YAML: \(error)")
         }
-        let settings = try Self.settings(root, at: "", known: ["name", "data", "port", "address", "heartbeat", "limits", "computers", "harnesses", "plans", "users"])
+        let settings = try Self.settings(root, at: "", known: ["name", "data", "socket", "port", "address", "heartbeat", "limits", "computers", "harnesses", "plans", "users"])
         name = try settings["name"].map { try Self.text($0, at: "name") } ?? Self.hostName
         data = try settings["data"].map { URL(fileURLWithPath: try Self.text($0, at: "data")) } ?? Self.defaultData
+        socket = try settings["socket"].map { URL(fileURLWithPath: try Self.text($0, at: "socket")) } ?? Self.defaultSocket(data: data)
         port = try settings["port"].map { try Self.port($0) } ?? 38_415
         address = try settings["address"].map { try Self.text($0, at: "address", expected: "expected a host name or address, with a port if it is not the server's.") }
         heartbeat = try settings["heartbeat"].map { try Self.heartbeat($0) } ?? 30
@@ -203,6 +218,10 @@ public struct ServerConfiguration: Equatable, Sendable {
         #if !os(Linux)
         if computers != nil { problems.append("computers: only Noodle Server on Linux lends computers, from ncomputerd.") }
         #endif
+        // A socket's path, with the zero ending it, fits in 108 bytes.
+        if socket.path.utf8.count > 107 {
+            problems.append("socket: \(socket.path) is too long for a socket; a socket's path has at most 107 characters.")
+        }
         if let address, LinkEndpoint(text: address, defaultPort: port) == nil {
             problems.append("address: \(address) is not a host name or address, with a port if it is not the server's.")
         }
