@@ -151,15 +151,31 @@ take out of the file keeps their bots and conversations, but can no longer use t
 ## Inviting people
 
 ```
-sudo -u noodled noodled invite Ada --qr
+sudo -u noodled noodlectl invite Ada --qr
 ```
 
-This prints a link that pairs one device for Ada and works for 15 minutes. With `--qr` it also
+`noodlectl` is the server's tool for you, its admin; it asks the running server, as its own
+account. This prints a link that pairs one device for Ada and works for 15 minutes. With `--qr` it also
 draws the link's QR code, which Noodle on a phone can scan; `--png ada.png` saves it as a picture
 to send. On a Mac, Ada chooses **Join** under Noodle Hubs in **Settings → Hub** and pastes the link.
 
 Devices on the server's network find it by themselves. For devices away from it, forward UDP
 port 38415 to the server and set `address` in the file to the name or address they can reach.
+
+## Lending computers
+
+When Noodle Computer runs on the same server, people make their own computers from Noodle. A
+computer you add yourself, such as an SSH computer added with `ncomputerctl add`, is nobody's
+until you lend it to someone:
+
+```
+sudo -u noodled noodlectl computers list
+sudo -u noodled noodlectl computers lend "Build box" --to Ada
+sudo -u noodled noodlectl computers return "Build box"
+```
+
+Once lent, the computer is Ada's as if Ada had made it: it shows in Noodle and Ada can give it to
+their bots. A computer someone already has is not lent to anyone else until you take it back.
 
 ## On a Mac
 
