@@ -94,6 +94,7 @@ private func reply(_ server: MCPServer, _ message: [String: Any]) async throws -
     }
 }
 
+#if os(macOS)
 @Suite struct ExternalConnectionTests {
     @Test func aRequestAndItsAnswerCrossTheSocket() async throws {
         let folder = URL(fileURLWithPath: "/tmp").appendingPathComponent("x-" + UUID().uuidString.prefix(8))
@@ -174,3 +175,4 @@ private func reply(_ server: MCPServer, _ message: [String: Any]) async throws -
         }
     }
 }
+#endif

@@ -1,101 +1,80 @@
 import ComputerBridge
-import ComputerCore
+import ComputerTool
 import Foundation
 import Glibc
 import NComputerKit
+import NoodleExternalTools
 
-let usage = """
-USAGE: ncomputer <command> [--config <file>] [--socket <path>]
-
-Uses the computers ncomputerd serves on this machine, as you. Name a computer by its name or its ID.
-
-COMMANDS:
-  list                     Lists the computers, with their state and ID.
-  start <computer>         Starts a computer.
-  stop <computer>          Stops a computer.
-  cp <from> <to>           Copies a file between this machine and a computer, the computer's side written as
-                           <computer>:<full path>, as Build box:/home/agent/.ssh/key or Windows:C:\\Users\\agent\\key.
-                           Never replaces a file on either side. The computer starts if it is stopped.
-
-OPTIONS:
-  --config <file>  ncomputerd's file, which says where it answers (default: \(NComputerPlaces.current.configuration.path), if there is one).
-  --socket <path>  Where ncomputerd answers, over its file.
-"""
+/// ncomputer: Noodle Computer's computers for people and agents on this machine, as commands and as an MCP server. It
+/// is the Mac's noodle-computer, the same client (ComputerTool's ComputerClient), reaching ncomputerd's socket as the
+/// account it runs as instead of the Mac app's.
 
 func fail(_ message: String) -> Never {
     FileHandle.standardError.write(Data("ncomputer: \(message)\n".utf8))
     exit(1)
 }
 
+// Where ncomputerd answers: its file's socket, or --socket; the rest is the client's.
 var arguments = Array(CommandLine.arguments.dropFirst())
 var file: URL?, givenSocket: URL?
-var words: [String] = []
-while !arguments.isEmpty {
-    let argument = arguments.removeFirst()
-    switch argument {
-    case "--config":
-        guard !arguments.isEmpty else { fail("--config needs a file.") }
-        file = URL(fileURLWithPath: arguments.removeFirst())
-    case "--socket":
-        guard !arguments.isEmpty else { fail("--socket needs a path.") }
-        givenSocket = URL(fileURLWithPath: arguments.removeFirst())
-    case "--help", "-h": print(usage); exit(0)
-    default:
-        if argument.hasPrefix("--") { fail("ncomputer has no option \(argument).\n\n\(usage)") }
-        words.append(argument)
+for option in ["--config", "--socket"] {
+    while let index = arguments.firstIndex(of: option) {
+        guard index + 1 < arguments.count else { fail("\(option) needs a value.") }
+        let value = URL(fileURLWithPath: arguments[index + 1])
+        if option == "--config" { file = value } else { givenSocket = value }
+        arguments.removeSubrange(index...(index + 1))
     }
 }
-guard let command = words.first else { print(usage); exit(0) }
 
-let socket: URL
-do { socket = try givenSocket ?? NComputerConfiguration.load(file, places: .current).socket } catch { fail(error.localizedDescription) }
-
-/// Only the account that made the socket answers: ncomputerd's own, as nobody else can write where it serves.
-let provider: uid_t = {
+func client() throws -> ComputerClient {
+    let socket = try givenSocket ?? NComputerConfiguration.load(file, places: .current).socket
+    // Only the account that made the socket answers: ncomputerd's, as nobody else can write where it serves.
     var info = stat()
     guard lstat(socket.path, &info) == 0, info.st_mode & S_IFMT == S_IFSOCK else {
-        fail("ncomputerd is not answering at \(socket.path). Is it running?")
+        throw ComputerBridgeError("ncomputerd is not answering at \(socket.path). Is it running?")
     }
-    return info.st_uid
-}()
-
-/// A folder of the person's own where files wait on their way, which only they can open.
-let client = ComputerClient(staging: {
+    let provider = info.st_uid
+    // Files wait on their way in a folder of the person's own, which only they can open.
     let runtime = ProcessInfo.processInfo.environment["XDG_RUNTIME_DIR"].flatMap { $0.isEmpty ? nil : $0 } ?? "/run/user/\(getuid())"
     let root = FileManager.default.fileExists(atPath: runtime)
         ? URL(fileURLWithPath: runtime).appendingPathComponent("ncomputer", isDirectory: true)
         : FileManager.default.temporaryDirectory.appendingPathComponent("ncomputer-\(getuid())", isDirectory: true)
-    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-    return root
-}, call: { request, staging in
-    try await ComputerConnection.call(request, socket: socket, staging: staging) { try ComputerConnection.authenticatePeer($0, users: [provider]) }
-})
-
-@MainActor func run() async throws {
-    switch command {
-    case "list":
-        let all = try await client.computers()
-        if all.isEmpty { print("No computers yet.") }
-        for computer in all { print("\(computer.name)\t\(computer.kind)\t\(computer.state)\t\(computer.id.uuidString)") }
-    case "start", "stop":
-        guard words.count == 2 else { throw ComputerError("Use ncomputer \(command) <computer>.") }
-        let target = try await client.computer(words[1])
-        if command == "start" { try await client.start(target) } else { try await client.stop(target) }
-        print("\(target.name): \(command == "start" ? "running" : "stopped").")
-    case "cp":
-        guard words.count == 3 else { throw ComputerError("Use ncomputer cp <from> <to>, one of them <computer>:<full path>.") }
-        let copy = try ComputerCopy(words[1], words[2])
-        let done = try await client.copy(copy)
-        print(copy.direction == .up ? "Copied \(done.bytes) bytes to \(done.computer.name):\(copy.path)."
-                                    : "Copied \(done.bytes) bytes from \(done.computer.name):\(copy.path) to \(done.local.path).")
-    default:
-        throw ComputerError("ncomputer has no command \(command).\n\n\(usage)")
+    return ComputerClient(environment: ProcessInfo.processInfo.environment,
+                          directory: URL(fileURLWithPath: FileManager.default.currentDirectoryPath),
+                          stagingRoot: {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        return root
+    }) { request in
+        try await ComputerConnection.call(request, socket: socket, staging: root) { try ComputerConnection.authenticatePeer($0, users: [provider]) }
     }
 }
 
-let done = DispatchSemaphore(value: 0)
-Task { @MainActor in
-    do { try await run() } catch { fail(error.localizedDescription) }
-    done.signal()
+func printJSON(_ object: [String: Any]) throws {
+    let data = try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+    print(String(decoding: data, as: UTF8.self))
 }
-while done.wait(timeout: .now()) == .timedOut { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+
+switch arguments.first {
+// `COMMAND --help` or `help COMMAND`: that command alone.
+case let name? where arguments.dropFirst().contains("--help") || (name == "help" && arguments.count > 1):
+    let command = name == "help" ? arguments[1] : name
+    guard let usage = ComputerClient.usage(for: command) else { fail("Unknown command \(command). Run ncomputer help.") }
+    print(usage, terminator: "")
+case nil, "help", "--help", "-h":
+    print(ComputerClient.usage + "\nOptions for every command: --config FILE (ncomputerd's file), --socket PATH (where it answers).")
+case "cp":
+    do {
+        guard arguments.count == 3 else { throw ComputerBridgeError("Use ncomputer cp FROM TO, one of them COMPUTER:PATH.") }
+        try printJSON(try await client().copy(try ComputerCopy(arguments[1], arguments[2])))
+    } catch { fail(error.localizedDescription) }
+case "mcp":
+    do {
+        await MCPServer(name: "ncomputer", version: "0", instructions: ComputerClient.instructions,
+                        source: ComputerMCPSource(client: try client())).run()
+    } catch { fail(error.localizedDescription) }
+default:
+    do {
+        let (operation, options) = try ComputerClient.parse(arguments)
+        try printJSON(try await client().run(operation, options: options))
+    } catch { fail(error.localizedDescription) }
+}

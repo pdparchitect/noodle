@@ -41,7 +41,7 @@ let package = Package(
         // What the app and its command-line tool share to serve apps outside Noodle.
         .target(name: "ComputerExternal", dependencies: [.product(name: "ComputerBridge", package: "Bridge"),
             .product(name: "NoodleExternalTools", package: "ExternalTools")]),
-        .executableTarget(name: "NoodleComputerCLI", dependencies: ["ComputerExternal"]),
+        .executableTarget(name: "NoodleComputerCLI", dependencies: ["ComputerExternal", .product(name: "ComputerTool", package: "Bridge")]),
         // Runs computers: Linux, macOS, Windows, SSH and Local Mac, their files and terminals, and serves
         // them to Noodle. Every app that hosts computers builds on it; Noodle Computer adds its windows.
         .target(name: "ComputerEngine", dependencies: [

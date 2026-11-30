@@ -15,6 +15,7 @@ let package = Package(
         // Linux computers' images, disks and shells, as the Mac makes them.
         .package(path: "../Containers"),
         .package(path: "../Bridge"),
+        .package(path: "../../Shared/ExternalTools"),
         .package(url: "https://github.com/apple/swift-nio.git", from: "2.86.0"),
         .package(url: "https://github.com/apple/swift-crypto.git", "3.0.0" ..< "5.0.0"),
         .package(url: "https://github.com/jpsim/Yams.git", from: "5.1.0"),
@@ -43,7 +44,8 @@ let package = Package(
         ]),
         .executableTarget(name: "ncomputerd", dependencies: ["NComputerKit", .product(name: "ComputerBridge", package: "Bridge")]),
         .executableTarget(name: "ncomputer", dependencies: [
-            "NComputerKit", .product(name: "ComputerCore", package: "Core"), .product(name: "ComputerBridge", package: "Bridge"),
+            "NComputerKit", .product(name: "ComputerBridge", package: "Bridge"), .product(name: "ComputerTool", package: "Bridge"),
+            .product(name: "NoodleExternalTools", package: "ExternalTools"),
         ]),
         .executableTarget(name: "ncomputerctl", dependencies: [
             "NComputerKit", .product(name: "ComputerService", package: "Core"), .product(name: "ComputerCore", package: "Core"),

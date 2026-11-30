@@ -1,3 +1,5 @@
+// The Mac's own: who is calling, by code signature and process ancestry, and what the person allowed.
+#if os(macOS)
 import Darwin
 import Foundation
 import Security
@@ -187,3 +189,4 @@ public final class ExternalConnectionServer: @unchecked Sendable {
 
     deinit { source?.cancel() }
 }
+#endif

@@ -359,6 +359,17 @@ enum ContainerDesktop {
 
 /// A Linux computer while it runs: its virtual machine, the workspace container in it, and clients' shells and files.
 @MainActor final class ContainerMachine: ComputerRun {
+    private var knownHome: String?
+    /// The computer's user's home, as its own shell has it.
+    func home() async throws -> String {
+        if let knownHome { return knownHome }
+        let output = ComputerOutput()
+        let result = try await run(#"printf '%s' "$HOME""#, [], output: output, timeout: 10)
+        let home = output.text()
+        guard result.code == 0, home.hasPrefix("/") else { throw ComputerBridgeError("The computer did not say where its home is.") }
+        knownHome = home
+        return home
+    }
     private let pod: LinuxPod
     private let guest: LinuxProcessConfiguration
     var onEnd: (() -> Void)?

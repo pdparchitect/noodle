@@ -108,6 +108,14 @@ import XCTest
         XCTAssertEqual(received, 9)
         XCTAssertEqual(try Data(contentsOf: staged), Data("for Linux".utf8))
 
+        // ~ is the computer's home, which the computer says.
+        upload.transferID = UUID()
+        upload.path = "~/.ssh/key.pem"
+        try Data("key".utf8).write(to: try ComputerTransferFiles.staging(root: computers.transfers, id: upload.transferID!, create: true))
+        let landed = try await computers.handle(upload, peer: peer).path
+        XCTAssertEqual(landed, "/home/agent/.ssh/key.pem")
+        XCTAssertEqual(host.files["/home/agent/.ssh/key.pem"], Data("key".utf8))
+
         var stop = start
         stop.operation = .stop
         let stopped = try await computers.handle(stop, peer: peer).computers?.first?.state
@@ -483,6 +491,7 @@ import XCTest
             return Int64(data.count)
         }
         func close() { host.stopped += 1 }
+        func home() async throws -> String { "/home/agent" }
     }
 
     final class Echo: ReplayedShell {

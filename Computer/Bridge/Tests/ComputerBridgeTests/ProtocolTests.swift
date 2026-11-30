@@ -57,8 +57,12 @@ final class ProtocolTests: XCTestCase {
             XCTAssertNil(fields["data"])
             let decoded = try JSONDecoder().decode(ComputerRequest.self, from: encoded)
             XCTAssertEqual(decoded.path, request.path); XCTAssertEqual(decoded.transferID, request.transferID)
-            for path in ["relative", "", "/a\0b", "/" + String(repeating: "x", count: 4096)] {
-                request.path = path; XCTAssertThrowsError(try request.validate())
+            for path in ["relative", "", "/a\0b", "/" + String(repeating: "x", count: 4096), "~other/file", "~file"] {
+                request.path = path; XCTAssertThrowsError(try request.validate(), path)
+            }
+            // The computer's own home, which only the computer knows.
+            for path in ["~", "~/.ssh/key.pem"] {
+                request.path = path; XCTAssertNoThrow(try request.validate(), path)
             }
             request.path = "/valid"; request.data = Data([1])
             XCTAssertThrowsError(try request.validate())

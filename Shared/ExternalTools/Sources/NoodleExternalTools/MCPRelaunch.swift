@@ -1,6 +1,10 @@
+#if canImport(Darwin)
 import Darwin
-import Foundation
 import MachO
+#else
+import Glibc
+#endif
+import Foundation
 
 /// An MCP server lives as long as its client's session, often across an update of the app that ships it. The
 /// update replaces the server's executable, and from then on the app refuses the running process, whose code no
@@ -45,10 +49,14 @@ struct MCPRelaunch: Sendable {
 
     /// The running process's own executable.
     static func current() -> MCPRelaunch? {
+        #if canImport(Darwin)
         var size: UInt32 = 0
         _ = _NSGetExecutablePath(nil, &size)
         var buffer = [CChar](repeating: 0, count: Int(size) + 1)
         guard _NSGetExecutablePath(&buffer, &size) == 0, let resolved = realpath(buffer, nil) else { return nil }
+        #else
+        guard let resolved = realpath("/proc/self/exe", nil) else { return nil }
+        #endif
         defer { free(resolved) }
         return MCPRelaunch(path: String(cString: resolved))
     }
@@ -56,8 +64,8 @@ struct MCPRelaunch: Sendable {
     static func identity(of path: String) -> Identity? {
         var info = stat()
         guard stat(path, &info) == 0 else { return nil }
-        return Identity(device: UInt64(bitPattern: Int64(info.st_dev)), inode: info.st_ino, size: info.st_size,
-                        seconds: info.st_mtimespec.tv_sec, nanoseconds: info.st_mtimespec.tv_nsec)
+        return Identity(device: UInt64(bitPattern: Int64(info.st_dev)), inode: UInt64(info.st_ino), size: Int64(info.st_size),
+                        seconds: Int(modified(info).tv_sec), nanoseconds: Int(modified(info).tv_nsec))
     }
 
     /// A new file is in the executable's place. One missing halfway through an update is not new yet.
@@ -124,4 +132,12 @@ struct MCPRelaunch: Sendable {
             data.append(contentsOf: buffer[..<count])
         }
     }
+}
+
+private func modified(_ info: stat) -> timespec {
+    #if canImport(Darwin)
+    info.st_mtimespec
+    #else
+    info.st_mtim
+    #endif
 }

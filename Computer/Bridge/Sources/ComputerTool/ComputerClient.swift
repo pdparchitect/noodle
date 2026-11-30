@@ -1,11 +1,17 @@
 import ComputerBridge
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
+import NoodleExternalTools
 
 /// The command-line tool's side of a call, for its commands and its MCP server alike: names the
 /// computer, reads and writes the caller's files, and shapes the answer. Noodle Computer decides
-/// what the caller may do.
-public struct ComputerExternalClient: Sendable {
+/// what the caller may do. One client on every system, `ncomputer`: only how it reaches Noodle Computer, and what
+/// it says about the system it runs on, differ.
+public struct ComputerClient: Sendable {
     public typealias Transport = @Sendable (ComputerRequest) async throws -> ComputerResponse
     let environment: [String: String]
     /// Where relative paths start.
@@ -17,6 +23,16 @@ public struct ComputerExternalClient: Sendable {
         self.environment = environment; self.directory = directory; self.stagingRoot = stagingRoot; self.transport = transport
     }
 
+    /// The command's name. The Mac's is still noodle-computer, until it is renamed with an alias kept (#436).
+    #if os(macOS)
+    public static let command = "noodle-computer"
+    static let here = "this Mac"
+    #else
+    public static let command = "ncomputer"
+    static let here = "this machine"
+    #endif
+
+    #if os(macOS)
     public static let instructions = """
         Noodle Computer runs Linux computers, this Mac's own Local Mac account, Windows computers and servers reached over SSH. \
         This app sees only computers it created or a person lent it. Start with list. templates and create make a Linux computer; \
@@ -37,6 +53,23 @@ public struct ComputerExternalClient: Sendable {
         shell.
         """
 
+    #else
+    public static let instructions = """
+        Noodle Computer runs Linux computers, Windows computers and servers reached over SSH on this machine. \
+        You use them as the account you run as. Start with list. templates and create make a computer; update and delete \
+        change and remove one. Pass computer as a name or ID; it may be left out when there is only one. start a stopped \
+        computer, open a terminal, then write commands and read their output from the returned offset; close each terminal you \
+        are done with, and stop the computer when it is no longer needed. terminals lists the ones you have open. upload and \
+        download move one file between this machine and an absolute path in the computer. A result's idle lists computers you \
+        started and then left unused; stop each one you no longer need.
+
+        Linux terminals run as the agent account and start in /workspace; use sudo for administrative work. \
+        Windows terminals are PowerShell; its transfer paths start with the drive letter, so /C/Users/agent/a.txt is \
+        C:\\Users\\agent\\a.txt; and right after it starts, calls answer that Windows is still starting until Noodle \
+        Computer's helper inside it connects, so try again in a minute. An SSH computer's terminals are the server's own shell.
+        """
+    #endif
+
     static func describe(_ operation: ComputerOperation) -> String {
         switch operation {
         case .list: "List the computers this app may use, with each ID, name, kind, state and description."
@@ -53,8 +86,8 @@ public struct ComputerExternalClient: Sendable {
         case .terminalResize: "Resize the terminal to --columns 1–500 and --rows 1–200."
         case .terminalClose: "Close the terminal."
         case .terminalList: "List this app's terminals on the computer: each ID, when it was opened and last used, whether a command is running and whether it has exited. Close the ones you no longer need."
-        case .fileUpload: "Copy the file at --source PATH on this Mac to the absolute --destination path in the computer."
-        case .fileDownload: "Copy the absolute --source path in the computer to --destination PATH on this Mac, a new file."
+        case .fileUpload: "Copy the file at --source PATH on \(here) to the absolute --destination path in the computer."
+        case .fileDownload: "Copy the absolute --source path in the computer to --destination PATH on \(here), a new file."
         default: ""
         }
     }
@@ -63,7 +96,7 @@ public struct ComputerExternalClient: Sendable {
 
     public static func parse(_ arguments: [String]) throws -> (ComputerOperation, [String: Any]) {
         guard let name = arguments.first, let operation = ComputerOperation.externalCases.first(where: { $0.command == name }) else {
-            throw ComputerBridgeError("Unknown command \(arguments.first ?? ""). Run noodle-computer help.")
+            throw ComputerBridgeError("Unknown command \(arguments.first ?? ""). Run \(command) help.")
         }
         let allowed = Set(accepted(operation))
         var options: [String: Any] = [:]
@@ -83,14 +116,20 @@ public struct ComputerExternalClient: Sendable {
     }
 
     public static var usage: String {
-        "Usage: noodle-computer COMMAND [OPTIONS]\n       noodle-computer mcp\n\n" + instructions + "\n\n"
+        "Usage: \(command) COMMAND [OPTIONS]\n       \(command) cp FROM TO\n       \(command) mcp\n\n" + instructions + "\n\n"
             + ComputerOperation.externalCases.map(entry).joined(separator: "\n")
+            + "\n  cp FROM TO\n      " + copyUsage
             + "\n  mcp\n      Serve these commands as MCP tools over standard input and output.\n"
     }
 
+    static let copyUsage = "Copy a file between \(here) and a computer, the computer's side written COMPUTER:PATH as scp writes a host's: "
+        + "\"Build box:key\" and \"Build box:~/key\" are in the computer's home, \"Build box:/etc/hosts\" a full path, Windows:C:\\Users\\agent\\key too; "
+        + "the computer by name or ID. Starts a stopped computer; never replaces a file on either side."
+
     /// `COMMAND --help`: that command alone; nil for a command there is not.
     public static func usage(for name: String) -> String? {
-        ComputerOperation.externalCases.first { $0.command == name }.map { "Usage: noodle-computer " + entry($0).dropFirst(2) + "\n" }
+        if name == "cp" { return "Usage: \(command) cp FROM TO\n      \(copyUsage)\n" }
+        return ComputerOperation.externalCases.first { $0.command == name }.map { "Usage: \(command) " + entry($0).dropFirst(2) + "\n" }
     }
 
     private static func entry(_ operation: ComputerOperation) -> String {
@@ -110,8 +149,8 @@ public struct ComputerExternalClient: Sendable {
                 "text": string("Text to send, followed by Enter."), "base64": string("Exact bytes to send, base64-encoded."),
                 "columns": integer("1–500."), "rows": integer("1–200."),
                 "template": string("Template ID from templates."), "name": string("Computer name."), "description": string("What the computer is for."),
-                "source": string(upload ? "Path of the file on this Mac." : "Absolute path in the computer."),
-                "destination": string(upload ? "Absolute path in the computer." : "Path of a new file on this Mac.")]
+                "source": string(upload ? "Path of the file on \(here)." : "Absolute path in the computer."),
+                "destination": string(upload ? "Absolute path in the computer." : "Path of a new file on \(here).")]
             var required: [String] = []
             if [.terminalRead, .terminalWrite, .terminalResize, .terminalClose].contains(operation) { required.append("terminal") }
             if operation == .terminalResize { required += ["columns", "rows"] }
@@ -143,6 +182,25 @@ public struct ComputerExternalClient: Sendable {
             else { result["text"] = String(decoding: bytes, as: UTF8.self) }
         }
         return result
+    }
+
+    /// `cp`: a file between this machine and a computer, through the same transfers as upload and download, after
+    /// starting the computer if it is stopped. Into a folder, a download takes the computer file's name.
+    public func copy(_ copy: ComputerCopy) async throws -> [String: Any] {
+        let id = try await computer(for: .start, named: copy.computer)
+        if let computer = try await transport(ComputerRequest(.list)).checked().computers?.first(where: { $0.id == id }), computer.state != "Running" {
+            _ = try await transport(ComputerRequest(.start, computerID: id)).checked()
+        }
+        let operation: ComputerOperation = copy.direction == .up ? .fileUpload : .fileDownload
+        var local = url(copy.local)
+        var isFolder: ObjCBool = false
+        if copy.direction == .down, FileManager.default.fileExists(atPath: local.path, isDirectory: &isFolder), isFolder.boolValue {
+            local.appendPathComponent((copy.path as NSString).lastPathComponent)
+        }
+        var request = ComputerRequest(operation, computerID: id)
+        request.path = copy.path
+        let options: [String: Any] = copy.direction == .up ? ["source": local.path, "destination": copy.path] : ["source": copy.path, "destination": local.path]
+        return try await transfer(request, options: options)
     }
 
     private func computer(for operation: ComputerOperation, named value: Any?) async throws -> UUID? {
@@ -209,22 +267,23 @@ public struct ComputerExternalClient: Sendable {
         let response: ComputerResponse
         if upload {
             let source = try ComputerTransferFiles.openSource(local)
-            defer { Darwin.close(source) }
-            let destination = Darwin.open(payload.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+            defer { close(source) }
+            let destination = open(payload.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
             guard destination >= 0 else { throw ComputerBridgeError("Cannot stage the upload.") }
             let count: Int64
-            do { defer { Darwin.close(destination) }; count = try ComputerTransferFiles.copy(source: source, destination: destination) }
+            do { defer { close(destination) }; count = try ComputerTransferFiles.copy(source: source, destination: destination) }
             response = try await transport(request).checked()
             guard response.byteCount == count else { throw ComputerBridgeError("The computer did not confirm the complete upload. Check the file before retrying.") }
         } else {
-            guard !FileManager.default.fileExists(atPath: local.path) else { throw ComputerBridgeError("\(local.path) already exists.") }
+            guard !FileManager.default.fileExists(atPath: local.path) else { throw ComputerBridgeError("\(local.path) is there already; nothing is replaced.") }
             response = try await transport(request).checked()
             guard let size = response.byteCount, size >= 0, size <= ComputerTransferFiles.limit else { throw ComputerBridgeError("The computer returned an invalid download size.") }
             let source = try ComputerTransferFiles.openSource(payload)
-            defer { Darwin.close(source) }
-            let destination = Darwin.open(local.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o644)
+            defer { close(source) }
+            // Only the person may read what they fetched: a key, perhaps.
+            let destination = open(local.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
             guard destination >= 0 else { throw ComputerBridgeError("Cannot create \(local.path).") }
-            defer { Darwin.close(destination) }
+            defer { close(destination) }
             guard try ComputerTransferFiles.copy(source: source, destination: destination) == size else {
                 try? FileManager.default.removeItem(at: local)
                 throw ComputerBridgeError("The downloaded file is incomplete.")
@@ -246,9 +305,9 @@ public struct ComputerExternalClient: Sendable {
 
 /// The client's operations as MCP tools.
 public struct ComputerMCPSource: MCPToolSource {
-    let client: ComputerExternalClient
-    public init(client: ComputerExternalClient) { self.client = client }
-    public func tools() async throws -> Data { try JSONSerialization.data(withJSONObject: ComputerExternalClient.tools(), options: [.sortedKeys]) }
+    let client: ComputerClient
+    public init(client: ComputerClient) { self.client = client }
+    public func tools() async throws -> Data { try JSONSerialization.data(withJSONObject: ComputerClient.tools(), options: [.sortedKeys]) }
     public func call(_ name: String, arguments: Data) async -> Data {
         do {
             guard let operation = ComputerOperation.externalCases.first(where: { $0.command == name }) else {

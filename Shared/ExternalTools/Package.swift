@@ -9,15 +9,21 @@ let package = Package(
     platforms: [.macOS(.v15)],
     products: [
         .library(name: "NoodleExternalTools", targets: ["NoodleExternalTools"]),
-        .library(name: "NoodleExternalToolsUI", targets: ["NoodleExternalToolsUI"]),
     ],
-    dependencies: [.package(path: "../SettingsUI")],
     targets: [
         .target(name: "NoodleExternalTools"),
-        .target(name: "NoodleExternalToolsUI", dependencies: [
-            "NoodleExternalTools", .product(name: "NoodleSettingsUI", package: "SettingsUI")]),
         .testTarget(name: "NoodleExternalToolsTests", dependencies: ["NoodleExternalTools"]),
-        .testTarget(name: "NoodleExternalToolsUITests", dependencies: ["NoodleExternalToolsUI"]),
     ],
     swiftLanguageModes: [.v6]
 )
+
+// The settings people answer in are the Mac apps'; elsewhere only the MCP server is built, as ncomputer on Linux uses it.
+#if os(macOS)
+package.products.append(.library(name: "NoodleExternalToolsUI", targets: ["NoodleExternalToolsUI"]))
+package.dependencies.append(.package(path: "../SettingsUI"))
+package.targets += [
+    .target(name: "NoodleExternalToolsUI", dependencies: [
+        "NoodleExternalTools", .product(name: "NoodleSettingsUI", package: "SettingsUI")]),
+    .testTarget(name: "NoodleExternalToolsUITests", dependencies: ["NoodleExternalToolsUI"]),
+]
+#endif

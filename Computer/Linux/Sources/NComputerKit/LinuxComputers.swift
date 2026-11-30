@@ -316,10 +316,12 @@ import SurfaceWire
             throw ComputerBridgeError("A person is using this computer right now. Try again when they're done.")
         }
         if request.operation.isFileTransfer {
-            guard let transfer = request.transferID, let path = request.path else {
+            guard let transfer = request.transferID, let asked = request.path else {
                 throw ComputerBridgeError("Missing broker file-transfer reference.")
             }
             let staging = try ComputerTransferFiles.staging(root: transfers, id: transfer, create: false)
+            // ~ is the computer's home, which only the computer knows.
+            let path = asked == "~" || asked.hasPrefix("~/") ? try await run.home() + asked.dropFirst() : asked
             var response = ComputerResponse()
             response.path = path
             response.byteCount = request.operation == .fileUpload
@@ -823,6 +825,8 @@ public enum ImageUpdate: Sendable, CustomStringConvertible {
     func upload(_ staging: URL, to path: String) async throws -> Int64
     /// Fetches the file at `path` into the staging file the client waits on; returns its size.
     func download(_ path: String, to staging: URL) async throws -> Int64
+    /// Its user's home folder, a full path as transfers take it (`/C/Users/agent` on Windows).
+    func home() async throws -> String
     func close()
     /// A Desktop's screen, once it shows.
     var surface: DesktopSurfaceConnection? { get }
@@ -834,6 +838,12 @@ extension ComputerRun {
 
 /// A computer reached over SSH: one signed-in connection, shells on its own channels and files over SFTP.
 final class SSHRun: ComputerRun {
+    /// The login's home, where SFTP starts.
+    func home() async throws -> String {
+        let sftp = try await SFTPClient.open(on: connection)
+        defer { sftp.close() }
+        return try await sftp.realpath(".")
+    }
     let connection: SSHConnection
     var onEnd: (() -> Void)?
 
@@ -862,6 +872,13 @@ final class SSHRun: ComputerRun {
 /// A Windows computer reached through Noodle Computer's agent in it, with the same shells and file transfers as the
 /// Mac's Windows computers.
 final class AgentRun: ComputerRun {
+    /// The account's home, as the agent said it: C:\Users\agent as /C/Users/agent.
+    func home() async throws -> String {
+        guard let home = agent.hello?.home, home.count >= 2, home.dropFirst().first == ":" else {
+            throw ComputerBridgeError("Windows is still starting. Try again in a minute.")
+        }
+        return "/" + home.prefix(1).uppercased() + home.dropFirst(2).replacingOccurrences(of: "\\", with: "/")
+    }
     let agent: WindowsAgent
     var onEnd: (() -> Void)?
 

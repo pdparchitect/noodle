@@ -111,6 +111,14 @@ import XCTest
         XCTAssertEqual(received, 11)
         XCTAssertEqual(try Data(contentsOf: staged), Data("for Windows".utf8))
 
+        // ~ is Windows' home, as its agent says.
+        upload.transferID = UUID()
+        upload.path = "~/key.pem"
+        try Data("key".utf8).write(to: try ComputerTransferFiles.staging(root: transfers, id: upload.transferID!, create: true))
+        let landed = try await computers.handle(upload, peer: peer).path
+        XCTAssertEqual(landed, "/C/Users/agent/key.pem")
+        XCTAssertEqual(host.files["C:\\Users\\agent\\key.pem"], Data("key".utf8))
+
         // Stopping shuts Windows down.
         var stop = start
         stop.operation = .stop
