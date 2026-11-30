@@ -50,6 +50,7 @@ let package = Package(
         .library(name: "NoodleHubClient", targets: ["NoodleHubClient"]),
         .library(name: "NoodleEnterprise", targets: ["NoodleEnterprise"]),
         .library(name: "HubCore", targets: ["HubCore"]),
+        .library(name: "HubCompanions", targets: ["HubCompanions"]),
         .library(name: "HubMac", targets: ["HubMac"]),
         .library(name: "NoodleAgentBridge", targets: ["NoodleAgentBridge"]),
         .library(name: "NoodleToolScripting", targets: ["NoodleToolScripting"]),
@@ -148,8 +149,13 @@ let package = Package(
         .target(name: "HubCore", dependencies: ["NoodleCore", "NoodleRuntime", "NoodleToolConnections", .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux, .windows])),
                                                 .product(name: "AppletBridge", package: "Protocol"),
                                                 .product(name: "HubWire", package: "HubLink")]),
+        /// What a Hub lends through companions on the same machine: computers, from Noodle Computer on a Mac or
+        /// ncomputerd on Linux.
+        .target(name: "HubCompanions", dependencies: ["HubCore", "NoodleCore", "NoodleComputerTools",
+                                                     .product(name: "ComputerBridge", package: "Bridge"),
+                                                     .product(name: "HubLink", package: "HubLink")]),
         /// HubCore on a Mac: with Noodle Computer, Browser and Applet, image generation, calls and CloudKit.
-        .target(name: "HubMac", dependencies: ["HubCore", "NoodleCore", "NoodleRuntime", "NoodleVoicePeer", "NoodleToolConnections", "NoodleAppletTools", "NoodleComputerTools", "NoodleBrowserTools", "NoodleImagesTools",
+        .target(name: "HubMac", dependencies: ["HubCore", "HubCompanions", "NoodleCore", "NoodleRuntime", "NoodleVoicePeer", "NoodleToolConnections", "NoodleAppletTools", "NoodleComputerTools", "NoodleBrowserTools", "NoodleImagesTools",
                                                .product(name: "ComputerBridge", package: "Bridge"),
                                                .product(name: "BrowserBridge", package: "BrowserProtocol"),
                                                .product(name: "AppletBridge", package: "Protocol"),
@@ -245,7 +251,17 @@ if ProcessInfo.processInfo.environment["NOODLE_APPLE_HARNESS_ONLY"] == "1" {
 
 #if os(Linux) || os(Windows)
 // Only the Hub engine builds on Linux and Windows, with the tests that run there.
-let linux: Set<String> = ["CSQLite", "NoodleCore", "NoodleToolConnections", "NoodleAgentBridge", "NoodleRuntime", "HubCore", "NoodleCorePortableTests", "NoodleToolConnectionsPortableTests"]
+var linux: Set<String> = ["CSQLite", "NoodleCore", "NoodleToolConnections", "NoodleAgentBridge", "NoodleRuntime", "HubCore", "NoodleCorePortableTests", "NoodleToolConnectionsPortableTests"]
+var linuxProducts: Set<String> = ["NoodleCore", "NoodleToolConnections", "NoodleAgentBridge", "NoodleRuntime", "HubCore"]
+#if os(Linux)
+// On Linux a Hub lends computers too, from ncomputerd.
+linux.formUnion(["NoodleComputerTools", "HubCompanions"])
+linuxProducts.insert("HubCompanions")
+#endif
 package.targets.removeAll { !linux.contains($0.name) }
-package.products.removeAll { !["NoodleCore", "NoodleToolConnections", "NoodleAgentBridge", "NoodleRuntime", "HubCore"].contains($0.name) }
+package.products.removeAll { !linuxProducts.contains($0.name) }
+#if os(Windows)
+// noodled names HubCompanions for Linux only, but the product must still exist.
+package.products.append(.library(name: "HubCompanions", targets: ["HubCore"]))
+#endif
 #endif

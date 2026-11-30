@@ -100,6 +100,28 @@ import XCTest
         XCTAssertEqual(access.users.first { $0.id == bob.id }?.isSuspended, false)
     }
 
+    /// A plan's computers in the file are the Hub plan's: how many each person keeps and which kinds they make.
+    func testPlansKeepTheComputersInTheFile() throws {
+        let access = access()
+        try apply(ServerConfiguration(yaml: """
+        plans:
+          Family:
+            computers:
+              limit: 2
+              types: [windows, shell]
+          Guests: {}
+        """), to: access)
+        let family = try XCTUnwrap(access.plans.first { $0.name == "Family" })
+        XCTAssertEqual(family.computerLimit, 2)
+        XCTAssertEqual(family.computerTypes, ["windows", "shell"])
+        let guests = try XCTUnwrap(access.plans.first { $0.name == "Guests" })
+        XCTAssertNil(guests.computerLimit)
+        XCTAssertNil(guests.computerTypes)
+        try apply(ServerConfiguration(yaml: "plans:\n  Family: {}\n  Guests: {}\n"), to: access)
+        XCTAssertNil(access.plans.first { $0.name == "Family" }?.computerLimit, "Taken out of the file, the limit goes")
+        XCTAssertNil(access.plans.first { $0.name == "Family" }?.computerTypes)
+    }
+
     func testTheDefaultPlanIsSetByItsName() throws {
         let access = access()
         try apply(try ServerConfiguration(yaml: "plans:\n  Default:\n    harnesses: [codex]\nusers:\n  Ada: {}\n"), to: access)

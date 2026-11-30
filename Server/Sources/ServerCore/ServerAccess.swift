@@ -32,6 +32,8 @@ import NoodleCore
                 access.setModels(plan.models[harness.provider].map(Set.init), for: harness, in: record)
             }
             access.setTokenLimit(plan.tokens, in: record)
+            access.setComputerLimit(plan.computers?.limit, in: record)
+            access.setComputerTypes(plan.computers?.types.map(Set.init), in: record)
         }
         for record in access.plans where !record.isDefault && !configuration.plans.contains(where: { matches(record, $0.name) }) {
             access.delete(record)

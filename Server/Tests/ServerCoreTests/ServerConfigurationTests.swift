@@ -234,6 +234,45 @@ final class ServerConfigurationTests: XCTestCase {
         }
     }
 
+    /// A plan says how many computers each person on it keeps and which kinds they make.
+    func testAPlanSaysHowManyComputersAndWhichKinds() throws {
+        let configuration = try ServerConfiguration(yaml: """
+        plans:
+          Family:
+            computers:
+              limit: 2
+              types: [windows, shell]
+          Guests: {}
+        """)
+        XCTAssertEqual(configuration.plans.first { $0.name == "Family" }?.computers,
+                       ServerConfiguration.ComputerAllowance(limit: 2, types: ["windows", "shell"]))
+        XCTAssertNil(configuration.plans.first { $0.name == "Guests" }?.computers)
+        XCTAssertThrowsError(try ServerConfiguration(yaml: "plans:\n  Family:\n    computers:\n      limit: 0\n")) {
+            XCTAssertEqual($0.localizedDescription, "plans.Family.computers.limit: expected a number above 0.")
+        }
+        XCTAssertThrowsError(try ServerConfiguration(yaml: "plans:\n  Family:\n    computers:\n      kinds: [shell]\n")) {
+            XCTAssertEqual($0.localizedDescription, "plans.Family.computers.kinds: noodled has no such setting.")
+        }
+    }
+
+    /// Computers come from Noodle Computer on the same machine, ncomputerd, once the file asks for them.
+    func testComputersComeFromNoodleComputerOnceTheFileAsks() throws {
+        XCTAssertNil(try ServerConfiguration(yaml: "name: Box\n").computers)
+        let defaults = try XCTUnwrap(try ServerConfiguration(yaml: "computers: {}\n").computers)
+        XCTAssertEqual(defaults.socket, URL(fileURLWithPath: "/run/ncomputerd/ncomputerd.sock"))
+        XCTAssertEqual(defaults.account, "ncomputerd")
+        XCTAssertEqual(try ServerConfiguration(yaml: "computers:\n").computers, defaults)
+        XCTAssertEqual(try ServerConfiguration(yaml: """
+        computers:
+          socket: /run/other/c.sock
+          account: computers
+        """).computers, ServerConfiguration.Computers(socket: URL(fileURLWithPath: "/run/other/c.sock"), account: "computers"))
+        // Files pass to ncomputerd on each transfer's connection, so there is no folder for the two to share.
+        XCTAssertThrowsError(try ServerConfiguration(yaml: "computers:\n  transfers: /srv/transfers\n")) {
+            XCTAssertEqual($0.localizedDescription, "computers.transfers: noodled has no such setting.")
+        }
+    }
+
     /// The example that ships beside noodled reads, and has no problem but the harnesses it names.
     func testTheShippedExampleIsSound() throws {
         let example = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()

@@ -1,0 +1,502 @@
+import ComputerBridge
+import ComputerCore
+import ComputerService
+import Foundation
+import Glibc
+
+/// Windows 11 for Arm under QEMU and KVM on this machine, as the windev script runs it on an Asahi Mac. The Windows
+/// and VirtIO driver discs are made once in ncomputerd's `Downloads` folder and shared by every Windows computer.
+@MainActor public final class QEMUWindows: WindowsHost {
+    private let data: URL
+    private var downloads: URL { data.appendingPathComponent("Downloads", isDirectory: true) }
+    private static let tools = ["qemu-system-aarch64", "qemu-img", "swtpm", "xorriso", "wimlib-imagex", "bsdtar", "curl", "sha1sum"]
+    /// Noodle Computer's agent for Windows and its setup, the Mac's own files.
+    private let guest: URL?
+    private static let drivers = URL(string: "https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/stable-virtio/virtio-win.iso")!
+
+    /// Where the screens of the Windows it runs are written while someone watches: somewhere in memory, as under /run.
+    let screens: URL?
+
+    public init(data: URL, guest: URL? = WindowsGuestFiles.current, screens: URL? = nil) {
+        self.data = data; self.guest = guest; self.screens = screens
+    }
+
+    /// How long a start waits for the agent, and a stop for Windows to shut down: shorter than a client waits for
+    /// either, so it hears why rather than that its connection timed out.
+    static let agentWait: Duration = .seconds(150)
+    static let shutdownWait: Duration = .seconds(140)
+
+    public func unavailable() -> String? {
+        #if !arch(arm64)
+        return "Windows computers need an Arm machine here for now."
+        #else
+        guard access("/dev/kvm", R_OK | W_OK) == 0 else { return "This machine has no KVM that Noodle Computer may use, which Windows needs." }
+        let missing = Self.tools.filter { Self.program($0) == nil }
+        guard missing.isEmpty else { return "Windows needs \(missing.joined(separator: ", ")) installed on this machine." }
+        guard guest != nil else { return "Windows needs Noodle Computer's agent for it, in windows-guest beside ncomputerd." }
+        guard WindowsFirmware.find(data: data) != nil else {
+            return "Windows needs UEFI firmware for Arm: install edk2's, or put QEMU_EFI.fd and QEMU_VARS.fd in \(data.appendingPathComponent("Firmware").path)."
+        }
+        return nil
+        #endif
+    }
+
+    public func install(_ computer: Computer, in folder: URL,
+                        progress: @escaping @MainActor (String) -> Void) async throws -> WindowsAgent {
+        guard let firmware = WindowsFirmware.find(data: data), let guest else { throw ComputerError(unavailable() ?? "Windows cannot run here.") }
+        let base = WindowsBase(folder: data.appendingPathComponent("Windows", isDirectory: true))
+        try await ensure(base, firmware: firmware, guest: guest, progress: progress)
+        let (_, drivers) = try await media(progress: progress, windows: false)
+
+        progress("Setting up Windows")
+        let machine = WindowsMachine(folder: folder, firmware: firmware, cpus: computer.cpuCount, memoryGiB: computer.memoryGiB)
+        for directory in [machine.run, machine.tpm] { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
+        // New files there, the disk among them, skip a copy-on-write file system's copying.
+        _ = try? await Self.run("chattr", ["+C", folder.path])
+        try await Self.run("qemu-img", machine.thinDisk(on: base.disk, gibibytes: computer.diskGiB))
+        try? FileManager.default.removeItem(at: machine.variables)
+        try FileManager.default.copyItem(at: base.variables, to: machine.variables)
+        // The account's password is the base's, kept for whoever needs to sign in themselves; bots use the agent.
+        if let password = FileManager.default.contents(atPath: base.password.path) {
+            FileManager.default.createFile(atPath: folder.appendingPathComponent("password").path, contents: password, attributes: [.posixPermissions: 0o600])
+        }
+        let answers = try await answersDisc(in: machine.run, guest: guest, answerFile: nil)
+        try await launch(machine, installing: .init(windows: nil, drivers: drivers, answers: answers))
+        // Windows' own first start, then the first sign-in that sets up Noodle Computer's agent.
+        let agent = try await reach(machine, within: .seconds(60 * 60))
+        try? FileManager.default.removeItem(at: answers)
+        return agent
+    }
+
+    /// Makes the base unless a current one is there; a second computer made meanwhile waits for the same one.
+    private var making: Task<Void, Error>?
+    private func ensure(_ base: WindowsBase, firmware: WindowsFirmware, guest: URL, progress: @escaping @MainActor (String) -> Void) async throws {
+        if base.isCurrent { return }
+        if let making { return try await making.value }
+        let task = Task { try await self.make(base, firmware: firmware, guest: guest, progress: progress) }
+        making = task
+        defer { making = nil }
+        try await task.value
+    }
+
+    /// Windows copied to the base's disk: Setup runs from Microsoft's disc with the answers, and QEMU stops at its
+    /// first restart, before Windows' first start.
+    private func make(_ base: WindowsBase, firmware: WindowsFirmware, guest: URL, progress: @escaping @MainActor (String) -> Void) async throws {
+        let (windows, drivers) = try await media(progress: progress, windows: true)
+        guard let windows else { throw ComputerError("Windows' install disc is missing.") }
+        progress("Installing Windows")
+        // One left making the base when ncomputerd stopped is turned off: this one starts again.
+        if isRunning(in: base.staging) {
+            try? await QEMUMonitor.send(base.staging.appendingPathComponent("run/qmp.sock"), "quit")
+            if let pid = Self.number(in: base.staging.appendingPathComponent("run/qemu.pid")) { kill(pid_t(pid), SIGKILL) }
+        }
+        try? FileManager.default.removeItem(at: base.staging)
+        try FileManager.default.createDirectory(at: base.staging, withIntermediateDirectories: true)
+        let machine = WindowsMachine(folder: base.staging, firmware: firmware, cpus: min(6, max(2, ProcessInfo.processInfo.activeProcessorCount)), memoryGiB: 8)
+        for directory in [machine.run, machine.tpm] { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
+        _ = try? await Self.run("chattr", ["+C", base.folder.path])
+        try FileManager.default.copyItem(at: firmware.variables, to: machine.variables)
+        try await Self.run("qemu-img", ["create", "-q", "-f", "qcow2", machine.disk.path, "128G"])
+        let password = Self.password()
+        guard FileManager.default.createFile(atPath: base.password.path, contents: Data(password.utf8), attributes: [.posixPermissions: 0o600]) else {
+            throw ComputerError("Cannot keep the Windows password.")
+        }
+        let answers = try await answersDisc(in: machine.run, guest: guest, answerFile: WindowsSetup.answerFile(password: password))
+        try await launch(machine, installing: .init(windows: windows, drivers: drivers, answers: answers), stopAtRestart: true)
+        // A disc made without Microsoft's no-prompt boot file waits for a key to boot from it, for a few seconds right
+        // after the firmware starts. It is pressed then and only then: a press once Setup shows lands on its links
+        // and buttons, Cancel among them.
+        for _ in 0..<12 {
+            try? await Task.sleep(for: .seconds(1))
+            try? await QEMUMonitor.send(machine.monitor, "human-monitor-command", ["command-line": "sendkey ret"])
+        }
+        let deadline = ContinuousClock.now + .seconds(2 * 60 * 60)
+        while isRunning(in: base.staging) {
+            guard ContinuousClock.now < deadline else {
+                await stop(in: base.staging)
+                throw ComputerError("Windows did not finish copying itself in two hours.")
+            }
+            try await Task.sleep(for: .seconds(5))
+        }
+        // Stopped by itself at Setup's restart, Windows on the disk; a few gigabytes at least, not an empty disk.
+        let size = ((try? FileManager.default.attributesOfItem(atPath: machine.disk.path))?[.size] as? Int) ?? 0
+        guard size > 4 << 30 else { throw ComputerError("Windows Setup stopped before it copied Windows.") }
+        for (from, to) in [(machine.disk, base.disk), (machine.variables, base.variables)] {
+            try? FileManager.default.removeItem(at: to)
+            try FileManager.default.moveItem(at: from, to: to)
+        }
+        try base.markCurrent()
+        try? FileManager.default.removeItem(at: base.staging)
+    }
+
+    /// The disc a computer's first start reads: Noodle Computer's agent and its setup, the first sign-in's script,
+    /// and when the base is made, the answers.
+    private func answersDisc(in run: URL, guest: URL, answerFile: String?) async throws -> URL {
+        let answers = run.appendingPathComponent("answers", isDirectory: true)
+        try? FileManager.default.removeItem(at: answers)
+        try FileManager.default.createDirectory(at: answers, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: answers) }
+        if let answerFile { try answerFile.write(to: answers.appendingPathComponent("autounattend.xml"), atomically: true, encoding: .utf8) }
+        try WindowsSetup.firstLogon.write(to: answers.appendingPathComponent("noodle-setup.ps1"), atomically: true, encoding: .utf8)
+        for name in WindowsGuestFiles.names {
+            try FileManager.default.copyItem(at: guest.appendingPathComponent(name), to: answers.appendingPathComponent(name))
+        }
+        let disc = run.appendingPathComponent("answers.iso")
+        try? FileManager.default.removeItem(at: disc)
+        try await Self.run("xorriso", ["-as", "mkisofs", "-quiet", "-J", "-R", "-V", "NOODLE_SETUP", "-o", disc.path, answers.path])
+        return disc
+    }
+
+    /// A password for the account, which only someone signing in themselves would need.
+    private static func password() -> String {
+        let letters = Array("ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789")
+        return "Nd-" + String((0..<20).map { _ in letters.randomElement()! })
+    }
+
+    public func start(_ computer: Computer, in folder: URL) async throws -> WindowsAgent {
+        guard let firmware = WindowsFirmware.find(data: data) else { throw ComputerError(unavailable() ?? "Windows cannot run here.") }
+        let machine = try prepare(computer, in: folder, firmware: firmware)
+        try await launch(machine, installing: nil)
+        return try await reach(machine, within: Self.agentWait)
+    }
+
+    public func awaitInstallation(in folder: URL) async throws -> WindowsAgent {
+        guard let firmware = WindowsFirmware.find(data: data) else { throw ComputerError(unavailable() ?? "Windows cannot run here.") }
+        return try await reach(WindowsMachine(folder: folder, firmware: firmware, cpus: 1, memoryGiB: 1), within: .seconds(60 * 60))
+    }
+
+    /// The agent's version, from the source it brings, as Noodle Computer reads its own on the Mac.
+    public var agentVersion: String? {
+        guard let source = guest.flatMap({ try? String(contentsOf: $0.appendingPathComponent("NoodleAgent.cs"), encoding: .utf8) }),
+              let range = source.range(of: #"const string Version = "[0-9]+""#, options: .regularExpression) else { return nil }
+        return source[range].split(separator: "\"").dropFirst().first.map(String.init)
+    }
+
+    /// As on the Mac: the agent's source and update.ps1 go to C:\noodle, and update.ps1 builds the agent, stops the
+    /// running one and starts the new one; a source that does not build leaves the old one running.
+    public func updateAgent(_ agent: WindowsAgent) async throws {
+        guard let guest else { throw ComputerError("Noodle Computer's Windows files are missing.") }
+        for name in ["NoodleAgent.cs", "update.ps1"] {
+            let data = try Data(contentsOf: guest.appendingPathComponent(name))
+            let chunks = AsyncStream<Data> { $0.yield(data); $0.finish() }
+            _ = try await agent.write(#"C:\noodle\"# + name, from: chunks, expected: Int64(data.count))
+        }
+        // update.ps1 stops this agent, so the call ends with it.
+        _ = try? await agent.run(#"start "" /b powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File C:\noodle\update.ps1 <nul >nul 2>&1"#)
+    }
+
+    public func screen(in folder: URL) -> (any WindowsScreen)? {
+        guard let screens, isRunning(in: folder) else { return nil }
+        return QEMUScreen(monitor: folder.appendingPathComponent("run/qmp.sock"),
+                          dump: screens.appendingPathComponent("\(folder.lastPathComponent).ppm"))
+    }
+
+    public func isRunning(in folder: URL) -> Bool {
+        let run = folder.appendingPathComponent("run", isDirectory: true)
+        guard let pid = Self.number(in: run.appendingPathComponent("qemu.pid")), kill(pid_t(pid), 0) == 0,
+              let command = try? String(contentsOfFile: "/proc/\(pid)/cmdline", encoding: .utf8) else { return false }
+        return command.contains("qemu-system")
+    }
+
+    public func connect(in folder: URL) async throws -> WindowsAgent {
+        guard let firmware = WindowsFirmware.find(data: data) else { throw ComputerError(unavailable() ?? "Windows cannot run here.") }
+        // The machine's own settings do not matter to reach it: only where its sockets are.
+        return try await reach(WindowsMachine(folder: folder, firmware: firmware, cpus: 1, memoryGiB: 1), within: Self.agentWait)
+    }
+
+    /// Connects to the agent's port through QEMU's socket and waits until the agent says hello, asking it to every
+    /// few seconds, as it does not know a host connected after it did.
+    private func reach(_ machine: WindowsMachine, within limit: Duration) async throws -> WindowsAgent {
+        let deadline = ContinuousClock.now + limit
+        var agent: WindowsAgent?
+        while ContinuousClock.now < deadline {
+            guard isRunning(in: machine.folder) else { throw ComputerError("Windows stopped.") }
+            if agent == nil, let fd = Self.connectSocket(machine.agentSocket) {
+                agent = WindowsAgent(host: FileHandle(fileDescriptor: fd, closeOnDealloc: true))
+            }
+            if let agent {
+                if agent.hello != nil { return agent }
+                agent.ping()
+            }
+            try await Task.sleep(for: .seconds(3))
+        }
+        throw ComputerError("Windows is running, but Noodle Computer's agent in it did not answer. If it only just started, try again in a minute; otherwise stop the computer and start it again.")
+    }
+
+    public func stop(in folder: URL) async {
+        let run = folder.appendingPathComponent("run", isDirectory: true)
+        guard isRunning(in: folder), let pid = Self.number(in: run.appendingPathComponent("qemu.pid")) else { return }
+        let monitor = run.appendingPathComponent("qmp.sock")
+        try? await QEMUMonitor.send(monitor, "system_powerdown")
+        let deadline = ContinuousClock.now + Self.shutdownWait
+        while ContinuousClock.now < deadline {
+            if kill(pid_t(pid), 0) != 0 { return }
+            try? await Task.sleep(for: .seconds(2))
+        }
+        // Windows did not shut down in time: it is turned off.
+        try? await QEMUMonitor.send(monitor, "quit")
+        try? await Task.sleep(for: .seconds(2))
+        if kill(pid_t(pid), 0) == 0 { kill(pid_t(pid), SIGKILL) }
+    }
+
+    // MARK: Running
+
+    /// The computer's machine, with its folders and firmware variables ready.
+    private func prepare(_ computer: Computer, in folder: URL, firmware: WindowsFirmware) throws -> WindowsMachine {
+        let machine = WindowsMachine(folder: folder, firmware: firmware, cpus: computer.cpuCount, memoryGiB: computer.memoryGiB)
+        for directory in [machine.run, machine.tpm] { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
+        if !FileManager.default.fileExists(atPath: machine.variables.path) {
+            try FileManager.default.copyItem(at: firmware.variables, to: machine.variables)
+        }
+        return machine
+    }
+
+    private func launch(_ machine: WindowsMachine, installing: WindowsMachine.Installation?, stopAtRestart: Bool = false) async throws {
+        guard !isRunning(in: machine.folder) else { throw ComputerError("This computer is running already.") }
+        for stale in [machine.monitor, machine.tpmSocket, machine.agentSocket] { try? FileManager.default.removeItem(at: stale) }
+        try await Self.startInBackground("swtpm", machine.tpmArguments, log: machine.run.appendingPathComponent("swtpm.log"))
+        var command = ["qemu-system-aarch64"] + machine.arguments(installing: installing, stopAtRestart: stopAtRestart)
+        if let cores = PerformanceCores.onThisMachine(), Self.program("taskset") != nil {
+            command = ["taskset", "-c", cores.map(String.init).joined(separator: ",")] + command
+        }
+        try await Self.startInBackground(command[0], Array(command.dropFirst()), log: machine.run.appendingPathComponent("qemu.log"))
+    }
+
+    // MARK: The Windows and driver discs
+
+    /// The VirtIO drivers disc and, when `windows`, Windows 11 Pro for Arm's install disc, from `Downloads` or made
+    /// there now.
+    private func media(progress: @escaping @MainActor (String) -> Void, windows wanted: Bool) async throws -> (windows: URL?, drivers: URL) {
+        try FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: true)
+        let drivers = downloads.appendingPathComponent("virtio-win.iso")
+        if !FileManager.default.fileExists(atPath: drivers.path) {
+            progress("Downloading Windows drivers")
+            try await download(Self.drivers, to: drivers, size: nil, progress: { _ in })
+        }
+        guard wanted else { return (nil, drivers) }
+        let discs = ((try? FileManager.default.contentsOfDirectory(at: downloads, includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.pathExtension == "iso" && $0.lastPathComponent != drivers.lastPathComponent }
+        if let windows = discs.sorted(by: { $0.lastPathComponent > $1.lastPathComponent }).first { return (windows, drivers) }
+
+        progress("Downloading Windows")
+        let cabinet = downloads.appendingPathComponent("products.cab")
+        try await Self.run("curl", ["-fsSL", "-o", cabinet.path, WindowsCatalog.productsURL.absoluteString])
+        let catalogue = try await Self.output("bsdtar", ["-xOf", cabinet.path, "products.xml"])
+        try? FileManager.default.removeItem(at: cabinet)
+        let image = try WindowsCatalog.armProfessional(in: catalogue)
+        let esd = downloads.appendingPathComponent(image.fileName)
+        if !FileManager.default.fileExists(atPath: esd.path) {
+            let partial = downloads.appendingPathComponent(image.fileName + ".part")
+            try await download(image.url, to: partial, size: image.size) { percent in progress("Downloading Windows \(percent)%") }
+            progress("Checking the Windows download")
+            let sum = String(decoding: try await Self.output("sha1sum", [partial.path]), as: UTF8.self).prefix(40)
+            guard sum == image.sha1 else {
+                try? FileManager.default.removeItem(at: partial)
+                throw ComputerError("The Windows download did not match Microsoft's checksum.")
+            }
+            try FileManager.default.moveItem(at: partial, to: esd)
+        }
+        progress("Making the Windows installer")
+        let windows = try await installDisc(from: esd)
+        try? FileManager.default.removeItem(at: esd)
+        return (windows, drivers)
+    }
+
+    /// An install disc of Windows 11 Pro from Microsoft's image: its setup files, a boot image and the Pro edition.
+    private func installDisc(from esd: URL) async throws -> URL {
+        let media = downloads.appendingPathComponent("media", isDirectory: true)
+        try? FileManager.default.removeItem(at: media)
+        try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: media) }
+        let info = String(decoding: try await Self.output("wimlib-imagex", ["info", esd.path]), as: UTF8.self)
+        let count = info.split(separator: "\n").first { $0.hasPrefix("Image Count:") }.flatMap { Int($0.split(separator: ":").last!.trimmingCharacters(in: .whitespaces)) } ?? 0
+        var professional: Int?
+        for index in stride(from: 4, through: count, by: 1) {
+            let image = String(decoding: try await Self.output("wimlib-imagex", ["info", esd.path, "\(index)"]), as: UTF8.self)
+            if image.split(separator: "\n").contains(where: { $0.range(of: #"^Edition ?ID: *Professional$"#, options: .regularExpression) != nil }) {
+                professional = index
+                break
+            }
+        }
+        guard let professional else { throw ComputerError("Microsoft's Windows image has no Windows 11 Pro.") }
+        let sources = media.appendingPathComponent("sources")
+        try await Self.run("wimlib-imagex", ["apply", esd.path, "1", media.path])
+        try await Self.run("wimlib-imagex", ["export", esd.path, "2", sources.appendingPathComponent("boot.wim").path, "--compress=LZX"])
+        try await Self.run("wimlib-imagex", ["export", esd.path, "3", sources.appendingPathComponent("boot.wim").path, "--boot"])
+        let install = sources.appendingPathComponent("install.wim")
+        try await Self.run("wimlib-imagex", ["export", esd.path, "\(professional)", install.path, "--compress=LZX"])
+        // A CD's file system holds files under 4 GB; Setup reads a split install.swm the same.
+        if let size = (try? FileManager.default.attributesOfItem(atPath: install.path))?[.size] as? Int, size >= 4000 << 20 {
+            try await Self.run("wimlib-imagex", ["split", install.path, sources.appendingPathComponent("install.swm").path, "3800"])
+            try FileManager.default.removeItem(at: install)
+        }
+        let quiet = "efi/microsoft/boot/efisys_noprompt.bin"
+        let boot = FileManager.default.fileExists(atPath: media.appendingPathComponent(quiet).path) ? quiet : "efi/microsoft/boot/efisys.bin"
+        let disc = downloads.appendingPathComponent("Windows11-Pro-Arm64-\(esd.deletingPathExtension().lastPathComponent).iso")
+        let partial = disc.appendingPathExtension("part")
+        try await Self.run("xorriso", ["-as", "mkisofs", "-quiet", "-iso-level", "3", "-J", "-joliet-long", "-R", "-V", "WIN11_PRO_A64",
+                                       "-e", boot, "-no-emul-boot", "-o", partial.path, media.path])
+        try FileManager.default.moveItem(at: partial, to: disc)
+        return disc
+    }
+
+    /// Downloads `url` to `file`, picking up where an earlier try stopped, saying how far it got when `size` is known.
+    private func download(_ url: URL, to file: URL, size: Int64?, progress: @escaping @MainActor (Int) -> Void) async throws {
+        let partial = size == nil ? file.appendingPathExtension("part") : file
+        let watch = Task { @MainActor in
+            while !Task.isCancelled, let size, size > 0 {
+                let done = ((try? FileManager.default.attributesOfItem(atPath: partial.path))?[.size] as? Int64) ?? 0
+                progress(Int(min(99, done * 100 / size)))
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+        defer { watch.cancel() }
+        try await Self.run("curl", ["-fsSL", "-C", "-", "-o", partial.path, url.absoluteString])
+        if let size {
+            let done = ((try? FileManager.default.attributesOfItem(atPath: partial.path))?[.size] as? Int64) ?? 0
+            guard done == size else { throw ComputerError("The download is \(done) bytes, not \(size); making the computer again picks it up.") }
+        } else {
+            try FileManager.default.moveItem(at: partial, to: file)
+        }
+    }
+
+    // MARK: Programs
+
+    static func program(_ name: String) -> String? {
+        let path = ProcessInfo.processInfo.environment["PATH"] ?? "/usr/local/bin:/usr/bin:/bin"
+        return (path.split(separator: ":").map { "\($0)/\(name)" } + ["/usr/sbin/\(name)", "/sbin/\(name)"])
+            .first { access($0, X_OK) == 0 }
+    }
+
+    /// Runs a program to its end, throwing what it said when it fails.
+    @discardableResult static func run(_ name: String, _ arguments: [String]) async throws -> Data {
+        try await output(name, arguments)
+    }
+
+    static func output(_ name: String, _ arguments: [String]) async throws -> Data {
+        guard let path = program(name) else { throw ComputerError("\(name) is not installed on this machine.") }
+        return try await Task.detached {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: path)
+            process.arguments = arguments
+            let output = Pipe(), errors = Pipe()
+            process.standardOutput = output
+            process.standardError = errors
+            process.standardInput = FileHandle.nullDevice
+            try process.run()
+            let data = output.fileHandleForReading.readDataToEndOfFile()
+            let said = errors.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            guard process.terminationStatus == 0 else {
+                let message = String(decoding: said, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+                throw ComputerError("\(name) failed\(message.isEmpty ? "" : ": " + String(message.suffix(500)))")
+            }
+            return data
+        }.value
+    }
+
+    /// Starts a program that puts itself in the background and keeps running, as swtpm and QEMU do, returning once
+    /// the one that launched it is done. What they say goes to `log`: a copy left running would hold a pipe open for
+    /// ever, and reading it to its end would never end.
+    static func startInBackground(_ name: String, _ arguments: [String], log: URL) async throws {
+        guard let path = program(name) else { throw ComputerError("\(name) is not installed on this machine.") }
+        try await Task.detached {
+            // Spawned and waited for directly: Foundation's Process would wait for the copy left running too.
+            let fd = open(log.path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0o600)
+            guard fd >= 0 else { throw ComputerError("Cannot write \(log.path).") }
+            defer { close(fd) }
+            var actions = posix_spawn_file_actions_t()
+            posix_spawn_file_actions_init(&actions)
+            defer { posix_spawn_file_actions_destroy(&actions) }
+            posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
+            posix_spawn_file_actions_adddup2(&actions, fd, 1)
+            posix_spawn_file_actions_adddup2(&actions, fd, 2)
+            let words = ([path] + arguments).map { strdup($0) }
+            defer { words.forEach { free($0) } }
+            var argv = words + [nil]
+            var pid = pid_t()
+            let spawned = posix_spawn(&pid, path, &actions, nil, &argv, environ)
+            guard spawned == 0 else { throw ComputerError("Cannot start \(name) (\(spawned)).") }
+            var status: Int32 = 0
+            while waitpid(pid, &status, 0) < 0 && errno == EINTR {}
+            // Exited by itself, with a code of 0.
+            guard status & 0x7f == 0, (status >> 8) & 0xff == 0 else {
+                let said = ((try? String(contentsOf: log, encoding: .utf8)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                throw ComputerError("\(name) failed\(said.isEmpty ? "" : ": " + String(said.suffix(500)))")
+            }
+        }.value
+    }
+
+    private static func number(in file: URL) -> Int? {
+        (try? String(contentsOf: file, encoding: .utf8)).flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+    }
+
+    /// A connection to a local socket, or nil while nothing listens there.
+    static func connectSocket(_ path: URL) -> Int32? {
+        let fd = socket(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0)
+        guard fd >= 0 else { return nil }
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        let bytes = Array(path.path.utf8)
+        guard bytes.count < MemoryLayout.size(ofValue: address.sun_path) else { close(fd); return nil }
+        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: bytes) }
+        let connected = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Glibc.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+        }
+        guard connected == 0 else { close(fd); return nil }
+        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+        return fd
+    }
+}
+
+/// QEMU's monitor, QMP: one command at a time over its socket.
+enum QEMUMonitor {
+    static func send(_ socket: URL, _ command: String, _ arguments: [String: String] = [:]) async throws {
+        var message: [String: Any] = ["execute": command]
+        if !arguments.isEmpty { message["arguments"] = arguments }
+        try await execute(socket, try JSONSerialization.data(withJSONObject: message))
+    }
+
+    /// Runs one command, `message` being QMP's JSON for it.
+    static func execute(_ socket: URL, _ message: Data) async throws {
+        try await Task.detached {
+            let fd = Glibc.socket(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0)
+            guard fd >= 0 else { throw ComputerError("Cannot reach the computer's monitor.") }
+            defer { close(fd) }
+            var timeout = timeval(tv_sec: 10, tv_usec: 0)
+            setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+            var address = sockaddr_un()
+            address.sun_family = sa_family_t(AF_UNIX)
+            let path = Array(socket.path.utf8)
+            guard path.count < MemoryLayout.size(ofValue: address.sun_path) else { throw ComputerError("The monitor's path is too long.") }
+            withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: path) }
+            let connected = withUnsafePointer(to: &address) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+            }
+            guard connected == 0 else { throw ComputerError("Cannot reach the computer's monitor.") }
+            func line() -> Data {
+                var data = Data(), byte: UInt8 = 0
+                while read(fd, &byte, 1) == 1, byte != 10 { data.append(byte) }
+                return data
+            }
+            func say(_ object: [String: Any]) throws {
+                var data = try JSONSerialization.data(withJSONObject: object)
+                data.append(10)
+                _ = data.withUnsafeBytes { write(fd, $0.baseAddress, data.count) }
+            }
+            _ = line()
+            try say(["execute": "qmp_capabilities"])
+            _ = line()
+            var command = message
+            command.append(10)
+            _ = command.withUnsafeBytes { write(fd, $0.baseAddress, command.count) }
+            // Events may come first; the answer is the line with a return or an error.
+            for _ in 0..<20 {
+                let reply = line()
+                guard !reply.isEmpty, let object = try? JSONSerialization.jsonObject(with: reply) as? [String: Any] else { return }
+                if let error = object["error"] as? [String: Any] { throw ComputerError("The computer's monitor said: \(error["desc"] ?? "no")") }
+                if object["return"] != nil { return }
+            }
+        }.value
+    }
+}

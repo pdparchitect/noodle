@@ -1,4 +1,8 @@
+import ComputerBridge
 import Foundation
+#if canImport(Glibc)
+import Glibc
+#endif
 import HubCore
 import HubLink
 import HubWire
@@ -43,6 +47,53 @@ import XCTest
         XCTAssertEqual(try pids(adas), "10")
         XCTAssertEqual(try pids(try hub.placement.group(forBot: bobsBot)), "max")
         XCTAssertEqual(try hub.placement.group(forBot: UUID()), cgroup.appendingPathComponent("bots/nobody", isDirectory: true))
+    }
+
+    /// With computers in the file, a person's device gets the kinds of computer their plan allows from ncomputerd,
+    /// over the socket ncomputerd's account answers.
+    func testAPersonsDeviceIsOfferedTheComputersNoodleComputerMakes() async throws {
+        let root = URL(fileURLWithPath: "/tmp/noodled-\(UUID().uuidString.prefix(8))")
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let socket = root.appendingPathComponent("c.sock")
+        let provider = try ComputerConnectionServer(socket: socket, authenticate: { try ComputerConnection.authenticatePeer($0, users: [getuid()]) }) { request, _ in
+            var response = ComputerResponse()
+            response.capabilities = ComputerCapabilities()
+            if request.operation == .templates {
+                response.templates = [.init(id: "windows", name: "Windows", description: "Windows 11", symbol: "pc"),
+                                      .init(id: "shell", name: "Shell", description: "Alpine", symbol: "terminal")]
+            }
+            return response
+        }
+        addTeardownBlock { withExtendedLifetime(provider) {} }
+        let account = try XCTUnwrap(getpwuid(getuid())).pointee.pw_name.map { String(cString: $0) } ?? ""
+        var configuration = try ServerConfiguration(yaml: """
+        data: \(root.appendingPathComponent("Data").path)
+        computers:
+          socket: \(socket.path)
+          account: \(account)
+        plans:
+          Family:
+            computers:
+              types: [windows]
+        users:
+          Ada:
+            plan: Family
+        """)
+        configuration.port = 0
+        let hub = try ServerHub(configuration: configuration, listen: QUICListener.listen(certificates: root.appendingPathComponent("Certificates")))
+        try await hub.start()
+        addTeardownBlock { await MainActor.run { hub.stop() } }
+        guard case .listening = hub.link.state else { throw XCTSkip("Could not listen: \(hub.link.state)") }
+
+        let ada = try XCTUnwrap(hub.access.users.first { $0.name == "Ada" })
+        let device = HubPairing(directory: root.appendingPathComponent("Device"), deviceName: "Mac")
+        await device.join(hub.link.invite(ada).url().absoluteString)
+        XCTAssertNil(device.error)
+        guard case .computerTemplates(let templates) = try await device.request(.computerTemplates) else { return XCTFail("no templates") }
+        XCTAssertEqual(templates.map(\.id), ["windows"], "Only the kinds Ada's plan allows")
+        guard case .computers(let computers) = try await device.request(.computers) else { return XCTFail("no computers") }
+        XCTAssertEqual(computers, [])
     }
     #endif
 

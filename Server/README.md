@@ -1,14 +1,17 @@
 # Noodle Server
 
-[![macOS 26 ZIP](https://img.shields.io/badge/macOS_26-ZIP-0A84FF?logo=apple&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-macos-arm64.zip) [![Linux arm64](https://img.shields.io/badge/Linux-arm64-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-linux-arm64.tar.gz) [![Linux x86_64](https://img.shields.io/badge/Linux-x86__64-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-linux-x86_64.tar.gz) [![Windows arm64](https://img.shields.io/badge/Windows-arm64-0078D4?logo=windows&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-windows-arm64.zip) [![Windows x86_64](https://img.shields.io/badge/Windows-x86__64-0078D4?logo=windows&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-windows-x86_64.zip)
+[![macOS 26 arm64](https://img.shields.io/badge/macOS_26-arm64-0A84FF?logo=apple&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-macos-arm64.zip) [![Linux arm64](https://img.shields.io/badge/Linux-arm64-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-linux-arm64.tar.gz) [![Linux x86_64](https://img.shields.io/badge/Linux-x86__64-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-linux-x86_64.tar.gz) [![Windows arm64](https://img.shields.io/badge/Windows-arm64-0078D4?logo=windows&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-windows-arm64.zip) [![Windows x86_64](https://img.shields.io/badge/Windows-x86__64-0078D4?logo=windows&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-windows-x86_64.zip)
 
-A Noodle Hub for Linux, the Mac and Windows. It runs bots for the people you list in one file, on the
-Claude Code and Codex you install, with your sign-ins kept on the server. Each bot works in a
-sandbox of its own, and sees nothing of the server, of you or of anyone else's bots.
+Noodle Server is [Noodle Hub](../Hub/README.md) without its window, for Linux, the Mac and
+Windows. It is the same Hub that runs in a Mac's menu bar, but you set it up in one file and run it
+with commands: on Linux as a service that starts with the machine, on a Mac or Windows in a
+Terminal or PowerShell window. It runs bots for the people you list in that file, on the Claude Code
+and Codex you install, with your sign-ins kept on the server. Each bot works in a sandbox of its
+own, and sees nothing of the server, of you or of anyone else's bots.
 
 The people you invite chat with their bots from Noodle on a Mac, Noodle Mobile and Noodle
-Terminal, as they would with a Noodle Hub. Computers, browsers, noodlets and calls stay with
-Noodle Hub on a Mac. Devices away from home are not told about new replies yet.
+Terminal, the same way as with Noodle Hub in the menu bar. Computers, browsers, noodlets and
+calls stay with Noodle Hub on a Mac. Devices away from home are not told about new replies yet.
 
 ## Quick setup
 
@@ -31,7 +34,8 @@ Code or Codex. It asks what to call the server, how devices away from home reach
 name; writes the configuration; installs the service; signs the server in to each harness; starts
 it; and prints a link and QR code that pair your first device. It asks before every change. Run
 it again on a server already set up and it keeps your configuration, or moves it aside with the
-date in its name if you choose to start over.
+date in its name if you choose to start over. On Linux other than Ubuntu and Debian, install msquic
+first, as [Other Linux distributions](#other-linux-distributions) says.
 
 The rest of this page is what setup does, for doing it by hand, and how to run the server after.
 
@@ -62,7 +66,34 @@ sudo install -D -m 644 noodled.yaml /etc/noodled/noodled.yaml
 sudo install -m 644 noodled.service /etc/systemd/system/
 ```
 
-To update, download it again, replace `/usr/local/bin/noodled` and restart the service.
+To update, download it again and replace `/usr/local/bin/noodled` and the service, then restart it:
+
+```
+sudo install -m 755 noodled /usr/local/bin/
+sudo install -m 644 noodled.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl restart noodled
+```
+
+Running `sudo noodled/noodled setup` from the new download does the same and keeps your configuration.
+
+## Other Linux distributions
+
+Noodle Server runs on any Linux with systemd. It needs the same things as on Ubuntu, under much the
+same names:
+
+- **bubblewrap**, 0.8 or later, from your distribution's packages.
+- **msquic**: from Microsoft's packages where there are some for your distribution; on Arch Linux,
+  the `msquic` package in the AUR; otherwise built from Microsoft's source. Noodle Server looks for
+  `libmsquic.so.2`.
+- **curl, libxml2 and SQLite**, which most distributions have already.
+
+Setup installs bubblewrap, and Node.js for the harnesses it installs, with apt, dnf, zypper or pacman.
+msquic it installs only on Ubuntu and Debian: elsewhere, install it first, and setup says where to get
+it if it is missing.
+
+Name each harness in the configuration by its full path, where the `noodled` account can run it. A
+harness installed under your home folder, as mise, nvm or a harness's own installer puts it, is out
+of that account's reach: install it for the whole system, or copy it to `/usr/local/bin`.
 
 ## Harnesses
 
@@ -133,7 +164,9 @@ port 38415 to the server and set `address` in the file to the name or address th
 ## On a Mac
 
 Noodle Server also runs on a Mac with Apple silicon and macOS 26 or later, in a Terminal window,
-while you are signed in to the Mac. Each bot works in a sandbox of its own there too.
+while you are signed in to the Mac. Each bot works in a sandbox of its own there too. To run the
+Hub from the menu bar instead, with computers, browsers, noodlets and calls, use
+[Noodle Hub](../Hub/README.md).
 
 Download [Noodle Server for the Mac](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-macos-arm64.zip)
 and unzip it. Install Claude Code, Codex or both with their own installers rather than npm, then

@@ -1,3 +1,4 @@
+import ComputerContainers
 import ComputerCore
 import Foundation
 
@@ -50,7 +51,7 @@ extension ComputerStore {
             session.phase = .updating
             session.updateStatus = "Checking for a new image…"
             let computer = session.computer
-            candidate = try await ContainerComputer.prepareImage(computer: computer, directory: directory,
+            candidate = try await ContainerImages.prepareImage(computer: computer, directory: directory,
                 cache: cache, previous: previous) { text, progress in
                     await MainActor.run {
                         session.updateStatus = text
@@ -65,7 +66,7 @@ extension ComputerStore {
                 verifier = runtime
                 _ = try await runtime.start(computer: computer, directory: directory, cache: cache,
                                             kernel: kernel, preparedState: candidate)
-                let check = try await runtime.execute(ContainerComputer.overlayCheckCommand)
+                let check = try await runtime.execute(ContainerImages.overlayCheckCommand)
                 guard check.contains("[Exit 0]") else { throw ComputerError("The updated writable filesystem did not start correctly.") }
                 try await runtime.stop()
                 verifier = nil
@@ -79,7 +80,7 @@ extension ComputerStore {
                     let old = directory.appendingPathComponent("Layers").appendingPathComponent(obsolete.uuidString.lowercased())
                     try? FileManager.default.removeItem(at: old)
                 }
-                if ContainerComputer.movesSystem(from: previous.directory(in: directory), to: candidate.directory(in: directory)) {
+                if ContainerImages.movesSystem(from: previous.directory(in: directory), to: candidate.directory(in: directory)) {
                     session.append("\nUpgraded the computer to an image on another system. Home folders and /workspace were kept.\n")
                     session.updateResult = "The computer image is up to date. It runs on another system now, so only home folders and /workspace were kept; install again any programs you added."
                 } else {

@@ -54,7 +54,7 @@ device, or any other harness Noodle supports.
 
 | App | What it does | Download |
 | --- | --- | --- |
-| **Pion** | AI-assisted cyber defence. | [![macOS 26 DMG](https://img.shields.io/badge/macOS_26-DMG-0A84FF?logo=apple&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/pion-latest/Pion-arm64.dmg) [![macOS 26 ZIP](https://img.shields.io/badge/macOS_26-ZIP-0A84FF?logo=apple&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/pion-latest/Pion-arm64.zip) |
+| **Pion** | AI-assisted cyber defence. | [![macOS 26 DMG](https://img.shields.io/badge/macOS_26-DMG-0A84FF?logo=apple&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/pion-latest/Pion-arm64.dmg) [![macOS 26 arm64](https://img.shields.io/badge/macOS_26-arm64-0A84FF?logo=apple&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/pion-latest/Pion-arm64.zip) |
 
 Pion needs a Mac with Apple silicon and macOS 26 or later. Open the DMG and drag Pion to
 **Applications**. Pion keeps itself up to date. To remove it, drag it from Applications to the Bin.

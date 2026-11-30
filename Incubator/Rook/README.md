@@ -55,7 +55,7 @@ device, or any other harness Noodle supports.
 
 | App | What it does | Download |
 | --- | --- | --- |
-| **Rook** | Autonomous AI red teaming. | [![macOS 26 DMG](https://img.shields.io/badge/macOS_26-DMG-B84756?logo=apple&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/rook-latest/Rook-arm64.dmg) [![macOS 26 ZIP](https://img.shields.io/badge/macOS_26-ZIP-B84756?logo=apple&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/rook-latest/Rook-arm64.zip) |
+| **Rook** | Autonomous AI red teaming. | [![macOS 26 DMG](https://img.shields.io/badge/macOS_26-DMG-B84756?logo=apple&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/rook-latest/Rook-arm64.dmg) [![macOS 26 arm64](https://img.shields.io/badge/macOS_26-arm64-B84756?logo=apple&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/rook-latest/Rook-arm64.zip) |
 
 Rook needs a Mac with Apple silicon and macOS 26 or later. Open the DMG and drag Rook to
 **Applications**. Rook keeps itself up to date. To remove it, drag it from Applications to the Bin.

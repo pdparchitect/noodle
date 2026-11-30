@@ -17,15 +17,43 @@ public struct ServerConfiguration: Equatable, Sendable {
         public var tokens: TokenLimit?
         /// What each person on the plan may use with all their bots, within the server's own limits.
         public var limits: ResourceLimits?
+        /// The computers each person on the plan may keep; nil for any, where the server lends computers.
+        public var computers: ComputerAllowance?
 
         public init(name: String, harnesses: [HarnessProvider], profiles: [HarnessProvider: [String]] = [:],
-                    models: [HarnessProvider: [String]], tokens: TokenLimit?, limits: ResourceLimits? = nil) {
+                    models: [HarnessProvider: [String]], tokens: TokenLimit?, limits: ResourceLimits? = nil,
+                    computers: ComputerAllowance? = nil) {
             self.name = name
             self.harnesses = harnesses
             self.profiles = profiles
             self.models = models
             self.tokens = tokens
             self.limits = limits
+            self.computers = computers
+        }
+    }
+
+    /// How many computers each person on a plan keeps and which kinds they make, by the names Noodle Computer gives
+    /// its kinds, such as windows or shell; nil for any.
+    public struct ComputerAllowance: Equatable, Sendable {
+        public var limit: Int?
+        public var types: [String]?
+
+        public init(limit: Int? = nil, types: [String]? = nil) {
+            self.limit = limit
+            self.types = types
+        }
+    }
+
+    /// Where Noodle Computer on this machine, ncomputerd, lends its computers: the socket it answers, and the account
+    /// it runs as, which alone the server trusts to answer there.
+    public struct Computers: Equatable, Sendable {
+        public var socket: URL
+        public var account: String
+
+        public init(socket: URL = URL(fileURLWithPath: "/run/ncomputerd/ncomputerd.sock"), account: String = "ncomputerd") {
+            self.socket = socket
+            self.account = account
         }
     }
 
@@ -72,6 +100,8 @@ public struct ServerConfiguration: Equatable, Sendable {
     public var heartbeat: Int?
     /// What all the server's bots together may use of the machine.
     public var limits: ResourceLimits?
+    /// Where the server's bots get computers; nil when it lends none.
+    public var computers: Computers?
     /// Whether any limit is set, so the server keeps its bots in groups the kernel holds to them.
     public var limitsBots: Bool { limits != nil || plans.contains { $0.limits != nil } }
 
@@ -86,13 +116,20 @@ public struct ServerConfiguration: Equatable, Sendable {
         } catch {
             throw ServerConfigurationError("noodled.yaml is not valid YAML: \(error)")
         }
-        let settings = try Self.settings(root, at: "", known: ["name", "data", "port", "address", "heartbeat", "limits", "harnesses", "plans", "users"])
+        let settings = try Self.settings(root, at: "", known: ["name", "data", "port", "address", "heartbeat", "limits", "computers", "harnesses", "plans", "users"])
         name = try settings["name"].map { try Self.text($0, at: "name") } ?? Self.hostName
         data = try settings["data"].map { URL(fileURLWithPath: try Self.text($0, at: "data")) } ?? Self.defaultData
         port = try settings["port"].map { try Self.port($0) } ?? 38_415
         address = try settings["address"].map { try Self.text($0, at: "address", expected: "expected a host name or address, with a port if it is not the server's.") }
         heartbeat = try settings["heartbeat"].map { try Self.heartbeat($0) } ?? 30
         limits = try settings["limits"].map { try Self.limits($0, at: "limits") }
+        computers = try settings["computers"].map { node in
+            let settings = try Self.settings(node, at: "computers", known: ["socket", "account"])
+            var computers = Computers()
+            if let socket = settings["socket"] { computers.socket = URL(fileURLWithPath: try Self.text(socket, at: "computers.socket")) }
+            if let account = settings["account"] { computers.account = try Self.text(account, at: "computers.account") }
+            return computers
+        }
 
         var harnesses: [HarnessProvider: String] = [:], profiles: [HarnessProvider: [String]] = [:]
         for (key, value) in try Self.named(settings["harnesses"], at: "harnesses", expected: "expected each harness by name, with the path to it.") {
@@ -113,7 +150,7 @@ public struct ServerConfiguration: Equatable, Sendable {
 
         plans = try Self.named(settings["plans"], at: "plans", expected: "expected each plan by name, with its settings.").map { name, node in
             let path = "plans.\(name)"
-            let plan = try Self.settings(node, at: path, known: ["harnesses", "models", "tokens", "limits"])
+            let plan = try Self.settings(node, at: path, known: ["harnesses", "models", "tokens", "limits", "computers"])
             var models: [HarnessProvider: [String]] = [:]
             for (key, value) in try Self.named(plan["models"], at: "\(path).models", expected: "expected the models of each harness by its name.") {
                 models[try Self.harness(key, at: "\(path).models.\(key)")] = try Self.list(value, at: "\(path).models.\(key)")
@@ -126,7 +163,8 @@ public struct ServerConfiguration: Equatable, Sendable {
             }
             return Plan(name: name, harnesses: own, profiles: lent, models: models,
                         tokens: try plan["tokens"].map { try Self.tokens($0, at: "\(path).tokens") },
-                        limits: try plan["limits"].map { try Self.limits($0, at: "\(path).limits") })
+                        limits: try plan["limits"].map { try Self.limits($0, at: "\(path).limits") },
+                        computers: try plan["computers"].map { try Self.computerAllowance($0, at: "\(path).computers") })
         }
 
         users = try Self.named(settings["users"], at: "users", expected: "expected each user by name, with their settings.").map { name, node in
@@ -142,6 +180,9 @@ public struct ServerConfiguration: Equatable, Sendable {
     /// What reads fine but cannot work on this machine, each with where it is in the file.
     public func problems(isProgram: (String) -> Bool = Self.isProgram) -> [String] {
         var problems: [String] = []
+        #if !os(Linux)
+        if computers != nil { problems.append("computers: only Noodle Server on Linux lends computers, from ncomputerd.") }
+        #endif
         if let address, LinkEndpoint(text: address, defaultPort: port) == nil {
             problems.append("address: \(address) is not a host name or address, with a port if it is not the server's.")
         }
@@ -244,6 +285,18 @@ public struct ServerConfiguration: Equatable, Sendable {
             throw ServerConfigurationError("\(path): there is no harness called \(name).")
         }
         return provider
+    }
+
+    /// A plan's `limit` on computers each person keeps, and the `types` of computer they make.
+    private static func computerAllowance(_ node: Node, at path: String) throws -> ComputerAllowance {
+        let settings = try settings(node, at: path, known: ["limit", "types"])
+        var allowance = ComputerAllowance()
+        if let limit = settings["limit"] {
+            guard let count = limit.int, count > 0 else { throw ServerConfigurationError("\(path).limit: expected a number above 0.") }
+            allowance.limit = count
+        }
+        if let types = settings["types"] { allowance.types = try list(types, at: "\(path).types") }
+        return allowance
     }
 
     /// Memory as a size, `8G` or `512M`, or a share of the machine, `50%`; and a number of processes.

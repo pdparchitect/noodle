@@ -16,6 +16,8 @@ let package = Package(
         .package(name: "Noodle", path: ".."),
         .package(path: "../Shared/HubLink"),
         .package(path: "../Shared/WindowsPOSIX"),
+        // The connection to Noodle Computer on the same machine, ncomputerd, on Linux.
+        .package(path: "../Computer/Bridge"),
         .package(url: "https://github.com/jpsim/Yams.git", from: "5.1.0"),
         .package(url: "https://github.com/apple/swift-certificates", from: "1.10.0"),
         .package(url: "https://github.com/apple/swift-crypto.git", "3.0.0" ..< "6.0.0"),
@@ -25,6 +27,8 @@ let package = Package(
     targets: [
         .target(name: "ServerCore", dependencies: [
             .product(name: "HubCore", package: "Noodle"),
+            .product(name: "HubCompanions", package: "Noodle", condition: .when(platforms: [.linux])),
+            .product(name: "ComputerBridge", package: "Bridge", condition: .when(platforms: [.linux])),
             .product(name: "NoodleCore", package: "Noodle"),
             .product(name: "NoodleToolConnections", package: "Noodle"),
             .product(name: "NoodleRuntime", package: "Noodle"),
@@ -50,6 +54,7 @@ let package = Package(
         ]),
         .testTarget(name: "ServerCoreTests", dependencies: [
             "ServerCore",
+            .product(name: "ComputerBridge", package: "Bridge", condition: .when(platforms: [.linux])),
             .target(name: "CLinuxSandbox", condition: .when(platforms: [.linux])),
             .product(name: "HubCore", package: "Noodle"),
             .product(name: "NoodleCore", package: "Noodle"),

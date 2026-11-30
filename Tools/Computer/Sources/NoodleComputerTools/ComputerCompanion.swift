@@ -1,3 +1,5 @@
+// Finding and starting Noodle Computer is the Mac's; ncomputerd on Linux is a service that is already running.
+#if canImport(AppKit)
 import AppKit
 import ComputerBridge
 import Foundation
@@ -51,3 +53,4 @@ actor ComputerCompanion {
         }
     }
 }
+#endif

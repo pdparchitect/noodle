@@ -25,7 +25,7 @@ SUITES = {
     "shared": (["Shared/Wallpaper", "Shared/SettingsUI", "Shared/LaunchChecks", "Shared/HubLink", "Shared/Surface",
                 "Shared/Brand", "Shared/ExternalTools", "Shared/Patch", "Shared/Document", "Push"], []),
     "noodle-macos27": (["", "Shared/SettingsUI"], ["scripts/build-mlx-metal.sh"]),
-    "computer": (["Computer", "Computer/LocalMac"], []),
+    "computer": (["Computer", "Computer/Core", "Computer/Containers", "Computer/LocalMac"], []),
     "applet": (["Applet"], []),
     "applet-rendering": (["Applet"], ["scripts/install-tuist.sh"]),
     "bridge": (["Computer/Bridge"], []),
@@ -38,9 +38,10 @@ SUITES = {
     # Noodle Terminal on Windows, with the Hub link over msquic it tests there too.
     "terminal-windows": (["Terminal", "Shared/HubLink"], ["scripts/test-terminal-windows.ps1", "scripts/install-swift-windows.ps1",
                                                    "scripts/fetch-msquic-windows.ps1", "scripts/windows-common.ps1"]),
-    # Noodle Server, on macOS and on Linux with the Hub engine and the wire it builds on there.
+    # Noodle Server, on macOS and on Linux with the Hub engine and the wire it builds on there, and on Linux the
+    # computer packages ncomputerd shares with Noodle Computer.
     "server": (["Server"], []),
-    "server-linux": (["", "Shared/HubLink", "Shared/Surface", "Server"], []),
+    "server-linux": (["", "Shared/HubLink", "Shared/Surface", "Server", "Computer/Bridge", "Computer/Core", "Computer/Containers", "Computer/Linux"], []),
     # Noodle Server on Windows, with the POSIX calls it makes there and the Hub link over msquic.
     "server-windows": (["", "Shared/HubLink", "Shared/Surface", "Shared/WindowsPOSIX", "Server"],
                        ["scripts/test-server-windows.ps1", "scripts/install-swift-windows.ps1", "scripts/fetch-msquic-windows.ps1",

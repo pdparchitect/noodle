@@ -12,7 +12,8 @@ case "$(uname -m)" in
 esac
 
 # The Swift runtime goes inside the program, so a server needs no Swift installed.
-build=(swift build -c release --package-path "$root/Server" --scratch-path "$root/.build/server-release"
+# The versions Package.resolved records, without rewriting it for what only a Mac builds.
+build=(swift build -c release --package-path "$root/Server" --scratch-path "$root/.build/server-release" --force-resolved-versions
        --product noodled --static-swift-stdlib)
 "${build[@]}"
 binary="$("${build[@]}" --show-bin-path)/noodled"

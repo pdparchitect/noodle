@@ -114,7 +114,7 @@ final class StorageMaintenanceTests: XCTestCase {
         let active = try await seed("example.com/active:old")
         let recovery = try await seed("example.com/recovery:old")
         _ = try await seed("example.com/unused:old")
-        _ = try await seed(ContainerComputer.initReference)
+        _ = try await seed(ContainerImages.initReference)
         var computer = ComputerTemplate.shell.makeComputer(name: "Kept")
         computer.imageReference = "example.com/active:latest"
         let directory = library.directory(for: computer.id)
@@ -143,7 +143,7 @@ final class StorageMaintenanceTests: XCTestCase {
         XCTAssertEqual(stopped.recoveryCopies, preview.recoveryCopies)
         _ = try await StorageMaintenance.clean(library: library, preview: stopped)
         let remaining = try await Set(images.list().map(\.reference))
-        XCTAssertEqual(remaining, ["example.com/active:old", ContainerComputer.initReference])
+        XCTAssertEqual(remaining, ["example.com/active:old", ContainerImages.initReference])
         let after = try ContainerDiskState.load(in: directory)
         XCTAssertEqual(after.generation, state.generation)
         XCTAssertNil(after.previousGeneration)

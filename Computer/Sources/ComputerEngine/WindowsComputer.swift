@@ -1,6 +1,7 @@
 import AppKit
 import ComputerBridge
 import ComputerCore
+import ComputerService
 import Darwin
 import ObjectiveC
 import os
@@ -8,6 +9,8 @@ import SwiftUI
 import Virtualization
 
 private let log = Logger(subsystem: ComputerAppIdentity.subsystem, category: "Windows")
+/// The same, by a name the agent's own `log` does not hide.
+private let windowsLog = log
 
 /// Owns one Windows virtual machine. Windows runs on VZ only with two things VZ does not offer publicly:
 /// emulated performance counters, without which its boot manager never finishes, and a display VZ's own
@@ -30,7 +33,7 @@ private let log = Logger(subsystem: ComputerAppIdentity.subsystem, category: "Wi
     /// Whether the agent, which Terminal and Files need, is there.
     var onAgentChange: ((Bool) -> Void)?
     private(set) var machine: VZVirtualMachine?
-    private(set) var agent = WindowsAgent()
+    private(set) var agent = WindowsAgent.logged()
     private let gpu = WindowsGPU()
     private var setUp: Bool
     private var settingUp = false
@@ -99,7 +102,7 @@ private let log = Logger(subsystem: ComputerAppIdentity.subsystem, category: "Wi
     }
 
     func start() async throws {
-        let agent = WindowsAgent()
+        let agent = WindowsAgent.logged()
         self.agent = agent
         agentConnected = false
         agent.onHello = { [weak self, weak agent] hello in
@@ -705,179 +708,23 @@ public class WindowsScreenView: NSView {
 
 // MARK: - Agent
 
-/// The Noodle agent in Windows, over the virtio-serial port "org.noodle.agent" (see Resources/Windows/guest).
-/// Replies and output arrive on the channel a request opened; a new hello means the agent restarted.
-final class WindowsAgent: @unchecked Sendable {
-    struct Hello: Decodable, Sendable {
-        let agent: String; let computer: String; let user: String; let home: String
-        /// Why the agent last lost its connection, if it did.
-        let reason: String?
-    }
-    private let lock = NSLock()
-    /// One frame at a time: a large frame goes out in pieces, which another thread's frame must not split.
-    private let writing = NSLock()
-    private let host: FileHandle
-    let guest: FileHandle
-    private var decoder = WindowsAgentFrame.Decoder()
-    private var nextChannel: UInt32 = 1
-    private var handlers: [UInt32: (WindowsAgentFrame) -> Void] = [:]
-    private var greeting: Hello?
-    private var waiters: [CheckedContinuation<Hello, Error>] = []
-    var onHello: ((Hello) -> Void)?
-
-    init() {
-        var pair: [Int32] = [0, 0]
-        socketpair(AF_UNIX, SOCK_STREAM, 0, &pair)
-        host = FileHandle(fileDescriptor: pair[0], closeOnDealloc: true)
-        guest = FileHandle(fileDescriptor: pair[1], closeOnDealloc: true)
-        host.readabilityHandler = { [weak self] handle in
-            let data = handle.availableData
-            if !data.isEmpty { self?.receive(data) }
-        }
-    }
-    deinit { host.readabilityHandler = nil }
-
-    var hello: Hello? { lock.withLock { greeting } }
-
+/// The agent's port as Virtualization attaches it: the guest's end of the shared `WindowsAgent`'s pair.
+extension WindowsAgent {
     func configuration() -> VZVirtioConsoleDeviceConfiguration {
         let port = VZVirtioConsolePortConfiguration()
         port.name = "org.noodle.agent"
-        port.attachment = VZFileHandleSerialPortAttachment(fileHandleForReading: guest, fileHandleForWriting: guest)
+        port.attachment = VZFileHandleSerialPortAttachment(fileHandleForReading: guest!, fileHandleForWriting: guest!)
         let device = VZVirtioConsoleDeviceConfiguration()
         device.ports[0] = port
         return device
     }
 
-    private func receive(_ data: Data) {
-        let frames: [WindowsAgentFrame]
-        do { frames = try lock.withLock { try decoder.append(data) } } catch {
-            lock.withLock { decoder = WindowsAgentFrame.Decoder() }
-            disconnected(error.localizedDescription)
-            return
-        }
-        for frame in frames {
-            if frame.type == 100 {
-                guard let hello = try? JSONDecoder().decode(Hello.self, from: frame.payload) else { continue }
-                // A new hello is a new agent: whatever the old one was doing is gone.
-                log.info("agent \(hello.agent, privacy: .public) hello from \(hello.computer, privacy: .public) as \(hello.user, privacy: .public)\(hello.reason.map { "; it had stopped: " + $0 } ?? "", privacy: .public)")
-                disconnected("Windows restarted.")
-                let waiting = lock.withLock { () -> [CheckedContinuation<Hello, Error>] in
-                    greeting = hello
-                    defer { waiters = [] }
-                    return waiters
-                }
-                for waiter in waiting { waiter.resume(returning: hello) }
-                onHello?(hello)
-            } else if let handler = lock.withLock({ handlers[frame.channel] }) {
-                handler(frame)
-            }
-        }
+    /// One whose log goes to this app's.
+    static func logged() -> WindowsAgent {
+        let agent = WindowsAgent()
+        agent.log = { windowsLog.info("\($0, privacy: .public)") }
+        return agent
     }
-
-    /// Fails everything waiting on the agent, as when Windows stops or restarts.
-    func disconnected(_ reason: String) {
-        log.info("agent disconnected: \(reason, privacy: .public)")
-        let pending = lock.withLock { () -> [(UInt32, (WindowsAgentFrame) -> Void)] in
-            greeting = nil
-            defer { handlers = [:] }
-            return Array(handlers)
-        }
-        for (channel, handler) in pending { handler(WindowsAgentFrame(type: 111, channel: channel, payload: Data(reason.utf8))) }
-    }
-
-    func waitForHello() async throws -> Hello {
-        try await withCheckedThrowingContinuation { continuation in
-            let ready = lock.withLock { () -> Hello? in
-                if let greeting { return greeting }
-                waiters.append(continuation)
-                return nil
-            }
-            if let ready { continuation.resume(returning: ready) }
-        }
-    }
-
-    func send(_ type: UInt8, channel: UInt32, payload: Data = Data()) {
-        let frame = WindowsAgentFrame(type: type, channel: channel, payload: payload).encoded
-        writing.withLock { host.write(frame) }
-    }
-
-    func restart() async throws {
-        _ = try await call(24)
-        // The console transport can stay open throughout a guest reboot. Invalidate the
-        // old session after the acknowledgement, then wait for the next agent's hello.
-        disconnected("Windows is restarting.")
-    }
-
-    /// Opens a channel whose frames go to `handler`, on a background queue.
-    func open(_ handler: @escaping (WindowsAgentFrame) -> Void) -> UInt32 {
-        lock.withLock {
-            let channel = nextChannel
-            nextChannel = nextChannel == UInt32.max ? 1 : nextChannel + 1
-            handlers[channel] = handler
-            return channel
-        }
-    }
-
-    func close(_ channel: UInt32) { _ = lock.withLock { handlers.removeValue(forKey: channel) } }
-
-    /// One request and its JSON result.
-    @discardableResult
-    func call(_ type: UInt8, _ payload: Data = Data()) async throws -> Data {
-        try await withCheckedThrowingContinuation { continuation in
-            let gate = OnceGate()
-            var channel: UInt32 = 0
-            channel = open { [weak self] frame in
-                guard frame.type == 110 || frame.type == 111, gate.claim() else { return }
-                self?.close(channel)
-                if frame.type == 110 { continuation.resume(returning: frame.payload) }
-                else { continuation.resume(throwing: ComputerError(String(decoding: frame.payload, as: UTF8.self))) }
-            }
-            send(type, channel: channel, payload: payload)
-        }
-    }
-
-    @discardableResult
-    func call<T: Encodable>(_ type: UInt8, json: T) async throws -> Data {
-        try await call(type, JSONEncoder().encode(json))
-    }
-
-    /// Runs a command line with cmd.exe and returns what it printed and its exit code.
-    func run(_ command: String, limit: Int = 1 << 20) async throws -> (output: String, status: Int32) {
-        try await withCheckedThrowingContinuation { continuation in
-            let gate = OnceGate()
-            let output = LockedData(limit: limit)
-            var channel: UInt32 = 0
-            channel = open { [weak self] frame in
-                switch frame.type {
-                case 101, 103: output.append(frame.payload)
-                case 102 where gate.claim():
-                    self?.close(channel)
-                    let status = frame.payload.count >= 4 ? frame.payload.withUnsafeBytes { $0.loadUnaligned(as: Int32.self) } : -1
-                    continuation.resume(returning: (String(decoding: output.data, as: UTF8.self), status))
-                case 111 where gate.claim():
-                    self?.close(channel)
-                    continuation.resume(throwing: ComputerError(String(decoding: frame.payload, as: UTF8.self)))
-                default: break
-                }
-            }
-            send(1, channel: channel, payload: (try? JSONEncoder().encode(["cmd": command])) ?? Data())
-        }
-    }
-}
-
-private final class OnceGate: @unchecked Sendable {
-    private let lock = NSLock()
-    private var done = false
-    func claim() -> Bool { lock.withLock { defer { done = true }; return !done } }
-}
-
-private final class LockedData: @unchecked Sendable {
-    private let lock = NSLock()
-    private var buffer = Data()
-    private let limit: Int
-    init(limit: Int) { self.limit = limit }
-    func append(_ data: Data) { lock.withLock { if buffer.count < limit { buffer.append(data.prefix(limit - buffer.count)) } } }
-    var data: Data { lock.withLock { buffer } }
 }
 
 // MARK: - Terminal and Files
@@ -941,8 +788,6 @@ final class WindowsFileService: ComputerFileService, @unchecked Sendable {
     private let agent: () -> WindowsAgent?
     init(agent: @escaping () -> WindowsAgent?) { self.agent = agent }
 
-    private struct Item: Decodable { let name: String; let kind: String; let size: Int64; let modified: Int64; let version: String; let hidden: Bool? }
-
     private func connected() throws -> WindowsAgent {
         guard let agent = agent(), agent.hello != nil else { throw ComputerError("Windows is still starting. Try again in a moment.") }
         return agent
@@ -962,7 +807,7 @@ final class WindowsFileService: ComputerFileService, @unchecked Sendable {
     func list(_ guest: String) async throws -> [GuestFile] {
         let agent = try connected()
         let target = try WindowsPath.windows(guest)
-        let items = try JSONDecoder().decode([Item].self, from: try await agent.call(10, Data((target ?? "").utf8)))
+        let items = try await agent.list(target)
         guard items.count <= 5000 else { throw ComputerError("Invalid folder listing.") }
         let files = try items.compactMap { item -> GuestFile? in
             if target == nil {
@@ -980,7 +825,7 @@ final class WindowsFileService: ComputerFileService, @unchecked Sendable {
     }
 
     func stat(_ guest: String) async throws -> GuestFile {
-        let item = try JSONDecoder().decode(Item.self, from: try await connected().call(18, Data(try path(guest).utf8)))
+        let item = try await connected().item(at: try path(guest))
         return GuestFile(name: item.name, kind: item.kind, size: item.size, modified: item.modified, version: item.version)
     }
 
@@ -990,27 +835,10 @@ final class WindowsFileService: ComputerFileService, @unchecked Sendable {
         guard file.regular, file.size >= 0, file.size <= limit else { throw ComputerError("This file cannot be previewed or transferred.") }
         let agent = try connected()
         let output = try FileOutput(limit: file.size, url: destination, progress: progress)
-        let request = try JSONEncoder().encode(["path": try path(guest), "version": file.version])
+        let target = try path(guest)
         do {
             try await withTaskCancellationHandler {
-                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                    let gate = OnceGate()
-                    var channel: UInt32 = 0
-                    channel = agent.open { frame in
-                        switch frame.type {
-                        case 112:
-                            do { try output.write(frame.payload) } catch {
-                                if gate.claim() { agent.close(channel); continuation.resume(throwing: error) }
-                            }
-                        case 113 where gate.claim(): agent.close(channel); continuation.resume()
-                        case 111 where gate.claim():
-                            agent.close(channel)
-                            continuation.resume(throwing: ComputerError(String(decoding: frame.payload, as: UTF8.self)))
-                        default: break
-                        }
-                    }
-                    agent.send(11, channel: channel, payload: request)
-                }
+                try await agent.read(target, version: file.version) { try output.write($0) }
             } onCancel: { output.cancel() }
             _ = try output.finish(expected: file.size)
         } catch { output.cancel(); throw error }
@@ -1023,34 +851,8 @@ final class WindowsFileService: ComputerFileService, @unchecked Sendable {
         let agent = try connected()
         let target = try path(guest)
         let input = try FileInput(url: source, limit: Int64(size))
-        let result = ResultBox()
-        let channel = agent.open { frame in result.set(frame) }
-        defer { agent.close(channel) }
-        agent.send(12, channel: channel, payload: Data(target.utf8))
-        var sent: Int64 = 0
-        do {
-            for await data in input.stream() {
-                try Task.checkCancellation()
-                if let failure = result.failure { throw failure }
-                // Small, paced frames: Windows' serial driver fails reads ("Insufficient system resources") when
-                // data arrives faster than it hands it on.
-                var offset = data.startIndex
-                while offset < data.endIndex {
-                    let end = min(offset + 2048, data.endIndex)
-                    agent.send(14, channel: channel, payload: data.subdata(in: offset..<end))
-                    offset = end
-                    try await Task.sleep(for: .microseconds(500))
-                }
-                sent += Int64(data.count)
-                await progress(sent)
-            }
-            try Task.checkCancellation()
-            guard sent == Int64(size) else { throw ComputerError("The selected file changed during import.") }
-            agent.send(15, channel: channel)
-            try await result.wait()
-        } catch {
+        do { _ = try await agent.write(target, from: input.stream(), expected: Int64(size), progress: progress) } catch {
             input.cancel()
-            agent.send(23, channel: channel)
             throw error
         }
     }
@@ -1087,39 +889,6 @@ final class WindowsFileService: ComputerFileService, @unchecked Sendable {
     }
 }
 
-/// The outcome of an upload: the agent's result, or the error that ended it early.
-private final class ResultBox: @unchecked Sendable {
-    private let lock = NSLock()
-    private var outcome: Result<Void, Error>?
-    private var waiter: CheckedContinuation<Void, Error>?
-    var failure: Error? { lock.withLock { if case .failure(let error) = outcome { return error }; return nil } }
-    func set(_ frame: WindowsAgentFrame) {
-        let result: Result<Void, Error>
-        switch frame.type {
-        case 110: result = .success(())
-        case 111: result = .failure(ComputerError(String(decoding: frame.payload, as: UTF8.self)))
-        default: return
-        }
-        let waiting = lock.withLock { () -> CheckedContinuation<Void, Error>? in
-            guard outcome == nil else { return nil }
-            outcome = result
-            defer { waiter = nil }
-            return waiter
-        }
-        waiting?.resume(with: result)
-    }
-    func wait() async throws {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            let ready = lock.withLock { () -> Result<Void, Error>? in
-                if let outcome { return outcome }
-                waiter = continuation
-                return nil
-            }
-            if let ready { continuation.resume(with: ready) }
-        }
-    }
-}
-
 @available(macOS 27, *)
 extension WindowsComputer: ComputerRuntime {
     public func start(in session: ComputerSession, store: ComputerStore) async throws {
@@ -1151,7 +920,7 @@ extension WindowsComputer: ComputerRuntime {
     public var shutsDownOnQuit: Bool { true }
 
     /// A PowerShell console through the agent.
-    public func openShell() async throws -> any ComputerShell { WindowsShell(runtime: self) }
+    public func openShell() async throws -> any ComputerShell { WindowsAgentShell(agent: agent, current: { [weak self] in self?.agent }) }
 
     public func transfer(_ direction: ComputerFileTransfer, path: String, staging: URL) async throws -> (path: String, bytes: Int64) {
         let files = WindowsFileService { [weak self] in self?.agent }
@@ -1186,59 +955,12 @@ extension WindowsComputer: ComputerRuntime {
     }
 }
 
-/// A client's PowerShell console in Windows, with its output kept for reading back.
-@available(macOS 27, *)
-@MainActor final class WindowsShell: ReplayedShell {
-    let id = UUID()
-    private weak var runtime: WindowsComputer?
-    private let agent: WindowsAgent
-    private let channel: UInt32
-    var replay = TerminalReplay()
-    private var ended = false
-    /// It ends with the agent it was opened through, as when Windows starts again.
-    var exited: Bool { ended || runtime?.agent !== agent }
-
-    init(runtime: WindowsComputer) {
-        self.runtime = runtime
-        let agent = runtime.agent
-        self.agent = agent
-        var number: UInt32 = 0
-        weak var weakSelf: WindowsShell?
-        number = agent.open { frame in
-            Task { @MainActor in
-                switch frame.type {
-                case 101: weakSelf?.replay.append(frame.payload)
-                case 102, 111: weakSelf?.ended = true
-                default: break
-                }
-            }
-        }
-        channel = number
-        weakSelf = self
-        let request: [String: Any] = ["cmd": "powershell.exe -NoLogo", "pty": true, "cols": 120, "rows": 30]
-        agent.send(1, channel: channel, payload: (try? JSONSerialization.data(withJSONObject: request)) ?? Data())
-    }
-
-    func write(_ data: Data) async throws { agent.send(2, channel: channel, payload: data) }
-
-    func resize(columns: Int, rows: Int) async throws {
-        var size = Data()
-        withUnsafeBytes(of: Int16(clamping: columns).littleEndian) { size.append(contentsOf: $0) }
-        withUnsafeBytes(of: Int16(clamping: rows).littleEndian) { size.append(contentsOf: $0) }
-        agent.send(3, channel: channel, payload: size)
-    }
-
-    func close() async {
-        ended = true
-        agent.send(5, channel: channel)
-        agent.close(channel)
-    }
-}
-
 struct WindowsKindBehavior: ComputerKindBehavior {
     let capabilities = ComputerKindCapabilities(resourceEditing: true, diskGrowth: true, terminalAndFiles: true, gracefulShutdown: true)
 
-    /// Not offered to clients on systems older than macOS 27, which Windows needs. A live view is not offered.
+    /// Not offered to clients on systems older than macOS 27, which Windows needs. A live view is not offered: a
+    /// person sees Windows in Noodle Computer's own window. ncomputerd, which has no window, streams its Windows'
+    /// screen (`QEMUScreen`); doing the same here means encoding this machine's display for a surface.
     var clientService: ComputerClientService? {
         guard #available(macOS 27, *) else { return nil }
         return ComputerClientService(liveView: false)

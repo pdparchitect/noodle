@@ -126,7 +126,8 @@ public struct HarnessSandbox: Sendable {
 
     /// What runs for `provider`: its fixed arguments and its whole environment.
     static func command(provider: HarnessProvider, workspace: URL, sessionID: UUID?, resumeSession: Bool,
-                        model: String?, effort: String?) throws -> (arguments: [String], environment: [String: String]) {
+                        model: String?, effort: String?,
+                        inherited: [String: String] = ProcessInfo.processInfo.environment) throws -> (arguments: [String], environment: [String: String]) {
         let home = home(workspace: workspace)
         let temporary = workspace.appendingPathComponent(".noodle/tmp", isDirectory: true)
         var environment = [
@@ -134,6 +135,8 @@ public struct HarnessSandbox: Sendable {
             "NOODLE_AGENT_ID": AgentStorageLayout(workspace: workspace).package.lastPathComponent,
             "NOODLE_WORKSPACE": workspace.path,
         ].merging(provider.reportingOffEnvironment) { own, _ in own }
+        // How Swift reports a crash, as the admin set it for the server: the bot's messenger is noodled too.
+        if let backtrace = inherited["SWIFT_BACKTRACE"] { environment["SWIFT_BACKTRACE"] = backtrace }
         switch provider {
         case .claudeCode:
             environment["CLAUDE_CONFIG_DIR"] = home.appendingPathComponent(".claude").path

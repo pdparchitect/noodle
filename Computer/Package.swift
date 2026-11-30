@@ -13,7 +13,6 @@ let package = Package(
         .executable(name: "NoodleWindowsRenderer", targets: ["NoodleWindowsRenderer"]),
         .executable(name: "NoodleComputer", targets: ["NoodleComputer"]),
         .executable(name: "noodle-computer", targets: ["NoodleComputerCLI"]),
-        .library(name: "ComputerCore", targets: ["ComputerCore"]),
         .library(name: "ComputerExternal", targets: ["ComputerExternal"]),
         .library(name: "ComputerEngine", targets: ["ComputerEngine"])],
     dependencies: [
@@ -23,9 +22,14 @@ let package = Package(
         .package(path: "../Shared/Wallpaper"),
         .package(path: "../Shared/Product"),
         .package(path: "Bridge"),
+        // What a computer is, shared with ncomputerd on Linux.
+        .package(path: "Core"),
+        // Linux computers' images and disks, shared with ncomputerd.
+        .package(path: "Containers"),
         .package(path: "LocalMac"),
         .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.9.4"),
-        .package(url: "https://github.com/apple/containerization.git", exact: "0.43.0"),
+        // Apple's 0.43.0 with a fix for Linux, as ComputerContainers needs it (#397).
+        .package(url: "https://github.com/pdparchitect/containerization.git", revision: "ce3d6ba7212c3238b130691e8c4cfdda42104351"),
         .package(url: "https://github.com/migueldeicaza/SwiftTerm.git", exact: "1.20.0"),
         .package(url: "https://github.com/apple/swift-nio.git", from: "2.86.0"),
         .package(url: "https://github.com/apple/swift-nio-ssh.git", exact: "0.15.0")
@@ -34,7 +38,6 @@ let package = Package(
         .target(name: "NeptunePOSIX"),
         .target(name: "NeptuneTransport", dependencies: ["NeptunePOSIX"]),
         .executableTarget(name: "NoodleWindowsRenderer", dependencies: ["NeptuneTransport"]),
-        .target(name: "ComputerCore", dependencies: [.product(name: "NoodleWallpaperCore", package: "Wallpaper")], resources: [.process("Resources")]),
         // What the app and its command-line tool share to serve apps outside Noodle.
         .target(name: "ComputerExternal", dependencies: [.product(name: "ComputerBridge", package: "Bridge"),
             .product(name: "NoodleExternalTools", package: "ExternalTools")]),
@@ -44,7 +47,9 @@ let package = Package(
         .target(name: "ComputerEngine", dependencies: [
             "NeptuneTransport",
             .product(name: "ProductIdentity", package: "Product"),
-            "ComputerCore",
+            .product(name: "ComputerCore", package: "Core"),
+            .product(name: "ComputerService", package: "Core"),
+            .product(name: "ComputerContainers", package: "Containers"),
             .product(name: "ComputerBridge", package: "Bridge"),
             .product(name: "LocalMacCore", package: "LocalMac"),
             .product(name: "SwiftTerm", package: "SwiftTerm"),
@@ -60,7 +65,7 @@ let package = Package(
         .executableTarget(name: "NoodleComputer", dependencies: [
             "ComputerEngine",
             "NeptuneTransport",
-            "ComputerCore",
+            .product(name: "ComputerCore", package: "Core"),
             "ComputerExternal",
             .product(name: "NoodleExternalToolsUI", package: "ExternalTools"),
             .product(name: "NoodleLaunchChecks", package: "LaunchChecks"),
@@ -81,16 +86,16 @@ let package = Package(
         // Development only: boots linked Linux pods through the engine to try out networking. Never shipped.
         .executableTarget(name: "ComputerLab", dependencies: [
             "ComputerEngine",
-            "ComputerCore",
+            .product(name: "ComputerCore", package: "Core"),
             .product(name: "Containerization", package: "containerization"),
             .product(name: "ContainerizationEXT4", package: "containerization"),
             .product(name: "ContainerizationExtras", package: "containerization"),
             .product(name: "ContainerizationOCI", package: "containerization")
         ]),
         .testTarget(name: "NeptuneTransportTests", dependencies: ["NeptuneTransport"]),
-        .testTarget(name: "ComputerCoreTests", dependencies: ["ComputerCore"]),
         .testTarget(name: "ComputerExternalTests", dependencies: ["ComputerExternal"]),
         .testTarget(name: "ComputerStorageTests", dependencies: ["ComputerEngine", "NoodleComputer", "ComputerExternal",
+            .product(name: "ComputerService", package: "Core"),
             .product(name: "NIOCore", package: "swift-nio"), .product(name: "NIOPosix", package: "swift-nio"),
             .product(name: "NIOSSH", package: "swift-nio-ssh")])
     ],

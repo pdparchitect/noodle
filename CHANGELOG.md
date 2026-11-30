@@ -10,14 +10,20 @@ All notable changes to Noodle are documented here, following
 
 - Choose **Set Away…** from the Noodle menu to tell the bots on this Mac when you’ll be back and leave a note. While you’re away they can still send messages, and new calls are unavailable until you return.
 - Press Command-Return or Control-Return to send immediately. In a group, this applies to the bots you mention.
+- A Noodle Server on Linux shows a computer's desktop live, as a Noodle Hub on a Mac does, when Noodle Computer on that server runs it.
+- A Noodle Server on Linux shows Windows computers live too, screen, keyboard and mouse, where a Mac shows Windows only in Noodle Computer's own window.
+- A Noodle Server moves bots' files to and from Noodle Computer's computers when the two run as separate accounts, as their system services do.
 
 ### Fixed
 
+- Making a Desktop on a Hub no longer fails with "Computer disconnected or timed out" while Noodle Computer downloads its image.
 - New Computer and New Browser for a bot on a Noodle Hub that keeps no computers or browsers, such as Noodle Server, say so and can't be filled in.
 - Edit Bot offers the efforts a Hub's model has, so a bot on a Noodle Hub or Noodle Server can be set to one from the Mac, as from iPhone and iPad.
 - Attachments saved or dragged out of a conversation are marked as downloads so macOS can apply its usual checks when they are opened.
 - Bots' Computer instructions describe each kind of computer, Windows included: its PowerShell terminals, file paths that start with the drive letter and that it needs a minute after starting, as well as what Linux, Local Mac and SSH computers offer.
 - A row in the sidebar shows when its last message came, as its place in the list does, instead of when the group was last edited.
+- Bots know a computer that is still being made or installing is busy, and are told when one assigned to them finishes installing, rather than checking on it.
+- Bots' Computer instructions say Windows also runs on a Linux Noodle Server, not only on a Mac with macOS 27.
 
 ### Security
 

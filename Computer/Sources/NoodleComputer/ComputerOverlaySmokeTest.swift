@@ -26,7 +26,7 @@ import Foundation
             let missing = "ghcr.io/pdparchitect/noodle-computer-shell-image:missing-\(UUID().uuidString.lowercased())"
             let images = try ImageStore(path: store.cache.appendingPathComponent("Images"))
             do {
-                _ = try await ContainerComputer.registryRequest(reference: missing) {
+                _ = try await ContainerImages.registryRequest(reference: missing) {
                     try await images.pull(reference: missing, platform: .current)
                 }
                 throw ComputerError("A nonexistent image unexpectedly resolved")
@@ -44,7 +44,7 @@ import Foundation
                 guard session.phase == .running, let runtime = session.runtime as? ContainerComputer else {
                     throw ComputerError("Latest \(template.defaultName) startup failed: \(session.console)")
                 }
-                try await check(runtime, ContainerComputer.overlayCheckCommand)
+                try await check(runtime, ContainerImages.overlayCheckCommand)
                 try await check(runtime, "test -s /etc/resolv.conf; echo latest-check > /workspace/latest-check")
                 // The computer finds its own name on its own disk, as sudo does on every run.
                 try await check(runtime, "grep -qx \"127.0.1.1 $(uname -n)\" /etc/hosts")
@@ -89,7 +89,7 @@ import Foundation
             let baseHash = try hash(layers.appendingPathComponent("Base.ext4"))
             _ = try await runtime.start(computer: computer, directory: directory, cache: store.cache, kernel: store.kernel)
             print(try await runtime.execute("stat -f -c %T /; cat /proc/mounts"))
-            try await check(runtime, ContainerComputer.overlayCheckCommand)
+            try await check(runtime, ContainerImages.overlayCheckCommand)
             try await check(runtime, "grep -qx \"127.0.1.1 $(uname -n)\" /etc/hosts")
             try await check(runtime, "echo user-data > /workspace/keep; echo user-edit > /etc/overlay-user; rm /etc/overlay-deleted")
             try await runtime.stop()

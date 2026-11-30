@@ -56,6 +56,7 @@ final class BuildIdentityTests: XCTestCase {
         XCTAssertNil(ComputerBuildIdentity.identify("com.pdparchitect.noodle.hub.agent-host"))
     }
 
+    #if os(macOS)
     func testMispackagedLocalAppCannotUseProductionSocket() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".app")
         let contents = root.appendingPathComponent("Contents")
@@ -70,4 +71,5 @@ final class BuildIdentityTests: XCTestCase {
             XCTAssertTrue($0.localizedDescription.contains("does not match"))
         }
     }
+    #endif
 }

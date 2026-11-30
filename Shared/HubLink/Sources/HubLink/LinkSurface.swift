@@ -1,5 +1,5 @@
-#if canImport(Surface)
 import Foundation
+import SurfaceWire
 
 /// What travels on a surface's channel: `surfaceOpened` as JSON first, a game's controls if it
 /// has any, then video as binary packets with the companion's status among them, and the
@@ -34,6 +34,8 @@ public enum LinkSurface {
         showing ? nil : reason ?? "The Hub could not show this."
     }
 
+    // Windows has no POSIX sockets, so there the relay is not built, as SurfaceSocket is not.
+    #if !os(Windows)
     /// Relays a live view between the companion showing it and the device watching it, both
     /// ways and as it happens: video down as the companion encodes it, the person's controls up
     /// in the order they sent them. Video comes only as fast as the device's link takes it, so a
@@ -57,5 +59,5 @@ public enum LinkSurface {
             stream.close()
         }
     }
+    #endif
 }
-#endif

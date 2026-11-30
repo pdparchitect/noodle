@@ -1,3 +1,4 @@
+import ComputerContainers
 import ComputerCore
 import Containerization
 import ContainerizationEXT4
@@ -64,10 +65,10 @@ public actor ComputerGateway {
         let files = FileManager.default
         try files.createDirectory(at: directory, withIntermediateDirectories: true)
         let store = try ImageStore(path: cache.appendingPathComponent("Images"))
-        try await ContainerComputer.prepareInitDisk(cache: cache, store: store) { _, _ in }
+        try await ContainerImages.prepareInitDisk(cache: cache, store: store) { _, _ in }
         let rootfs = directory.appendingPathComponent("Gateway.ext4")
         if !files.fileExists(atPath: rootfs.path) {
-            let image = try await ContainerComputer.registryRequest(reference: Self.imageReference) {
+            let image = try await ContainerImages.registryRequest(reference: Self.imageReference) {
                 try await store.pull(reference: Self.imageReference, platform: .current)
             }
             let staging = directory.appendingPathComponent("Gateway.partial")
@@ -85,7 +86,7 @@ public actor ComputerGateway {
             interfaces.append(LinkInterface(end: link.first, ipv4Address: try CIDRv4("10.77.\(index).1/24")))
         }
         let vmm = VZVirtualMachineManager(kernel: Kernel(path: kernel, platform: .linuxArm),
-            initialFilesystem: .block(format: "ext4", source: ContainerComputer.initDisk(in: cache).path, destination: "/", options: ["ro"]))
+            initialFilesystem: .block(format: "ext4", source: ContainerImages.initDisk(in: cache).path, destination: "/", options: ["ro"]))
         let runtime = try LinuxPod("gateway-" + id.uuidString.lowercased(), vmm: vmm) { config in
             config.cpus = 1
             config.memoryInBytes = 256 << 20

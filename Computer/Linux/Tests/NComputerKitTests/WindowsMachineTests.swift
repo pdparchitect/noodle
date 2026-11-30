@@ -1,0 +1,141 @@
+import ComputerBridge
+import Foundation
+import XCTest
+@testable import NComputerKit
+
+/// How ncomputerd runs Windows 11 for Arm under QEMU and KVM, as the windev script proved it on an Asahi Mac.
+final class WindowsMachineTests: XCTestCase {
+    private let folder = URL(fileURLWithPath: "/srv/c/1")
+    private let firmware = WindowsFirmware(code: URL(fileURLWithPath: "/fw/QEMU_EFI.fd"), variables: URL(fileURLWithPath: "/fw/QEMU_VARS.fd"))
+
+    /// Noodle Computer's agent talks over the virtio-serial port org.noodle.agent, as on the Mac; nothing in Windows
+    /// listens on the network for it.
+    func testItBootsFromItsOwnDiskWithATPMAndTheAgentsPort() {
+        let machine = WindowsMachine(folder: folder, firmware: firmware, cpus: 6, memoryGiB: 8)
+        let arguments = machine.arguments()
+        let line = arguments.joined(separator: " ")
+        XCTAssertEqual(arguments.first, "-name")
+        XCTAssertTrue(line.contains("-machine virt,gic-version=3,highmem=on -accel kvm -cpu host,pmu=on"))
+        XCTAssertTrue(line.contains("-smp 6 -m 8G"))
+        XCTAssertTrue(line.contains("-drive if=pflash,format=raw,readonly=on,file=/fw/QEMU_EFI.fd"))
+        XCTAssertTrue(line.contains("-drive if=pflash,format=raw,file=/srv/c/1/efivars.fd"), "Its own copy of the variables")
+        XCTAssertTrue(line.contains("file=/srv/c/1/disk.qcow2,format=qcow2"))
+        XCTAssertTrue(line.contains("-chardev socket,id=chrtpm,path=/srv/c/1/run/tpm.sock"))
+        XCTAssertTrue(line.contains("-device virtio-serial-pci,id=serial0"))
+        XCTAssertTrue(line.contains("-chardev socket,id=agent,path=/srv/c/1/run/agent.sock,server=on,wait=off"))
+        XCTAssertTrue(line.contains("-device virtserialport,bus=serial0.0,chardev=agent,name=org.noodle.agent"))
+        XCTAssertTrue(line.contains("-nic user,model=virtio-net-pci"))
+        XCTAssertFalse(line.contains("hostfwd"), "Nothing in Windows is reached over the network")
+        XCTAssertTrue(line.contains("-qmp unix:/srv/c/1/run/qmp.sock,server=on,wait=off"))
+        XCTAssertTrue(line.contains("-pidfile /srv/c/1/run/qemu.pid"))
+        XCTAssertTrue(line.contains("-display none"))
+        XCTAssertTrue(line.contains("-daemonize"), "It outlives a restart of ncomputerd")
+    }
+
+    func testInstallingAttachesTheWindowsDriversAndAnswersDiscs() {
+        let machine = WindowsMachine(folder: folder, firmware: firmware, cpus: 4, memoryGiB: 8)
+        let line = machine.arguments(installing: .init(windows: URL(fileURLWithPath: "/d/win.iso"), drivers: URL(fileURLWithPath: "/d/virtio.iso"),
+                                                       answers: URL(fileURLWithPath: "/srv/c/1/run/answers.iso"))).joined(separator: " ")
+        XCTAssertTrue(line.contains("file=/d/win.iso -device usb-storage,drive=winiso,bootindex=1"))
+        XCTAssertTrue(line.contains("file=/d/virtio.iso -device usb-storage,drive=virtio"))
+        XCTAssertTrue(line.contains("file=/srv/c/1/run/answers.iso -device usb-storage,drive=answers"))
+        XCTAssertFalse(machine.arguments().joined(separator: " ").contains("usb-storage"))
+        XCTAssertFalse(line.contains("-no-reboot"))
+    }
+
+    /// The base every Windows computer is made from is Windows copied to its disk and stopped at Setup's first
+    /// restart, before its first start, as the Mac keeps it; a computer is a thin disk on top of it.
+    func testTheBaseStopsAtSetupsFirstRestartAndComputersAreThinDisksOnIt() throws {
+        let machine = WindowsMachine(folder: folder, firmware: firmware, cpus: 4, memoryGiB: 8)
+        let discs = WindowsMachine.Installation(windows: URL(fileURLWithPath: "/d/win.iso"), drivers: URL(fileURLWithPath: "/d/virtio.iso"),
+                                                answers: URL(fileURLWithPath: "/a.iso"))
+        XCTAssertTrue(machine.arguments(installing: discs, stopAtRestart: true).contains("-no-reboot"))
+        // Its first start takes the drivers and answers discs, not Windows'.
+        let firstStart = machine.arguments(installing: discs.firstStart).joined(separator: " ")
+        XCTAssertFalse(firstStart.contains("win.iso"))
+        XCTAssertTrue(firstStart.contains("virtio.iso"))
+        XCTAssertTrue(firstStart.contains("/a.iso"))
+        XCTAssertEqual(machine.thinDisk(on: URL(fileURLWithPath: "/data/Windows/Base.qcow2"), gibibytes: 128),
+                       ["create", "-q", "-f", "qcow2", "-b", "/data/Windows/Base.qcow2", "-F", "qcow2", "/srv/c/1/disk.qcow2", "128G"])
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let base = WindowsBase(folder: root)
+        XCTAssertFalse(base.isCurrent)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        for file in [base.disk, base.variables] { try Data([1]).write(to: file) }
+        try base.markCurrent()
+        XCTAssertTrue(base.isCurrent)
+        try JSONEncoder().encode(["version": WindowsBase.version - 1]).write(to: base.marker)
+        XCTAssertFalse(base.isCurrent, "A base made by an older setup is made again")
+    }
+
+    /// Windows calibrates its cycle counter once and crashes if a processor moves between an M1's performance and
+    /// efficiency cores, so it is kept to the fastest ones; a machine whose cores are all alike is left alone.
+    func testItKeepsToThePerformanceCoresWhereTheyDiffer() {
+        XCTAssertEqual(PerformanceCores.fastest(maximumFrequencies: [0: 2064000, 1: 2064000, 2: 3228000, 3: 3228000, 4: 3228000]), [2, 3, 4])
+        XCTAssertNil(PerformanceCores.fastest(maximumFrequencies: [0: 3000000, 1: 3000000]))
+        XCTAssertNil(PerformanceCores.fastest(maximumFrequencies: [:]))
+    }
+
+    /// The agent and its setup are Noodle Computer's own files, found beside ncomputerd once installed or in the
+    /// checkout it was built from.
+    func testTheAgentsFilesAreNoodleComputersOwn() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let checkout = root.appendingPathComponent("noodle")
+        let guest = checkout.appendingPathComponent("Computer/Resources/Windows/guest")
+        try FileManager.default.createDirectory(at: guest, withIntermediateDirectories: true)
+        for name in WindowsGuestFiles.names { try Data().write(to: guest.appendingPathComponent(name)) }
+        let built = checkout.appendingPathComponent(".build/linux-computer-linux/debug/ncomputerd")
+        XCTAssertEqual(WindowsGuestFiles.find(beside: built)?.standardizedFileURL.path, guest.standardizedFileURL.path)
+        XCTAssertNil(WindowsGuestFiles.find(beside: root.appendingPathComponent("elsewhere/bin/ncomputerd")))
+
+        let installed = root.appendingPathComponent("opt/ncomputerd")
+        let shipped = installed.appendingPathComponent("windows-guest")
+        try FileManager.default.createDirectory(at: shipped, withIntermediateDirectories: true)
+        for name in WindowsGuestFiles.names { try Data().write(to: shipped.appendingPathComponent(name)) }
+        XCTAssertEqual(WindowsGuestFiles.find(beside: installed.appendingPathComponent("ncomputerd"))?.standardizedFileURL.path, shipped.standardizedFileURL.path)
+        XCTAssertEqual(WindowsGuestFiles.names, ["NoodleAgent.cs", "setup.ps1", "update.ps1"])
+    }
+
+    /// ncomputerd answers a start or stop before the client gives up on it, so the client hears why, not that the
+    /// connection timed out.
+    @MainActor func testItAnswersStartsAndStopsBeforeTheClientGivesUp() {
+        XCTAssertLessThan(QEMUWindows.agentWait.components.seconds, Int64(ComputerOperation.start.timeout - 15))
+        XCTAssertLessThan(QEMUWindows.shutdownWait.components.seconds, Int64(ComputerOperation.stop.timeout - 15))
+    }
+
+    func testFirmwareIsFoundWhereItIsInstalledOrInNcomputerdsOwnFolder() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let data = root.appendingPathComponent("data")
+        let system = root.appendingPathComponent("edk2")
+        XCTAssertNil(WindowsFirmware.find(data: data, installed: [(system.appendingPathComponent("QEMU_EFI.fd"), system.appendingPathComponent("QEMU_VARS.fd"))]))
+
+        try FileManager.default.createDirectory(at: system, withIntermediateDirectories: true)
+        for name in ["QEMU_EFI.fd", "QEMU_VARS.fd"] { try Data([1]).write(to: system.appendingPathComponent(name)) }
+        XCTAssertEqual(WindowsFirmware.find(data: data, installed: [(system.appendingPathComponent("QEMU_EFI.fd"), system.appendingPathComponent("QEMU_VARS.fd"))])?.code,
+                       system.appendingPathComponent("QEMU_EFI.fd"))
+
+        let own = data.appendingPathComponent("Firmware")
+        try FileManager.default.createDirectory(at: own, withIntermediateDirectories: true)
+        for name in ["QEMU_EFI.fd", "QEMU_VARS.fd"] { try Data([2]).write(to: own.appendingPathComponent(name)) }
+        XCTAssertEqual(WindowsFirmware.find(data: data, installed: [])?.variables, own.appendingPathComponent("QEMU_VARS.fd"),
+                       "Its own folder, for a machine whose packages have none")
+    }
+
+    func testTheAnswersMakeTheAccountAndTheFirstSignInStartsNoodleComputersAgent() {
+        let answers = WindowsSetup.answerFile(password: "Wd-secret")
+        XCTAssertTrue(answers.contains("<Name>agent</Name>"))
+        XCTAssertTrue(answers.contains("<Value>Wd-secret</Value>"))
+        XCTAssertTrue(answers.contains("<AutoLogon>"))
+        XCTAssertFalse(answers.contains("LogonCount"), "It signs in at every start, as the Mac's does: the agent starts at sign-in")
+        XCTAssertFalse(answers.contains("@PASSWORD@"))
+        XCTAssertTrue(answers.contains("<ComputerName>*</ComputerName>"), "Each computer made from the base names itself")
+        XCTAssertTrue(answers.contains(#"processorArchitecture="arm64""#))
+        XCTAssertTrue(WindowsSetup.firstLogon.contains("C:\\noodle\\setup.ps1"), "Noodle Computer's own setup, as on the Mac")
+        XCTAssertTrue(WindowsSetup.firstLogon.contains("NoodleAgent.cs"))
+        XCTAssertFalse(WindowsSetup.firstLogon.contains("OpenSSH"))
+    }
+}

@@ -28,3 +28,68 @@ files and terminals, and the provider that serves them to Noodle. It is a librar
 host computers too. `Sources/NoodleComputer` is Noodle Computer's own app: its windows, settings,
 updater and launch checks. Put what a computer does in the engine and what the app shows around it
 in the app; the engine never depends on the app.
+
+## Linux: ncomputerd, and what the Mac and Linux share
+
+Noodle Computer is one product with a host per platform. On the Mac the engine runs inside the app.
+On Linux it runs inside `ncomputerd`, a service: its own account in the `kvm` group, as a system
+service on a server (socket `/run/ncomputerd/ncomputerd.sock`) or a `systemctl --user` service on a
+desktop. Everything on Linux is a client of that daemon: noodled, the `ncomputerctl` command for its
+administrator, `noodle-computer` for agents (as on the Mac, with `noodle-computer mcp`) and, one day, a
+Linux app. A Linux UI never hosts the engine itself. Linux computers run on QEMU/KVM only; there is no Docker or Podman kind. Separate
+downloads: noodled never bundles or installs ncomputerd, it only connects to its socket when
+`noodled.yaml` has a `computers:` section.
+
+Where the code goes:
+
+- `Bridge`: the protocol and the local connection. It builds on the Mac and Linux. The Mac checks a
+  caller's code signature; Linux checks its account with the kernel's peer credentials
+  (`ComputerConnection.authenticatePeer`).
+- `Core`: what a computer is, and the pieces both hosts run. It must build and pass its tests on
+  Linux, and CI's test-server-linux job runs them. Put Apple frameworks behind `canImport` and keep
+  anything only the Mac needs out of it.
+- `Containers`: Linux computers' images, disks and overlay, and clients' shells in them, on Containerization. Both
+  hosts build on it, and it pins the same Containerization (a fork until #397 is done).
+- `Sources/ComputerEngine`: the Mac's kinds (Virtualization, Containerization, Local Mac) and its
+  provider. It stays Mac-only.
+- `Linux/`: `ncomputerd`, its kinds, and `ncomputerctl`. Linux only.
+
+The sharing is staged, so the Mac app's core changes only when someone can check it by hand.
+
+1. Done. `Core`'s `ComputerService` holds the self-contained pieces both hosts need, with their tests:
+   the shell contract, the SSH client and a client's SSH shell, the idle watch, the terminal sweep,
+   the guest shell setup and the bookkeeping of clients' terminals (`ClientTerminals`).
+   `ComputerEngine` re-exports `ComputerService`. The Mac's `ComputerProvider` keeps its own terminal
+   bookkeeping until stage 3.
+2. Now. ncomputerd's kinds. Done: SSH computers, which the administrator adds with `ncomputerctl`, with
+   terminals for bots; its dispatcher is `LinuxComputers`. The Desktop and Shell, from the Mac's catalogue, run
+   under Cloud Hypervisor through Containerization's Linux backend, with the Mac's kernel and `Containers`; a
+   Desktop's X server draws into memory there, as there is no GPU. Their running side (`ContainerMachine`) is
+   still separate from the Mac's `ContainerComputer` and folds into it in stage 3. A Desktop is shown live and in
+   bots' cards from the image's desktop surface, as on the Mac, encoded with openh264 (`DesktopStreamer`) where the
+   Mac uses VideoToolbox; the surface's client (`DesktopSurfaceConnection`) is in `Containers`, and the Mac's own
+   `DesktopSurface` folds onto it in stage 3. Other computers are shown live as the bot's terminal, drawn
+   with a built-in bitmap font where the Mac uses CoreText; the screenful drawn is `TerminalSurface.screen` on both.
+   Windows is shown live too, which the Mac does only in its own window: QEMU's monitor writes its screen out
+   and types and points through its USB keyboard and tablet (`QEMUScreen`), with no VNC.
+   Linux computers' images are checked every 12 hours, as on the Mac, and `ncomputerctl update` takes a newer one
+   through the Bridge's `updateImage`, which only ncomputerd's own account may send until #400 opens it to owners.
+   Files move between accounts: noodled stages in its own folder and hands each file to ncomputerd on its
+   request's connection (`TransferHandover`, Linux only), where the Mac's apps share a staging folder.
+   Windows on QEMU is done: it runs Noodle Computer's agent over virtio-serial as on the Mac, with the Mac's
+   own guest files from `Resources/Windows/guest`, and every Windows computer is a thin disk on one base, as the
+   Mac clones its base. Its account is `agent`; the Mac's is still `noodle`, because its answer file is baked into
+   its base: rename it in `WindowsInstallation` the next time the Mac's `baseVersion` changes for another reason,
+   so Mac users are not made to install Windows again for a name alone.
+3. Later, once a Mac can be checked by hand. Put `ComputerStore` behind what the dispatcher needs, and
+   fold the Mac's `ComputerProvider` onto ncomputerd's dispatcher, so one dispatcher serves both.
+
+Until stage 3 there are two dispatchers. A change to how a request is answered, such as a new
+operation, capability, ownership rule or terminal rule, goes into both in the same change. Where that
+isn't possible yet, say so in a comment beside each. New protocol features are additive and
+announced in `ComputerCapabilities`, because each host releases on its own.
+
+When stage 3 lands and one dispatcher serves both hosts, delete the staged plan and the two-dispatcher
+rule above, along with the sentence pointing here from the root `AGENTS.md`. Keep only what still
+holds: the hosts, and where the code goes. Update this section as each stage lands, so it never
+describes work that is already done.

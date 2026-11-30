@@ -7,6 +7,9 @@ import WindowsPOSIX
 import WinSDK
 #endif
 import Foundation
+#if os(Linux)
+import HubCompanions
+#endif
 import HubCore
 import HubWire
 import NoodleCore
@@ -14,7 +17,8 @@ import NoodleToolConnections
 import NoodleRuntime
 
 /// A Hub's core as Noodle Server runs it: people, plans, bots and their tools, served over `listen`,
-/// with none of what a Mac's Hub adds (computers, browsers, noodlets, calls, pictures).
+/// with none of what a Mac's Hub adds (browsers, noodlets, calls, pictures) but, on Linux, computers from ncomputerd
+/// when the file asks for them.
 @MainActor public final class ServerHub {
     public let access: HubAccess
     public let bots: HubBots
@@ -25,6 +29,10 @@ import NoodleRuntime
     private let tokenLimits: HubTokenLimits
     /// Which group each bot runs in, for the file's limits.
     let placement: BotPlacement
+    #if os(Linux)
+    /// The computers the server lends, when the file asks for them.
+    let computers: HubComputers?
+    #endif
 
     /// `groups` are where bots are held to the file's limits, made ready before anything starts; nil without any.
     public init(configuration: ServerConfiguration, listen: @escaping LinkListen, groups: BotGroups? = nil) throws {
@@ -78,10 +86,21 @@ import NoodleRuntime
         }
         runtime.recordedUsage = { [usage] in usage.recorded(session: $0) }
         access.onTokenLimitsChange = { [tokenLimits] in tokenLimits.check() }
+        // One broker serves every tool a bot is given here, whichever kind it is.
+        let tools = ToolProviderRegistry(), assignments = ToolAssignmentStore()
         let connections = HubConnections(root: root, access: access, service: ToolConnectionService(namespace: "noodled"),
-                                         tools: ToolProviderRegistry(), assignments: ToolAssignmentStore())
+                                         tools: tools, assignments: assignments)
+        #if os(Linux)
+        var computers: HubComputers?
+        if let lent = configuration.computers {
+            computers = ServerComputers.make(lent, root: root, access: access, tools: tools, assignments: assignments)
+        }
+        self.computers = computers
+        #else
+        let computers: (any HubComputing)? = nil
+        #endif
         bots = HubBots(repository: repository, runtime: self.runtime, access: access, connections: connections,
-                       computers: nil, browsers: nil, applets: nil,
+                       computers: computers, browsers: nil, applets: nil,
                        uploads: root.appendingPathComponent("Uploads", isDirectory: true), readMarks: root.appendingPathComponent("read.json"),
                        pins: root.appendingPathComponent("pins.json"), notifications: root.appendingPathComponent("notifications.json"))
         bots.tokenLimits = tokenLimits
@@ -91,13 +110,21 @@ import NoodleRuntime
         tokenLimits.check()
         access.onSuspensionChange = { [weak bots] in bots?.synchronizeSuspensions() }
         bots.synchronizeSuspensions()
+        #if os(Linux)
+        access.onOwnersChange = { [weak bots, weak computers] in
+            bots?.synchronizeOwners()
+            bots?.synchronizeSuspensions()
+            Task { await computers?.synchronizeOwners() }
+        }
+        #else
         access.onOwnersChange = { [weak bots] in
             bots?.synchronizeOwners()
             bots?.synchronizeSuspensions()
         }
+        #endif
         link = HubLinkService(hubName: configuration.name, directory: root.appendingPathComponent("Link", isDirectory: true),
                               access: access, profiles: HarnessProfilesController(store: repository.harnessProfiles),
-                              bots: bots, connections: connections, port: configuration.port, listen: listen, network: nil,
+                              bots: bots, connections: connections, computers: computers, port: configuration.port, listen: listen, network: nil,
                               localEndpoints: { ServerAddresses.local(port: $0) })
         link.manualAddress = configuration.address ?? ""
     }

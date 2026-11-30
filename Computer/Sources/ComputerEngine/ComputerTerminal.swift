@@ -1,5 +1,6 @@
 import AppKit
 import Containerization
+import ComputerContainers
 import ComputerCore
 import Foundation
 import SwiftTerm
@@ -12,18 +13,6 @@ import SwiftUI
 
 extension ComputerTerminalConnection {
     var ended: Bool { false }
-}
-
-/// Only transports bytes to a guest PTY. Never launches a shell on the Mac.
-public final class GuestTerminalIO: ReaderStream, Writer, @unchecked Sendable {
-    private let input = AsyncStream<Data>.makeStream()
-    private let output = AsyncStream<Data>.makeStream()
-    public func stream() -> AsyncStream<Data> { input.stream }
-    var received: AsyncStream<Data> { output.stream }
-    public func send(_ data: Data) { input.continuation.yield(data) }
-    public func write(_ data: Data) throws { output.continuation.yield(data) }
-    public func close() throws { output.continuation.finish() }
-    func finish() { input.continuation.finish(); output.continuation.finish() }
 }
 
 @MainActor public final class GuestTerminal: NSObject, ObservableObject, @preconcurrency TerminalViewDelegate {

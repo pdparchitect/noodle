@@ -321,6 +321,10 @@ jobs:
         run: xcodebuild -downloadComponent MetalToolchain
       - name: Test Computer
         run: swift test --disable-sandbox --package-path Computer --scratch-path .build/computer
+      - name: Test what Noodle Computer shares with ncomputerd
+        run: swift test --disable-sandbox --package-path Computer/Core --scratch-path .build/computer-core
+      - name: Test Linux computers' images and disks, which Noodle Computer shares with ncomputerd
+        run: swift test --disable-sandbox --package-path Computer/Containers --scratch-path .build/computer-containers
       - name: Test Local Mac account boundaries and update recovery
         run: swift test --disable-sandbox --package-path Computer/LocalMac --scratch-path .build/localmac
 
@@ -411,7 +415,7 @@ jobs:
           curl -fsSL https://packages.microsoft.com/config/ubuntu/24.04/packages-microsoft-prod.deb -o /tmp/microsoft.deb
           dpkg -i /tmp/microsoft.deb && apt-get update && apt-get install -y --no-install-recommends libmsquic
       - name: Test the terminal app on Linux
-        run: swift test --package-path Terminal --scratch-path .build/terminal-linux
+        run: swift test --package-path Terminal --scratch-path .build/terminal-linux --force-resolved-versions
 
   test-terminal-windows:
     needs: [versions]
@@ -439,6 +443,44 @@ jobs:
       - name: Test Noodle Server on macOS, where it listens as Noodle Hub does and devices pair with it
         run: swift test --package-path Server --scratch-path .build/server
 
+  test-server-linux:
+    needs: [versions]
+    if: contains(fromJSON(needs.versions.outputs.suites), 'server-linux')
+    # Noodle Server on Linux and what it builds on: the wire, NoodleCore and NoodleToolConnections, and the computer packages
+    # ncomputerd shares with Noodle Computer, with the tests that run there.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # The toolchain image Noodle Push builds with.
+    container:
+      image: swift:6.4.1-noble@sha256:19cbe56bdaec1918f7cf5fdeba42b9bd55bdd8a6149c9990d0e0e3a89a127d63
+      # The server's bot sandbox mounts its own /proc, which an unprivileged container forbids.
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install SQLite's headers, msquic for the server's link, bubblewrap for its bots, and for ncomputerd openh264 and libjpeg-turbo for live views and what Containerization unpacks images with
+        run: |
+          apt-get update && apt-get install -y --no-install-recommends libsqlite3-dev curl ca-certificates bubblewrap libopenh264-dev libturbojpeg0-dev libarchive-dev libbz2-dev liblzma-dev libssl-dev
+          curl -fsSL https://packages.microsoft.com/config/ubuntu/24.04/packages-microsoft-prod.deb -o /tmp/microsoft.deb
+          dpkg -i /tmp/microsoft.deb && apt-get update && apt-get install -y --no-install-recommends libmsquic
+      - name: Test live views' wire on Linux
+        run: swift test --package-path Shared/Surface --scratch-path .build/linux-surface --force-resolved-versions
+      - name: Test the Hub link's wire on Linux
+        run: swift test --package-path Shared/HubLink --scratch-path .build/linux-hub-link --force-resolved-versions
+      - name: Test the Hub engine on Linux
+        run: swift test --scratch-path .build/linux
+      - name: Test the computer connection ncomputerd serves on Linux
+        run: swift test --package-path Computer/Bridge --scratch-path .build/linux-computer-bridge
+      - name: Test what a computer is, which ncomputerd shares with Noodle Computer, on Linux
+        run: swift test --package-path Computer/Core --scratch-path .build/linux-computer-core --force-resolved-versions
+      - name: Test Linux computers' images and disks, which ncomputerd shares with Noodle Computer, on Linux
+        run: swift test --package-path Computer/Containers --scratch-path .build/linux-computer-containers --force-resolved-versions
+      - name: Test ncomputerd, Noodle Computer on Linux
+        run: swift test --package-path Computer/Linux --scratch-path .build/linux-computer-linux --force-resolved-versions
+      - name: Test Noodle Server
+        run: swift test --package-path Server --scratch-path .build/linux-server --force-resolved-versions
+
   test-server-windows:
     needs: [versions]
     if: contains(fromJSON(needs.versions.outputs.suites), 'server-windows')
@@ -454,35 +496,6 @@ jobs:
       - name: Test Noodle Server on Windows, with its bots' sandbox and the Hub link over msquic
         shell: pwsh
         run: ./scripts/test-server-windows.ps1
-
-  test-server-linux:
-    needs: [versions]
-    if: contains(fromJSON(needs.versions.outputs.suites), 'server-linux')
-    # Noodle Server on Linux and what it builds on: the wire, NoodleCore and NoodleToolConnections, with the tests that run there.
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    # The toolchain image Noodle Push builds with.
-    container:
-      image: swift:6.4.1-noble@sha256:19cbe56bdaec1918f7cf5fdeba42b9bd55bdd8a6149c9990d0e0e3a89a127d63
-      # The server's bot sandbox mounts its own /proc, which an unprivileged container forbids.
-      options: --privileged
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - name: Install SQLite's headers, msquic for the server's link and bubblewrap for its bots
-        run: |
-          apt-get update && apt-get install -y --no-install-recommends libsqlite3-dev curl ca-certificates bubblewrap
-          curl -fsSL https://packages.microsoft.com/config/ubuntu/24.04/packages-microsoft-prod.deb -o /tmp/microsoft.deb
-          dpkg -i /tmp/microsoft.deb && apt-get update && apt-get install -y --no-install-recommends libmsquic
-      - name: Test live views' wire on Linux
-        run: swift test --package-path Shared/Surface --scratch-path .build/linux-surface
-      - name: Test the Hub link's wire on Linux
-        run: swift test --package-path Shared/HubLink --scratch-path .build/linux-hub-link
-      - name: Test the Hub engine on Linux
-        run: swift test --scratch-path .build/linux
-      - name: Test Noodle Server
-        run: swift test --package-path Server --scratch-path .build/linux-server
 
   # One check for main's ruleset to require: every test job passed or was skipped.
   ci-passed:
