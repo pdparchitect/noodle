@@ -185,6 +185,30 @@ import XCTest
         XCTAssertEqual(current.agentUpdates, 0, "One already current is left alone")
     }
 
+    /// A stopped Windows computer's disk grows, never shrinks, as on the Mac; Windows takes the space into C: when it
+    /// next starts, as it does on the Mac each time it starts.
+    func testAWindowsDiskGrowsAndWindowsTakesTheSpace() async throws {
+        let host = StandInWindows()
+        let computers = try LinuxComputers(data: data, windows: host)
+        let made = try await create(computers)
+        try await waitUntil { host.isInstalling }
+        host.finish()
+        try await waitUntil { host.commands.contains(WindowsDisk.extendSystemDrive) }
+        _ = try await computers.handle(ComputerRequest(.stop, computerID: made.id), peer: peer)
+        let size = try XCTUnwrap(try computers.library.load().first?.diskGiB)
+
+        var change = ComputerRequest(.update, computerID: made.id)
+        change.computer = ComputerDraft(name: "Build box", diskGiB: size - 1)
+        do {
+            _ = try await computers.handle(change, peer: peer)
+            XCTFail("Shrank a disk")
+        } catch { XCTAssertEqual(error.localizedDescription, "A computer’s disk capacity cannot shrink.") }
+        change.computer = ComputerDraft(name: "Build box", diskGiB: size + 64)
+        _ = try await computers.handle(change, peer: peer)
+        XCTAssertEqual(host.grown, [size + 64])
+        XCTAssertEqual(try computers.library.load().first?.diskGiB, size + 64)
+    }
+
     func testAnInstallationThatFailsSaysWhy() async throws {
         let host = StandInWindows()
         let computers = try LinuxComputers(data: data, windows: host)
@@ -337,6 +361,11 @@ import XCTest
         if running.removeValue(forKey: folder) != nil { stopped += 1 }
     }
 
+    private(set) var grown: [Int] = []
+    func growDisk(in folder: URL, to gibibytes: Int) async throws { grown.append(gibibytes) }
+    /// What the agent was asked to run.
+    var commands: [String] { storage.commands }
+
     var agentVersion: String?
     private(set) var agentUpdates = 0
     func updateAgent(_ agent: WindowsAgent) async throws { agentUpdates += 1 }
@@ -349,6 +378,10 @@ import XCTest
         let storage = storage
         let guest = StandInGuest(agent.guest!) { frame, guest in
             switch frame.type {
+            case 1:
+                let request = (try? JSONSerialization.jsonObject(with: frame.payload)) as? [String: String]
+                storage.ran(request?["cmd"] ?? "")
+                guest.send(102, channel: frame.channel, payload: withUnsafeBytes(of: Int32(0)) { Data($0) })
             case 2: guest.send(101, channel: frame.channel, payload: frame.payload)
             case 12: storage.begin(frame.channel, String(decoding: frame.payload, as: UTF8.self))
             case 14: storage.append(frame.channel, frame.payload)
@@ -380,6 +413,9 @@ import XCTest
         func begin(_ channel: UInt32, _ path: String) { lock.withLock { writing[channel] = (path, Data()) } }
         func append(_ channel: UInt32, _ data: Data) { lock.withLock { writing[channel]?.data.append(data) } }
         func end(_ channel: UInt32) { lock.withLock { if let file = writing.removeValue(forKey: channel) { kept[file.path] = file.data } } }
+        private var run: [String] = []
+        var commands: [String] { lock.withLock { run } }
+        func ran(_ command: String) { lock.withLock { run.append(command) } }
     }
 }
 

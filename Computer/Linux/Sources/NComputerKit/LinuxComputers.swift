@@ -240,6 +240,13 @@ import SurfaceWire
             return .init()
         case .update:
             guard let draft = request.computer else { throw ComputerBridgeError("Missing computer details.") }
+            if draft.changesResources {
+                // Only here for now: on a Mac a person changes them in Noodle Computer's window, and clients cannot (#404).
+                guard peer == administrator else {
+                    throw ComputerBridgeError("Only ncomputerd's administrator changes a computer's resources, with ncomputerctl set.")
+                }
+                try await applyResources(draft, to: &computer)
+            }
             computer.name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
             // What the edit leaves out stays as it is.
             if let description = draft.description { computer.description = description }
@@ -382,6 +389,36 @@ import SurfaceWire
     }
 
     // MARK: Running
+
+    // MARK: Resources
+
+    /// What a stopped computer runs with, as Noodle Computer changes it on the Mac: within this machine, a Windows
+    /// disk only growing, a Linux computer's keeping its size. It takes effect at the next start.
+    private func applyResources(_ draft: ComputerDraft, to computer: inout Computer) async throws {
+        let id = computer.id, folder = library.directory(for: id)
+        guard computer.kind == .container || computer.kind == .windows else {
+            throw ComputerBridgeError("This computer's resources are its own; ncomputerd does not set them.")
+        }
+        let running = runs[id] != nil || (computer.kind == .windows && windows?.isRunning(in: folder) == true)
+        guard !running, installing[id] == nil, updating[id] == nil else {
+            throw ComputerBridgeError("Stop the computer before changing its resources.")
+        }
+        if let cpus = draft.cpus { computer.cpuCount = cpus }
+        if let memory = draft.memoryGiB { computer.memoryGiB = memory }
+        if let network = draft.networkEnabled { computer.networkEnabled = network }
+        guard computer.cpuCount <= ProcessInfo.processInfo.activeProcessorCount,
+              UInt64(computer.memoryGiB) * 1_073_741_824 <= ProcessInfo.processInfo.physicalMemory else {
+            throw ComputerBridgeError("The requested CPU or memory allocation exceeds this machine’s limits.")
+        }
+        try computer.validate()
+        if let disk = draft.diskGiB, disk != computer.diskGiB {
+            guard computer.kind == .windows, let windows else { throw ComputerBridgeError("This computer’s disk capacity cannot change.") }
+            guard disk > computer.diskGiB else { throw ComputerBridgeError("A computer’s disk capacity cannot shrink.") }
+            computer.diskGiB = disk
+            try computer.validate()
+            try await windows.growDisk(in: folder, to: disk)
+        }
+    }
 
     // MARK: Image updates
 
@@ -530,7 +567,13 @@ import SurfaceWire
 
     private func adopt(_ run: any ComputerRun, for id: UUID) {
         runs[id] = run
-        if let agent = (run as? AgentRun)?.agent { updateAgentIfOlder(agent, of: id) }
+        if let agent = (run as? AgentRun)?.agent, !updateAgentIfOlder(agent, of: id) {
+            // As on the Mac, each time Windows starts: C: takes any space after it, as after its disk grew.
+            Task {
+                let (output, status) = (try? await agent.run(WindowsDisk.extendSystemDrive)) ?? ("", -1)
+                if status != 0 || output.contains("extended") { print("ncomputerd: extending C: ended with \(status): \(output)") }
+            }
+        }
         run.onEnd = { [weak self, weak run] in
             Task { @MainActor in
                 guard let self, let run, self.runs[id] === run else { return }
@@ -639,11 +682,13 @@ import SurfaceWire
 
     /// Replaces an agent older than the one ncomputerd brings, as Noodle Computer does on the Mac, at most once a run
     /// for each computer, so one that does not build is not sent again and again. The new agent says hello on its own.
-    private func updateAgentIfOlder(_ agent: WindowsAgent, of id: UUID) {
+    /// Whether it sent one.
+    @discardableResult private func updateAgentIfOlder(_ agent: WindowsAgent, of id: UUID) -> Bool {
         guard let windows, let bundled = windows.agentVersion, let running = agent.hello?.agent, running != bundled,
-              agentsUpdated.insert(id).inserted else { return }
+              agentsUpdated.insert(id).inserted else { return false }
         print("ncomputerd: updating a Windows computer's agent from \(running) to \(bundled)")
         Task { do { try await windows.updateAgent(agent) } catch { print("ncomputerd: the agent update did not go: \(error.localizedDescription)") } }
+        return true
     }
 
     /// Whether a person is watching computer `id` live, which keeps bots off it.
@@ -717,6 +762,8 @@ import SurfaceWire
     func stop(in folder: URL) async
     /// The screen of the Windows running in `folder`, with its keyboard and mouse, or nil when it cannot be shown.
     func screen(in folder: URL) -> (any WindowsScreen)?
+    /// Grows the stopped Windows' disk in `folder` to `gibibytes`; Windows takes the space when it next starts.
+    func growDisk(in folder: URL, to gibibytes: Int) async throws
     /// The version of Noodle Computer's agent this host puts in Windows, when it knows it.
     var agentVersion: String? { get }
     /// Sends `agent`'s Windows this host's agent and has it put in place of the running one, which ends; the new

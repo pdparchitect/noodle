@@ -165,6 +165,10 @@ import Glibc
         return try await reach(WindowsMachine(folder: folder, firmware: firmware, cpus: 1, memoryGiB: 1), within: .seconds(60 * 60))
     }
 
+    public func growDisk(in folder: URL, to gibibytes: Int) async throws {
+        try await Self.run("qemu-img", ["resize", "-q", WindowsMachine.disk(in: folder).path, "\(gibibytes)G"])
+    }
+
     /// The agent's version, from the source it brings, as Noodle Computer reads its own on the Mac.
     public var agentVersion: String? {
         guard let source = guest.flatMap({ try? String(contentsOf: $0.appendingPathComponent("NoodleAgent.cs"), encoding: .utf8) }),

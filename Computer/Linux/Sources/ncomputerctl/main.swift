@@ -8,7 +8,7 @@ import NComputerKit
 let usage = """
 USAGE: ncomputerctl <command> [--data <folder>] [--socket <path>]
 
-Adds, lists, updates and removes the computers ncomputerd serves; ncomputerd sees each change at once. Run it as the
+Adds, lists, changes, updates and removes the computers ncomputerd serves; ncomputerd sees each change at once. Run it as the
 account ncomputerd runs as: yourself for your own user service, or as with sudo -u ncomputerd ncomputerctl list.
 
 COMMANDS:
@@ -17,6 +17,11 @@ COMMANDS:
                                  --password    Signs in with a password, asked for here.
                                  Neither, for a server that lets the account in as it is.
   list                           Lists the computers, with who each is kept for and whether a newer image is out.
+  set <name>                     Changes what a stopped Linux or Windows computer runs with, from its next start:
+                                 --cpus N      Processors.
+                                 --memory N    Memory, in GB.
+                                 --disk N      Disk, in GB: a Windows disk grows, never shrinks.
+                                 --network on|off
   update <name>                  Moves a Linux computer to its image's newest version, keeping people's files. It
                                  stops meanwhile and runs again after, if it ran.
   remove <name>                  Removes a computer and its sign-in.
@@ -36,6 +41,7 @@ var data = NComputerPlaces.current.data
 var socket = NComputerPlaces.current.socket
 var key: String?
 var password = false
+var cpus: Int?, memory: Int?, disk: Int?, network: Bool?
 var words: [String] = []
 while !arguments.isEmpty {
     let argument = arguments.removeFirst()
@@ -50,6 +56,18 @@ while !arguments.isEmpty {
         guard !arguments.isEmpty else { fail("--key needs a file.") }
         key = arguments.removeFirst()
     case "--password": password = true
+    case "--cpus", "--memory", "--disk":
+        guard let value = arguments.first.flatMap(Int.init), value > 0 else { fail("\(argument) needs a number.") }
+        arguments.removeFirst()
+        switch argument {
+        case "--cpus": cpus = value
+        case "--memory": memory = value
+        default: disk = value
+        }
+    case "--network":
+        guard let value = arguments.first, ["on", "off"].contains(value) else { fail("--network needs on or off.") }
+        arguments.removeFirst()
+        network = value == "on"
     case "--help", "-h": print(usage); exit(0)
     default:
         if argument.hasPrefix("--") { fail("ncomputerctl has no option \(argument).\n\n\(usage)") }
@@ -87,8 +105,21 @@ func secret() throws -> SSHSecret? {
         for computer in all {
             let owner = computer.hubOwner.map { ", kept for \($0.name)" } ?? ""
             let update = computers.imageUpdateAvailable(computer.id) ? ", newer image out: ncomputerctl update \(computer.name)" : ""
-            print("\(computer.name)\t\(computer.ssh?.address ?? computer.kind.title)\(owner)\(update)")
+            let resources = computer.kind == .ssh ? "" : ", \(computer.cpuCount) CPUs, \(computer.memoryGiB) GB memory, \(computer.diskGiB) GB disk"
+            print("\(computer.name)\t\(computer.ssh?.address ?? computer.kind.title)\(resources)\(owner)\(update)")
         }
+    case "set":
+        guard words.count == 2 else { throw ComputerError("Use ncomputerctl set <name> --cpus N --memory GB --disk GB --network on|off.") }
+        guard let computer = try computers.library.load().first(where: { $0.name.caseInsensitiveCompare(words[1]) == .orderedSame }) else {
+            throw ComputerError("There is no computer named \(words[1]).")
+        }
+        var request = ComputerRequest(.update, computerID: computer.id)
+        request.computer = ComputerDraft(name: computer.name, cpus: cpus, memoryGiB: memory, diskGiB: disk, networkEnabled: network)
+        guard request.computer?.changesResources == true else { throw ComputerError("Say what to change: --cpus, --memory, --disk or --network.") }
+        // ncomputerd does it, as it knows whether the computer runs.
+        _ = try await ComputerConnection.call(request, socket: socket) { try ComputerConnection.authenticatePeer($0, users: [getuid()]) }
+        let changed = try computers.library.load().first { $0.id == computer.id } ?? computer
+        print("\(changed.name): \(changed.cpuCount) CPUs, \(changed.memoryGiB) GB memory, \(changed.diskGiB) GB disk, network \(changed.networkEnabled ? "on" : "off"), from its next start.")
     case "update":
         guard words.count == 2 else { throw ComputerError("Use ncomputerctl update <name>.") }
         guard let computer = try computers.library.load().first(where: { $0.name.caseInsensitiveCompare(words[1]) == .orderedSame }) else {

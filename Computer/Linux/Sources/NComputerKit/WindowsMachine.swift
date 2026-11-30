@@ -75,7 +75,9 @@ public struct WindowsMachine: Equatable, Sendable {
         self.folder = folder; self.firmware = firmware; self.cpus = cpus; self.memoryGiB = memoryGiB
     }
 
-    public var disk: URL { folder.appendingPathComponent("disk.qcow2") }
+    public var disk: URL { Self.disk(in: folder) }
+    /// A computer's own disk, a thin layer on the base, in its folder.
+    public static func disk(in folder: URL) -> URL { folder.appendingPathComponent("disk.qcow2") }
     public var variables: URL { folder.appendingPathComponent("efivars.fd") }
     public var tpm: URL { folder.appendingPathComponent("tpm", isDirectory: true) }
     public var run: URL { folder.appendingPathComponent("run", isDirectory: true) }

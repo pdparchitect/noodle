@@ -306,6 +306,50 @@ import XCTest
         viewer.close()
     }
 
+    /// ncomputerd's administrator changes what a stopped computer runs with, as a person does in Noodle Computer's
+    /// window on the Mac; it takes effect at its next start. A Linux computer's disk keeps its size, as on the Mac.
+    func testTheAdministratorChangesAStoppedComputersResources() async throws {
+        let computers = try LinuxComputers(data: data, containers: StandInContainers())
+        let made = try await create(computers)
+        var change = ComputerRequest(.update, computerID: made.id)
+        change.computer = ComputerDraft(name: "Tools", cpus: 3, memoryGiB: 6, networkEnabled: false)
+        do {
+            _ = try await computers.handle(change, peer: "uid:4242")
+            XCTFail("Someone else changed its resources")
+        } catch { XCTAssertEqual(error.localizedDescription, "Only ncomputerd's administrator changes a computer's resources, with ncomputerctl set.") }
+        _ = try await computers.handle(change, peer: peer)
+        let saved = try XCTUnwrap(try computers.library.load().first)
+        XCTAssertEqual(saved.cpuCount, 3)
+        XCTAssertEqual(saved.memoryGiB, 6)
+        XCTAssertFalse(saved.networkEnabled)
+
+        var start = ComputerRequest(.start, computerID: made.id)
+        start.agentID = UUID()
+        _ = try await computers.handle(start, peer: peer)
+        do {
+            _ = try await computers.handle(change, peer: peer)
+            XCTFail("Changed a running computer")
+        } catch { XCTAssertEqual(error.localizedDescription, "Stop the computer before changing its resources.") }
+        _ = try await computers.handle(ComputerRequest(.stop, computerID: made.id), peer: peer)
+
+        change.computer = ComputerDraft(name: "Tools", diskGiB: saved.diskGiB + 10)
+        do {
+            _ = try await computers.handle(change, peer: peer)
+            XCTFail("Changed a Linux computer's disk")
+        } catch { XCTAssertEqual(error.localizedDescription, "This computer’s disk capacity cannot change.") }
+        change.computer = ComputerDraft(name: "Tools", cpus: ProcessInfo.processInfo.activeProcessorCount + 1)
+        do {
+            _ = try await computers.handle(change, peer: peer)
+            XCTFail("Gave it more CPUs than the machine has")
+        } catch { XCTAssertEqual(error.localizedDescription, "The requested CPU or memory allocation exceeds this machine’s limits.") }
+        change.computer = ComputerDraft(name: "Tools", memoryGiB: 0)
+        do {
+            _ = try await computers.handle(change, peer: peer)
+            XCTFail("Gave it no memory")
+        } catch {}
+        XCTAssertEqual(try computers.library.load().first?.cpuCount, 3, "A refused change changes nothing")
+    }
+
     /// An edit changes what it names; a description it leaves out stays, as on the Mac.
     func testAnEditKeepsWhatItLeavesOut() async throws {
         let computers = try LinuxComputers(data: data, containers: StandInContainers())
@@ -463,6 +507,7 @@ import XCTest
     func screen(in folder: URL) -> (any WindowsScreen)? { nil }
     var agentVersion: String? { nil }
     func updateAgent(_ agent: WindowsAgent) async throws {}
+    func growDisk(in folder: URL, to gibibytes: Int) async throws {}
 }
 
 /// A Desktop image's desktop-surface helper in a test: a 160x120 screen of stripes, every frame the whole of it.
