@@ -10,6 +10,8 @@ import NoodleCore
 @MainActor public final class HubComputers {
     /// Called after grants change, so bots' skills follow.
     public var onAssignmentsChange: (() -> Void)?
+    /// Called with what to tell a bot whose computers changed, so it knows to use them, or to stop.
+    public var onNote: ((_ bot: UUID, _ note: String) -> Void)?
 
     private let root: URL
     private let access: HubAccess
@@ -109,6 +111,7 @@ import NoodleCore
     public func delete(_ id: UUID, for user: HubUser) async throws {
         try owned(id, by: user)
         _ = try await manage(ComputerRequest(.delete, computerID: id))
+        let before = registry
         var next = registry
         next.computers.removeAll { $0.id == id }
         for key in next.agents.keys { next.agents[key]?.remove(id) }
@@ -116,6 +119,7 @@ import NoodleCore
         registry = next
         access.setOwner(nil, ofComputer: id)
         publish()
+        tell(changedFrom: before)
     }
 
     /// A live view of one of the user's computers, its display or the bot's terminal: video down
@@ -139,12 +143,27 @@ import NoodleCore
         guard access.owner(ofBot: bot) == user.id else { throw LinkError("That bot is not yours.") }
         for id in ids { try owned(id, by: user) }
         let taken = registry.assigned(to: bot).subtracting(ids)
+        let before = registry
         var next = registry
         next.agents[bot.uuidString] = ids.isEmpty ? nil : ids
         try next.save(root: root)
         registry = next
         publish()
         revoke(taken, from: bot)
+        tell(changedFrom: before)
+    }
+
+    /// Tells each bot whose computers differ from `before` what it was given and what it no longer has.
+    private func tell(changedFrom before: ComputerAssignments) {
+        guard let onNote else { return }
+        for key in Set(before.agents.keys).union(registry.agents.keys).sorted() {
+            guard let bot = UUID(uuidString: key) else { continue }
+            let had = before.assigned(to: bot), has = registry.assigned(to: bot)
+            guard had != has else { continue }
+            let note = ToolAssignmentNote.computers(before: before.computers.filter { had.contains($0.id) },
+                                                    after: registry.computers.filter { has.contains($0.id) })
+            if let note { onNote(bot, note) }
+        }
     }
 
     public func assigned(to bot: UUID, for user: HubUser) -> Set<UUID> {
