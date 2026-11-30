@@ -65,7 +65,7 @@ import Glibc
         // Windows' own first start, then the first sign-in that sets up Noodle Computer's agent.
         let agent = try await reach(machine, within: .seconds(60 * 60))
         try? FileManager.default.removeItem(at: answers)
-        return agent
+        return try await settle(agent, machine)
     }
 
     /// Makes the base unless a current one is there; a second computer made meanwhile waits for the same one.
@@ -157,6 +157,24 @@ import Glibc
         guard let firmware = WindowsFirmware.find(data: data) else { throw ComputerError(unavailable() ?? "Windows cannot run here.") }
         let machine = try prepare(computer, in: folder, firmware: firmware)
         try await launch(machine, installing: nil)
+        return try await settle(try await reach(machine, within: Self.agentWait), machine)
+    }
+
+    /// Windows on firmware it has not run on before keeps the display layout of the last, as a base installed at
+    /// 800x600 does on firmware that shows 1280x800: its desktop takes part of the screen. Its layout is cleared once
+    /// and Windows restarted, so it fills the screen; then the firmware is remembered.
+    private func settle(_ agent: WindowsAgent, _ machine: WindowsMachine) async throws -> WindowsAgent {
+        guard machine.firmware.isNew(to: machine.folder) else { return agent }
+        do {
+            let (output, status) = try await agent.run(WindowsDisplay.clearLayout)
+            print("ncomputerd: Windows on new firmware: its display layout was cleared (\(status)): \(output.trimmingCharacters(in: .whitespacesAndNewlines))")
+            try await agent.restart()
+        } catch {
+            // Its desktop stays as it is, in part of the screen; nothing else depends on it.
+            print("ncomputerd: could not clear Windows' display layout: \(error.localizedDescription)")
+            return agent
+        }
+        try? machine.firmware.remember(in: machine.folder)
         return try await reach(machine, within: Self.agentWait)
     }
 
