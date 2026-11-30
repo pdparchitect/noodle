@@ -35,11 +35,11 @@ public struct ComputerClient: Sendable {
     #if os(macOS)
     public static let instructions = """
         Noodle Computer runs Linux computers, this Mac's own Local Mac account, Windows computers and servers reached over SSH. \
-        This app sees only computers it created or a person lent it. Start with list. templates and create make a Linux computer; \
+        This app sees only computers it created or a person lent it. Start with list. template and create make a Linux computer; \
         every other kind has to be lent, so use borrow to ask the person for one of theirs. update and delete work only on \
         computers this app created. Pass computer as a name or ID; it may be left out when there is only one. start a stopped \
         computer, open a terminal, then write commands and read their output from the returned offset; close each terminal you \
-        are done with, and stop the computer when it is no longer needed. terminals lists the ones this app has open. upload and \
+        are done with, and stop the computer when it is no longer needed. terminal lists the ones this app has open. upload and \
         download move one file between this Mac and an absolute path in the computer. The person is asked before this app is \
         first allowed in, before it creates a computer, and before it borrows one. A result's idle lists computers you started \
         and then left unused; stop each one you no longer need.
@@ -56,10 +56,10 @@ public struct ComputerClient: Sendable {
     #else
     public static let instructions = """
         Noodle Computer runs Linux computers, Windows computers and servers reached over SSH on this machine. \
-        You use them as the account you run as. Start with list. templates and create make a computer; update and delete \
+        You use them as the account you run as. Start with list. template and create make a computer; update and delete \
         change and remove one. Pass computer as a name or ID; it may be left out when there is only one. start a stopped \
         computer, open a terminal, then write commands and read their output from the returned offset; close each terminal you \
-        are done with, and stop the computer when it is no longer needed. terminals lists the ones you have open. upload and \
+        are done with, and stop the computer when it is no longer needed. terminal lists the ones you have open. upload and \
         download move one file between this machine and an absolute path in the computer. A result's idle lists computers you \
         started and then left unused; stop each one you no longer need.
 
@@ -148,7 +148,7 @@ public struct ComputerClient: Sendable {
                 "terminal": string("Terminal ID from open."), "offset": integer("Byte offset to read from."),
                 "text": string("Text to send, followed by Enter."), "base64": string("Exact bytes to send, base64-encoded."),
                 "columns": integer("1–500."), "rows": integer("1–200."),
-                "template": string("Template ID from templates."), "name": string("Computer name."), "description": string("What the computer is for."),
+                "template": string("Template ID from template."), "name": string("Computer name."), "description": string("What the computer is for."),
                 "source": string(upload ? "Path of the file on \(here)." : "Absolute path in the computer."),
                 "destination": string(upload ? "Absolute path in the computer." : "Path of a new file on \(here).")]
             var required: [String] = []

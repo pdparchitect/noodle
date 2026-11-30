@@ -4,6 +4,7 @@
 
 ### Changed
 
+- `noodle-computer` and `ncomputer` name their commands in the singular: `terminal` lists your terminals and `template` the kinds of computer you can create. Bots call them by the same names.
 - On Linux, `ncomputerd`, `ncomputerctl` and `ncomputer` no longer take `--socket` or `--data`: where ncomputerd keeps its computers and answers is said in `ncomputerd.yaml` alone, which they and Noodle Server all read, so none can be pointed somewhere the others do not look.
 - When a registry refuses to download a container image, the message says registry sign-in is not supported yet, without naming the app.
 - On Linux, a Desktop or Shell made from an image another computer already uses is ready in moments: computers share the image's unpacked system instead of each unpacking it again.
