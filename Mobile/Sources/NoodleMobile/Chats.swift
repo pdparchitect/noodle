@@ -178,6 +178,8 @@ final class ChatsCacheFile: @unchecked Sendable {
     @ObservationIgnored let linkPreviews: LinkPreviews
     private(set) var agents: [LinkBot] = [] { didSet { indexThreads() } }
     private(set) var groups: [LinkGroup] = [] { didSet { indexThreads() } }
+    /// The user's bots that their devices run and keep on the Hub, which may join their groups there.
+    private(set) var hostedMembers: [LinkHostedMember] = []
     /// The bots and groups by ID, each observed on its own through `thread(_:)` and `agent(_:)`, so a bot's status
     /// changing draws its own conversation again and no other, as on the Mac.
     @ObservationIgnored private var threadsByID: [UUID: HubThread] = [:]
@@ -457,7 +459,11 @@ final class ChatsCacheFile: @unchecked Sendable {
 
     /// Why a conversation's bots do not answer, in its row and over it; nil while they run.
     func pauseSummary(for thread: HubThread, now: Date = Date()) -> String? {
-        Self.pauseSummary(for: thread, members: thread.group.map(members(of:)) ?? [], pause: pause(of:), now: now)
+        let paused = Self.pauseSummary(for: thread, members: thread.group.map(members(of:)) ?? [], pause: pause(of:), now: now)
+        // A member one of the user's devices runs does not answer while that device is away.
+        let offline = (thread.group?.hostedMembers ?? []).filter { !$0.available }.map(\.draft.name)
+        guard !offline.isEmpty else { return paused }
+        return [paused, "Offline: " + offline.joined(separator: ", ")].compactMap { $0 }.joined(separator: " · ")
     }
 
     /// What a conversation's row says. Suspending a bot was deliberate, so only its own row mentions it, not a group's.
@@ -1013,8 +1019,19 @@ final class ChatsCacheFile: @unchecked Sendable {
         conversationRevisions[conversationID]?.value &+= 1
     }
 
-    /// The group's bots this phone knows, in the group's order.
-    func members(of group: LinkGroup) -> [LinkBot] { group.draft.botIDs.compactMap(agent) }
+    /// The group's bots this phone knows, in the group's order, those one of the user's devices runs among them.
+    func members(of group: LinkGroup) -> [LinkBot] { group.draft.botIDs.compactMap { agent($0) ?? hostedBot($0) } }
+
+    /// A bot one of the user's devices runs, as its groups show it: as the Hub's bots are shown, stopped while its device
+    /// is not connected.
+    func hostedBot(_ id: UUID) -> LinkBot? {
+        hostedMember(id).map { LinkBot(id: $0.id, conversationID: $0.id, draft: $0.draft, createdAt: .distantPast,
+                                       phase: $0.available ? .ready : .offline) }
+    }
+
+    func hostedMember(_ id: UUID) -> LinkHostedMember? {
+        groups.lazy.compactMap { $0.hostedMembers?.first { $0.id == id } }.first ?? hostedMembers.first { $0.id == id }
+    }
 
     /// The members a group's picture shows: archived bots leave it.
     func activeMembers(of group: LinkGroup) -> [LinkBot] { members(of: group).filter { $0.archivedAt == nil } }
@@ -1025,7 +1042,7 @@ final class ChatsCacheFile: @unchecked Sendable {
     func authorName(of message: LinkMessage, in thread: HubThread) -> String {
         switch message.author {
         case .you: "You"
-        case .bot(let id): agent(id)?.draft.name ?? thread.name
+        case .bot(let id): agent(id)?.draft.name ?? hostedMember(id)?.draft.name ?? thread.name
         case .system: thread.name
         }
     }
@@ -1325,6 +1342,11 @@ final class ChatsCacheFile: @unchecked Sendable {
     private func listGroups() async throws -> [LinkGroup] {
         guard case .groups(let listed) = try await pairing.request(.groups) else { throw LinkError("The Hub sent an unexpected answer.") }
         if groups != listed { groups = listed }
+        // The bots the user's Mac runs and keeps here may join a group too; a Hub from before has none.
+        if pairing.status?.hostsGroupMembers == true, case .hostedMembers(let members)? = try? await pairing.request(.hostedMembers),
+           hostedMembers != members {
+            hostedMembers = members
+        }
         return listed
     }
 
@@ -3463,7 +3485,9 @@ struct ChatView: View {
         let messages = chats.messages(of: thread)
         // As in Messages, only your latest message says how far it got.
         let latestOwn = messages.last { $0.author == .you }?.id
-        let authors = thread.group == nil ? [:] : HubChats.authorLabels(in: messages) { chats.agent($0)?.draft.name }
+        let authors = thread.group == nil ? [:] : HubChats.authorLabels(in: messages) {
+            chats.agent($0)?.draft.name ?? chats.hostedMember($0)?.draft.name
+        }
         let avatars = thread.group == nil ? [:] : HubChats.authorAvatars(in: messages)
         // The Hub's card for a call in progress arrives once it connects: the newest call still going.
         let call = chats.calls.call?.threadID == thread.id ? chats.calls.call : nil
@@ -3501,7 +3525,8 @@ struct ChatView: View {
                             CallCardRow(name: thread.name, message: message, record: record, live: liveCard == message.id ? call : nil)
                         } else {
                             Bubble(chats: chats, thread: thread, message: message, author: authors[message.id],
-                                   avatar: avatars[message.id].flatMap(chats.agent), besideAvatars: thread.group != nil,
+                                   avatar: avatars[message.id].flatMap { chats.agent($0) ?? chats.hostedBot($0) },
+                                   besideAvatars: thread.group != nil,
                                    delivery: message.id == latestOwn || chats.isUnsent(message) ? chats.delivery(of: message) : nil,
                                    sideRoom: ReadableWidth.sideRoom(rowWidth: width - 24))
                         }
@@ -4767,56 +4792,16 @@ struct GroupEditor: View {
                     }
                 }
                 Section("Members") {
-                    if bots.isEmpty {
+                    if bots.isEmpty, hosted.isEmpty {
                         Text("No Bots").foregroundStyle(.secondary)
                     }
                     ForEach(bots) { bot in
-                        let chosen = draft.botIDs.contains(bot.id), leads = draft.leadID == bot.id
-                        Button {
-                            if chosen {
-                                draft.botIDs.removeAll { $0 == bot.id }
-                                if leads { draft.leadID = nil }
-                            } else {
-                                draft.botIDs.append(bot.id)
-                            }
-                        } label: {
-                            HStack(spacing: 12) {
-                                AgentAvatar(draft: bot.draft, size: 32)
-                                    .overlay(alignment: .bottomTrailing) {
-                                        // As in Noodle's Group Info: the lead hears your messages first.
-                                        if leads {
-                                            Image(systemName: "star.circle.fill")
-                                                .font(.system(size: 15))
-                                                .symbolRenderingMode(.palette)
-                                                .foregroundStyle(.white, Color.accentColor)
-                                                .offset(x: 5, y: 4)
-                                                .accessibilityHidden(true)
-                                        }
-                                    }
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(bot.draft.name).foregroundStyle(.primary)
-                                    if !bot.about.isEmpty {
-                                        Text(bot.about)
-                                            .font(.subheadline)
-                                            .foregroundStyle(.secondary)
-                                            .lineLimit(2)
-                                    }
-                                }
-                                Spacer()
-                                if chosen { Image(systemName: "checkmark").foregroundStyle(.tint) }
-                            }
-                        }
-                        .accessibilityAddTraits(chosen ? .isSelected : [])
-                        .accessibilityValue(leads ? "Lead" : "")
-                        .contextMenu {
-                            if chosen {
-                                if leads {
-                                    Button("Remove as Lead", systemImage: "star.slash") { draft.leadID = nil }
-                                } else {
-                                    Button("Make Lead", systemImage: "star") { draft.leadID = bot.id }
-                                }
-                            }
-                        }
+                        row(bot.id, draft: bot.draft, detail: bot.about.isEmpty ? nil : bot.about)
+                    }
+                    // The user's bots their Mac runs take part from there, and answer only while it is connected.
+                    ForEach(hosted) { member in
+                        let mac = member.deviceName.isEmpty ? "your Mac" : member.deviceName
+                        row(member.id, draft: member.draft, detail: member.available ? "On \(mac)" : "Offline: \(mac) is not connected")
                     }
                 }
                 if let problem {
@@ -4854,7 +4839,63 @@ struct GroupEditor: View {
     }
 
     /// The chosen bots still on the Hub; one deleted meanwhile is left out.
-    private var members: [UUID] { draft.botIDs.filter { chats.agent($0) != nil } }
+    private var members: [UUID] { draft.botIDs.filter { chats.agent($0) != nil || chats.hostedMember($0) != nil } }
+
+    /// The user's bots their devices run that the Hub keeps: those in the group, then those that may join it.
+    private var hosted: [LinkHostedMember] {
+        let inGroup = group?.hostedMembers ?? []
+        return inGroup + chats.hostedMembers.filter { member in !inGroup.contains { $0.id == member.id } }
+    }
+
+    /// A bot to tick, and to make lead once ticked.
+    private func row(_ id: UUID, draft bot: LinkBotDraft, detail: String?) -> some View {
+        let chosen = draft.botIDs.contains(id), leads = draft.leadID == id
+        return Button {
+            if chosen {
+                draft.botIDs.removeAll { $0 == id }
+                if leads { draft.leadID = nil }
+            } else {
+                draft.botIDs.append(id)
+            }
+        } label: {
+            HStack(spacing: 12) {
+                AgentAvatar(draft: bot, size: 32)
+                    .overlay(alignment: .bottomTrailing) {
+                        // As in Noodle's Group Info: the lead hears your messages first.
+                        if leads {
+                            Image(systemName: "star.circle.fill")
+                                .font(.system(size: 15))
+                                .symbolRenderingMode(.palette)
+                                .foregroundStyle(.white, Color.accentColor)
+                                .offset(x: 5, y: 4)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(bot.name).foregroundStyle(.primary)
+                    if let detail {
+                        Text(detail)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
+                }
+                Spacer()
+                if chosen { Image(systemName: "checkmark").foregroundStyle(.tint) }
+            }
+        }
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+        .accessibilityValue(leads ? "Lead" : "")
+        .contextMenu {
+            if chosen {
+                if leads {
+                    Button("Remove as Lead", systemImage: "star.slash") { draft.leadID = nil }
+                } else {
+                    Button("Make Lead", systemImage: "star") { draft.leadID = id }
+                }
+            }
+        }
+    }
 
     private func delete() {
         guard let group else { return }

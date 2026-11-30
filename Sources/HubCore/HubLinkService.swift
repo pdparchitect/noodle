@@ -956,6 +956,8 @@ import os
         case .declineCall(let id):
             try hubBots().declineCall(id, for: try user(key))
             return .done
+        case .hostedMembers:
+            return .hostedMembers(try hubBots().hostedMembers(for: try user(key)))
         case .shareOnHub(let botID, let hub, let people):
             return .hubSharing(try await sharingThroughHubs(botID, from: key).share(botID, hub, people))
         }
@@ -1169,7 +1171,7 @@ import os
                           signsInToBrowsers: browsers != nil, ringsThroughPush: callPusher != nil && bots != nil,
                           callPushExpiresAt: device.callPush?.expiresAt, explainsPauses: bots != nil, mutesGroups: bots != nil,
                           notifiesMentions: bots != nil, groupNotifications: user.flatMap { bots?.groupNotifications(for: $0) },
-                          suspendsBots: bots != nil, stopsBots: bots != nil)
+                          suspendsBots: bots != nil, stopsBots: bots != nil, hostsGroupMembers: !access.isPersonal && bots != nil)
     }
 
     /// Opens the port on the router, then keeps it open.

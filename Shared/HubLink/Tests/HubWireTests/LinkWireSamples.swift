@@ -138,6 +138,10 @@ enum LinkWireSamples {
                                      createdAt: date(), readUpTo: date(10), archivedAt: date(20), background: background,
                                      pinnedAt: date(30), notifications: .mentions)
     static let minimalGroup = LinkGroup(id: id(0x61), draft: LinkGroupDraft(name: "Pair", botIDs: [id(0x01)]), createdAt: date())
+    static let hostedMember = LinkHostedMember(id: id(0x05), draft: LinkBotDraft(name: "Cy", provider: "", publicDescription: "Runs on a Mac."),
+                                               available: false, deviceName: "Mac")
+    static let hostedGroup = LinkGroup(id: id(0x62), draft: LinkGroupDraft(name: "Mixed", botIDs: [id(0x01), id(0x05)], leadID: id(0x05)),
+                                       createdAt: date(), hostedMembers: [hostedMember])
 
     static let annotation = LinkAnnotation(version: 1, sourceAttachmentID: id(0x71), sourceFilename: "plan.pdf",
                                            sourceMessageID: id(0x81), quote: "the plan", comment: "Shorter, please.",
@@ -226,7 +230,7 @@ enum LinkWireSamples {
         protocolVersion: 1, canPairDevices: true, isAdmin: true, canShareBots: true, userID: id(0xC0), avatar: avatar,
         imageModel: "flux", keepsAnnotations: true, signsInToBrowsers: true, ringsThroughPush: true, callPushExpiresAt: date(86_400),
         explainsPauses: true, mutesGroups: true, notifiesMentions: true, groupNotifications: .mentions, suspendsBots: true,
-        stopsBots: true)
+        stopsBots: true, hostsGroupMembers: true)
     static let minimalStatus = LinkStatus(hubName: "Hub", userName: "", planName: "", harnesses: [], endpoints: [])
 
     static let invitation = LinkInvitation(hubName: "Home Hub", hubKey: hubKey,
@@ -368,6 +372,7 @@ enum LinkWireSamples {
             S.request("shareOnHub", .shareOnHub(botID: id(0x01), hub: "hub-one", people: [id(0x50)])),
             S.request("takeEffect", .takeEffect(conversationID: id(0x11))),
             S.request("declineCall", .declineCall(id: id(0xE9))),
+            S.request("hostedMembers", .hostedMembers),
         ]
     }
 
@@ -384,6 +389,7 @@ enum LinkWireSamples {
                                                    links: [LinkAttachment(id: id(0x76), filename: "Example", mediaType: "text/html",
                                                                           byteCount: 0, url: URL(string: "https://example.com")!)]))),
             S.host("reply.minimal", .reply(LinkHostedReply(conversationID: id(0x15), id: id(0x86), body: ""))),
+            S.host("reply.bot", .reply(LinkHostedReply(conversationID: id(0x15), id: id(0x8A), body: "Hi", botID: id(0x05)))),
             S.host("delivered", .delivered(conversationID: id(0x15), messageIDs: [id(0x87), id(0x88)])),
             S.host("phase", .phase(botID: id(0x05), phase: .working)),
             S.host("react", .react(LinkReactionChange(conversationID: id(0x15), messageID: id(0x87), emoji: "❤️", present: false))),
@@ -401,6 +407,8 @@ enum LinkWireSamples {
             S.response("bot.minimal", .bot(minimalBot)),
             S.response("groups", .groups([fullGroup, minimalGroup])),
             S.response("group", .group(fullGroup)),
+            S.response("group.hosted", .group(hostedGroup)),
+            S.response("hostedMembers", .hostedMembers([hostedMember])),
             S.response("messages", .messages(LinkMessages(messages: [fullMessage, minimalMessage, systemMessage], count: 3, start: 0))),
             S.response("messages.noStart", .messages(LinkMessages(messages: [], count: 0))),
             S.response("messageMatches", .messageMatches([LinkMessageMatch(conversationID: id(0x11), messageID: id(0x80),

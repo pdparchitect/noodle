@@ -8,6 +8,7 @@ All notable changes to Noodle are documented here, following
 
 ### Added
 
+- A group on a Noodle Hub can have this Mac's own bots too: choose them in New Group or Group Info for a group on the Hub. They run on this Mac and take part from here, hear what you write on iPhone and what the Hub's bots say, and answer there. While this Mac is not connected they don't answer and the Hub's bots carry on; bots see them listed as offline.
 - Choose **Set Away…** from the Noodle menu to tell the bots on this Mac when you’ll be back and leave a note. While you’re away they can still send messages, and new calls are unavailable until you return.
 - Press Command-Return or Control-Return to send immediately. In a group, this applies to the bots you mention.
 - A Noodle Server on Linux shows a computer's desktop live, as a Noodle Hub on a Mac does, when Noodle Computer on that server runs it.
@@ -16,6 +17,7 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- In a group on a Noodle Hub, a bot's message wakes the group's other bots at once, as in a group on this Mac, rather than waiting for something else to wake them.
 - Making a Desktop on a Hub no longer fails with "Computer disconnected or timed out" while Noodle Computer downloads its image.
 - New Computer and New Browser for a bot on a Noodle Hub that keeps no computers or browsers, such as Noodle Server, say so and can't be filled in.
 - Edit Bot offers the efforts a Hub's model has, so a bot on a Noodle Hub or Noodle Server can be set to one from the Mac, as from iPhone and iPad.

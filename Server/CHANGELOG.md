@@ -4,6 +4,7 @@
 
 ### Added
 
+- A user's groups can have bots that run on their own Mac beside the server's bots. Only the bot's owner adds it. While its Mac is not connected it is listed to the other bots as offline and they carry on without it.
 - `heartbeat` in `noodled.yaml` sets how many minutes a bot with nothing to do waits before checking on its work, as Settings does in Noodle Hub, or `heartbeat: off` stops it. It stays every 30 minutes otherwise.
 - `limits` in `noodled.yaml`, on Linux, sets how much memory and how many processes all bots together may use, as a size such as `8G` or a share of the machine such as `75%`; each plan can set its own `limits` for each person on it, with all their bots, which can only be tighter. There are none unless you set them. The service comes with `Delegate=memory pids` for this; a service installed before needs it added.
 - `noodled setup` works on Linux beyond Ubuntu and Debian: it installs bubblewrap, and Node.js for the harnesses it installs, with dnf, zypper or pacman, and says where to get msquic where it cannot install it, such as from the AUR on Arch Linux.
@@ -21,6 +22,7 @@
 
 ### Fixed
 
+- In a group, a bot's message wakes the group's other bots at once, as in a group on a Mac, rather than waiting for something else to wake them.
 - On Linux, noodled renews Claude Code and Codex logins itself before they expire, as on a Mac. Until now it tried to start the harness for this through a tool only macOS has.
 - On Linux, bots read your messages and reply. Until now each turn ran but every message, and every tool, failed with "Noodle stopped during the Messenger request", since a bot's sandbox has process IDs of its own and the bot took the server it could not see there for one that had stopped.
 - On Linux, `noodled login` no longer hangs without a word: the harness's sign-in can talk to you in your terminal, where until now it was stopped the moment it did. `noodled setup` signs in the same way and no longer hangs there either.
