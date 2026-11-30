@@ -7,9 +7,9 @@ import Glibc
 import NIOCore
 import SurfaceWire
 
-/// The computers ncomputerd keeps and serves: the administrator adds them with ncomputer, and clients (noodled for its
-/// bots, `ncomputer mcp` for agents) use them over the Bridge protocol. Each is a folder in `data`, as Noodle Computer
-/// keeps them on a Mac, read again for every request so what ncomputer changes is seen at once.
+/// The computers ncomputerd keeps and serves: the administrator adds them with ncomputerctl, and clients (noodled for its
+/// bots, `noodle-computer mcp` for agents) use them over the Bridge protocol. Each is a folder in `data`, as Noodle Computer
+/// keeps them on a Mac, read again for every request so what ncomputerctl changes is seen at once.
 ///
 /// This is ncomputerd's own request dispatcher. Noodle Computer's `ComputerProvider` on the Mac answers the same
 /// requests; until both hosts share one dispatcher, a change to how a request is answered goes into both.
@@ -160,7 +160,7 @@ import SurfaceWire
     /// Answers a client. `peer` names the account that asked, as the connection's check named it.
     public func handle(_ request: ComputerRequest, peer: String, socket: SurfaceSocket? = nil) async throws -> ComputerResponse {
         let owner = peer + ":" + (request.agentID?.uuidString ?? "human")
-        // A computer ncomputer removed while it ran is let go.
+        // A computer ncomputerctl removed while it ran is let go.
         let current = Set(try served().map(\.id))
         for (id, run) in runs where !current.contains(id) {
             runs[id] = nil
@@ -242,7 +242,7 @@ import SurfaceWire
         case .delete:
             // Clients make Windows and container computers, so they delete them too.
             guard computer.kind == .windows || computer.kind == .container else {
-                throw ComputerBridgeError("Remove this computer on its server with ncomputer.")
+                throw ComputerBridgeError("Remove this computer on its server with ncomputerctl.")
             }
             guard installing[id] == nil else { throw ComputerBridgeError("Windows is still installing. Try again when it finishes.") }
             await stop(id)
@@ -472,7 +472,7 @@ import SurfaceWire
         guard let destination = computer.ssh else { throw ComputerBridgeError("This computer has no address.") }
         let secret = destination.credential == nil ? nil : try secrets.load(computer.id)
         if destination.credential != nil, secret == nil {
-            throw ComputerBridgeError("This computer's sign-in is missing. Add it again with ncomputer.")
+            throw ComputerBridgeError("This computer's sign-in is missing. Add it again with ncomputerctl.")
         }
         let connection = try await SSHConnection.connect(to: destination, secret: secret)
         if let run = runs[computer.id] {

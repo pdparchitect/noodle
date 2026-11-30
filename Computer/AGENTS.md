@@ -34,9 +34,9 @@ in the app; the engine never depends on the app.
 Noodle Computer is one product with a host per platform. On the Mac the engine runs inside the app.
 On Linux it runs inside `ncomputerd`, a service: its own account in the `kvm` group, as a system
 service on a server (socket `/run/ncomputerd/ncomputerd.sock`) or a `systemctl --user` service on a
-desktop. Everything on Linux is a client of that daemon over the Bridge protocol: noodled, the
-`ncomputer` command (and `ncomputer mcp` for agents) and, one day, a Linux app. A Linux UI never hosts
-the engine itself. Linux computers run on QEMU/KVM only; there is no Docker or Podman kind. Separate
+desktop. Everything on Linux is a client of that daemon: noodled, the `ncomputerctl` command for its
+administrator, `noodle-computer` for agents (as on the Mac, with `noodle-computer mcp`) and, one day, a
+Linux app. A Linux UI never hosts the engine itself. Linux computers run on QEMU/KVM only; there is no Docker or Podman kind. Separate
 downloads: noodled never bundles or installs ncomputerd, it only connects to its socket when
 `noodled.yaml` has a `computers:` section.
 
@@ -52,7 +52,7 @@ Where the code goes:
   hosts build on it, and it pins the same Containerization (a fork until #397 is done).
 - `Sources/ComputerEngine`: the Mac's kinds (Virtualization, Containerization, Local Mac) and its
   provider. It stays Mac-only.
-- `Linux/`: `ncomputerd`, its kinds, and `ncomputer`. Linux only.
+- `Linux/`: `ncomputerd`, its kinds, and `ncomputerctl`. Linux only.
 
 The sharing is staged, so the Mac app's core changes only when someone can check it by hand.
 
@@ -61,7 +61,7 @@ The sharing is staged, so the Mac app's core changes only when someone can check
    the guest shell setup and the bookkeeping of clients' terminals (`ClientTerminals`).
    `ComputerEngine` re-exports `ComputerService`. The Mac's `ComputerProvider` keeps its own terminal
    bookkeeping until stage 3.
-2. Now. ncomputerd's kinds. Done: SSH computers, which the administrator adds with `ncomputer`, with
+2. Now. ncomputerd's kinds. Done: SSH computers, which the administrator adds with `ncomputerctl`, with
    terminals for bots; its dispatcher is `LinuxComputers`. The Desktop and Shell, from the Mac's catalogue, run
    under Cloud Hypervisor through Containerization's Linux backend, with the Mac's kernel and `Containers`; a
    Desktop's X server draws into memory there, as there is no GPU. Their running side (`ContainerMachine`) is

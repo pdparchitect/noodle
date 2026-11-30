@@ -57,7 +57,7 @@ do { options = try Options(Array(CommandLine.arguments.dropFirst())) } catch { f
 let networking = NetworkCapabilities.prepare()
 print(networking ? "ncomputerd: containers get a network" : "ncomputerd: without CAP_NET_ADMIN and CAP_NET_RAW, containers get no network")
 
-// Its own account, for ncomputer on this machine, and each client that exists here.
+// Its own account, for ncomputerctl on this machine, and each client that exists here.
 var users: Set<uid_t> = [getuid()]
 for name in options.clients {
     guard let entry = getpwnam(name) else {

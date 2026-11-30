@@ -5,10 +5,10 @@ import Glibc
 import NComputerKit
 
 let usage = """
-USAGE: ncomputer <command> [--data <folder>]
+USAGE: ncomputerctl <command> [--data <folder>]
 
 Adds, lists and removes the computers ncomputerd serves; ncomputerd sees each change at once. Run it as the
-account ncomputerd runs as: yourself for your own user service, or as with sudo -u ncomputerd ncomputer list.
+account ncomputerd runs as: yourself for your own user service, or as with sudo -u ncomputerd ncomputerctl list.
 
 COMMANDS:
   add <name> <user@host[:port]>  Adds a computer reached over SSH, once it signs in, trusting the key it answers with.
@@ -23,7 +23,7 @@ OPTIONS:
 """
 
 func fail(_ message: String) -> Never {
-    FileHandle.standardError.write(Data("ncomputer: \(message)\n".utf8))
+    FileHandle.standardError.write(Data("ncomputerctl: \(message)\n".utf8))
     exit(1)
 }
 
@@ -44,14 +44,14 @@ while !arguments.isEmpty {
     case "--password": password = true
     case "--help", "-h": print(usage); exit(0)
     default:
-        if argument.hasPrefix("--") { fail("ncomputer has no option \(argument).\n\n\(usage)") }
+        if argument.hasPrefix("--") { fail("ncomputerctl has no option \(argument).\n\n\(usage)") }
         words.append(argument)
     }
 }
 guard let command = words.first else { print(usage); exit(0) }
 
 guard access(data.path, W_OK) == 0 || (errno == ENOENT && access(data.deletingLastPathComponent().path, W_OK) == 0) else {
-    fail("cannot change \(data.path). Run ncomputer as ncomputerd's account, as with sudo -u ncomputerd ncomputer \(command).")
+    fail("cannot change \(data.path). Run ncomputerctl as ncomputerd's account, as with sudo -u ncomputerd ncomputerctl \(command).")
 }
 
 func secret() throws -> SSHSecret? {
@@ -70,22 +70,22 @@ func secret() throws -> SSHSecret? {
     let computers = try LinuxComputers(data: data)
     switch command {
     case "add":
-        guard words.count == 3 else { throw ComputerError("Use ncomputer add <name> <user@host[:port]>.") }
+        guard words.count == 3 else { throw ComputerError("Use ncomputerctl add <name> <user@host[:port]>.") }
         let added = try await computers.addSSH(name: words[1], address: words[2], secret: try secret())
         print("Added \(added.name), \(added.ssh?.address ?? "").")
     case "list":
         let all = try computers.library.load()
-        if all.isEmpty { print("No computers yet. Add one with ncomputer add.") }
+        if all.isEmpty { print("No computers yet. Add one with ncomputerctl add.") }
         for computer in all {
             let owner = computer.hubOwner.map { ", kept for \($0.name)" } ?? ""
             print("\(computer.name)\t\(computer.ssh?.address ?? computer.kind.title)\(owner)")
         }
     case "remove":
-        guard words.count == 2 else { throw ComputerError("Use ncomputer remove <name>.") }
+        guard words.count == 2 else { throw ComputerError("Use ncomputerctl remove <name>.") }
         try await computers.remove(named: words[1])
         print("Removed \(words[1]).")
     default:
-        throw ComputerError("ncomputer has no command \(command).\n\n\(usage)")
+        throw ComputerError("ncomputerctl has no command \(command).\n\n\(usage)")
     }
 }
 

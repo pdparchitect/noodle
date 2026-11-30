@@ -5,7 +5,7 @@ import Glibc
 
 /// Where ncomputerd serves and keeps its computers. As its own account's system service: `/run/ncomputerd` and
 /// `/var/lib/ncomputerd`. As someone's user service, in a session of their own: their runtime folder, and
-/// `ncomputerd` in their data folder. ncomputer finds the same places the same way.
+/// `ncomputerd` in their data folder. ncomputerctl finds the same places the same way.
 public struct NComputerPlaces: Equatable, Sendable {
     public var socket: URL
     public var data: URL

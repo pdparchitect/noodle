@@ -168,7 +168,7 @@ import XCTest
         do {
             _ = try await computers.handle(request(.delete, computer), peer: peer)
             XCTFail("Deleted a computer")
-        } catch { XCTAssertEqual(error.localizedDescription, "Remove this computer on its server with ncomputer.") }
+        } catch { XCTAssertEqual(error.localizedDescription, "Remove this computer on its server with ncomputerctl.") }
     }
 
     /// A bot's file goes to the computer and comes back, through the folder the client stages it in, as noodled does.
