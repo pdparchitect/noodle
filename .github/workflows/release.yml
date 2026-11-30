@@ -140,7 +140,7 @@ jobs:
     needs: [versions]
     if: contains(fromJSON(needs.versions.outputs.suites), 'noodle')
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
         with:

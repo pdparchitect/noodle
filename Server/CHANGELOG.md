@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-11-30
+
 ### Added
 
 - `noodlectl harness` shows each harness and profile in `noodled.yaml`: whose account it is, or how to sign it in, the plans lending it, how much of each usage limit it has used and when that resets, as Noodle shows them, and while the server runs, when a login that ran out comes back. `noodlectl harness login` signs Codex in as Noodle Hub does, showing only the page and the code, then the account.

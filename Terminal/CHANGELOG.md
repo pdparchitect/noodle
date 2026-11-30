@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-11-30
+
 ### Changed
 
 - Slash commands are singular: `/bot`, `/group`, `/member`, `/tool`, `/computer`, `/browser`, `/hub` and `/user`.

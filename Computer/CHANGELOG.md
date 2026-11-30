@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.36.0] - 2026-11-30
+
 ### Changed
 
 - `noodle-computer` and `ncomputer` name their commands in the singular: `terminal` lists your terminals and `template` the kinds of computer you can create. Bots call them by the same names.
