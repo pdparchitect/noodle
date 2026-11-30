@@ -249,7 +249,7 @@ public struct ServerSetup {
     /// A first file: the harnesses found, one plan lending all of them, and the admin on it.
     static func yaml(name: String, address: String, harnesses: [(HarnessProvider, String)], admin: String) -> String {
         var lines = ["# Noodle Server's configuration, written by noodled setup. After changing it, run",
-                     "# `noodled check`, then `sudo systemctl restart noodled`. The README explains every setting.", "",
+                     "# `noodlectl check`, then `sudo systemctl restart noodled`. The README explains every setting.", "",
                      "name: \(quoted(name))"]
         if !address.isEmpty { lines.append("address: \(quoted(address))") }
         lines += ["", "harnesses:"] + harnesses.map { "  \($0.0.rawValue): \(quoted($0.1))" }
@@ -293,10 +293,10 @@ public struct ServerSetup {
                 if let login = try? logins.login(provider, profile: profile), logins.isSignedIn(login) { continue }
                 let name = profile.map { "\(provider.displayName)'s \($0) profile" } ?? provider.displayName
                 guard conversation.confirm("Sign in to \(name) now?", default: true) else {
-                    conversation.say("Later: sudo -u noodled noodled login \(provider.rawValue)" + (profile.map { " --profile \($0)" } ?? ""))
+                    conversation.say("Later: sudo -u noodled noodlectl login \(provider.rawValue)" + (profile.map { " --profile \($0)" } ?? ""))
                     continue
                 }
-                var command = noodled(["login", provider.rawValue])
+                var command = noodlectl(["login", provider.rawValue])
                 if let profile { command.insert(contentsOf: ["--profile", profile], at: command.count - 2) }
                 if system.run(command, interactive: true) != 0 { conversation.say("\(name) is not signed in yet.") }
             }
@@ -315,12 +315,13 @@ public struct ServerSetup {
             return
         }
         conversation.say("Noodle Server is running. Pair your first device:")
-        _ = system.run(noodled(["invite", admin.name, "--qr"]), interactive: true)
+        _ = system.run(noodlectl(["invite", admin.name, "--qr"]), interactive: true)
     }
 
-    /// noodled, run as its own account with this file.
-    private func noodled(_ arguments: [String]) -> [String] {
-        ["runuser", "-u", "noodled", "--", paths.installed.path] + arguments + ["--config", paths.configuration.path]
+    /// noodlectl, installed beside noodled, run as noodled's account with this file.
+    private func noodlectl(_ arguments: [String]) -> [String] {
+        ["runuser", "-u", "noodled", "--", paths.installed.deletingLastPathComponent().appendingPathComponent("noodlectl").path]
+            + arguments + ["--config", paths.configuration.path]
     }
 
     private func runOrFail(_ command: [String]) throws {

@@ -122,7 +122,7 @@ Everything is in `/etc/noodled/noodled.yaml`, which explains each setting:
 Check it after every change:
 
 ```
-noodled check
+noodlectl check
 ```
 
 It lists every mistake with where it is in the file, and the logins nobody has signed in to yet.
@@ -132,8 +132,8 @@ It lists every mistake with where it is in the file, and the logins nobody has s
 Sign the server in to each harness, and to each profile, as the `noodled` account:
 
 ```
-sudo -u noodled noodled login claude-code
-sudo -u noodled noodled login codex --profile Work
+sudo -u noodled noodlectl login claude-code
+sudo -u noodled noodlectl login codex --profile Work
 ```
 
 Each runs the harness's own sign-in. Bots use the login from their next start.
@@ -145,7 +145,7 @@ sudo systemctl enable --now noodled
 journalctl -u noodled -f
 ```
 
-After changing the file, run `noodled check`, then `sudo systemctl restart noodled`. Someone you
+After changing the file, run `noodlectl check`, then `sudo systemctl restart noodled`. Someone you
 take out of the file keeps their bots and conversations, but can no longer use the server.
 
 ## Inviting people
@@ -197,13 +197,13 @@ Edit it as above, naming each harness by its full path, such as `/Users/ada/.loc
 The server keeps its data beside the file, in `Data`. Then check it, sign in and start it:
 
 ```
-noodled/noodled check
-noodled/noodled login claude-code
+noodled/noodlectl check
+noodled/noodlectl login claude-code
 noodled/noodled run
 ```
 
 The server runs until you press Control-C. Invite people from another window with
-`noodled/noodled invite Ada --qr`. Setup is for Linux only.
+`noodled/noodlectl invite Ada --qr`. Setup is for Linux only.
 
 ## On Windows
 
@@ -214,7 +214,7 @@ its own folder, but can read what your account can.
 Download it for
 [arm64](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-windows-arm64.zip)
 or [x86_64](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-windows-x86_64.zip).
-The ZIP holds a `Noodle Server` folder with `noodled.exe` and everything it needs; keep its files
+The ZIP holds a `Noodle Server` folder with `noodled.exe`, `noodlectl.exe` and everything they need; keep its files
 together. Install Claude Code, Codex or both with their own installers rather than npm; Claude Code
 also needs [Git for Windows](https://git-scm.com/downloads/win). Then, in PowerShell, unpack the
 server and put the example configuration where it reads it:
@@ -231,8 +231,8 @@ check it, sign in and start it:
 
 ```
 cd "$env:LOCALAPPDATA\Programs\Noodle Server"
-.\noodled check
-.\noodled login claude-code
+.\noodlectl check
+.\noodlectl login claude-code
 .\noodled run
 ```
 
@@ -244,6 +244,6 @@ New-NetFirewallRule -DisplayName "Noodle Server" -Direction Inbound -Protocol UD
 ```
 
 The server runs until you press Control-C. Invite people from another window with
-`.\noodled invite Ada --qr`. `noodled.exe` is not signed yet, so when you first start it from
+`.\noodlectl invite Ada --qr`. `noodled.exe` is not signed yet, so when you first start it from
 Explorer, Windows SmartScreen asks first: choose **More info**, then **Run anyway**. Starting it
 from PowerShell, as above, does not ask.

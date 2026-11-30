@@ -33,7 +33,7 @@ import XCTest
         workspace = repository.directory(for: bot)
         logins = ServerLogins(configuration: try ServerConfiguration(yaml: "harnesses:\n  claude-code: /bin/sh\n"),
                               profiles: repository.harnessProfiles)
-        // The server's Claude Code login, as `noodled login claude-code` leaves it.
+        // The server's Claude Code login, as `noodlectl login claude-code` leaves it.
         let account = logins.profiles.accountHome(try logins.login(.claudeCode, profile: nil))
         try FileManager.default.createDirectory(at: account, withIntermediateDirectories: true)
         try Data(#"{"claudeAiOauth":{"accessToken":"the-login","refreshToken":"r","expiresAt":4102444800000}}"#.utf8)
@@ -300,7 +300,7 @@ import XCTest
             _ = try await start(try harness("exit 0"))
             XCTFail("the harness started")
         } catch {
-            XCTAssertEqual(error.localizedDescription, "Nobody has signed in to Claude Code on this server. Run: noodled login claude-code")
+            XCTAssertEqual(error.localizedDescription, "Nobody has signed in to Claude Code on this server. Run: noodlectl login claude-code")
         }
     }
 }

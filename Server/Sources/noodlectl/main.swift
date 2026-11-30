@@ -7,9 +7,13 @@ import ServerCore
 let usage = """
 USAGE: noodlectl <command> [--config <path>]
 
-Manages a running Noodle Server. Run it as the account noodled runs as.
+Manages a Noodle Server. Run it as the account noodled runs as.
 
 COMMANDS:
+  check                                 Reads the configuration, reports every problem in it, and lists the
+                                        logins nobody has signed in to yet.
+  login <harness>                       Signs the server in to claude-code or codex, with the harness's own sign-in.
+                                        --profile <name>  Signs in that profile of the harness instead.
   invite <user>                         Prints a link that pairs one device for someone in the configuration.
                                         --qr          Also draws the link's QR code, for a phone to scan.
                                         --png <file>  Also saves the QR code as a PNG picture.
@@ -35,6 +39,13 @@ if let index = arguments.firstIndex(of: "--config") {
     arguments.removeSubrange(index...index + 1)
 }
 guard let command = arguments.first, !["help", "--help", "-h"].contains(command) else { print(usage); exit(0) }
+
+// These read the file alone, whether or not noodled is running.
+switch command {
+case "check": exit(ServerAdminCommands.check(file))
+case "login": exit(ServerAdminCommands.login(Array(arguments.dropFirst()), file: file))
+default: break
+}
 
 let data: URL
 do { data = try ServerConfiguration(contentsOf: file).data } catch { fail("\(file.path): \(error.localizedDescription)") }

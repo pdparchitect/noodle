@@ -1,7 +1,7 @@
 import Foundation
 import HubWire
 
-/// `invite <user> [--qr] [--png <file>]`, as noodlectl and noodled both take it: a link that pairs one device for
+/// `noodlectl invite <user> [--qr] [--png <file>]`: a link that pairs one device for
 /// someone on the server running with its data in `data`. Returns the exit code.
 public enum ServerInviteCommand {
     public static func run(_ arguments: [String], data: URL, command: String) -> Int32 {

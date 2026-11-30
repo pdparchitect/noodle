@@ -6,7 +6,7 @@ import XCTest
 import WinSDK
 #endif
 
-/// `noodled invite` asks the running server, through a socket only its own account can open, for a link
+/// `noodlectl invite` asks the running server, through a socket only its own account can open, for a link
 /// that pairs one device for someone in the file.
 @MainActor final class ServerControlTests: XCTestCase {
     private var root: URL!

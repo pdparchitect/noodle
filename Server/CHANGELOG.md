@@ -16,6 +16,7 @@
 
 ### Changed
 
+- `noodlectl login` and `noodlectl check` replace `noodled login` and `noodled check`, and `noodlectl invite` replaces `noodled invite`: noodlectl is the one tool for the server's admin, and noodled only runs the server and sets it up. noodlectl now comes with the server on the Mac and Windows too.
 - Calls and notifications through Noodle Push show in the journal as `com.pdparchitect.noodle.hub calls` and `com.pdparchitect.noodle.hub notifications`, like the server's other lines, instead of `HubCore Calls` and `HubCore Notifications`. Debug and info lines are written only with `NOODLE_LOG_DETAIL=1` in the service's environment.
 - What the server does itself, and its admin's `noodled` commands such as `noodled invite`, show as done by "The server" in Activity and the journal, no longer by "This Mac".
 

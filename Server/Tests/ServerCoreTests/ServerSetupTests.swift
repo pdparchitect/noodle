@@ -151,11 +151,11 @@ final class ServerSetupTests: XCTestCase {
             "useradd --system --no-create-home --shell /usr/sbin/nologin noodled",
             // /var/lib/noodled on Linux, where setup runs; the test also runs on a Mac, whose default differs.
             "install -d -m 700 -o noodled -g noodled \(ServerConfiguration.defaultData.path)",
-            "runuser -u noodled -- \(paths().installed.path) login claude-code --config \(paths().configuration.path)",
-            "runuser -u noodled -- \(paths().installed.path) login codex --config \(paths().configuration.path)",
+            "runuser -u noodled -- \(paths().installed.deletingLastPathComponent().appendingPathComponent("noodlectl").path) login claude-code --config \(paths().configuration.path)",
+            "runuser -u noodled -- \(paths().installed.deletingLastPathComponent().appendingPathComponent("noodlectl").path) login codex --config \(paths().configuration.path)",
             "systemctl daemon-reload",
             "systemctl enable --now noodled",
-            "runuser -u noodled -- \(paths().installed.path) invite Ada --qr --config \(paths().configuration.path)",
+            "runuser -u noodled -- \(paths().installed.deletingLastPathComponent().appendingPathComponent("noodlectl").path) invite Ada --qr --config \(paths().configuration.path)",
         ]
         var remaining = ran[...]
         for step in expected {
