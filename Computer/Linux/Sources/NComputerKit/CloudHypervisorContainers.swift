@@ -268,6 +268,12 @@ enum ContainerDesktop {
         return current
     }
 
+    public func growDisk(_ computer: Computer, in folder: URL, to gibibytes: Int) async throws {
+        await stopping[computer.id]?.value
+        let upper = try ContainerDiskState.load(in: folder).directory(in: folder).appendingPathComponent("Upper.ext4")
+        try await Task.detached { try ContainerDisks.grow(upper, to: UInt64(gibibytes) * 1_073_741_824) }.value
+    }
+
     public func updateImage(_ computer: Computer, in folder: URL, progress: @escaping @MainActor (String) -> Void) async throws -> ImageUpdate {
         await stopping[computer.id]?.value
         guard let kernel, let hypervisor = ContainerTools.hypervisor(beside: ContainerTools.program, data: data) else {

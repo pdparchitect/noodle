@@ -309,7 +309,8 @@ import XCTest
     /// ncomputerd's administrator changes what a stopped computer runs with, as a person does in Noodle Computer's
     /// window on the Mac; it takes effect at its next start. A Linux computer's disk keeps its size, as on the Mac.
     func testTheAdministratorChangesAStoppedComputersResources() async throws {
-        let computers = try LinuxComputers(data: data, containers: StandInContainers())
+        let host = StandInContainers()
+        let computers = try LinuxComputers(data: data, containers: host)
         let made = try await create(computers)
         var change = ComputerRequest(.update, computerID: made.id)
         change.computer = ComputerDraft(name: "Tools", cpus: 3, memoryGiB: 6, networkEnabled: false)
@@ -333,10 +334,14 @@ import XCTest
         _ = try await computers.handle(ComputerRequest(.stop, computerID: made.id), peer: peer)
 
         change.computer = ComputerDraft(name: "Tools", diskGiB: saved.diskGiB + 10)
+        _ = try await computers.handle(change, peer: peer)
+        XCTAssertEqual(host.grown, [saved.diskGiB + 10], "A Linux computer's disk grows too")
+        XCTAssertEqual(try computers.library.load().first?.diskGiB, saved.diskGiB + 10)
+        change.computer = ComputerDraft(name: "Tools", diskGiB: saved.diskGiB)
         do {
             _ = try await computers.handle(change, peer: peer)
-            XCTFail("Changed a Linux computer's disk")
-        } catch { XCTAssertEqual(error.localizedDescription, "This computer’s disk capacity cannot change.") }
+            XCTFail("Shrank a disk")
+        } catch { XCTAssertEqual(error.localizedDescription, "A computer’s disk capacity cannot shrink.") }
         change.computer = ComputerDraft(name: "Tools", cpus: ProcessInfo.processInfo.activeProcessorCount + 1)
         do {
             _ = try await computers.handle(change, peer: peer)
@@ -450,6 +455,9 @@ import XCTest
     func finishUpdate() { gate?.resume(); gate = nil }
 
     func isCurrent(_ computer: Computer, in folder: URL) async throws -> Bool { !outdated.contains(computer.id) }
+
+    private(set) var grown: [Int] = []
+    func growDisk(_ computer: Computer, in folder: URL, to gibibytes: Int) async throws { grown.append(gibibytes) }
 
     func updateImage(_ computer: Computer, in folder: URL, progress: @escaping @MainActor (String) -> Void) async throws -> ImageUpdate {
         progress("Preparing the image… 40%")

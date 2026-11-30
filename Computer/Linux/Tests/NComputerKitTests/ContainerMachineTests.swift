@@ -73,4 +73,39 @@ final class ContainerMachineTests: XCTestCase {
         XCTAssertFalse(configuration.contains("InputDevice \""), "No device to wait for")
         XCTAssertEqual(ContainerDesktop.configurationPath, "/etc/desktop/xorg.conf")
     }
+
+    /// A stopped computer's writable disk grows on this machine: the image gets larger and its ext4 file system fills it,
+    /// whole and clean, with what was on it kept.
+    func testAWritableDiskGrowsWithItsFileSystem() throws {
+        guard FileManager.default.isExecutableFile(atPath: "/usr/bin/mkfs.ext4") || FileManager.default.isExecutableFile(atPath: "/sbin/mkfs.ext4") else {
+            throw XCTSkip("e2fsprogs is not installed here.")
+        }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let disk = folder.appendingPathComponent("Upper.ext4")
+        FileManager.default.createFile(atPath: disk.path, contents: nil)
+        try FileHandle(forWritingTo: disk).truncate(atOffset: 32 << 20)
+        let make = Process()
+        make.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        make.arguments = ["mkfs.ext4", "-q", "-F", "-L", "kept", disk.path]
+        try make.run(); make.waitUntilExit()
+        XCTAssertEqual(make.terminationStatus, 0)
+
+        try ContainerDisks.grow(disk, to: 64 << 20)
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: disk.path)[.size] as? Int, 64 << 20)
+        let pipe = Pipe(), look = Process()
+        look.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        look.arguments = ["dumpe2fs", "-h", disk.path]
+        look.standardOutput = pipe; look.standardError = Pipe()
+        try look.run(); look.waitUntilExit()
+        let header = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        func field(_ name: String) -> Int? {
+            header.split(separator: "\n").first { $0.hasPrefix(name + ":") }.flatMap { Int($0.split(separator: ":")[1].trimmingCharacters(in: .whitespaces)) }
+        }
+        let blocks = try XCTUnwrap(field("Block count")), size = try XCTUnwrap(field("Block size"))
+        XCTAssertEqual(blocks * size, 64 << 20, "The file system fills the disk")
+        XCTAssertTrue(header.contains("Filesystem volume name:   kept"), "The same file system, grown")
+        XCTAssertThrowsError(try ContainerDisks.grow(disk, to: 16 << 20), "Never shrinks")
+    }
 }

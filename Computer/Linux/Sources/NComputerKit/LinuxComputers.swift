@@ -412,11 +412,18 @@ import SurfaceWire
         }
         try computer.validate()
         if let disk = draft.diskGiB, disk != computer.diskGiB {
-            guard computer.kind == .windows, let windows else { throw ComputerBridgeError("This computer’s disk capacity cannot change.") }
             guard disk > computer.diskGiB else { throw ComputerBridgeError("A computer’s disk capacity cannot shrink.") }
             computer.diskGiB = disk
             try computer.validate()
-            try await windows.growDisk(in: folder, to: disk)
+            // Grown while stopped; Windows takes the space into C: when it starts, a Linux computer has it at once.
+            // The Mac grows Windows' only, so far (#404).
+            if computer.kind == .windows, let windows {
+                try await windows.growDisk(in: folder, to: disk)
+            } else if computer.kind == .container, let containers {
+                try await containers.growDisk(computer, in: folder, to: disk)
+            } else {
+                throw ComputerBridgeError("This computer’s disk capacity cannot change.")
+            }
         }
     }
 
@@ -807,6 +814,8 @@ public enum ImageUpdate: Sendable, CustomStringConvertible {
     /// Moves the stopped `computer`'s disks in `folder` to its image's current version, keeping people's files, once
     /// a computer started from them works, as Noodle Computer's Update does on the Mac; saying what it does as it goes.
     func updateImage(_ computer: Computer, in folder: URL, progress: @escaping @MainActor (String) -> Void) async throws -> ImageUpdate
+    /// Grows the stopped `computer`'s writable disk in `folder` to `gibibytes`, with its file system.
+    func growDisk(_ computer: Computer, in folder: URL, to gibibytes: Int) async throws
 }
 
 /// A computer while it runs: what its shells and transfers go through.
