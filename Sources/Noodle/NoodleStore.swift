@@ -2710,7 +2710,7 @@ final class NoodleStore {
             guard case .agent(let id) = message.author, runsHere(id) else { return nil }
             return message.conversationID
         })
-        for mirror in hubMirrors where posted.contains(where: mirror.owns(conversation:)) { Task { await mirror.pushPending() } }
+        for mirror in hubMirrors where posted.contains(where: { mirror.owns(conversation: $0) }) { Task { await mirror.pushPending() } }
     }
 
     func participants(for conversation: BotConversation) -> [AgentRecord] {

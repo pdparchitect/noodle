@@ -1106,11 +1106,12 @@ import Observation
         let copies = try repository.loadConversations()
         for thread in threads {
             // A bot of this Mac's may have taken it already; the Hub keeps each message once however often it goes.
+            // Times are kept to the second, so one sent in the same second as the last is sent too.
             let sentUpTo = ownMembers(of: thread, among: copies).isEmpty ? nil
                 : groups.first { $0.conversation == thread.local }?.sentUpTo ?? copies.first { $0.id == thread.local }?.createdAt
             let waiting = try repository.loadMessages(conversationID: thread.local).filter { message in
                 message.author == .user && !acknowledged.contains(message.id)
-                    && (message.delivery == .queued || sentUpTo.map { message.createdAt > $0 } == true)
+                    && (message.delivery == .queued || sentUpTo.map { message.createdAt >= $0 } == true)
             }
             guard !waiting.isEmpty else { continue }
             let files = Dictionary(try repository.loadAttachments(conversationID: thread.local).map { ($0.id, $0) },
@@ -1147,7 +1148,8 @@ import Observation
             let running = Set(try repository.loadAgents().filter { members.contains($0.id) && $0.archivedAt == nil }.map(\.id))
             let replies = try repository.loadMessages(conversationID: thread.local).filter { message in
                 guard case .agent(let author) = message.author, running.contains(author) else { return false }
-                return !acknowledged.contains(message.id) && message.createdAt > (entry.repliedUpTo ?? .distantPast)
+                // Times are kept to the second; the Hub keeps a reply once however often it goes.
+                return !acknowledged.contains(message.id) && message.createdAt >= (entry.repliedUpTo ?? .distantPast)
             }
             guard !replies.isEmpty else { continue }
             let files = Dictionary(try repository.loadAttachments(conversationID: thread.local).map { ($0.id, $0) },
