@@ -63,7 +63,9 @@ import SurfaceWire
         for computer in (try? library.load()) ?? [] where computer.kind == .windows && computer.installationComplete {
             if windows?.isRunning(in: library.directory(for: computer.id)) == true { idle.cameUp(computer.id, at: Date()) }
         }
-        for computer in (try? library.load()) ?? [] where computer.kind == .windows && !computer.installationComplete {
+        // Only ncomputerd, which runs Windows, judges an installation under way; ncomputerctl reads the same
+        // computers without a host and leaves them be.
+        for computer in (try? library.load()) ?? [] where windows != nil && computer.kind == .windows && !computer.installationComplete {
             if let reason = try? String(contentsOf: failure(of: computer.id), encoding: .utf8) {
                 failed[computer.id] = reason
             } else if let windows, windows.isRunning(in: library.directory(for: computer.id)) {

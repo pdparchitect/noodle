@@ -177,4 +177,38 @@ final class WindowsMachineTests: XCTestCase {
         XCTAssertNil(try? FileManager.default.destinationOfSymbolicLink(atPath: gone.path), "The link is gone, so its name is free")
         XCTAssertTrue(QEMUWindows.usable(kept), "A link to a file that is there is used")
     }
+
+    /// Reaching Windows' agent never waits on QEMU: while it takes no more connections, as while another is open,
+    /// trying says so at once and is tried again later, rather than holding up everything ncomputerd does.
+    func testReachingTheAgentNeverWaitsOnASocketThatTakesNoMore() throws {
+        let folder = URL(fileURLWithPath: "/tmp").appendingPathComponent("a-\(UUID().uuidString.prefix(8))")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let path = folder.appendingPathComponent("agent.sock")
+        let listener = socket(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0)
+        defer { close(listener) }
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: Array(path.path.utf8)) }
+        let bound = withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(listener, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) } }
+        XCTAssertEqual(bound, 0)
+        XCTAssertEqual(listen(listener, 0), 0)  // Never accepted: its queue fills, as QEMU's does with one connection open.
+
+        let done = DispatchSemaphore(value: 0)
+        let results = Results()
+        Thread {
+            for _ in 0..<4 { results.add(QEMUWindows.connectSocket(path)) }
+            done.signal()
+        }.start()
+        XCTAssertEqual(done.wait(timeout: .now() + 10), .success, "Connecting waited on QEMU")
+        XCTAssertTrue(results.all.contains(nil), "Once its queue is full, it says so")
+        results.all.compactMap { $0 }.forEach { close($0) }
+    }
+}
+
+private final class Results: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [Int32?] = []
+    func add(_ value: Int32?) { lock.withLock { values.append(value) } }
+    var all: [Int32?] { lock.withLock { values } }
 }

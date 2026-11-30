@@ -175,7 +175,16 @@ import Glibc
             return agent
         }
         try? machine.firmware.remember(in: machine.folder)
-        return try await reach(machine, within: Self.agentWait)
+        // The connection stays open through Windows' restart, and its agent says hello again on it, as on the Mac;
+        // QEMU takes no second one meanwhile.
+        let deadline = ContinuousClock.now + Self.agentWait
+        while ContinuousClock.now < deadline {
+            guard isRunning(in: machine.folder) else { throw ComputerError("Windows stopped.") }
+            if agent.hello != nil { return agent }
+            agent.ping()
+            try await Task.sleep(for: .seconds(3))
+        }
+        throw ComputerError("Windows restarted to fill its screen, but Noodle Computer's agent in it did not answer. Stop the computer and start it again.")
     }
 
     public func awaitInstallation(in folder: URL) async throws -> WindowsAgent {
@@ -462,7 +471,7 @@ import Glibc
     }
 
     /// A connection to a local socket, or nil while nothing listens there.
-    static func connectSocket(_ path: URL) -> Int32? {
+    nonisolated static func connectSocket(_ path: URL) -> Int32? {
         let fd = socket(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0)
         guard fd >= 0 else { return nil }
         var address = sockaddr_un()
@@ -470,10 +479,15 @@ import Glibc
         let bytes = Array(path.path.utf8)
         guard bytes.count < MemoryLayout.size(ofValue: address.sun_path) else { close(fd); return nil }
         withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: bytes) }
+        // Never waits: QEMU takes one connection at a time, and while its queue is full a connect would block
+        // whatever called it, all of ncomputerd's work with it. Not now is said at once, and tried again later.
+        let flags = fcntl(fd, F_GETFL)
+        _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK)
         let connected = withUnsafePointer(to: &address) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Glibc.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
         }
         guard connected == 0 else { close(fd); return nil }
+        _ = fcntl(fd, F_SETFL, flags)
         _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
         return fd
     }

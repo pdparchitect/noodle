@@ -261,6 +261,22 @@ import XCTest
         XCTAssertEqual(host.started, 0, "Reached, not started again")
     }
 
+    /// Only ncomputerd judges an installation under way: ncomputerctl, which reads the computers without running any,
+    /// leaves it be rather than calling it stopped and telling its bots it failed.
+    func testOnlyNcomputerdJudgesAnInstallationUnderWay() async throws {
+        let host = StandInWindows()
+        let computers = try LinuxComputers(data: data, windows: host)
+        let made = try await create(computers)
+        try await waitUntil { host.isInstalling }
+
+        let administrator = try LinuxComputers(data: data)
+        XCTAssertEqual(try administrator.library.load().first?.id, made.id)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: computers.library.directory(for: made.id).appendingPathComponent("failed").path))
+        let told = try await administrator.handle(ComputerRequest(.idle), peer: peer).idle ?? []
+        XCTAssertEqual(told.count, 0, "Its bots are not told it failed")
+        host.finish()
+    }
+
     func testAnInstallationThatFailsSaysWhy() async throws {
         let host = StandInWindows()
         let computers = try LinuxComputers(data: data, windows: host)
