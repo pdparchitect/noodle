@@ -16,6 +16,7 @@ let package = Package(
         .package(path: "../Bridge"),
         .package(url: "https://github.com/apple/swift-nio.git", from: "2.86.0"),
         .package(url: "https://github.com/apple/swift-crypto.git", "3.0.0" ..< "5.0.0"),
+        .package(url: "https://github.com/jpsim/Yams.git", from: "5.1.0"),
         // As ComputerContainers pins it (#397).
         .package(url: "https://github.com/pdparchitect/containerization.git", revision: "ce3d6ba7212c3238b130691e8c4cfdda42104351"),
     ],
@@ -26,6 +27,7 @@ let package = Package(
         /// installs them: openh264 and libjpeg-turbo, or libopenh264-dev and libturbojpeg0-dev.
         .target(name: "CSurfaceEncoding", linkerSettings: [.linkedLibrary("openh264"), .linkedLibrary("turbojpeg")]),
         .target(name: "NComputerKit", dependencies: [
+            .product(name: "Yams", package: "Yams"),
             "CNComputer", "CSurfaceEncoding",
             .product(name: "ComputerCore", package: "Core"),
             .product(name: "ComputerService", package: "Core"),

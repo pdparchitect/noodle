@@ -7,6 +7,8 @@
 - When a registry refuses to download a container image, the message says registry sign-in is not supported yet, without naming the app.
 - On Linux, a Desktop or Shell made from an image another computer already uses is ready in moments: computers share the image's unpacked system instead of each unpacking it again.
 - On Linux, ncomputerd checks Linux computers' images for a newer version every 12 hours, and `ncomputerctl update` moves a computer to it, keeping people's files, as the Update button does on the Mac. `ncomputerctl list` shows which have one.
+- On Linux, `ncomputerctl set` changes a stopped computer's processors, memory and network, and grows a Windows computer's disk, as Noodle Computer's window does on the Mac; `ncomputerctl list` shows what each runs with.
+- On Linux, ncomputerd reads its settings from `ncomputerd.yaml` (`/etc/ncomputerd/` for the system service, `~/.config/ncomputerd/` for your own): where it keeps its computers, where clients connect and which accounts may. `ncomputerctl` reads the same file, so it finds ncomputerd wherever the file puts it; `--config` names another file.
 
 ### Fixed
 

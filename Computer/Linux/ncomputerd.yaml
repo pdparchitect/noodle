@@ -1,0 +1,12 @@
+# Noodle Computer on Linux. As a system service ncomputerd reads /etc/ncomputerd/ncomputerd.yaml; as your own user
+# service, ~/.config/ncomputerd/ncomputerd.yaml. ncomputerctl reads the same file to find it. Every setting is
+# optional; without one, ncomputerd keeps to the places below.
+
+# Where the computers are kept.
+# data: /var/lib/ncomputerd
+
+# Where clients, such as Noodle Server, connect.
+# socket: /run/ncomputerd/ncomputerd.sock
+
+# The accounts that may use the computers, besides ncomputerd's own.
+# clients: [noodled]

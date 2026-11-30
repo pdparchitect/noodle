@@ -142,6 +142,8 @@ public enum ComputerExternalPeer {
             return .init()
         }
         if request.operation == .update, let draft = request.computer {
+            // Only the name, description and icon here; a draft's resources (cpus, memoryGiB, diskGiB, networkEnabled)
+            // are answered only by ncomputerd, for its administrator, until clients may change them here too (#404).
             var appearance = session.computer.appearance ?? ComputerAppearance()
             if let symbol = draft.symbol { appearance.iconSymbol = symbol }
             if let colour = draft.colour { appearance.iconColour = colour }

@@ -108,9 +108,19 @@ public struct ComputerDraft: Codable, Equatable, Sendable {
     public var description: String?
     public var symbol: String?
     public var colour: Int?
-    public init(template: String? = nil, name: String, description: String? = nil, symbol: String? = nil, colour: Int? = nil) {
+    /// What it runs with, changed only while it is stopped and taking effect at its next start: processors, memory
+    /// and disk in gigabytes (a disk only grows), and whether it reaches the network.
+    public var cpus: Int?
+    public var memoryGiB: Int?
+    public var diskGiB: Int?
+    public var networkEnabled: Bool?
+    public init(template: String? = nil, name: String, description: String? = nil, symbol: String? = nil, colour: Int? = nil,
+                cpus: Int? = nil, memoryGiB: Int? = nil, diskGiB: Int? = nil, networkEnabled: Bool? = nil) {
         self.template = template; self.name = name; self.description = description; self.symbol = symbol; self.colour = colour
+        self.cpus = cpus; self.memoryGiB = memoryGiB; self.diskGiB = diskGiB; self.networkEnabled = networkEnabled
     }
+    /// Whether it changes what the computer runs with.
+    public var changesResources: Bool { cpus != nil || memoryGiB != nil || diskGiB != nil || networkEnabled != nil }
 }
 
 /// A kind of computer a client may make.

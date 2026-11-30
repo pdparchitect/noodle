@@ -6,10 +6,13 @@ import Glibc
 /// Where ncomputerd serves and keeps its computers. As its own account's system service: `/run/ncomputerd` and
 /// `/var/lib/ncomputerd`. As someone's user service: their runtime folder, and `ncomputerd` in their data folder.
 /// The account decides, so ncomputerctl finds the same places the same way from any shell: the `ncomputerd`
-/// account and root mean the system service, anyone else their own.
+/// account and root mean the system service, anyone else their own. ncomputerd.yaml, in /etc/ncomputerd or the
+/// person's configuration folder, may move the socket and data elsewhere (`NComputerConfiguration`).
 public struct NComputerPlaces: Equatable, Sendable {
     public var socket: URL
     public var data: URL
+    /// ncomputerd.yaml, which may put the others elsewhere.
+    public var configuration: URL
 
     public init(account: String, user: uid_t, home: String, environment: [String: String]) {
         if account != "ncomputerd", user != 0 {
@@ -18,9 +21,12 @@ public struct NComputerPlaces: Equatable, Sendable {
             socket = URL(fileURLWithPath: runtime).appendingPathComponent("ncomputerd.sock")
             let shared = environment["XDG_DATA_HOME"].flatMap { $0.isEmpty ? nil : $0 } ?? home + "/.local/share"
             data = URL(fileURLWithPath: shared).appendingPathComponent("ncomputerd")
+            let settings = environment["XDG_CONFIG_HOME"].flatMap { $0.isEmpty ? nil : $0 } ?? home + "/.config"
+            configuration = URL(fileURLWithPath: settings).appendingPathComponent("ncomputerd/ncomputerd.yaml")
         } else {
             socket = URL(fileURLWithPath: "/run/ncomputerd/ncomputerd.sock")
             data = URL(fileURLWithPath: "/var/lib/ncomputerd")
+            configuration = URL(fileURLWithPath: "/etc/ncomputerd/ncomputerd.yaml")
         }
     }
 

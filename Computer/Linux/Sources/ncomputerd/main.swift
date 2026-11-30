@@ -4,24 +4,26 @@ import Glibc
 import NComputerKit
 
 let usage = """
-USAGE: ncomputerd [--socket <path>] [--data <folder>] [--client <account> ...]
+USAGE: ncomputerd [--config <file>] [--socket <path>] [--data <folder>] [--client <account> ...]
 
 Serves the computers in <folder> over the socket, to the accounts named with --client and to its own.
 
 As its own account's system service it keeps to /run/ncomputerd and /var/lib/ncomputerd; as someone's user
-service, to their runtime folder and ~/.local/share/ncomputerd.
+service, to their runtime folder and ~/.local/share/ncomputerd. Its file, ncomputerd.yaml, may say otherwise, with
+data, socket and clients; ncomputerctl reads the same file. Options here win over the file.
 
 OPTIONS:
+  --config <file>     Its file (default: \(NComputerPlaces.current.configuration.path), if there is one).
   --socket <path>     Where clients connect (default: \(NComputerPlaces.current.socket.path)).
   --data <folder>     Where the computers are kept (default: \(NComputerPlaces.current.data.path)).
   --client <account>  An account that may use the computers, such as noodled (default: noodled). Repeat for more.
 """
 
-/// Its settings from the command line.
+/// Its settings: its file's, then the command line's over them.
 struct Options {
-    var socket = NComputerPlaces.current.socket
-    var data = NComputerPlaces.current.data
-    var clients: [String] = []
+    var socket: URL
+    var data: URL
+    var clients: [String]
 
     init(_ arguments: [String]) throws {
         var rest = arguments[...]
@@ -29,8 +31,10 @@ struct Options {
             guard let value = rest.popFirst() else { throw ComputerBridgeError("\(name) needs a value.") }
             return value
         }
+        var file: URL?, socket: URL?, data: URL?, clients: [String] = []
         while let argument = rest.popFirst() {
             switch argument {
+            case "--config": file = URL(fileURLWithPath: try value(argument))
             case "--socket": socket = URL(fileURLWithPath: try value(argument))
             case "--data": data = URL(fileURLWithPath: try value(argument))
             case "--client": clients.append(try value(argument))
@@ -38,7 +42,10 @@ struct Options {
             default: throw ComputerBridgeError("ncomputerd has no option \(argument).")
             }
         }
-        if clients.isEmpty { clients = ["noodled"] }
+        let configuration = try NComputerConfiguration.load(file, places: .current)
+        self.socket = socket ?? configuration.socket
+        self.data = data ?? configuration.data
+        self.clients = clients.isEmpty ? configuration.clients : clients
     }
 }
 
