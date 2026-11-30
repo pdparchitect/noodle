@@ -123,6 +123,29 @@ final class WindowsMachineTests: XCTestCase {
         for name in ["QEMU_EFI.fd", "QEMU_VARS.fd"] { try Data([2]).write(to: own.appendingPathComponent(name)) }
         XCTAssertEqual(WindowsFirmware.find(data: data, installed: [])?.variables, own.appendingPathComponent("QEMU_VARS.fd"),
                        "Its own folder, for a machine whose packages have none")
+        XCTAssertEqual(WindowsFirmware.find(data: data, installed: [(system.appendingPathComponent("QEMU_EFI.fd"), system.appendingPathComponent("QEMU_VARS.fd"))])?.code,
+                       own.appendingPathComponent("QEMU_EFI.fd"), "Its own, built to run Windows larger, before a package's")
+    }
+
+    /// A computer remembers the firmware it last ran on; one moving to another, or never remembered, has Windows'
+    /// display layout cleared once, so its desktop fills the new firmware's screen.
+    func testMovingToOtherFirmwareClearsWindowsDisplayLayoutOnce() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let code = folder.appendingPathComponent("QEMU_EFI.fd"), variables = folder.appendingPathComponent("QEMU_VARS.fd")
+        try Data([1, 2, 3]).write(to: code); try Data([0]).write(to: variables)
+        let firmware = WindowsFirmware(code: code, variables: variables)
+        let computer = folder.appendingPathComponent("computer")
+        try FileManager.default.createDirectory(at: computer, withIntermediateDirectories: true)
+
+        XCTAssertTrue(firmware.isNew(to: computer), "Never remembered")
+        try firmware.remember(in: computer)
+        XCTAssertFalse(firmware.isNew(to: computer))
+        try Data([4, 5, 6]).write(to: code)
+        XCTAssertTrue(firmware.isNew(to: computer), "Other firmware")
+        XCTAssertEqual(WindowsDisplay.clearLayout,
+                       #"reg delete HKLM\SYSTEM\CurrentControlSet\Control\GraphicsDrivers\Configuration /f & reg delete HKLM\SYSTEM\CurrentControlSet\Control\GraphicsDrivers\Connectivity /f"#)
     }
 
     func testTheAnswersMakeTheAccountAndTheFirstSignInStartsNoodleComputersAgent() {

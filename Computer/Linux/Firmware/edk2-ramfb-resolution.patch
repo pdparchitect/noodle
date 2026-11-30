@@ -1,0 +1,107 @@
+diff --git a/OvmfPkg/QemuRamfbDxe/QemuRamfb.c b/OvmfPkg/QemuRamfbDxe/QemuRamfb.c
+index 5a1044f..7d07e60 100644
+--- a/OvmfPkg/QemuRamfbDxe/QemuRamfb.c
++++ b/OvmfPkg/QemuRamfbDxe/QemuRamfb.c
+@@ -17,9 +17,11 @@
+ #include <Library/FrameBufferBltLib.h>
+ #include <Library/MemoryAllocationLib.h>
+ #include <Library/UefiBootServicesTableLib.h>
++#include <Library/UefiRuntimeServicesTableLib.h>
+ #include <Library/QemuFwCfgLib.h>
+ 
+ #include <Guid/QemuRamfb.h>
++#include <Guid/OvmfPlatformConfig.h>
+ 
+ #define RAMFB_FORMAT  0x34325258 /* DRM_FORMAT_XRGB8888 */
+ #define RAMFB_BPP     4
+@@ -54,6 +56,18 @@ STATIC EFI_GRAPHICS_OUTPUT_MODE_INFORMATION  mQemuRamfbModeInfo[] = {
+     0,    // Version
+     1024, // HorizontalResolution
+     768,  // VerticalResolution
++  },{
++    0,    // Version
++    1280, // HorizontalResolution
++    800,  // VerticalResolution
++  },{
++    0,    // Version
++    1440, // HorizontalResolution
++    900,  // VerticalResolution
++  },{
++    0,    // Version
++    1920, // HorizontalResolution
++    1080, // VerticalResolution
+   }
+ };
+ 
+@@ -234,6 +248,38 @@ STATIC EFI_GRAPHICS_OUTPUT_PROTOCOL  mQemuRamfbGraphicsOutput = {
+   &mQemuRamfbMode,
+ };
+ 
++/**
++  The mode PlatformConfig prefers, when it names one of the modes, else 1280 x 800 (mode 3).
++**/
++STATIC
++UINT32
++QemuRamfbPreferredMode (
++  VOID
++  )
++{
++  struct {
++    UINT32    HorizontalResolution;
++    UINT32    VerticalResolution;
++  }           Config;
++  UINTN       Size;
++  UINT32      Index;
++  EFI_STATUS  Status;
++
++  Size   = sizeof (Config);
++  Status = gRT->GetVariable (L"PlatformConfig", &gOvmfPlatformConfigGuid, NULL, &Size, &Config);
++  if (!EFI_ERROR (Status) && (Size >= sizeof (Config))) {
++    for (Index = 0; Index < ARRAY_SIZE (mQemuRamfbModeInfo); Index++) {
++      if ((mQemuRamfbModeInfo[Index].HorizontalResolution == Config.HorizontalResolution) &&
++          (mQemuRamfbModeInfo[Index].VerticalResolution == Config.VerticalResolution))
++      {
++        return Index;
++      }
++    }
++  }
++
++  return 3;
++}
++
+ EFI_STATUS
+ EFIAPI
+ InitializeQemuRamfb (
+@@ -314,9 +360,9 @@ InitializeQemuRamfb (
+   mQemuRamfbMode.FrameBufferBase = FbBase;
+ 
+   //
+-  // 800 x 600
++  // The preferred resolution OVMF's PlatformDxe keeps, as its form saves it, if one of these modes; else 1280 x 800.
+   //
+-  QemuRamfbGraphicsOutputSetMode (&mQemuRamfbGraphicsOutput, 1);
++  QemuRamfbGraphicsOutputSetMode (&mQemuRamfbGraphicsOutput, QemuRamfbPreferredMode ());
+ 
+   //
+   // ramfb vendor devpath
+diff --git a/OvmfPkg/QemuRamfbDxe/QemuRamfbDxe.inf b/OvmfPkg/QemuRamfbDxe/QemuRamfbDxe.inf
+index e3890b8..beb44ef 100644
+--- a/OvmfPkg/QemuRamfbDxe/QemuRamfbDxe.inf
++++ b/OvmfPkg/QemuRamfbDxe/QemuRamfbDxe.inf
+@@ -33,6 +33,7 @@
+   FrameBufferBltLib
+   MemoryAllocationLib
+   UefiBootServicesTableLib
++  UefiRuntimeServicesTableLib
+   UefiDriverEntryPoint
+   QemuFwCfgLib
+ 
+@@ -41,6 +42,7 @@
+ 
+ [Guids]
+   gQemuRamfbGuid
++  gOvmfPlatformConfigGuid
+ 
+ [Depex]
+-  TRUE
++  gEfiVariableArchProtocolGuid
