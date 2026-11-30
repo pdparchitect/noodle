@@ -4,8 +4,14 @@ import ComputerService
 import Foundation
 import Glibc
 
-/// A guest path as SFTP takes it.
+/// A guest path as SFTP or Windows' agent takes it.
 public enum GuestPaths {
+    /// An absolute Windows path as the agent takes it, `C:\Users\agent`, from any of the ways `sftp` accepts.
+    public static func windows(_ path: String) throws -> String {
+        let sftp = try sftp(path, windows: true)
+        return String(sftp.dropFirst()).replacingOccurrences(of: "/", with: "\\")
+    }
+
     /// An absolute path on the computer. Windows paths may be written as Windows writes them, `C:\Users\agent`, with
     /// forward slashes, or as `/C/Users/agent`; Windows' OpenSSH names them `/C:/Users/agent`.
     public static func sftp(_ path: String, windows: Bool) throws -> String {

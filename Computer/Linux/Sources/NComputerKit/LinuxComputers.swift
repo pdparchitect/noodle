@@ -2,6 +2,7 @@ import ComputerBridge
 import ComputerCore
 import ComputerService
 import Foundation
+import Glibc
 import NIOCore
 
 /// The computers ncomputerd keeps and serves: the administrator adds them with ncomputer, and clients (noodled for its
@@ -15,8 +16,8 @@ import NIOCore
     let secrets: SSHSecretStore
     /// Runs Windows computers; nil where ncomputerd makes none.
     private let windows: (any WindowsHost)?
-    /// The computers running now, each one signed-in connection that its shells share.
-    private var runs: [UUID: SSHRun] = [:]
+    /// The computers running now, each with the connection its shells and transfers share.
+    private var runs: [UUID: any ComputerRun] = [:]
     /// Computers installing now, with what they are doing.
     private var installing: [UUID: String] = [:]
     /// Computers whose installation failed, with why.
@@ -123,7 +124,7 @@ import NIOCore
         let current = Set(try served().map(\.id))
         for (id, run) in runs where !current.contains(id) {
             runs[id] = nil
-            run.connection.close()
+            run.close()
         }
         prune()
         switch request.operation {
@@ -219,21 +220,18 @@ import NIOCore
                 throw ComputerBridgeError("Missing broker file-transfer reference.")
             }
             let staging = try ComputerTransferFiles.staging(root: transfers, id: transfer, create: false)
-            let remote = try GuestPaths.sftp(path, windows: computer.kind == .windows)
-            let sftp = try await SFTPClient.open(on: run.connection)
-            defer { sftp.close() }
             var response = ComputerResponse()
             response.path = path
             response.byteCount = request.operation == .fileUpload
-                ? try await SFTPTransfer.upload(staging, to: remote, over: sftp)
-                : try await SFTPTransfer.download(remote, to: staging, over: sftp)
+                ? try await run.upload(staging, to: path)
+                : try await run.download(path, to: staging)
             return response
         }
         switch request.operation {
         case .terminalOpen:
             await terminals.sweep(at: now(), watched: { _ in false })
             try terminals.checkRoom(on: id)
-            let shell = try await SSHClientShell.open(on: run.connection)
+            let shell = try await run.openShell()
             guard runs[id] === run else {
                 await shell.close()
                 throw ComputerBridgeError("The computer stopped while opening its terminal.")
@@ -307,28 +305,24 @@ import NIOCore
         appearance.iconSymbol = draft.symbol ?? Self.windowsTemplate.symbol
         appearance.iconColour = draft.colour ?? 0
         computer.appearance = appearance
-        computer.ssh = SSHDestination(host: "127.0.0.1", port: 22, user: WindowsSetup.account, credential: .key)
         try computer.validate()
-        let key = SSHKey.generate()
         let password = Self.password()
-        try secrets.save(.key(key), computer.id)
         do {
             try FileManager.default.createDirectory(at: library.stagingDirectory(for: computer.id), withIntermediateDirectories: false)
             computer = try library.commit(computer)
         } catch {
             try? FileManager.default.removeItem(at: library.stagingDirectory(for: computer.id))
-            secrets.delete(computer.id)
             throw error
         }
         let id = computer.id, folder = library.directory(for: id)
-        // Bots sign in with the key; the password is kept, for this account alone, for Remote Desktop.
+        // Bots use the agent; the password is kept, for this account alone, for whoever needs to sign in themselves.
         let kept = FileManager.default.createFile(atPath: folder.appendingPathComponent("password").path, contents: Data(password.utf8),
                                                   attributes: [.posixPermissions: 0o600])
         if !kept { print("ncomputerd: could not keep the password of \(computer.name).") }
         installing[id] = "Installing…"
         Task { [weak self] in
             do {
-                let port = try await windows.install(computer, in: folder, key: key, password: password) { [weak self] doing in
+                let agent = try await windows.install(computer, in: folder, password: password) { [weak self] doing in
                     guard self?.installing[id] != nil, self?.installing[id] != doing else { return }
                     self?.installing[id] = doing
                     // Each step but a download's every percent, for whoever looks after the machine.
@@ -336,13 +330,9 @@ import NIOCore
                 }
                 guard let self else { return }
                 var installed = try self.library.load().first { $0.id == id } ?? computer
-                installed.ssh?.port = port
-                guard let destination = installed.ssh else { throw ComputerBridgeError("This computer has no address.") }
-                let connection = try await Self.connect(to: destination, secret: .key(key))
-                installed.ssh?.hostKey = connection.hostKey
                 installed.installationComplete = true
                 try self.library.save(installed)
-                self.adopt(connection, for: id)
+                self.adopt(AgentRun(agent: agent), for: id)
                 self.installing[id] = nil
                 print("ncomputerd: \(computer.name): installed")
                 self.notices.append(ComputerIdleNotice(computerID: id, agentID: nil, note: "\(installed.name) finished installing Windows and is running. You can use it now.", assigned: true))
@@ -363,23 +353,9 @@ import NIOCore
         return "Nd-" + String((0..<20).map { _ in letters.randomElement()! })
     }
 
-    /// Signs in to a computer that may still be starting, trying for up to three minutes.
-    private static func connect(to destination: SSHDestination, secret: SSHSecret?) async throws -> SSHConnection {
-        var last: Error = ComputerBridgeError("The computer did not answer.")
-        for _ in 0..<60 {
-            do { return try await SSHConnection.connect(to: destination, secret: secret, timeout: .seconds(10)) } catch {
-                if error is SSHHostKeyChanged { throw error }
-                last = error
-                try await Task.sleep(for: .seconds(3))
-            }
-        }
-        throw last
-    }
-
-    private func adopt(_ connection: SSHConnection, for id: UUID) {
-        let run = SSHRun(connection: connection)
+    private func adopt(_ run: any ComputerRun, for id: UUID) {
         runs[id] = run
-        connection.closed.whenComplete { [weak self, weak run] _ in
+        run.onEnd = { [weak self, weak run] in
             Task { @MainActor in
                 guard let self, let run, self.runs[id] === run else { return }
                 self.runs[id] = nil
@@ -388,7 +364,7 @@ import NIOCore
         }
     }
 
-    private func start(_ computer: Computer) async throws -> SSHRun {
+    private func start(_ computer: Computer) async throws -> any ComputerRun {
         if let run = runs[computer.id] { return run }
         if computer.kind == .windows { return try await startWindows(computer) }
         guard let destination = computer.ssh else { throw ComputerBridgeError("This computer has no address.") }
@@ -402,20 +378,12 @@ import NIOCore
             connection.close()
             return run
         }
-        let run = SSHRun(connection: connection)
-        runs[computer.id] = run
-        connection.closed.whenComplete { [weak self, weak run] _ in
-            Task { @MainActor in
-                guard let self, let run, self.runs[computer.id] === run else { return }
-                self.runs[computer.id] = nil
-                self.prune()
-            }
-        }
-        return run
+        adopt(SSHRun(connection: connection), for: computer.id)
+        return runs[computer.id]!
     }
 
-    /// Starts Windows, or finds it running, and signs in once it answers.
-    private func startWindows(_ computer: Computer) async throws -> SSHRun {
+    /// Starts Windows, or finds it running, and reaches its agent once it says hello.
+    private func startWindows(_ computer: Computer) async throws -> any ComputerRun {
         let id = computer.id
         if installing[id] != nil { throw ComputerBridgeError("Windows is still installing. Try again when it finishes.") }
         if let reason = failed[id] { throw ComputerBridgeError("Windows did not install: \(reason) Delete this computer and make another.") }
@@ -423,22 +391,16 @@ import NIOCore
             throw ComputerBridgeError("Windows did not install. Delete this computer and make another.")
         }
         let folder = library.directory(for: id)
-        let port: Int
-        if let running = windows.sshPort(in: folder) { port = running } else { port = try await windows.start(computer, in: folder) }
-        guard case .key(let key)? = try secrets.load(id), var destination = computer.ssh else {
-            throw ComputerBridgeError("This computer's key is missing. Delete it and make another.")
-        }
-        destination.port = port
-        let connection = try await Self.connect(to: destination, secret: .key(key))
-        if let run = runs[id] { connection.close(); return run }
-        adopt(connection, for: id)
+        let agent = windows.isRunning(in: folder) ? try await windows.connect(in: folder) : try await windows.start(computer, in: folder)
+        if let run = runs[id] { return run }
+        adopt(AgentRun(agent: agent), for: id)
         return runs[id]!
     }
 
     private func stop(_ id: UUID) async {
         guard let run = runs.removeValue(forKey: id) else { return }
         prune()
-        run.connection.close()
+        run.close()
     }
 
     /// Forgets shells whose computer stopped or started again.
@@ -451,7 +413,7 @@ import NIOCore
         if let doing = installing[computer.id] { return doing }
         if runs[computer.id] != nil { return "Running" }
         // Running still, as after ncomputerd restarted, until someone signs in again.
-        if computer.kind == .windows, windows?.sshPort(in: library.directory(for: computer.id)) != nil { return "Running" }
+        if computer.kind == .windows, windows?.isRunning(in: library.directory(for: computer.id)) == true { return "Running" }
         return "Stopped"
     }
 
@@ -470,20 +432,110 @@ import NIOCore
 @MainActor public protocol WindowsHost: AnyObject {
     /// Why this machine cannot run Windows, or nil when it can.
     func unavailable() -> String?
-    /// Installs Windows for `computer` in its `folder`, its account letting in `key`, saying what it does as it goes.
-    /// Returns once Windows answers SSH, on this machine's port that it returns, and leaves it running.
-    func install(_ computer: Computer, in folder: URL, key: SSHKey, password: String,
-                 progress: @escaping @MainActor (String) -> Void) async throws -> Int
-    /// Starts the installed Windows in `folder`; returns the port its SSH answers on.
-    func start(_ computer: Computer, in folder: URL) async throws -> Int
-    /// The port SSH answers on while the Windows in `folder` runs; nil when it is not running.
-    func sshPort(in folder: URL) -> Int?
+    /// Installs Windows for `computer` in its `folder`, saying what it does as it goes. Returns once Noodle Computer's
+    /// agent in it said hello, and leaves it running.
+    func install(_ computer: Computer, in folder: URL, password: String,
+                 progress: @escaping @MainActor (String) -> Void) async throws -> WindowsAgent
+    /// Starts the installed Windows in `folder`; returns its agent once it said hello.
+    func start(_ computer: Computer, in folder: URL) async throws -> WindowsAgent
+    /// Whether the Windows in `folder` runs, as after ncomputerd restarted.
+    func isRunning(in folder: URL) -> Bool
+    /// The agent of the Windows running in `folder`, once it says hello again.
+    func connect(in folder: URL) async throws -> WindowsAgent
     /// Shuts the Windows in `folder` down, turning it off if it does not finish in time.
     func stop(in folder: URL) async
 }
 
-/// A computer while it runs: one signed-in SSH connection.
-final class SSHRun {
+/// A computer while it runs: what its shells and transfers go through.
+@MainActor protocol ComputerRun: AnyObject {
+    /// Runs once, when it ends by itself, as when the connection closed.
+    var onEnd: (() -> Void)? { get set }
+    func openShell() async throws -> any ComputerShell
+    /// Puts the client's staged file at `path`, never replacing what is there; returns the bytes moved.
+    func upload(_ staging: URL, to path: String) async throws -> Int64
+    /// Fetches the file at `path` into the staging file the client waits on; returns its size.
+    func download(_ path: String, to staging: URL) async throws -> Int64
+    func close()
+}
+
+/// A computer reached over SSH: one signed-in connection, shells on its own channels and files over SFTP.
+final class SSHRun: ComputerRun {
     let connection: SSHConnection
-    init(connection: SSHConnection) { self.connection = connection }
+    var onEnd: (() -> Void)?
+
+    init(connection: SSHConnection) {
+        self.connection = connection
+        connection.closed.whenComplete { [weak self] _ in Task { @MainActor in self?.onEnd?() } }
+    }
+
+    func openShell() async throws -> any ComputerShell { try await SSHClientShell.open(on: connection) }
+
+    func upload(_ staging: URL, to path: String) async throws -> Int64 {
+        let sftp = try await SFTPClient.open(on: connection)
+        defer { sftp.close() }
+        return try await SFTPTransfer.upload(staging, to: try GuestPaths.sftp(path, windows: false), over: sftp)
+    }
+
+    func download(_ path: String, to staging: URL) async throws -> Int64 {
+        let sftp = try await SFTPClient.open(on: connection)
+        defer { sftp.close() }
+        return try await SFTPTransfer.download(try GuestPaths.sftp(path, windows: false), to: staging, over: sftp)
+    }
+
+    func close() { connection.close() }
+}
+
+/// A Windows computer reached through Noodle Computer's agent in it, with the same shells and file transfers as the
+/// Mac's Windows computers.
+final class AgentRun: ComputerRun {
+    let agent: WindowsAgent
+    var onEnd: (() -> Void)?
+
+    init(agent: WindowsAgent) {
+        self.agent = agent
+        agent.onClose = { [weak self] in Task { @MainActor in self?.onEnd?() } }
+    }
+
+    func openShell() async throws -> any ComputerShell {
+        guard agent.hello != nil else { throw ComputerBridgeError("Windows is still starting. Try again in a minute.") }
+        return WindowsAgentShell(agent: agent, current: { [weak self] in self?.agent })
+    }
+
+    func upload(_ staging: URL, to path: String) async throws -> Int64 {
+        let fd = try ComputerTransferFiles.openSource(staging)
+        let size = try ComputerTransferFiles.size(fd)
+        Glibc.close(fd)
+        guard size <= ComputerTransferFiles.limit else { throw ComputerBridgeError("Files up to 8 GB move this way.") }
+        let handle = try FileHandle(forReadingFrom: staging)
+        defer { try? handle.close() }
+        let chunks = AsyncThrowingStream<Data, Error> { continuation in
+            while true {
+                guard let data = try? handle.read(upToCount: 1 << 16), !data.isEmpty else { continuation.finish(); return }
+                continuation.yield(data)
+            }
+        }
+        return try await agent.write(try GuestPaths.windows(path), from: chunks, expected: size)
+    }
+
+    func download(_ path: String, to staging: URL) async throws -> Int64 {
+        let target = try GuestPaths.windows(path)
+        let item = try await agent.item(at: target)
+        guard item.kind == "file", item.size >= 0, item.size <= ComputerTransferFiles.limit else {
+            throw ComputerBridgeError("Only regular files up to 8 GB can be downloaded.")
+        }
+        let fd = open(staging.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw ComputerBridgeError("Cannot stage the download.") }
+        defer { Glibc.close(fd) }
+        var written: Int64 = 0
+        try await agent.read(target, version: item.version) { data in
+            guard data.withUnsafeBytes({ Glibc.write(fd, $0.baseAddress, data.count) }) == data.count else {
+                throw ComputerBridgeError("Cannot stage the download.")
+            }
+            written += Int64(data.count)
+        }
+        guard written == item.size else { throw ComputerBridgeError("The file changed while it downloaded.") }
+        return written
+    }
+
+    func close() { agent.disconnected("The computer stopped.") }
 }

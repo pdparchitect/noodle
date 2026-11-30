@@ -7,8 +7,10 @@ final class WindowsMachineTests: XCTestCase {
     private let folder = URL(fileURLWithPath: "/srv/c/1")
     private let firmware = WindowsFirmware(code: URL(fileURLWithPath: "/fw/QEMU_EFI.fd"), variables: URL(fileURLWithPath: "/fw/QEMU_VARS.fd"))
 
-    func testItBootsFromItsOwnDiskWithATPMAndOnlySSHForwardedToThisMachine() {
-        let machine = WindowsMachine(folder: folder, firmware: firmware, cpus: 6, memoryGiB: 8, sshPort: 40022)
+    /// Noodle Computer's agent talks over the virtio-serial port org.noodle.agent, as on the Mac; nothing in Windows
+    /// listens on the network for it.
+    func testItBootsFromItsOwnDiskWithATPMAndTheAgentsPort() {
+        let machine = WindowsMachine(folder: folder, firmware: firmware, cpus: 6, memoryGiB: 8)
         let arguments = machine.arguments()
         let line = arguments.joined(separator: " ")
         XCTAssertEqual(arguments.first, "-name")
@@ -18,8 +20,11 @@ final class WindowsMachineTests: XCTestCase {
         XCTAssertTrue(line.contains("-drive if=pflash,format=raw,file=/srv/c/1/efivars.fd"), "Its own copy of the variables")
         XCTAssertTrue(line.contains("file=/srv/c/1/disk.qcow2,format=qcow2"))
         XCTAssertTrue(line.contains("-chardev socket,id=chrtpm,path=/srv/c/1/run/tpm.sock"))
-        XCTAssertTrue(line.contains("hostfwd=tcp:127.0.0.1:40022-:22"))
-        XCTAssertFalse(line.contains("3389"), "Remote Desktop is not opened to the network")
+        XCTAssertTrue(line.contains("-device virtio-serial-pci,id=serial0"))
+        XCTAssertTrue(line.contains("-chardev socket,id=agent,path=/srv/c/1/run/agent.sock,server=on,wait=off"))
+        XCTAssertTrue(line.contains("-device virtserialport,bus=serial0.0,chardev=agent,name=org.noodle.agent"))
+        XCTAssertTrue(line.contains("-nic user,model=virtio-net-pci"))
+        XCTAssertFalse(line.contains("hostfwd"), "Nothing in Windows is reached over the network")
         XCTAssertTrue(line.contains("-qmp unix:/srv/c/1/run/qmp.sock,server=on,wait=off"))
         XCTAssertTrue(line.contains("-pidfile /srv/c/1/run/qemu.pid"))
         XCTAssertTrue(line.contains("-display none"))
@@ -27,7 +32,7 @@ final class WindowsMachineTests: XCTestCase {
     }
 
     func testInstallingAttachesTheWindowsDriversAndAnswersDiscs() {
-        let machine = WindowsMachine(folder: folder, firmware: firmware, cpus: 4, memoryGiB: 8, sshPort: 40022)
+        let machine = WindowsMachine(folder: folder, firmware: firmware, cpus: 4, memoryGiB: 8)
         let line = machine.arguments(installing: .init(windows: URL(fileURLWithPath: "/d/win.iso"), drivers: URL(fileURLWithPath: "/d/virtio.iso"),
                                                        answers: URL(fileURLWithPath: "/srv/c/1/run/answers.iso"))).joined(separator: " ")
         XCTAssertTrue(line.contains("file=/d/win.iso -device usb-storage,drive=winiso,bootindex=1"))
@@ -42,6 +47,27 @@ final class WindowsMachineTests: XCTestCase {
         XCTAssertEqual(PerformanceCores.fastest(maximumFrequencies: [0: 2064000, 1: 2064000, 2: 3228000, 3: 3228000, 4: 3228000]), [2, 3, 4])
         XCTAssertNil(PerformanceCores.fastest(maximumFrequencies: [0: 3000000, 1: 3000000]))
         XCTAssertNil(PerformanceCores.fastest(maximumFrequencies: [:]))
+    }
+
+    /// The agent and its setup are Noodle Computer's own files, found beside ncomputerd once installed or in the
+    /// checkout it was built from.
+    func testTheAgentsFilesAreNoodleComputersOwn() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let checkout = root.appendingPathComponent("noodle")
+        let guest = checkout.appendingPathComponent("Computer/Resources/Windows/guest")
+        try FileManager.default.createDirectory(at: guest, withIntermediateDirectories: true)
+        for name in WindowsGuestFiles.names { try Data().write(to: guest.appendingPathComponent(name)) }
+        let built = checkout.appendingPathComponent(".build/linux-computer-linux/debug/ncomputerd")
+        XCTAssertEqual(WindowsGuestFiles.find(beside: built)?.standardizedFileURL.path, guest.standardizedFileURL.path)
+        XCTAssertNil(WindowsGuestFiles.find(beside: root.appendingPathComponent("elsewhere/bin/ncomputerd")))
+
+        let installed = root.appendingPathComponent("opt/ncomputerd")
+        let shipped = installed.appendingPathComponent("windows-guest")
+        try FileManager.default.createDirectory(at: shipped, withIntermediateDirectories: true)
+        for name in WindowsGuestFiles.names { try Data().write(to: shipped.appendingPathComponent(name)) }
+        XCTAssertEqual(WindowsGuestFiles.find(beside: installed.appendingPathComponent("ncomputerd"))?.standardizedFileURL.path, shipped.standardizedFileURL.path)
+        XCTAssertEqual(WindowsGuestFiles.names, ["NoodleAgent.cs", "setup.ps1", "update.ps1"])
     }
 
     func testFirmwareIsFoundWhereItIsInstalledOrInNcomputerdsOwnFolder() throws {
@@ -63,15 +89,18 @@ final class WindowsMachineTests: XCTestCase {
                        "Its own folder, for a machine whose packages have none")
     }
 
-    func testTheAnswersMakeAnAccountWithThePasswordAndLetInTheKey() {
+    func testTheAnswersMakeTheAccountAndTheFirstSignInStartsNoodleComputersAgent() {
         let answers = WindowsSetup.answerFile(computerName: "Build box!", password: "Wd-secret")
         XCTAssertTrue(answers.contains("<Name>agent</Name>"))
         XCTAssertTrue(answers.contains("<Value>Wd-secret</Value>"))
+        XCTAssertTrue(answers.contains("<AutoLogon>"))
+        XCTAssertFalse(answers.contains("LogonCount"), "It signs in at every start, as the Mac's does: the agent starts at sign-in")
         XCTAssertFalse(answers.contains("@PASSWORD@"))
         XCTAssertTrue(answers.contains("<ComputerName>BUILDBOX</ComputerName>"), "Windows takes up to 15 letters and digits")
         XCTAssertTrue(answers.contains(#"processorArchitecture="arm64""#))
-        XCTAssertTrue(WindowsSetup.firstLogon.contains("administrators_authorized_keys"))
-        XCTAssertTrue(WindowsSetup.firstLogon.contains("noodle-ready"))
+        XCTAssertTrue(WindowsSetup.firstLogon.contains("C:\\noodle\\setup.ps1"), "Noodle Computer's own setup, as on the Mac")
+        XCTAssertTrue(WindowsSetup.firstLogon.contains("NoodleAgent.cs"))
+        XCTAssertFalse(WindowsSetup.firstLogon.contains("OpenSSH"))
         XCTAssertEqual(WindowsSetup.computerName("a"), "A")
         XCTAssertEqual(WindowsSetup.computerName("!!!"), "WINDOWS")
     }

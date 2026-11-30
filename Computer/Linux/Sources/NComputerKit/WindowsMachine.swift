@@ -51,7 +51,9 @@ public enum PerformanceCores {
 
 /// One Windows 11 for Arm computer under QEMU and KVM, in its own folder: its disk, its copy of the firmware's
 /// variables, its TPM's state, and while it runs, the sockets and process files in `run`. It starts on its own, so it
-/// outlives a restart of ncomputerd, and only its SSH port is reached, from this machine alone.
+/// outlives a restart of ncomputerd. Noodle Computer's agent in it is reached through the virtio-serial port
+/// org.noodle.agent, whose other end is QEMU's socket `run/agent.sock`, as on the Mac; nothing in it listens on the
+/// network for it.
 public struct WindowsMachine: Equatable, Sendable {
     /// The discs an installation starts from.
     public struct Installation: Equatable, Sendable {
@@ -65,10 +67,9 @@ public struct WindowsMachine: Equatable, Sendable {
     public var firmware: WindowsFirmware
     public var cpus: Int
     public var memoryGiB: Int
-    public var sshPort: Int
 
-    public init(folder: URL, firmware: WindowsFirmware, cpus: Int, memoryGiB: Int, sshPort: Int) {
-        self.folder = folder; self.firmware = firmware; self.cpus = cpus; self.memoryGiB = memoryGiB; self.sshPort = sshPort
+    public init(folder: URL, firmware: WindowsFirmware, cpus: Int, memoryGiB: Int) {
+        self.folder = folder; self.firmware = firmware; self.cpus = cpus; self.memoryGiB = memoryGiB
     }
 
     public var disk: URL { folder.appendingPathComponent("disk.qcow2") }
@@ -77,6 +78,7 @@ public struct WindowsMachine: Equatable, Sendable {
     public var run: URL { folder.appendingPathComponent("run", isDirectory: true) }
     public var monitor: URL { run.appendingPathComponent("qmp.sock") }
     public var tpmSocket: URL { run.appendingPathComponent("tpm.sock") }
+    public var agentSocket: URL { run.appendingPathComponent("agent.sock") }
     public var processFile: URL { run.appendingPathComponent("qemu.pid") }
     public var tpmProcessFile: URL { run.appendingPathComponent("swtpm.pid") }
 
@@ -95,7 +97,10 @@ public struct WindowsMachine: Equatable, Sendable {
             "-object", "rng-random,filename=/dev/urandom,id=rng0", "-device", "virtio-rng-pci,rng=rng0",
             "-chardev", "socket,id=chrtpm,path=\(tpmSocket.path)", "-tpmdev", "emulator,id=tpm0,chardev=chrtpm",
             "-device", "tpm-tis-device,tpmdev=tpm0",
-            "-nic", "user,model=virtio-net-pci,hostfwd=tcp:127.0.0.1:\(sshPort)-:22",
+            "-device", "virtio-serial-pci,id=serial0",
+            "-chardev", "socket,id=agent,path=\(agentSocket.path),server=on,wait=off",
+            "-device", "virtserialport,bus=serial0.0,chardev=agent,name=org.noodle.agent",
+            "-nic", "user,model=virtio-net-pci",
             "-qmp", "unix:\(monitor.path),server=on,wait=off",
             "-pidfile", processFile.path,
             "-display", "none", "-daemonize",
@@ -117,8 +122,34 @@ public struct WindowsMachine: Equatable, Sendable {
     }
 }
 
+/// Noodle Computer's agent for Windows and its setup, the same files the Mac's Noodle Computer gives its Windows
+/// computers: in the checkout ncomputerd was built from, or beside it once installed.
+public enum WindowsGuestFiles {
+    public static let names = ["NoodleAgent.cs", "setup.ps1", "update.ps1"]
+
+    /// The folder holding them, from where ncomputerd's program is: `windows-guest` beside it, or
+    /// `Computer/Resources/Windows/guest` in the checkout it was built in.
+    public static func find(beside program: URL) -> URL? {
+        let folder = program.deletingLastPathComponent()
+        var candidates = [folder.appendingPathComponent("windows-guest"), folder.appendingPathComponent("../share/ncomputerd/windows-guest")]
+        var parent = folder
+        for _ in 0..<6 {
+            candidates.append(parent.appendingPathComponent("Computer/Resources/Windows/guest"))
+            parent = parent.deletingLastPathComponent()
+        }
+        return candidates.first { candidate in names.allSatisfy { FileManager.default.fileExists(atPath: candidate.appendingPathComponent($0).path) } }
+    }
+
+    /// The running ncomputerd's.
+    public static var current: URL? {
+        let program = URL(fileURLWithPath: CommandLine.arguments.first ?? "").resolvingSymlinksInPath()
+        let real = (try? FileManager.default.destinationOfSymbolicLink(atPath: "/proc/self/exe")).map(URL.init(fileURLWithPath:)) ?? program
+        return find(beside: real) ?? find(beside: program)
+    }
+}
+
 /// What makes Windows install and set itself up with no one there: the answer file, and the script its first sign-in
-/// runs, which adds the VirtIO drivers, turns on OpenSSH with PowerShell and the computer's key, and keeps it awake.
+/// runs, which adds the VirtIO drivers and hands over to Noodle Computer's own setup, as the Mac's Windows does.
 public enum WindowsSetup {
     /// The account bots work as, as on Noodle Computer's other images.
     public static let account = "agent"
@@ -220,7 +251,6 @@ public enum WindowsSetup {
             <Enabled>true</Enabled>
             <Username>@ACCOUNT@</Username>
             <Password><Value>@PASSWORD@</Value><PlainText>true</PlainText></Password>
-            <LogonCount>3</LogonCount>
           </AutoLogon>
           <FirstLogonCommands>
             <SynchronousCommand wcm:action="add">
@@ -234,13 +264,14 @@ public enum WindowsSetup {
     </unattend>
     """#
 
-    /// Runs once at the first sign-in, from the answers disc, beside the computer's public key `noodle.pub`.
-    /// `C:\noodle-ready` marks a finished run; its progress is in `C:\noodle-setup.log`.
+    /// Runs once at the first sign-in, from the answers disc that also holds Noodle Computer's agent and its setup:
+    /// adds the VirtIO drivers, the serial one the agent's port needs among them, then copies the agent to
+    /// `C:\noodle` and runs its setup there, which builds it, starts it at every sign-in and keeps the computer awake.
     public static let firstLogon = #"""
     $ErrorActionPreference = 'Continue'
-    $log = 'C:\noodle-setup.log'
-    function Say($text) { "$(Get-Date -Format s)  $text" | Tee-Object -FilePath $log -Append }
-    Say 'setup started'
+    $n = 'C:\noodle'
+    New-Item -ItemType Directory -Force -Path $n | Out-Null
+    Start-Transcript -Path "$n\first-sign-in.log" -Append
     $media = Split-Path -Parent $MyInvocation.MyCommand.Path
 
     # VirtIO drivers: every Windows 11 Arm64 folder on the virtio-win disc.
@@ -248,42 +279,11 @@ public enum WindowsSetup {
     if ($virtio) {
         Get-ChildItem -Path $virtio.Root -Directory -Recurse -Depth 3 -ErrorAction SilentlyContinue |
             Where-Object { $_.FullName -match '\\w11\\ARM64$' } |
-            ForEach-Object { Say "drivers: $($_.FullName)"; pnputil /add-driver "$($_.FullName)\*.inf" /install | Out-File -FilePath $log -Append }
-    } else { Say 'virtio-win disc not found' }
+            ForEach-Object { pnputil /add-driver "$($_.FullName)\*.inf" /install }
+    } else { Write-Output 'virtio-win disc not found' }
 
-    # The network the NetKVM driver brings up, which installing OpenSSH needs.
-    for ($i = 0; $i -lt 60; $i++) {
-        if (Test-NetConnection -ComputerName www.microsoft.com -Port 443 -InformationLevel Quiet -WarningAction SilentlyContinue) { break }
-        Start-Sleep -Seconds 5
-    }
-    Set-NetConnectionProfile -NetworkCategory Private -ErrorAction SilentlyContinue
-
-    # OpenSSH Server, with PowerShell as its shell and the computer's key.
-    for ($i = 0; $i -lt 5; $i++) {
-        $cap = Get-WindowsCapability -Online -Name 'OpenSSH.Server*' | Select-Object -First 1
-        if ($cap.State -eq 'Installed') { break }
-        Say "openssh: installing $($cap.Name)"
-        Add-WindowsCapability -Online -Name $cap.Name | Out-File -FilePath $log -Append
-        Start-Sleep -Seconds 10
-    }
-    Set-Service -Name sshd -StartupType Automatic
-    Start-Service sshd
-    if (-not (Get-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' -ErrorAction SilentlyContinue)) {
-        New-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' -DisplayName 'OpenSSH Server (sshd)' -Enabled True -Direction Inbound -Protocol TCP -Action Allow -LocalPort 22 | Out-Null
-    }
-    New-Item -Path 'HKLM:\SOFTWARE\OpenSSH' -Force | Out-Null
-    New-ItemProperty -Path 'HKLM:\SOFTWARE\OpenSSH' -Name DefaultShell -Value 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' -PropertyType String -Force | Out-Null
-    $keys = 'C:\ProgramData\ssh\administrators_authorized_keys'
-    Copy-Item -Path (Join-Path $media 'noodle.pub') -Destination $keys -Force
-    icacls $keys /inheritance:r /grant '*S-1-5-32-544:F' /grant '*S-1-5-18:F' | Out-File -FilePath $log -Append
-    Say "openssh: $((Get-Service sshd).Status)"
-
-    # A computer bots use: no sleep, no hibernation.
-    powercfg /change standby-timeout-ac 0
-    powercfg /change monitor-timeout-ac 0
-    powercfg /hibernate off
-
-    New-Item -Path 'C:\noodle-ready' -ItemType File -Force | Out-Null
-    Say 'setup finished'
+    foreach ($name in 'NoodleAgent.cs', 'setup.ps1', 'update.ps1') { Copy-Item -Path (Join-Path $media $name) -Destination $n -Force }
+    Stop-Transcript
+    & powershell -NoProfile -ExecutionPolicy Bypass -File C:\noodle\setup.ps1
     """#
 }

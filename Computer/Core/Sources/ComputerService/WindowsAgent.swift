@@ -31,6 +31,8 @@ public final class WindowsAgent: @unchecked Sendable {
     private var greeting: Hello?
     private var waiters: [CheckedContinuation<Hello, Error>] = []
     public var onHello: ((Hello) -> Void)?
+    /// Runs once the other end closed, as QEMU's does when the machine stops.
+    public var onClose: (@Sendable () -> Void)?
     /// What the agent does, for the host's log.
     public var log: @Sendable (String) -> Void = { _ in }
 
@@ -58,6 +60,7 @@ public final class WindowsAgent: @unchecked Sendable {
                 // The other end closed, as QEMU does when the machine stops.
                 handle.readabilityHandler = nil
                 self?.disconnected("Windows stopped.")
+                self?.onClose?()
             } else {
                 self?.receive(data)
             }
@@ -119,6 +122,9 @@ public final class WindowsAgent: @unchecked Sendable {
         let frame = WindowsAgentFrame(type: type, channel: channel, payload: payload).encoded
         writing.withLock { host.write(frame) }
     }
+
+    /// Asks the agent to say hello again, as a host does that connected after it did.
+    public func ping() { send(21, channel: 0) }
 
     public func restart() async throws {
         _ = try await call(24)

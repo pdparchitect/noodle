@@ -7,19 +7,17 @@ import XCTest
 @testable import NComputerKit
 
 /// Windows as ncomputerd's clients see it: offered where this machine can run it, made for whoever asks, installed
-/// in the background, and used through the SSH its installation turns on. A stand-in host takes QEMU's place.
+/// in the background, and used through Noodle Computer's agent in it, as on the Mac. A stand-in host takes QEMU's
+/// place, and a stand-in guest the agent's.
 @MainActor final class WindowsComputersTests: XCTestCase {
     private var data: URL!
-    private var server: EchoSSHServer!
     private let peer = "uid:1000"
 
     override func setUp() async throws {
         data = FileManager.default.temporaryDirectory.appendingPathComponent("ncomputerd-\(UUID().uuidString)")
-        server = try await EchoSSHServer.start()
     }
 
     override func tearDown() async throws {
-        try? await server?.channel.close()
         try? FileManager.default.removeItem(at: data)
     }
 
@@ -31,12 +29,12 @@ import XCTest
     }
 
     func testWindowsIsOfferedOnlyWhereItCanRunAndOtherwiseItSaysWhy() async throws {
-        let computers = try LinuxComputers(data: data, windows: StandInWindows(port: server.port))
+        let computers = try LinuxComputers(data: data, windows: StandInWindows())
         let templates = try await computers.handle(ComputerRequest(.templates), peer: peer).templates
         XCTAssertEqual(templates?.map(\.id), ["windows"])
         XCTAssertEqual(templates?.first?.name, "Windows")
 
-        let unable = StandInWindows(port: server.port)
+        let unable = StandInWindows()
         unable.problem = "This machine has no KVM."
         let elsewhere = try LinuxComputers(data: data, windows: unable)
         do {
@@ -46,7 +44,7 @@ import XCTest
     }
 
     func testAWindowsComputerInstallsInTheBackgroundAndThenBotsUseIt() async throws {
-        let host = StandInWindows(port: server.port)
+        let host = StandInWindows()
         let computers = try LinuxComputers(data: data, windows: host)
         let made = try await create(computers)
         XCTAssertEqual(made.name, "Build box")
@@ -69,11 +67,11 @@ import XCTest
         let doing = try await computers.handle(ComputerRequest(.list), peer: peer).computers?.first?.state
         XCTAssertEqual(doing, "Installing Windows")
 
-        // Installed, it is running, and a bot's terminal is PowerShell over its SSH.
+        // Installed, it is running, and a bot's terminal is PowerShell through the agent.
         host.finish()
         try await waitUntil { try await computers.handle(ComputerRequest(.list), peer: self.peer).computers?.first?.state == "Running" }
         XCTAssertEqual(try computers.library.load().first?.installationComplete, true)
-        XCTAssertNotNil(try computers.library.load().first?.ssh?.hostKey, "Its key is trusted from the installation on")
+        XCTAssertNil(try computers.library.load().first?.ssh, "Reached through its agent, not the network")
         // Its bots are told, once, through the Hub's next look at notices.
         let told = try await computers.handle(ComputerRequest(.idle), peer: peer).idle
         XCTAssertEqual(told, [ComputerIdleNotice(computerID: made.id, agentID: nil,
@@ -83,8 +81,36 @@ import XCTest
         _ = try await computers.handle(start, peer: peer)
         var open = start
         open.operation = .terminalOpen
-        let terminal = try await computers.handle(open, peer: peer).terminalID
-        XCTAssertNotNil(terminal)
+        let opened = try await computers.handle(open, peer: peer).terminalID
+        let terminal = try XCTUnwrap(opened)
+        var write = start
+        write.operation = .terminalWrite
+        write.terminalID = terminal
+        write.data = Data("Get-Date\r\n".utf8)
+        _ = try await computers.handle(write, peer: peer)
+        var read = write
+        read.operation = .terminalRead
+        read.data = nil
+        read.offset = 0
+        try await waitUntil { String(decoding: try await computers.handle(read, peer: self.peer).data ?? Data(), as: UTF8.self).contains("Get-Date") }
+
+        // Files go and come through the agent, at paths written as Windows writes them.
+        let transfers = computers.transfers
+        var upload = start
+        upload.operation = .fileUpload
+        upload.transferID = UUID()
+        upload.path = "C:\\Users\\agent\\report.txt"
+        try Data("for Windows".utf8).write(to: try ComputerTransferFiles.staging(root: transfers, id: upload.transferID!, create: true))
+        let sent = try await computers.handle(upload, peer: peer).byteCount
+        XCTAssertEqual(sent, 11)
+        XCTAssertEqual(host.files["C:\\Users\\agent\\report.txt"], Data("for Windows".utf8))
+        var download = upload
+        download.operation = .fileDownload
+        download.transferID = UUID()
+        let staged = try ComputerTransferFiles.staging(root: transfers, id: download.transferID!, create: true)
+        let received = try await computers.handle(download, peer: peer).byteCount
+        XCTAssertEqual(received, 11)
+        XCTAssertEqual(try Data(contentsOf: staged), Data("for Windows".utf8))
 
         // Stopping shuts Windows down.
         var stop = start
@@ -97,7 +123,7 @@ import XCTest
     }
 
     func testAnInstallationThatFailsSaysWhy() async throws {
-        let host = StandInWindows(port: server.port)
+        let host = StandInWindows()
         let computers = try LinuxComputers(data: data, windows: host)
         _ = try await create(computers)
         try await waitUntil { host.isInstalling }
@@ -116,9 +142,9 @@ import XCTest
     /// An installation ncomputerd was doing when it stopped does not carry on: the computer needs attention, says why,
     /// and its bots are told once, not again after every restart.
     func testAnInstallationCutShortNeedsAttentionAndItsBotsAreToldOnce() async throws {
-        let computers = try LinuxComputers(data: data, windows: StandInWindows(port: server.port))
+        let computers = try LinuxComputers(data: data, windows: StandInWindows())
         let made = try await create(computers)
-        let restarted = try LinuxComputers(data: data, windows: StandInWindows(port: server.port))
+        let restarted = try LinuxComputers(data: data, windows: StandInWindows())
         let state = try await restarted.handle(ComputerRequest(.list), peer: peer).computers?.first?.state
         XCTAssertEqual(state, "Needs attention")
         let told = try await restarted.handle(ComputerRequest(.idle), peer: peer).idle
@@ -131,7 +157,7 @@ import XCTest
             XCTFail("Started a computer whose installation was cut short")
         } catch { XCTAssertEqual(error.localizedDescription, "Windows did not install: ncomputerd stopped while it installed. Delete this computer and make another.") }
 
-        let again = try LinuxComputers(data: data, windows: StandInWindows(port: server.port))
+        let again = try LinuxComputers(data: data, windows: StandInWindows())
         let later = try await again.handle(ComputerRequest(.idle), peer: peer).idle
         XCTAssertEqual(later, [], "Told once")
         do {
@@ -141,7 +167,7 @@ import XCTest
     }
 
     func testItsMakerDeletesItWithEverythingItKept() async throws {
-        let host = StandInWindows(port: server.port)
+        let host = StandInWindows()
         let computers = try LinuxComputers(data: data, windows: host)
         let made = try await create(computers)
         try await waitUntil { host.isInstalling }
@@ -162,41 +188,82 @@ import XCTest
     }
 }
 
-/// QEMU's place in a test: it installs when told to, and its Windows answers SSH on the test server's port.
+/// QEMU's place in a test: it installs when told to, and its Windows is a stand-in agent that echoes a shell and keeps
+/// files in memory.
 @MainActor private final class StandInWindows: WindowsHost {
     var problem: String?
-    let port: Int
     private var installing: CheckedContinuation<Void, Error>?
     var progress: ((String) -> Void)?
-    private var running = Set<URL>()
+    private var running: [URL: (WindowsAgent, StandInGuest)] = [:]
     private(set) var started = 0, stopped = 0
     private(set) var password: String?
-
-    init(port: Int) { self.port = port }
+    private let storage = Files()
+    var files: [String: Data] { storage.all }
 
     func unavailable() -> String? { problem }
 
-    func install(_ computer: Computer, in folder: URL, key: SSHKey, password: String, progress: @escaping @MainActor (String) -> Void) async throws -> Int {
+    func install(_ computer: Computer, in folder: URL, password: String, progress: @escaping @MainActor (String) -> Void) async throws -> WindowsAgent {
         self.progress = progress
         self.password = password
         try await withCheckedThrowingContinuation { installing = $0 }
-        running.insert(folder)
-        return port
+        return try await boot(folder)
     }
 
     var isInstalling: Bool { installing != nil }
     func finish() { installing?.resume(); installing = nil }
     func fail(_ message: String) { installing?.resume(throwing: ComputerError(message)); installing = nil }
 
-    func start(_ computer: Computer, in folder: URL) async throws -> Int {
+    func start(_ computer: Computer, in folder: URL) async throws -> WindowsAgent {
         started += 1
-        running.insert(folder)
-        return port
+        return try await boot(folder)
     }
 
-    func sshPort(in folder: URL) -> Int? { running.contains(folder) ? port : nil }
+    func isRunning(in folder: URL) -> Bool { running[folder] != nil }
+
+    func connect(in folder: URL) async throws -> WindowsAgent {
+        guard let agent = running[folder]?.0 else { throw ComputerError("Windows is not running.") }
+        return agent
+    }
 
     func stop(in folder: URL) async {
-        if running.remove(folder) != nil { stopped += 1 }
+        if running.removeValue(forKey: folder) != nil { stopped += 1 }
+    }
+
+    private func boot(_ folder: URL) async throws -> WindowsAgent {
+        let agent = WindowsAgent()
+        let storage = storage
+        let guest = StandInGuest(agent.guest!) { frame, guest in
+            switch frame.type {
+            case 2: guest.send(101, channel: frame.channel, payload: frame.payload)
+            case 12: storage.begin(frame.channel, String(decoding: frame.payload, as: UTF8.self))
+            case 14: storage.append(frame.channel, frame.payload)
+            case 15: storage.end(frame.channel); guest.send(110, channel: frame.channel, payload: Data("true".utf8))
+            case 18:
+                let path = String(decoding: frame.payload, as: UTF8.self)
+                guard let data = storage.all[path] else { guest.send(111, channel: frame.channel, payload: Data("No such file.".utf8)); return }
+                let item = #"{"name":"f","kind":"file","size":\#(data.count),"modified":1,"version":"\#(data.count):1"}"#
+                guest.send(110, channel: frame.channel, payload: Data(item.utf8))
+            case 11:
+                let request = (try? JSONSerialization.jsonObject(with: frame.payload)) as? [String: String]
+                guest.send(112, channel: frame.channel, payload: storage.all[request?["path"] ?? ""] ?? Data())
+                guest.send(113, channel: frame.channel)
+            default: break
+            }
+        }
+        guest.hello()
+        _ = try await agent.waitForHello()
+        running[folder] = (agent, guest)
+        return agent
+    }
+
+    /// What the stand-in Windows keeps, written from the agent's queue.
+    final class Files: @unchecked Sendable {
+        private let lock = NSLock()
+        private var kept: [String: Data] = [:]
+        private var writing: [UInt32: (path: String, data: Data)] = [:]
+        var all: [String: Data] { lock.withLock { kept } }
+        func begin(_ channel: UInt32, _ path: String) { lock.withLock { writing[channel] = (path, Data()) } }
+        func append(_ channel: UInt32, _ data: Data) { lock.withLock { writing[channel]?.data.append(data) } }
+        func end(_ channel: UInt32) { lock.withLock { if let file = writing.removeValue(forKey: channel) { kept[file.path] = file.data } } }
     }
 }

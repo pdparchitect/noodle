@@ -3,6 +3,7 @@ import ComputerCore
 import Foundation
 import XCTest
 @testable import ComputerService
+import ComputerServiceTesting
 
 /// The Noodle agent in Windows as both hosts reach it: Noodle Computer over a virtio console on the Mac, ncomputerd
 /// over QEMU's socket for the same port on Linux. A stand-in guest answers on the other end, as NoodleAgent.cs does.
@@ -171,33 +172,6 @@ final class WindowsAgentTests: XCTestCase {
         var frames = 0
         func finish(_ intact: Bool) { self.intact = intact; done.signal() }
         func wait(seconds: Double) -> Bool? { done.wait(timeout: .now() + seconds) == .success ? intact : nil }
-    }
-}
-
-/// The guest's end of the agent's port: says hello and answers frames as `answer` decides.
-private final class StandInGuest: @unchecked Sendable {
-    private let handle: FileHandle
-    private let lock = NSLock()
-    private var decoder = WindowsAgentFrame.Decoder()
-
-    init(_ handle: FileHandle, answer: @escaping (WindowsAgentFrame, StandInGuest) -> Void) {
-        self.handle = handle
-        handle.readabilityHandler = { [weak self] handle in
-            let data = handle.availableData
-            guard let self, !data.isEmpty, let frames = try? self.lock.withLock({ try self.decoder.append(data) }) else { return }
-            for frame in frames { answer(frame, self) }
-        }
-    }
-
-    deinit { handle.readabilityHandler = nil }
-
-    func hello() {
-        let hello = #"{"agent":"test","computer":"NOODLE","user":"agent","home":"C:\\Users\\agent"}"#
-        send(100, channel: 0, payload: Data(hello.utf8))
-    }
-
-    func send(_ type: UInt8, channel: UInt32, payload: Data = Data()) {
-        lock.withLock { handle.write(WindowsAgentFrame(type: type, channel: channel, payload: payload).encoded) }
     }
 }
 

@@ -10,9 +10,11 @@ import Glibc
     private let data: URL
     private var downloads: URL { data.appendingPathComponent("Downloads", isDirectory: true) }
     private static let tools = ["qemu-system-aarch64", "qemu-img", "swtpm", "xorriso", "wimlib-imagex", "bsdtar", "curl", "sha1sum"]
+    /// Noodle Computer's agent for Windows and its setup, the Mac's own files.
+    private let guest: URL?
     private static let drivers = URL(string: "https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/stable-virtio/virtio-win.iso")!
 
-    public init(data: URL) { self.data = data }
+    public init(data: URL, guest: URL? = WindowsGuestFiles.current) { self.data = data; self.guest = guest }
 
     public func unavailable() -> String? {
         #if !arch(arm64)
@@ -21,6 +23,7 @@ import Glibc
         guard access("/dev/kvm", R_OK | W_OK) == 0 else { return "This machine has no KVM that Noodle Computer may use, which Windows needs." }
         let missing = Self.tools.filter { Self.program($0) == nil }
         guard missing.isEmpty else { return "Windows needs \(missing.joined(separator: ", ")) installed on this machine." }
+        guard guest != nil else { return "Windows needs Noodle Computer's agent for it, in windows-guest beside ncomputerd." }
         guard WindowsFirmware.find(data: data) != nil else {
             return "Windows needs UEFI firmware for Arm: install edk2's, or put QEMU_EFI.fd and QEMU_VARS.fd in \(data.appendingPathComponent("Firmware").path)."
         }
@@ -28,9 +31,9 @@ import Glibc
         #endif
     }
 
-    public func install(_ computer: Computer, in folder: URL, key: SSHKey, password: String,
-                        progress: @escaping @MainActor (String) -> Void) async throws -> Int {
-        guard let firmware = WindowsFirmware.find(data: data) else { throw ComputerError(unavailable() ?? "Windows cannot run here.") }
+    public func install(_ computer: Computer, in folder: URL, password: String,
+                        progress: @escaping @MainActor (String) -> Void) async throws -> WindowsAgent {
+        guard let firmware = WindowsFirmware.find(data: data), let guest else { throw ComputerError(unavailable() ?? "Windows cannot run here.") }
         let (windows, drivers) = try await media(progress: progress)
         progress("Preparing Windows")
         let machine = try prepare(computer, in: folder, firmware: firmware)
@@ -43,7 +46,9 @@ import Glibc
         try FileManager.default.createDirectory(at: answers, withIntermediateDirectories: true)
         try WindowsSetup.answerFile(computerName: computer.name, password: password).write(to: answers.appendingPathComponent("autounattend.xml"), atomically: true, encoding: .utf8)
         try WindowsSetup.firstLogon.write(to: answers.appendingPathComponent("noodle-setup.ps1"), atomically: true, encoding: .utf8)
-        try (key.publicLine + "\n").write(to: answers.appendingPathComponent("noodle.pub"), atomically: true, encoding: .utf8)
+        for name in WindowsGuestFiles.names {
+            try FileManager.default.copyItem(at: guest.appendingPathComponent(name), to: answers.appendingPathComponent(name))
+        }
         let disc = machine.run.appendingPathComponent("answers.iso")
         try await Self.run("xorriso", ["-as", "mkisofs", "-quiet", "-J", "-R", "-V", "NOODLE_SETUP", "-o", disc.path, answers.path])
         try? FileManager.default.removeItem(at: answers)
@@ -57,37 +62,54 @@ import Glibc
             try? await QEMUMonitor.send(machine.monitor, "human-monitor-command", ["command-line": "sendkey ret"])
         }
         progress("Installing Windows")
-        // Done once the first sign-in has turned SSH on, which takes a while and a few restarts.
-        let destination = SSHDestination(host: "127.0.0.1", port: machine.sshPort, user: WindowsSetup.account)
-        for _ in 0..<720 {
-            guard sshPort(in: folder) != nil else { throw ComputerError("Windows stopped while installing.") }
-            if let connection = try? await SSHConnection.connect(to: destination, secret: .key(key), timeout: .seconds(10)) {
-                connection.close()
-                try? FileManager.default.removeItem(at: disc)
-                return machine.sshPort
-            }
-            try await Task.sleep(for: .seconds(10))
-        }
-        throw ComputerError("Windows did not finish installing in two hours.")
+        // Done once the first sign-in has started Noodle Computer's agent, after a while and a few restarts.
+        let agent = try await reach(machine, within: .seconds(2 * 60 * 60))
+        try? FileManager.default.removeItem(at: disc)
+        return agent
     }
 
-    public func start(_ computer: Computer, in folder: URL) async throws -> Int {
+    public func start(_ computer: Computer, in folder: URL) async throws -> WindowsAgent {
         guard let firmware = WindowsFirmware.find(data: data) else { throw ComputerError(unavailable() ?? "Windows cannot run here.") }
         let machine = try prepare(computer, in: folder, firmware: firmware)
         try await launch(machine, installing: nil)
-        return machine.sshPort
+        return try await reach(machine, within: .seconds(5 * 60))
     }
 
-    public func sshPort(in folder: URL) -> Int? {
+    public func isRunning(in folder: URL) -> Bool {
         let run = folder.appendingPathComponent("run", isDirectory: true)
         guard let pid = Self.number(in: run.appendingPathComponent("qemu.pid")), kill(pid_t(pid), 0) == 0,
-              let command = try? String(contentsOfFile: "/proc/\(pid)/cmdline", encoding: .utf8), command.contains("qemu-system") else { return nil }
-        return Self.number(in: run.appendingPathComponent("ssh.port"))
+              let command = try? String(contentsOfFile: "/proc/\(pid)/cmdline", encoding: .utf8) else { return false }
+        return command.contains("qemu-system")
+    }
+
+    public func connect(in folder: URL) async throws -> WindowsAgent {
+        guard let firmware = WindowsFirmware.find(data: data) else { throw ComputerError(unavailable() ?? "Windows cannot run here.") }
+        // The machine's own settings do not matter to reach it: only where its sockets are.
+        return try await reach(WindowsMachine(folder: folder, firmware: firmware, cpus: 1, memoryGiB: 1), within: .seconds(5 * 60))
+    }
+
+    /// Connects to the agent's port through QEMU's socket and waits until the agent says hello, asking it to every
+    /// few seconds, as it does not know a host connected after it did.
+    private func reach(_ machine: WindowsMachine, within limit: Duration) async throws -> WindowsAgent {
+        let deadline = ContinuousClock.now + limit
+        var agent: WindowsAgent?
+        while ContinuousClock.now < deadline {
+            guard isRunning(in: machine.folder) else { throw ComputerError("Windows stopped.") }
+            if agent == nil, let fd = Self.connectSocket(machine.agentSocket) {
+                agent = WindowsAgent(host: FileHandle(fileDescriptor: fd, closeOnDealloc: true))
+            }
+            if let agent {
+                if agent.hello != nil { return agent }
+                agent.ping()
+            }
+            try await Task.sleep(for: .seconds(3))
+        }
+        throw ComputerError("Noodle Computer's agent in Windows did not answer in time.")
     }
 
     public func stop(in folder: URL) async {
         let run = folder.appendingPathComponent("run", isDirectory: true)
-        guard sshPort(in: folder) != nil, let pid = Self.number(in: run.appendingPathComponent("qemu.pid")) else { return }
+        guard isRunning(in: folder), let pid = Self.number(in: run.appendingPathComponent("qemu.pid")) else { return }
         let monitor = run.appendingPathComponent("qmp.sock")
         try? await QEMUMonitor.send(monitor, "system_powerdown")
         for _ in 0..<90 {
@@ -102,9 +124,9 @@ import Glibc
 
     // MARK: Running
 
-    /// The computer's machine with a free port for its SSH, and its folders and firmware variables ready.
+    /// The computer's machine, with its folders and firmware variables ready.
     private func prepare(_ computer: Computer, in folder: URL, firmware: WindowsFirmware) throws -> WindowsMachine {
-        let machine = WindowsMachine(folder: folder, firmware: firmware, cpus: computer.cpuCount, memoryGiB: computer.memoryGiB, sshPort: try Self.freePort())
+        let machine = WindowsMachine(folder: folder, firmware: firmware, cpus: computer.cpuCount, memoryGiB: computer.memoryGiB)
         for directory in [machine.run, machine.tpm] { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
         if !FileManager.default.fileExists(atPath: machine.variables.path) {
             try FileManager.default.copyItem(at: firmware.variables, to: machine.variables)
@@ -113,9 +135,8 @@ import Glibc
     }
 
     private func launch(_ machine: WindowsMachine, installing: WindowsMachine.Installation?) async throws {
-        guard sshPort(in: machine.folder) == nil else { throw ComputerError("This computer is running already.") }
-        for stale in [machine.monitor, machine.tpmSocket] { try? FileManager.default.removeItem(at: stale) }
-        try "\(machine.sshPort)\n".write(to: machine.run.appendingPathComponent("ssh.port"), atomically: true, encoding: .utf8)
+        guard !isRunning(in: machine.folder) else { throw ComputerError("This computer is running already.") }
+        for stale in [machine.monitor, machine.tpmSocket, machine.agentSocket] { try? FileManager.default.removeItem(at: stale) }
         try await Self.startInBackground("swtpm", machine.tpmArguments, log: machine.run.appendingPathComponent("swtpm.log"))
         var command = ["qemu-system-aarch64"] + machine.arguments(installing: installing)
         if let cores = PerformanceCores.onThisMachine(), Self.program("taskset") != nil {
@@ -291,21 +312,21 @@ import Glibc
         (try? String(contentsOf: file, encoding: .utf8)).flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
     }
 
-    /// A port on the loopback address that nothing uses now.
-    private static func freePort() throws -> Int {
-        let fd = socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
-        guard fd >= 0 else { throw ComputerError("Cannot find a free port.") }
-        defer { close(fd) }
-        var address = sockaddr_in()
-        address.sin_family = sa_family_t(AF_INET)
-        address.sin_addr.s_addr = inet_addr("127.0.0.1")
-        address.sin_port = 0
-        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
-        let bound = withUnsafeMutablePointer(to: &address) { pointer in
-            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, length) == 0 && getsockname(fd, $0, &length) == 0 }
+    /// A connection to a local socket, or nil while nothing listens there.
+    static func connectSocket(_ path: URL) -> Int32? {
+        let fd = socket(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0)
+        guard fd >= 0 else { return nil }
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        let bytes = Array(path.path.utf8)
+        guard bytes.count < MemoryLayout.size(ofValue: address.sun_path) else { close(fd); return nil }
+        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: bytes) }
+        let connected = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Glibc.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
         }
-        guard bound else { throw ComputerError("Cannot find a free port.") }
-        return Int(UInt16(bigEndian: address.sin_port))
+        guard connected == 0 else { close(fd); return nil }
+        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+        return fd
     }
 }
 
