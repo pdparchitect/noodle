@@ -443,22 +443,6 @@ jobs:
       - name: Test Noodle Server on macOS, where it listens as Noodle Hub does and devices pair with it
         run: swift test --package-path Server --scratch-path .build/server
 
-  test-server-windows:
-    needs: [versions]
-    if: contains(fromJSON(needs.versions.outputs.suites), 'server-windows')
-    runs-on: windows-2025
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - name: Install Swift
-        shell: pwsh
-        run: ./scripts/install-swift-windows.ps1
-      - name: Test Noodle Server on Windows, with its bots' sandbox and the Hub link over msquic
-        shell: pwsh
-        run: ./scripts/test-server-windows.ps1
-
   test-server-linux:
     needs: [versions]
     if: contains(fromJSON(needs.versions.outputs.suites), 'server-linux')
@@ -496,6 +480,22 @@ jobs:
         run: swift test --package-path Computer/Linux --scratch-path .build/linux-computer-linux --force-resolved-versions
       - name: Test Noodle Server
         run: swift test --package-path Server --scratch-path .build/linux-server --force-resolved-versions
+
+  test-server-windows:
+    needs: [versions]
+    if: contains(fromJSON(needs.versions.outputs.suites), 'server-windows')
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install Swift
+        shell: pwsh
+        run: ./scripts/install-swift-windows.ps1
+      - name: Test Noodle Server on Windows, with its bots' sandbox and the Hub link over msquic
+        shell: pwsh
+        run: ./scripts/test-server-windows.ps1
 
   # One check for main's ruleset to require: every test job passed or was skipped.
   ci-passed:
