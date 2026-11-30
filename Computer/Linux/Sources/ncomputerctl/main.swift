@@ -6,7 +6,7 @@ import Glibc
 import NComputerKit
 
 let usage = """
-USAGE: ncomputerctl <command> [--data <folder>] [--socket <path>]
+USAGE: ncomputerctl <command> [--config <file>] [--data <folder>] [--socket <path>]
 
 Adds, lists, changes, updates and removes the computers ncomputerd serves; ncomputerd sees each change at once. Run it as the
 account ncomputerd runs as: yourself for your own user service, or as with sudo -u ncomputerd ncomputerctl list.
@@ -27,8 +27,10 @@ COMMANDS:
   remove <name>                  Removes a computer and its sign-in.
 
 OPTIONS:
-  --data <folder>  Where ncomputerd keeps its computers (default: \(NComputerPlaces.current.data.path)).
-  --socket <path>  Where ncomputerd answers, for update (default: \(NComputerPlaces.current.socket.path)).
+  --config <file>  ncomputerd's file, which says where it keeps its computers and answers (default:
+                   \(NComputerPlaces.current.configuration.path), if there is one).
+  --data <folder>  Where ncomputerd keeps its computers, over its file (default: \(NComputerPlaces.current.data.path)).
+  --socket <path>  Where ncomputerd answers, over its file (default: \(NComputerPlaces.current.socket.path)).
 """
 
 func fail(_ message: String) -> Never {
@@ -37,8 +39,7 @@ func fail(_ message: String) -> Never {
 }
 
 var arguments = Array(CommandLine.arguments.dropFirst())
-var data = NComputerPlaces.current.data
-var socket = NComputerPlaces.current.socket
+var file: URL?, givenData: URL?, givenSocket: URL?
 var key: String?
 var password = false
 var cpus: Int?, memory: Int?, disk: Int?, network: Bool?
@@ -48,10 +49,13 @@ while !arguments.isEmpty {
     switch argument {
     case "--data":
         guard !arguments.isEmpty else { fail("--data needs a folder.") }
-        data = URL(fileURLWithPath: arguments.removeFirst())
+        givenData = URL(fileURLWithPath: arguments.removeFirst())
+    case "--config":
+        guard !arguments.isEmpty else { fail("--config needs a file.") }
+        file = URL(fileURLWithPath: arguments.removeFirst())
     case "--socket":
         guard !arguments.isEmpty else { fail("--socket needs a path.") }
-        socket = URL(fileURLWithPath: arguments.removeFirst())
+        givenSocket = URL(fileURLWithPath: arguments.removeFirst())
     case "--key":
         guard !arguments.isEmpty else { fail("--key needs a file.") }
         key = arguments.removeFirst()
@@ -75,6 +79,12 @@ while !arguments.isEmpty {
     }
 }
 guard let command = words.first else { print(usage); exit(0) }
+
+// Where ncomputerd's file puts it, unless an option says otherwise.
+let configuration: NComputerConfiguration
+do { configuration = try NComputerConfiguration.load(file, places: .current) } catch { fail(error.localizedDescription) }
+let data = givenData ?? configuration.data
+let socket = givenSocket ?? configuration.socket
 
 guard access(data.path, W_OK) == 0 || (errno == ENOENT && access(data.deletingLastPathComponent().path, W_OK) == 0) else {
     fail("cannot change \(data.path). Run ncomputerctl as ncomputerd's account, as with sudo -u ncomputerd ncomputerctl \(command).")
