@@ -273,13 +273,13 @@ import Glibc
     private func media(progress: @escaping @MainActor (String) -> Void, windows wanted: Bool) async throws -> (windows: URL?, drivers: URL) {
         try FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: true)
         let drivers = downloads.appendingPathComponent("virtio-win.iso")
-        if !FileManager.default.fileExists(atPath: drivers.path) {
+        if !Self.usable(drivers) {
             progress("Downloading Windows drivers")
             try await download(Self.drivers, to: drivers, size: nil, progress: { _ in })
         }
         guard wanted else { return (nil, drivers) }
         let discs = ((try? FileManager.default.contentsOfDirectory(at: downloads, includingPropertiesForKeys: nil)) ?? [])
-            .filter { $0.pathExtension == "iso" && $0.lastPathComponent != drivers.lastPathComponent }
+            .filter { $0.pathExtension == "iso" && $0.lastPathComponent != drivers.lastPathComponent && Self.usable($0) }
         if let windows = discs.sorted(by: { $0.lastPathComponent > $1.lastPathComponent }).first { return (windows, drivers) }
 
         progress("Downloading Windows")
@@ -362,6 +362,14 @@ import Glibc
         } else {
             try FileManager.default.moveItem(at: partial, to: file)
         }
+    }
+
+    /// Whether a download is there to use. One left as a link to a file that has gone, as when the folder it pointed into
+    /// was removed, is not, and the link goes, so a new download can take its name.
+    nonisolated static func usable(_ file: URL) -> Bool {
+        if FileManager.default.fileExists(atPath: file.path) { return true }
+        if (try? FileManager.default.destinationOfSymbolicLink(atPath: file.path)) != nil { try? FileManager.default.removeItem(at: file) }
+        return false
     }
 
     // MARK: Programs

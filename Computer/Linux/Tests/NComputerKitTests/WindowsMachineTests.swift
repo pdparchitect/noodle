@@ -138,4 +138,20 @@ final class WindowsMachineTests: XCTestCase {
         XCTAssertTrue(WindowsSetup.firstLogon.contains("NoodleAgent.cs"))
         XCTAssertFalse(WindowsSetup.firstLogon.contains("OpenSSH"))
     }
+
+    /// A download left as a link to a file that has gone, as when the folder it pointed into was removed, is missing:
+    /// the link goes, so the download can take its name, and no installation disc is looked for through one.
+    func testALinkToAFileThatHasGoneIsMissing() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let gone = folder.appendingPathComponent("virtio-win.iso"), kept = folder.appendingPathComponent("Windows.iso")
+        try FileManager.default.createSymbolicLink(atPath: gone.path, withDestinationPath: "/nowhere/virtio-win.iso")
+        try Data("disc".utf8).write(to: folder.appendingPathComponent("real.iso"))
+        try FileManager.default.createSymbolicLink(at: kept, withDestinationURL: folder.appendingPathComponent("real.iso"))
+
+        XCTAssertFalse(QEMUWindows.usable(gone))
+        XCTAssertNil(try? FileManager.default.destinationOfSymbolicLink(atPath: gone.path), "The link is gone, so its name is free")
+        XCTAssertTrue(QEMUWindows.usable(kept), "A link to a file that is there is used")
+    }
 }
