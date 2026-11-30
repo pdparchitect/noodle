@@ -60,4 +60,21 @@ final class NComputerConfigurationTests: XCTestCase {
         try "socket: /run/elsewhere.sock\n".write(to: places.configuration, atomically: true, encoding: .utf8)
         XCTAssertEqual(try NComputerConfiguration.load(nil, places: places).socket.path, "/run/elsewhere.sock")
     }
+
+    /// ncomputerd, and ncomputerctl acting as its administrator, read the file only when nobody but its own account and
+    /// root can change it; ncomputer, which trusts only the socket's owner anyway, reads it as it is.
+    func testAFileOtherAccountsCanChangeIsNotTrusted() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("ncomputerd.yaml")
+        try "socket: /run/elsewhere.sock\n".write(to: file, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o666], ofItemAtPath: file.path)
+        XCTAssertThrowsError(try NComputerConfiguration.load(file, places: ada, trusting: "ncomputerd")) {
+            XCTAssertTrue($0.localizedDescription.hasPrefix("ncomputerd will not read"), $0.localizedDescription)
+        }
+        XCTAssertEqual(try NComputerConfiguration.load(file, places: ada).socket.path, "/run/elsewhere.sock")
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
+        XCTAssertEqual(try NComputerConfiguration.load(file, places: ada, trusting: "ncomputerd").socket.path, "/run/elsewhere.sock")
+    }
 }

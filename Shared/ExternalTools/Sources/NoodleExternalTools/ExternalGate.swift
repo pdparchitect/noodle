@@ -1,3 +1,5 @@
+// The Mac's own: who is calling, by code signature and process ancestry, and what the person allowed.
+#if os(macOS)
 import Combine
 import Foundation
 import os
@@ -219,3 +221,4 @@ public struct ExternalItem: Identifiable, Hashable, Sendable {
         grants = next
     }
 }
+#endif

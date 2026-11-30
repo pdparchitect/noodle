@@ -13,16 +13,37 @@ public struct WindowsFirmware: Equatable, Sendable {
         ("/usr/share/qemu/edk2-aarch64-code.fd", "/usr/share/qemu/edk2-arm-vars.fd"),
     ].map { (URL(fileURLWithPath: $0.0), URL(fileURLWithPath: $0.1)) }
 
-    /// The firmware an installed package has, else the copy in ncomputerd's `Firmware` folder, `QEMU_EFI.fd` and
-    /// `QEMU_VARS.fd`, for a machine whose packages have none; nil when neither is there.
+    /// The copy in ncomputerd's `Firmware` folder, `QEMU_EFI.fd` and `QEMU_VARS.fd`, built to run Windows larger
+    /// (Computer/Linux/Firmware), else the firmware an installed package has; nil when neither is there.
     public static func find(data: URL, installed: [(code: URL, variables: URL)] = installed) -> WindowsFirmware? {
         let own = data.appendingPathComponent("Firmware", isDirectory: true)
-        for pair in installed + [(own.appendingPathComponent("QEMU_EFI.fd"), own.appendingPathComponent("QEMU_VARS.fd"))]
+        for pair in [(own.appendingPathComponent("QEMU_EFI.fd"), own.appendingPathComponent("QEMU_VARS.fd"))] + installed
             where FileManager.default.isReadableFile(atPath: pair.code.path) && FileManager.default.isReadableFile(atPath: pair.variables.path) {
             return WindowsFirmware(code: pair.code, variables: pair.variables)
         }
         return nil
     }
+}
+
+extension WindowsFirmware {
+    private static func record(in computer: URL) -> URL { computer.appendingPathComponent("firmware.sha256") }
+
+    /// Whether the computer in `computer` last ran on other firmware, or on firmware it never remembered.
+    public func isNew(to computer: URL) -> Bool {
+        let remembered = try? String(contentsOf: Self.record(in: computer), encoding: .utf8)
+        return remembered?.trimmingCharacters(in: .whitespacesAndNewlines) != ContainerTools.sha256Hex(of: code)
+    }
+
+    /// Remembers this firmware as the one the computer in `computer` runs on.
+    public func remember(in computer: URL) throws {
+        guard let identity = ContainerTools.sha256Hex(of: code) else { return }
+        try Data((identity + "\n").utf8).write(to: Self.record(in: computer), options: .atomic)
+    }
+}
+
+/// Windows' own display layout, which it keeps per screen: cleared, Windows takes the screen's full size at its next start.
+public enum WindowsDisplay {
+    public static let clearLayout = #"reg delete HKLM\SYSTEM\CurrentControlSet\Control\GraphicsDrivers\Configuration /f & reg delete HKLM\SYSTEM\CurrentControlSet\Control\GraphicsDrivers\Connectivity /f"#
 }
 
 /// The cores a Windows computer is kept to, on a machine whose cores differ.

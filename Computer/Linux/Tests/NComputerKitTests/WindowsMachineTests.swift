@@ -123,6 +123,29 @@ final class WindowsMachineTests: XCTestCase {
         for name in ["QEMU_EFI.fd", "QEMU_VARS.fd"] { try Data([2]).write(to: own.appendingPathComponent(name)) }
         XCTAssertEqual(WindowsFirmware.find(data: data, installed: [])?.variables, own.appendingPathComponent("QEMU_VARS.fd"),
                        "Its own folder, for a machine whose packages have none")
+        XCTAssertEqual(WindowsFirmware.find(data: data, installed: [(system.appendingPathComponent("QEMU_EFI.fd"), system.appendingPathComponent("QEMU_VARS.fd"))])?.code,
+                       own.appendingPathComponent("QEMU_EFI.fd"), "Its own, built to run Windows larger, before a package's")
+    }
+
+    /// A computer remembers the firmware it last ran on; one moving to another, or never remembered, has Windows'
+    /// display layout cleared once, so its desktop fills the new firmware's screen.
+    func testMovingToOtherFirmwareClearsWindowsDisplayLayoutOnce() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let code = folder.appendingPathComponent("QEMU_EFI.fd"), variables = folder.appendingPathComponent("QEMU_VARS.fd")
+        try Data([1, 2, 3]).write(to: code); try Data([0]).write(to: variables)
+        let firmware = WindowsFirmware(code: code, variables: variables)
+        let computer = folder.appendingPathComponent("computer")
+        try FileManager.default.createDirectory(at: computer, withIntermediateDirectories: true)
+
+        XCTAssertTrue(firmware.isNew(to: computer), "Never remembered")
+        try firmware.remember(in: computer)
+        XCTAssertFalse(firmware.isNew(to: computer))
+        try Data([4, 5, 6]).write(to: code)
+        XCTAssertTrue(firmware.isNew(to: computer), "Other firmware")
+        XCTAssertEqual(WindowsDisplay.clearLayout,
+                       #"reg delete HKLM\SYSTEM\CurrentControlSet\Control\GraphicsDrivers\Configuration /f & reg delete HKLM\SYSTEM\CurrentControlSet\Control\GraphicsDrivers\Connectivity /f"#)
     }
 
     func testTheAnswersMakeTheAccountAndTheFirstSignInStartsNoodleComputersAgent() {
@@ -138,4 +161,54 @@ final class WindowsMachineTests: XCTestCase {
         XCTAssertTrue(WindowsSetup.firstLogon.contains("NoodleAgent.cs"))
         XCTAssertFalse(WindowsSetup.firstLogon.contains("OpenSSH"))
     }
+
+    /// A download left as a link to a file that has gone, as when the folder it pointed into was removed, is missing:
+    /// the link goes, so the download can take its name, and no installation disc is looked for through one.
+    func testALinkToAFileThatHasGoneIsMissing() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let gone = folder.appendingPathComponent("virtio-win.iso"), kept = folder.appendingPathComponent("Windows.iso")
+        try FileManager.default.createSymbolicLink(atPath: gone.path, withDestinationPath: "/nowhere/virtio-win.iso")
+        try Data("disc".utf8).write(to: folder.appendingPathComponent("real.iso"))
+        try FileManager.default.createSymbolicLink(at: kept, withDestinationURL: folder.appendingPathComponent("real.iso"))
+
+        XCTAssertFalse(QEMUWindows.usable(gone))
+        XCTAssertNil(try? FileManager.default.destinationOfSymbolicLink(atPath: gone.path), "The link is gone, so its name is free")
+        XCTAssertTrue(QEMUWindows.usable(kept), "A link to a file that is there is used")
+    }
+
+    /// Reaching Windows' agent never waits on QEMU: while it takes no more connections, as while another is open,
+    /// trying says so at once and is tried again later, rather than holding up everything ncomputerd does.
+    func testReachingTheAgentNeverWaitsOnASocketThatTakesNoMore() throws {
+        let folder = URL(fileURLWithPath: "/tmp").appendingPathComponent("a-\(UUID().uuidString.prefix(8))")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let path = folder.appendingPathComponent("agent.sock")
+        let listener = socket(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0)
+        defer { close(listener) }
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: Array(path.path.utf8)) }
+        let bound = withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(listener, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) } }
+        XCTAssertEqual(bound, 0)
+        XCTAssertEqual(listen(listener, 0), 0)  // Never accepted: its queue fills, as QEMU's does with one connection open.
+
+        let done = DispatchSemaphore(value: 0)
+        let results = Results()
+        Thread {
+            for _ in 0..<4 { results.add(QEMUWindows.connectSocket(path)) }
+            done.signal()
+        }.start()
+        XCTAssertEqual(done.wait(timeout: .now() + 10), .success, "Connecting waited on QEMU")
+        XCTAssertTrue(results.all.contains(nil), "Once its queue is full, it says so")
+        results.all.compactMap { $0 }.forEach { close($0) }
+    }
+}
+
+private final class Results: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [Int32?] = []
+    func add(_ value: Int32?) { lock.withLock { values.append(value) } }
+    var all: [Int32?] { lock.withLock { values } }
 }

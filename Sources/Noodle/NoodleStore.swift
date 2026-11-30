@@ -1582,6 +1582,8 @@ final class NoodleStore {
         let updated: AgentRecord
         let previousBackstory: String
         var updatedConversations = conversations
+        // What the bot had, to tell it what it was given or lost once the whole edit is saved.
+        let computersBefore = computers.assigned(to: agent), browsersBefore = browsers.assigned(to: agent)
         do {
             if let mcpConnectionIDs { try connectionsController.validateAssignment(mcpConnectionIDs) }
             if let computerIDs { try computers.validate(computerIDs, for: agent) }
@@ -1636,6 +1638,10 @@ final class NoodleStore {
         startAgentServicesAfterSave()
         runtime.restart(agent: updated, repository: repository,
             resetThread: previousBackstory != backstory.trimmingCharacters(in: .whitespacesAndNewlines))
+        for note in [ToolAssignmentNote.computers(before: computersBefore, after: computers.assigned(to: updated)),
+                     ToolAssignmentNote.browsers(before: browsersBefore, after: browsers.assigned(to: updated))].compactMap({ $0 }) {
+            runtime.wake(updated.id, note: note, repository: repository)
+        }
         agentBeingEdited = nil
         refreshAppShortcuts()
         // People on each Hub, by the folder this Mac keeps it in, talk to it there while it runs here.

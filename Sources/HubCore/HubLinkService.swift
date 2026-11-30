@@ -167,6 +167,8 @@ import os
             return self.isFollowing(device)
         }
         connections?.onSignInEnded = { [weak self] user in self?.push(.connectionsChanged, to: user) }
+        // A computer the admin lent or took back, through noodlectl rather than a device, reaches its person's devices too.
+        computers?.onChanged = { [weak self] user in self?.push(.computersChanged, to: user) }
         updateGate()
         watchDevices()
         usersSeen = UsersSeen(access)

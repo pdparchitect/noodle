@@ -82,7 +82,7 @@ guard let command = words.first else { print(usage); exit(0) }
 
 // Where ncomputerd's file puts it, unless an option says otherwise.
 let configuration: NComputerConfiguration
-do { configuration = try NComputerConfiguration.load(file, places: .current) } catch { fail(error.localizedDescription) }
+do { configuration = try NComputerConfiguration.load(file, places: .current, trusting: "ncomputerd") } catch { fail(error.localizedDescription) }
 let data = givenData ?? configuration.data
 let socket = givenSocket ?? configuration.socket
 

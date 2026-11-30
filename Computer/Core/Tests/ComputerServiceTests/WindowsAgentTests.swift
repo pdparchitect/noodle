@@ -1,3 +1,6 @@
+#if canImport(Glibc)
+import Glibc
+#endif
 import ComputerBridge
 import ComputerCore
 import Foundation
@@ -135,6 +138,24 @@ final class WindowsAgentTests: XCTestCase {
 
     /// Uploads, terminal input and requests are sent from different threads; a frame larger than the socket's
     /// buffer is written in pieces, and the pieces of two frames must not interleave on the way to Windows.
+    #if os(Linux)
+    /// Asking the agent to say hello never blocks: until it runs, as while Windows installs, nothing reads the port,
+    /// so an ask is sent only once the one before it was read, rather than piling up until writing blocks the host.
+    func testPingingAnAgentThatReadsNothingNeverBlocks() throws {
+        let agent = WindowsAgent()
+        let guest = try XCTUnwrap(agent.guest)
+        let done = DispatchSemaphore(value: 0)
+        Thread {
+            for _ in 0..<5000 { agent.ping() }
+            done.signal()
+        }.start()
+        XCTAssertEqual(done.wait(timeout: .now() + 10), .success, "Pinging blocked")
+        var unread: Int32 = 0
+        XCTAssertEqual(ioctl(guest.fileDescriptor, UInt(FIONREAD), &unread), 0)
+        XCTAssertEqual(Int(unread), WindowsAgentFrame(type: 21, channel: 0).encoded.count, "One ask waits; the rest were not sent")
+    }
+    #endif
+
     func testFramesSentFromManyThreadsArriveWhole() throws {
         let agent = WindowsAgent()
         let senders = 8, each = 6, size = 150_000

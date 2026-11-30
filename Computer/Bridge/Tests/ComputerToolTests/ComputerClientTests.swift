@@ -1,5 +1,5 @@
 import ComputerBridge
-@testable import ComputerExternal
+@testable import ComputerTool
 import Foundation
 import Testing
 
@@ -14,8 +14,8 @@ private let dev = RemoteComputer(id: UUID(), name: "Dev", kind: "Linux", state: 
 private let lab = RemoteComputer(id: UUID(), name: "Lab", kind: "Linux", state: "Stopped", symbol: "terminal")
 
 private func client(_ computers: [RemoteComputer], environment: [String: String] = [:], root: URL? = nil, calls: Calls = Calls(),
-                    answer: @escaping @Sendable (ComputerRequest, URL?) throws -> ComputerResponse = { _, _ in ComputerResponse() }) -> ComputerExternalClient {
-    ComputerExternalClient(environment: environment, directory: URL(fileURLWithPath: "/tmp"),
+                    answer: @escaping @Sendable (ComputerRequest, URL?) throws -> ComputerResponse = { _, _ in ComputerResponse() }) -> ComputerClient {
+    ComputerClient(environment: environment, directory: URL(fileURLWithPath: "/tmp"),
         stagingRoot: { try root ?? { throw ComputerBridgeError("No staging in this test.") }() }) { request in
         calls.append(request)
         if request.operation == .list { return ComputerResponse(computers: computers) }
@@ -24,30 +24,35 @@ private func client(_ computers: [RemoteComputer], environment: [String: String]
     }
 }
 
-@Suite struct ComputerExternalClientTests {
+@Suite struct ComputerClientTests {
     @Test func commandLineArgumentsBecomeAnOperationAndOptions() throws {
-        let (operation, options) = try ComputerExternalClient.parse(["write", "--computer", "Dev", "--terminal", "T", "--text", "ls"])
+        let (operation, options) = try ComputerClient.parse(["write", "--computer", "Dev", "--terminal", "T", "--text", "ls"])
         #expect(operation == .terminalWrite)
         #expect(options["text"] as? String == "ls")
-        #expect(throws: ComputerBridgeError.self) { try ComputerExternalClient.parse(["present"]) }
-        #expect(throws: ComputerBridgeError.self) { try ComputerExternalClient.parse(["setOwner"]) }
-        #expect(throws: ComputerBridgeError.self) { try ComputerExternalClient.parse(["write", "--conversation", "C"]) }
+        #expect(throws: ComputerBridgeError.self) { try ComputerClient.parse(["present"]) }
+        #expect(throws: ComputerBridgeError.self) { try ComputerClient.parse(["setOwner"]) }
+        #expect(throws: ComputerBridgeError.self) { try ComputerClient.parse(["write", "--conversation", "C"]) }
     }
 
     @Test func eachCommandHasItsOwnHelp() {
-        let write = ComputerExternalClient.usage(for: "write")
+        let write = ComputerClient.usage(for: "write")
         #expect(write?.contains("--terminal") == true && write?.contains("--base64") == true)
         #expect(write?.contains("download") == false)
-        #expect(ComputerExternalClient.usage(for: "present") == nil)
+        #expect(ComputerClient.usage(for: "present") == nil)
     }
 
     /// Help and the MCP instructions tell an agent how each kind it may be lent differs.
     @Test func theInstructionsDescribeEveryKindOfComputer() {
-        let instructions = ComputerExternalClient.instructions
-        for fact in ["Windows", "PowerShell", "/C/Users/", "macOS 27", "still starting", "Local Mac", "SSH", "borrow"] {
+        let instructions = ComputerClient.instructions
+        #if os(macOS)
+        let facts = ["Windows", "PowerShell", "/C/Users/", "macOS 27", "still starting", "Local Mac", "SSH", "borrow"]
+        #else
+        let facts = ["Windows", "PowerShell", "/C/Users/", "still starting", "SSH", "this machine"]
+        #endif
+        for fact in facts {
             #expect(instructions.contains(fact), "\(fact)")
         }
-        #expect(ComputerExternalClient.usage.contains(instructions))
+        #expect(ComputerClient.usage.contains(instructions))
     }
 
     @Test func theComputerCanBeLeftOutWhenThereIsOnlyOne() async throws {
@@ -102,14 +107,40 @@ private func client(_ computers: [RemoteComputer], environment: [String: String]
             var response = ComputerResponse(); response.byteCount = 5; return response
         }.run(.fileDownload, options: ["source": "/etc/hostname", "destination": back.path])
         #expect(try Data(contentsOf: back) == Data("guest".utf8))
+        #expect((try FileManager.default.attributesOfItem(atPath: back.path)[.posixPermissions] as? Int) == 0o600, "Only its person reads it")
         #expect(result["localPath"] as? String == back.path)
         await #expect(throws: ComputerBridgeError.self) {
             try await client([dev], root: root).run(.fileDownload, options: ["source": "/etc/hostname", "destination": back.path])
         }
     }
 
+    /// A Windows path is taken as Windows writes it, with either slash, and as transfers write it.
+    @Test func aWindowsPathIsTakenHoweverItIsWritten() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let local = root.appendingPathComponent("notes.txt")
+        try Data("notes".utf8).write(to: local)
+        for written in [#"C:\Users\agent\notes.txt"#, "C:/Users/agent/notes.txt", "/C/Users/agent/notes.txt", "c:\\Users\\agent\\notes.txt"] {
+            let calls = Calls()
+            _ = try await client([dev], root: root, calls: calls) { request, _ in
+                var response = ComputerResponse(); response.byteCount = 5; response.path = request.path; return response
+            }.run(.fileUpload, options: ["source": local.path, "destination": written])
+            #expect(calls.all.last?.path == "/C/Users/agent/notes.txt", "\(written)")
+        }
+    }
+
+    /// A name is matched whichever apostrophe or quote it was typed with: a computer named on a Mac or a phone has
+    /// typographic ones a terminal does not type.
+    @Test func aNameMatchesWhicheverApostropheItWasTypedWith() async throws {
+        let james = RemoteComputer(id: UUID(), name: "James’s Computer", kind: "Windows", state: "Running", symbol: "pc")
+        let calls = Calls()
+        _ = try await client([james, dev], calls: calls).run(.start, options: ["computer": "james's computer"])
+        #expect(calls.all.last?.computerID == james.id)
+    }
+
     @Test func theToolsAreWhatOutsideAppsMayCall() throws {
-        let names = Set(ComputerExternalClient.tools().compactMap { $0["name"] as? String })
+        let names = Set(ComputerClient.tools().compactMap { $0["name"] as? String })
         #expect(names == Set(ComputerOperation.externalCases.map(\.command)))
         #expect(!names.contains("present") && !names.contains("surfaceStream") && !names.contains("setOwner"))
     }

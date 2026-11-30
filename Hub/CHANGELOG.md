@@ -5,6 +5,7 @@
 ### Added
 
 - A user's groups can have bots that run on their own Mac beside the Hub's bots. Only the bot's owner adds it. Its replies wake the group's other bots, it can lead the group as any bot can, and while its Mac is not connected it is listed to the other bots as offline and they carry on without it.
+- A bot is told when its person gives it a computer or browser, or takes one away or deletes it, and is woken to hear it.
 - The Hub writes to the Mac's log (Console, or `log stream --predicate 'subsystem ENDSWITH ".hub"'`) what its Activity window keeps, refusals included, and also each device connecting and disconnecting, any device that is not paired being turned away, named by its key's fingerprint and at most once an hour, and each bot that cannot run, whose it is and why. Tokens and what anyone says are never written.
 
 ### Security

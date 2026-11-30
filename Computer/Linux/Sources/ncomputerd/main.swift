@@ -42,7 +42,7 @@ struct Options {
             default: throw ComputerBridgeError("ncomputerd has no option \(argument).")
             }
         }
-        let configuration = try NComputerConfiguration.load(file, places: .current)
+        let configuration = try NComputerConfiguration.load(file, places: .current, trusting: "ncomputerd")
         self.socket = socket ?? configuration.socket
         self.data = data ?? configuration.data
         self.clients = clients.isEmpty ? configuration.clients : clients

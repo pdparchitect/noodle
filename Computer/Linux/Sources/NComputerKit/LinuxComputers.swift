@@ -59,7 +59,13 @@ import SurfaceWire
         // Why an installation failed is kept with the computer. One that was under way when ncomputerd stopped is
         // watched still while its Windows runs; one whose Windows stopped too never will finish: it is marked so,
         // and its bots are told, once.
-        for computer in (try? library.load()) ?? [] where computer.kind == .windows && !computer.installationComplete {
+        // Windows that ran on while ncomputerd was away came up with no bot behind it.
+        for computer in (try? library.load()) ?? [] where computer.kind == .windows && computer.installationComplete {
+            if windows?.isRunning(in: library.directory(for: computer.id)) == true { idle.cameUp(computer.id, at: Date()) }
+        }
+        // Only ncomputerd, which runs Windows, judges an installation under way; ncomputerctl reads the same
+        // computers without a host and leaves them be.
+        for computer in (try? library.load()) ?? [] where windows != nil && computer.kind == .windows && !computer.installationComplete {
             if let reason = try? String(contentsOf: failure(of: computer.id), encoding: .utf8) {
                 failed[computer.id] = reason
             } else if let windows, windows.isRunning(in: library.directory(for: computer.id)) {
@@ -84,6 +90,7 @@ import SurfaceWire
         current.installationComplete = true
         _ = try? library.save(current)
         adopt(AgentRun(agent: agent), for: id)
+        idle.cameUp(id, at: now())
         installing[id] = nil
         print("ncomputerd: \(current.name): installed")
         notices.append(ComputerIdleNotice(computerID: id, agentID: nil, note: "\(current.name) finished installing Windows and is running. You can use it now.", assigned: true))
@@ -192,7 +199,7 @@ import SurfaceWire
         case .idle:
             var response = ComputerResponse()
             response.idle = notices + idle.due(for: peer, at: now()) { id in
-                guard runs[id] != nil, let computer = try? served().first(where: { $0.id == id }) else { return nil }
+                guard let computer = try? served().first(where: { $0.id == id }), state(of: computer) == "Running" else { return nil }
                 return .init(name: computer.name, watched: isWatched(id))
             }
             notices = []
@@ -303,6 +310,10 @@ import SurfaceWire
             break
         }
 
+        // Windows that ran on while ncomputerd restarted is running: reach its agent again, as start would.
+        if runs[id] == nil, computer.kind == .windows, windows?.isRunning(in: library.directory(for: id)) == true {
+            _ = try await start(computer)
+        }
         guard let run = runs[id] else {
             throw ComputerBridgeError("Computer is stopped. Start it first, as with computer start --computer \(id.uuidString).")
         }
@@ -311,10 +322,12 @@ import SurfaceWire
             throw ComputerBridgeError("A person is using this computer right now. Try again when they're done.")
         }
         if request.operation.isFileTransfer {
-            guard let transfer = request.transferID, let path = request.path else {
+            guard let transfer = request.transferID, let asked = request.path else {
                 throw ComputerBridgeError("Missing broker file-transfer reference.")
             }
             let staging = try ComputerTransferFiles.staging(root: transfers, id: transfer, create: false)
+            // ~ is the computer's home, which only the computer knows.
+            let path = asked == "~" || asked.hasPrefix("~/") ? try await run.home() + asked.dropFirst() : asked
             var response = ComputerResponse()
             response.path = path
             response.byteCount = request.operation == .fileUpload
@@ -412,11 +425,18 @@ import SurfaceWire
         }
         try computer.validate()
         if let disk = draft.diskGiB, disk != computer.diskGiB {
-            guard computer.kind == .windows, let windows else { throw ComputerBridgeError("This computer’s disk capacity cannot change.") }
             guard disk > computer.diskGiB else { throw ComputerBridgeError("A computer’s disk capacity cannot shrink.") }
             computer.diskGiB = disk
             try computer.validate()
-            try await windows.growDisk(in: folder, to: disk)
+            // Grown while stopped; Windows takes the space into C: when it starts, a Linux computer has it at once.
+            // The Mac grows Windows' only, so far (#404).
+            if computer.kind == .windows, let windows {
+                try await windows.growDisk(in: folder, to: disk)
+            } else if computer.kind == .container, let containers {
+                try await containers.growDisk(computer, in: folder, to: disk)
+            } else {
+                throw ComputerBridgeError("This computer’s disk capacity cannot change.")
+            }
         }
     }
 
@@ -437,7 +457,7 @@ import SurfaceWire
                 if try await containers.isCurrent(computer, in: library.directory(for: computer.id)) {
                     try? FileManager.default.removeItem(at: updateMark(of: computer.id))
                 } else if !imageUpdateAvailable(computer.id) {
-                    FileManager.default.createFile(atPath: updateMark(of: computer.id).path, contents: nil)
+                    _ = FileManager.default.createFile(atPath: updateMark(of: computer.id).path, contents: nil)
                     print("ncomputerd: \(computer.name): a newer image is out; ncomputerctl update takes it")
                 }
             } catch {
@@ -807,6 +827,8 @@ public enum ImageUpdate: Sendable, CustomStringConvertible {
     /// Moves the stopped `computer`'s disks in `folder` to its image's current version, keeping people's files, once
     /// a computer started from them works, as Noodle Computer's Update does on the Mac; saying what it does as it goes.
     func updateImage(_ computer: Computer, in folder: URL, progress: @escaping @MainActor (String) -> Void) async throws -> ImageUpdate
+    /// Grows the stopped `computer`'s writable disk in `folder` to `gibibytes`, with its file system.
+    func growDisk(_ computer: Computer, in folder: URL, to gibibytes: Int) async throws
 }
 
 /// A computer while it runs: what its shells and transfers go through.
@@ -818,6 +840,8 @@ public enum ImageUpdate: Sendable, CustomStringConvertible {
     func upload(_ staging: URL, to path: String) async throws -> Int64
     /// Fetches the file at `path` into the staging file the client waits on; returns its size.
     func download(_ path: String, to staging: URL) async throws -> Int64
+    /// Its user's home folder, a full path as transfers take it (`/C/Users/agent` on Windows).
+    func home() async throws -> String
     func close()
     /// A Desktop's screen, once it shows.
     var surface: DesktopSurfaceConnection? { get }
@@ -829,6 +853,12 @@ extension ComputerRun {
 
 /// A computer reached over SSH: one signed-in connection, shells on its own channels and files over SFTP.
 final class SSHRun: ComputerRun {
+    /// The login's home, where SFTP starts.
+    func home() async throws -> String {
+        let sftp = try await SFTPClient.open(on: connection)
+        defer { sftp.close() }
+        return try await sftp.realpath(".")
+    }
     let connection: SSHConnection
     var onEnd: (() -> Void)?
 
@@ -857,6 +887,13 @@ final class SSHRun: ComputerRun {
 /// A Windows computer reached through Noodle Computer's agent in it, with the same shells and file transfers as the
 /// Mac's Windows computers.
 final class AgentRun: ComputerRun {
+    /// The account's home, as the agent said it: C:\Users\agent as /C/Users/agent.
+    func home() async throws -> String {
+        guard let home = agent.hello?.home, home.count >= 2, home.dropFirst().first == ":" else {
+            throw ComputerBridgeError("Windows is still starting. Try again in a minute.")
+        }
+        return "/" + home.prefix(1).uppercased() + home.dropFirst(2).replacingOccurrences(of: "\\", with: "/")
+    }
     let agent: WindowsAgent
     var onEnd: (() -> Void)?
 

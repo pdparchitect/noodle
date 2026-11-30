@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 @testable import NoodleExternalTools
 import Testing
@@ -222,3 +223,4 @@ private let codex = ExternalLauncher(key: "team:2DC432GLL2:com.openai.codex", na
         #expect(try Data(contentsOf: url) == Data("not json".utf8))
     }
 }
+#endif

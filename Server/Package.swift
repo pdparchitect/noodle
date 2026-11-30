@@ -10,7 +10,7 @@ let withoutCryptoKit = TargetDependencyCondition.when(platforms: [.linux, .windo
 let package = Package(
     name: "Server",
     platforms: [.macOS("26.0")],
-    products: [.executable(name: "noodled", targets: ["noodled"])],
+    products: [.executable(name: "noodled", targets: ["noodled"]), .executable(name: "noodlectl", targets: ["noodlectl"])],
     dependencies: [
         // Named, so it does not matter what the checkout folder is called.
         .package(name: "Noodle", path: ".."),
@@ -18,6 +18,8 @@ let package = Package(
         .package(path: "../Shared/WindowsPOSIX"),
         // The connection to Noodle Computer on the same machine, ncomputerd, on Linux.
         .package(path: "../Computer/Bridge"),
+        // Whether noodled.yaml is noodled's own to trust.
+        .package(path: "../Shared/TrustedFiles"),
         .package(url: "https://github.com/jpsim/Yams.git", from: "5.1.0"),
         .package(url: "https://github.com/apple/swift-certificates", from: "1.10.0"),
         .package(url: "https://github.com/apple/swift-crypto.git", "3.0.0" ..< "6.0.0"),
@@ -35,6 +37,7 @@ let package = Package(
             .product(name: "HubWire", package: "HubLink"),
             .product(name: "HubLink", package: "HubLink"),
             .product(name: "Yams", package: "Yams"),
+            .product(name: "TrustedFiles", package: "TrustedFiles"),
             .product(name: "X509", package: "swift-certificates"),
             .product(name: "QRCodeGenerator", package: "swift-qrcode-generator"),
             .product(name: "Crypto", package: "swift-crypto", condition: withoutCryptoKit),
@@ -52,6 +55,8 @@ let package = Package(
             "ServerCore", .product(name: "HubWire", package: "HubLink"), .product(name: "NoodleCore", package: "Noodle"),
             .product(name: "WindowsPOSIX", package: "WindowsPOSIX", condition: .when(platforms: [.windows])),
         ]),
+        // The administrator's tool, asking a running noodled through its control socket.
+        .executableTarget(name: "noodlectl", dependencies: ["ServerCore"]),
         .testTarget(name: "ServerCoreTests", dependencies: [
             "ServerCore",
             .product(name: "ComputerBridge", package: "Bridge", condition: .when(platforms: [.linux])),

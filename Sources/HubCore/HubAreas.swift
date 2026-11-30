@@ -26,6 +26,10 @@ public struct HubIdleNotice: Equatable, Sendable {
 /// The computers a Hub keeps for its users, which reach a bot only when assigned to it.
 @MainActor public protocol HubComputing: AnyObject {
     var onAssignmentsChange: (() -> Void)? { get set }
+    /// Called with what to tell a bot whose computers changed, so it knows to use them, or to stop.
+    var onNote: ((_ bot: UUID, _ note: String) -> Void)? { get set }
+    /// Called with the person whose computers changed other than from their own devices, so they list them again.
+    var onChanged: ((_ user: UUID) -> Void)? { get set }
     func refresh() async
     func link(for user: HubUser) -> [LinkComputer]
     func linkTemplates(for user: HubUser) async throws -> [LinkComputerTemplate]
@@ -47,6 +51,8 @@ public struct HubIdleNotice: Equatable, Sendable {
 /// The browsers a Hub keeps for its users, which reach a bot only when assigned to it.
 @MainActor public protocol HubBrowsing: AnyObject {
     var onAssignmentsChange: (() -> Void)? { get set }
+    /// Called with what to tell a bot whose browsers changed, so it knows to use them, or to stop.
+    var onNote: ((_ bot: UUID, _ note: String) -> Void)? { get set }
     func refresh() async
     func link(for user: HubUser) -> [LinkBrowser]
     func create(_ draft: LinkBrowserDraft, for user: HubUser) async throws -> LinkBrowser

@@ -1,6 +1,7 @@
 import AppKit
 import ComputerBridge
 import ComputerExternal
+import ComputerTool
 import Foundation
 
 /// noodle-computer: Noodle Computer for apps outside Noodle, as commands and as an MCP server.
@@ -29,13 +30,13 @@ func connect(_ url: URL) async throws {
     throw ComputerBridgeError("\(build.appName) is not accepting agents. Turn on “Allow agents” in its Settings, under Agents.")
 }
 
-func client() throws -> ComputerExternalClient {
+func client() throws -> ComputerClient {
     let build = ComputerBuildIdentity.current
     guard Bundle.main.bundleIdentifier == build.providerID else { throw ComputerBridgeError("Run noodle-computer from inside \(build.appName).") }
     let launcher = try ExternalAncestry.current()
     let team = try ComputerConnection.signingTeam()
     let socket = try ComputerExternal.socketURL()
-    return ComputerExternalClient(environment: ProcessInfo.processInfo.environment,
+    return ComputerClient(environment: ProcessInfo.processInfo.environment,
         directory: URL(fileURLWithPath: FileManager.default.currentDirectoryPath),
         stagingRoot: { try ComputerExternal.root() }) { request in
         try await connect(socket)
@@ -55,19 +56,26 @@ switch arguments.first {
 // `COMMAND --help` or `help COMMAND`: that command alone.
 case let name? where arguments.dropFirst().contains("--help") || (name == "help" && arguments.count > 1):
     let command = name == "help" ? arguments[1] : name
-    guard let usage = ComputerExternalClient.usage(for: command) else { fail("Unknown command \(command). Run noodle-computer help.") }
+    guard let usage = ComputerClient.usage(for: command) else { fail("Unknown command \(command). Run noodle-computer help.") }
     print(usage, terminator: "")
 case nil, "help", "--help", "-h":
-    print(ComputerExternalClient.usage)
+    print(ComputerClient.usage)
+case "cp":
+    do {
+        guard arguments.count == 3 else { throw ComputerBridgeError("Use noodle-computer cp FROM TO, one of them COMPUTER:PATH.") }
+        let result = try await client().copy(try ComputerCopy(arguments[1], arguments[2]))
+        let data = try JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+        print(String(decoding: data, as: UTF8.self))
+    } catch { fail(error.localizedDescription) }
 case "mcp":
     do {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
-        await MCPServer(name: "noodle-computer", version: version, instructions: ComputerExternalClient.instructions,
+        await MCPServer(name: "noodle-computer", version: version, instructions: ComputerClient.instructions,
                         source: ComputerMCPSource(client: try client())).run()
     } catch { fail(error.localizedDescription) }
 default:
     do {
-        let (operation, options) = try ComputerExternalClient.parse(arguments)
+        let (operation, options) = try ComputerClient.parse(arguments)
         let result = try await client().run(operation, options: options)
         let data = try JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
         print(String(decoding: data, as: UTF8.self))

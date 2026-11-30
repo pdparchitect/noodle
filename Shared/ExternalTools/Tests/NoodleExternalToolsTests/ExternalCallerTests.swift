@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 @testable import NoodleExternalTools
 import Testing
@@ -114,3 +115,4 @@ private func process(_ path: String, identifier: String? = nil, team: String? = 
         #expect(!launcher.name.isEmpty)
     }
 }
+#endif

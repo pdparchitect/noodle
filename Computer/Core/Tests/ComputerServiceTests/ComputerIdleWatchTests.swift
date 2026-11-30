@@ -31,6 +31,25 @@ final class ComputerIdleWatchTests: XCTestCase {
         XCTAssertEqual(watch.due(for: "noodle", at: minutes(60), running: running).count, 1)
     }
 
+    /// A computer that came up running with no bot behind it, as Windows once it installed, or still running after
+    /// its provider restarted, is reported to the bots it is assigned to, whichever app asks; a bot's own start wins.
+    func testAComputerThatCameUpByItselfIsReportedToItsBots() {
+        var watch = ComputerIdleWatch()
+        watch.cameUp(computer, at: start)
+        let running: (UUID) -> ComputerIdleWatch.Running? = { _ in .init(name: "Build box", watched: false) }
+        XCTAssertEqual(watch.due(for: "hub", at: minutes(20), running: running), [])
+        let due = watch.due(for: "hub", at: minutes(31), running: running)
+        XCTAssertEqual(due.map(\.computerID), [computer])
+        XCTAssertNil(due.first?.agentID)
+        XCTAssertEqual(due.first?.assigned, true)
+        XCTAssertEqual(watch.due(for: "noodle", at: minutes(45), running: running), [], "Reported once")
+
+        let other = UUID()
+        watch.started(other, caller: "noodle", agentID: agent, at: start)
+        watch.cameUp(other, at: minutes(5))
+        XCTAssertEqual(watch.due(for: "noodle", at: minutes(31), running: running).first?.agentID, agent, "The bot that started it is told")
+    }
+
     func testAStoppedComputerIsForgottenEvenIfSomeoneStartsItAgain() {
         var watch = ComputerIdleWatch()
         watch.started(computer, caller: "noodle", agentID: agent, at: start)
