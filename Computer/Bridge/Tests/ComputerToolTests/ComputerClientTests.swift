@@ -130,6 +130,15 @@ private func client(_ computers: [RemoteComputer], environment: [String: String]
         }
     }
 
+    /// A name is matched whichever apostrophe or quote it was typed with: a computer named on a Mac or a phone has
+    /// typographic ones a terminal does not type.
+    @Test func aNameMatchesWhicheverApostropheItWasTypedWith() async throws {
+        let james = RemoteComputer(id: UUID(), name: "James’s Computer", kind: "Windows", state: "Running", symbol: "pc")
+        let calls = Calls()
+        _ = try await client([james, dev], calls: calls).run(.start, options: ["computer": "james's computer"])
+        #expect(calls.all.last?.computerID == james.id)
+    }
+
     @Test func theToolsAreWhatOutsideAppsMayCall() throws {
         let names = Set(ComputerClient.tools().compactMap { $0["name"] as? String })
         #expect(names == Set(ComputerOperation.externalCases.map(\.command)))
