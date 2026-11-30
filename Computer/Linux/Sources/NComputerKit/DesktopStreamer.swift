@@ -20,9 +20,9 @@ import SurfaceWire
 
     /// Frames a viewer may have queued before it counts as behind.
     static let behind = 3
-    static let fps = 30
+    nonisolated static let fps = 30
     /// What a desktop's picture takes, until a viewer's link says less.
-    static let bitRate = 6_000_000
+    nonisolated static let bitRate = 6_000_000
     /// How often a settled picture is looked at, and how long full pace lasts after a viewer acts.
     private static let settledInterval = Duration.milliseconds(100)
     private static let busyAfterAction = Duration.seconds(1)

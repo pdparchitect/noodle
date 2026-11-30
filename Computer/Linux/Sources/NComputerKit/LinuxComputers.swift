@@ -385,7 +385,13 @@ import SurfaceWire
         let staging = library.stagingDirectory(for: computer.id)
         do {
             try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: false)
-            try await containers.prepare(computer, in: staging) { doing in print("ncomputerd: \(computer.name): \(doing)") }
+            var said = ""
+            try await containers.prepare(computer, in: staging) { doing in
+                // Each step but a download's every percent, as for Windows.
+                guard doing != said, !doing.hasSuffix("%") || doing.hasSuffix("0%") else { return }
+                said = doing
+                print("ncomputerd: \(computer.name): \(doing)")
+            }
             computer.installationComplete = true
             return try library.commit(computer)
         } catch {

@@ -112,6 +112,11 @@ public enum ComputerConnection {
         } }
     }
     #endif
+    /// How long a call waits on the provider. Most answers are quick, and a stalled one frees its slot soon; making a
+    /// computer may first download its image, and starting, stopping and moving files take their own time.
+    static func patience(for operation: ComputerOperation) -> Int {
+        operation.isFileTransfer || [.create, .start, .stop].contains(operation) ? operation.timeout : 30
+    }
     static func configure(_ fd: Int32, seconds: Int = 10) {
         var timeout = timeval(tv_sec: seconds, tv_usec: 0)
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
@@ -164,7 +169,7 @@ public enum ComputerConnection {
             let fd = streamSocket()
             guard fd >= 0 else { throw ComputerBridgeError("Cannot open computer connection.") }
             defer { closeSocket(fd) }
-            configure(fd, seconds: request.operation.isFileTransfer || [.start, .stop].contains(request.operation) ? request.operation.timeout : 30)
+            configure(fd, seconds: patience(for: request.operation))
             guard try withAddress(url, { connectSocket(fd, $0, $1) }) == 0 else {
                 throw ComputerBridgeError("Computer is unavailable.", unavailable: true)
             }
