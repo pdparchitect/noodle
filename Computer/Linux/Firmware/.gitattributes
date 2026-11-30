@@ -1,0 +1,2 @@
+# edk2 keeps Windows line endings; its patches must stay byte for byte.
+*.patch -text
