@@ -306,7 +306,6 @@ import NIOCore
         appearance.iconColour = draft.colour ?? 0
         computer.appearance = appearance
         try computer.validate()
-        let password = Self.password()
         do {
             try FileManager.default.createDirectory(at: library.stagingDirectory(for: computer.id), withIntermediateDirectories: false)
             computer = try library.commit(computer)
@@ -315,14 +314,10 @@ import NIOCore
             throw error
         }
         let id = computer.id, folder = library.directory(for: id)
-        // Bots use the agent; the password is kept, for this account alone, for whoever needs to sign in themselves.
-        let kept = FileManager.default.createFile(atPath: folder.appendingPathComponent("password").path, contents: Data(password.utf8),
-                                                  attributes: [.posixPermissions: 0o600])
-        if !kept { print("ncomputerd: could not keep the password of \(computer.name).") }
         installing[id] = "Installing…"
         Task { [weak self] in
             do {
-                let agent = try await windows.install(computer, in: folder, password: password) { [weak self] doing in
+                let agent = try await windows.install(computer, in: folder) { [weak self] doing in
                     guard self?.installing[id] != nil, self?.installing[id] != doing else { return }
                     self?.installing[id] = doing
                     // Each step but a download's every percent, for whoever looks after the machine.
@@ -345,12 +340,6 @@ import NIOCore
             }
         }
         return computer
-    }
-
-    /// A password for the computer's account, which only Remote Desktop would ask for: bots sign in with its key.
-    private static func password() -> String {
-        let letters = Array("ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789")
-        return "Nd-" + String((0..<20).map { _ in letters.randomElement()! })
     }
 
     private func adopt(_ run: any ComputerRun, for id: UUID) {
@@ -434,7 +423,7 @@ import NIOCore
     func unavailable() -> String?
     /// Installs Windows for `computer` in its `folder`, saying what it does as it goes. Returns once Noodle Computer's
     /// agent in it said hello, and leaves it running.
-    func install(_ computer: Computer, in folder: URL, password: String,
+    func install(_ computer: Computer, in folder: URL,
                  progress: @escaping @MainActor (String) -> Void) async throws -> WindowsAgent
     /// Starts the installed Windows in `folder`; returns its agent once it said hello.
     func start(_ computer: Computer, in folder: URL) async throws -> WindowsAgent

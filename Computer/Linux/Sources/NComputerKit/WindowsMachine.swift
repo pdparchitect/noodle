@@ -55,12 +55,15 @@ public enum PerformanceCores {
 /// org.noodle.agent, whose other end is QEMU's socket `run/agent.sock`, as on the Mac; nothing in it listens on the
 /// network for it.
 public struct WindowsMachine: Equatable, Sendable {
-    /// The discs an installation starts from.
+    /// The discs an installation starts from: Windows' own while it is copied to the base, and the drivers and
+    /// answers discs for a computer's first start too.
     public struct Installation: Equatable, Sendable {
-        public var windows: URL
+        public var windows: URL?
         public var drivers: URL
         public var answers: URL
-        public init(windows: URL, drivers: URL, answers: URL) { self.windows = windows; self.drivers = drivers; self.answers = answers }
+        public init(windows: URL?, drivers: URL, answers: URL) { self.windows = windows; self.drivers = drivers; self.answers = answers }
+        /// The discs a computer made from the base starts with the first time.
+        public var firstStart: Installation { Installation(windows: nil, drivers: drivers, answers: answers) }
     }
 
     public var folder: URL
@@ -82,8 +85,9 @@ public struct WindowsMachine: Equatable, Sendable {
     public var processFile: URL { run.appendingPathComponent("qemu.pid") }
     public var tpmProcessFile: URL { run.appendingPathComponent("swtpm.pid") }
 
-    /// QEMU's arguments; with `installing`, the discs Windows installs from as well.
-    public func arguments(installing: Installation? = nil) -> [String] {
+    /// QEMU's arguments; with `installing`, the discs Windows installs from as well. `stopAtRestart` ends QEMU when
+    /// Windows first restarts, as when the base is made: Windows is copied, and its first start is each computer's.
+    public func arguments(installing: Installation? = nil, stopAtRestart: Bool = false) -> [String] {
         var arguments = [
             "-name", "noodle-windows,process=noodle-windows",
             "-machine", "virt,gic-version=3,highmem=on", "-accel", "kvm", "-cpu", "host,pmu=on",
@@ -105,9 +109,12 @@ public struct WindowsMachine: Equatable, Sendable {
             "-pidfile", processFile.path,
             "-display", "none", "-daemonize",
         ]
+        if stopAtRestart { arguments.append("-no-reboot") }
         if let installing {
+            if let windows = installing.windows {
+                arguments += ["-drive", "if=none,id=winiso,media=cdrom,readonly=on,file=\(windows.path)", "-device", "usb-storage,drive=winiso,bootindex=1"]
+            }
             arguments += [
-                "-drive", "if=none,id=winiso,media=cdrom,readonly=on,file=\(installing.windows.path)", "-device", "usb-storage,drive=winiso,bootindex=1",
                 "-drive", "if=none,id=virtio,media=cdrom,readonly=on,file=\(installing.drivers.path)", "-device", "usb-storage,drive=virtio",
                 "-drive", "if=none,id=answers,media=cdrom,readonly=on,file=\(installing.answers.path)", "-device", "usb-storage,drive=answers",
             ]
@@ -115,11 +122,39 @@ public struct WindowsMachine: Equatable, Sendable {
         return arguments
     }
 
+    /// qemu-img's arguments for this computer's disk as a thin layer on `base`, which it reads and never changes.
+    public func thinDisk(on base: URL, gibibytes: Int) -> [String] {
+        ["create", "-q", "-f", "qcow2", "-b", base.path, "-F", "qcow2", disk.path, "\(gibibytes)G"]
+    }
+
     /// swtpm's arguments, for the TPM Windows 11 asks for.
     public var tpmArguments: [String] {
         ["socket", "--tpm2", "--tpmstate", "dir=\(tpm.path)", "--ctrl", "type=unixio,path=\(tpmSocket.path)",
          "--pid", "file=\(tpmProcessFile.path)", "--terminate", "--daemon"]
     }
+}
+
+/// Windows copied to a disk and stopped before its first start, kept once in ncomputerd's `Windows` folder: every
+/// Windows computer is a thin disk on top of it, as on the Mac every one is a clone of its base, so only the first
+/// waits for Windows to install. A base made by an older setup is made again.
+public struct WindowsBase: Sendable {
+    /// Raised when what the base holds changes, as the answer file.
+    public static let version = 1
+    public let folder: URL
+    public init(folder: URL) { self.folder = folder }
+    public var disk: URL { folder.appendingPathComponent("Base.qcow2") }
+    public var variables: URL { folder.appendingPathComponent("Base.efivars.fd") }
+    public var marker: URL { folder.appendingPathComponent("Base.json") }
+    /// The account's password, which every computer made from it shares, as on the Mac.
+    public var password: URL { folder.appendingPathComponent("Base.password") }
+    public var staging: URL { folder.appendingPathComponent("Base.staging", isDirectory: true) }
+
+    public var isCurrent: Bool {
+        guard let data = try? Data(contentsOf: marker), let kept = try? JSONDecoder().decode([String: Int].self, from: data) else { return false }
+        return kept["version"] == Self.version && FileManager.default.fileExists(atPath: disk.path) && FileManager.default.fileExists(atPath: variables.path)
+    }
+
+    public func markCurrent() throws { try JSONEncoder().encode(["version": Self.version]).write(to: marker, options: .atomic) }
 }
 
 /// Noodle Computer's agent for Windows and its setup, the same files the Mac's Noodle Computer gives its Windows
@@ -154,15 +189,9 @@ public enum WindowsSetup {
     /// The account bots work as, as on Noodle Computer's other images.
     public static let account = "agent"
 
-    /// Up to 15 letters and digits, as Windows takes a computer's name.
-    public static func computerName(_ name: String) -> String {
-        let kept = String(name.uppercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber) }.prefix(15))
-        return kept.isEmpty ? "WINDOWS" : kept
-    }
-
-    public static func answerFile(computerName name: String, password: String) -> String {
-        answers.replacingOccurrences(of: "@NAME@", with: computerName(name))
-            .replacingOccurrences(of: "@ACCOUNT@", with: account)
+    /// The answers, for the base: each computer made from it names itself and makes the account at its first start.
+    public static func answerFile(password: String) -> String {
+        answers.replacingOccurrences(of: "@ACCOUNT@", with: account)
             .replacingOccurrences(of: "@PASSWORD@", with: password.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;"))
     }
 
@@ -213,7 +242,7 @@ public enum WindowsSetup {
       </settings>
       <settings pass="specialize">
         <component name="Microsoft-Windows-Shell-Setup" processorArchitecture="arm64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
-          <ComputerName>@NAME@</ComputerName>
+          <ComputerName>*</ComputerName>
           <TimeZone>UTC</TimeZone>
         </component>
         <component name="Microsoft-Windows-Deployment" processorArchitecture="arm64" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">

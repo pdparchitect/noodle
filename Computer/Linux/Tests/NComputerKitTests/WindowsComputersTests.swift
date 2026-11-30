@@ -60,9 +60,6 @@ import XCTest
             XCTFail("Started while installing")
         } catch { XCTAssertEqual(error.localizedDescription, "Windows is still installing. Try again when it finishes.") }
         try await waitUntil { host.isInstalling }
-        let password = computers.library.directory(for: made.id).appendingPathComponent("password")
-        XCTAssertEqual(try String(contentsOf: password, encoding: .utf8), host.password, "Kept for Remote Desktop")
-        XCTAssertEqual((try FileManager.default.attributesOfItem(atPath: password.path)[.posixPermissions] as? Int), 0o600)
         host.progress?("Installing Windows")
         let doing = try await computers.handle(ComputerRequest(.list), peer: peer).computers?.first?.state
         XCTAssertEqual(doing, "Installing Windows")
@@ -196,15 +193,13 @@ import XCTest
     var progress: ((String) -> Void)?
     private var running: [URL: (WindowsAgent, StandInGuest)] = [:]
     private(set) var started = 0, stopped = 0
-    private(set) var password: String?
     private let storage = Files()
     var files: [String: Data] { storage.all }
 
     func unavailable() -> String? { problem }
 
-    func install(_ computer: Computer, in folder: URL, password: String, progress: @escaping @MainActor (String) -> Void) async throws -> WindowsAgent {
+    func install(_ computer: Computer, in folder: URL, progress: @escaping @MainActor (String) -> Void) async throws -> WindowsAgent {
         self.progress = progress
-        self.password = password
         try await withCheckedThrowingContinuation { installing = $0 }
         return try await boot(folder)
     }

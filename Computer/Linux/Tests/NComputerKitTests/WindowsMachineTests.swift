@@ -39,6 +39,34 @@ final class WindowsMachineTests: XCTestCase {
         XCTAssertTrue(line.contains("file=/d/virtio.iso -device usb-storage,drive=virtio"))
         XCTAssertTrue(line.contains("file=/srv/c/1/run/answers.iso -device usb-storage,drive=answers"))
         XCTAssertFalse(machine.arguments().joined(separator: " ").contains("usb-storage"))
+        XCTAssertFalse(line.contains("-no-reboot"))
+    }
+
+    /// The base every Windows computer is made from is Windows copied to its disk and stopped at Setup's first
+    /// restart, before its first start, as the Mac keeps it; a computer is a thin disk on top of it.
+    func testTheBaseStopsAtSetupsFirstRestartAndComputersAreThinDisksOnIt() throws {
+        let machine = WindowsMachine(folder: folder, firmware: firmware, cpus: 4, memoryGiB: 8)
+        let discs = WindowsMachine.Installation(windows: URL(fileURLWithPath: "/d/win.iso"), drivers: URL(fileURLWithPath: "/d/virtio.iso"),
+                                                answers: URL(fileURLWithPath: "/a.iso"))
+        XCTAssertTrue(machine.arguments(installing: discs, stopAtRestart: true).contains("-no-reboot"))
+        // Its first start takes the drivers and answers discs, not Windows'.
+        let firstStart = machine.arguments(installing: discs.firstStart).joined(separator: " ")
+        XCTAssertFalse(firstStart.contains("win.iso"))
+        XCTAssertTrue(firstStart.contains("virtio.iso"))
+        XCTAssertTrue(firstStart.contains("/a.iso"))
+        XCTAssertEqual(machine.thinDisk(on: URL(fileURLWithPath: "/data/Windows/Base.qcow2"), gibibytes: 128),
+                       ["create", "-q", "-f", "qcow2", "-b", "/data/Windows/Base.qcow2", "-F", "qcow2", "/srv/c/1/disk.qcow2", "128G"])
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let base = WindowsBase(folder: root)
+        XCTAssertFalse(base.isCurrent)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        for file in [base.disk, base.variables] { try Data([1]).write(to: file) }
+        try base.markCurrent()
+        XCTAssertTrue(base.isCurrent)
+        try JSONEncoder().encode(["version": WindowsBase.version - 1]).write(to: base.marker)
+        XCTAssertFalse(base.isCurrent, "A base made by an older setup is made again")
     }
 
     /// Windows calibrates its cycle counter once and crashes if a processor moves between an M1's performance and
@@ -90,18 +118,16 @@ final class WindowsMachineTests: XCTestCase {
     }
 
     func testTheAnswersMakeTheAccountAndTheFirstSignInStartsNoodleComputersAgent() {
-        let answers = WindowsSetup.answerFile(computerName: "Build box!", password: "Wd-secret")
+        let answers = WindowsSetup.answerFile(password: "Wd-secret")
         XCTAssertTrue(answers.contains("<Name>agent</Name>"))
         XCTAssertTrue(answers.contains("<Value>Wd-secret</Value>"))
         XCTAssertTrue(answers.contains("<AutoLogon>"))
         XCTAssertFalse(answers.contains("LogonCount"), "It signs in at every start, as the Mac's does: the agent starts at sign-in")
         XCTAssertFalse(answers.contains("@PASSWORD@"))
-        XCTAssertTrue(answers.contains("<ComputerName>BUILDBOX</ComputerName>"), "Windows takes up to 15 letters and digits")
+        XCTAssertTrue(answers.contains("<ComputerName>*</ComputerName>"), "Each computer made from the base names itself")
         XCTAssertTrue(answers.contains(#"processorArchitecture="arm64""#))
         XCTAssertTrue(WindowsSetup.firstLogon.contains("C:\\noodle\\setup.ps1"), "Noodle Computer's own setup, as on the Mac")
         XCTAssertTrue(WindowsSetup.firstLogon.contains("NoodleAgent.cs"))
         XCTAssertFalse(WindowsSetup.firstLogon.contains("OpenSSH"))
-        XCTAssertEqual(WindowsSetup.computerName("a"), "A")
-        XCTAssertEqual(WindowsSetup.computerName("!!!"), "WINDOWS")
     }
 }
