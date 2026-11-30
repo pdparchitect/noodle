@@ -378,4 +378,15 @@ final class ProtocolTests: XCTestCase {
         XCTAssertNoThrow(try ComputerConnection.receive(fd), "Sixteen stuck requests turn the next caller away")
         withExtendedLifetime(server) {}
     }
+
+    /// What a terminal's live view shows, on the Mac and in ncomputerd alike: its last screenful of plain text, a
+    /// line rewritten by a carriage return showing as rewritten, and each line cut to the screen's width.
+    func testATerminalShowsItsLastScreenfulOfText() {
+        let output = (1...40).map { "line \($0)" }.joined(separator: "\r\n") + "\r\n\u{1b}[32mprogress 10%\rprogress 90%\r\n" + String(repeating: "x", count: 200)
+        let screen = TerminalSurface.screen(Data(output.utf8))
+        XCTAssertEqual(screen.count, TerminalSurface.rows)
+        XCTAssertEqual(screen.first, "line 9")
+        XCTAssertEqual(screen[screen.count - 2], "progress 90%")
+        XCTAssertEqual(screen.last, String(repeating: "x", count: TerminalSurface.columns))
+    }
 }

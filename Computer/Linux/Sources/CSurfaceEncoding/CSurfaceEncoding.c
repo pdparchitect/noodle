@@ -151,3 +151,47 @@ int nc_jpeg_encode(const uint8_t *bgrx, int width, int height, int stride, int q
 }
 
 void nc_jpeg_free(uint8_t *data) { tjFree(data); }
+
+extern const int nc_font_count;
+extern const uint32_t nc_font_codes[];
+extern const uint8_t nc_font_rows[][16];
+
+static int glyph(uint32_t code) {
+    int low = 0, high = nc_font_count - 1;
+    while (low <= high) {
+        int middle = (low + high) / 2;
+        if (nc_font_codes[middle] == code) return middle;
+        if (nc_font_codes[middle] < code) low = middle + 1; else high = middle - 1;
+    }
+    return -1;
+}
+
+// Arrows and marks shells' prompts use that the font draws another way.
+static uint32_t nearest(uint32_t code) {
+    switch (code) {
+    case 0x279c: case 0x2794: case 0x27a4: case 0x279e: return 0x2192;
+    case 0x276f: return '>';
+    case 0x2718: return 'x';
+    case 0x2714: case 0x2713: return 'v';
+    default: return '?';
+    }
+}
+
+void nc_terminal_draw(const uint32_t *codes, int columns, int rows, uint8_t *bgrx, int width, int margin, int scale) {
+    for (int row = 0; row < rows; row++) {
+        for (int column = 0; column < columns; column++) {
+            uint32_t code = codes[row * columns + column];
+            if (code <= ' ') continue;
+            int index = glyph(code);
+            if (index < 0) index = glyph(nearest(code));
+            if (index < 0) continue;
+            for (int y = 0; y < 16 * scale; y++) {
+                uint8_t bits = nc_font_rows[index][y / scale];
+                uint8_t *line = bgrx + ((size_t)(margin + row * 16 * scale + y) * width + margin + column * 8 * scale) * 4;
+                for (int x = 0; x < 8 * scale; x++) {
+                    if (bits & (0x80 >> (x / scale))) line[x * 4] = line[x * 4 + 1] = line[x * 4 + 2] = 235;
+                }
+            }
+        }
+    }
+}

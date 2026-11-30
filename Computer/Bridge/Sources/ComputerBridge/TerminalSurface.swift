@@ -16,16 +16,21 @@ public enum TerminalSurface {
                                          with: "", options: .regularExpression)
     }
 
-    #if canImport(CoreGraphics)
-    /// The last screenful of `output`, and its size in points.
-    public static func picture(_ output: Data) -> (image: CGImage, size: CGSize)? {
+    /// The last screenful of `output` as plain text lines, each at most as wide as the screen.
+    public static func screen(_ output: Data) -> [String] {
         var lines: [String] = []
         for line in plainText(output).replacingOccurrences(of: "\r\n", with: "\n").split(separator: "\n", omittingEmptySubsequences: false) {
             // A carriage return alone rewrites the line, as a progress bar does.
             let shown = String(line.split(separator: "\r", omittingEmptySubsequences: false).last ?? "")
             lines.append(String(shown.prefix(columns)))
         }
-        lines = Array(lines.suffix(rows))
+        return Array(lines.suffix(rows))
+    }
+
+    #if canImport(CoreGraphics)
+    /// The last screenful of `output`, and its size in points.
+    public static func picture(_ output: Data) -> (image: CGImage, size: CGSize)? {
+        let lines = screen(output)
         let font = CTFontCreateWithName("Menlo" as CFString, 13, nil)
         let advance = 7.83, lineHeight = 17.0, margin = 10.0
         let width = Int(Double(columns) * advance + margin * 2), height = Int(Double(rows) * lineHeight + margin * 2)

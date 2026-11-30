@@ -184,18 +184,44 @@ import XCTest
         try await waitUntil { (try? await computers.handle(open, peer: self.peer)) != nil }
     }
 
-    /// A computer with no desktop cannot be shown live from here yet.
-    func testOnlyADesktopIsShownLive() async throws {
+    /// A computer with no desktop is shown live as the bot's terminal, drawn as the Mac draws it, and what the person
+    /// types goes to it.
+    func testAShellIsShownLiveAsTheBotsTerminal() async throws {
         let computers = try LinuxComputers(data: data, containers: StandInContainers())
         let made = try await create(computers)
         XCTAssertEqual(made.hasWebDisplay, false)
+        var start = ComputerRequest(.start, computerID: made.id)
+        start.agentID = UUID()
+        _ = try await computers.handle(start, peer: peer)
+        var open = start
+        open.operation = .terminalOpen
+        let opened = try await computers.handle(open, peer: peer).terminalID
+        let terminal = try XCTUnwrap(opened)
+
         var fds: [Int32] = [0, 0]
         XCTAssertEqual(socketpair(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0, &fds), 0)
-        defer { close(fds[1]) }
-        var watch = ComputerRequest(.surfaceStream, computerID: made.id)
-        watch.agentID = UUID()
-        let answer = await computers.surface(watch, peer: peer, socket: SurfaceSocket(fd: fds[0], held: true))
-        XCTAssertEqual(answer.error, "This computer can be watched live once it has a desktop: ncomputerd shows only a Desktop's screen.")
+        let companion = SurfaceSocket(fd: fds[0], held: true), viewer = SurfaceSocket(fd: fds[1])
+        var watch = start
+        watch.operation = .surfaceStream
+        watch.terminalID = terminal
+        let answer = await computers.surface(watch, peer: peer, socket: companion)
+        XCTAssertNil(answer.error)
+        companion.start(with: try JSONEncoder().encode(answer))
+        var frames = viewer.frames.makeAsyncIterator()
+        _ = await frames.next()
+        let next = await frames.next()
+        let packet = try XCTUnwrap(SurfacePacket.decode(try XCTUnwrap(next))?.first)
+        XCTAssertTrue(packet.keyFrame)
+        XCTAssertEqual(packet.width, Double(TerminalSurface.columns * 8 + 20))
+
+        viewer.send(SurfaceControl.input(.text("ls")).encoded)
+        viewer.send(SurfaceControl.input(.key(.enter)).encoded)
+        var read = start
+        read.operation = .terminalRead
+        read.terminalID = terminal
+        read.offset = 0
+        try await waitUntil { String(decoding: try await computers.handle(read, peer: self.peer).data ?? Data(), as: UTF8.self) == "ls\r" }
+        viewer.close()
     }
 
     private func waitUntil(_ condition: @escaping () async throws -> Bool) async throws {

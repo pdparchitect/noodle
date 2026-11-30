@@ -21,4 +21,8 @@ int nc_h264_encode(nc_h264 *encoder, const uint8_t *bgrx, int stride, int force_
 int nc_jpeg_encode(const uint8_t *bgrx, int width, int height, int stride, int quality, uint8_t **out, unsigned long *size);
 void nc_jpeg_free(uint8_t *data);
 
+/// Draws a screen of `columns` by `rows` code points, light grey on what is there, into BGRX pixels `width` wide, each
+/// cell 8 by 16 pixels times `scale`, from `margin` pixels in. Code points the font lacks show as their nearest, or ?.
+void nc_terminal_draw(const uint32_t *codes, int columns, int rows, uint8_t *bgrx, int width, int margin, int scale);
+
 #endif

@@ -3,12 +3,12 @@ import ComputerContainers
 import Foundation
 import SurfaceWire
 
-/// A Desktop's live views, as Noodle Computer's `SurfaceStreamer` serves them on the Mac: while anyone watches, it
-/// reads the desktop on a steady beat, encodes each new picture once and pushes it to every viewer. A viewer that
-/// joins or asks gets a key frame; one that falls behind misses frames and picks up again at the next key frame.
-/// What viewers do comes back on their sockets and reaches the desktop in order. Once the picture settles it is
-/// looked at only a few times a second, until it changes or a viewer does something. The desktop's helper says
-/// what changed, so an unchanged picture is not encoded at all.
+/// A computer's live views, as Noodle Computer's `SurfaceStreamer` serves them on the Mac: while anyone watches, it
+/// takes the picture on a steady beat, encodes each new one once and pushes it to every viewer. A viewer that joins
+/// or asks gets a key frame; one that falls behind misses frames and picks up again at the next key frame. What
+/// viewers do comes back on their sockets and reaches the computer in order. Once the picture settles it is looked
+/// at only a few times a second, until it changes or a viewer does something. The picture says whether it changed,
+/// so an unchanged one is not encoded at all.
 @MainActor final class DesktopStreamer {
     private struct Viewer {
         let socket: SurfaceSocket
@@ -27,7 +27,10 @@ import SurfaceWire
     private static let settledInterval = Duration.milliseconds(100)
     private static let busyAfterAction = Duration.seconds(1)
 
-    private let surface: DesktopSurfaceConnection
+    private let capture: @MainActor () async throws -> DesktopSurfaceConnection.Frame?
+    /// A picture's size in points, which viewers give their input in.
+    private let points: (DesktopSurfaceConnection.Frame) -> (Double, Double)
+    private let apply: @MainActor (SurfaceInput) async throws -> Void
     private var viewers: [ObjectIdentifier: Viewer] = [:]
     private var loop: Task<Void, Never>?
     private var sequence: UInt64 = 0
@@ -36,7 +39,18 @@ import SurfaceWire
     private let began = ContinuousClock.now
     private let encoding = EncoderQueue()
 
-    init(surface: DesktopSurfaceConnection) { self.surface = surface }
+    init(capture: @escaping @MainActor () async throws -> DesktopSurfaceConnection.Frame?,
+         points: @escaping (DesktopSurfaceConnection.Frame) -> (Double, Double) = { (Double($0.width), Double($0.height)) },
+         apply: @escaping @MainActor (SurfaceInput) async throws -> Void) {
+        self.capture = capture
+        self.points = points
+        self.apply = apply
+    }
+
+    /// A Desktop's, from its surface.
+    convenience init(surface: DesktopSurfaceConnection) {
+        self.init(capture: { try await surface.frame() }, apply: { try await surface.send($0) })
+    }
 
     /// Someone is watching, which keeps bots off the desktop until they leave.
     var isWatched: Bool { !viewers.isEmpty }
@@ -73,7 +87,7 @@ import SurfaceWire
         switch control {
         case .input(let input):
             wake()
-            try? await surface.send(input)
+            try? await apply(input)
         case .keyFrame, .recover:
             // No recovery frames here: a viewer that lost its place starts again at a key frame.
             viewers[id]?.waiting = true
@@ -106,7 +120,7 @@ import SurfaceWire
 
     /// Reads the desktop and sends what changed; whether anything did.
     private func step() async -> Bool {
-        guard let frame = try? await surface.frame() else { return false }
+        guard let frame = (try? await capture()) ?? nil else { return false }
         let keyFrame = wantsKeyFrame
         guard frame.changed || keyFrame else { return false }
         wantsKeyFrame = false
@@ -115,13 +129,13 @@ import SurfaceWire
             if keyFrame { wantsKeyFrame = true }
             return frame.changed
         }
-        send(encoded, width: frame.width, height: frame.height)
+        send(encoded, size: points(frame))
         return true
     }
 
-    private func send(_ encoded: H264Frame, width: Int, height: Int) {
+    private func send(_ encoded: H264Frame, size: (Double, Double)) {
         sequence += 1
-        let packet = SurfacePacket(sequence: sequence, keyFrame: encoded.keyFrame, width: Double(width), height: Double(height),
+        let packet = SurfacePacket(sequence: sequence, keyFrame: encoded.keyFrame, width: size.0, height: size.1,
                                    parameterSets: encoded.parameterSets, sample: encoded.sample)
         let data = SurfacePacket.encode([packet])
         for (id, viewer) in viewers {

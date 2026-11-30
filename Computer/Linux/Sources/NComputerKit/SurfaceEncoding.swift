@@ -118,3 +118,26 @@ enum PreviewPicture {
         return foreground >= max(6, red.count / 300)
     }
 }
+
+/// A terminal's live view, as Noodle Computer's `TerminalSurface.picture` draws it on the Mac: its last screenful of
+/// plain text, light on black, at twice its size in points. Its font is Spleen's 8x16, built in.
+enum TerminalPicture {
+    static let scale = 2, margin = 10
+
+    static func draw(_ output: Data) -> DesktopSurfaceConnection.Frame {
+        let (columns, rows) = (TerminalSurface.columns, TerminalSurface.rows)
+        let width = (columns * 8 + margin * 2) * scale, height = (rows * 16 + margin * 2) * scale
+        var codes = [UInt32](repeating: 32, count: columns * rows)
+        for (row, line) in TerminalSurface.screen(output).enumerated() {
+            for (column, scalar) in line.unicodeScalars.prefix(columns).enumerated() { codes[row * columns + column] = scalar.value }
+        }
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        pixels.withUnsafeMutableBufferPointer { nc_terminal_draw(codes, Int32(columns), Int32(rows), $0.baseAddress, Int32(width), Int32(margin * scale), Int32(scale)) }
+        return DesktopSurfaceConnection.Frame(width: width, height: height, pixels: pixels, changed: true)
+    }
+
+    /// The picture's size in points, which a viewer's input is given in.
+    static func points(of frame: DesktopSurfaceConnection.Frame) -> (Double, Double) {
+        (Double(frame.width / scale), Double(frame.height / scale))
+    }
+}

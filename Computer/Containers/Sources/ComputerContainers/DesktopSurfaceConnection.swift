@@ -17,6 +17,10 @@ public final class DesktopSurfaceConnection: @unchecked Sendable {
         public var pixels: [UInt8]
         /// Whether anything changed since the last frame.
         public var changed: Bool
+
+        public init(width: Int, height: Int, pixels: [UInt8], changed: Bool) {
+            self.width = width; self.height = height; self.pixels = pixels; self.changed = changed
+        }
     }
 
     private let dial: @Sendable () async throws -> FileHandle

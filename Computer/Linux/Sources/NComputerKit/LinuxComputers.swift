@@ -22,8 +22,8 @@ import SurfaceWire
     private let containers: (any ContainerHost)?
     /// The computers running now, each with the connection its shells and transfers share.
     private var runs: [UUID: any ComputerRun] = [:]
-    /// The live views of running Desktops.
-    private var streamers: [UUID: DesktopStreamer] = [:]
+    /// Live views of running computers: a Desktop's screen, or a terminal, by what they show, each with its computer.
+    private var streamers: [String: (computer: UUID, streamer: DesktopStreamer)] = [:]
     /// Computers installing now, with what they are doing.
     private var installing: [UUID: String] = [:]
     /// Computers whose installation failed, with why.
@@ -164,7 +164,7 @@ import SurfaceWire
         let current = Set(try served().map(\.id))
         for (id, run) in runs where !current.contains(id) {
             runs[id] = nil
-            streamers.removeValue(forKey: id)?.stop()
+            endLiveViews(of: id)
             run.close()
         }
         prune()
@@ -265,16 +265,11 @@ import SurfaceWire
             return .init()
         case .surfaceStream:
             guard let socket else { throw ComputerBridgeError("A live view needs a connection of its own.") }
-            // TODO: Show other computers' terminals live, as the Mac draws them, once ncomputerd can draw text.
-            guard computer.hasDesktop else {
-                throw ComputerBridgeError("This computer can be watched live once it has a desktop: ncomputerd shows only a Desktop's screen.")
-            }
+            // As on the Mac, whose Windows computers are not shown live.
+            guard computer.kind != .windows else { throw ComputerBridgeError("Unsupported computer operation.") }
             // A person opening a stopped computer wakes it, as a bot starting it does.
             let run = try await start(computer)
-            guard let surface = run.surface else { throw ComputerBridgeError("The desktop is still starting. Try again in a minute.") }
-            let streamer = streamers[id] ?? DesktopStreamer(surface: surface)
-            streamers[id] = streamer
-            streamer.attach(socket)
+            try await surface(of: computer, run: run, owner: owner, request: request).attach(socket)
             return .init()
         default:
             break
@@ -284,7 +279,7 @@ import SurfaceWire
             throw ComputerBridgeError("Computer is stopped. Start it first, as with computer start --computer \(id.uuidString).")
         }
         // A person using the computer live has it to themselves until they close the view.
-        if streamers[id]?.isWatched == true,
+        if streamers.values.contains(where: { $0.computer == id && $0.streamer.isWatched }),
            [.terminalOpen, .terminalWrite, .terminalResize, .fileUpload, .fileDownload].contains(request.operation) {
             throw ComputerBridgeError("A person is using this computer right now. Try again when they're done.")
         }
@@ -448,7 +443,7 @@ import SurfaceWire
             Task { @MainActor in
                 guard let self, let run, self.runs[id] === run else { return }
                 self.runs[id] = nil
-                self.streamers.removeValue(forKey: id)?.stop()
+                self.endLiveViews(of: id)
                 self.prune()
             }
         }
@@ -498,8 +493,61 @@ import SurfaceWire
         return runs[id]!
     }
 
+    /// What a person watching a running computer sees: its screen if it has one, else the terminal its card shows,
+    /// another of the bot's, or a new one, as on the Mac. A terminal does not outlive a restart.
+    private func surface(of computer: Computer, run: any ComputerRun, owner: String, request: ComputerRequest) async throws -> DesktopStreamer {
+        let id = computer.id
+        if computer.hasDesktop {
+            guard let surface = run.surface else { throw ComputerBridgeError("The desktop is still starting. Try again in a minute.") }
+            return streamer("desktop:\(id)", computer: id) { DesktopStreamer(surface: surface) }
+        }
+        let open = terminals.open(of: owner, on: id)
+        let shown: UUID
+        if let named = request.terminalID, open[named] != nil { shown = named }
+        else if let other = open.max(by: { $0.value.touched < $1.value.touched })?.key { shown = other }
+        else {
+            try terminals.checkRoom(on: id)
+            let shell = try await run.openShell()
+            guard runs[id] === run else {
+                await shell.close()
+                throw ComputerBridgeError("The computer stopped while opening its terminal.")
+            }
+            shown = terminals.add(shell, computer: id, owner: owner, person: request.agentID == nil, run: run, at: now())
+        }
+        let (_, terminal) = try terminals.owned(shown, by: owner, on: id, run: run)
+        return streamer("terminal:\(shown)", computer: id) {
+            let last = LastOutput()
+            return DesktopStreamer(capture: { [weak terminal] in
+                guard let shell = terminal?.shell else { return nil }
+                let output = (try? await shell.recent(16_000))?.data ?? Data()
+                var frame = TerminalPicture.draw(output)
+                frame.changed = output != last.data
+                last.data = output
+                return frame
+            }, points: TerminalPicture.points, apply: { [weak terminal] input in
+                guard let terminal, !terminal.shell.exited, let bytes = TerminalSurface.bytes(for: input) else { return }
+                terminal.touched = Date()
+                try await terminal.shell.write(bytes)
+            })
+        }
+    }
+
+    private func streamer(_ key: String, computer: UUID, make: () -> DesktopStreamer) -> DesktopStreamer {
+        if let existing = streamers[key] { return existing.streamer }
+        let streamer = make()
+        streamers[key] = (computer, streamer)
+        return streamer
+    }
+
+    private func endLiveViews(of computer: UUID) {
+        for (key, entry) in streamers where entry.computer == computer {
+            entry.streamer.stop()
+            streamers[key] = nil
+        }
+    }
+
     private func stop(_ id: UUID) async {
-        streamers.removeValue(forKey: id)?.stop()
+        endLiveViews(of: id)
         guard let run = runs.removeValue(forKey: id) else { return }
         prune()
         run.close()
@@ -659,4 +707,9 @@ final class AgentRun: ComputerRun {
     }
 
     func close() { agent.disconnected("The computer stopped.") }
+}
+
+/// What a terminal's live view last drew, so an unchanged terminal is not drawn and sent again.
+private final class LastOutput {
+    var data: Data?
 }
