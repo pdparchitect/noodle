@@ -1,0 +1,98 @@
+import ComputerCore
+import ComputerService
+import Foundation
+import Glibc
+import NComputerKit
+
+let usage = """
+USAGE: ncomputer <command> [--data <folder>]
+
+Adds, lists and removes the computers ncomputerd serves. Run it as ncomputerd's account, as with
+sudo -u ncomputerd ncomputer list; ncomputerd sees each change at once.
+
+COMMANDS:
+  add <name> <user@host[:port]>  Adds a computer reached over SSH, once it signs in, trusting the key it answers with.
+                                 --key <file>  Signs in with this private key, as ssh-keygen writes it.
+                                 --password    Signs in with a password, asked for here.
+                                 Neither, for a server that lets the account in as it is.
+  list                           Lists the computers, with who each is kept for.
+  remove <name>                  Removes a computer and its sign-in.
+
+OPTIONS:
+  --data <folder>  Where ncomputerd keeps its computers (default: /var/lib/ncomputerd).
+"""
+
+func fail(_ message: String) -> Never {
+    FileHandle.standardError.write(Data("ncomputer: \(message)\n".utf8))
+    exit(1)
+}
+
+var arguments = Array(CommandLine.arguments.dropFirst())
+var data = URL(fileURLWithPath: "/var/lib/ncomputerd")
+var key: String?
+var password = false
+var words: [String] = []
+while !arguments.isEmpty {
+    let argument = arguments.removeFirst()
+    switch argument {
+    case "--data":
+        guard !arguments.isEmpty else { fail("--data needs a folder.") }
+        data = URL(fileURLWithPath: arguments.removeFirst())
+    case "--key":
+        guard !arguments.isEmpty else { fail("--key needs a file.") }
+        key = arguments.removeFirst()
+    case "--password": password = true
+    case "--help", "-h": print(usage); exit(0)
+    default:
+        if argument.hasPrefix("--") { fail("ncomputer has no option \(argument).\n\n\(usage)") }
+        words.append(argument)
+    }
+}
+guard let command = words.first else { print(usage); exit(0) }
+
+guard access(data.path, W_OK) == 0 || (errno == ENOENT && access(data.deletingLastPathComponent().path, W_OK) == 0) else {
+    fail("cannot change \(data.path). Run ncomputer as ncomputerd's account, as with sudo -u ncomputerd ncomputer \(command).")
+}
+
+func secret() throws -> SSHSecret? {
+    if let key {
+        guard let text = try? String(contentsOfFile: key, encoding: .utf8) else { throw ComputerError("Cannot read \(key).") }
+        return .key(try SSHKey(text: text))
+    }
+    if password {
+        guard let typed = getpass("Password: ") else { throw ComputerError("No password was given.") }
+        return .password(String(cString: typed))
+    }
+    return nil
+}
+
+@MainActor func run() async throws {
+    let computers = try LinuxComputers(data: data)
+    switch command {
+    case "add":
+        guard words.count == 3 else { throw ComputerError("Use ncomputer add <name> <user@host[:port]>.") }
+        let added = try await computers.addSSH(name: words[1], address: words[2], secret: try secret())
+        print("Added \(added.name), \(added.ssh?.address ?? "").")
+    case "list":
+        let all = try computers.library.load()
+        if all.isEmpty { print("No computers yet. Add one with ncomputer add.") }
+        for computer in all {
+            let owner = computer.hubOwner.map { ", kept for \($0.name)" } ?? ""
+            print("\(computer.name)\t\(computer.ssh?.address ?? computer.kind.title)\(owner)")
+        }
+    case "remove":
+        guard words.count == 2 else { throw ComputerError("Use ncomputer remove <name>.") }
+        try await computers.remove(named: words[1])
+        print("Removed \(words[1]).")
+    default:
+        throw ComputerError("ncomputer has no command \(command).\n\n\(usage)")
+    }
+}
+
+let done = DispatchSemaphore(value: 0)
+Task { @MainActor in
+    do { try await run() } catch { fail(error.localizedDescription) }
+    done.signal()
+}
+// The work runs on the main actor; the main thread serves it until it is done.
+while done.wait(timeout: .now()) == .timedOut { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }

@@ -1,0 +1,87 @@
+import ComputerBridge
+import Foundation
+import Glibc
+import NComputerKit
+
+let usage = """
+USAGE: ncomputerd [--socket <path>] [--data <folder>] [--client <account> ...]
+
+Serves the computers in <folder> over the socket, to the accounts named with --client and to its own.
+
+OPTIONS:
+  --socket <path>     Where clients connect (default: /run/ncomputerd/ncomputerd.sock).
+  --data <folder>     Where the computers are kept (default: /var/lib/ncomputerd).
+  --client <account>  An account that may use the computers, such as noodled (default: noodled). Repeat for more.
+"""
+
+/// Its settings from the command line.
+struct Options {
+    var socket = URL(fileURLWithPath: "/run/ncomputerd/ncomputerd.sock")
+    var data = URL(fileURLWithPath: "/var/lib/ncomputerd")
+    var clients: [String] = []
+
+    init(_ arguments: [String]) throws {
+        var rest = arguments[...]
+        func value(_ name: String) throws -> String {
+            guard let value = rest.popFirst() else { throw ComputerBridgeError("\(name) needs a value.") }
+            return value
+        }
+        while let argument = rest.popFirst() {
+            switch argument {
+            case "--socket": socket = URL(fileURLWithPath: try value(argument))
+            case "--data": data = URL(fileURLWithPath: try value(argument))
+            case "--client": clients.append(try value(argument))
+            case "--help", "-h": print(usage); exit(0)
+            default: throw ComputerBridgeError("ncomputerd has no option \(argument).")
+            }
+        }
+        if clients.isEmpty { clients = ["noodled"] }
+    }
+}
+
+func fail(_ message: String) -> Never {
+    FileHandle.standardError.write(Data("ncomputerd: \(message)\n".utf8))
+    exit(1)
+}
+
+// Under systemd the output is a pipe; each line reaches the journal as it is written.
+setvbuf(stdout, nil, _IOLBF, 0)
+
+let options: Options
+do { options = try Options(Array(CommandLine.arguments.dropFirst())) } catch { fail("\(error.localizedDescription)\n\n\(usage)") }
+
+// Its own account, for ncomputer on this machine, and each client that exists here.
+var users: Set<uid_t> = [getuid()]
+for name in options.clients {
+    guard let entry = getpwnam(name) else {
+        print("ncomputerd: there is no account named \(name); it cannot use the computers until it exists and ncomputerd restarts.")
+        continue
+    }
+    users.insert(entry.pointee.pw_uid)
+}
+
+let computers: LinuxComputers
+do { computers = try MainActor.assumeIsolated { try LinuxComputers(data: options.data) } } catch {
+    fail("cannot keep computers in \(options.data.path): \(error.localizedDescription)")
+}
+
+try? FileManager.default.createDirectory(at: options.socket.deletingLastPathComponent(), withIntermediateDirectories: true)
+let allowed = users
+let server: ComputerConnectionServer
+do {
+    // Anyone may reach the socket; the kernel says who connected, and only the accounts allowed are answered.
+    server = try ComputerConnectionServer(socket: options.socket, permissions: 0o666,
+                                          authenticate: { try ComputerConnection.authenticatePeer($0, users: allowed) }) { request, peer in
+        await computers.respond(request, peer: peer)
+    }
+} catch { fail("cannot serve \(options.socket.path): \(error.localizedDescription)") }
+print("ncomputerd: serving the computers in \(options.data.path) at \(options.socket.path)")
+
+// Agents' shells left idle at their prompt close, as Noodle Computer closes them.
+Task { @MainActor in
+    while true {
+        try? await Task.sleep(for: .seconds(5 * 60))
+        await computers.sweep()
+    }
+}
+withExtendedLifetime(server) { dispatchMain() }

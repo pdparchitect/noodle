@@ -1,0 +1,189 @@
+import ComputerBridge
+import ComputerCore
+import ComputerService
+import ComputerServiceTesting
+import Foundation
+import XCTest
+@testable import NComputerKit
+
+/// ncomputerd as its clients see it, against an SSH server in this process: the administrator adds a computer, and
+/// bots, through a Hub, start it and use its terminals, each only their own.
+@MainActor final class LinuxComputersTests: XCTestCase {
+    private var server: EchoSSHServer!
+    private var data: URL!
+    private let peer = "uid:1000"
+
+    override func setUp() async throws {
+        data = FileManager.default.temporaryDirectory.appendingPathComponent("ncomputerd-\(UUID().uuidString)")
+    }
+
+    override func tearDown() async throws {
+        try? await server?.channel.close()
+        try? FileManager.default.removeItem(at: data)
+    }
+
+    private func added(password: String? = nil) async throws -> (LinuxComputers, Computer) {
+        server = try await EchoSSHServer.start(password: password)
+        let computers = try LinuxComputers(data: data)
+        let computer = try await computers.addSSH(name: "Windows", address: "me@127.0.0.1:\(server.port)",
+                                                  secret: password.map { .password($0) })
+        return (computers, computer)
+    }
+
+    private func request(_ operation: ComputerOperation, _ computer: Computer? = nil, agent: UUID? = nil) -> ComputerRequest {
+        var request = ComputerRequest(operation)
+        request.computerID = computer?.id
+        request.agentID = agent
+        return request
+    }
+
+    func testTheAdministratorAddsAComputerWithItsSignInAndItsKeyTrusted() async throws {
+        let (computers, computer) = try await added(password: "open sesame")
+        XCTAssertEqual(computer.ssh?.hostKey, server.hostKeyLine)
+        XCTAssertEqual(computer.ssh?.credential, .password)
+        XCTAssertEqual(try computers.library.load().map(\.name), ["Windows"])
+        XCTAssertEqual(try SSHSecretStore.files(in: data.appendingPathComponent("Secrets")).load(computer.id), .password("open sesame"))
+
+        // A sign-in the server refuses, or a name already taken, leaves nothing behind.
+        do {
+            _ = try await computers.addSSH(name: "Other", address: "me@127.0.0.1:\(server.port)", secret: .password("wrong"))
+            XCTFail("Added with a refused sign-in")
+        } catch { XCTAssertEqual(error.localizedDescription, "The server did not accept the password for me.") }
+        do {
+            _ = try await computers.addSSH(name: "windows", address: "me@127.0.0.1:\(server.port)", secret: .password("open sesame"))
+            XCTFail("Added a second computer with the same name")
+        } catch { XCTAssertEqual(error.localizedDescription, "There is already a computer named windows.") }
+        XCTAssertEqual(try computers.library.load().count, 1)
+
+        try await computers.remove(named: "Windows")
+        XCTAssertEqual(try computers.library.load().count, 0)
+        XCTAssertNil(try SSHSecretStore.files(in: data.appendingPathComponent("Secrets")).load(computer.id))
+    }
+
+    func testClientsAreToldWhatThisProviderDoesAndMakes() async throws {
+        let (computers, _) = try await added()
+        var handshake = request(.list)
+        handshake.capabilitiesOnly = true
+        let capabilities = try await computers.handle(handshake, peer: peer).capabilities
+        XCTAssertNoThrow(try ComputerCapabilities.requireCompatible(capabilities))
+        XCTAssertNoThrow(try ComputerCapabilities.requireManagement(capabilities))
+        XCTAssertNoThrow(try ComputerCapabilities.requireTerminalList(capabilities))
+        XCTAssertThrowsError(try ComputerCapabilities.requireFileTransfer(capabilities), "Not offered before it works")
+        XCTAssertFalse(capabilities?.features.contains(SurfaceSocket.feature) ?? true, "Nor live views")
+        let templates = try await computers.handle(request(.templates), peer: peer).templates
+        XCTAssertEqual(templates, [])
+    }
+
+    func testABotStartsTheComputerAndUsesOnlyItsOwnTerminals() async throws {
+        let (computers, computer) = try await added()
+        let bot = UUID(), other = UUID()
+        let listed = try await computers.handle(request(.list), peer: peer).computers
+        XCTAssertEqual(listed?.map(\.name), ["Windows"])
+        XCTAssertEqual(listed?.first?.state, "Stopped")
+
+        _ = try await computers.handle(request(.start, computer, agent: bot), peer: peer)
+        let running = try await computers.handle(request(.list), peer: peer).computers?.first?.state
+        XCTAssertEqual(running, "Running")
+
+        let opened = try await computers.handle(request(.terminalOpen, computer, agent: bot), peer: peer)
+        let terminal = try XCTUnwrap(opened.terminalID)
+        var write = request(.terminalWrite, computer, agent: bot)
+        write.terminalID = terminal
+        write.data = Data("dir\r\n".utf8)
+        _ = try await computers.handle(write, peer: peer)
+        var read = request(.terminalRead, computer, agent: bot)
+        read.terminalID = terminal
+        read.offset = 0
+        try await waitUntil {
+            let reply = try await computers.handle(read, peer: self.peer)
+            return String(decoding: reply.data ?? Data(), as: UTF8.self).contains("dir")
+        }
+
+        // Another bot neither reads it nor lists it.
+        var theirs = read
+        theirs.agentID = other
+        do {
+            _ = try await computers.handle(theirs, peer: peer)
+            XCTFail("Another bot read the terminal")
+        } catch { XCTAssertEqual(error.localizedDescription, "Terminal session is unavailable or belongs to another agent.") }
+        let mine = try await computers.handle(request(.terminalList, computer, agent: bot), peer: peer).terminals?.map(\.id)
+        XCTAssertEqual(mine, [terminal])
+        let others = try await computers.handle(request(.terminalList, computer, agent: other), peer: peer).terminals
+        XCTAssertEqual(others, [])
+
+        // A card shows the bot's terminal as it is now.
+        var preview = request(.preview, computer, agent: bot)
+        preview.terminalID = terminal
+        let shown = try await computers.handle(preview, peer: peer)
+        XCTAssertEqual(shown.view, "terminal")
+        XCTAssertTrue(String(decoding: shown.data ?? Data(), as: UTF8.self).contains("dir"))
+
+        // Losing the computer ends the bot's terminals.
+        _ = try await computers.handle(request(.revoke, computer, agent: bot), peer: peer)
+        do {
+            _ = try await computers.handle(read, peer: peer)
+            XCTFail("A revoked terminal was read")
+        } catch {}
+    }
+
+    func testStoppingEndsTheComputersTerminals() async throws {
+        let (computers, computer) = try await added()
+        let bot = UUID()
+        _ = try await computers.handle(request(.start, computer, agent: bot), peer: peer)
+        let opened = try await computers.handle(request(.terminalOpen, computer, agent: bot), peer: peer)
+        let terminal = try XCTUnwrap(opened.terminalID)
+        let stopped = try await computers.handle(request(.stop, computer, agent: bot), peer: peer)
+        XCTAssertEqual(stopped.computers?.first?.state, "Stopped")
+        var read = request(.terminalRead, computer, agent: bot)
+        read.terminalID = terminal
+        do {
+            _ = try await computers.handle(read, peer: peer)
+            XCTFail("Read a terminal on a stopped computer")
+        } catch { XCTAssertTrue(error.localizedDescription.hasPrefix("Computer is stopped."), error.localizedDescription) }
+    }
+
+    func testAHubSaysWhomAComputerIsForAndRenamesIt() async throws {
+        let (computers, computer) = try await added()
+        var owner = request(.setOwner, computer)
+        owner.owner = ComputerOwner(id: UUID(), name: "Ada")
+        _ = try await computers.handle(owner, peer: peer)
+        let listedOwner = try await computers.handle(request(.list), peer: peer).computers?.first?.owner
+        XCTAssertEqual(listedOwner, owner.owner)
+        XCTAssertEqual(try computers.library.load().first?.hubOwner?.name, "Ada", "Kept across restarts")
+
+        var update = request(.update, computer)
+        update.computer = ComputerDraft(template: "", name: "Build box", description: "Visual Studio", symbol: "pc", colour: 2)
+        let renamed = try await computers.handle(update, peer: peer).computers?.first
+        XCTAssertEqual(renamed?.name, "Build box")
+        XCTAssertEqual(renamed?.description, "Visual Studio")
+        XCTAssertEqual(renamed?.symbol, "pc")
+    }
+
+    func testWhatItCannotDoYetItSaysSo() async throws {
+        let (computers, computer) = try await added()
+        do {
+            _ = try await computers.handle(request(.create), peer: peer)
+            XCTFail("Made a computer")
+        } catch { XCTAssertEqual(error.localizedDescription, "Add computers on this server with ncomputer.") }
+        do {
+            _ = try await computers.handle(request(.delete, computer), peer: peer)
+            XCTFail("Deleted a computer")
+        } catch { XCTAssertEqual(error.localizedDescription, "Remove this computer on its server with ncomputer.") }
+        _ = try await computers.handle(request(.start, computer, agent: UUID()), peer: peer)
+        var upload = request(.fileUpload, computer, agent: UUID())
+        upload.transferID = UUID()
+        upload.path = "/tmp/a"
+        do {
+            _ = try await computers.handle(upload, peer: peer)
+            XCTFail("Transferred a file")
+        } catch { XCTAssertEqual(error.localizedDescription, "This computer cannot move files yet. Use its terminal instead.") }
+    }
+
+    private func waitUntil(_ condition: @escaping () async throws -> Bool) async throws {
+        for _ in 0..<200 {
+            if try await condition() { return }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTFail("Timed out")
+    }
+}

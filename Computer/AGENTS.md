@@ -50,18 +50,20 @@ Where the code goes:
   anything only the Mac needs out of it.
 - `Sources/ComputerEngine`: the Mac's kinds (Virtualization, Containerization, Local Mac) and its
   provider. It stays Mac-only.
-- `Linux/` (to come): `ncomputerd`, its QEMU kinds, and `ncomputer`.
+- `Linux/`: `ncomputerd`, its kinds, and `ncomputer`. Linux only.
 
 The sharing is staged, so the Mac app's core changes only when someone can check it by hand.
 
-1. Now. Move into `Core`'s `ComputerService` the self-contained pieces both hosts need, with their
-   tests. Done: the shell contract, the SSH client and a client's SSH shell, the idle watch, the
-   terminal sweep and the guest shell setup. `ComputerEngine` re-exports `ComputerService`. Left: the
-   bookkeeping of clients' terminals, written in `ComputerService` for ncomputerd's own request
-   dispatcher; the Mac's `ComputerProvider` keeps its own until stage 3.
-2. Then. ncomputerd's kinds: SSH first, then Windows on QEMU (the Windows guest agent and its
-   virtio-serial ports carry over as they are), then Linux guests built from `Images`. Live views come
-   last.
+1. Done. `Core`'s `ComputerService` holds the self-contained pieces both hosts need, with their tests:
+   the shell contract, the SSH client and a client's SSH shell, the idle watch, the terminal sweep,
+   the guest shell setup and the bookkeeping of clients' terminals (`ClientTerminals`).
+   `ComputerEngine` re-exports `ComputerService`. The Mac's `ComputerProvider` keeps its own terminal
+   bookkeeping until stage 3.
+2. Now. ncomputerd's kinds. Done: SSH computers, which the administrator adds with `ncomputer`, with
+   terminals for bots; its dispatcher is `LinuxComputers`. Next: file transfers between accounts (the
+   Mac's staging folder needs both ends to be the same account), then Windows on QEMU (the Windows
+   guest agent and its virtio-serial ports carry over as they are), then Linux guests built from
+   `Images`. Live views come last.
 3. Later, once a Mac can be checked by hand. Put `ComputerStore` behind what the dispatcher needs, and
    fold the Mac's `ComputerProvider` onto ncomputerd's dispatcher, so one dispatcher serves both.
 

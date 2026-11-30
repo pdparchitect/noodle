@@ -1,0 +1,27 @@
+[Unit]
+Description=Noodle Computer
+Wants=network-online.target
+After=network-online.target
+# A Hub on this machine lends its computers once both run.
+Before=noodled.service
+
+[Service]
+User=ncomputerd
+Group=ncomputerd
+# Its virtual machines need KVM.
+SupplementaryGroups=kvm
+ExecStart=/usr/local/bin/ncomputerd --client noodled
+Restart=on-failure
+RestartSec=5
+# Its socket, which noodled reaches, and its computers, kept for ncomputerd alone.
+RuntimeDirectory=ncomputerd
+RuntimeDirectoryMode=0755
+StateDirectory=ncomputerd
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target
