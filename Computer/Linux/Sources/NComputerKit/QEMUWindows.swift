@@ -16,6 +16,11 @@ import Glibc
 
     public init(data: URL, guest: URL? = WindowsGuestFiles.current) { self.data = data; self.guest = guest }
 
+    /// How long a start waits for the agent, and a stop for Windows to shut down: shorter than a client waits for
+    /// either, so it hears why rather than that its connection timed out.
+    static let agentWait: Duration = .seconds(150)
+    static let shutdownWait: Duration = .seconds(140)
+
     public func unavailable() -> String? {
         #if !arch(arm64)
         return "Windows computers need an Arm machine here for now."
@@ -142,7 +147,7 @@ import Glibc
         guard let firmware = WindowsFirmware.find(data: data) else { throw ComputerError(unavailable() ?? "Windows cannot run here.") }
         let machine = try prepare(computer, in: folder, firmware: firmware)
         try await launch(machine, installing: nil)
-        return try await reach(machine, within: .seconds(5 * 60))
+        return try await reach(machine, within: Self.agentWait)
     }
 
     public func isRunning(in folder: URL) -> Bool {
@@ -155,7 +160,7 @@ import Glibc
     public func connect(in folder: URL) async throws -> WindowsAgent {
         guard let firmware = WindowsFirmware.find(data: data) else { throw ComputerError(unavailable() ?? "Windows cannot run here.") }
         // The machine's own settings do not matter to reach it: only where its sockets are.
-        return try await reach(WindowsMachine(folder: folder, firmware: firmware, cpus: 1, memoryGiB: 1), within: .seconds(5 * 60))
+        return try await reach(WindowsMachine(folder: folder, firmware: firmware, cpus: 1, memoryGiB: 1), within: Self.agentWait)
     }
 
     /// Connects to the agent's port through QEMU's socket and waits until the agent says hello, asking it to every
@@ -174,7 +179,7 @@ import Glibc
             }
             try await Task.sleep(for: .seconds(3))
         }
-        throw ComputerError("Noodle Computer's agent in Windows did not answer in time.")
+        throw ComputerError("Windows is running, but Noodle Computer's agent in it did not answer. If it only just started, try again in a minute; otherwise stop the computer and start it again.")
     }
 
     public func stop(in folder: URL) async {
@@ -182,11 +187,12 @@ import Glibc
         guard isRunning(in: folder), let pid = Self.number(in: run.appendingPathComponent("qemu.pid")) else { return }
         let monitor = run.appendingPathComponent("qmp.sock")
         try? await QEMUMonitor.send(monitor, "system_powerdown")
-        for _ in 0..<90 {
+        let deadline = ContinuousClock.now + Self.shutdownWait
+        while ContinuousClock.now < deadline {
             if kill(pid_t(pid), 0) != 0 { return }
             try? await Task.sleep(for: .seconds(2))
         }
-        // Windows did not shut down in three minutes: it is turned off.
+        // Windows did not shut down in time: it is turned off.
         try? await QEMUMonitor.send(monitor, "quit")
         try? await Task.sleep(for: .seconds(2))
         if kill(pid_t(pid), 0) == 0 { kill(pid_t(pid), SIGKILL) }

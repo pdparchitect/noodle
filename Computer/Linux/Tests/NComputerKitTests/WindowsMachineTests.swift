@@ -1,3 +1,4 @@
+import ComputerBridge
 import Foundation
 import XCTest
 @testable import NComputerKit
@@ -96,6 +97,13 @@ final class WindowsMachineTests: XCTestCase {
         for name in WindowsGuestFiles.names { try Data().write(to: shipped.appendingPathComponent(name)) }
         XCTAssertEqual(WindowsGuestFiles.find(beside: installed.appendingPathComponent("ncomputerd"))?.standardizedFileURL.path, shipped.standardizedFileURL.path)
         XCTAssertEqual(WindowsGuestFiles.names, ["NoodleAgent.cs", "setup.ps1", "update.ps1"])
+    }
+
+    /// ncomputerd answers a start or stop before the client gives up on it, so the client hears why, not that the
+    /// connection timed out.
+    @MainActor func testItAnswersStartsAndStopsBeforeTheClientGivesUp() {
+        XCTAssertLessThan(QEMUWindows.agentWait.components.seconds, Int64(ComputerOperation.start.timeout - 15))
+        XCTAssertLessThan(QEMUWindows.shutdownWait.components.seconds, Int64(ComputerOperation.stop.timeout - 15))
     }
 
     func testFirmwareIsFoundWhereItIsInstalledOrInNcomputerdsOwnFolder() throws {
