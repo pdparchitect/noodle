@@ -9,6 +9,8 @@ import SwiftUI
 import Virtualization
 
 private let log = Logger(subsystem: ComputerAppIdentity.subsystem, category: "Windows")
+/// The same, by a name the agent's own `log` does not hide.
+private let windowsLog = log
 
 /// Owns one Windows virtual machine. Windows runs on VZ only with two things VZ does not offer publicly:
 /// emulated performance counters, without which its boot manager never finishes, and a display VZ's own
@@ -720,7 +722,7 @@ extension WindowsAgent {
     /// One whose log goes to this app's.
     static func logged() -> WindowsAgent {
         let agent = WindowsAgent()
-        agent.log = { log.info("\($0, privacy: .public)") }
+        agent.log = { windowsLog.info("\($0, privacy: .public)") }
         return agent
     }
 }

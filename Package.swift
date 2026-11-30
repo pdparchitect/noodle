@@ -260,4 +260,8 @@ linuxProducts.insert("HubCompanions")
 #endif
 package.targets.removeAll { !linux.contains($0.name) }
 package.products.removeAll { !linuxProducts.contains($0.name) }
+#if os(Windows)
+// noodled names HubCompanions for Linux only, but the product must still exist.
+package.products.append(.library(name: "HubCompanions", targets: ["HubCore"]))
+#endif
 #endif
