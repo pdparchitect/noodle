@@ -8,6 +8,7 @@ All notable changes to Noodle are documented here, following
 
 ### Added
 
+- A bot is told when Edit Bot gives it a computer or browser, or takes one away, and is woken to hear it, so it knows to use it or to stop, rather than finding out on its own later.
 - Choose **Set Away…** from the Noodle menu to tell the bots on this Mac when you’ll be back and leave a note. While you’re away they can still send messages, and new calls are unavailable until you return.
 - Press Command-Return or Control-Return to send immediately. In a group, this applies to the bots you mention.
 - A Noodle Server on Linux shows a computer's desktop live, as a Noodle Hub on a Mac does, when Noodle Computer on that server runs it.

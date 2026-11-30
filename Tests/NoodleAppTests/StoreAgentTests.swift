@@ -301,6 +301,32 @@ import XCTest
         XCTAssertEqual(f.runtime.factory.processes.count, 1)
     }
 
+    /// A bot given a computer in Edit Bot is woken to hear it, and again when it is taken away; saving its other
+    /// settings alone tells it nothing.
+    func testABotIsWokenWhenEditBotChangesItsComputers() async throws {
+        let f = try fixture(), computerID = UUID()
+        var computers = ComputerAssignments()
+        computers.computers = [.init(id: computerID, name: "Build box", kind: "SSH", state: "Running", symbol: "server.rack")]
+        try computers.save(root: f.repository.rootURL)
+        try f.store.computers.reloadAssignments()
+        let backstory = try f.repository.loadAgentBackstory(f.a)
+
+        XCTAssertTrue(update(f, backstory: backstory, computers: [computerID]), f.store.errorMessage ?? "")
+        await f.runtime.runtime.settleWakes()
+        var notes = try f.repository.listWakes(agentID: f.a.id).due.map(\.note)
+        XCTAssertEqual(notes.count, 1)
+        XCTAssertTrue(notes.first?.contains("You were given the computer Build box (SSH).") == true, "\(notes)")
+
+        XCTAssertTrue(update(f, backstory: backstory, computers: [computerID]), f.store.errorMessage ?? "")
+        await f.runtime.runtime.settleWakes()
+        XCTAssertEqual(try f.repository.listWakes(agentID: f.a.id).due, [], "The same computers say nothing")
+
+        XCTAssertTrue(update(f, backstory: backstory, computers: []), f.store.errorMessage ?? "")
+        await f.runtime.runtime.settleWakes()
+        notes = try f.repository.listWakes(agentID: f.a.id).due.map(\.note)
+        XCTAssertTrue(notes.first?.contains("You no longer have the computer Build box") == true, "\(notes)")
+    }
+
     func testAddingComputerAfterMessageCanRecoverFromFailedStopWithoutLosingWork() throws {
         let f = try fixture(), computerID = UUID()
         var computers = ComputerAssignments()

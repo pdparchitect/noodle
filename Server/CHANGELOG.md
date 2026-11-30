@@ -5,6 +5,7 @@
 ### Added
 
 - `noodlectl`, the admin's tool, comes with the server on Linux and `noodled setup` installs it. `noodlectl invite` does what `noodled invite` does, and `noodlectl computers list`, `lend <computer> --to <user>` and `return <computer>` hand computers Noodle Computer keeps on the server, such as an SSH computer added with `ncomputerctl add`, to people and take them back.
+- A bot is told when its person gives it a computer, or takes one away or deletes it, and is woken to hear it.
 - `heartbeat` in `noodled.yaml` sets how many minutes a bot with nothing to do waits before checking on its work, as Settings does in Noodle Hub, or `heartbeat: off` stops it. It stays every 30 minutes otherwise.
 - `limits` in `noodled.yaml`, on Linux, sets how much memory and how many processes all bots together may use, as a size such as `8G` or a share of the machine such as `75%`; each plan can set its own `limits` for each person on it, with all their bots, which can only be tighter. There are none unless you set them. The service comes with `Delegate=memory pids` for this; a service installed before needs it added.
 - `noodled setup` works on Linux beyond Ubuntu and Debian: it installs bubblewrap, and Node.js for the harnesses it installs, with dnf, zypper or pacman, and says where to get msquic where it cannot install it, such as from the AUR on Arch Linux.

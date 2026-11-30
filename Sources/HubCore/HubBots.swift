@@ -140,6 +140,9 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         }
         computers?.onAssignmentsChange = { [weak self] in self?.toolBroker?.synchronizeSkills() }
         browsers?.onAssignmentsChange = { [weak self] in self?.toolBroker?.synchronizeSkills() }
+        // A bot given a computer or browser, or losing one, is woken to hear it, as Noodle on the Mac does.
+        computers?.onNote = { [weak self] bot, note in self?.tell(bot, note) }
+        browsers?.onNote = { [weak self] bot, note in self?.tell(bot, note) }
         clearAbandonedUploads()
     }
 
@@ -209,6 +212,11 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
                 await self.checkForChangesInBackground()
             }
         }
+    }
+
+    /// Wakes a bot with a note from the Hub; a busy one hears it once free.
+    func tell(_ bot: UUID, _ note: String) {
+        runtime.wake(bot, note: note, repository: repository)
     }
 
     /// Asks each bot to stop a computer it started and then left running unused.
