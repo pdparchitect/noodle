@@ -209,7 +209,7 @@ public struct ComputerClient: Sendable {
         if let name, let id = UUID(uuidString: name) { return id }
         let computers = try await transport(ComputerRequest(.list)).checked().computers ?? []
         if let name {
-            let matches = computers.filter { $0.name.caseInsensitiveCompare(name) == .orderedSame }
+            let matches = computers.filter { Self.sameName($0.name, name) }
             guard matches.count == 1 else {
                 throw ComputerBridgeError(matches.isEmpty ? "No computer named \(name). Run list." : "Several computers are named \(name). Use an ID from list.")
             }
@@ -220,6 +220,16 @@ public struct ComputerClient: Sendable {
             throw ComputerBridgeError("Choose a computer with --computer: " + computers.map { "\($0.name) (\($0.id.uuidString))" }.joined(separator: ", ") + ".")
         }
         return computers[0].id
+    }
+
+    /// Whether two names are the same, whatever case or kind of apostrophe and quote they were typed with: one named on
+    /// a Mac or a phone has typographic ones (James’s), which a terminal does not type.
+    static func sameName(_ one: String, _ other: String) -> Bool {
+        func plain(_ name: String) -> String {
+            name.replacingOccurrences(of: "[’‘ʼ´`]", with: "'", options: .regularExpression)
+                .replacingOccurrences(of: "[“”]", with: "\"", options: .regularExpression)
+        }
+        return plain(one).caseInsensitiveCompare(plain(other)) == .orderedSame
     }
 
     private func request(_ operation: ComputerOperation, options: [String: Any]) throws -> ComputerRequest {
