@@ -91,10 +91,36 @@ enum PreviewPicture {
         let deadline = ContinuousClock.now + .seconds(8)
         while !Task.isCancelled, ContinuousClock.now < deadline {
             if let frame = try? await surface.frame(), isUseful(frame.pixels, width: frame.width, height: frame.height),
-               let picture = JPEG.encode(frame.pixels, width: frame.width, height: frame.height, stride: frame.width * 4, quality: 90) {
+               let picture = card(frame.pixels, width: frame.width, height: frame.height) {
                 return picture
             }
             try? await Task.sleep(for: .milliseconds(250))
+        }
+        return nil
+    }
+
+    /// What a card carries at most, as on the Mac, where the wire takes no more.
+    static let limit = 512_000
+
+    /// The screen as a card: the largest of 1440, 1080 and 720 pixels across its longer side, no larger than it is,
+    /// that fits the limit, at the best quality that does, as the Mac makes it.
+    static func card(_ pixels: [UInt8], width: Int, height: Int) -> Data? {
+        for side in [1440, 1080, 720] {
+            let scale = min(1, Double(side) / Double(max(width, height)))
+            let (toWidth, toHeight) = (max(1, Int(Double(width) * scale)), max(1, Int(Double(height) * scale)))
+            var smaller = pixels
+            if (toWidth, toHeight) != (width, height) {
+                smaller = [UInt8](repeating: 0, count: toWidth * toHeight * 4)
+                pixels.withUnsafeBufferPointer { from in
+                    smaller.withUnsafeMutableBufferPointer { to in
+                        nc_bgrx_shrink(from.baseAddress, Int32(width), Int32(height), Int32(width * 4), to.baseAddress, Int32(toWidth), Int32(toHeight))
+                    }
+                }
+            }
+            for quality in [92, 85] {
+                if let picture = JPEG.encode(smaller, width: toWidth, height: toHeight, stride: toWidth * 4, quality: quality),
+                   picture.count <= limit { return picture }
+            }
         }
         return nil
     }

@@ -204,3 +204,24 @@ void nc_rgb_to_bgrx(const uint8_t *rgb, uint8_t *bgrx, size_t count) {
         bgrx[3] = 255;
     }
 }
+
+void nc_bgrx_shrink(const uint8_t *from, int width, int height, int stride, uint8_t *to, int toWidth, int toHeight) {
+    for (int y = 0; y < toHeight; y++) {
+        int top = (int)((long)y * height / toHeight), bottom = (int)((long)(y + 1) * height / toHeight);
+        if (bottom <= top) bottom = top + 1;
+        for (int x = 0; x < toWidth; x++) {
+            int left = (int)((long)x * width / toWidth), right = (int)((long)(x + 1) * width / toWidth);
+            if (right <= left) right = left + 1;
+            unsigned long sum[3] = {0, 0, 0}, count = 0;
+            for (int row = top; row < bottom; row++) {
+                const uint8_t *pixel = from + (size_t)row * stride + (size_t)left * 4;
+                for (int column = left; column < right; column++, pixel += 4) {
+                    sum[0] += pixel[0]; sum[1] += pixel[1]; sum[2] += pixel[2];
+                    count++;
+                }
+            }
+            uint8_t *out = to + ((size_t)y * toWidth + x) * 4;
+            out[0] = (uint8_t)(sum[0] / count); out[1] = (uint8_t)(sum[1] / count); out[2] = (uint8_t)(sum[2] / count); out[3] = 255;
+        }
+    }
+}

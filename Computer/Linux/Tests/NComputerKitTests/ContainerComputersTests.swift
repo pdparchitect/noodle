@@ -262,6 +262,61 @@ import XCTest
         XCTAssertEqual(after, "Stopped")
     }
 
+    /// A person watching has the computer to themselves, as on the Mac: bots cannot stop it, are not nudged to stop
+    /// it, and their shells idle meanwhile stay open.
+    func testWhileAPersonWatchesBotsLeaveTheComputerAlone() async throws {
+        let computers = try LinuxComputers(data: data, containers: StandInContainers())
+        var clock = Date()
+        computers.now = { clock }
+        let made = try await create(computers)
+        var start = ComputerRequest(.start, computerID: made.id)
+        start.agentID = UUID()
+        _ = try await computers.handle(start, peer: peer)
+        var open = start
+        open.operation = .terminalOpen
+        let opened = try await computers.handle(open, peer: peer).terminalID
+        let terminal = try XCTUnwrap(opened)
+
+        var fds: [Int32] = [0, 0]
+        XCTAssertEqual(socketpair(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0, &fds), 0)
+        let companion = SurfaceSocket(fd: fds[0], held: true), viewer = SurfaceSocket(fd: fds[1])
+        let answer = await computers.surface(ComputerRequest(.surfaceStream, computerID: made.id), peer: peer, socket: companion)
+        XCTAssertNil(answer.error)
+        companion.start(with: try JSONEncoder().encode(answer))
+        var frames = viewer.frames.makeAsyncIterator()
+        _ = await frames.next()
+        _ = await frames.next()
+
+        var stop = start
+        stop.operation = .stop
+        do {
+            _ = try await computers.handle(stop, peer: peer)
+            XCTFail("A bot stopped it while a person watched")
+        } catch { XCTAssertEqual(error.localizedDescription, "A person is using this computer right now. Try again when they're done.") }
+
+        clock = clock.addingTimeInterval(7 * 60 * 60)
+        await computers.sweep()
+        let nudges = try await computers.handle(ComputerRequest(.idle), peer: peer).idle ?? []
+        XCTAssertEqual(nudges.count, 0, "Not nudged to stop it")
+        var read = start
+        read.operation = .terminalRead
+        read.terminalID = terminal
+        read.offset = 0
+        _ = try await computers.handle(read, peer: peer)  // Still open.
+        viewer.close()
+    }
+
+    /// An edit changes what it names; a description it leaves out stays, as on the Mac.
+    func testAnEditKeepsWhatItLeavesOut() async throws {
+        let computers = try LinuxComputers(data: data, containers: StandInContainers())
+        let made = try await create(computers)
+        var update = ComputerRequest(.update, computerID: made.id)
+        update.computer = ComputerDraft(name: "Renamed")
+        let edited = try await computers.handle(update, peer: peer).computers?.first
+        XCTAssertEqual(edited?.name, "Renamed")
+        XCTAssertEqual(edited?.description, "For builds")
+    }
+
     /// A computer with no desktop is shown live as the bot's terminal, drawn as the Mac draws it, and what the person
     /// types goes to it.
     func testAShellIsShownLiveAsTheBotsTerminal() async throws {

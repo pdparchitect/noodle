@@ -22,6 +22,9 @@ int nc_h264_encode(nc_h264 *encoder, const uint8_t *bgrx, int stride, int force_
 int nc_jpeg_encode(const uint8_t *bgrx, int width, int height, int stride, int quality, uint8_t **out, unsigned long *size);
 void nc_jpeg_free(uint8_t *data);
 
+/// BGRX pixels made smaller, each a box average of the pixels it covers.
+void nc_bgrx_shrink(const uint8_t *from, int width, int height, int stride, uint8_t *to, int toWidth, int toHeight);
+
 /// RGB pixels, three bytes each, as BGRX, four bytes each with X set, for `count` pixels.
 void nc_rgb_to_bgrx(const uint8_t *rgb, uint8_t *bgrx, size_t count);
 

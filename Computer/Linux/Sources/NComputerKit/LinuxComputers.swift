@@ -193,7 +193,7 @@ import SurfaceWire
             var response = ComputerResponse()
             response.idle = notices + idle.due(for: peer, at: now()) { id in
                 guard runs[id] != nil, let computer = try? served().first(where: { $0.id == id }) else { return nil }
-                return .init(name: computer.name, watched: false)
+                return .init(name: computer.name, watched: isWatched(id))
             }
             notices = []
             return response
@@ -241,7 +241,8 @@ import SurfaceWire
         case .update:
             guard let draft = request.computer else { throw ComputerBridgeError("Missing computer details.") }
             computer.name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
-            computer.description = draft.description
+            // What the edit leaves out stays as it is.
+            if let description = draft.description { computer.description = description }
             var appearance = computer.appearance ?? ComputerAppearance()
             if let symbol = draft.symbol { appearance.iconSymbol = symbol }
             if let colour = draft.colour { appearance.iconColour = colour }
@@ -262,6 +263,8 @@ import SurfaceWire
             failed[id] = nil
             return .init()
         case .stop:
+            // A person using the computer live keeps it running until they close the view.
+            if isWatched(id) { throw ComputerBridgeError("A person is using this computer right now. Try again when they're done.") }
             await stop(id)
             if computer.kind == .windows { await windows?.stop(in: library.directory(for: id)) }
             idle.stopped(id)
@@ -297,8 +300,7 @@ import SurfaceWire
             throw ComputerBridgeError("Computer is stopped. Start it first, as with computer start --computer \(id.uuidString).")
         }
         // A person using the computer live has it to themselves until they close the view.
-        if streamers.values.contains(where: { $0.computer == id && $0.streamer.isWatched }),
-           [.terminalOpen, .terminalWrite, .terminalResize, .fileUpload, .fileDownload].contains(request.operation) {
+        if isWatched(id), [.terminalOpen, .terminalWrite, .terminalResize, .fileUpload, .fileDownload].contains(request.operation) {
             throw ComputerBridgeError("A person is using this computer right now. Try again when they're done.")
         }
         if request.operation.isFileTransfer {
@@ -315,7 +317,7 @@ import SurfaceWire
         }
         switch request.operation {
         case .terminalOpen:
-            await terminals.sweep(at: now(), watched: { _ in false })
+            await terminals.sweep(at: now(), watched: { [weak self] in self?.isWatched($0) ?? false })
             try terminals.checkRoom(on: id)
             let shell = try await run.openShell()
             guard runs[id] === run else {
@@ -376,7 +378,7 @@ import SurfaceWire
     /// Closes agents' shells left idle, as Noodle Computer does every five minutes.
     public func sweep() async {
         prune()
-        await terminals.sweep(at: now(), watched: { _ in false })
+        await terminals.sweep(at: now(), watched: { [weak self] in self?.isWatched($0) ?? false })
     }
 
     // MARK: Running
@@ -630,6 +632,9 @@ import SurfaceWire
             })
         }
     }
+
+    /// Whether a person is watching computer `id` live, which keeps bots off it.
+    private func isWatched(_ id: UUID) -> Bool { streamers.values.contains { $0.computer == id && $0.streamer.isWatched } }
 
     private func streamer(_ key: String, computer: UUID, make: () -> DesktopStreamer) -> DesktopStreamer {
         if let existing = streamers[key] { return existing.streamer }

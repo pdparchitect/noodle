@@ -23,7 +23,7 @@ import XCTest
         try? FileManager.default.removeItem(at: data)
     }
 
-    private func create(_ computers: LinuxComputers, name: String = "Build box") async throws -> RemoteComputer {
+    private func create(_ computers: LinuxComputers, name: String = " Build box ") async throws -> RemoteComputer {
         var request = ComputerRequest(.create)
         request.computer = ComputerDraft(template: "windows", name: name, description: "Visual Studio", symbol: "pc", colour: 1)
         let made = try await computers.handle(request, peer: peer).computers?.first
