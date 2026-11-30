@@ -290,6 +290,7 @@ import NoodleCore
     /// Takes a computer back from whoever has it, and from their bots; Noodle Computer keeps it, nobody's.
     public func takeBack(_ computer: String) async throws -> RemoteComputer {
         let (found, _) = try await named(computer)
+        let before = registry
         var next = registry
         next.computers.removeAll { $0.id == found.id }
         for key in next.agents.keys { next.agents[key]?.remove(found.id) }
@@ -297,6 +298,7 @@ import NoodleCore
         registry = next
         access.setOwner(nil, ofComputer: found.id)
         publish()
+        tell(changedFrom: before)
         var request = ComputerRequest(.setOwner, computerID: found.id)
         request.owner = nil
         _ = try? await call(request).checked()
