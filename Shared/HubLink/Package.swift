@@ -26,6 +26,7 @@ let package = Package(
                 linkerSettings: [.linkedLibrary("bcrypt", .when(platforms: [.windows]))]),
         .target(name: "HubLink", dependencies: ["HubWire", .product(name: "X509", package: "swift-certificates"),
                                                 .product(name: "Surface", package: "Surface"),
+                                                .product(name: "SurfaceWire", package: "Surface"),
                                                 .product(name: "PushWire", package: "Wire"),
                                                 .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux, .windows])),
                                                 .target(name: "CNoodleQUIC", condition: .when(platforms: [.linux, .windows]))]),

@@ -1,5 +1,3 @@
-// The relay needs the Surface video module, which only Apple platforms have so far.
-#if canImport(Surface)
 import HubCore
 import HubLink
 import SurfaceWire
@@ -13,4 +11,3 @@ public struct SurfaceLiveView: HubLiveView {
 
     public func relay(to stream: any LinkServerStream) { LinkSurface.relay(socket, to: stream) }
 }
-#endif

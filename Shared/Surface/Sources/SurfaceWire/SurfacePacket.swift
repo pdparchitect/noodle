@@ -1,4 +1,6 @@
+#if canImport(CoreGraphics)
 import CoreGraphics
+#endif
 import Foundation
 
 /// One encoded H.264 frame of a surface: what a companion sends and a viewer shows. A key frame

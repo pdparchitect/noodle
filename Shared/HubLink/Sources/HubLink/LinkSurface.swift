@@ -1,5 +1,5 @@
-#if canImport(Surface)
 import Foundation
+import SurfaceWire
 
 /// What travels on a surface's channel: `surfaceOpened` as JSON first, a game's controls if it
 /// has any, then video as binary packets with the companion's status among them, and the
@@ -58,4 +58,3 @@ public enum LinkSurface {
         }
     }
 }
-#endif

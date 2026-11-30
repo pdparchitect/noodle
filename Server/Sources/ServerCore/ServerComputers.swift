@@ -18,7 +18,10 @@ enum ServerComputers {
             // Looked up for each call, so ncomputerd can be installed after the server started.
             let provider = try user(named: account)
             return try await ComputerConnection.call(request, socket: socket) { try ComputerConnection.authenticatePeer($0, users: [provider]) }
-        }, openSurface: { _ in throw LinkError("This Hub cannot show computers live yet.") })
+        }, openSurface: { request in
+            let provider = try user(named: account)
+            return try await ComputerConnection.openSurface(request, socket: socket) { try ComputerConnection.authenticatePeer($0, users: [provider]) }
+        })
     }
 
     /// The account Noodle Computer runs as, by its name.

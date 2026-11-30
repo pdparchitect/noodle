@@ -302,11 +302,6 @@ extension HubComputers: HubComputing {
     }
 
     public func liveView(computer: UUID, terminal: UUID?, bot: UUID, for user: HubUser) async throws -> any HubLiveView {
-        #if canImport(Surface)
         SurfaceLiveView(socket: try await openSurface(computer: computer, terminal: terminal, bot: bot, for: user))
-        #else
-        try owned(computer, by: user)
-        throw LinkError("This Hub cannot show computers live yet.")
-        #endif
     }
 }

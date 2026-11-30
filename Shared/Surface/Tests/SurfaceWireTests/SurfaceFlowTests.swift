@@ -1,4 +1,4 @@
-@testable import Surface
+@testable import SurfaceWire
 import XCTest
 
 /// Live video over a simulated link of a given speed: frames leave one after another and arrive
