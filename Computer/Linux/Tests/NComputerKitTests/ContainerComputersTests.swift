@@ -5,8 +5,9 @@ import Foundation
 import XCTest
 @testable import NComputerKit
 
-/// Linux container computers as ncomputerd's clients see them: the Mac's Shell, offered where this machine can run
-/// it, made for whoever asks and ready once made, as on the Mac. A stand-in host takes Cloud Hypervisor's place.
+/// Linux container computers as ncomputerd's clients see them: the Mac's Desktop and Shell, offered where this machine
+/// can run them, made for whoever asks and ready once made, as on the Mac. A stand-in host takes Cloud Hypervisor's
+/// place.
 @MainActor final class ContainerComputersTests: XCTestCase {
     private var data: URL!
     private let peer = "uid:1000"
@@ -26,13 +27,14 @@ import XCTest
         return try XCTUnwrap(made)
     }
 
-    func testTheShellIsOfferedBesideWindowsAsTheMacOffersIt() async throws {
+    func testTheDesktopAndShellAreOfferedBesideWindowsAsTheMacOffersThem() async throws {
         let computers = try LinuxComputers(data: data, containers: StandInContainers())
         let templates = try await computers.handle(ComputerRequest(.templates), peer: peer).templates
+        XCTAssertEqual(templates?.map(\.id), ContainerRegistry.bundled.templates.map(\.id))
+        XCTAssertEqual(Set(templates?.map(\.id) ?? []), ["desktop", "shell"])
         let shell = try XCTUnwrap(ContainerRegistry.bundled.templates.first { $0.id == "shell" })
-        XCTAssertEqual(templates?.map(\.id), ["shell"])
-        XCTAssertEqual(templates?.first?.name, shell.name)
-        XCTAssertEqual(templates?.first?.description, shell.description)
+        XCTAssertEqual(templates?.first { $0.id == "shell" }?.name, shell.name)
+        XCTAssertEqual(templates?.first { $0.id == "shell" }?.description, shell.description)
 
         let unable = StandInContainers()
         unable.problem = "This machine has no KVM."
@@ -44,6 +46,9 @@ import XCTest
         let withWindows = try LinuxComputers(data: data, windows: StandInWindowsHost(), containers: unable)
         let offered = try await withWindows.handle(ComputerRequest(.templates), peer: peer).templates
         XCTAssertEqual(offered?.map(\.id), ["windows"], "What it can run, without what it cannot")
+        let both = try LinuxComputers(data: data, windows: StandInWindowsHost(), containers: StandInContainers())
+        let all = try await both.handle(ComputerRequest(.templates), peer: peer).templates
+        XCTAssertEqual(all?.map(\.id), ["windows", "desktop", "shell"])
         do {
             _ = try await create(elsewhere)
             XCTFail("Made where it cannot run")
@@ -127,12 +132,15 @@ import XCTest
         XCTAssertEqual(leftovers, [])
     }
 
-    /// The Desktop waits until it is known to run here without a screen.
-    func testOnlyTheShellIsMadeForNow() async throws {
+    func testADesktopIsMadeAsTheMacMakesIt() async throws {
         let computers = try LinuxComputers(data: data, containers: StandInContainers())
+        let made = try await create(computers, template: "desktop")
+        let kept = try XCTUnwrap(try computers.library.load().first { $0.id == made.id })
+        XCTAssertTrue(kept.hasDesktop)
+        XCTAssertEqual(kept.memoryGiB, ContainerRegistry.bundled.templates.first { $0.id == "desktop" }?.defaultMemoryGiB)
         do {
-            _ = try await create(computers, template: "desktop")
-            XCTFail("Made a desktop")
+            _ = try await create(computers, template: "kali")
+            XCTFail("Made a kind the catalogue does not have")
         } catch { XCTAssertEqual(error.localizedDescription, "This Noodle Computer does not make that kind of computer.") }
     }
 }

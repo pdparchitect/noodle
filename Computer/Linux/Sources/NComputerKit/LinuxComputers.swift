@@ -97,9 +97,8 @@ import NIOCore
         description: "Windows 11 Pro for Arm, with PowerShell for bots. The first one downloads Windows from Microsoft (about 5 GB) and installs it, which takes a while.",
         symbol: "pc")
 
-    /// The Linux computers clients make here: the Mac's Shell. Its Desktop waits until it is known to run here without
-    /// a screen.
-    static var containerTemplates: [ComputerTemplate] { ContainerRegistry.bundled.templates.filter { $0.type == .shell } }
+    /// The Linux computers clients make here: the Mac's own catalogue, its Desktop and Shell.
+    static var containerTemplates: [ComputerTemplate] { ContainerRegistry.bundled.templates }
 
     /// What this provider does, so a client asks only for that: no live views yet.
     static var capabilities: ComputerCapabilities {

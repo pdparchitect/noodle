@@ -62,4 +62,15 @@ final class ContainerMachineTests: XCTestCase {
         XCTAssertTrue(ContainerNetwork.isOwnTAP(name))
         XCTAssertFalse(ContainerNetwork.isOwnTAP("czt0123456789"))
     }
+
+    /// There is no GPU under Cloud Hypervisor: a Desktop's X server draws into memory, through the image's own hook
+    /// for its server's configuration, and people and bots see and use it through its surface, as on the Mac.
+    func testADesktopDrawsIntoMemoryWithoutAGPU() {
+        let configuration = ContainerDesktop.xorgConfiguration
+        XCTAssertTrue(configuration.contains(#"Driver "dummy""#))
+        XCTAssertTrue(configuration.contains(#"Option "AutoAddDevices" "false""#), "No udev and no input devices: input comes through the surface")
+        XCTAssertTrue(configuration.contains(#"Modes "1920x1080""#))
+        XCTAssertFalse(configuration.contains("InputDevice \""), "No device to wait for")
+        XCTAssertEqual(ContainerDesktop.configurationPath, "/etc/desktop/xorg.conf")
+    }
 }

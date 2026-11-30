@@ -130,6 +130,48 @@ enum ContainerNetwork {
     }
 }
 
+/// A Desktop under Cloud Hypervisor, which gives a machine no GPU: its X server draws into memory instead, set up
+/// through the image's own hook for its server's configuration. People and bots see and use it through the image's
+/// desktop surface over vsock, as on the Mac, which sends input through XTest, so it needs no input devices either.
+enum ContainerDesktop {
+    static let configurationPath = "/etc/desktop/xorg.conf"
+
+    static let xorgConfiguration = """
+        Section "ServerFlags"
+            Option "AutoAddDevices" "false"
+            Option "AutoEnableDevices" "false"
+        EndSection
+        Section "Device"
+            Identifier "memory"
+            Driver "dummy"
+            VideoRam 65536
+        EndSection
+        Section "Monitor"
+            Identifier "monitor"
+            HorizSync 5.0-1000.0
+            VertRefresh 5.0-200.0
+            Modeline "1920x1080" 173.00 1920 2048 2248 2576 1080 1083 1088 1120 -hsync +vsync
+            Modeline "1440x900" 106.50 1440 1528 1672 1904 900 903 909 934 -hsync +vsync
+            Modeline "1280x800" 83.50 1280 1352 1480 1680 800 803 809 831 -hsync +vsync
+        EndSection
+        Section "Screen"
+            Identifier "screen"
+            Device "memory"
+            Monitor "monitor"
+            DefaultDepth 24
+            SubSection "Display"
+                Depth 24
+                Modes "1920x1080" "1440x900" "1280x800"
+            EndSubSection
+        EndSection
+        Section "ServerLayout"
+            Identifier "layout"
+            Screen "screen"
+        EndSection
+
+        """
+}
+
 /// Runs Linux computers as Noodle Computer does on the Mac, each its own small virtual machine from the same images
 /// and disks, here under Cloud Hypervisor and KVM through the same Containerization.
 @MainActor public final class CloudHypervisorContainers: ContainerHost {
@@ -203,7 +245,8 @@ enum ContainerNetwork {
         let state = try await ContainerImages.prepareImage(computer: computer, directory: folder, cache: cache, previous: nil) { label, transfer in
             var text = label
             if let transfer, transfer.expected > 0 { text += " \(min(100, Int(transfer.received * 100 / transfer.expected)))%" }
-            await MainActor.run { progress(text) }
+            let said = text
+            await MainActor.run { progress(said) }
         }
         guard let state else { throw ComputerBridgeError("The computer image could not be prepared.") }
         try state.activate(in: folder)
@@ -278,6 +321,8 @@ enum ContainerNetwork {
     var onStop: ((Task<Void, Never>) -> Void)?
     private var stopped = false
     private var watch: Task<Void, Never>?
+    /// A Desktop's supervisor, the image's /init.
+    private var desktop: LinuxProcess?
 
     private init(pod: LinuxPod, guest: LinuxProcessConfiguration) {
         self.pod = pod
@@ -292,6 +337,7 @@ enum ContainerNetwork {
         let layers = state.directory(in: folder)
         let image = try JSONDecoder().decode(ContainerizationOCI.Image.self, from: Data(contentsOf: layers.appendingPathComponent("ImageConfig.json")))
         let guest = image.config.map { LinuxProcessConfiguration(from: $0) } ?? LinuxProcessConfiguration()
+        if computer.hasDesktop { try ContainerImages.requireNativeDesktop(labels: image.config?.labels) }
         let manager = try CHVirtualMachineManager(
             kernel: Kernel(path: kernel, platform: .linuxArm),
             initialFilesystem: .block(format: "ext4", source: ContainerImages.initDisk(in: cache).path, destination: "/", options: ["ro"]),
@@ -338,6 +384,7 @@ enum ContainerNetwork {
                 try await process.delete()
                 guard status.exitCode == 0 else { throw ComputerBridgeError("Could not configure the computer's DNS.") }
             }
+            if computer.hasDesktop { machine.desktop = try await launchDesktop(in: pod, guest: guest) }
         } catch {
             try? await pod.stop()
             throw ComputerBridgeError("The computer did not start: \(error.localizedDescription)\n\(output.text())")
@@ -349,6 +396,36 @@ enum ContainerNetwork {
             machine.onEnd?()
         }
         return machine
+    }
+
+    /// Starts a Desktop's supervisor, as root as on the Mac, once its X server is told to draw into memory; returns
+    /// once the desktop says it is ready.
+    private static func launchDesktop(in pod: LinuxPod, guest: LinuxProcessConfiguration) async throws -> LinuxProcess {
+        let output = ComputerOutput()
+        let configure = try await pod.execInContainer("workspace", processID: "desktop-configuration") { config in
+            config.arguments = ["/bin/sh", "-c", "mkdir -p \"${2%/*}\" && printf '%s' \"$1\" > \"$2\"", "noodle-desktop",
+                                ContainerDesktop.xorgConfiguration, ContainerDesktop.configurationPath]
+            config.stdout = output
+            config.stderr = output
+        }
+        try await configure.start()
+        let configured = try await configure.wait(timeoutInSeconds: 10)
+        try await configure.delete()
+        guard configured.exitCode == 0 else { throw ComputerBridgeError("Could not set up the desktop's display.\n\(output.text())") }
+        let process = try await pod.execInContainer("workspace", processID: "desktop") { config in
+            config.arguments = ["/init"]
+            config.environmentVariables = guest.environmentVariables
+            config.stdout = output
+            config.stderr = output
+        }
+        try await process.start()
+        for _ in 0..<60 {
+            if output.text().contains("[desktop] ready") { return process }
+            try await Task.sleep(for: .milliseconds(500))
+        }
+        try? await process.kill(.kill)
+        try? await process.delete()
+        throw ComputerBridgeError("The Linux desktop did not start.\n" + output.text())
     }
 
     func openShell() async throws -> any ComputerShell {
@@ -417,8 +494,13 @@ enum ContainerNetwork {
         guard !stopped else { return }
         stopped = true
         watch?.cancel()
-        let pod = pod
+        let pod = pod, desktop = desktop
         let task = Task {
+            if let desktop {
+                try? await desktop.kill(.term)
+                if (try? await desktop.wait(timeoutInSeconds: 3)) == nil { try? await desktop.kill(.kill) }
+                try? await desktop.delete()
+            }
             try? await pod.killContainer("workspace", signal: .term)
             if (try? await pod.waitContainer("workspace", timeoutInSeconds: 5)) == nil {
                 try? await pod.killContainer("workspace", signal: .kill)
