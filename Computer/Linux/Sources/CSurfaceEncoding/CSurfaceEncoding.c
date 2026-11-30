@@ -195,3 +195,12 @@ void nc_terminal_draw(const uint32_t *codes, int columns, int rows, uint8_t *bgr
         }
     }
 }
+
+void nc_rgb_to_bgrx(const uint8_t *rgb, uint8_t *bgrx, size_t count) {
+    for (size_t i = 0; i < count; i++, rgb += 3, bgrx += 4) {
+        bgrx[0] = rgb[2];
+        bgrx[1] = rgb[1];
+        bgrx[2] = rgb[0];
+        bgrx[3] = 255;
+    }
+}

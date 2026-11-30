@@ -70,9 +70,12 @@ for name in options.clients {
 let computers: LinuxComputers
 do {
     computers = try MainActor.assumeIsolated {
-        // Linux computers' virtual machines keep their sockets beside ncomputerd's own.
-        let machines = options.socket.deletingLastPathComponent().appendingPathComponent("ncomputerd-vms", isDirectory: true)
-        return try LinuxComputers(data: options.data, windows: QEMUWindows(data: options.data),
+        // Linux computers' virtual machines keep their sockets beside ncomputerd's own, and Windows' screens are
+        // written there too while someone watches, in memory rather than on disk.
+        let runtime = options.socket.deletingLastPathComponent()
+        let machines = runtime.appendingPathComponent("ncomputerd-vms", isDirectory: true)
+        let screens = runtime.appendingPathComponent("ncomputerd-screens", isDirectory: true)
+        return try LinuxComputers(data: options.data, windows: QEMUWindows(data: options.data, screens: screens),
                                   containers: CloudHypervisorContainers(data: options.data, runtime: machines, networking: networking))
     }
 } catch {

@@ -306,6 +306,7 @@ import XCTest
     func isRunning(in folder: URL) -> Bool { false }
     func connect(in folder: URL) async throws -> WindowsAgent { throw CancellationError() }
     func stop(in folder: URL) async {}
+    func screen(in folder: URL) -> (any WindowsScreen)? { nil }
 }
 
 /// A Desktop image's desktop-surface helper in a test: a 160x120 screen of stripes, every frame the whole of it.

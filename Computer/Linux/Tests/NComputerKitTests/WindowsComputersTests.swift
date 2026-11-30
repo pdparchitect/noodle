@@ -2,6 +2,8 @@ import ComputerBridge
 import ComputerCore
 import ComputerService
 import ComputerServiceTesting
+import ComputerContainers
+import SurfaceWire
 import Foundation
 import XCTest
 @testable import NComputerKit
@@ -117,6 +119,42 @@ import XCTest
         XCTAssertEqual(host.stopped, 1)
         _ = try await computers.handle(start, peer: peer)
         XCTAssertEqual(host.started, 1)
+    }
+
+    /// A person sees Windows' screen live, from the machine's own display, and what they do reaches it; bots wait
+    /// meanwhile, as for a Desktop.
+    func testWindowsIsShownLiveFromItsScreen() async throws {
+        let host = StandInWindows()
+        let computers = try LinuxComputers(data: data, windows: host)
+        let made = try await create(computers)
+        try await waitUntil { host.isInstalling }
+        host.finish()
+        try await waitUntil { try await computers.handle(ComputerRequest(.list), peer: self.peer).computers?.first?.state == "Running" }
+
+        var fds: [Int32] = [0, 0]
+        XCTAssertEqual(socketpair(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0, &fds), 0)
+        let companion = SurfaceSocket(fd: fds[0], held: true), viewer = SurfaceSocket(fd: fds[1])
+        let opened = await computers.surface(ComputerRequest(.surfaceStream, computerID: made.id), peer: peer, socket: companion)
+        XCTAssertNil(opened.error)
+        companion.start(with: try JSONEncoder().encode(opened))
+        var frames = viewer.frames.makeAsyncIterator()
+        _ = await frames.next()  // The answer.
+        let next = await frames.next()
+        let packet = try XCTUnwrap(SurfacePacket.decode(try XCTUnwrap(next))?.first)
+        XCTAssertTrue(packet.keyFrame)
+        XCTAssertEqual(packet.width, 160)
+        XCTAssertEqual(packet.height, 120)
+
+        viewer.send(SurfaceControl.input(.text("hi")).encoded)
+        try await waitUntil { host.screen.applied == [.text("hi")] }
+
+        var open = ComputerRequest(.terminalOpen, computerID: made.id)
+        open.agentID = UUID()
+        do {
+            _ = try await computers.handle(open, peer: peer)
+            XCTFail("A bot used Windows while a person watched")
+        } catch { XCTAssertEqual(error.localizedDescription, "A person is using this computer right now. Try again when they're done.") }
+        viewer.close()
     }
 
     func testAnInstallationThatFailsSaysWhy() async throws {
@@ -271,6 +309,9 @@ import XCTest
         if running.removeValue(forKey: folder) != nil { stopped += 1 }
     }
 
+    let screen = StandInScreen()
+    func screen(in folder: URL) -> (any WindowsScreen)? { running[folder] == nil ? nil : screen }
+
     private func boot(_ folder: URL) async throws -> WindowsAgent {
         let agent = WindowsAgent()
         let storage = storage
@@ -308,4 +349,13 @@ import XCTest
         func append(_ channel: UInt32, _ data: Data) { lock.withLock { writing[channel]?.data.append(data) } }
         func end(_ channel: UInt32) { lock.withLock { if let file = writing.removeValue(forKey: channel) { kept[file.path] = file.data } } }
     }
+}
+
+/// Windows' screen in a test: a still picture, and what a person did to it.
+@MainActor private final class StandInScreen: WindowsScreen {
+    private(set) var applied: [SurfaceInput] = []
+    func capture() async throws -> DesktopSurfaceConnection.Frame? {
+        DesktopSurfaceConnection.Frame(width: 160, height: 120, pixels: [UInt8](repeating: 0x80, count: 160 * 120 * 4), changed: true)
+    }
+    func apply(_ input: SurfaceInput) async throws { applied.append(input) }
 }

@@ -958,7 +958,9 @@ extension WindowsComputer: ComputerRuntime {
 struct WindowsKindBehavior: ComputerKindBehavior {
     let capabilities = ComputerKindCapabilities(resourceEditing: true, diskGrowth: true, terminalAndFiles: true, gracefulShutdown: true)
 
-    /// Not offered to clients on systems older than macOS 27, which Windows needs. A live view is not offered.
+    /// Not offered to clients on systems older than macOS 27, which Windows needs. A live view is not offered: a
+    /// person sees Windows in Noodle Computer's own window. ncomputerd, which has no window, streams its Windows'
+    /// screen (`QEMUScreen`); doing the same here means encoding this machine's display for a surface.
     var clientService: ComputerClientService? {
         guard #available(macOS 27, *) else { return nil }
         return ComputerClientService(liveView: false)

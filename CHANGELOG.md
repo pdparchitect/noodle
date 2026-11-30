@@ -11,6 +11,7 @@ All notable changes to Noodle are documented here, following
 - Choose **Set Away…** from the Noodle menu to tell the bots on this Mac when you’ll be back and leave a note. While you’re away they can still send messages, and new calls are unavailable until you return.
 - Press Command-Return or Control-Return to send immediately. In a group, this applies to the bots you mention.
 - A Noodle Server on Linux shows a computer's desktop live, as a Noodle Hub on a Mac does, when Noodle Computer on that server runs it.
+- A Noodle Server on Linux shows Windows computers live too, screen, keyboard and mouse, where a Mac shows Windows only in Noodle Computer's own window.
 
 ### Fixed
 

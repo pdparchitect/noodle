@@ -265,8 +265,6 @@ import SurfaceWire
             return .init()
         case .surfaceStream:
             guard let socket else { throw ComputerBridgeError("A live view needs a connection of its own.") }
-            // As on the Mac, whose Windows computers are not shown live.
-            guard computer.kind != .windows else { throw ComputerBridgeError("Unsupported computer operation.") }
             // A person opening a stopped computer wakes it, as a bot starting it does.
             let run = try await start(computer)
             try await surface(of: computer, run: run, owner: owner, request: request).attach(socket)
@@ -503,6 +501,15 @@ import SurfaceWire
     /// another of the bot's, or a new one, as on the Mac. A terminal does not outlive a restart.
     private func surface(of computer: Computer, run: any ComputerRun, owner: String, request: ComputerRequest) async throws -> DesktopStreamer {
         let id = computer.id
+        if computer.kind == .windows {
+            // Its screen, from the machine's display; Noodle Computer on a Mac shows it only in its own window.
+            guard let screen = windows?.screen(in: library.directory(for: id)) else {
+                throw ComputerBridgeError("Windows' screen cannot be shown. Try again in a minute.")
+            }
+            return streamer("screen:\(id)", computer: id) {
+                DesktopStreamer(capture: { try await screen.capture() }, apply: { try await screen.apply($0) })
+            }
+        }
         if computer.hasDesktop {
             guard let surface = run.surface else { throw ComputerBridgeError("The desktop is still starting. Try again in a minute.") }
             return streamer("desktop:\(id)", computer: id) { DesktopStreamer(surface: surface) }
@@ -603,6 +610,14 @@ import SurfaceWire
     func connect(in folder: URL) async throws -> WindowsAgent
     /// Shuts the Windows in `folder` down, turning it off if it does not finish in time.
     func stop(in folder: URL) async
+    /// The screen of the Windows running in `folder`, with its keyboard and mouse, or nil when it cannot be shown.
+    func screen(in folder: URL) -> (any WindowsScreen)?
+}
+
+/// A Windows computer's screen as its machine shows it, and its keyboard and mouse.
+@MainActor public protocol WindowsScreen: AnyObject {
+    func capture() async throws -> DesktopSurfaceConnection.Frame?
+    func apply(_ input: SurfaceInput) async throws
 }
 
 /// What runs Linux container computers: Cloud Hypervisor on this machine, or a stand-in in tests.

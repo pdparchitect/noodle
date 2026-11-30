@@ -14,7 +14,12 @@ import Glibc
     private let guest: URL?
     private static let drivers = URL(string: "https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/stable-virtio/virtio-win.iso")!
 
-    public init(data: URL, guest: URL? = WindowsGuestFiles.current) { self.data = data; self.guest = guest }
+    /// Where the screens of the Windows it runs are written while someone watches: somewhere in memory, as under /run.
+    let screens: URL?
+
+    public init(data: URL, guest: URL? = WindowsGuestFiles.current, screens: URL? = nil) {
+        self.data = data; self.guest = guest; self.screens = screens
+    }
 
     /// How long a start waits for the agent, and a stop for Windows to shut down: shorter than a client waits for
     /// either, so it hears why rather than that its connection timed out.
@@ -158,6 +163,12 @@ import Glibc
     public func awaitInstallation(in folder: URL) async throws -> WindowsAgent {
         guard let firmware = WindowsFirmware.find(data: data) else { throw ComputerError(unavailable() ?? "Windows cannot run here.") }
         return try await reach(WindowsMachine(folder: folder, firmware: firmware, cpus: 1, memoryGiB: 1), within: .seconds(60 * 60))
+    }
+
+    public func screen(in folder: URL) -> (any WindowsScreen)? {
+        guard let screens, isRunning(in: folder) else { return nil }
+        return QEMUScreen(monitor: folder.appendingPathComponent("run/qmp.sock"),
+                          dump: screens.appendingPathComponent("\(folder.lastPathComponent).ppm"))
     }
 
     public func isRunning(in folder: URL) -> Bool {
@@ -421,6 +432,13 @@ import Glibc
 /// QEMU's monitor, QMP: one command at a time over its socket.
 enum QEMUMonitor {
     static func send(_ socket: URL, _ command: String, _ arguments: [String: String] = [:]) async throws {
+        var message: [String: Any] = ["execute": command]
+        if !arguments.isEmpty { message["arguments"] = arguments }
+        try await execute(socket, try JSONSerialization.data(withJSONObject: message))
+    }
+
+    /// Runs one command, `message` being QMP's JSON for it.
+    static func execute(_ socket: URL, _ message: Data) async throws {
         try await Task.detached {
             let fd = Glibc.socket(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0)
             guard fd >= 0 else { throw ComputerError("Cannot reach the computer's monitor.") }
@@ -449,7 +467,9 @@ enum QEMUMonitor {
             _ = line()
             try say(["execute": "qmp_capabilities"])
             _ = line()
-            try say(arguments.isEmpty ? ["execute": command] : ["execute": command, "arguments": arguments])
+            var command = message
+            command.append(10)
+            _ = command.withUnsafeBytes { write(fd, $0.baseAddress, command.count) }
             // Events may come first; the answer is the line with a return or an error.
             for _ in 0..<20 {
                 let reply = line()

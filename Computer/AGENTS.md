@@ -70,6 +70,8 @@ The sharing is staged, so the Mac app's core changes only when someone can check
    Mac uses VideoToolbox; the surface's client (`DesktopSurfaceConnection`) is in `Containers`, and the Mac's own
    `DesktopSurface` folds onto it in stage 3. Other computers are shown live as the bot's terminal, drawn
    with a built-in bitmap font where the Mac uses CoreText; the screenful drawn is `TerminalSurface.screen` on both.
+   Windows is shown live too, which the Mac does only in its own window: QEMU's monitor writes its screen out
+   and types and points through its USB keyboard and tablet (`QEMUScreen`), with no VNC.
    Next: file transfers between accounts (the Mac's staging folder needs both ends to be the same
    account; they work when noodled and ncomputerd share one).
    Windows on QEMU is done: it runs Noodle Computer's agent over virtio-serial as on the Mac, with the Mac's
