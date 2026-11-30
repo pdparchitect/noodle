@@ -10,7 +10,7 @@ let withoutCryptoKit = TargetDependencyCondition.when(platforms: [.linux, .windo
 let package = Package(
     name: "Server",
     platforms: [.macOS("26.0")],
-    products: [.executable(name: "noodled", targets: ["noodled"])],
+    products: [.executable(name: "noodled", targets: ["noodled"]), .executable(name: "noodlectl", targets: ["noodlectl"])],
     dependencies: [
         // Named, so it does not matter what the checkout folder is called.
         .package(name: "Noodle", path: ".."),
@@ -55,6 +55,8 @@ let package = Package(
             "ServerCore", .product(name: "HubWire", package: "HubLink"), .product(name: "NoodleCore", package: "Noodle"),
             .product(name: "WindowsPOSIX", package: "WindowsPOSIX", condition: .when(platforms: [.windows])),
         ]),
+        // The administrator's tool, asking a running noodled through its control socket.
+        .executableTarget(name: "noodlectl", dependencies: ["ServerCore"]),
         .testTarget(name: "ServerCoreTests", dependencies: [
             "ServerCore",
             .product(name: "ComputerBridge", package: "Bridge", condition: .when(platforms: [.linux])),

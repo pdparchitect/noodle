@@ -14,16 +14,20 @@ esac
 # The Swift runtime goes inside the program, so a server needs no Swift installed.
 # The versions Package.resolved records, without rewriting it for what only a Mac builds.
 build=(swift build -c release --package-path "$root/Server" --scratch-path "$root/.build/server-release" --force-resolved-versions
-       --product noodled --static-swift-stdlib)
-"${build[@]}"
+       --static-swift-stdlib)
+"${build[@]}" --product noodled
+"${build[@]}" --product noodlectl
 binary="$("${build[@]}" --show-bin-path)/noodled"
 "$binary" help > /dev/null
+"$(dirname "$binary")/noodlectl" help > /dev/null
 
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 mkdir "$stage/noodled"
 install -m 755 "$binary" "$stage/noodled/noodled"
 strip "$stage/noodled/noodled"
+install -m 755 "$(dirname "$binary")/noodlectl" "$stage/noodled/noodlectl"
+strip "$stage/noodled/noodlectl"
 install -m 644 "$root/Server/noodled.yaml" "$root/Server/noodled.service" "$root/Server/README.md" "$stage/noodled/"
 
 out="$root/dist/server-$version"

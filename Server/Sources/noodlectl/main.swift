@@ -1,0 +1,67 @@
+import Foundation
+import ServerCore
+
+/// noodlectl: the administrator's tool for a running Noodle Server, noodled, as ncomputerctl is for ncomputerd. It asks
+/// noodled through its control socket, which only noodled's own account may open, so it runs as that account.
+
+let usage = """
+USAGE: noodlectl <command> [--config <path>]
+
+Manages a running Noodle Server. Run it as the account noodled runs as.
+
+COMMANDS:
+  invite <user>                         Prints a link that pairs one device for someone in the configuration.
+                                        --qr          Also draws the link's QR code, for a phone to scan.
+                                        --png <file>  Also saves the QR code as a PNG picture.
+  computers list                        Lists the computers Noodle Computer lends the server, and whose each is.
+  computers lend <computer> --to <user> Makes a computer someone's, as one they made is: listed for them, for their
+                                        bots. Name it by its name or ID; one added with ncomputerctl is nobody's.
+  computers return <computer>           Takes a computer back from whoever has it, and from their bots.
+
+OPTIONS:
+  --config <path>  noodled's configuration file, which says where its data is (default: \(ServerConfiguration.defaultFile.path)).
+"""
+
+func fail(_ message: String, code: Int32 = 1) -> Never {
+    FileHandle.standardError.write(Data("noodlectl: \(message)\n".utf8))
+    exit(code)
+}
+
+var arguments = Array(CommandLine.arguments.dropFirst())
+var file = ServerConfiguration.defaultFile
+if let index = arguments.firstIndex(of: "--config") {
+    guard index + 1 < arguments.count else { fail("--config needs the path to a configuration file.", code: 64) }
+    file = URL(fileURLWithPath: arguments[index + 1])
+    arguments.removeSubrange(index...index + 1)
+}
+guard let command = arguments.first, !["help", "--help", "-h"].contains(command) else { print(usage); exit(0) }
+
+let data: URL
+do { data = try ServerConfiguration(contentsOf: file).data } catch { fail("\(file.path): \(error.localizedDescription)") }
+
+switch (command, arguments.dropFirst().first) {
+case ("invite", _):
+    exit(ServerInviteCommand.run(Array(arguments.dropFirst()), data: data, command: "noodlectl"))
+case ("computers", "list"?):
+    do {
+        let computers = try ServerControl.computers(data: data)
+        if computers.isEmpty { print("Noodle Computer lends this server no computers yet.") }
+        for computer in computers {
+            print("\(computer.name)\t\(computer.kind)\t\(computer.state)\t\(computer.owner.map { "\($0)'s" } ?? "nobody's")\t\(computer.id.uuidString)")
+        }
+    } catch { fail(error.localizedDescription) }
+case ("computers", "lend"?):
+    var rest = Array(arguments.dropFirst(2))
+    guard let index = rest.firstIndex(of: "--to"), index + 1 < rest.count else { fail("Use noodlectl computers lend <computer> --to <user>.", code: 64) }
+    let user = rest[index + 1]
+    rest.removeSubrange(index...index + 1)
+    guard rest.count == 1 else { fail("Use noodlectl computers lend <computer> --to <user>.", code: 64) }
+    do { print(try ServerControl.lend(rest[0], to: user, data: data)) } catch { fail(error.localizedDescription) }
+case ("computers", "return"?):
+    guard arguments.count == 3 else { fail("Use noodlectl computers return <computer>.", code: 64) }
+    do { print(try ServerControl.takeBack(arguments[2], data: data)) } catch { fail(error.localizedDescription) }
+case ("computers", _):
+    fail("Use noodlectl computers list, lend or return.", code: 64)
+default:
+    fail("noodlectl has no command \(command).\n\n\(usage)", code: 64)
+}
