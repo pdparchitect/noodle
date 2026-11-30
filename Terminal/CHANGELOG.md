@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-11-30
+
 ### Changed
 
 - The line between days is fainter than the day's name, so "Today" stands out from it.

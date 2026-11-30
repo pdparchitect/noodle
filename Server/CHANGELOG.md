@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-11-30
+
 ### Added
 
 - A user's groups can have bots that run on their own Mac beside the server's bots. Only the bot's owner adds it. While its Mac is not connected it is listed to the other bots as offline and they carry on without it.

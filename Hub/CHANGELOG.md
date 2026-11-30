@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.63.0] - 2026-11-30
+
 ### Added
 
 - A user's groups can have bots that run on their own Mac beside the Hub's bots. Only the bot's owner adds it. Its replies wake the group's other bots, it can lead the group as any bot can, and while its Mac is not connected it is listed to the other bots as offline and they carry on without it.
