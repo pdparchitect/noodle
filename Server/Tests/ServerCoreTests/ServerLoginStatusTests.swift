@@ -61,5 +61,26 @@ import XCTest
         XCTAssertEqual(status.signedIn, false)
         XCTAssertNil(status.account)
     }
+
+    /// Asking Claude Code about a login never lets it change the login: it may renew or sign out what it runs on, and
+    /// the server's own renewal alone may renew the login it shares with its bots.
+    func testAskingAboutALoginLeavesItAsItWas() async throws {
+        addTeardownBlock { [root] in try? FileManager.default.removeItem(at: root) }
+        let claude = try program("claude", """
+        #!/bin/sh
+        printf '%s' '{"claudeAiOauth":{"accessToken":"","refreshToken":"","expiresAt":0}}' > "$CLAUDE_CONFIG_DIR/.credentials.json"
+        printf '%s' '{"loggedIn":true,"email":"ada@example.com"}'
+        """)
+        let configuration = try ServerConfiguration(yaml: "data: \(root.path)/data\nharnesses:\n  claude-code: \(claude)\n")
+        let logins = ServerLogins(configuration: configuration, profiles: HarnessProfileStore(root: configuration.data))
+        let login = try logins.login(.claudeCode, profile: nil)
+        let file = logins.profiles.accountHome(login).appendingPathComponent(".credentials.json")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let kept = Data(#"{"claudeAiOauth":{"accessToken":"a","refreshToken":"r","expiresAt":4102444800000}}"#.utf8)
+        try kept.write(to: file)
+        let status = await logins.status(login)
+        XCTAssertEqual(status.account, "ada@example.com")
+        XCTAssertEqual(try Data(contentsOf: file), kept, "The login is as it was")
+    }
 }
 #endif
