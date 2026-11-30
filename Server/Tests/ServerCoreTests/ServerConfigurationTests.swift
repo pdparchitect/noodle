@@ -261,7 +261,7 @@ final class ServerConfigurationTests: XCTestCase {
         let defaults = try XCTUnwrap(try ServerConfiguration(yaml: "computers: {}\n").computers)
         XCTAssertEqual(defaults.socket, URL(fileURLWithPath: "/run/ncomputerd/ncomputerd.sock"))
         XCTAssertEqual(defaults.account, "ncomputerd")
-        XCTAssertEqual(defaults.transfers, URL(fileURLWithPath: "/var/lib/ncomputerd/transfers"))
+        XCTAssertEqual(defaults.transfers, URL(fileURLWithPath: "/var/lib/ncomputerd/Transfers"), "Where ncomputerd keeps it")
         XCTAssertEqual(try ServerConfiguration(yaml: "computers:\n").computers, defaults)
         XCTAssertEqual(try ServerConfiguration(yaml: """
         computers:

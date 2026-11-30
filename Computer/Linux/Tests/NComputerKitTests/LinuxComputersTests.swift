@@ -68,7 +68,7 @@ import XCTest
         XCTAssertNoThrow(try ComputerCapabilities.requireCompatible(capabilities))
         XCTAssertNoThrow(try ComputerCapabilities.requireManagement(capabilities))
         XCTAssertNoThrow(try ComputerCapabilities.requireTerminalList(capabilities))
-        XCTAssertThrowsError(try ComputerCapabilities.requireFileTransfer(capabilities), "Not offered before it works")
+        XCTAssertNoThrow(try ComputerCapabilities.requireFileTransfer(capabilities))
         XCTAssertFalse(capabilities?.features.contains(SurfaceSocket.feature) ?? true, "Nor live views")
         let templates = try await computers.handle(request(.templates), peer: peer).templates
         XCTAssertEqual(templates, [])
@@ -169,14 +169,52 @@ import XCTest
             _ = try await computers.handle(request(.delete, computer), peer: peer)
             XCTFail("Deleted a computer")
         } catch { XCTAssertEqual(error.localizedDescription, "Remove this computer on its server with ncomputer.") }
-        _ = try await computers.handle(request(.start, computer, agent: UUID()), peer: peer)
-        var upload = request(.fileUpload, computer, agent: UUID())
+    }
+
+    /// A bot's file goes to the computer and comes back, through the folder the client stages it in, as noodled does.
+    func testABotMovesFilesToAndFromTheComputer() async throws {
+        let files = data.appendingPathComponent("guest-files")
+        let transfers = data.appendingPathComponent("transfers")
+        for folder in [files, transfers] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]) }
+        server = try await EchoSSHServer.start(files: files)
+        let computers = try LinuxComputers(data: data, transfers: transfers)
+        let computer = try await computers.addSSH(name: "Build box", address: "me@127.0.0.1:\(server.port)", secret: nil)
+        let bot = UUID()
+        _ = try await computers.handle(request(.start, computer, agent: bot), peer: peer)
+
+        let content = Data((0..<200_000).map { UInt8($0 % 251) })
+        var upload = request(.fileUpload, computer, agent: bot)
         upload.transferID = UUID()
-        upload.path = "/tmp/a"
+        upload.path = "/report.bin"
+        try content.write(to: try ComputerTransferFiles.staging(root: transfers, id: upload.transferID!, create: true))
+        let sent = try await computers.handle(upload, peer: peer)
+        XCTAssertEqual(sent.byteCount, 200_000)
+        XCTAssertEqual(try Data(contentsOf: files.appendingPathComponent("report.bin")), content)
         do {
+            upload.transferID = UUID()
+            try content.write(to: try ComputerTransferFiles.staging(root: transfers, id: upload.transferID!, create: true))
             _ = try await computers.handle(upload, peer: peer)
-            XCTFail("Transferred a file")
-        } catch { XCTAssertEqual(error.localizedDescription, "This computer cannot move files yet. Use its terminal instead.") }
+            XCTFail("Replaced a file that was there")
+        } catch { XCTAssertTrue(error.localizedDescription.contains("already"), error.localizedDescription) }
+
+        var download = request(.fileDownload, computer, agent: bot)
+        download.transferID = UUID()
+        download.path = "/report.bin"
+        let staging = try ComputerTransferFiles.staging(root: transfers, id: download.transferID!, create: true)
+        let received = try await computers.handle(download, peer: peer)
+        XCTAssertEqual(received.byteCount, 200_000)
+        XCTAssertEqual(try Data(contentsOf: staging), content)
+    }
+
+    /// Bots name Windows paths as Windows does; Windows' SSH names them /C:/ over SFTP.
+    func testWindowsPathsReachSFTPInWindowsForm() throws {
+        XCTAssertEqual(try GuestPaths.sftp("C:\\Users\\agent\\a.txt", windows: true), "/C:/Users/agent/a.txt")
+        XCTAssertEqual(try GuestPaths.sftp("c:/Users/agent/a.txt", windows: true), "/C:/Users/agent/a.txt")
+        XCTAssertEqual(try GuestPaths.sftp("/C/Users/agent/a.txt", windows: true), "/C:/Users/agent/a.txt")
+        XCTAssertThrowsError(try GuestPaths.sftp("Users\\agent\\a.txt", windows: true))
+        XCTAssertEqual(try GuestPaths.sftp("/home/me/a.txt", windows: false), "/home/me/a.txt")
+        XCTAssertThrowsError(try GuestPaths.sftp("a.txt", windows: false))
+        XCTAssertThrowsError(try GuestPaths.sftp("/home/../etc/passwd", windows: false))
     }
 
     private func waitUntil(_ condition: @escaping () async throws -> Bool) async throws {

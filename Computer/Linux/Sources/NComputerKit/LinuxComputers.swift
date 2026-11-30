@@ -27,8 +27,14 @@ import NIOCore
     private var idle = ComputerIdleWatch()
     public var now: () -> Date = Date.init
 
-    public init(data: URL, windows: (any WindowsHost)? = nil) throws {
+    /// Where clients stage the files they move to and from computers. Only a client running as ncomputerd's own
+    /// account can share it, as noodled in a desktop's user service.
+    public let transfers: URL
+
+    public init(data: URL, windows: (any WindowsHost)? = nil, transfers: URL? = nil) throws {
         library = try ComputerLibrary(root: data)
+        self.transfers = transfers ?? data.appendingPathComponent("Transfers", isDirectory: true)
+        try FileManager.default.createDirectory(at: self.transfers, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         secrets = .files(in: data.appendingPathComponent("Secrets", isDirectory: true))
         self.windows = windows
         // Why an installation failed is kept with the computer. One that was under way when ncomputerd stopped never
@@ -58,10 +64,10 @@ import NIOCore
         description: "Windows 11 Pro for Arm, with PowerShell for bots. The first one downloads Windows from Microsoft (about 5 GB) and installs it, which takes a while.",
         symbol: "pc")
 
-    /// What this provider does, so a client asks only for that: no file transfers or live views yet.
+    /// What this provider does, so a client asks only for that: no live views yet.
     static var capabilities: ComputerCapabilities {
         var capabilities = ComputerCapabilities()
-        capabilities.features.subtract(["file-transfer-v1", SurfaceSocket.feature])
+        capabilities.features.remove(SurfaceSocket.feature)
         return capabilities
     }
 
@@ -209,7 +215,19 @@ import NIOCore
             throw ComputerBridgeError("Computer is stopped. Start it first, as with computer start --computer \(id.uuidString).")
         }
         if request.operation.isFileTransfer {
-            throw ComputerBridgeError("This computer cannot move files yet. Use its terminal instead.")
+            guard let transfer = request.transferID, let path = request.path else {
+                throw ComputerBridgeError("Missing broker file-transfer reference.")
+            }
+            let staging = try ComputerTransferFiles.staging(root: transfers, id: transfer, create: false)
+            let remote = try GuestPaths.sftp(path, windows: computer.kind == .windows)
+            let sftp = try await SFTPClient.open(on: run.connection)
+            defer { sftp.close() }
+            var response = ComputerResponse()
+            response.path = path
+            response.byteCount = request.operation == .fileUpload
+                ? try await SFTPTransfer.upload(staging, to: remote, over: sftp)
+                : try await SFTPTransfer.download(remote, to: staging, over: sftp)
+            return response
         }
         switch request.operation {
         case .terminalOpen:

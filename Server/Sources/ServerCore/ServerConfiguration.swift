@@ -54,7 +54,7 @@ public struct ServerConfiguration: Equatable, Sendable {
         public var transfers: URL
 
         public init(socket: URL = URL(fileURLWithPath: "/run/ncomputerd/ncomputerd.sock"), account: String = "ncomputerd",
-                    transfers: URL = URL(fileURLWithPath: "/var/lib/ncomputerd/transfers")) {
+                    transfers: URL = URL(fileURLWithPath: "/var/lib/ncomputerd/Transfers")) {
             self.socket = socket
             self.account = account
             self.transfers = transfers
