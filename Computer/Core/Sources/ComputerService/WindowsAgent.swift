@@ -123,8 +123,16 @@ public final class WindowsAgent: @unchecked Sendable {
         writing.withLock { host.write(frame) }
     }
 
-    /// Asks the agent to say hello again, as a host does that connected after it did.
-    public func ping() { send(21, channel: 0) }
+    /// Asks the agent to say hello again, as a host does that connected after it did. Until the agent runs, as while
+    /// Windows installs, nothing reads the port: on Linux an ask goes only once the one before it was read, as asks
+    /// piling up would fill QEMU's socket until writing to it blocked ncomputerd. The Mac's port is not asked in a loop.
+    public func ping() {
+        #if os(Linux)
+        var unread: Int32 = 0
+        if ioctl(host.fileDescriptor, UInt(TIOCOUTQ), &unread) == 0, unread > 0 { return }
+        #endif
+        send(21, channel: 0)
+    }
 
     public func restart() async throws {
         _ = try await call(24)
