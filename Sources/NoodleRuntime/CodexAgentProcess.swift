@@ -182,7 +182,11 @@ public final class CodexAgentProcess: AgentRuntimeProcess {
             let started: (Int32, String?) -> Void = { [weak self] pid, error in
                 Task { @MainActor in
                     guard let self, self.connectionID == connectionID, !self.intentionallyStopped else { return }
-                    if let error { self.reportUnexpectedTermination(error); return }
+                    if let error {
+                        // A start refused for want of a login waits for sign-in, as Claude Code's does.
+                        if RestrictedHarnessStorage.isMissingLogin(error) { self.pauseForSignIn(error) } else { self.reportUnexpectedTermination(error) }
+                        return
+                    }
                     self.hostPID = pid
                     do { try self.initialize() }
                     catch { self.reportUnexpectedTermination(error.localizedDescription) }
@@ -317,6 +321,20 @@ public final class CodexAgentProcess: AgentRuntimeProcess {
 
     private func didTerminate(status: Int32) {
         reportUnexpectedTermination(lastErrorText ?? "Codex exited with status \(status)")
+    }
+
+    /// Waits for sign-in, in the host's words, which say how to sign in where it runs; the runtime retries the bot
+    /// once its login works, rather than counting it broken.
+    private func pauseForSignIn(_ detail: String) {
+        guard !intentionallyStopped, !terminationReported else { return }
+        trace.finish(.runtimeFailed)
+        connectionID = nil
+        startupTimeout?.cancel()
+        hostRunning = false
+        hostConnection?.invalidate()
+        hostConnection = nil
+        purposes.removeAll()
+        update(.failed, detail, failure: .authenticationRequired)
     }
 
     private func reportUnexpectedTermination(_ detail: String) {

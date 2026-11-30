@@ -110,7 +110,12 @@ public enum ServerAdminCommands {
                 print("\(name) is not signed in.")
                 return 1
             }
-            print("Signed in to \(name). Bots on it use this login from their next start.")
+            // The running server restarts the bots waiting on it; without one, they use it from their next start.
+            if (try? ServerControl.signedIn(target.written, socket: configuration.socket)) != nil {
+                print("Signed in to \(name). Bots waiting on it start again.")
+            } else {
+                print("Signed in to \(name). Bots on it use this login from their next start.")
+            }
             return 0
         } catch {
             print(error.localizedDescription)

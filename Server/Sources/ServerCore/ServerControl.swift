@@ -21,6 +21,8 @@ import NoodleCore
         var computers: ComputersRequest?
         /// Asks for every login the file names, with its usage.
         var harnesses: Bool?
+        /// Says someone just signed in to this login, written as in the file.
+        var signedIn: String?
     }
     private struct ComputersRequest: Codable {
         enum Action: String, Codable { case list, lend, `return` }
@@ -95,6 +97,11 @@ import NoodleCore
             return Reply(link: hub.link.invite(user).url().absoluteString)
         }
         if let asked = request.computers { return await answer(asked) }
+        if let written = request.signedIn {
+            guard let login = ServerAdminCommands.target([written]) else { return Reply(error: "There is no login called \(written).") }
+            do { try hub.signedIn(login) } catch { return Reply(error: error.localizedDescription) }
+            return Reply(message: "Bots waiting on \(written) start again.")
+        }
         if request.harnesses == true {
             let runtime = hub.runtime
             do {
@@ -385,6 +392,11 @@ import NoodleCore
         let reply = try ask(Request(computers: ComputersRequest(action: .list)), socket: socket)
         if let computers = reply.computers { return computers }
         throw ServerControlError(reply.error ?? "noodled did not answer.")
+    }
+
+    /// Tells the server answering at `socket` that someone signed in to `login`, written as in the file.
+    public nonisolated static func signedIn(_ login: String, socket: URL) throws {
+        _ = try said(ask(Request(signedIn: login), socket: socket))
     }
 
     /// Every login the server's file names, with what the running server knows of its usage.

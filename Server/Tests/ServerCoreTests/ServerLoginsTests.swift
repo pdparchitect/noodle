@@ -95,10 +95,19 @@ final class ServerLoginsTests: XCTestCase {
     func testABotOnALoginNobodySignedInToSaysHowToSignIn() throws {
         XCTAssertThrowsError(try logins.prepare(.claudeCode, login: try logins.login(.claudeCode, profile: "Work"), workspace: workspace)) {
             XCTAssertEqual($0.localizedDescription,
-                           "Nobody has signed in to Claude Code's Work profile on this server. Run: noodlectl harnesses login claude-code/Work")
+                           "Not logged in: Nobody has signed in to Claude Code's Work profile on this server. Run: noodlectl harnesses login claude-code/Work")
         }
         XCTAssertThrowsError(try logins.prepare(.codex, login: try logins.login(.codex, profile: nil), workspace: workspace)) {
-            XCTAssertEqual($0.localizedDescription, "Nobody has signed in to Codex on this server. Run: noodlectl harnesses login codex")
+            XCTAssertEqual($0.localizedDescription, "Not logged in: Nobody has signed in to Codex on this server. Run: noodlectl harnesses login codex")
+        }
+    }
+
+    /// A bot that cannot start for want of a login is paused for sign-in, as on the Mac, not reported as broken:
+    /// the runtime knows the refusal by the words every host's says it with.
+    func testAMissingLoginStopsABotAsOneWaitingForSignIn() throws {
+        XCTAssertThrowsError(try logins.prepare(.codex, login: try logins.login(.codex, profile: nil), workspace: workspace)) {
+            XCTAssertTrue(RestrictedHarnessStorage.isMissingLogin($0.localizedDescription), $0.localizedDescription)
+            XCTAssertTrue(ClaudeProtocol.isAuthenticationFailure($0.localizedDescription), $0.localizedDescription)
         }
     }
 

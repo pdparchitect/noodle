@@ -22,6 +22,7 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- A Codex bot whose login is missing waits for you to sign in, as a Claude Code bot does, instead of being reported as stopped unexpectedly.
 - In a group on a Noodle Hub, a bot's message wakes the group's other bots at once, as in a group on this Mac, rather than waiting for something else to wake them.
 - Noodle Server reads `noodled.yaml` only when nobody but its own account and root can change it or a folder above it, as sshd checks its files, so another account on the machine can't let itself in or move the server's data; it says what to fix.
 - Making a Desktop on a Hub no longer fails with "Computer disconnected or timed out" while Noodle Computer downloads its image.

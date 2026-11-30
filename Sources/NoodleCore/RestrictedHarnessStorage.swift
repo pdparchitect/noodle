@@ -638,8 +638,17 @@ public enum RestrictedHarnessStorage {
 
     /// Worded so the runtime recognises it as a sign-in failure and waits for one.
     private static func missing(_ provider: HarnessProvider) -> HarnessSetupError {
-        HarnessSetupError("Not logged in: \(ProductIdentity.current.name) has no \(provider.displayName) login for this bot. Please sign in to the harness in Settings, then retry startup.")
+        missingLogin("\(ProductIdentity.current.name) has no \(provider.displayName) login for this bot. Please sign in to the harness in Settings, then retry startup.")
     }
+
+    /// Says a bot has no login to start on, with how to give it one. Every host words it so, its own hint after,
+    /// and the runtime then pauses the bot for sign-in, rather than reporting it broken.
+    public static func missingLogin(_ detail: String) -> HarnessSetupError { HarnessSetupError(missingLoginPrefix + detail) }
+
+    /// Whether a start was refused for want of a login, as `missingLogin` says.
+    public static func isMissingLogin(_ text: String) -> Bool { text.hasPrefix(missingLoginPrefix) }
+
+    private static let missingLoginPrefix = "Not logged in: "
 
     public static func readSecret(service: String, account: String) throws -> Data? {
         try readSecret(service: service, account: account, tool: securityTool)

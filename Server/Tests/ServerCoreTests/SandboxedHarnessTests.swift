@@ -300,7 +300,7 @@ import XCTest
             _ = try await start(try harness("exit 0"))
             XCTFail("the harness started")
         } catch {
-            XCTAssertEqual(error.localizedDescription, "Nobody has signed in to Claude Code on this server. Run: noodlectl harnesses login claude-code")
+            XCTAssertEqual(error.localizedDescription, "Not logged in: Nobody has signed in to Claude Code on this server. Run: noodlectl harnesses login claude-code")
         }
     }
 }

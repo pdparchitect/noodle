@@ -116,6 +116,26 @@ import WinSDK
         XCTAssertEqual(listed.map(\.windows), [[], []], "From the running server, which has heard of no usage yet")
     }
 
+    /// noodlectl tells the running server when someone signs in to one of its logins, so bots waiting on it start
+    /// again; a login the file does not name is refused.
+    func testTheServerHearsOfASignIn() async throws {
+        let other = URL(fileURLWithPath: "/tmp/nd-\(UUID().uuidString.prefix(8))")
+        addTeardownBlock { try? FileManager.default.removeItem(at: other) }
+        let configuration = try ServerConfiguration(yaml: "data: \(other.path)\nharnesses:\n  codex: { path: /bin/sh, profiles: [Work] }\n")
+        let hub = try ServerHub(configuration: configuration, listen: { _, _, _, _ in throw LinkError("not listening") })
+        let socket = other.appendingPathComponent("noodled.sock")
+        let control = ServerControl(hub: hub, socket: socket)
+        try control.start()
+        addTeardownBlock { @MainActor in control.stop() }
+        try await Task.detached { try ServerControl.signedIn("codex/Work", socket: socket) }.value
+        do {
+            try await Task.detached { try ServerControl.signedIn("codex/Home", socket: socket) }.value
+            XCTFail("A login the file does not name was taken")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "Codex has no profile called Home; add it under harnesses.codex.profiles first.")
+        }
+    }
+
     func testSomeoneNotInTheFileIsNotInvited() async {
         do {
             _ = try await invite("Zed")

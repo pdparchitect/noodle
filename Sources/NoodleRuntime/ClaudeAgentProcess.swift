@@ -149,7 +149,8 @@ public final class ClaudeAgentProcess: AgentRuntimeProcess {
                     if let error {
                         // The host refuses a start on a login Claude Code already refused.
                         if ClaudeProtocol.isAuthenticationFailure(error) {
-                            self.pauseForSignIn(refused: RestrictedHarnessStorage.isRefusal(error))
+                            self.pauseForSignIn(refused: RestrictedHarnessStorage.isRefusal(error),
+                                                detail: RestrictedHarnessStorage.isMissingLogin(error) ? error : nil)
                         } else {
                             self.reportUnexpectedTermination(error)
                         }
@@ -478,7 +479,8 @@ public final class ClaudeAgentProcess: AgentRuntimeProcess {
     /// Restarting at once cannot sign the user in. Stay paused; the runtime retries later, or on Kick.
     /// A start `refused` on the login Claude Code already refused reached no one, so it is not noted
     /// again, and the runtime learns when that refusal lapses.
-    private func pauseForSignIn(refused: Bool = false) {
+    /// `detail` is the host's own, where it says how to sign in there, such as on a server.
+    private func pauseForSignIn(refused: Bool = false, detail: String? = nil) {
         guard !intentionallyStopped, !terminationReported else { return }
         loginWorked = false
         var refusedUntil: Date?
@@ -489,7 +491,7 @@ public final class ClaudeAgentProcess: AgentRuntimeProcess {
         }
         trace.finish(.turnFailed)
         disconnect()
-        update(.failed, "Claude Code needs you to sign in. Open Harness settings and sign in, then retry.",
+        update(.failed, detail ?? "Claude Code needs you to sign in. Open Harness settings and sign in, then retry.",
                failure: .authenticationRequired, signInRefusedUntil: refusedUntil)
     }
 
