@@ -3,6 +3,8 @@
 # as Windows 11 needs, and our patch letting its framebuffer (ramfb) start at 1280x800 or the computer's preferred size.
 # Usage: build-firmware.sh OUTPUT_FOLDER [WORK_FOLDER]. Needs git, gcc, make, python3, uuid headers and iasl (acpica).
 # Writes QEMU_EFI.fd and QEMU_VARS.fd, padded to the 64 MB QEMU's virt machine takes, and SHA256SUMS.
+# Not ready (#431): what it builds stops at start with a "Synchronous Exception" under KVM when the machine has a TPM,
+# as every Windows computer does, so Windows never boots on it. Do not put it in ncomputerd's Firmware folder.
 set -euo pipefail
 release=edk2-stable202611
 here=$(cd "$(dirname "$0")" && pwd)
