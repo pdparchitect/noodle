@@ -7,7 +7,9 @@ let package = Package(
     name: "ComputerCore",
     platforms: [.macOS("26.0")],
     products: [.library(name: "ComputerCore", targets: ["ComputerCore"]),
-               .library(name: "ComputerService", targets: ["ComputerService"])],
+               .library(name: "ComputerService", targets: ["ComputerService"]),
+               // For tests of an SSH client, here and in ncomputerd's.
+               .library(name: "ComputerServiceTesting", targets: ["ComputerServiceTesting"])],
     dependencies: [
         .package(path: "../../Shared/Wallpaper"),
         .package(path: "../Bridge"),
@@ -29,9 +31,13 @@ let package = Package(
             .product(name: "NIOSSH", package: "swift-nio-ssh"),
             .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux])),
         ]),
+        .target(name: "ComputerServiceTesting", dependencies: [
+            .product(name: "NIOCore", package: "swift-nio"), .product(name: "NIOPosix", package: "swift-nio"),
+            .product(name: "NIOSSH", package: "swift-nio-ssh"),
+        ]),
         .testTarget(name: "ComputerCoreTests", dependencies: ["ComputerCore"]),
         .testTarget(name: "ComputerServiceTests", dependencies: [
-            "ComputerService", "ComputerCore", .product(name: "ComputerBridge", package: "Bridge"),
+            "ComputerService", "ComputerServiceTesting", "ComputerCore", .product(name: "ComputerBridge", package: "Bridge"),
             .product(name: "NIOCore", package: "swift-nio"), .product(name: "NIOPosix", package: "swift-nio"),
             .product(name: "NIOSSH", package: "swift-nio-ssh"),
         ]),
