@@ -14,18 +14,8 @@ public enum RestrictedAgentSandbox {
     /// Fixed provider directory inside the supplied home. Restricted launches
     /// supply a private home under the bot workspace.
     public static func accountDirectory(provider: HarnessProvider, home: URL) throws -> URL {
-        let name: String
-        switch provider {
-        case .claudeCode: name = ".claude"
-        case .fx: name = ".fx"
-        case .grokBuild: name = ".grok"
-        case .muse: name = ".config/muse"
-        case .openCode: name = ".local/share/opencode"
-        case .antigravity: name = ".gemini/antigravity-cli"
-        case .copilot: name = ".copilot"
-        case .devin: name = ".local/share/devin"
-        default: throw HarnessSetupError("Unsupported restricted harness account.")
-        }
+        // Codex is pointed at its own with CODEX_HOME.
+        guard provider != .codex, let name = provider.accountFolder else { throw HarnessSetupError("Unsupported restricted harness account.") }
         let directory = home.appendingPathComponent(name, isDirectory: true)
         guard directory.resolvingSymlinksInPath().path == directory.path else {
             throw HarnessSetupError("Restricted \(provider.displayName) requires an unredirected account directory.")

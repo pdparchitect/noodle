@@ -139,7 +139,7 @@ public struct HarnessSandbox: Sendable {
         if let backtrace = inherited["SWIFT_BACKTRACE"] { environment["SWIFT_BACKTRACE"] = backtrace }
         switch provider {
         case .claudeCode:
-            environment["CLAUDE_CONFIG_DIR"] = home.appendingPathComponent(".claude").path
+            environment["CLAUDE_CONFIG_DIR"] = home.appendingPathComponent(HarnessProvider.claudeCode.accountFolder!).path
             environment["CLAUDE_CODE_TMPDIR"] = temporary.path
             // The admin updates the harness; a copy updating itself would write where the bot cannot.
             environment["DISABLE_AUTOUPDATER"] = "1"
@@ -148,7 +148,7 @@ public struct HarnessSandbox: Sendable {
                                                        effort: effort, restricted: true)
             return (arguments, environment)
         case .codex:
-            environment["CODEX_HOME"] = home.appendingPathComponent(".codex").path
+            environment["CODEX_HOME"] = home.appendingPathComponent(HarnessProvider.codex.accountFolder!).path
             return (CodexLaunch.appServerArguments(), environment)
         default:
             throw HarnessSetupError("noodled runs only Claude Code and Codex.")
@@ -243,7 +243,7 @@ extension HarnessSandbox: HarnessIsolation {
                 throw HarnessSetupError("\(provider.displayName) is not at \(executablePath).")
             }
             let home = HarnessSandbox.home(workspace: workspace)
-            for folder in [home.appendingPathComponent(provider == .codex ? ".codex" : ".claude"),
+            for folder in [home.appendingPathComponent(provider.accountFolder ?? ".codex"),
                            workspace.appendingPathComponent(".noodle/tmp")] {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
                                                         attributes: [.posixPermissions: 0o700])

@@ -303,19 +303,8 @@ public struct HarnessProfileStore: Sendable {
         try !OpenCodeStorage.credentials(home: loginHome(profile)).isEmpty
     }
 
-    private static func accountPath(_ provider: HarnessProvider) -> String {
-        switch provider {
-        case .grokBuild: ".grok"
-        case .muse: ".config/muse"
-        case .antigravity: ".gemini/antigravity-cli"
-        case .claudeCode: ".claude"
-        case .fx: ".fx"
-        case .openCode: ".local/share/opencode"
-        case .copilot: ".copilot"
-        case .devin: ".local/share/devin"
-        default: ".codex"
-        }
-    }
+    /// A harness without an account folder of its own keeps a profile's where Codex would.
+    private static func accountPath(_ provider: HarnessProvider) -> String { provider.accountFolder ?? ".codex" }
 
     private func folder(_ id: UUID) -> URL {
         directory.appendingPathComponent(id.uuidString.lowercased(), isDirectory: true)

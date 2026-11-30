@@ -456,19 +456,8 @@ public enum RestrictedHarnessStorage {
         }
     }
 
-    private static func accountPath(_ provider: HarnessProvider) -> String? {
-        switch provider {
-        case .codex: ".codex"
-        case .claudeCode: ".claude"
-        case .fx: ".fx"
-        case .grokBuild: ".grok"
-        case .muse: ".config/muse"
-        case .antigravity: ".gemini/antigravity-cli"
-        case .copilot: ".copilot"
-        case .devin: ".local/share/devin"
-        default: nil
-        }
-    }
+    /// OpenCode keeps a login as rows in its own database, which this does not copy.
+    private static func accountPath(_ provider: HarnessProvider) -> String? { provider == .openCode ? nil : provider.accountFolder }
 
     private static func loginNames(_ provider: HarnessProvider) -> [String] {
         switch provider {
