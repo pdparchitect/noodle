@@ -316,11 +316,9 @@ private final class HostSession: NSObject, AgentHostService {
     private var devinSignIn: DevinSignIn?
     private var codexAccount: Task<Void, Never>?
     private var input: ProcessInputWriter?
-    private var outputs: [FileHandle] = []
     private var stopping = false
     private var stopReplies: [(Bool) -> Void] = []
     private var groupID: Int32?
-    private var loginOutput: FileHandle?
     private var loginText = ""
     private var loginChallengeSent = false
 
@@ -467,19 +465,15 @@ private final class HostSession: NSObject, AgentHostService {
                 child.standardInput = stdinPipe
                 child.standardOutput = stdoutPipe
                 child.standardError = stderrPipe
-                self.outputs = [stdoutPipe.fileHandleForReading, stderrPipe.fileHandleForReading]
-                for (index, handle) in self.outputs.enumerated() {
-                    handle.readabilityHandler = { [weak self] handle in
-                        let data = handle.availableData
-                        guard !data.isEmpty else { handle.readabilityHandler = nil; return }
-                        self?.client?.receive(data, isError: index == 1)
-                    }
-                }
                 child.terminationHandler = { [weak self] child in
                     self?.client?.terminated(child.terminationStatus)
                     self?.stop { _ in }
                 }
                 try child.run()
+                // Read once it runs; its exit ends the reading, as on every host.
+                for (index, handle) in [stdoutPipe.fileHandleForReading, stderrPipe.fileHandleForReading].enumerated() {
+                    PipeReader.read(handle, each: { [weak self] data in self?.client?.receive(data, isError: index == 1) }, end: {})
+                }
                 started = true
                 self.egress = egress
                 SharedLogins.shared.add(self, provider: provider, workspace: workspace, loginHome: loginHome,
@@ -532,8 +526,6 @@ private final class HostSession: NSObject, AgentHostService {
             self.devinSignIn = nil
             self.codexAccount?.cancel()
             self.codexAccount = nil
-            self.loginOutput?.readabilityHandler = nil
-            self.loginOutput = nil
             self.loginText = ""
             self.input = nil
             guard let id = self.groupID else { self.finishStop(true); return }
@@ -543,8 +535,6 @@ private final class HostSession: NSObject, AgentHostService {
                 if kill(-id, 0) == 0 { kill(-id, SIGKILL) }
                 if self.process?.isRunning == true { kill(id, SIGKILL) }
                 ProcessExitConfirmation.wait(process: self.process, groupID: id, queue: self.queue) { stopped in
-                    self.outputs.forEach { $0.readabilityHandler = nil }
-                    self.outputs = []
                     if stopped {
                         self.egress?.stop()
                         self.egress = nil
@@ -857,16 +847,15 @@ private final class HostSession: NSObject, AgentHostService {
             login.standardOutput = FileHandle.nullDevice
             login.standardError = FileHandle.nullDevice
             login.environment = environment
+            var loginOutput: FileHandle?, loginReader: ((Data) -> Void)?
             if let challenge {
                 let output = Pipe()
                 login.standardOutput = output
                 login.standardError = output
                 self.loginText = ""
                 self.loginChallengeSent = false
-                self.loginOutput = output.fileHandleForReading
-                output.fileHandleForReading.readabilityHandler = { [weak self] handle in
-                    let data = handle.availableData
-                    if data.isEmpty { handle.readabilityHandler = nil; return }
+                loginOutput = output.fileHandleForReading
+                loginReader = { [weak self] data in
                     self?.queue.async {
                         guard let self, self.accountProcess === login, !self.loginChallengeSent else { return }
                         self.loginText += String(decoding: data, as: UTF8.self)
@@ -883,8 +872,6 @@ private final class HostSession: NSObject, AgentHostService {
                 self?.queue.async {
                     guard let self, self.accountProcess === login else { return }
                     self.accountProcess = nil
-                    self.loginOutput?.readabilityHandler = nil
-                    self.loginOutput = nil
                     self.loginText = ""
                     do {
                         guard login.terminationStatus == 0 else {
@@ -896,6 +883,8 @@ private final class HostSession: NSObject, AgentHostService {
             }
             try login.run()
             self.accountProcess = login
+            // Read once it runs; its exit ends the reading, as on every host.
+            if let loginOutput, let loginReader { PipeReader.read(loginOutput, each: { loginReader($0) }, end: {}) }
         } catch { reply(false, error.localizedDescription) }
     }
 

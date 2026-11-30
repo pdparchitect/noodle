@@ -56,18 +56,14 @@ private final class MuseInspectionWire: @unchecked Sendable {
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
         BrokenPipe.reportAsError(input.fileHandleForWriting)
-        let reader = reader
-        output.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            let data = handle.availableData
-            if data.isEmpty {
-                handle.readabilityHandler = nil
-                reader.finish { [weak self] in
-                    guard let self else { return }
-                    self.condition.lock(); self.ended = true; self.condition.broadcast(); self.condition.unlock()
-                }
-            } else { reader.receive(data) }
-        }
         try process.run()
+        let reader = reader
+        PipeReader.read(output.fileHandleForReading, each: { reader.receive($0) }, end: { [weak self] in
+            reader.finish { [weak self] in
+                guard let self else { return }
+                self.condition.lock(); self.ended = true; self.condition.broadcast(); self.condition.unlock()
+            }
+        })
         try? input.fileHandleForReading.close()
         try? output.fileHandleForWriting.close()
     }
@@ -93,8 +89,8 @@ private final class MuseInspectionWire: @unchecked Sendable {
         }
         return result
     }
+    /// Its exit ends the reading.
     func stop() {
-        output.fileHandleForReading.readabilityHandler = nil
         process.terminationHandler = nil
         guard process.isRunning else { return }
         let done = DispatchSemaphore(value: 0)

@@ -41,10 +41,10 @@ public struct HubPersonDraft: Codable, Equatable, Sendable {
 /// the Hub makes or unmakes admins, and an admin on a device manages only people who are not admins, never themself.
 @MainActor public struct HubAdministration {
     public let role: HubAdminRole
-    private let access: HubAccess
+    let access: HubAccess
     /// What removes someone with everything they keep, and invites their devices.
     private let link: HubLinkService?
-    private var hubName: String { link?.hubName ?? "this Hub" }
+    var hubName: String { link?.hubName ?? "this Hub" }
 
     /// Throws when the role is an admin on a device who is not, or is no longer, one.
     public init(_ link: HubLinkService, as role: HubAdminRole) throws {
@@ -151,7 +151,7 @@ public struct HubPersonDraft: Codable, Equatable, Sendable {
 
     // MARK: Rules
 
-    private func summary(_ user: HubUser) -> HubPerson {
+    func summary(_ user: HubUser) -> HubPerson {
         HubPerson(id: user.id, name: user.name, plan: access.plans.first { $0.id == user.plan }?.name ?? "Default",
                   isAdmin: user.isAdmin, isSuspended: user.isSuspended, canPairDevices: user.canPairDevices,
                   devices: access.devices(of: user).count, bots: access.bots(of: user).count)
@@ -180,5 +180,76 @@ public struct HubPersonDraft: Codable, Equatable, Sendable {
     private func current(_ id: UUID) throws -> HubUser {
         guard let user = access.users.first(where: { $0.id == id }) else { throw LinkError("That user is no longer on this Hub.") }
         return user
+    }
+}
+
+/// One admin action asked for from outside the Hub's own process, as noodlectl asks noodled, with people, plans
+/// and bots named as typed. `HubAdministration.perform` answers it with the same rules as everywhere else.
+public enum HubAdminCommand: Codable, Equatable, Sendable {
+    case people
+    case addPerson(HubPersonDraft)
+    case renamePerson(String, to: String)
+    case suspendPerson(String, Bool)
+    case movePerson(String, plan: String)
+    case setAdmin(String, Bool)
+    case setPairing(String, Bool)
+    case removePerson(String)
+    case invite(String)
+}
+
+/// What an admin action did: a sentence for people, and the records it listed or changed.
+public struct HubAdminAnswer: Codable, Equatable, Sendable {
+    public var message: String?
+    public var people: [HubPerson]?
+    public var person: HubPerson?
+    /// An invitation's link.
+    public var link: String?
+
+    public init(message: String? = nil, people: [HubPerson]? = nil, person: HubPerson? = nil, link: String? = nil) {
+        self.message = message; self.people = people; self.person = person; self.link = link
+    }
+}
+
+extension HubAdministration {
+    public func perform(_ command: HubAdminCommand) async throws -> HubAdminAnswer {
+        switch command {
+        case .people:
+            return HubAdminAnswer(people: people())
+        case .addPerson(let draft):
+            let before = access.users.contains { NameMatching.same($0.name, draft.name) || $0.id == draft.id }
+            let user = try add(draft)
+            return HubAdminAnswer(message: before ? "\(user.name) is on \(hubName) already." : "Added \(user.name).", person: summary(user))
+        case .renamePerson(let typed, let name):
+            let user = try person(typed)
+            try rename(user, to: name)
+            return HubAdminAnswer(message: "\(user.name) is \(name) now, with the same devices, bots and computers.",
+                                  person: summary(try person(user.id.uuidString)))
+        case .suspendPerson(let typed, let suspended):
+            let user = try person(typed)
+            try setSuspended(suspended, for: user)
+            return HubAdminAnswer(message: suspended ? "Suspended \(user.name): their devices and bots stop until resumed."
+                                                     : "Resumed \(user.name).", person: summary(try person(typed)))
+        case .movePerson(let typed, let planName):
+            let user = try person(typed), plan = try plan(planName)
+            try move(user, toPlan: plan.id.uuidString)
+            return HubAdminAnswer(message: "\(user.name) is on the \(plan.name) plan now.", person: summary(try person(typed)))
+        case .setAdmin(let typed, let isAdmin):
+            let user = try person(typed)
+            try setAdmin(isAdmin, for: user)
+            return HubAdminAnswer(message: isAdmin ? "\(user.name) is an admin now." : "\(user.name) is no longer an admin.",
+                                  person: summary(try person(typed)))
+        case .setPairing(let typed, let canPair):
+            let user = try person(typed)
+            try setCanPairDevices(canPair, for: user)
+            return HubAdminAnswer(message: canPair ? "\(user.name) can pair their own devices now." : "\(user.name) can no longer pair devices.",
+                                  person: summary(try person(typed)))
+        case .removePerson(let typed):
+            let user = try person(typed)
+            try remove(user)
+            return HubAdminAnswer(message: "Removed \(user.name), with their devices, bots and computers.")
+        case .invite(let typed):
+            let user = try person(typed)
+            return HubAdminAnswer(person: summary(user), link: try invite(user).url().absoluteString)
+        }
     }
 }

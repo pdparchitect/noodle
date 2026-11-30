@@ -46,17 +46,6 @@ public typealias PlatformHarnessLauncher = ProcessHarnessLauncher
         child.standardInput = input
         child.standardOutput = output
         child.standardError = errors
-        for (handle, isError) in [(output.fileHandleForReading, false), (errors.fileHandleForReading, true)] {
-            handle.readabilityHandler = { handle in
-                let data = handle.availableData
-                if data.isEmpty { handle.readabilityHandler = nil }
-                DispatchQueue.main.async {
-                    MainActor.assumeIsolated {
-                        if data.isEmpty { closed() } else { received(data, isError) }
-                    }
-                }
-            }
-        }
         let endsGroup = plan.endsGroup
         child.terminationHandler = { [weak self] child in
             let status = child.terminationStatus
@@ -70,6 +59,14 @@ public typealias PlatformHarnessLauncher = ProcessHarnessLauncher
             }
         }
         try child.run()
+        // Read once it runs: a harness that never started has no output to end.
+        for (handle, isError) in [(output.fileHandleForReading, false), (errors.fileHandleForReading, true)] {
+            PipeReader.read(handle, each: { data in
+                DispatchQueue.main.async { MainActor.assumeIsolated { received(data, isError) } }
+            }, end: {
+                DispatchQueue.main.async { MainActor.assumeIsolated { closed() } }
+            })
+        }
         self.endsGroup = endsGroup
         process = child
         self.input = ProcessInputWriter(handle: input.fileHandleForWriting)

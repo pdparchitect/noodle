@@ -961,8 +961,6 @@ public final class CodexCapabilityProbe {
     private let executableURL: URL
     private var process: Process?
     private var input: ProcessInputWriter?
-    private var output: FileHandle?
-    private var errors: FileHandle?
     private lazy var outputReader = JSONLineReader { [weak self] message in
         Task { @MainActor in self?.handle(message) }
     }
@@ -992,23 +990,6 @@ public final class CodexCapabilityProbe {
             environment["CODEX_HOME"] = codexHome.path
             child.environment = environment
 
-            let reader = outputReader
-            outputPipe.fileHandleForReading.readabilityHandler = { handle in
-                let data = handle.availableData
-                guard !data.isEmpty else {
-                    handle.readabilityHandler = nil
-                    return
-                }
-                reader.receive(data)
-            }
-            // Readiness callbacks must consume bytes, even when diagnostics are
-            // discarded. Otherwise this spins continuously and can fill the pipe,
-            // preventing the child from completing initialization.
-            errorPipe.fileHandleForReading.readabilityHandler = { handle in
-                if handle.availableData.isEmpty {
-                    handle.readabilityHandler = nil
-                }
-            }
             child.terminationHandler = { [weak self] child in
                 Task { @MainActor in
                     guard let self, self.completion != nil else { return }
@@ -1019,8 +1000,11 @@ public final class CodexCapabilityProbe {
             try child.run()
             process = child
             input = ProcessInputWriter(handle: inputPipe.fileHandleForWriting)
-            output = outputPipe.fileHandleForReading
-            errors = errorPipe.fileHandleForReading
+            // Read once it runs; its exit ends the reading. Diagnostics are read and dropped, so they cannot fill
+            // the pipe and hold up its start.
+            let reader = outputReader
+            PipeReader.read(outputPipe.fileHandleForReading, each: { reader.receive($0) }, end: {})
+            PipeReader.read(errorPipe.fileHandleForReading, each: { _ in }, end: {})
             try send([
                 "method": "initialize",
                 "id": 1,
@@ -1098,14 +1082,10 @@ public final class CodexCapabilityProbe {
     }
 
     private func tearDown() {
-        output?.readabilityHandler = nil
-        errors?.readabilityHandler = nil
         process?.terminationHandler = nil
         if process?.isRunning == true { process?.terminate() }
         process = nil
         input = nil
-        output = nil
-        errors = nil
     }
 
     private struct ProbeError: LocalizedError {
