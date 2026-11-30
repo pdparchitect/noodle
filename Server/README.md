@@ -5,7 +5,7 @@
 Noodle Server is [Noodle Hub](../Hub/README.md) without its window, for Linux, the Mac and
 Windows. It is the same Hub that runs in a Mac's menu bar, but you set it up in one file and run it
 with commands: on Linux as a service that starts with the machine, on a Mac or Windows in a
-Terminal or PowerShell window. It runs bots for the people you list in that file, on the Claude Code
+Terminal or PowerShell window. It runs bots for the people you add, on the Claude Code
 and Codex you install, with your sign-ins kept on the server. Each bot works in a sandbox of its
 own, and sees nothing of the server, of you or of anyone else's bots.
 
@@ -113,7 +113,6 @@ Everything is in `/etc/noodled/noodled.yaml`, which explains each setting:
   as for another account;
 - plans, saying which harnesses and profiles their people may use, which models, and how many
   tokens, and where a bot continues when its own login runs out of usage;
-- the people the server runs bots for, by name, each with their plan;
 - how often a bot with nothing to do checks on its work: every 30 minutes unless you say otherwise,
   or never;
 - on Linux, how much memory and how many processes all bots together may use, and each person on a
@@ -152,17 +151,26 @@ sudo systemctl enable --now noodled
 journalctl -u noodled -f
 ```
 
-After changing the file, run `noodlectl check`, then `sudo systemctl restart noodled`. Someone you
-take out of the file keeps their bots and conversations, but can no longer use the server.
+After changing the file, run `noodlectl check`, then `sudo systemctl restart noodled`.
 
-## Inviting people
+## Adding and inviting people
+
+People aren't in the file: you add them to the running server, and setup adds you as its admin.
+`noodlectl` is the server's tool for you, its admin; it asks the running server, as its own
+account.
 
 ```
+sudo -u noodled noodlectl user add Ada --plan Family
 sudo -u noodled noodlectl invite Ada --qr
 ```
 
-`noodlectl` is the server's tool for you, its admin; it asks the running server, as its own
-account. This prints a link that pairs one device for Ada and works for 15 minutes. With `--qr` it also
+`noodlectl user` on its own lists everyone. `noodlectl user` can also rename someone, keeping their
+devices and bots, suspend and resume them, move them to another plan, make them an admin, and
+remove them with everything they keep; `noodlectl help` shows how. Adding someone already there
+with the same settings changes nothing, so a script can run it every time, and `--id` gives
+someone the same ID wherever you set them up.
+
+`noodlectl invite` prints a link that pairs one device for Ada and works for 15 minutes. With `--qr` it also
 draws the link's QR code, which Noodle on a phone can scan; `--png ada.png` saves it as a picture
 to send. On a Mac, Ada chooses **Join** under Noodle Hubs in **Settings → Hub** and pastes the link.
 

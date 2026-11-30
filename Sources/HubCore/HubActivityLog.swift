@@ -29,6 +29,8 @@ public struct HubActor: Sendable {
     public static let thisMac = HubActor(who: "This Mac", user: nil)
     /// Noodle Server itself, and its admin's `noodled` commands.
     public static let server = HubActor(who: "The server", user: nil)
+    /// The server's admin, with noodlectl on its machine.
+    public static let serverAdmin = HubActor(who: "The server's admin", user: nil)
 }
 
 /// The Activity window's record, kept for 90 days. Appended a line at a time, so a busy Hub

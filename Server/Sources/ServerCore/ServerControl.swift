@@ -17,7 +17,8 @@ import NoodleCore
 @MainActor public final class ServerControl {
     /// One thing to ask: an invitation, or something about the computers the server lends.
     private struct Request: Codable {
-        var invite: String?
+        /// An admin action, answered as the Hub's Settings would answer it.
+        var admin: HubAdminCommand?
         var computers: ComputersRequest?
         /// Asks for every login the file names, with its usage.
         var harnesses: Bool?
@@ -36,6 +37,7 @@ import NoodleCore
         var computers: [Computer]?
         var message: String?
         var logins: [ServerLoginStatus]?
+        var answer: HubAdminAnswer?
     }
 
     /// A computer as noodlectl lists it: whose it is on this Hub, if anyone's.
@@ -91,10 +93,19 @@ import NoodleCore
     #endif
 
     private func answer(_ request: Request) async -> Reply {
-        if let wanted = request.invite {
-            // Someone left out of the file is kept, suspended, and no longer invited.
-            guard let user = user(wanted) else { return Reply(error: "There is no user called \(wanted) on \(hub.link.hubName).") }
-            return Reply(link: hub.link.invite(user).url().absoluteString)
+        if let command = request.admin {
+            // The server's admin acts as the Hub itself, and the activity log and journal say so.
+            let previous = hub.access.actor
+            hub.access.actLocally(as: .serverAdmin)
+            defer { hub.access.actLocally(as: previous) }
+            do {
+                let answer = try await HubAdministration(hub.link, as: .hub).perform(command)
+                if let message = answer.message { print("noodlectl: \(message)") }
+                return Reply(answer: answer)
+            } catch {
+                print("noodlectl: refused: \(error.localizedDescription)")
+                return Reply(error: error.localizedDescription)
+            }
         }
         if let asked = request.computers { return await answer(asked) }
         if let written = request.signedIn {
@@ -115,7 +126,10 @@ import NoodleCore
         return Reply(error: "noodled did not understand the request.")
     }
 
-    private func user(_ name: String) -> HubUser? { hub.access.users.first { $0.name == name && !$0.isSuspended } }
+    /// Someone to lend to, named as the admin's other commands name people.
+    private func user(_ typed: String) throws -> HubUser {
+        try HubAdministration(hub.link, as: .hub).person(typed)
+    }
 
     private func answer(_ request: ComputersRequest) async -> Reply {
         #if os(Linux)
@@ -130,7 +144,7 @@ import NoodleCore
                 })
             case .lend:
                 guard let name = request.computer, let to = request.to else { return Reply(error: "Name the computer and who it is for.") }
-                guard let user = user(to) else { return Reply(error: "There is no user called \(to) on \(hub.link.hubName).") }
+                let user = try user(to)
                 let lent = try await computers.lend(name, to: user)
                 return Reply(message: "\(lent.name) is \(user.name)'s now; their bots can be given it.")
             case .return:
@@ -382,8 +396,14 @@ import NoodleCore
 
     /// An invitation for `user` from the server answering at `socket`.
     public nonisolated static func invite(_ user: String, socket: URL) throws -> String {
-        let reply = try ask(Request(invite: user), socket: socket)
-        if let link = reply.link { return link }
+        if let link = try admin(.invite(user), socket: socket).link { return link }
+        throw ServerControlError("noodled did not answer.")
+    }
+
+    /// What the server answering at `socket` did with an admin action.
+    public nonisolated static func admin(_ command: HubAdminCommand, socket: URL) throws -> HubAdminAnswer {
+        let reply = try ask(Request(admin: command), socket: socket)
+        if let answer = reply.answer { return answer }
         throw ServerControlError(reply.error ?? "noodled did not answer.")
     }
 

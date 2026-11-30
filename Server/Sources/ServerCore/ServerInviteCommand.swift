@@ -18,7 +18,7 @@ public enum ServerInviteCommand {
             options.removeSubrange(index...index + 1)
         }
         guard options.count == 1, !options[0].hasPrefix("--") else {
-            FileHandle.standardError.write(Data("\(command) invite needs the name of a user in the configuration.\n".utf8))
+            FileHandle.standardError.write(Data("\(command) invite needs the name or ID of someone on the server.\n".utf8))
             return 64
         }
         let user = options[0]

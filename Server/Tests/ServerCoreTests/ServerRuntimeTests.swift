@@ -17,9 +17,6 @@ import XCTest
         plans:
           Family:
             harnesses: [claude-code]
-        users:
-          Ada:
-            plan: Family
         """)
         let hub = try ServerHub(configuration: configuration, listen: { _, _, _, _ in throw LinkError("not listening") })
         let available = hub.runtime.installations.filter(\.isAvailable)

@@ -24,8 +24,8 @@ public enum ServerAdminCommands {
     /// `check`: every problem in the file, and the logins nobody has signed in to yet.
     public static func check(_ file: URL) -> Int32 {
         guard let configuration = Self.configuration(file) else { return 1 }
-        let plans = configuration.plans.count, users = configuration.users.count
-        print("\(file.path) is ready: \(plans) \(plans == 1 ? "plan" : "plans"), \(users) \(users == 1 ? "user" : "users").")
+        let plans = configuration.plans.count
+        print("\(file.path) is ready: \(plans) \(plans == 1 ? "plan" : "plans"). People are managed with noodlectl user.")
         // Only the server's own account can see its logins.
         if FileManager.default.isReadableFile(atPath: configuration.data.path) {
             let unsigned = ServerLogins(configuration: configuration, profiles: HarnessProfileStore(root: configuration.data)).unsigned()

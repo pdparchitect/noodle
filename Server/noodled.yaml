@@ -57,12 +57,6 @@ plans:
       memory: 2G
       processes: 256
 
-# The people the server runs bots for, by name. Someone left out keeps their data but can no longer
-# use the server. An admin manages the other users from Noodle.
-users:
-  Ada:
-    plan: Family
-    admin: true
-    pair-devices: true
-  Bob:
-    plan: Guests
+# People are not kept here: add them with noodlectl, such as
+#   noodlectl user add Ada --plan Family --admin
+#   noodlectl invite Ada

@@ -51,7 +51,9 @@ public struct HubPersonDraft: Codable, Equatable, Sendable {
         try self.init(access: link.access, link: link, as: role)
     }
 
-    init(access: HubAccess, link: HubLinkService?, as role: HubAdminRole) throws {
+    /// On the Hub's records alone, before or without its link: removing someone then takes only them, not what
+    /// they keep, and nobody can be invited.
+    public init(access: HubAccess, link: HubLinkService?, as role: HubAdminRole) throws {
         self.access = access
         self.link = link
         self.role = role

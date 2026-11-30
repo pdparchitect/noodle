@@ -114,7 +114,8 @@ case "run":
             let asked = ServerControl(hub: hub, socket: configuration.socket)
             try asked.start()
             control = asked
-            print("noodled serves \(configuration.name) on port \(port), for \(configuration.users.count) \(configuration.users.count == 1 ? "user" : "users").")
+            let people = hub.access.users.count
+            print("noodled serves \(configuration.name) on port \(port), for \(people) \(people == 1 ? "person" : "people").")
             #if os(Windows)
             // Ctrl+C, Ctrl+Break and the console closing.
             stopping = {

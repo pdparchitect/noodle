@@ -16,7 +16,8 @@ COMMANDS:
                                         while noodled runs, how much of each usage window it has used.
   harness login <login>                 Signs the server in to a login, as the list names it: claude-code, codex,
                                         or a profile such as claude-code/Work, with the harness's own sign-in.
-  invite <user>                         Prints a link that pairs one device for someone in the configuration.
+\(ServerPeopleCommand.usage)
+  invite <user>                         Prints a link that pairs one device for someone on the server.
                                         --qr          Also draws the link's QR code, for a phone to scan.
                                         --png <file>  Also saves the QR code as a PNG picture.
   computer [list]                       Lists the computers Noodle Computer lends the server, and whose each is.
@@ -61,6 +62,8 @@ do { socket = try ServerConfiguration(contentsOf: file).socket } catch { fail("\
 switch (command, arguments.dropFirst().first) {
 case ("invite", _):
     exit(ServerInviteCommand.run(Array(arguments.dropFirst()), socket: socket, command: "noodlectl"))
+case ("user", _):
+    exit(ServerPeopleCommand.run(Array(arguments.dropFirst()), socket: socket))
 case ("computer", nil), ("computer", "list"?):
     do {
         let computers = try ServerControl.computers(socket: socket)

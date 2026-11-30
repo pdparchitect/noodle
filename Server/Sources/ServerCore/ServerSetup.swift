@@ -125,10 +125,10 @@ public struct ServerSetup {
 
     public func run() throws {
         try checkMachine()
-        let configuration = try configure()
+        let (configuration, admin) = try configure()
         try install(configuration)
         signIn(configuration)
-        try start(configuration)
+        try start(configuration, admin: admin)
     }
 
     // MARK: The machine
@@ -184,7 +184,8 @@ public struct ServerSetup {
 
     // MARK: The file
 
-    private func configure() throws -> ServerConfiguration {
+    /// The file, and the admin's name when this run wrote it.
+    private func configure() throws -> (ServerConfiguration, admin: String?) {
         let file = paths.configuration
         if FileManager.default.fileExists(atPath: file.path) {
             conversation.say("\(file.path) is already there.")
@@ -195,7 +196,7 @@ public struct ServerSetup {
                 guard problems.isEmpty else {
                     throw SetupError("\(file.path) has problems to fix first:\n" + problems.map { "  \($0)" }.joined(separator: "\n"))
                 }
-                return configuration
+                return (configuration, nil)
             }
             let aside = file.deletingLastPathComponent().appendingPathComponent("noodled.yaml.\(Self.stamp(now))")
             try FileManager.default.moveItem(at: file, to: aside)
@@ -235,12 +236,12 @@ public struct ServerSetup {
             admin = conversation.ask("Your name, as the server's admin:", default: nil).trimmingCharacters(in: .whitespaces)
         }
 
-        let text = Self.yaml(name: name, address: address, harnesses: harnesses, admin: admin)
+        let text = Self.yaml(name: name, address: address, harnesses: harnesses)
         let configuration = try ServerConfiguration(yaml: text)
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(text.utf8).write(to: file)
-        conversation.say("Wrote \(file.path). Edit it to add people and plans.")
-        return configuration
+        conversation.say("Wrote \(file.path). Edit it to change plans; people are added with noodlectl user add.")
+        return (configuration, admin)
     }
 
     /// When a file was moved aside, to the minute, in the server's time zone.
@@ -252,8 +253,8 @@ public struct ServerSetup {
         return formatter.string(from: date)
     }
 
-    /// A first file: the harnesses found, one plan lending all of them, and the admin on it.
-    static func yaml(name: String, address: String, harnesses: [(HarnessProvider, String)], admin: String) -> String {
+    /// A first file: the harnesses found, and one plan lending all of them, which the admin is put on.
+    static func yaml(name: String, address: String, harnesses: [(HarnessProvider, String)]) -> String {
         var lines = ["# Noodle Server's configuration, written by noodled setup. After changing it, run",
                      "# `noodlectl check`, then `sudo systemctl restart noodled`. The README explains every setting.", "",
                      "name: \(quoted(name))",
@@ -261,8 +262,7 @@ public struct ServerSetup {
                      "data: \(ServerService.data)", "socket: \(ServerService.socket)"]
         if !address.isEmpty { lines.append("address: \(quoted(address))") }
         lines += ["", "harnesses:"] + harnesses.map { "  \($0.0.rawValue): \(quoted($0.1))" }
-        lines += ["", "plans:", "  Everyone:", "    harnesses: [\(harnesses.map(\.0.rawValue).joined(separator: ", "))]"]
-        lines += ["", "users:", "  \(quoted(admin)):", "    plan: Everyone", "    admin: true", "    pair-devices: true", ""]
+        lines += ["", "plans:", "  Everyone:", "    harnesses: [\(harnesses.map(\.0.rawValue).joined(separator: ", "))]", ""]
         return lines.joined(separator: "\n")
     }
 
@@ -311,19 +311,21 @@ public struct ServerSetup {
         }
     }
 
-    private func start(_ configuration: ServerConfiguration) throws {
+    /// Starts the server, then adds the admin this run asked for, as noodlectl adds anyone, and invites them.
+    private func start(_ configuration: ServerConfiguration, admin: String?) throws {
         try runOrFail(["systemctl", "daemon-reload"])
         try runOrFail(["systemctl", "enable", "--now", "noodled"])
         guard system.waitForServer(configuration.socket) else {
             throw SetupError("noodled did not start. See why with: journalctl -u noodled")
         }
-        let admin = configuration.users.first(where: \.isAdmin) ?? configuration.users.first
         guard let admin else {
-            conversation.say("Noodle Server is running. Add someone under users in \(paths.configuration.path) to invite them.")
+            conversation.say("Noodle Server is running. Add people with: sudo -u noodled noodlectl user add <name>, then invite them with noodlectl invite <name>.")
             return
         }
+        // Safe to repeat: someone already added with the same settings is left as they are.
+        try runOrFail(noodlectl(["user", "add", admin, "--plan", "Everyone", "--admin"]))
         conversation.say("Noodle Server is running. Pair your first device:")
-        _ = system.run(noodlectl(["invite", admin.name, "--qr"]), interactive: true)
+        _ = system.run(noodlectl(["invite", admin, "--qr"]), interactive: true)
     }
 
     /// noodlectl, installed beside noodled, run as noodled's account with this file.

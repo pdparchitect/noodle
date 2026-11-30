@@ -19,10 +19,9 @@ import WinSDK
         name: Test Server
         data: \(root.path)
         address: hub.example.com
-        users:
-          Ada: {}
         """)
         hub = try ServerHub(configuration: configuration, listen: { _, _, _, _ in throw LinkError("not listening") })
+        try hub.add("Ada")
         let control = ServerControl(hub: hub, socket: root.appendingPathComponent("noodled.sock"))
         try control.start()
         addTeardownBlock { @MainActor in control.stop() }
@@ -137,12 +136,58 @@ import WinSDK
         }
     }
 
-    func testSomeoneNotInTheFileIsNotInvited() async {
+    /// noodlectl user manages people as the Hub's Settings do, through the running server: added safely again,
+    /// renamed keeping their ID, suspended, moved, and removed; names however typed, and the activity log says who.
+    func testTheAdminManagesPeopleThroughTheServer() async throws {
+        let socket = root.appendingPathComponent("noodled.sock")
+        func run(_ words: [String]) async -> (code: Int32, said: String) {
+            await Task.detached {
+                var said: [String] = []
+                let code = ServerPeopleCommand.run(words, socket: socket, confirm: { _ in true },
+                                                   say: { said.append($0) }, complain: { said.append($0) })
+                return (code, said.joined(separator: "\n"))
+            }.value
+        }
+        let id = UUID()
+        var result = await run(["add", "Bea", "--admin", "--id", id.uuidString])
+        XCTAssertEqual(result.code, 0, result.said)
+        XCTAssertEqual(result.said, "Added Bea.")
+        result = await run(["add", "bea", "--admin", "--id", id.uuidString])
+        XCTAssertEqual(result.said, "Bea is on Test Server already.", "Safe to repeat")
+        result = await run(["add", "Bea"])
+        XCTAssertEqual(result.code, 0, "The same person, settings left out")
+        result = await run(["add", "Bea", "--no-pairing"])
+        XCTAssertEqual(result.code, 1)
+        XCTAssertEqual(result.said, "Bea is on Test Server already, with other settings; change them one at a time.")
+
+        result = await run(["rename", "BEA", "Beatrice"])
+        XCTAssertEqual(result.code, 0, result.said)
+        XCTAssertEqual(hub.access.users.first { $0.id == id }?.name, "Beatrice", "Renamed, with the same ID")
+        result = await run(["suspend", "beatrice"])
+        XCTAssertEqual(result.code, 0, result.said)
+        XCTAssertEqual(hub.access.users.first { $0.id == id }?.isSuspended, true)
+        XCTAssertEqual(hub.access.log?.entries.last?.who, "The server's admin")
+        result = await run(["plan", "Beatrice", "Nowhere"])
+        XCTAssertEqual(result.said, "There is no plan called Nowhere on Test Server.")
+
+        result = await run([])
+        XCTAssertTrue(result.said.contains("Beatrice"), result.said)
+        XCTAssertTrue(result.said.contains("admin, suspended"), result.said)
+        XCTAssertTrue(result.said.contains(id.uuidString), result.said)
+
+        result = await run(["remove", "Beatrice"])
+        XCTAssertEqual(result.code, 0, result.said)
+        XCTAssertNil(hub.access.users.first { $0.id == id })
+        result = await run(["promote", "Ada"])
+        XCTAssertEqual(result.code, 64)
+    }
+
+    func testSomeoneNotOnTheServerIsNotInvited() async {
         do {
             _ = try await invite("Zed")
             XCTFail("Zed was invited")
         } catch {
-            XCTAssertEqual(error.localizedDescription, "There is no user called Zed on Test Server.")
+            XCTAssertEqual(error.localizedDescription, "There is nobody called Zed on Test Server.")
         }
     }
 

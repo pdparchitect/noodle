@@ -62,13 +62,6 @@ public struct ServerConfiguration: Equatable, Sendable {
         }
     }
 
-    public struct User: Equatable, Sendable {
-        public var name: String
-        public var plan: String
-        public var isAdmin: Bool
-        public var canPairDevices: Bool
-    }
-
     #if os(macOS)
     /// On a Mac the server keeps its file and its data with the account that runs it.
     public static let folder = FileManager.default.homeDirectoryForCurrentUser
@@ -122,7 +115,6 @@ public struct ServerConfiguration: Equatable, Sendable {
     /// Each harness's profiles, by name: logins besides its own.
     public var profiles: [HarnessProvider: [String]]
     public var plans: [Plan]
-    public var users: [User]
     /// How many minutes a bot doing nothing waits before it is woken to check on its work; nil when bots are never woken so.
     public var heartbeat: Int?
     /// What all the server's bots together may use of the machine.
@@ -146,7 +138,11 @@ public struct ServerConfiguration: Equatable, Sendable {
         } catch {
             throw ServerConfigurationError("noodled.yaml is not valid YAML: \(error)")
         }
-        let settings = try Self.settings(root, at: "", known: ["name", "data", "socket", "port", "address", "heartbeat", "limits", "computers", "harnesses", "plans", "users"])
+        // People are live state, managed with noodlectl and kept with the Hub's records; the file is policy alone.
+        if case .mapping(let mapping) = root, mapping.keys.contains(where: { $0.string == "users" }) {
+            throw ServerConfigurationError("users: people are no longer kept in noodled.yaml. Take the section out and add each person with noodlectl user add, such as noodlectl user add Ada --plan Family --admin.")
+        }
+        let settings = try Self.settings(root, at: "", known: ["name", "data", "socket", "port", "address", "heartbeat", "limits", "computers", "harnesses", "plans"])
         name = try settings["name"].map { try Self.text($0, at: "name") } ?? Self.hostName
         data = try settings["data"].map { URL(fileURLWithPath: try Self.text($0, at: "data")) } ?? Self.defaultData
         socket = try settings["socket"].map { URL(fileURLWithPath: try Self.text($0, at: "socket")) } ?? Self.defaultSocket(data: data)
@@ -201,15 +197,6 @@ public struct ServerConfiguration: Equatable, Sendable {
                             return Login(provider: try Self.harness(parts[0], at: "\(path).fallback"), profile: parts.count == 2 ? parts[1] : nil)
                         })
         }
-
-        users = try Self.named(settings["users"], at: "users", expected: "expected each user by name, with their settings.").map { name, node in
-            let path = "users.\(name)"
-            let user = try Self.settings(node, at: path, known: ["plan", "admin", "pair-devices"])
-            return User(name: name,
-                        plan: try user["plan"].map { try Self.text($0, at: "\(path).plan") } ?? Self.defaultPlan,
-                        isAdmin: try user["admin"].map { try Self.flag($0, at: "\(path).admin") } ?? false,
-                        canPairDevices: try user["pair-devices"].map { try Self.flag($0, at: "\(path).pair-devices") } ?? false)
-        }
     }
 
     /// What reads fine but cannot work on this machine, each with where it is in the file.
@@ -250,10 +237,6 @@ public struct ServerConfiguration: Equatable, Sendable {
                     problems.append("plans.\(plan.name).fallback: \(login.written) is not one the plan lends; add it to plans.\(plan.name).harnesses first.")
                 }
             }
-        }
-        let planNames = Set(plans.map(\.name) + [Self.defaultPlan])
-        for user in users where !planNames.contains(user.plan) {
-            problems.append("users.\(user.name).plan: there is no plan named \(user.plan).")
         }
         return problems
     }

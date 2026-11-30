@@ -135,8 +135,7 @@ final class ServerSetupTests: XCTestCase {
         XCTAssertEqual(configuration.name, "studio")
         XCTAssertEqual(configuration.address, "noodle.example.com")
         XCTAssertEqual(configuration.harnesses, [.claudeCode: "/usr/local/bin/claude", .codex: "/usr/local/bin/codex"])
-        XCTAssertEqual(configuration.users.map(\.name), ["Ada"])
-        XCTAssertEqual(configuration.users.first?.isAdmin, true)
+        XCTAssertFalse(try String(contentsOf: paths().configuration, encoding: .utf8).contains("users:"), "People are not in the file")
         XCTAssertEqual(configuration.problems(isProgram: { _ in true }), [])
         XCTAssertEqual(try String(contentsOf: paths().service, encoding: .utf8), ServerService.unit)
 
@@ -155,6 +154,8 @@ final class ServerSetupTests: XCTestCase {
             "runuser -u noodled -- \(paths().installed.deletingLastPathComponent().appendingPathComponent("noodlectl").path) harness login codex --config \(paths().configuration.path)",
             "systemctl daemon-reload",
             "systemctl enable --now noodled",
+            // The admin is added as noodlectl adds anyone, once the server runs.
+            "runuser -u noodled -- \(paths().installed.deletingLastPathComponent().appendingPathComponent("noodlectl").path) user add Ada --plan Everyone --admin --config \(paths().configuration.path)",
             "runuser -u noodled -- \(paths().installed.deletingLastPathComponent().appendingPathComponent("noodlectl").path) invite Ada --qr --config \(paths().configuration.path)",
         ]
         var remaining = ran[...]
@@ -185,18 +186,20 @@ final class ServerSetupTests: XCTestCase {
         }
     }
 
-    /// A server already set up keeps its file: setup only fills in what is missing and starts it.
+    /// A server already set up keeps its file: setup only fills in what is missing and starts it. Its people are the
+    /// server's already, so setup adds and invites nobody and says how.
     func testAnExistingFileIsKeptUnlessAskedToStartOver() throws {
         let file = paths().configuration
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let mine = "name: Mine\nharnesses:\n  codex: /usr/local/bin/codex\nusers:\n  Bob:\n    admin: true\n"
+        let mine = "name: Mine\nharnesses:\n  codex: /usr/local/bin/codex\n"
         try Data(mine.utf8).write(to: file)
         // Keep the file, and no sign-in now.
         let kept = Machine(answers: ["", "n"], programs: ["codex": "/usr/local/bin/codex"])
         kept.users = ["noodled"]
         try ServerSetup(conversation: kept, system: kept, paths: paths(), now: Date()).run()
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), mine)
-        XCTAssertTrue(kept.ran.contains { $0.joined(separator: " ").hasSuffix("invite Bob --qr --config \(file.path)") })
+        XCTAssertFalse(kept.ran.contains { $0.contains("invite") || $0.contains("user") }, "\(kept.ran)")
+        XCTAssertTrue(kept.said.contains { $0.contains("noodlectl user add") }, "\(kept.said)")
 
         // Starting over moves the old file aside with the date, and writes a new one.
         // Start over, the name, no address, not Claude Code, the admin, and no sign-in now.
@@ -206,7 +209,7 @@ final class ServerSetupTests: XCTestCase {
         try ServerSetup(conversation: fresh, system: fresh, paths: paths(), now: now).run()
         let aside = file.deletingLastPathComponent().appendingPathComponent("noodled.yaml.2026-11-11-2240")
         XCTAssertEqual(try String(contentsOf: aside, encoding: .utf8), mine)
-        XCTAssertEqual(try ServerConfiguration(contentsOf: file).users.map(\.name), ["Ada"])
+        XCTAssertTrue(fresh.ran.contains { $0.joined(separator: " ").contains("user add Ada --plan Everyone --admin") }, "\(fresh.ran)")
     }
 
     /// The service setup installs is the one the download carries.

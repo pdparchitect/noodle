@@ -4,6 +4,7 @@
 
 ### Added
 
+- `noodlectl user` manages the server's people as Noodle Hub's Settings do: add, rename, suspend, resume, move to another plan, make an admin, remove, and list them. People are named by name or ID however they're typed, and adding someone already there with the same settings changes nothing, so scripts can run it again; `--id` sets a known ID.
 - `noodlectl harness` shows each harness and profile in `noodled.yaml`: whose account it is, or how to sign it in, the plans lending it, how much of each usage limit it has used and when that resets, as Noodle shows them, and while the server runs, when a login that ran out comes back. `noodlectl harness login` signs Codex in as Noodle Hub does, showing only the page and the code, then the account.
 - `fallback` on a plan in `noodled.yaml` says where a bot continues when its own login runs out of usage, such as `fallback: [codex, codex/Work, claude-code/Work]`: first the logins on its own harness, such as another profile, then the others, each in the order written, as Noodle does. Only logins the plan lends can be listed, and `noodled check` says so of any other. Without it a bot waits until its own login has usage again.
 
@@ -12,6 +13,10 @@
 - noodlectl's commands are singular, and a command given alone lists: `noodlectl computer` in place of `noodlectl computers list`, and `computer lend` and `computer return`.
 - noodled and noodlectl find their configuration, data and socket where Noodle Computer's ncomputerd finds its own: a person's own folders for their own server, such as `~/.config/noodled/noodled.yaml`, so noodlectl needs no `--config` there, and the system's for the `noodled` service. `socket` in `noodled.yaml` puts noodlectl's socket anywhere, such as when the data folder's path is too long for one. noodled answers only the account it runs as and root, and noodlectl talks only to such a noodled.
 - `noodlectl harness login` and `noodlectl check` replace `noodled login` and `noodled check`, and `noodlectl invite` replaces `noodled invite`: noodlectl is the one tool for the server's admin, and noodled only runs the server and sets it up. noodlectl now comes with the server on the Mac and Windows too.
+
+### Removed
+
+- `users:` is no longer read from `noodled.yaml`: a file that has it says to add the people with `noodlectl user add` instead. Renaming or leaving out someone in the file no longer makes a new person or suspends them. `noodled setup` adds its admin with noodlectl once the server runs.
 
 ### Fixed
 

@@ -30,11 +30,9 @@ import XCTest
           Family:
             limits:
               processes: 10
-        users:
-          Ada:
-            plan: Family
-          Bob: {}
         """), listen: QUICListener.listen(certificates: root.appendingPathComponent("Certificates")), groups: groups)
+        try hub.add("Ada", plan: "Family")
+        try hub.add("Bob")
         func pids(_ group: URL?) throws -> String {
             try String(contentsOf: XCTUnwrap(group).appendingPathComponent("pids.max"), encoding: .utf8)
         }
@@ -77,12 +75,10 @@ import XCTest
           Family:
             computers:
               types: [windows]
-        users:
-          Ada:
-            plan: Family
         """)
         configuration.port = 0
         let hub = try ServerHub(configuration: configuration, listen: QUICListener.listen(certificates: root.appendingPathComponent("Certificates")))
+        try hub.add("Ada", plan: "Family")
         try await hub.start()
         addTeardownBlock { await MainActor.run { hub.stop() } }
         guard case .listening = hub.link.state else { throw XCTSkip("Could not listen: \(hub.link.state)") }
@@ -106,7 +102,7 @@ import XCTest
         let lines = LogLines()
         ProductLog.sink = { lines.append("\($0.category.rawValue) \($0.level.rawValue): \($0.line)") }
         addTeardownBlock { ProductLog.sink = nil }
-        var configuration = try ServerConfiguration(yaml: "data: \(root.appendingPathComponent("Data").path)\nusers:\n  Ada: {}\n")
+        var configuration = try ServerConfiguration(yaml: "data: \(root.appendingPathComponent("Data").path)\n")
         configuration.port = 0
         #if os(Linux) || os(Windows)
         let listen = QUICListener.listen(certificates: root.appendingPathComponent("Certificates"))
@@ -114,6 +110,7 @@ import XCTest
         let listen = LinkServer.listen
         #endif
         let hub = try ServerHub(configuration: configuration, listen: listen)
+        try hub.add("Ada")
         try await hub.start()
         addTeardownBlock { await MainActor.run { hub.stop() } }
         guard case .listening = hub.link.state else { throw XCTSkip("Could not listen: \(hub.link.state)") }
@@ -161,10 +158,8 @@ import XCTest
         plans:
           Family:
             harnesses: [claude-code]
-        users:
-          Ada:
-            plan: Family
         """), listen: { _, _, _, _ in throw LinkError("Not listening in this test.") })
+        try hub.add("Ada", plan: "Family")
         try hub.bots.start()
         let ada = try XCTUnwrap(hub.access.users.first { $0.name == "Ada" })
         _ = try hub.bots.create(LinkBotDraft(name: "Alfred", provider: "claude-code"), for: ada)
@@ -201,9 +196,6 @@ import XCTest
         plans:
           Family:
             harnesses: [claude-code]
-        users:
-          Ada:
-            plan: Family
         """)
         configuration.port = 0
         #if os(Linux) || os(Windows)
@@ -212,6 +204,7 @@ import XCTest
         let listen = LinkServer.listen
         #endif
         let hub = try ServerHub(configuration: configuration, listen: listen)
+        try hub.add("Ada", plan: "Family")
         try await hub.start()
         addTeardownBlock { await MainActor.run { hub.stop() } }
         guard case .listening = hub.link.state else { throw XCTSkip("Could not listen: \(hub.link.state)") }
