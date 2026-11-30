@@ -40,6 +40,11 @@ import Observation
         var pinnedAt: Date?
         /// How it notifies this Mac's user, as the Hub last said. Nil for every reply.
         var notifications: LinkNotifications?
+        /// This Mac's user's messages here up to this moment are on the Hub, when this Mac's own bots are in the group:
+        /// they may take one before it went, so it is no longer waiting.
+        var sentUpTo: Date?
+        /// The messages of this Mac's own bots here up to this moment are on the Hub.
+        var repliedUpTo: Date?
     }
 
     /// A conversation on the Hub, a bot's own or a group's, and its local copy.
@@ -62,6 +67,10 @@ import Observation
     @ObservationIgnored public var onBackgroundChanged: ((_ conversation: UUID) -> Void)?
     /// Runs with a group here whose notifications changed, here or on another device, or with each group when the level for all groups did.
     @ObservationIgnored public var onNotificationsChanged: ((_ conversation: UUID) -> Void)?
+    /// Runs with what the user wrote on another device, or the Hub noted, in a group here that this Mac's own bots are
+    /// in, so they hear it as in any group here: `members` are those bots. What the group's other bots say they hear as
+    /// any bot's message here.
+    @ObservationIgnored public var onGroupArrivals: ((_ conversation: UUID, _ members: [UUID], _ messages: [ChatMessage]) -> Void)?
     /// One of this Mac's user's bots on the Hub is calling them, with the bot and conversation here.
     @ObservationIgnored public var onCallRinging: ((AgentCallRequest) -> Void)?
     /// A call that rang was answered on some device, declined, or not answered in time.
@@ -111,6 +120,7 @@ import Observation
         groupsURL = directory.appendingPathComponent("groups.json")
         entries = (try? JSONDecoder().decode([Entry].self, from: Data(contentsOf: url))) ?? []
         groups = (try? JSONDecoder().decode([GroupEntry].self, from: Data(contentsOf: groupsURL))) ?? []
+        noteGroupMembers()
     }
 
     public var localAgentIDs: Set<UUID> { Set(entries.map(\.agent)) }
@@ -497,13 +507,18 @@ import Observation
         }
     }
 
-    /// Makes a group on the Hub of bots kept there, by their local stand-ins, and its local copy.
+    /// Whether the Hub's groups may hold this Mac's own bots beside the Hub's, as its last status said.
+    public var hostsGroupMembers: Bool { pairing.status?.hostsGroupMembers == true }
+
+    /// Makes a group on the Hub of bots kept there, by their local stand-ins, and of this Mac's own bots, which run here
+    /// and take part from here; and its local copy.
     public func createGroup(named name: String, publicDescription: String, agentIDs: [UUID]) async throws -> BotConversation {
-        let draft = LinkGroupDraft(name: name, publicDescription: publicDescription, botIDs: try remoteBots(agentIDs))
+        let draft = LinkGroupDraft(name: name, publicDescription: publicDescription, botIDs: try await remoteBots(agentIDs))
         guard case .group(let group) = try await pairing.request(.createGroup(draft)) else {
             throw LinkError("The Hub sent an unexpected answer.")
         }
         let conversation = try adopt(group)
+        noteGroupMembers()
         onChange?()
         return conversation
     }
@@ -511,12 +526,15 @@ import Observation
     public func updateGroup(_ conversation: UUID, named name: String, publicDescription: String, agentIDs: [UUID],
                             lead: UUID?) async throws {
         guard let entry = groups.first(where: { $0.conversation == conversation }) else { throw LinkError("This group is not on the Hub.") }
-        let draft = LinkGroupDraft(name: name, publicDescription: publicDescription, botIDs: try remoteBots(agentIDs),
-                                   leadID: try lead.map { try remoteBots([$0])[0] })
+        let bots = try await remoteBots(agentIDs)
+        var leadID: UUID?
+        if let lead { leadID = try await remoteBots([lead]).first }
+        let draft = LinkGroupDraft(name: name, publicDescription: publicDescription, botIDs: bots, leadID: leadID)
         guard case .group(let group) = try await pairing.request(.updateGroup(id: entry.remote, draft)) else {
             throw LinkError("The Hub sent an unexpected answer.")
         }
         try apply(group, to: entry)
+        noteGroupMembers()
         onChange?()
     }
 
@@ -528,11 +546,42 @@ import Observation
         onChange?()
     }
 
-    private func remoteBots(_ agentIDs: [UUID]) throws -> [UUID] {
-        try agentIDs.map { id in
-            guard let remote = entries.first(where: { $0.agent == id })?.remote else { throw LinkError("A bot in this group is not on this Hub.") }
-            return remote
+    /// The bots' IDs on the Hub: a stand-in's, or this Mac's own bot's, which is kept there under its own first.
+    private func remoteBots(_ agentIDs: [UUID]) async throws -> [UUID] {
+        var remote: [UUID] = []
+        for id in agentIDs {
+            if let entry = entries.first(where: { $0.agent == id }) {
+                remote.append(entry.remote)
+                continue
+            }
+            guard let agent = try ownAgents().first(where: { $0.id == id }) else { throw LinkError("A bot in this group is not on this Hub.") }
+            guard hostsGroupMembers else {
+                throw LinkError("\(pairing.hub?.name ?? "This Noodle Hub") cannot have \(agent.displayName) in its groups. Update Noodle Hub.")
+            }
+            try await hosting.publishForGroups(agent)
+            remote.append(id)
         }
+        return remote
+    }
+
+    /// This Mac's own bots: not stand-ins of this Hub's. Such a bot keeps its ID on the Hub.
+    private func ownAgents() throws -> [AgentRecord] {
+        let standIns = localAgentIDs
+        return try repository.loadAgents().filter { !standIns.contains($0.id) }
+    }
+
+    /// This Mac's own bots in a group here, which run here and take part on the Hub from here.
+    private func ownMembers(of thread: Thread, among copies: [BotConversation]? = nil) -> [UUID] {
+        guard groups.contains(where: { $0.conversation == thread.local }),
+              let copy = (copies ?? (try? repository.loadConversations()))?.first(where: { $0.id == thread.local }) else { return [] }
+        let standIns = localAgentIDs
+        return copy.participantIDs.filter { !standIns.contains($0) }
+    }
+
+    /// Tells `hosting` which of this Mac's bots are in groups here, which keep them on the Hub.
+    private func noteGroupMembers() {
+        let copies = (try? repository.loadConversations()) ?? []
+        hosting.groupMembers = Set(threads.flatMap { ownMembers(of: $0, among: copies) })
     }
 
     /// Adds a connection on the Hub, or changes one. It reaches no bot until assigned.
@@ -712,6 +761,7 @@ import Observation
             // Files earlier versions downloaded with every message go too, past the limit.
             dropOldFiles()
             try await sendPending()
+            try await sendOwnReplies()
             error = nil
         } catch {
             self.error = error.localizedDescription
@@ -725,9 +775,11 @@ import Observation
         }
     }
 
+    /// Also sends what this Mac's own bots said in groups here.
     public func pushPending() async {
         do {
             try await sendPending()
+            try await sendOwnReplies()
             error = nil
         } catch {
             self.error = error.localizedDescription
@@ -897,6 +949,7 @@ import Observation
             try forget(entry)
             changed = true
         }
+        noteGroupMembers()
         if changed { onChange?() }
         for group in listed { if let background = group.background { try? await copyBackground(background, of: group.id) } }
         for group in listed {
@@ -989,6 +1042,9 @@ import Observation
         var known = Set(try repository.loadMessages(conversationID: thread.local).map(\.id))
         var delivered: Set<UUID> = []
         var latest: Date?
+        // This Mac's own bots in a group read its files here, so those come down at once.
+        let members = ownMembers(of: thread)
+        var arrived: [ChatMessage] = []
         for message in page.messages {
             acknowledged.insert(message.id)
             if message.author == .you, message.delivered { delivered.insert(message.id) }
@@ -999,7 +1055,7 @@ import Observation
                 continue
             }
             guard !known.contains(message.id) else { continue }
-            try await fetchMissing(message.attachments, into: thread)
+            try await fetchMissing(message.attachments, into: thread, all: !members.isEmpty)
             let author: MessageAuthor = switch message.author {
             case .you: .user
             // A bot since deleted on the Hub keeps its ID, as a deleted bot's messages do here.
@@ -1016,6 +1072,7 @@ import Observation
             try repository.append(copy)
             known.insert(message.id)
             latest = message.createdAt
+            if copy.author == .user || copy.author == .system { arrived.append(copy) }
         }
         if !delivered.isEmpty { try repository.markDelivered(conversationID: thread.local, messageIDs: delivered) }
         if let latest, var conversation = try repository.loadConversations().first(where: { $0.id == thread.local }) {
@@ -1026,6 +1083,7 @@ import Observation
         // takes it, and a call's card until the call ends.
         let pendingFrom = page.messages.firstIndex { ($0.author == .you && !$0.delivered) || ($0.call != nil && $0.call?.endedAt == nil) }
         setSynced(pendingFrom.map { thread.synced + $0 } ?? thread.synced + page.messages.count, in: thread.remote)
+        if !members.isEmpty, !arrived.isEmpty { onGroupArrivals?(thread.local, members, arrived) }
         return page
     }
 
@@ -1045,16 +1103,25 @@ import Observation
     }
 
     private func sendPending() async throws {
+        let copies = try repository.loadConversations()
         for thread in threads {
-            let waiting = try repository.loadMessages(conversationID: thread.local)
-                .filter { $0.author == .user && $0.delivery == .queued && !acknowledged.contains($0.id) }
+            // A bot of this Mac's may have taken it already; the Hub keeps each message once however often it goes.
+            // Times are kept to the second, so one sent in the same second as the last is sent too.
+            let sentUpTo = ownMembers(of: thread, among: copies).isEmpty ? nil
+                : groups.first { $0.conversation == thread.local }?.sentUpTo ?? copies.first { $0.id == thread.local }?.createdAt
+            let waiting = try repository.loadMessages(conversationID: thread.local).filter { message in
+                message.author == .user && !acknowledged.contains(message.id)
+                    && (message.delivery == .queued || sentUpTo.map { message.createdAt >= $0 } == true)
+            }
             guard !waiting.isEmpty else { continue }
             let files = Dictionary(try repository.loadAttachments(conversationID: thread.local).map { ($0.id, $0) },
                                    uniquingKeysWith: { first, _ in first })
             for message in waiting {
                 // Files first: the Hub refuses a message that points at a file it lacks.
                 for id in message.attachmentIDs ?? [] {
-                    guard let file = files[id], file.url == nil else { continue }
+                    // A file not here came from the Hub, which has it.
+                    guard let file = files[id], file.url == nil,
+                          FileManager.default.fileExists(atPath: repository.attachmentFileURL(file).path) else { continue }
                     try await pairing.upload(repository.attachmentFileURL(file), as: LinkAttachment(
                         id: file.id, filename: file.originalFilename, mediaType: file.mediaType, byteCount: Int(file.byteCount),
                         voice: file.voice.map { LinkVoice(transcript: $0.transcript, duration: $0.duration, waveform: $0.waveform,
@@ -1066,13 +1133,46 @@ import Observation
                 _ = try await pairing.request(.send(LinkOutgoingMessage(conversationID: thread.remote, id: message.id, body: message.body,
                                                     attachmentIDs: sent, taskID: message.task?.id, interrupt: message.interrupt)))
                 acknowledged.insert(message.id)
+                if sentUpTo != nil { setGroup(thread.local) { $0.sentUpTo = max($0.sentUpTo ?? .distantPast, message.createdAt) } }
             }
         }
     }
 
+    /// Sends what this Mac's own bots said in groups here as their replies on the Hub, each once, in order.
+    private func sendOwnReplies() async throws {
+        let copies = try repository.loadConversations()
+        for thread in threads {
+            let members = ownMembers(of: thread, among: copies)
+            guard !members.isEmpty, let entry = groups.first(where: { $0.conversation == thread.local }) else { continue }
+            // The Hub takes nothing from an archived bot; what it wrote meanwhile goes once it is back.
+            let running = Set(try repository.loadAgents().filter { members.contains($0.id) && $0.archivedAt == nil }.map(\.id))
+            let replies = try repository.loadMessages(conversationID: thread.local).filter { message in
+                guard case .agent(let author) = message.author, running.contains(author) else { return false }
+                // Times are kept to the second; the Hub keeps a reply once however often it goes.
+                return !acknowledged.contains(message.id) && message.createdAt >= (entry.repliedUpTo ?? .distantPast)
+            }
+            guard !replies.isEmpty else { continue }
+            let files = Dictionary(try repository.loadAttachments(conversationID: thread.local).map { ($0.id, $0) },
+                                   uniquingKeysWith: { first, _ in first })
+            for message in replies {
+                guard case .agent(let author) = message.author else { continue }
+                try await hosting.post(message, to: thread.remote, files: files, botID: author)
+                acknowledged.insert(message.id)
+                setGroup(thread.local) { $0.repliedUpTo = max($0.repliedUpTo ?? .distantPast, message.createdAt) }
+            }
+        }
+    }
+
+    private func setGroup(_ local: UUID, _ change: (inout GroupEntry) -> Void) {
+        guard let index = groups.firstIndex(where: { $0.conversation == local }) else { return }
+        let before = groups[index]
+        change(&groups[index])
+        if groups[index] != before { saveGroups() }
+    }
+
     /// Lists the files of an incoming message that this copy lacks, keeping their IDs. Files come down
-    /// when opened; voice messages and comments on files come at once, as their bubbles need them.
-    private func fetchMissing(_ attachments: [LinkAttachment], into thread: Thread) async throws {
+    /// when opened, or with `all` at once; voice messages and comments on files come at once, as their bubbles need them.
+    private func fetchMissing(_ attachments: [LinkAttachment], into thread: Thread, all: Bool = false) async throws {
         guard !attachments.isEmpty else { return }
         let present = Set(try repository.loadAttachments(conversationID: thread.local).map(\.id))
         for attachment in attachments where !present.contains(attachment.id) {
@@ -1091,7 +1191,7 @@ import Observation
                 }, id: attachment.id)
                 continue
             }
-            if attachment.voice == nil, attachment.annotation == nil {
+            if !all, attachment.voice == nil, attachment.annotation == nil {
                 _ = try repository.recordAttachment(id: attachment.id, originalFilename: attachment.filename, into: thread.local,
                                                     mediaType: attachment.mediaType, byteCount: Int64(attachment.byteCount))
                 continue
@@ -1316,8 +1416,10 @@ import Observation
         return true
     }
 
+    /// Each bot's stand-in here, or this Mac's own bot, which has the same ID on the Hub.
     private func localAgents(_ bots: [UUID]) -> [UUID] {
-        bots.compactMap { id in entries.first { $0.remote == id }?.agent }
+        let own = Set(((try? ownAgents()) ?? []).map(\.id))
+        return bots.compactMap { id in entries.first { $0.remote == id }?.agent ?? (own.contains(id) ? id : nil) }
     }
 
     private func forget(_ group: GroupEntry) throws {

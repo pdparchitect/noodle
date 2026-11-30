@@ -4,6 +4,7 @@
 
 ### Added
 
+- A user's groups can have bots that run on their own Mac beside the server's bots. Only the bot's owner adds it. While its Mac is not connected it is listed to the other bots as offline and they carry on without it.
 - `noodlectl`, the admin's tool, comes with the server on Linux and `noodled setup` installs it. `noodlectl invite` does what `noodled invite` does, and `noodlectl computers list`, `lend <computer> --to <user>` and `return <computer>` hand computers Noodle Computer keeps on the server, such as an SSH computer added with `ncomputerctl add`, to people and take them back.
 - A bot is told when its person gives it a computer, or takes one away or deletes it, and is woken to hear it.
 - `heartbeat` in `noodled.yaml` sets how many minutes a bot with nothing to do waits before checking on its work, as Settings does in Noodle Hub, or `heartbeat: off` stops it. It stays every 30 minutes otherwise.
@@ -23,6 +24,7 @@
 
 ### Fixed
 
+- In a group, a bot's message wakes the group's other bots at once, as in a group on a Mac, rather than waiting for something else to wake them.
 - `limits` work when noodled runs as root in a container, where its control group also holds the container's other processes: it moves them aside with itself, instead of failing to start with "could not set …/cgroup.subtree_control".
 - On Linux, noodled renews Claude Code and Codex logins itself before they expire, as on a Mac. Until now it tried to start the harness for this through a tool only macOS has.
 - On Linux, bots read your messages and reply. Until now each turn ran but every message, and every tool, failed with "Noodle stopped during the Messenger request", since a bot's sandbox has process IDs of its own and the bot took the server it could not see there for one that had stopped.

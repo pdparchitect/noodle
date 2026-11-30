@@ -175,6 +175,22 @@ public struct WorkspaceRepository: Sendable {
         rootURL.appendingPathComponent("group-notifications.json")
     }
 
+    /// The bots here that cannot answer for now, with why, which Messenger tells the others of: on a Hub, those
+    /// that run on their owner's Mac while it is not connected. Nothing is unavailable where none was kept.
+    public func loadUnavailableAgents() -> [UUID: String] {
+        guard FileManager.default.fileExists(atPath: unavailableAgentsURL.path) else { return [:] }
+        return (try? read([UUID: String].self, from: unavailableAgentsURL)) ?? [:]
+    }
+
+    public func saveUnavailableAgents(_ reasons: [UUID: String]) throws {
+        try prepare()
+        try write(reasons, to: unavailableAgentsURL)
+    }
+
+    private var unavailableAgentsURL: URL {
+        rootURL.appendingPathComponent("unavailable-agents.json")
+    }
+
     /// The pins and groups' own notification levels of the conversations in `known`. Those of conversations
     /// gone are dropped and saved; `pinsChanged` and `notificationsChanged` say which, for whoever mirrors them.
     public func keptConversationSettings(of known: Set<UUID>) throws -> KeptConversationSettings {
@@ -1741,6 +1757,7 @@ public struct WorkspaceRepository: Sendable {
         }
 
         let me = MessengerIdentity(handle: .me, agentID: agentID, displayName: readingAgent.displayName)
+        let unavailable = loadUnavailableAgents()
         let participants = conversation.participantIDs.compactMap { participantID -> MessengerParticipantStatus? in
             // An archived bot never runs, so it is no one to address.
             guard let agent = agentsByID[participantID], participantID == agentID || agent.archivedAt == nil else { return nil }
@@ -1752,7 +1769,8 @@ public struct WorkspaceRepository: Sendable {
                 publicDescription: agent.publicDescription,
                 lastActiveAt: lastActivity[participantID],
                 suspendedUntil: agent.isSuspended() ? agent.suspendedUntil : nil,
-                isLead: conversation.lead == participantID
+                isLead: conversation.lead == participantID,
+                unavailable: participantID == agentID ? nil : unavailable[participantID]
             )
         }.sorted {
             if $0.participant.handle == .me { return true }

@@ -72,6 +72,8 @@ gives them to their own services.
   privacy settings apply, not yours.
 - A bot shared with other people can tell them what it remembers from your
   conversations with it.
+- A bot on your Mac in a group on a Noodle Hub reads that group on your Mac,
+  and the Hub keeps what it says there with the group.
 - The picture you choose on a Hub is kept on the Hub, and everyone on it can
   see it.
 

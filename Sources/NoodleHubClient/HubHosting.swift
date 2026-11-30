@@ -3,9 +3,10 @@ import HubLink
 import NoodleCore
 import Observation
 
-/// This Mac's own bots, shared through a Noodle Hub with people who talk to them there. The Hub keeps
-/// each person's conversation; this Mac keeps a copy under the Hub's IDs, so the bot reads and answers
-/// it like any other, and the people see it online only while this Mac is connected.
+/// This Mac's own bots, shared through a Noodle Hub with people who talk to them there, or in their owner's
+/// groups there. The Hub keeps each person's conversation; this Mac keeps a copy under the Hub's IDs, so the
+/// bot reads and answers it like any other, and the people see it online only while this Mac is connected.
+/// A group's copy is the one `HubMirror` keeps.
 @MainActor @Observable public final class HubHosting {
     /// One bot shared from here.
     struct Entry: Codable, Equatable {
@@ -75,6 +76,9 @@ import Observation
     /// What each bot was last said to be doing.
     @ObservationIgnored private var reported: [UUID: LinkBotPhase] = [:]
     @ObservationIgnored private var needsFullSync = true
+    /// This Mac's bots in its user's groups on the Hub, as `HubMirror` last copied them, which stay on the Hub when
+    /// shared with nobody.
+    @ObservationIgnored public var groupMembers: Set<UUID> = []
     @ObservationIgnored private var botsChanged = true
     @ObservationIgnored private var changedConversations: Set<UUID> = []
     /// Messages whose reactions changed on the Hub, as it said.
@@ -100,10 +104,11 @@ import Observation
     /// Whether a conversation here is the copy of one on this Hub.
     public func owns(conversation id: UUID) -> Bool { entries.contains { $0.threads.contains { $0.conversation == id } } }
 
-    /// Shares a bot here with exactly `people` on the Hub; with nobody, the Hub keeps nothing of it.
+    /// Shares a bot here with exactly `people` on the Hub; with nobody, the Hub keeps nothing of it, unless it is in
+    /// one of its user's groups there.
     public func share(_ agent: AgentRecord, with people: [UUID]) async throws {
         try await serially {
-            if people.isEmpty {
+            if people.isEmpty, !self.groupMembers.contains(agent.id) {
                 try await self.unpublish(agent.id)
             } else {
                 try await self.publish(agent)
@@ -113,6 +118,15 @@ import Observation
                 self.update(agent.id) { $0.sharedWith = bot.sharedWith }
                 try await self.syncBots()
             }
+            self.onChange?()
+        }
+    }
+
+    /// Keeps a bot here on the Hub, so it can join its user's groups there.
+    public func publishForGroups(_ agent: AgentRecord) async throws {
+        try await serially {
+            guard self.entries.first(where: { $0.agent == agent.id })?.published != Profile(agent) else { return }
+            try await self.publish(agent)
             self.onChange?()
         }
     }
@@ -459,32 +473,38 @@ import Observation
                 let files = Dictionary(try repository.loadAttachments(conversationID: thread.conversation).map { ($0.id, $0) },
                                        uniquingKeysWith: { first, _ in first })
                 for message in messages {
-                    var attachmentIDs: [UUID] = [], links: [LinkAttachment] = [], keptHere: [String] = []
-                    for id in message.attachmentIDs ?? [] {
-                        guard let file = files[id] else { continue }
-                        let attachment = LinkAttachment(
-                            id: file.id, filename: file.originalFilename, mediaType: file.mediaType, byteCount: Int(file.byteCount),
-                            voice: file.voice.map { LinkVoice(transcript: $0.transcript, duration: $0.duration, waveform: $0.waveform,
-                                                              localeIdentifier: $0.localeIdentifier) },
-                            annotation: file.annotation.map { LinkAnnotation($0) },
-                            url: file.url)
-                        if let url = file.url {
-                            // What opens live opens on this Mac's companions, which people on the Hub cannot reach.
-                            if CompanionLink(url) == nil { links.append(attachment) } else { keptHere.append(liveName(file)) }
-                        } else {
-                            try await pairing.upload(repository.attachmentFileURL(file), as: attachment, toHosted: thread.conversation)
-                            attachmentIDs.append(file.id)
-                        }
-                    }
-                    // So the person knows what the bot shared that only its owner can open.
-                    let owner = pairing.hub?.userName ?? "its owner"
-                    let body = ([message.body] + keptHere.map { "\($0) opens only on \(owner)'s Mac." }).joined(separator: "\n\n")
-                    _ = try await pairing.request(.host(.reply(LinkHostedReply(
-                        conversationID: thread.conversation, id: message.id, body: body, attachmentIDs: attachmentIDs, links: links))))
+                    try await post(message, to: thread.conversation, files: files)
                     setThread(thread.conversation) { $0.postedUpTo = message.createdAt }
                 }
             }
         }
+    }
+
+    /// Sends one of a bot's messages here as its reply in a conversation on the Hub, its files first. `botID` says which
+    /// bot wrote it, in a group.
+    func post(_ message: ChatMessage, to remote: UUID, files: [UUID: ConversationAttachment], botID: UUID? = nil) async throws {
+        var attachmentIDs: [UUID] = [], links: [LinkAttachment] = [], keptHere: [String] = []
+        for id in message.attachmentIDs ?? [] {
+            guard let file = files[id] else { continue }
+            let attachment = LinkAttachment(
+                id: file.id, filename: file.originalFilename, mediaType: file.mediaType, byteCount: Int(file.byteCount),
+                voice: file.voice.map { LinkVoice(transcript: $0.transcript, duration: $0.duration, waveform: $0.waveform,
+                                                  localeIdentifier: $0.localeIdentifier) },
+                annotation: file.annotation.map { LinkAnnotation($0) },
+                url: file.url)
+            if let url = file.url {
+                // What opens live opens on this Mac's companions, which people on the Hub cannot reach.
+                if CompanionLink(url) == nil { links.append(attachment) } else { keptHere.append(liveName(file)) }
+            } else {
+                try await pairing.upload(repository.attachmentFileURL(file), as: attachment, toHosted: remote)
+                attachmentIDs.append(file.id)
+            }
+        }
+        // So the person knows what the bot shared that only its owner can open.
+        let owner = pairing.hub?.userName ?? "its owner"
+        let body = ([message.body] + keptHere.map { "\($0) opens only on \(owner)'s Mac." }).joined(separator: "\n\n")
+        _ = try await pairing.request(.host(.reply(LinkHostedReply(
+            conversationID: remote, id: message.id, body: body, attachmentIDs: attachmentIDs, links: links, botID: botID))))
     }
 
     /// What a live link is called: its card's title, or else the kind of thing it opens.

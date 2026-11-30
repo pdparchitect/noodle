@@ -1196,6 +1196,16 @@ final class NoodleStore {
                     self.runtime.notify(self.agents.filter { ids.contains($0.id) }, repository: self.repository)
                 }
                 mirror.hosting.phase = { [weak self] in self?.runtime.snapshot(for: $0).phase }
+                // In a Hub's group, this Mac's own bots hear what the person wrote elsewhere as if written here.
+                mirror.onGroupArrivals = { [weak self] conversationID, members, messages in
+                    guard let self, let group = try? self.repository.loadConversations().first(where: { $0.id == conversationID }) else { return }
+                    let bots = self.agents.filter { members.contains($0.id) && self.runsHere($0.id) }
+                    if let written = messages.last(where: { $0.author == .user }) {
+                        self.runtime.notify(bots, in: group, body: written.body, repository: self.repository)
+                    } else {
+                        self.runtime.notify(bots, repository: self.repository)
+                    }
+                }
                 mirror.onSignInPage = { [weak self] connection, url in
                     guard let self else { throw ToolProviderError("Noodle is closing.") }
                     return try await self.connectionsController.authorizeInBrowser(url, callbackURL: ToolConnectionsController.redirectURI(for: connection.draft.endpoint))
@@ -1706,8 +1716,11 @@ final class NoodleStore {
     /// The bots a group kept on `hub` may have, or on this Mac when nil. Groups never mix the two.
     /// A group is made in a space, so the shown space's bots come first.
     func groupCandidates(on hub: HubMirror?) -> [AgentRecord] {
-        let candidates = hub.map { hub in agents.filter { hub.localAgentIDs.contains($0.id) && hub.owner(ofAgent: $0.id) == nil } }
-            ?? agents.filter { !runtime.remoteAgentIDs.contains($0.id) }
+        // A Hub's group may also have this Mac's own bots, which run here and take part from here.
+        let candidates = hub.map { hub in
+            agents.filter { hub.localAgentIDs.contains($0.id) && hub.owner(ofAgent: $0.id) == nil }
+                + (hub.hostsGroupMembers ? agents.filter { runsHere($0.id) && $0.archivedAt == nil } : [])
+        } ?? agents.filter { !runtime.remoteAgentIDs.contains($0.id) }
         guard let space = shownSpaceConversationIDs else { return candidates }
         let inSpace = Set(conversations.filter { $0.kind == .direct && space.contains($0.id) }.flatMap(\.participantIDs))
         return candidates.filter { inSpace.contains($0.id) } + candidates.filter { !inSpace.contains($0.id) }
@@ -2698,6 +2711,12 @@ final class NoodleStore {
         }
         registerUnreadMessages(arrivals.messages)
         postNotifications(for: arrivals.messages)
+        // What this Mac's own bots said in a Hub's group goes to the Hub.
+        let posted = Set(arrivals.messages.compactMap { message -> UUID? in
+            guard case .agent(let id) = message.author, runsHere(id) else { return nil }
+            return message.conversationID
+        })
+        for mirror in hubMirrors where posted.contains(where: { mirror.owns(conversation: $0) }) { Task { await mirror.pushPending() } }
     }
 
     func participants(for conversation: BotConversation) -> [AgentRecord] {

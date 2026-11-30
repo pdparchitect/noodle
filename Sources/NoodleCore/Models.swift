@@ -458,19 +458,26 @@ public struct MessengerParticipantStatus: Codable, Hashable, Sendable {
     public let suspendedUntil: Date?
     /// True for the group's lead; left out for everyone else.
     public let isLead: Bool?
+    /// False while the bot cannot answer, such as one whose Mac is not connected to its Hub; left out while it can.
+    public let available: Bool?
+    /// Why it cannot answer, while `available` is false.
+    public let unavailableReason: String?
 
     public init(
         participant: MessengerIdentity,
         publicDescription: String?,
         lastActiveAt: Date?,
         suspendedUntil: Date? = nil,
-        isLead: Bool = false
+        isLead: Bool = false,
+        unavailable reason: String? = nil
     ) {
         self.participant = participant
         self.publicDescription = publicDescription
         self.lastActiveAt = lastActiveAt
         self.suspendedUntil = suspendedUntil
         self.isLead = isLead ? true : nil
+        available = reason == nil ? nil : false
+        unavailableReason = reason
     }
 }
 

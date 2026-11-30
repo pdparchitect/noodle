@@ -299,6 +299,9 @@ public enum LinkRequest: Codable, Equatable, Sendable {
     /// one answers or declines it, or it expires. Answered with `done`. Answering is `startCall` with
     /// `answering`.
     case declineCall(id: UUID)
+    /// The user's own bots that one of their devices runs and keeps on this Hub, which may join their groups here
+    /// beside the Hub's bots. Answered with `hostedMembers`.
+    case hostedMembers
 }
 
 /// A chat effect a bot sent, waiting for its conversation to be seen. Its kind is a name; one an app does
@@ -330,7 +333,8 @@ public struct LinkHubSharing: Codable, Equatable, Identifiable, Sendable {
 }
 
 /// What a device asks of the Hub for the bots it runs itself. The Hub keeps their conversations with
-/// the people they are shared with, and only the device that published a bot may ask about it.
+/// the people they are shared with, and the groups of their owner's they are in, and only the device that
+/// published a bot may ask about it.
 public enum LinkHostRequest: Codable, Equatable, Sendable {
     /// Keeps a bot of this device on the Hub, or changes it: its name, description and picture, nothing
     /// of how it runs. Its ID is the device's own for it. Answered with `hostedBot`; share it with `shareBot`,
@@ -344,7 +348,8 @@ public enum LinkHostRequest: Codable, Equatable, Sendable {
     case download(conversationID: UUID, attachmentID: UUID, offset: Int)
     /// One piece of a file for the bot's next reply in one of their conversations. Answered with `done`.
     case upload(conversationID: UUID, attachment: LinkAttachment, offset: Int, data: Data)
-    /// A reply from the bot, kept once however often it is sent. Answered with `message`.
+    /// A reply from the bot, kept once however often it is sent. In a group, the Hub's bots there hear it.
+    /// Answered with `message`.
     case reply(LinkHostedReply)
     /// The person's messages the bot has taken. Answered with `done`.
     case delivered(conversationID: UUID, messageIDs: [UUID])
@@ -388,16 +393,21 @@ public struct LinkHostedReply: Codable, Equatable, Sendable {
     public var attachmentIDs: [UUID]
     /// Links to web pages; links that open live on the device are not sent.
     public var links: [LinkAttachment]
+    /// Which of the device's bots wrote it, in a group that may hold several. Nil for the conversation's only one,
+    /// as from a device from before groups.
+    public var botID: UUID?
 
-    public init(conversationID: UUID, id: UUID, body: String, attachmentIDs: [UUID] = [], links: [LinkAttachment] = []) {
+    public init(conversationID: UUID, id: UUID, body: String, attachmentIDs: [UUID] = [], links: [LinkAttachment] = [],
+                botID: UUID? = nil) {
         self.conversationID = conversationID
         self.id = id
         self.body = body
         self.attachmentIDs = attachmentIDs
         self.links = links
+        self.botID = botID
     }
 
-    private enum CodingKeys: String, CodingKey { case conversationID, id, body, attachmentIDs, links }
+    private enum CodingKeys: String, CodingKey { case conversationID, id, body, attachmentIDs, links, botID }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -406,6 +416,37 @@ public struct LinkHostedReply: Codable, Equatable, Sendable {
         body = try c.decode(.body, or: "")
         attachmentIDs = try c.decode(.attachmentIDs, or: [])
         links = try c.decode(.links, or: [])
+        botID = try c.decodeIfPresent(UUID.self, forKey: .botID)
+    }
+}
+
+/// A bot in its owner's groups on the Hub that one of their devices runs: as the group's devices show it, and
+/// whether it can answer now. The Hub keeps nothing of how it works.
+public struct LinkHostedMember: Codable, Equatable, Identifiable, Sendable {
+    public var id: UUID
+    /// Its name, description and picture; its picture itself comes with `picture`.
+    public var draft: LinkBotDraft
+    /// Whether the device that runs it is connected to the Hub. While it is not, the bot does not answer and the
+    /// Hub's bots carry on without it.
+    public var available: Bool
+    /// The device that runs it, by its name.
+    public var deviceName: String
+
+    public init(id: UUID, draft: LinkBotDraft, available: Bool, deviceName: String) {
+        self.id = id
+        self.draft = draft
+        self.available = available
+        self.deviceName = deviceName
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, draft, available, deviceName }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        draft = try c.decode(LinkBotDraft.self, forKey: .draft)
+        available = try c.decode(.available, or: false)
+        deviceName = try c.decode(.deviceName, or: "")
     }
 }
 
@@ -690,6 +731,7 @@ public enum LinkResponse: Codable, Equatable, Sendable {
     case hubSharing([LinkHubSharing])
     case effect(LinkEffect?)
     case signInForm(LinkSignInForm)
+    case hostedMembers([LinkHostedMember])
     case done
     case failure(String)
 }
@@ -1149,6 +1191,9 @@ public struct LinkStatus: Codable, Equatable, Sendable {
     public var suspendsBots: Bool
     /// Whether the Hub takes `stop`, so a device may offer to stop a working bot.
     public var stopsBots: Bool
+    /// Whether the user's groups here may hold bots their devices run, as `hostedMembers` lists them, so a Mac may
+    /// offer its own bots for a group here.
+    public var hostsGroupMembers: Bool
 
     public init(hubName: String, userName: String, planName: String, harnesses: [LinkHarness], endpoints: [LinkEndpoint],
                 protocolVersion: Int = LinkProtocol.version, canPairDevices: Bool = false, isAdmin: Bool = false,
@@ -1156,7 +1201,7 @@ public struct LinkStatus: Codable, Equatable, Sendable {
                 keepsAnnotations: Bool = false, signsInToBrowsers: Bool = false, ringsThroughPush: Bool = false,
                 callPushExpiresAt: Date? = nil, explainsPauses: Bool = false, mutesGroups: Bool = false,
                 notifiesMentions: Bool = false, groupNotifications: LinkNotifications? = nil, suspendsBots: Bool = false,
-                stopsBots: Bool = false) {
+                stopsBots: Bool = false, hostsGroupMembers: Bool = false) {
         self.hubName = hubName
         self.userName = userName
         self.planName = planName
@@ -1179,12 +1224,13 @@ public struct LinkStatus: Codable, Equatable, Sendable {
         self.groupNotifications = groupNotifications
         self.suspendsBots = suspendsBots
         self.stopsBots = stopsBots
+        self.hostsGroupMembers = hostsGroupMembers
     }
 
     private enum CodingKeys: String, CodingKey {
         case hubName, userName, planName, harnesses, endpoints, protocolVersion, canPairDevices, isAdmin, canShareBots, userID, avatar, imageModel,
              keepsAnnotations, signsInToBrowsers, ringsThroughPush, callPushExpiresAt, explainsPauses, mutesGroups,
-             notifiesMentions, groupNotifications, suspendsBots, stopsBots
+             notifiesMentions, groupNotifications, suspendsBots, stopsBots, hostsGroupMembers
     }
 
     public init(from decoder: Decoder) throws {
@@ -1211,6 +1257,7 @@ public struct LinkStatus: Codable, Equatable, Sendable {
         groupNotifications = try c.decodeIfPresent(LinkNotifications.self, forKey: .groupNotifications)
         suspendsBots = try c.decode(.suspendsBots, or: false)
         stopsBots = try c.decode(.stopsBots, or: false)
+        hostsGroupMembers = try c.decode(.hostsGroupMembers, or: false)
     }
 }
 
@@ -1556,7 +1603,7 @@ public struct LinkTaskReference: Codable, Equatable, Sendable {
 public struct LinkGroupDraft: Codable, Equatable, Sendable {
     public var name: String
     public var publicDescription: String
-    /// Bots of the same user, at least one.
+    /// Bots of the same user, at least one: the Hub's, and any of theirs a device of theirs runs and keeps there.
     public var botIDs: [UUID]
     /// The bot that leads the group, one of `botIDs`: it hears its user's messages a moment before the others, and
     /// may add and remove bots. Nil when the group has no lead.
@@ -1587,9 +1634,13 @@ public struct LinkGroup: Codable, Equatable, Identifiable, Sendable {
     /// How it notifies its user. Nil keeps the user's level for all groups: every reply from a Hub without
     /// Mentions only.
     public var notifications: LinkNotifications?
+    /// Its bots that one of its user's devices runs, which devices do not list among the Hub's bots. Nil when it
+    /// has none, and from a Hub from before they could join groups.
+    public var hostedMembers: [LinkHostedMember]?
 
     public init(id: UUID, draft: LinkGroupDraft, createdAt: Date, readUpTo: Date? = nil, archivedAt: Date? = nil,
-                background: LinkBackground? = nil, pinnedAt: Date? = nil, notifications: LinkNotifications? = nil) {
+                background: LinkBackground? = nil, pinnedAt: Date? = nil, notifications: LinkNotifications? = nil,
+                hostedMembers: [LinkHostedMember]? = nil) {
         self.id = id
         self.draft = draft
         self.createdAt = createdAt
@@ -1598,6 +1649,7 @@ public struct LinkGroup: Codable, Equatable, Identifiable, Sendable {
         self.background = background
         self.pinnedAt = pinnedAt
         self.notifications = notifications
+        self.hostedMembers = hostedMembers
     }
 
     /// Whether its replies notify nothing and count as nothing unread.

@@ -100,6 +100,30 @@ final class LinkCompatibilityTests: XCTestCase {
                        .hostedBots([bot]))
     }
 
+    /// A Mac's bot in a group on the Hub: a reply from a Mac from before groups names no bot, a Hub from before lists
+    /// no such members and says it cannot have them, and what a newer one sends reads back.
+    func testHostedGroupMembersReadAcrossAppVersions() throws {
+        let a = UUID(uuidString: "00000000-0000-0000-0000-00000000000A")!
+        let b = UUID(uuidString: "00000000-0000-0000-0000-00000000000B")!
+        let old = try decode(LinkHostedReply.self, #"{"conversationID":"\#(b)","id":"\#(a)","body":"Tea?"}"#)
+        XCTAssertNil(old.botID)
+        let reply = LinkHostedReply(conversationID: b, id: a, body: "Tea?", botID: a)
+        XCTAssertEqual(try LinkProtocol.decode(try LinkProtocol.encode(.host(.reply(reply)))).get(), .host(.reply(reply)))
+
+        let status = try decode(LinkStatus.self, #"{"hubName":"Mac mini","stopsBots":true}"#)
+        XCTAssertFalse(status.hostsGroupMembers)
+        let group = try decode(LinkGroup.self, #"{"id":"\#(b)","draft":{"name":"House","publicDescription":"","botIDs":["\#(a)"]},"createdAt":0}"#)
+        XCTAssertNil(group.hostedMembers)
+
+        var mixed = group
+        mixed.hostedMembers = [LinkHostedMember(id: a, draft: LinkBotDraft(name: "Theo", provider: ""), available: false, deviceName: "Mac")]
+        XCTAssertEqual(try decode(LinkGroup.self, String(decoding: try LinkProtocol.encoder.encode(mixed), as: UTF8.self)), mixed)
+        let member = try decode(LinkHostedMember.self, #"{"id":"\#(a)","draft":{"name":"Theo","provider":""}}"#)
+        XCTAssertFalse(member.available, "A member nobody says is there is offline")
+        XCTAssertEqual(try decode(LinkRequest.self, #"{"hostedMembers":{}}"#), .hostedMembers)
+        XCTAssertEqual(try LinkProtocol.decodeResponse(LinkProtocol.encode(.hostedMembers([member]))), .hostedMembers([member]))
+    }
+
     /// What a phone sends its owner's Mac to share a bot there through the Hubs the Mac joined.
     func testSharingThroughTheMacsHubsReadsAsSent() throws {
         let a = UUID(uuidString: "00000000-0000-0000-0000-00000000000A")!

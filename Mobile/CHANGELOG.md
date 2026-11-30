@@ -4,6 +4,7 @@
 
 ### Added
 
+- A group on a Noodle Hub can have the bots your Mac runs and keeps on that Hub: choose them in New Group or Group Info. The group shows one as offline while its Mac is not connected.
 - Press and hold Send to choose **Send Immediately**. In a group, this applies to the bots you mention.
 
 ### Fixed
