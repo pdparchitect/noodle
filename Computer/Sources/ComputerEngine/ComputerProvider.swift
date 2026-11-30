@@ -292,11 +292,17 @@ public enum ComputerExternalPeer {
         return terminals.add(shell, computer: session.id, owner: owner, person: person, run: runtime, at: now())
     }
 
-    /// Forgets shells on a computer that stopped or started again, whose runtime they went with.
+    /// Forgets shells on a computer that stopped or started again, whose runtime they went with, and its live views.
     private func pruneTerminals() {
         guard let store else { return }
         terminals.prune { terminal in
             store.sessions.contains { $0.id == terminal.computerID && $0.runtime === terminal.run && $0.phase == .running }
+        }
+        // A live view goes with the run it showed, however the computer stopped, as ncomputerd ends its own: one kept
+        // would show a stopped run's screen when the computer started again.
+        for (key, entry) in surfaces where !store.sessions.contains(where: { $0.id == entry.computer && $0.phase == .running }) {
+            entry.streamer.stop()
+            surfaces[key] = nil
         }
     }
 

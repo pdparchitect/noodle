@@ -131,6 +131,17 @@ import SwiftUI
     /// Moves a computer to the Trash in Computer, stopping it first.
     func delete(_ id: UUID) async throws {
         _ = try await call(ComputerRequest(.delete, computerID: id)).checked()
+        // A computer in the Trash is no bot's any more, as a Hub forgets its own; one Computer merely stops listing
+        // for a while stays with its bots.
+        if readable {
+            var next = registry
+            for key in next.agents.keys { next.agents[key]?.remove(id) }
+            if next.agents != registry.agents {
+                try next.save(root: repository.rootURL)
+                registry = next
+                publishAssignments()
+            }
+        }
         await refresh()
     }
     private func connect(_ request: ComputerRequest, launchIfNeeded: Bool) async throws -> ComputerResponse {
