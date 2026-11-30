@@ -20,11 +20,15 @@ public struct ServerConfiguration: Equatable, Sendable {
         public var limits: ResourceLimits?
         /// The computers each person on the plan may keep; nil for any, where the server lends computers.
         public var computers: ComputerAllowance?
+        /// Where a bot continues, in order, when its own login runs out of usage: logins the plan lends, written as
+        /// in `harnesses`. Empty, a bot waits for its own login's usage to come back.
+        public var fallback: [Login]
 
         public init(name: String, harnesses: [HarnessProvider], profiles: [HarnessProvider: [String]] = [:],
                     models: [HarnessProvider: [String]], tokens: TokenLimit?, limits: ResourceLimits? = nil,
-                    computers: ComputerAllowance? = nil) {
+                    computers: ComputerAllowance? = nil, fallback: [Login] = []) {
             self.name = name
+            self.fallback = fallback
             self.harnesses = harnesses
             self.profiles = profiles
             self.models = models
@@ -83,6 +87,14 @@ public struct ServerConfiguration: Equatable, Sendable {
     public static let defaultData = URL(fileURLWithPath: "/var/lib/noodled")
     #endif
     public static let defaultPlan = "Default"
+
+    /// One of a harness's logins: its own, or one of its profiles by name, written `codex` or `codex/Work`.
+    public struct Login: Equatable, Sendable {
+        public var provider: HarnessProvider
+        public var profile: String?
+        public init(provider: HarnessProvider, profile: String?) { self.provider = provider; self.profile = profile }
+        public var written: String { profile.map { "\(provider.rawValue)/\($0)" } ?? provider.rawValue }
+    }
     /// The harnesses the server knows how to run in its sandbox.
     public static let supported: [HarnessProvider] = [.claudeCode, .codex]
 
@@ -154,7 +166,7 @@ public struct ServerConfiguration: Equatable, Sendable {
 
         plans = try Self.named(settings["plans"], at: "plans", expected: "expected each plan by name, with its settings.").map { name, node in
             let path = "plans.\(name)"
-            let plan = try Self.settings(node, at: path, known: ["harnesses", "models", "tokens", "limits", "computers"])
+            let plan = try Self.settings(node, at: path, known: ["harnesses", "models", "tokens", "limits", "computers", "fallback"])
             var models: [HarnessProvider: [String]] = [:]
             for (key, value) in try Self.named(plan["models"], at: "\(path).models", expected: "expected the models of each harness by its name.") {
                 models[try Self.harness(key, at: "\(path).models.\(key)")] = try Self.list(value, at: "\(path).models.\(key)")
@@ -168,7 +180,11 @@ public struct ServerConfiguration: Equatable, Sendable {
             return Plan(name: name, harnesses: own, profiles: lent, models: models,
                         tokens: try plan["tokens"].map { try Self.tokens($0, at: "\(path).tokens") },
                         limits: try plan["limits"].map { try Self.limits($0, at: "\(path).limits") },
-                        computers: try plan["computers"].map { try Self.computerAllowance($0, at: "\(path).computers") })
+                        computers: try plan["computers"].map { try Self.computerAllowance($0, at: "\(path).computers") },
+                        fallback: try (plan["fallback"].map { try Self.list($0, at: "\(path).fallback") } ?? []).map { entry in
+                            let parts = entry.split(separator: "/", maxSplits: 1).map(String.init)
+                            return Login(provider: try Self.harness(parts[0], at: "\(path).fallback"), profile: parts.count == 2 ? parts[1] : nil)
+                        })
         }
 
         users = try Self.named(settings["users"], at: "users", expected: "expected each user by name, with their settings.").map { name, node in
@@ -205,6 +221,14 @@ public struct ServerConfiguration: Equatable, Sendable {
                 }
                 for name in plan.profiles[provider] ?? [] where !(profiles[provider] ?? []).contains(name) {
                     problems.append("plans.\(plan.name).harnesses: \(provider.rawValue)/\(name) is not one of the profiles in harnesses.\(provider.rawValue).")
+                }
+            }
+        }
+        for plan in plans {
+            for login in plan.fallback {
+                let lent = login.profile.map { (plan.profiles[login.provider] ?? []).contains($0) } ?? plan.harnesses.contains(login.provider)
+                if !lent {
+                    problems.append("plans.\(plan.name).fallback: \(login.written) is not one the plan lends; add it to plans.\(plan.name).harnesses first.")
                 }
             }
         }

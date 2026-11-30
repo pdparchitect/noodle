@@ -117,6 +117,29 @@ final class ServerConfigurationTests: XCTestCase {
     }
 
     /// Bots doing nothing are woken every 30 minutes, as on a Mac, unless the file says otherwise or turns it off.
+    /// A plan falls back, in order, to logins it lends when a bot's own runs out; one it does not lend is a problem.
+    func testAPlanFallsBackOnlyToLoginsItLends() throws {
+        let configuration = try ServerConfiguration(yaml: """
+        harnesses:
+          claude-code: /bin/sh
+          codex: { path: /bin/sh, profiles: [Work] }
+        plans:
+          Family:
+            harnesses: [claude-code, codex, codex/Work]
+            fallback: [codex, codex/Work]
+          Guests:
+            harnesses: [codex/Work]
+            fallback: [claude-code]
+        """)
+        XCTAssertEqual(configuration.plans.first { $0.name == "Family" }?.fallback,
+                       [.init(provider: .codex, profile: nil), .init(provider: .codex, profile: "Work")])
+        XCTAssertEqual(configuration.plans.first { $0.name == "Guests" }?.fallback, [.init(provider: .claudeCode, profile: nil)])
+        XCTAssertEqual(configuration.problems(isProgram: { _ in true }),
+                       ["plans.Guests.fallback: claude-code is not one the plan lends; add it to plans.Guests.harnesses first."])
+        XCTAssertEqual(try ServerConfiguration(yaml: "plans:\n  Family:\n    harnesses: [codex]\n").plans.first?.fallback, [],
+                       "No fallback unless the file says")
+    }
+
     func testHeartbeatsComeEveryThirtyMinutesUnlessTheFileSays() throws {
         XCTAssertEqual(try ServerConfiguration(yaml: "users:\n  Ada: {}\n").heartbeat, 30)
         XCTAssertEqual(try ServerConfiguration(yaml: "heartbeat: 10\n").heartbeat, 10)

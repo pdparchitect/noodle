@@ -112,7 +112,7 @@ Everything is in `/etc/noodled/noodled.yaml`, which explains each setting:
 - the harnesses, by where their program is, each with any profiles: logins of their own, such
   as for another account;
 - plans, saying which harnesses and profiles their people may use, which models, and how many
-  tokens;
+  tokens, and where a bot continues when its own login runs out of usage;
 - the people the server runs bots for, by name, each with their plan;
 - how often a bot with nothing to do checks on its work: every 30 minutes unless you say otherwise,
   or never;

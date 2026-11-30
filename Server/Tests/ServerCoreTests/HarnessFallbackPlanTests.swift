@@ -1,5 +1,6 @@
 import Foundation
 import HubCore
+@testable import ServerCore
 import NoodleCore
 @testable import NoodleRuntime
 import NoodleToolConnections
@@ -99,5 +100,44 @@ import XCTest
         XCTAssertEqual(runtime.runningHarness(for: bot.id), .claudeCode)
         XCTAssertEqual(processes.last?.launch.provider, .claudeCode)
         withExtendedLifetime(bots) {}
+    }
+
+    /// A host can give each bot its own fallback list, as noodled gives each its owner's plan's, in place of the
+    /// runtime's one list; a bot whose host gives it none does not fall back.
+    func testEachBotFallsBackAlongTheListItsHostGivesIt() throws {
+        let (bots, runtime, repository, bot) = try hub(lendsClaude: true)
+        runtime.harnesses.setFallback(on: false)
+        var given: [HarnessFallbackTarget]? = [HarnessFallbackTarget(provider: .claudeCode)]
+        runtime.fallbackTargets = { _ in given }
+        runtime.start(agent: bot, repository: repository)
+        try XCTUnwrap(processes.last).runOutOfUsage()
+        XCTAssertEqual(runtime.runningHarness(for: bot.id), .claudeCode, "Its own list, though the runtime's is off")
+
+        given = []
+        let other = try repository.createAgent(named: "Jeeves", harnessIdentifier: HarnessProvider.codex.rawValue).agent
+        runtime.start(agent: other, repository: repository)
+        try XCTUnwrap(processes.last).runOutOfUsage()
+        XCTAssertNil(runtime.runningHarness(for: other.id), "An empty list falls back nowhere")
+        withExtendedLifetime(bots) {}
+    }
+
+    /// noodled's list for a bot is its owner's plan's, each entry the login the file names.
+    func testAPlansFallbackIsTheLoginsTheFileNames() throws {
+        let repository = WorkspaceRepository(rootURL: root.appendingPathComponent("logins"))
+        let configuration = try ServerConfiguration(yaml: """
+        harnesses:
+          claude-code: /bin/sh
+          codex: { path: /bin/sh, profiles: [Work] }
+        plans:
+          Family:
+            harnesses: [claude-code, codex/Work]
+            fallback: [codex/Work, claude-code]
+        """)
+        let logins = ServerLogins(configuration: configuration, profiles: repository.harnessProfiles)
+        let work = try logins.login(.codex, profile: "Work").id
+        XCTAssertEqual(try ServerFallback.targets(plan: "Family", configuration: configuration, logins: logins),
+                       [HarnessFallbackTarget(provider: .codex, profile: work), HarnessFallbackTarget(provider: .claudeCode)])
+        XCTAssertEqual(try ServerFallback.targets(plan: "Default", configuration: configuration, logins: logins), [])
+        addTeardownBlock { [root] in try? FileManager.default.removeItem(at: root) }
     }
 }

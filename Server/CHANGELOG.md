@@ -4,6 +4,7 @@
 
 ### Added
 
+- `fallback` on a plan in `noodled.yaml` says where a bot continues, in order, when its own login runs out of usage, such as `fallback: [codex, codex/Work]`. Only logins the plan lends can be listed, and `noodled check` says so of any other. Without it a bot waits until its own login has usage again.
 - A user's groups can have bots that run on their own Mac beside the server's bots. Only the bot's owner adds it. While its Mac is not connected it is listed to the other bots as offline and they carry on without it.
 - `noodlectl`, the admin's tool, comes with the server on Linux and `noodled setup` installs it. `noodlectl invite` does what `noodled invite` does, and `noodlectl computers list`, `lend <computer> --to <user>` and `return <computer>` hand computers Noodle Computer keeps on the server, such as an SSH computer added with `ncomputerctl add`, to people and take them back.
 - A bot is told when its person gives it a computer, or takes one away or deletes it, and is woken to hear it.

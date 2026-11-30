@@ -85,6 +85,11 @@ import NoodleRuntime
             tokenLimits.check()
         }
         runtime.recordedUsage = { [usage] in usage.recorded(session: $0) }
+        // Each bot falls back along its owner's plan's list, and only to logins the plan lends (#457).
+        let fallbackLogins = ServerLogins(configuration: configuration, profiles: repository.harnessProfiles)
+        runtime.fallbackTargets = { [access] agent in
+            ServerFallback.targets(for: agent, access: access, configuration: configuration, logins: fallbackLogins)
+        }
         access.onTokenLimitsChange = { [tokenLimits] in tokenLimits.check() }
         // One broker serves every tool a bot is given here, whichever kind it is.
         let tools = ToolProviderRegistry(), assignments = ToolAssignmentStore()

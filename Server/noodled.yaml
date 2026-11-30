@@ -35,9 +35,12 @@ harnesses:
 
 # What the people on each plan may use. A plan lends a harness's own login, such as codex, or one of
 # its profiles, such as codex/Work. Leave out models to allow any, and tokens for no limit.
+# fallback is where a bot continues, in order, when its own login runs out of usage: logins the plan
+# lends. Leave it out and a bot waits until its own login has usage again.
 plans:
   Family:
     harnesses: [claude-code, codex]
+    fallback: [codex]
     tokens:
       limit: 2000000
       per: week
