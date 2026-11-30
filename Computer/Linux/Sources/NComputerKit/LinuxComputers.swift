@@ -59,7 +59,9 @@ import SurfaceWire
         // Why an installation failed is kept with the computer. One that was under way when ncomputerd stopped is
         // watched still while its Windows runs; one whose Windows stopped too never will finish: it is marked so,
         // and its bots are told, once.
-        for computer in (try? library.load()) ?? [] where computer.kind == .windows && !computer.installationComplete {
+        // Only ncomputerd, which runs Windows, judges an installation under way; ncomputerctl reads the same
+        // computers without a host and leaves them be.
+        for computer in (try? library.load()) ?? [] where windows != nil && computer.kind == .windows && !computer.installationComplete {
             if let reason = try? String(contentsOf: failure(of: computer.id), encoding: .utf8) {
                 failed[computer.id] = reason
             } else if let windows, windows.isRunning(in: library.directory(for: computer.id)) {
