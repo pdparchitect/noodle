@@ -1,13 +1,10 @@
 import Foundation
-#if canImport(OSLog)
-import OSLog
-#endif
 import ProductIdentity
 
 /// Diagnostics only: no messages, tool arguments, names, paths, or raw errors.
 public enum RuntimeDiagnostics {
-    public static let subsystem = ProductIdentity.current.identifier("runtime")
-    private static let logger = Logger(subsystem: subsystem, category: "lifecycle")
+    public static let subsystem = ProductLog.subsystem(.runtime)
+    private static let logger = ProductLog(.runtime, .lifecycle)
 
     public enum Event: String {
         case runtimeStarting = "runtime-starting"

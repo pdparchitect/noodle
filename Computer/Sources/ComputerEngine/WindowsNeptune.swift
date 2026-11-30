@@ -1,10 +1,10 @@
 import Darwin
 import CoreGraphics
 import Foundation
-import os
+import ProductIdentity
 import Virtualization
 
-private let log = Logger(subsystem: ComputerAppIdentity.subsystem, category: "WindowsNeptune")
+private let log = ProductLog(.computer, .display)
 
 /// Direct3D for Windows on the Mac's GPU. UTM's viogpu3d driver and its Neptune user-mode driver send
 /// Direct3D calls through virtio-gpu contexts of capset 7; virglrenderer's Neptune runs them on DXMT over Metal.
@@ -95,7 +95,7 @@ final class WindowsNeptune: @unchecked Sendable {
         if filler == nil {
             do { filler = try library.arena().pointer }
             catch {
-                log.error("Creating the Windows graphics arena failed: \(String(describing: error), privacy: .public)")
+                log.error("Creating the Windows graphics arena failed: \(String(describing: error))")
                 mapping.complete(token, succeeded: false)
                 let waiters = arenaWaiters; arenaWaiters = []
                 waiters.forEach { $0(false) }
@@ -106,7 +106,7 @@ final class WindowsNeptune: @unchecked Sendable {
         region.mapMemory(filler!, atOffset: 0, size: region.size) { [weak self] error in
             guard let self, self.mapping.complete(token, succeeded: error == nil) else { return }
             // VZ invokes completion on the device queue.
-            if let error { log.error("filling the arena failed: \(error.localizedDescription, privacy: .public)") }
+            if let error { log.error("filling the arena failed: \(error.localizedDescription)") }
             else { log.info("arena ready: \(region.size >> 20) MiB") }
             let waiters = self.arenaWaiters; self.arenaWaiters = []
             waiters.forEach { $0(error == nil) }
@@ -225,7 +225,7 @@ final class WindowsNeptune: @unchecked Sendable {
             let name = request.count >= 32 + length ? Array(request[32..<32 + length]) : []
             check(library.contextCreate(context, flags: u32(28) & 0xFF, name: name))
             if reply == 0x1100 { contexts[context] = u32(28) & 0xFF }
-            log.log("context \(context) created for capset \(u32(28) & 0xFF)")
+            log.notice("context \(context) created for capset \(u32(28) & 0xFF)")
         case 0x0201:
             library.contextDestroy(context)
             contexts.removeValue(forKey: context)

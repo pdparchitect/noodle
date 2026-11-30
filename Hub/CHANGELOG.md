@@ -7,6 +7,10 @@
 - A bot is told when its person gives it a computer or browser, or takes one away or deletes it, and is woken to hear it.
 - The Hub writes to the Mac's log (Console, or `log stream --predicate 'subsystem ENDSWITH ".hub"'`) what its Activity window keeps, refusals included, and also each device connecting and disconnecting, any device that is not paired being turned away, named by its key's fingerprint and at most once an hour, and each bot that cannot run, whose it is and why. Tokens and what anyone says are never written.
 
+### Changed
+
+- The Hub's calls and notifications through Noodle Push show in the Mac's log under `com.pdparchitect.noodle.hub`, with its other lines, in the categories `calls` and `notifications`, and installing a harness under `com.pdparchitect.noodle.runtime` with its bots. Error details show as `<private>`. Debug and info lines are written only once the `NoodleLogDetail` default is on.
+
 ### Security
 
 - Restricted Claude Code and Codex bots, guests' bots on a lent plan included, no longer get the refresh token of the sign-in they work on. A bot holds only the access token, which expires, and the Hub renews the sign-in itself and gives the bot the new one. A sign-in taken from a bot now stops working within hours for Claude Code and about ten days for Codex, instead of lasting until the owner signs out everywhere.

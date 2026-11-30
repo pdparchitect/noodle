@@ -3,7 +3,7 @@ import QuickLookUI
 import ScreenCaptureKit
 import SwiftUI
 import Observation
-import OSLog
+import ProductIdentity
 import NoodleCore
 
 /// Keep one native preview owner outside the changing conversation detail.
@@ -94,7 +94,7 @@ private struct AttachmentPreviewMount: NSViewControllerRepresentable {
     private var monitor: Any?
     private var annotationEscapeDown = false
     private var windowSession: PreviewWindowSession?
-    private let lifecycleLog = Logger(subsystem: "com.pdparchitect.noodle", category: "AttachmentPreview")
+    private let lifecycleLog = ProductLog(.app, .display)
     let annotationPreview = AnnotationPreviewController()
     var panel: QLPreviewPanel?
     private weak var conversationWindow: NSWindow?

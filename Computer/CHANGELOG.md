@@ -11,6 +11,7 @@
 - On Linux, ncomputerd reads its settings from `ncomputerd.yaml` (`/etc/ncomputerd/` for the system service, `~/.config/ncomputerd/` for your own): where it keeps its computers, where clients connect and which accounts may. `ncomputerctl` reads the same file, so it finds ncomputerd wherever the file puts it; `--config` names another file.
 - On Linux, `ncomputer` lets you and your agents use the computers: the same commands as the Mac's `noodle-computer` (terminals, files, making computers) and `ncomputer mcp` for agents such as Claude Code, plus `ncomputer cp` to copy a file to or from a computer as scp does, as `ncomputer cp key.pem "Build box:.ssh/key.pem"`, straight from your disk without passing through a conversation. A path without a leading slash, or starting with `~`, is in the computer's home. It never replaces a file on either side. The Mac's `noodle-computer` gains `cp` too.
 - On Linux, bots are asked to stop a Windows computer left running unused when it came up by itself, once installed or after ncomputerd restarted, as they are for a computer they started.
+- Noodle Computer's lines in the Mac's log, its Local Mac helpers' included, all come under `com.pdparchitect.noodle.computer`, in the categories `lifecycle`, `display` and `access`, until now `agents`. Error details, paths and command output show as `<private>`. Info lines, such as a Windows computer starting and stopping, are written only once the `NoodleLogDetail` default is on.
 
 ### Fixed
 

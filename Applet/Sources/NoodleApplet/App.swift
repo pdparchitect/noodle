@@ -4,8 +4,8 @@ import AppletCore
 import NoodleLaunchChecks
 import NoodleSettingsUI
 import NoodleWallpaper
+import ProductIdentity
 import SwiftUI
-import OSLog
 
 /// Claims the app's single running copy before SwiftUI makes its delegate, which opens its data.
 @main enum NoodleAppletEntry {
@@ -133,7 +133,7 @@ private struct AppletMenu: View {
   lazy var background = AppletBackgroundStore(root: library.root)
   lazy var runtime = AppletRuntime(library: library)
   private var openedExternalItem = false
-  private let launchLog = Logger(subsystem: AppletConnection.providerID, category: "Launch")
+  private let launchLog = ProductLog(.applet, .lifecycle)
 
   func applicationDidBecomeActive(_ notification: Notification) {
     // Quiet agent launches must not display update prompts.

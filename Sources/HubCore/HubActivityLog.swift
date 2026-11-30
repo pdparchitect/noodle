@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import ProductIdentity
 
 /// Something done to the Hub's users or devices, or tried and refused.
 public struct HubActivityEntry: Codable, Identifiable, Hashable, Sendable {
@@ -55,7 +56,7 @@ public struct HubActor: Sendable {
     public func record(who: String, what: String, refusal: String? = nil, users: Set<UUID>) {
         let entry = HubActivityEntry(id: UUID(), date: now(), who: who, what: what, refusal: refusal, users: users)
         // In the system's log too, for whoever looks after the Hub without opening Noodle.
-        if let refusal { HubLog.access.warning("\(who): \(what), refused: \(refusal)") } else { HubLog.access.notice("\(who): \(what)") }
+        if let refusal { HubLog.access.warning("\(who, privacy: .public): \(what, privacy: .public), refused: \(refusal, privacy: .public)") } else { HubLog.access.notice("\(who, privacy: .public): \(what, privacy: .public)") }
         entries.append(entry)
         if trim() {
             rewrite()

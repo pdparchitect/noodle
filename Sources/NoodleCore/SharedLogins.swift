@@ -1,4 +1,5 @@
 import Foundation
+import ProductIdentity
 
 /// Keeps every running bot on a harness login using the same, current copy of it.
 /// A restricted bot's refresh is handed to the others as soon as it lands. Claude Code

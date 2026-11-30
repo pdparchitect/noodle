@@ -4,9 +4,7 @@ import HubWire
 import NoodleCore
 import NoodleRuntime
 import Observation
-#if canImport(os)
-import os
-#endif
+import ProductIdentity
 
 /// Where paired devices reach the Hub. Every request is answered for the user whose device
 /// key it arrived with, from that user's plan.
@@ -460,12 +458,12 @@ import os
         // Named as they are now, since a device can leave the Hub while it is connected.
         let device = access.device(for: stream.peer)
         let who = device.map { "\(access.user(for: $0)?.name ?? "Someone") on \($0.name)" } ?? "A device"
-        HubLog.link.notice("\(who) connected")
+        HubLog.link.notice("\(who, privacy: .public) connected")
         stream.onClose { [weak self] in
             Task { @MainActor in
                 self?.streams[id] = nil
                 self?.bots?.hostsChanged()
-                HubLog.link.notice("\(who) disconnected")
+                HubLog.link.notice("\(who, privacy: .public) disconnected")
             }
         }
     }
@@ -534,13 +532,13 @@ import os
             for id in pending.subtracting(known) {
                 for device in away {
                     do { try await pushes.publish(topic: device.pushTopic!, conversation: id, unread: 1) }
-                    catch { Self.pushLog.error("Could not tell a device of a held call: \(error.localizedDescription, privacy: .public)") }
+                    catch { Self.pushLog.error("Could not tell a device of a held call: \(error.localizedDescription)") }
                 }
             }
             for id in known.subtracting(pending) {
                 for device in devices {
                     do { try await pushes.withdraw(topic: device.pushTopic!, conversation: id) }
-                    catch { Self.pushLog.error("Could not take back a held call: \(error.localizedDescription, privacy: .public)") }
+                    catch { Self.pushLog.error("Could not take back a held call: \(error.localizedDescription)") }
                 }
             }
         }
@@ -565,7 +563,7 @@ import os
             Self.pushLog.notice("\(unread, privacy: .public) unread: notifying \(away.count, privacy: .public) of \(devices.count, privacy: .public) devices that asked, the rest are connected")
             for device in away {
                 do { try await pushes.publish(topic: device.pushTopic!, conversation: conversation, unread: unread) }
-                catch { Self.pushLog.error("Could not notify a device: \(error.localizedDescription, privacy: .public)") }
+                catch { Self.pushLog.error("Could not notify a device: \(error.localizedDescription)") }
             }
         }
     }
@@ -626,7 +624,7 @@ import os
     }
 
     /// What happens to notifications for devices away, without topics, names or messages.
-    private static let pushLog = Logger(subsystem: Bundle.main.bundleIdentifier ?? "HubCore", category: "Notifications")
+    private static let pushLog = ProductLog(.hub, .notifications)
 
     private func checkUploadSize(_ byteCount: Int) throws {
         guard byteCount <= uploadLimit else {
@@ -1270,7 +1268,7 @@ private final class LinkGate: @unchecked Sendable {
             named[key] = now
             return (false, true)
         }
-        if name { HubLog.link.warning("Turned away a device that is not paired, with key \(key.fingerprint)") }
+        if name { HubLog.link.warning("Turned away a device that is not paired, with key \(key.fingerprint, privacy: .public)") }
         return admitted
     }
 }

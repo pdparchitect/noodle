@@ -15,6 +15,10 @@ All notable changes to Noodle are documented here, following
 - A Noodle Server on Linux shows Windows computers live too, screen, keyboard and mouse, where a Mac shows Windows only in Noodle Computer's own window.
 - A Noodle Server moves bots' files to and from Noodle Computer's computers when the two run as separate accounts, as their system services do.
 
+### Changed
+
+- Noodle's lines in the Mac's log come under one subsystem for each part, which Console can filter by: `com.pdparchitect.noodle` for the app, `com.pdparchitect.noodle.hub` for serving your devices, calls and notifications through Noodle Push included, and `com.pdparchitect.noodle.runtime` for bots. Their categories are a fixed few in lower case, such as `calls`, `notifications`, `bots` and `audit`, which now also has the addresses bots are allowed or refused. Error details, paths and command output show as `<private>`. Debug and info lines are written only once the `NoodleLogDetail` default is on.
+
 ### Fixed
 
 - Noodle Server reads `noodled.yaml` only when nobody but its own account and root can change it or a folder above it, as sshd checks its files, so another account on the machine can't let itself in or move the server's data; it says what to fix.

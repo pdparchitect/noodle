@@ -1,4 +1,5 @@
 import HubLink
+import ProductIdentity
 import SwiftUI
 import WidgetKit
 
@@ -69,7 +70,7 @@ import WidgetKit
         do {
             if try shelf.save(WidgetShelf(bots: bots, spaces: source.spaces)) || launching { reloadWidgets() }
         } catch {
-            ReplyNotification.log.error("The widgets' bots could not be saved: \(error.localizedDescription, privacy: .public)")
+            ReplyNotification.log.error("The widgets' bots could not be saved: \(error.localizedDescription)")
         }
     }
 

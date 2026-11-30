@@ -10,7 +10,7 @@ import NoodleSettingsUI
 import UserNotifications
 import NoodleWallpaper
 #if NOODLE_DEV_HOOKS
-import os
+import ProductIdentity
 #endif
 
 /// Claims the app's single running copy before SwiftUI makes its delegate, which opens its data.
@@ -34,7 +34,7 @@ struct NoodleApp: App {
         UserDefaults.standard.register(defaults: ["NSFullScreenMenuItemEverywhere": false])
         #if NOODLE_DEV_HOOKS
         // Development builds only. Each hook runs an isolated fixture in place of the app and exits.
-        Logger(subsystem: "com.pdparchitect.noodle", category: "DevelopmentHooks").notice("noodle.development-hooks.enabled")
+        ProductLog(.app, .lifecycle).notice("noodle.development-hooks.enabled")
         let checks = LaunchChecks.current
         if checks.contains(DevelopmentHook.browserIntegration) || checks.contains(DevelopmentHook.browserDiscovery) || checks.contains(DevelopmentHook.browserPicker) {
             NSApplication.shared.setActivationPolicy(.accessory)

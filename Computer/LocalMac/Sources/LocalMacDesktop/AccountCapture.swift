@@ -1,8 +1,8 @@
 import AppKit
 import CoreMedia
 import LocalMacCore
+import ProductIdentity
 import ScreenCaptureKit
-import OSLog
 
 /// All state and sample delivery are on the main queue. Captures the existing
 /// account display; resolution changes and virtual-display creation live outside
@@ -17,7 +17,7 @@ import OSLog
     private var protectedIDs: [UInt32] = []
     private var stream: SCStream?
     private var starting: UUID?
-    private let log = Logger(subsystem: "com.pdparchitect.noodle.computer.desktop", category: "capture")
+    private let log = ProductLog(.computer, .display)
 
     init(session: LocalMacSession, output: Output) { self.session = session; self.output = output }
 
@@ -32,7 +32,7 @@ import OSLog
                 catch let failure as NSError where failure.domain == SCStreamErrorDomain {
                     guard let delay = LocalMacCapturePolicy.retryDelay(code: failure.code, attempt: retries,
                         accessGranted: CGPreflightScreenCaptureAccess()) else { throw failure }
-                    log.error("Capture start declined, retrying in \(delay, privacy: .public): \(failure.localizedDescription, privacy: .public)")
+                    log.error("Capture start declined, retrying in \(delay, privacy: .public): \(failure.localizedDescription)")
                     retries += 1
                     try await Task.sleep(for: delay)
                     guard starting == attempt else { return }
@@ -124,7 +124,7 @@ import OSLog
             try output.sendFrame(stream: nil, width: width, height: height) { memory, bytesPerRow in
                 for row in 0..<height { memcpy(memory + row * bytesPerRow, source + row * sourceRow, width * 4) }
             }
-        } catch { log.error("Frame not sent: \(error.localizedDescription, privacy: .public)") }
+        } catch { log.error("Frame not sent: \(error.localizedDescription)") }
     }
 
     nonisolated func stream(_ stream: SCStream, didStopWithError error: Error) {

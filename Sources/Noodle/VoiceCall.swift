@@ -7,7 +7,7 @@ import NoodleAudioCapture
 import NoodleCore
 import NoodleRuntime
 import NoodleVoicePeer
-import os
+import ProductIdentity
 
 @MainActor protocol VoiceCallRuntime: AnyObject {
     func startVoiceCall(agentID: UUID, _ request: VoiceCallRequest, events: @escaping @MainActor (VoiceCallEvent) -> Void) throws
@@ -341,7 +341,7 @@ final class SpokenAudio: @unchecked Sendable {
         throw StartFailure()
     }
 
-    private static let log = Logger(subsystem: "com.pdparchitect.noodle", category: "VoiceCall")
+    private static let log = ProductLog(.app, .calls)
 
     struct StartFailure: LocalizedError {
         var errorDescription: String? {

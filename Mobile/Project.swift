@@ -8,7 +8,8 @@ let version = (try? String(contentsOfFile: "VERSION", encoding: .utf8))?
 let project = Project(
     name: "NoodleMobile",
     packages: [.local(path: "../Shared/HubLink"), .local(path: "../Shared/Wallpaper"), .local(path: "../Shared/Brand"),
-               .local(path: "../Shared/Patch"), .local(path: "../Shared/Document"), .local(path: "../Applet/Protocol")],
+               .local(path: "../Shared/Patch"), .local(path: "../Shared/Document"), .local(path: "../Applet/Protocol"),
+               .local(path: "../Shared/Product")],
     settings: .settings(
         base: [
             "DEVELOPMENT_TEAM": "S8VNVK39LH",
@@ -76,6 +77,7 @@ let project = Project(
             entitlements: .file(path: "Support/NoodleMobile.entitlements"),
             dependencies: [.package(product: "HubLink"), .package(product: "NoodleWallpaperCore"), .package(product: "NoodleBrand"),
                            .package(product: "NoodletRuntime"), .package(product: "NoodlePatch"), .package(product: "NoodleDocument"),
+                           .package(product: "ProductIdentity"),
                            .target(name: "NoodleMobileNotifications"), .target(name: "NoodleMobileShare"),
                            .target(name: "NoodleMobileWidgets")],
             settings: .settings(base: [
@@ -105,7 +107,7 @@ let project = Project(
             ]),
             sources: ["Sources/NoodleMobileNotifications/**", "Sources/Shared/**"],
             entitlements: .file(path: "Support/NoodleMobileNotifications.entitlements"),
-            dependencies: [.package(product: "HubLink")],
+            dependencies: [.package(product: "HubLink"), .package(product: "ProductIdentity")],
             settings: .settings(base: [
                 "PRODUCT_BUNDLE_IDENTIFIER": "$(MOBILE_APP_BUNDLE_ID).notifications",
                 "CODE_SIGN_STYLE": "Automatic",
@@ -142,7 +144,7 @@ let project = Project(
             ]),
             sources: ["Sources/NoodleMobileShare/**", "Sources/Shared/**"],
             entitlements: .file(path: "Support/NoodleMobileShare.entitlements"),
-            dependencies: [.package(product: "HubLink")],
+            dependencies: [.package(product: "HubLink"), .package(product: "ProductIdentity")],
             settings: .settings(base: [
                 "PRODUCT_BUNDLE_IDENTIFIER": "$(MOBILE_APP_BUNDLE_ID).share",
                 "CODE_SIGN_STYLE": "Automatic",

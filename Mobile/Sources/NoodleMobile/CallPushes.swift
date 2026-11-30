@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 import HubLink
-import os
+import ProductIdentity
 import PushKit
 import Security
 import UIKit
@@ -279,7 +279,7 @@ struct PushedCall: Equatable {
             await pairing.refresh(quietly: true)
         } catch {
             retryAfter[folder] = now.addingTimeInterval(Self.retryDelay)
-            Self.log.error("Could not let a Hub ring this phone through Noodle Push: \(error.localizedDescription, privacy: .public)")
+            Self.log.error("Could not let a Hub ring this phone through Noodle Push: \(error.localizedDescription)")
         }
     }
 
@@ -409,7 +409,7 @@ struct PushedCall: Equatable {
     }
 
     /// What happens to calls rung through Push, without tokens, keys or who called. Read in the Mac's Console.
-    nonisolated static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "NoodleMobile", category: "Calls")
+    nonisolated static let log = ProductLog(.mobile, .calls)
 }
 
 /// PushKit's completion handler, which may run on any thread, carried into the call screen's.
@@ -485,7 +485,7 @@ private final class PushCompletion: @unchecked Sendable {
                                 LinkPush.conversationField: call.caller.conversationID.uuidString]
             try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "missed-\(call.id)", content: content,
                                                                                    trigger: nil))
-            CallPushes.log.error("Could not reach the Hub to answer a call: \(error.localizedDescription, privacy: .public)")
+            CallPushes.log.error("Could not reach the Hub to answer a call: \(error.localizedDescription)")
             throw error
         }
     }

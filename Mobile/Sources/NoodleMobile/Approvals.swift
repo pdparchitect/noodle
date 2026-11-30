@@ -1,5 +1,5 @@
 import HubLink
-import OSLog
+import ProductIdentity
 import SwiftUI
 import UIKit
 import UserNotifications
@@ -42,7 +42,7 @@ extension HubChats {
 /// the app. Posted as the app hears of the call from the Hub, unless its ping already showed it, and taken back once it
 /// is decided on any device.
 enum ApprovalNotifications {
-    private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "NoodleMobile", category: "Approvals")
+    private static let log = ProductLog(.mobile, .access)
 
     /// Either button needs the phone unlocked.
     static func register() {
@@ -97,7 +97,7 @@ enum ApprovalNotifications {
             AppBadge.setPendingApprovals(AppBadge.pendingApprovals(in: directory).subtracting([decision.approvalID]), in: directory)
             await AppBadge.show(AppBadge.count(hubs: hubs))
         } catch {
-            log.error("A decision could not reach the Hub: \(error.localizedDescription, privacy: .public)")
+            log.error("A decision could not reach the Hub: \(error.localizedDescription)")
             let content = UNMutableNotificationContent()
             content.title = "Not decided"
             content.body = "\(error.localizedDescription) The call still waits for you in Noodle."

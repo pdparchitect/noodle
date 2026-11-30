@@ -7,9 +7,6 @@ import Foundation
 #if canImport(LocalAuthentication)
 import LocalAuthentication
 #endif
-#if canImport(OSLog)
-import OSLog
-#endif
 import ProductIdentity
 #if canImport(Security)
 import Security
@@ -758,7 +755,7 @@ public enum RestrictedHarnessStorage {
 /// Login renewals, hand-overs and refusals for every harness, told apart by fingerprint
 /// only: never a token, a path or a raw error.
 public enum HarnessLoginLog {
-    public static let logger = Logger(subsystem: RuntimeDiagnostics.subsystem, category: "logins")
+    public static let logger = ProductLog(.runtime, .bots)
 
     /// The first digits of the login's hash, as the bot's seed stamp records it.
     public static func fingerprint(_ login: Data) -> String {

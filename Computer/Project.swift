@@ -215,7 +215,7 @@ func localMac(_ name: String, product: Product, infoPlist: InfoPlist? = nil, res
         infoPlist: infoPlist,
         sources: ["LocalMac/Sources/\(name)/**"],
         resources: resources,
-        dependencies: [.package(product: "LocalMacCore")],
+        dependencies: [.package(product: "LocalMacCore"), .package(product: "ProductIdentity")],
         settings: .settings(base: [
             "CODE_SIGNING_ALLOWED": "NO",
             // embedHelpers signs only the executable; a separate debug dylib would keep an ad hoc
@@ -239,6 +239,7 @@ let project = Project(
         .local(path: "../Shared/LaunchChecks"),
         .local(path: "../Shared/Wallpaper"),
         .local(path: "../Shared/ExternalTools"),
+        .local(path: "../Shared/Product"),
         .remote(url: "https://github.com/sparkle-project/Sparkle", requirement: .exact("2.9.4")),
         .remote(url: "https://github.com/pdparchitect/containerization.git", requirement: .revision("ce3d6ba7212c3238b130691e8c4cfdda42104351")),
         .remote(url: "https://github.com/migueldeicaza/SwiftTerm.git", requirement: .exact("1.20.0")),
@@ -366,7 +367,7 @@ let project = Project(
             deploymentTargets: .macOS("26.0"),
             infoPlist: .dictionary(["LSBackgroundOnly": .boolean(true)]),
             sources: ["Sources/NoodleWindowsRenderer/**"],
-            dependencies: [.package(product: "NeptuneTransport")],
+            dependencies: [.package(product: "NeptuneTransport"), .package(product: "ProductIdentity")],
             settings: .settings(base: [
                 "PRODUCT_NAME": "noodle-windows-renderer",
                 "CODE_SIGNING_ALLOWED": "NO",

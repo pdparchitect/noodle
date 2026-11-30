@@ -60,6 +60,7 @@ let project = Project(
         .local(path: "../Shared/LaunchChecks"),
         .local(path: "../Shared/Wallpaper"),
         .local(path: "../Shared/ExternalTools"),
+        .local(path: "../Shared/Product"),
         .remote(url: "https://github.com/sparkle-project/Sparkle", requirement: .exact("2.9.4")),
     ],
     settings: .settings(
@@ -119,6 +120,7 @@ let project = Project(
                 .package(product: "NoodleLaunchChecks"),
                 .package(product: "NoodleWallpaper"),
                 .package(product: "Sparkle"),
+                .package(product: "ProductIdentity"),
             ],
             settings: .settings(
                 base: [

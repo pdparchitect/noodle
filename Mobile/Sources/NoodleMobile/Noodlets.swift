@@ -1,7 +1,7 @@
 import AVFAudio
 import HubLink
 import NoodletRuntime
-import os
+import ProductIdentity
 import SwiftUI
 import WebKit
 
@@ -160,7 +160,7 @@ struct NoodletDeviceScreen: View {
     /// What the noodlet declares, while the person is asked about it.
     @State private var asking: (manifest: NoodletManifest, answer: CheckedContinuation<Bool, Never>)?
 
-    private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "NoodleMobile", category: "Noodlets")
+    private static let log = ProductLog(.mobile, .noodlets)
 
     /// Sideways, or for a noodlet that asks for the whole screen, the page gets it and the
     /// buttons float over its corners.
@@ -405,7 +405,7 @@ struct NoodletDeviceScreen: View {
                     }
                 } catch {
                     downloadEnded = true
-                    if previous != nil { Self.log.error("The new revision did not download: \(error.localizedDescription, privacy: .public)") }
+                    if previous != nil { Self.log.error("The new revision did not download: \(error.localizedDescription)") }
                     ready.finish(throwing: error)
                 }
             }

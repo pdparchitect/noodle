@@ -10,8 +10,9 @@ let package = Package(
     products: [
         .library(name: "NoodleExternalTools", targets: ["NoodleExternalTools"]),
     ],
+    dependencies: [.package(path: "../Product")],
     targets: [
-        .target(name: "NoodleExternalTools"),
+        .target(name: "NoodleExternalTools", dependencies: [.product(name: "ProductIdentity", package: "Product")]),
         .testTarget(name: "NoodleExternalToolsTests", dependencies: ["NoodleExternalTools"]),
     ],
     swiftLanguageModes: [.v6]

@@ -4,11 +4,11 @@ import ComputerCore
 import ComputerService
 import Darwin
 import ObjectiveC
-import os
+import ProductIdentity
 import SwiftUI
 import Virtualization
 
-private let log = Logger(subsystem: ComputerAppIdentity.subsystem, category: "Windows")
+private let log = ProductLog(.computer, .lifecycle)
 /// The same, by a name the agent's own `log` does not hide.
 private let windowsLog = log
 
@@ -93,7 +93,7 @@ private let windowsLog = log
             }
         } catch {
             // The agent that is there still works.
-            log.error("agent update failed: \(error.localizedDescription, privacy: .public)")
+            log.error("agent update failed: \(error.localizedDescription)")
             if self.agent === agent { agentConnected = true }
             return
         }
@@ -142,9 +142,9 @@ private let windowsLog = log
                         do {
                             let (output, status) = try await agent.run(WindowsDisk.extendSystemDrive)
                             if status != 0 || output.contains("extended") {
-                                log.info("extending C: ended with \(status): \(output, privacy: .public)")
+                                log.info("extending C: ended with \(status): \(output)")
                             }
-                        } catch { log.error("extending C: failed: \(error.localizedDescription, privacy: .public)") }
+                        } catch { log.error("extending C: failed: \(error.localizedDescription)") }
                     }
                 }
             }
@@ -206,7 +206,7 @@ private let windowsLog = log
     }
 
     private func finish(_ error: Error?) {
-        log.info("stopped\(error.map { ": \($0.localizedDescription)" } ?? "", privacy: .public)")
+        log.info("stopped\(error.map { ": \($0.localizedDescription)" } ?? "")")
         agentConnected = false
         agent.disconnected("Windows stopped.")
         status = nil

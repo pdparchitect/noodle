@@ -1,7 +1,7 @@
 // Noodle Enterprise. Source-available under Enterprise/LICENSE, not the Functional Source License.
 import Foundation
 import NoodleCore
-import OSLog
+import ProductIdentity
 
 /// Where managed values come from: the app's own preference domain, as macOS fills it from
 /// installed configuration profiles.
@@ -172,7 +172,7 @@ enum ManagedPattern {
     private let source: any ManagedPreferenceSource
     private var observing = false
     private var timer: Timer?
-    private static let logger = Logger(subsystem: "com.pdparchitect.noodle", category: "ManagedPreferences")
+    private static let logger = ProductLog(.app, .access)
 
     /// `source` reads what counts as forced; the domain's own by default.
     public init(defaults: UserDefaults = .standard, source: (any ManagedPreferenceSource)? = nil) {

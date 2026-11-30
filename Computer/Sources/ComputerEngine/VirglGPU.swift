@@ -6,11 +6,11 @@ import Foundation
 import OpenGL
 import OpenGL.GL3
 import ObjectiveC
-import os
+import ProductIdentity
 import SwiftUI
 import Virtualization
 
-private let log = Logger(subsystem: ComputerAppIdentity.subsystem, category: "GPU3D")
+private let log = ProductLog(.computer, .display)
 
 /// A Linux desktop's virtio-gpu with 3D: the guest's OpenGL runs on the Mac's GPU through virglrenderer, and the
 /// scanout is copied on the GPU into the surface the view shows. It needs macOS 27's custom Virtio devices; without
