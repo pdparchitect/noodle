@@ -19,12 +19,17 @@ public enum ServerPeopleCommand {
       user admin <name> on|off              Makes them an admin, or no longer one.
       user pairing <name> on|off            Lets them pair their own devices, or stops them.
       user remove <name> [--yes]            Removes them with their devices, bots and computers. Asks first.
+      user invite <name>                    Prints a link that pairs one device for them, for 15 minutes.
+                                            --qr          Also draws the link's QR code, for a phone to scan.
+                                            --png <file>  Also saves the QR code as a PNG picture.
     """
 
     /// Runs `arguments`, the words after `user`; returns the exit code.
     public static func run(_ arguments: [String], socket: URL, confirm: (String) -> Bool = AdminCommandLine.ask,
                            say: (String) -> Void = { print($0) }, complain: (String) -> Void = AdminCommandLine.complain) -> Int32 {
-        AdminCommandLine.run(socket: socket, say: say, complain: complain, parse: { try parse(arguments, confirm: confirm) },
+        // Inviting prints a link, and perhaps its QR code, of its own.
+        if arguments.first == "invite" { return ServerInviteCommand.run(Array(arguments.dropFirst()), socket: socket, command: "noodlectl user") }
+        return AdminCommandLine.run(socket: socket, say: say, complain: complain, parse: { try parse(arguments, confirm: confirm) },
                              render: { $0.people.map(table) })
     }
 

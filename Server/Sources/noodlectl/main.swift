@@ -21,9 +21,6 @@ COMMANDS:
 \(ServerBotCommand.usage)
 \(ServerNoticeCommand.usage)
 \(ServerUsageCommand.usage)
-  invite <user>                         Prints a link that pairs one device for someone on the server.
-                                        --qr          Also draws the link's QR code, for a phone to scan.
-                                        --png <file>  Also saves the QR code as a PNG picture.
   computer [list]                       Lists the computers Noodle Computer lends the server, and whose each is.
   computer lend <computer> --to <user>  Makes a computer someone's, as one they made is: listed for them, for their
                                         bots. Name it by its name or ID; one added with ncomputerctl is nobody's.
@@ -69,8 +66,6 @@ let socket: URL
 do { socket = try ServerConfiguration(contentsOf: file).socket } catch { fail("\(file.path): \(error.localizedDescription)", code: .invalid) }
 
 switch (command, arguments.dropFirst().first) {
-case ("invite", _):
-    exit(ServerInviteCommand.run(Array(arguments.dropFirst()), socket: socket, command: "noodlectl"))
 case ("user", _):
     exit(ServerPeopleCommand.run(Array(arguments.dropFirst()), socket: socket))
 case ("bot", _):

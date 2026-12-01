@@ -14,6 +14,7 @@
 
 ### Changed
 
+- `noodlectl invite` is now `noodlectl user invite`, beside the other commands for people.
 - noodlectl's commands are singular, and a command given alone lists: `noodlectl computer` in place of `noodlectl computers list`, and `computer lend` and `computer return`.
 - noodled and noodlectl find their configuration, data and socket where Noodle Computer's ncomputerd finds its own: a person's own folders for their own server, such as `~/.config/noodled/noodled.yaml`, so noodlectl needs no `--config` there, and the system's for the `noodled` service. `socket` in `noodled.yaml` puts noodlectl's socket anywhere, such as when the data folder's path is too long for one. noodled answers only the account it runs as and root, and noodlectl talks only to such a noodled.
 - `noodlectl harness login` and `noodlectl check` replace `noodled login` and `noodled check`, and `noodlectl invite` replaces `noodled invite`: noodlectl is the one tool for the server's admin, and noodled only runs the server and sets it up. noodlectl now comes with the server on the Mac and Windows too.

@@ -156,7 +156,7 @@ final class ServerSetupTests: XCTestCase {
             "systemctl enable --now noodled",
             // The admin is added as noodlectl adds anyone, once the server runs.
             "runuser -u noodled -- \(paths().installed.deletingLastPathComponent().appendingPathComponent("noodlectl").path) user add Ada --plan Everyone --admin --config \(paths().configuration.path)",
-            "runuser -u noodled -- \(paths().installed.deletingLastPathComponent().appendingPathComponent("noodlectl").path) invite Ada --qr --config \(paths().configuration.path)",
+            "runuser -u noodled -- \(paths().installed.deletingLastPathComponent().appendingPathComponent("noodlectl").path) user invite Ada --qr --config \(paths().configuration.path)",
         ]
         var remaining = ran[...]
         for step in expected {

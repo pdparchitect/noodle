@@ -116,7 +116,7 @@ import XCTest
         addTeardownBlock { await MainActor.run { hub.stop() } }
         guard case .listening = hub.link.state else { throw XCTSkip("Could not listen: \(hub.link.state)") }
 
-        // What the server does itself, as `noodlectl invite` does, is the server's, not a Mac's.
+        // What the server does itself, as `noodlectl user invite` does, is the server's, not a Mac's.
         let ada = try XCTUnwrap(hub.access.users.first { $0.name == "Ada" })
         let invitation = hub.link.invite(ada)
         XCTAssertEqual(hub.access.log?.entries.last?.who, "The server")

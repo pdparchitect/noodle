@@ -1,7 +1,7 @@
 import Foundation
 import HubWire
 
-/// `noodlectl invite <user> [--qr] [--png <file>]`: a link that pairs one device for
+/// `noodlectl user invite <name> [--qr] [--png <file>]`: a link that pairs one device for
 /// someone on the server answering at `socket`. Returns the exit code.
 public enum ServerInviteCommand {
     public static func run(_ arguments: [String], socket: URL, command: String) -> Int32 {

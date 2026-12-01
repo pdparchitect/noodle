@@ -319,13 +319,13 @@ public struct ServerSetup {
             throw SetupError("noodled did not start. See why with: journalctl -u noodled")
         }
         guard let admin else {
-            conversation.say("Noodle Server is running. Add people with: sudo -u noodled noodlectl user add <name>, then invite them with noodlectl invite <name>.")
+            conversation.say("Noodle Server is running. Add people with: sudo -u noodled noodlectl user add <name>, then invite them with noodlectl user invite <name>.")
             return
         }
         // Safe to repeat: someone already added with the same settings is left as they are.
         try runOrFail(noodlectl(["user", "add", admin, "--plan", "Everyone", "--admin"]))
         conversation.say("Noodle Server is running. Pair your first device:")
-        _ = system.run(noodlectl(["invite", admin, "--qr"]), interactive: true)
+        _ = system.run(noodlectl(["user", "invite", admin, "--qr"]), interactive: true)
     }
 
     /// noodlectl, installed beside noodled, run as noodled's account with this file.

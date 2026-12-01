@@ -161,7 +161,7 @@ account.
 
 ```
 sudo -u noodled noodlectl user add Ada --plan Family
-sudo -u noodled noodlectl invite Ada --qr
+sudo -u noodled noodlectl user invite Ada --qr
 ```
 
 `noodlectl user` on its own lists everyone. `noodlectl user` can also rename someone, keeping their
@@ -170,7 +170,7 @@ remove them with everything they keep; `noodlectl help` shows how. Adding someon
 with the same settings changes nothing, so a script can run it every time, and `--id` gives
 someone the same ID wherever you set them up.
 
-`noodlectl invite` prints a link that pairs one device for Ada and works for 15 minutes. With `--qr` it also
+`noodlectl user invite` prints a link that pairs one device for Ada and works for 15 minutes. With `--qr` it also
 draws the link's QR code, which Noodle on a phone can scan; `--png ada.png` saves it as a picture
 to send. On a Mac, Ada chooses **Join** under Noodle Hubs in **Settings → Hub** and pastes the link.
 
@@ -265,7 +265,7 @@ noodled/noodled run
 ```
 
 The server runs until you press Control-C. Invite people from another window with
-`noodled/noodlectl invite Ada --qr`. Setup is for Linux only.
+`noodled/noodlectl user invite Ada --qr`. Setup is for Linux only.
 
 ## On Windows
 
@@ -306,6 +306,6 @@ New-NetFirewallRule -DisplayName "Noodle Server" -Direction Inbound -Protocol UD
 ```
 
 The server runs until you press Control-C. Invite people from another window with
-`.\noodlectl invite Ada --qr`. `noodled.exe` is not signed yet, so when you first start it from
+`.\noodlectl user invite Ada --qr`. `noodled.exe` is not signed yet, so when you first start it from
 Explorer, Windows SmartScreen asks first: choose **More info**, then **Run anyway**. Starting it
 from PowerShell, as above, does not ask.

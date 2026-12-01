@@ -59,4 +59,4 @@ plans:
 
 # People are not kept here: add them with noodlectl, such as
 #   noodlectl user add Ada --plan Family --admin
-#   noodlectl invite Ada
+#   noodlectl user invite Ada
