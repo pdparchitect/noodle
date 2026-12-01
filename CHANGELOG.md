@@ -14,6 +14,7 @@ All notable changes to Noodle are documented here, following
 ### Changed
 
 - **Set Away…** sits under Usage in the Noodle menu, in its own section, and its note takes several lines: Return starts a new line, and Command-Return sets you away.
+- Each bot's heartbeat and access are kept in its own `agent.json`, so they travel with the bot when its folder is copied. This version moves them there from Noodle's preferences, so it is a required step before later updates.
 - A group with one bot shows a group picture with that bot inside, instead of the bot's own picture.
 
 ### Fixed

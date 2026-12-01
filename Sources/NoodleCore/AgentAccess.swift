@@ -62,7 +62,26 @@ public struct AgentAccessConfiguration: Equatable, Sendable {
         requiredHarnessGrants.removeValue(forKey: id.uuidString)
         accountAppGrants.removeValue(forKey: id.uuidString)
     }
-    /// The switch is only ever read here: saving never writes it.
+    /// Takes what `settings`, from the bot's agent.json, say of its access, which is what the bot runs with.
+    public mutating func apply(_ settings: BotSettings, for id: UUID) {
+        if settings.extendedAccess == true { autonomousAgentIDs.insert(id) } else { autonomousAgentIDs.remove(id) }
+        requiredHarnessGrants[id.uuidString] = settings.unsandboxedHarnesses.flatMap { $0.isEmpty ? nil : $0.sorted() }
+        accountAppGrants[id.uuidString] = settings.accountApps.flatMap { $0.isEmpty ? nil : $0.sorted() }
+    }
+
+    /// `settings` with this bot's access as it is now, for its agent.json.
+    public func settings(for id: UUID, over settings: BotSettings) -> BotSettings {
+        var settings = settings
+        settings.extendedAccess = autonomousAgentIDs.contains(id) ? true : nil
+        settings.unsandboxedHarnesses = requiredHarnessGrants[id.uuidString]
+        settings.accountApps = accountAppGrants[id.uuidString]
+        return settings
+    }
+
+    /// The host's switch, which is the host's alone; each bot's grants come from its agent.json. Grants still in the
+    /// Mac's preferences are read only to move them there.
+    /// TODO(0.102.0, Hub 0.65.0): read only the switch here, with the move in AgentRuntimeCoordinator.moveBotSettings
+    /// and its tests. Milestone: Noodle 0.101.0, Hub 0.64.0.
     public static func load(from defaults: UserDefaults) -> Self {
         var result = Self(autonomousAgentIDs: Set((defaults.stringArray(forKey: storageKey) ?? []).compactMap(UUID.init(uuidString:))),
                           unrestrictedAccessTurnedOn: defaults.bool(forKey: unrestrictedAccessKey))
@@ -71,10 +90,16 @@ public struct AgentAccessConfiguration: Equatable, Sendable {
         return result
     }
 
-    public func save(to defaults: UserDefaults) {
-        defaults.set(autonomousAgentIDs.map(\.uuidString).sorted(), forKey: Self.storageKey)
-        defaults.set(requiredHarnessGrants, forKey: Self.harnessGrantsKey)
-        defaults.set(accountAppGrants, forKey: Self.accountAppsKey)
+    /// Forgets the grants the Mac's preferences kept, once they are in each bot's agent.json, but those of `unmoved`.
+    /// TODO(0.102.0, Hub 0.65.0): remove with AgentRuntimeCoordinator.moveBotSettings. Milestone: Noodle 0.101.0, Hub 0.64.0.
+    public static func forgetMoved(in defaults: UserDefaults, keeping unmoved: Set<UUID> = []) {
+        let kept = Set(unmoved.map(\.uuidString))
+        let autonomous = (defaults.stringArray(forKey: storageKey) ?? []).filter(kept.contains)
+        let harnesses = (defaults.dictionary(forKey: harnessGrantsKey) as? [String: [String]] ?? [:]).filter { kept.contains($0.key) }
+        let apps = (defaults.dictionary(forKey: accountAppsKey) as? [String: [String]] ?? [:]).filter { kept.contains($0.key) }
+        if autonomous.isEmpty { defaults.removeObject(forKey: storageKey) } else { defaults.set(autonomous, forKey: storageKey) }
+        if harnesses.isEmpty { defaults.removeObject(forKey: harnessGrantsKey) } else { defaults.set(harnesses, forKey: harnessGrantsKey) }
+        if apps.isEmpty { defaults.removeObject(forKey: accountAppsKey) } else { defaults.set(apps, forKey: accountAppsKey) }
     }
 }
 

@@ -12,6 +12,30 @@ public struct AgentOwner: Codable, Hashable, Sendable {
     }
 }
 
+/// How one bot runs, kept in its agent.json, so it travels with the bot when its folder is copied, and a change to
+/// the file is what the bot runs with from its next start. Nothing set is the safe default: heartbeat on, in its
+/// sandbox, no account apps.
+public struct BotSettings: Codable, Equatable, Sendable {
+    /// Nil or true: woken to check on its work while idle.
+    public var heartbeat: Bool?
+    /// Out of its sandbox, where the host allows extended access at all.
+    public var extendedAccess: Bool?
+    /// The harnesses without a sandbox it may run on, which always means extended access.
+    public var unsandboxedHarnesses: [String]?
+    /// The harnesses whose account apps it may use.
+    public var accountApps: [String]?
+
+    public init(heartbeat: Bool? = nil, extendedAccess: Bool? = nil, unsandboxedHarnesses: [String]? = nil, accountApps: [String]? = nil) {
+        self.heartbeat = heartbeat
+        self.extendedAccess = extendedAccess
+        self.unsandboxedHarnesses = unsandboxedHarnesses
+        self.accountApps = accountApps
+    }
+
+    /// Only what differs from the default is written.
+    public var isDefault: Bool { self == BotSettings() }
+}
+
 /// Private fields share agent.json with the public record, but are never added
 /// to AgentRecord or exposed by profiles and participant lists.
 struct AgentConfiguration: Codable {
@@ -29,13 +53,15 @@ struct AgentConfiguration: Codable {
     var voice: String?
     /// How many tokens the bot may use before it waits; nil for any number.
     var budget: BotBudget?
+    /// Its heartbeat and access.
+    var settings = BotSettings()
 
     init(agent: AgentRecord, backstory: String) {
         self.agent = agent
         self.backstory = backstory
     }
 
-    private enum CodingKeys: String, CodingKey { case backstory, folders, groupFolders, harnessProfile, owner, voice, budget }
+    private enum CodingKeys: String, CodingKey { case backstory, folders, groupFolders, harnessProfile, owner, voice, budget, settings }
 
     init(from decoder: Decoder) throws {
         agent = try AgentRecord(from: decoder)
@@ -49,6 +75,7 @@ struct AgentConfiguration: Codable {
         owner = try values.decodeIfPresent(AgentOwner.self, forKey: .owner)
         voice = try values.decodeIfPresent(String.self, forKey: .voice)
         budget = try values.decodeIfPresent(BotBudget.self, forKey: .budget)
+        settings = try values.decodeIfPresent(BotSettings.self, forKey: .settings) ?? BotSettings()
     }
 
     func encode(to encoder: Encoder) throws {
@@ -61,6 +88,7 @@ struct AgentConfiguration: Codable {
         try values.encodeIfPresent(owner, forKey: .owner)
         try values.encodeIfPresent(voice, forKey: .voice)
         try values.encodeIfPresent(budget, forKey: .budget)
+        if !settings.isDefault { try values.encode(settings, forKey: .settings) }
     }
 
     func requireBackstory() throws -> String {

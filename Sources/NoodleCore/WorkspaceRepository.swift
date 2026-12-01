@@ -493,6 +493,22 @@ public struct WorkspaceRepository: Sendable {
         try configuration.save(to: layout)
     }
 
+    /// The bot's heartbeat and access, as its agent.json says.
+    public func loadBotSettings(agentID: UUID) throws -> BotSettings {
+        try AgentConfiguration.load(from: storage(for: agentID)).settings
+    }
+
+    /// Writes only when they changed.
+    public func updateBotSettings(agentID: UUID, _ change: (inout BotSettings) -> Void) throws {
+        let layout = storage(for: agentID)
+        var configuration = try AgentConfiguration.load(from: layout)
+        var settings = configuration.settings
+        change(&settings)
+        guard settings != configuration.settings else { return }
+        configuration.settings = settings
+        try configuration.save(to: layout)
+    }
+
     public func loadAgentOwner(_ agent: AgentRecord) throws -> AgentOwner? {
         try AgentConfiguration.load(from: storage(for: agent.id)).owner
     }

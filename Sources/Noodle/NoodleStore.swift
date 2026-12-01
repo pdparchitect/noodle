@@ -988,7 +988,7 @@ final class NoodleStore {
             reloadBudgets()
             applySuspensions()
             activityWindows.synchronize(agents: agents)
-            runtime.reloadAccess()
+            runtime.reloadAccess(agents: agents, repository: repository)
             // A bot's session keeps the skills it read; tell it once when this build changed them.
             for id in try repository.synchronizeAgentWorkspaces(agents) {
                 runtime.wake(id, note: AgentWake.skillsUpdatedNote, repository: repository)
@@ -1504,7 +1504,7 @@ final class NoodleStore {
         guard let created else { return false }
         // Publish app state and access only after all settings have been saved.
         agents.append(created.agent)
-        runtime.authorizeSelectedHarness(created.agent)
+        runtime.authorizeSelectedHarness(created.agent, repository: repository)
         conversations.insert(created.conversation, at: 0)
         messagesByConversation[created.conversation.id] = []
         attachmentsByConversation[created.conversation.id] = []
@@ -1636,7 +1636,7 @@ final class NoodleStore {
         }
         if let index = agents.firstIndex(where: { $0.id == agent.id }) { agents[index] = updated }
         conversations = updatedConversations
-        runtime.authorizeSelectedHarness(updated)
+        runtime.authorizeSelectedHarness(updated, repository: repository)
         startAgentServicesAfterSave()
         runtime.restart(agent: updated, repository: repository,
             resetThread: previousBackstory != backstory.trimmingCharacters(in: .whitespacesAndNewlines))

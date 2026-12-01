@@ -2,18 +2,25 @@ import XCTest
 @testable import NoodleCore
 
 final class AgentAccessTests: XCTestCase {
-    func testAppsDefaultOffAndStaySeparateFromSystemAccessAndHarnessSelection() {
-        let suite = "Noodle.AppAccessTests.\(UUID())"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+    /// What each bot's agent.json keeps of `configuration`, read back as the runtime reads it at the bot's next
+    /// start, on the same host.
+    private func reopened(_ configuration: AgentAccessConfiguration, _ ids: UUID...) throws -> AgentAccessConfiguration {
+        var restored = AgentAccessConfiguration(unrestrictedAccessTurnedOn: configuration.unrestrictedAccessTurnedOn)
+        for id in ids {
+            let saved = try JSONEncoder().encode(configuration.settings(for: id, over: BotSettings()))
+            restored.apply(try JSONDecoder().decode(BotSettings.self, from: saved), for: id)
+        }
+        return restored
+    }
+
+    func testAppsDefaultOffAndStaySeparateFromSystemAccessAndHarnessSelection() throws {
         var bot = AgentRecord(displayName: "Bot", harnessIdentifier: "codex")
         var config = AgentAccessConfiguration(autonomousAgentIDs: [bot.id], unrestrictedAccessTurnedOn: true)
         XCTAssertTrue(config.isExtended(for: bot))
         XCTAssertFalse(config.appsEnabled(for: bot), "Unrestricted bots must also default apps off")
         config.setAppsEnabled(true, for: bot)
         config.setExtended(false, for: bot.id)
-        config.save(to: defaults)
-        config = .load(from: defaults)
+        config = try reopened(config, bot.id)
         XCTAssertTrue(config.appsEnabled(for: bot))
         XCTAssertFalse(config.isExtended(for: bot))
         bot.harnessIdentifier = "claude-code"
@@ -29,8 +36,7 @@ final class AgentAccessTests: XCTestCase {
         XCTAssertTrue(config.appsEnabled(for: bot))
         XCTAssertFalse(config.appsEnabled(for: AgentRecord(displayName: "Copy", harnessIdentifier: "claude-code")))
         config.remove(bot.id)
-        config.save(to: defaults)
-        XCTAssertFalse(AgentAccessConfiguration.load(from: defaults).appsEnabled(for: bot))
+        XCTAssertFalse(try reopened(config, bot.id).appsEnabled(for: bot))
     }
 
     func testEditingOrCopyingHarnessConfigurationCannotCreateAGrant() {
@@ -53,36 +59,27 @@ final class AgentAccessTests: XCTestCase {
         }
     }
 
-    func testFormerlyRequiredGrantsDoNotOverrideTheSavedRestrictedPreference() {
-        let suite = "Noodle.AccessTests.\(UUID())"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
-        defaults.set(true, forKey: AgentAccessConfiguration.unrestrictedAccessKey)
+    func testFormerlyRequiredGrantsDoNotOverrideTheSavedRestrictedPreference() throws {
         for provider in [HarnessProvider.claudeCode, .fx, .grokBuild, .muse] {
             let bot = AgentRecord(displayName: "Existing", harnessIdentifier: provider.rawValue)
-            defaults.set([bot.id.uuidString: [provider.rawValue]], forKey: "Noodle.access.requiredHarnessGrants")
-            var access = AgentAccessConfiguration.load(from: defaults)
+            var access = AgentAccessConfiguration(unrestrictedAccessTurnedOn: true)
+            access.apply(BotSettings(unsandboxedHarnesses: [provider.rawValue]), for: bot.id)
             XCTAssertFalse(access.isExtended(for: bot))
             access.setExtended(true, for: bot.id)
             XCTAssertTrue(access.isExtended(for: bot))
             access.setExtended(false, for: bot.id)
-            access.save(to: defaults)
-            XCTAssertFalse(AgentAccessConfiguration.load(from: defaults).isExtended(for: bot))
+            XCTAssertFalse(try reopened(access, bot.id).isExtended(for: bot))
         }
     }
 
-    func testSelectingAnyHarnessPreservesRestrictedAccessAfterRelaunch() {
-        let suite = "Noodle.AccessTests.\(UUID())"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+    func testSelectingAnyHarnessPreservesRestrictedAccessAfterRelaunch() throws {
         for provider in HarnessProvider.allCases {
             let bot = AgentRecord(displayName: "Existing bot", harnessIdentifier: provider.rawValue)
             var configuration = AgentAccessConfiguration()
             XCTAssertFalse(configuration.isExtended(for: bot))
             configuration.authorizeSelectedHarness(for: bot)
             configuration.setExtended(false, for: bot.id)
-            configuration.save(to: defaults)
-            let restored = AgentAccessConfiguration.load(from: defaults)
+            let restored = try reopened(configuration, bot.id)
             XCTAssertFalse(restored.isExtended(for: bot))
             XCTAssertFalse(restored.isExtended(bot.id), "Selecting a harness must not overwrite the saved preference")
         }
@@ -115,7 +112,8 @@ final class AgentAccessTests: XCTestCase {
         XCTAssertFalse(AgentAccessConfiguration().isExtended(UUID()))
     }
 
-    func testUnrestrictedAccessIsOffUntilTurnedOnAndSavingNeverTurnsItOn() {
+    /// The host's switch is the host's alone: a bot's agent.json has no say in it, and its grant waits for it.
+    func testUnrestrictedAccessIsOffUntilTurnedOnAndSavingNeverTurnsItOn() throws {
         let suite = "Noodle.AccessTests.\(UUID())"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -125,28 +123,30 @@ final class AgentAccessTests: XCTestCase {
         XCTAssertFalse(configuration.allowsUnrestrictedAccess)
         XCTAssertFalse(configuration.isExtended(for: bot))
         configuration.unrestrictedAccessTurnedOn = true
-        configuration.save(to: defaults)
+        let saved = try JSONEncoder().encode(configuration.settings(for: bot.id, over: BotSettings()))
         XCTAssertNil(defaults.object(forKey: AgentAccessConfiguration.unrestrictedAccessKey))
+        XCTAssertEqual(try XCTUnwrap(JSONSerialization.jsonObject(with: saved) as? [String: Any]).keys.sorted(), ["extendedAccess"])
+        var restarted = AgentAccessConfiguration.load(from: defaults)
+        restarted.apply(try JSONDecoder().decode(BotSettings.self, from: saved), for: bot.id)
+        XCTAssertFalse(restarted.isExtended(for: bot), "Granted in the file, held back by the host")
         defaults.set(true, forKey: AgentAccessConfiguration.unrestrictedAccessKey)
-        XCTAssertTrue(AgentAccessConfiguration.load(from: defaults).isExtended(for: bot))
+        restarted.unrestrictedAccessTurnedOn = AgentAccessConfiguration.load(from: defaults).unrestrictedAccessTurnedOn
+        XCTAssertTrue(restarted.isExtended(for: bot))
     }
 
-    func testRestrictionPersistsPerBotAndCanBeRemoved() {
-        let suite = "Noodle.AccessTests.\(UUID())"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+    func testRestrictionPersistsPerBotAndCanBeRemoved() throws {
         let bot = UUID(), other = UUID()
-        var configuration = AgentAccessConfiguration.load(from: defaults)
+        var configuration = AgentAccessConfiguration()
         XCTAssertFalse(configuration.isExtended(bot))
         configuration.setExtended(true, for: bot)
-        configuration.save(to: defaults)
-        XCTAssertTrue(AgentAccessConfiguration.load(from: defaults).isExtended(bot))
-        XCTAssertFalse(AgentAccessConfiguration.load(from: defaults).isExtended(other))
+        XCTAssertTrue(try reopened(configuration, bot, other).isExtended(bot))
+        XCTAssertFalse(try reopened(configuration, bot, other).isExtended(other))
         configuration.setExtended(false, for: bot)
-        configuration.save(to: defaults)
-        XCTAssertFalse(AgentAccessConfiguration.load(from: defaults).isExtended(bot))
+        XCTAssertFalse(try reopened(configuration, bot, other).isExtended(bot))
     }
 
+    /// TODO(0.102.0, Hub 0.65.0): remove with AgentRuntimeCoordinator.moveBotSettings, which reads the old key.
+    /// Milestone: Noodle 0.101.0, Hub 0.64.0.
     func testMalformedStorageFailsClosed() {
         let suite = "Noodle.AccessTests.\(UUID())"
         let defaults = UserDefaults(suiteName: suite)!

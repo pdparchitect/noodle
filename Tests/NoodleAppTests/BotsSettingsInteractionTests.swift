@@ -29,7 +29,7 @@ import NoodleCore
     func testUnrestrictedSwitchesStayHiddenUntilTurnedOnOutsideTheApp() async throws {
         let f = try fixture()
         f.runtime.defaults.removeObject(forKey: AgentAccessConfiguration.unrestrictedAccessKey)
-        f.runtime.runtime.reloadAccess()
+        f.runtime.runtime.reloadAccess(agents: f.store.agents, repository: f.repository)
         let settings = host(BotsSettingsView(store: f.store).environment(f.store))
         _ = try await control("Heartbeat for Ada", in: settings)
         _ = try await control("Ada, account apps", in: settings)

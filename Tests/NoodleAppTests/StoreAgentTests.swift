@@ -169,7 +169,7 @@ import XCTest
         XCTAssertEqual(f.store.conversations.first { $0.id == f.directA.id }, f.directA)
         XCTAssertEqual(try f.repository.loadConversations().first { $0.id == f.directA.id }, f.directA)
         XCTAssertEqual(try f.repository.loadAgentBackstory(f.a), previousBackstory)
-        XCTAssertFalse(AgentAccessConfiguration.load(from: f.runtime.defaults).requiredHarnessGrants[f.a.id.uuidString]?.contains(HarnessProvider.claudeCode.rawValue) == true)
+        XCTAssertFalse(try f.repository.loadBotSettings(agentID: f.a.id).unsandboxedHarnesses?.contains(HarnessProvider.claudeCode.rawValue) == true)
         XCTAssertEqual(f.store.agentBeingEdited?.id, f.a.id)
         XCTAssertTrue(f.runtime.factory.processes.isEmpty)
     }
@@ -233,7 +233,8 @@ import XCTest
         XCTAssertTrue(try f.repository.loadConversations().contains { $0.id == f.directA.id })
         XCTAssertEqual(try f.repository.loadConversations().first { $0.id == group.id }?.participantIDs, group.participantIDs)
         XCTAssertEqual(f.store.draft(for: f.directA.id), "Unsent text")
-        XCTAssertTrue(AgentAccessConfiguration.load(from: f.runtime.defaults).isExtended(for: f.a))
+        XCTAssertEqual(try f.repository.loadBotSettings(agentID: f.a.id).extendedAccess, true)
+        XCTAssertTrue(f.runtime.runtime.accessConfiguration.isExtended(for: f.a))
     }
     func testLateWorkspaceFailureRestoresAssignmentsAndKeepsRuntimeRunning() throws {
         let f = try fixture()

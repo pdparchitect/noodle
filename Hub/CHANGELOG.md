@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Each bot's heartbeat and access are kept in its own `agent.json`, so they travel with the bot when its folder is copied. This version moves them there from Noodle Hub's preferences, so it is a required step before later updates.
+
 ### Fixed
 
 - A Codex bot whose login is missing waits for sign-in, as a Claude Code bot does, instead of being reported as stopped unexpectedly.

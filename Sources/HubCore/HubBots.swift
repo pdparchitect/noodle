@@ -2447,11 +2447,15 @@ extension HubBots {
     /// people's devices runs are their device's, not the Hub's.
     public func everyBot(of person: HubUser? = nil, archived: Bool = false) throws -> [HubBotSummary] {
         try adminBots(of: person).filter { archived || $0.archivedAt == nil }.map { agent in
-            HubBotSummary(id: agent.id, name: agent.displayName,
+            // As its agent.json says, which it runs with.
+            let settings = (try? repository.loadBotSettings(agentID: agent.id)) ?? BotSettings()
+            var granted = runtime.accessConfiguration
+            granted.apply(settings, for: agent.id)
+            return HubBotSummary(id: agent.id, name: agent.displayName,
                           owner: access.owner(ofBot: agent.id).flatMap { id in access.users.first { $0.id == id }?.name },
                           harness: agent.harnessIdentifier, model: agent.modelIdentifier,
-                          access: runtime.accessConfiguration.isExtended(for: agent) ? "extended" : "restricted",
-                          heartbeat: runtime.heartbeatConfiguration.isEnabled(for: agent.id),
+                          access: granted.isExtended(for: agent) ? "extended" : "restricted",
+                          heartbeat: runtime.heartbeatConfiguration.isEnabled && settings.heartbeat != false,
                           state: runtime.snapshot(for: agent.id).phase.rawValue, archived: agent.archivedAt != nil)
         }
     }
@@ -2476,7 +2480,7 @@ extension HubBots {
             throw LinkError("Heartbeats are off on this Hub, so no bot's can be turned on.")
         }
         guard runtime.heartbeatConfiguration.isEnabled(for: agent.id) != on else { return }
-        runtime.setHeartbeatEnabled(on, for: agent.id)
+        runtime.setHeartbeatEnabled(on, for: agent.id, repository: repository)
         noteAdmin(on ? "Turned on the heartbeat of" : "Turned off the heartbeat of", agent)
     }
 
