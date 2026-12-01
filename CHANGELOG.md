@@ -13,11 +13,13 @@ All notable changes to Noodle are documented here, following
 
 ### Changed
 
+- **Set Away…** sits under Usage in the Noodle menu, in its own section, and its note takes several lines: Return starts a new line, and Command-Return sets you away.
 - Each bot's heartbeat and access are kept in its own `agent.json`, so they travel with the bot when its folder is copied. This version moves them there from Noodle's preferences, so it is a required step before later updates.
 - A group with one bot shows a group picture with that bot inside, instead of the bot's own picture.
 
 ### Fixed
 
+- Opening a long conversation, such as a busy group on a Noodle Hub, shows its newest messages at once, instead of sometimes an empty space above the message field until you scrolled.
 - Checking whether a Claude Code or Codex profile is signed in no longer runs the harness on the login your bots share, so checking can never renew or sign out that login.
 - A computer you delete is taken from the bots it was given to, instead of staying in their list as one they can no longer use.
 - A Codex bot whose login is missing waits for you to sign in, as a Claude Code bot does, instead of being reported as stopped unexpectedly.

@@ -56,40 +56,74 @@ struct ConversationCommands: Commands {
     }
 }
 
-struct AwayCommands: Commands {
+/// The app menu's Away section: Set Away…, or while away, until when and I’m Back.
+struct AwayMenuItems: View {
     let store: NoodleStore
 
-    var body: some Commands {
-        CommandGroup(after: .appInfo) {
-            if let away = store.ownerAway {
-                Button("Away until \(away.until.formatted(date: .omitted, time: .shortened))") {}
-                    .disabled(true)
-                Button("I’m Back") { store.setOwnerAway(nil) }
-            } else {
-                Button("Set Away…", action: setAway)
+    var body: some View {
+        if let away = store.ownerAway {
+            Button("Away until \(away.until.formatted(date: .omitted, time: .shortened))") {}
+                .disabled(true)
+            Button("I’m Back") { store.setOwnerAway(nil) }
+        } else {
+            Button("Set Away…") {
+                store.setsAway = true
+                store.conversationWindows.showMainWindow()
             }
         }
     }
+}
 
-    @MainActor private func setAway() {
-        let alert = NSAlert()
-        alert.messageText = "Set Away"
-        alert.informativeText = "Tell your bots when you’ll be back and leave an optional note."
-        alert.addButton(withTitle: "Set Away")
-        alert.addButton(withTitle: "Cancel")
-        let duration = NSPopUpButton(frame: NSRect(x: 0, y: 34, width: 300, height: 28))
-        let hours = [1, 4, 8, 12]
-        duration.addItems(withTitles: hours.map { $0 == 1 ? "1 hour" : "\($0) hours" })
-        duration.selectItem(at: 2)
-        let note = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
-        note.placeholderString = "Note for your bots"
-        let fields = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 65))
-        fields.addSubview(duration)
-        fields.addSubview(note)
-        alert.accessoryView = fields
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let seconds = TimeInterval(hours[max(0, duration.indexOfSelectedItem)] * 3600)
-        store.setOwnerAway(.init(until: Date().addingTimeInterval(seconds), note: note.stringValue))
+/// How long the person is away and an optional note for their bots. Return starts a new line in the note, so
+/// Command-Return sets away.
+struct SetAwaySheet: View {
+    @Environment(NoodleStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @State private var hours = 8
+    @State private var note = ""
+
+    private static let durations = [1, 4, 8, 12]
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Button("Cancel") { dismiss() }
+                    .buttonStyle(.sheetHeader)
+                    .keyboardShortcut(.cancelAction)
+                Spacer()
+                Text("Set Away").font(.headline)
+                Spacer()
+                Button("Set Away", action: save)
+                    .buttonStyle(.sheetHeader)
+                    .keyboardShortcut(.return, modifiers: .command)
+            }
+            .padding(16)
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Tell your bots when you’ll be back and leave an optional note.")
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Duration").font(.caption.weight(.semibold))
+                    Picker("Duration", selection: $hours) {
+                        ForEach(Self.durations, id: \.self) { Text($0 == 1 ? "1 hour" : "\($0) hours").tag($0) }
+                    }
+                    .labelsHidden()
+                }
+                // About four lines.
+                SheetInstructionsEditor(title: "Note", text: $note, prompt: "Note for your bots", height: 76)
+            }
+            .padding(16)
+        }
+        .frame(width: 360)
+        .noodleSheetSizing()
+    }
+
+    private func save() {
+        store.setOwnerAway(.init(until: Date().addingTimeInterval(TimeInterval(hours * 3600)), note: note))
+        dismiss()
     }
 }
 
@@ -99,7 +133,6 @@ struct SpaceCommands: Commands {
     let store: NoodleStore
 
     var body: some Commands {
-        AwayCommands(store: store)
         // Nothing to choose until a Hub is joined or a space made; a conversation's menu makes the first.
         let choices = store.spaceChoices
         if choices.count > 1 {

@@ -158,9 +158,11 @@ struct NoodleApp: App {
             CommandGroup(after: .appInfo) {
                 CheckForUpdatesButton()
             }
-            // "After Settings" draws above it; this section sits between Settings and Services.
+            // "After Settings" draws above it; these sections sit between Settings and Services, Away in its own.
             CommandGroup(before: .systemServices) {
                 UsageMenuButton(history: store.usage)
+                Divider()
+                AwayMenuItems(store: store)
                 Divider()
             }
             CommandGroup(after: .pasteboard) {
@@ -527,6 +529,10 @@ struct RootView: View {
         .modifier(AgentKickConfirmation(store: store, request: $kickRequest))
         .sheet(isPresented: $store.editsSpaces) {
             SpaceEditorSheet()
+                .environment(store)
+        }
+        .sheet(isPresented: $store.setsAway) {
+            SetAwaySheet()
                 .environment(store)
         }
         .onReceive(NotificationCenter.default.publisher(for: .newBot)) { _ in
