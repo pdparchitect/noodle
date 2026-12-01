@@ -34,4 +34,14 @@ final class ConversationAvatarTests: XCTestCase {
             }
         }
     }
+
+    /// A group with one bot shows it where the first of two sits, off the middle, so it doesn't read as the bot's own picture.
+    func testOneMemberSitsWhereTheFirstOfTwoDoes() {
+        for size: CGFloat in [20, 28, 42, 88] {
+            let one = ConversationAvatar.memberFrames(count: 1, size: size, scale: 2)
+            XCTAssertEqual(one, [ConversationAvatar.memberFrames(count: 2, size: size, scale: 2)[0]], "size \(size)")
+            XCTAssertLessThan(one[0].midX, size / 2, "size \(size)")
+            XCTAssertLessThan(one[0].midY, size / 2, "size \(size)")
+        }
+    }
 }

@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Changed
+
+- A group with one bot shows a group picture with that bot inside, instead of the bot's own picture.
+
 ### Fixed
 
 - Checking whether a Claude Code or Codex profile is signed in no longer runs the harness on the login your bots share, so checking can never renew or sign out that login.
