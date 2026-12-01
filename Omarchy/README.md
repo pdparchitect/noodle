@@ -26,16 +26,19 @@ own user, so that `noodlectl` works in your terminal.
 
 ## Install
 
-Download the plugin into Omarchy's plugins folder and put it on the bar:
+Download the latest release into Omarchy's plugins folder and put it on the bar:
 
 ```sh
-curl -sL https://github.com/pdparchitect/noodle/archive/refs/heads/main.tar.gz |
-  tar -xz -C ~/.config/omarchy/plugins --strip-components=2 noodle-main/Omarchy/noodle
+curl -sL https://github.com/pdparchitect/noodle/releases/download/omarchy-latest/Noodle-Omarchy.tar.gz |
+  tar -xz -C ~/.config/omarchy/plugins
 omarchy plugin enable noodle --section right
 ```
 
 To place it elsewhere on the bar, use `--section left`, `center` or `tray`
 instead, or move it later with `omarchy bar move noodle --section <section>`.
+
+Every version is on the [releases page](https://github.com/pdparchitect/noodle/releases?q=omarchy),
+with what changed in it.
 
 ## Use
 
@@ -53,12 +56,13 @@ omarchy bar set noodle refreshIntervalSec 30
 
 ## Update
 
-Remove the old copy, download it again as above, then restart the shell:
+Remove the old copy, download the latest release as above, then restart the
+shell:
 
 ```sh
 rm -rf ~/.config/omarchy/plugins/noodle
-curl -sL https://github.com/pdparchitect/noodle/archive/refs/heads/main.tar.gz |
-  tar -xz -C ~/.config/omarchy/plugins --strip-components=2 noodle-main/Omarchy/noodle
+curl -sL https://github.com/pdparchitect/noodle/releases/download/omarchy-latest/Noodle-Omarchy.tar.gz |
+  tar -xz -C ~/.config/omarchy/plugins
 omarchy restart shell
 ```
 

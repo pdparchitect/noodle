@@ -18,6 +18,7 @@ PRODUCTS = {
     "mobile": ("Mobile/VERSION", "Mobile/CHANGELOG.md", "mobile-v"),
     "terminal": ("Terminal/VERSION", "Terminal/CHANGELOG.md", "terminal-v"),
     "server": ("Server/VERSION", "Server/CHANGELOG.md", "server-v"),
+    "omarchy": ("Omarchy/VERSION", "Omarchy/CHANGELOG.md", "omarchy-v"),
     "images": ("Computer/Images/VERSION", "Computer/Images/CHANGELOG.md", "computer-images-v"),
 }
 # Incubating apps release on their own, from their own workflows: never planned or tagged with the products above.
@@ -66,6 +67,9 @@ def release_notes(product):
     if product in ('images', 'rook-images', 'mobile'):
         return body
     _, tag = version(product)
+    # The Omarchy plugin is one archive for every machine, unpacked into Omarchy's plugins folder.
+    if product == 'omarchy':
+        return f'[Download](https://github.com/pdparchitect/noodle/releases/download/{tag}/Noodle-Omarchy.tar.gz)\n\n' + body
     basename = 'Noodle' if product == 'noodle' else product.title() if product in INCUBATOR else f'Noodle-{product.title()}'
     download = f'https://github.com/pdparchitect/noodle/releases/download/{tag}/{basename}-arm64'
     # The server and the terminal app are each one command-line binary: a ZIP for the Mac, and an archive for each

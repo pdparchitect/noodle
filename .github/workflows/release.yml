@@ -54,6 +54,7 @@ jobs:
       mobile: ${{ steps.versions.outputs.mobile }}
       terminal: ${{ steps.versions.outputs.terminal }}
       server: ${{ steps.versions.outputs.server }}
+      omarchy: ${{ steps.versions.outputs.omarchy }}
       images: ${{ steps.versions.outputs.images }}
       any: ${{ steps.versions.outputs.any }}
       products: ${{ steps.versions.outputs.products }}
@@ -497,10 +498,24 @@ jobs:
         shell: pwsh
         run: ./scripts/test-server-windows.ps1
 
+  test-omarchy:
+    needs: [versions]
+    if: contains(fromJSON(needs.versions.outputs.suites), 'omarchy')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Test the Omarchy plugin's model
+        run: node --test Omarchy/Tests/*.test.mjs
+      - name: Pack the Omarchy plugin as a release does
+        run: bash scripts/package-omarchy-release.sh "$RUNNER_TEMP/omarchy"
+
   # One check for main's ruleset to require: every test job passed or was skipped.
   ci-passed:
     name: CI passed
-    needs: [workflow-lint, versions, checks, test-noodle, test-shared, test-noodle-macos27, test-computer, test-applet, test-bridge, test-browser, test-hub, test-mobile, test-terminal, test-terminal-linux, test-terminal-windows, test-server, test-server-linux, test-server-windows]
+    needs: [workflow-lint, versions, checks, test-noodle, test-shared, test-noodle-macos27, test-computer, test-applet, test-bridge, test-browser, test-hub, test-mobile, test-terminal, test-terminal-linux, test-terminal-windows, test-server, test-server-linux, test-server-windows, test-omarchy]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -563,8 +578,13 @@ jobs:
     uses: ./.github/workflows/server-release.yml
     secrets: inherit
 
+  prepare-omarchy:
+    needs: [versions, checks]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.versions.outputs.omarchy == 'true'
+    uses: ./.github/workflows/omarchy-release.yml
+
   tag:
-    needs: [versions, workflow-lint, checks, test-noodle, test-shared, test-noodle-macos27, test-computer, test-applet, test-applet-rendering, test-browser, test-hub, test-mobile, test-bridge, test-terminal, test-terminal-linux, test-terminal-windows, test-server, test-server-linux, test-server-windows, prepare-noodle, prepare-computer, prepare-applet, prepare-browser, prepare-hub, prepare-mobile, prepare-terminal, prepare-server, prepare-images]
+    needs: [versions, workflow-lint, checks, test-noodle, test-shared, test-noodle-macos27, test-computer, test-applet, test-applet-rendering, test-browser, test-hub, test-mobile, test-bridge, test-terminal, test-terminal-linux, test-terminal-windows, test-server, test-server-linux, test-server-windows, test-omarchy, prepare-noodle, prepare-computer, prepare-applet, prepare-browser, prepare-hub, prepare-mobile, prepare-terminal, prepare-server, prepare-omarchy, prepare-images]
     # Explicitly accept unselected/skipped products, never a failed/cancelled build.
     if: >-
       always() && !cancelled() && github.event_name != 'pull_request' &&
@@ -591,6 +611,7 @@ jobs:
       (needs.versions.outputs.mobile != 'true' || needs.prepare-mobile.result == 'success') &&
       (needs.versions.outputs.terminal != 'true' || needs.prepare-terminal.result == 'success') &&
       (needs.versions.outputs.server != 'true' || needs.prepare-server.result == 'success') &&
+      (needs.versions.outputs.omarchy != 'true' || (needs.test-omarchy.result == 'success' && needs.prepare-omarchy.result == 'success')) &&
       (needs.versions.outputs.images != 'true' || needs.prepare-images.result == 'success')
     runs-on: ubuntu-latest
     permissions:
@@ -812,6 +833,29 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: zsh scripts/publish-server-release.sh "$SERVER_VERSION" "dist/server-$SERVER_VERSION/release-notes.md"
 
+  publish-omarchy:
+    needs: [versions, tag]
+    if: >-
+      always() && !cancelled() && needs.tag.result == 'success' &&
+      needs.versions.outputs.omarchy == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Read the Omarchy plugin's version
+        run: echo "OMARCHY_VERSION=$(cat Omarchy/VERSION)" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v7
+        with:
+          name: omarchy-release-assets
+          path: dist
+      - name: Publish the verified Omarchy plugin and download channel
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/publish-omarchy-release.sh "$OMARCHY_VERSION" "dist/omarchy-$OMARCHY_VERSION/release-notes.md"
+
   # TestFlight is the phone app's release channel; automatic distribution hands each build to testers.
   publish-mobile:
     needs: [versions, tag]
@@ -885,7 +929,7 @@ jobs:
           gh release edit "$tag" --draft=false --latest
 
   complete:
-    needs: [versions, tag, publish-images, publish-computer, publish-applet, publish-browser, publish-hub, publish-mobile, publish-terminal, publish-server, publish-noodle]
+    needs: [versions, tag, publish-images, publish-computer, publish-applet, publish-browser, publish-hub, publish-mobile, publish-terminal, publish-server, publish-omarchy, publish-noodle]
     if: always() && github.event_name != 'pull_request' && needs.versions.outputs.any == 'true'
     runs-on: ubuntu-latest
     steps:
@@ -900,6 +944,7 @@ jobs:
           MOBILE_RESULT: ${{ needs.publish-mobile.result }}
           TERMINAL_RESULT: ${{ needs.publish-terminal.result }}
           SERVER_RESULT: ${{ needs.publish-server.result }}
+          OMARCHY_RESULT: ${{ needs.publish-omarchy.result }}
           NOODLE_RESULT: ${{ needs.publish-noodle.result }}
         run: |
           python3 - <<'PY'
