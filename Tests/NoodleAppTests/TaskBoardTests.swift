@@ -97,4 +97,67 @@ final class TaskBoardTests: XCTestCase {
         XCTAssertEqual(board.summary(of: entries, now: now),
                        TaskBoard.Summary(open: 1, waitingOnMe: 1, waitingOnOthers: 0, doneThisWeek: 0))
     }
+
+    // MARK: Messages beside a task
+
+    private func messages(_ count: Int, about task: AgentTask, at indices: Set<Int> = [], in conversation: UUID) -> [ChatMessage] {
+        (0..<count).map { index in
+            var message = ChatMessage(conversationID: conversation, author: index.isMultiple(of: 2) ? .user : .agent(alfred.id),
+                                      body: "Message \(index)", createdAt: now.addingTimeInterval(Double(index) * 60),
+                                      delivery: .delivered)
+            if indices.contains(index) { message.task = TaskReference(task, agentID: alfred.id) }
+            return message
+        }
+    }
+
+    func testMessagesShowAroundTheLatestOneAboutTheTask() {
+        let task = entry("Book the venue", alfred, hoursAgo: 1).task
+        let conversation = directs["Alfred"]!
+        var all = messages(10, about: task, at: [2, 6], in: conversation)
+        // Notices are not messages anyone wrote, so they take no place.
+        all.insert(ChatMessage(conversationID: conversation, author: .system, body: "Alfred joined", delivery: .delivered), at: 6)
+
+        let excerpt = TaskMessageExcerpt(task: task, in: all)
+        XCTAssertEqual(excerpt.messages.map(\.body), ["Message 4", "Message 5", "Message 6", "Message 7", "Message 8", "Message 9"])
+        XCTAssertEqual(excerpt.pinnedID, all.first { $0.body == "Message 6" }?.id)
+    }
+
+    func testMessagesAroundTheTaskStopAtTheConversationsEnds() {
+        let task = entry("Book the venue", alfred, hoursAgo: 1).task
+        let all = messages(3, about: task, at: [0], in: directs["Alfred"]!)
+        let excerpt = TaskMessageExcerpt(task: task, in: all)
+        XCTAssertEqual(excerpt.messages.map(\.body), ["Message 0", "Message 1", "Message 2"])
+        XCTAssertEqual(excerpt.pinnedID, all[0].id)
+    }
+
+    func testWithoutAMessageAboutTheTaskTheLatestShow() {
+        let task = entry("Book the venue", alfred, hoursAgo: 1).task
+        let other = entry("Tidy the notes", alfred, hoursAgo: 1).task
+        // A message about another task does not count.
+        let excerpt = TaskMessageExcerpt(task: task, in: messages(8, about: other, at: [7], in: directs["Alfred"]!))
+        XCTAssertEqual(excerpt.messages.map(\.body), ["Message 4", "Message 5", "Message 6", "Message 7"])
+        XCTAssertNil(excerpt.pinnedID)
+    }
+
+    func testMessageTextDrawsItsMarkdown() {
+        let message = ChatMessage(conversationID: directs["Alfred"]!, author: .agent(alfred.id),
+                                  body: "**Release 61 (#9745)** is ready", delivery: .delivered)
+        let text = TaskMessageExcerpt.text(of: message)
+        XCTAssertEqual(String(text.characters), "Release 61 (#9745) is ready")
+        XCTAssertTrue(text.runs.contains { run in
+            run.inlinePresentationIntent?.contains(.stronglyEmphasized) == true
+                && String(text[run.range].characters) == "Release 61 (#9745)"
+        })
+    }
+
+    // MARK: The list's width
+
+    func testListKeepsItsWidthWithinTheWindow() {
+        // The width the person dragged to, whatever the list shows.
+        XCTAssertEqual(TaskListWidth.shown(520, in: 1_100), 520)
+        // A narrower window leaves the task its room, and never squeezes the list below its least.
+        XCTAssertEqual(TaskListWidth.shown(520, in: 800), 460)
+        XCTAssertEqual(TaskListWidth.shown(200, in: 1_100), TaskListWidth.minimum)
+        XCTAssertEqual(TaskListWidth.shown(900, in: 600), TaskListWidth.minimum)
+    }
 }

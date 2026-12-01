@@ -6,6 +6,11 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Fixed
+
+- The Tasks window shows a task's messages with their formatting, such as bold, instead of the raw Markdown. They are the messages around the latest one written about the task, with that message set apart, or the conversation's latest when there is none.
+- The divider between the Tasks window's list and the selected task stays where you dragged it when you change the filter, grouping or search, and when you open the window again.
+
 ## [0.101.0] - 2026-12-01
 
 ### Added
