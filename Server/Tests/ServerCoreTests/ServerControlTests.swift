@@ -238,9 +238,10 @@ import WinSDK
         XCTAssertEqual(refused, 1, "Nothing is deleted without a yes")
     }
 
-    /// noodlectl bot create makes a bot for someone, and bot edit changes it, as its owner would in the apps: on a
-    /// login and model their plan lends, named as the file names them, and in the activity log.
-    func testTheAdminCreatesAndChangesPeoplesBotsThroughTheServer() async throws {
+    /// noodlectl bot create makes a bot for someone, bot edit changes it, as its owner would in the apps, and bot
+    /// transfer gives it to someone else: on a login and model their plan lends, named as the file names them, and in
+    /// the activity log.
+    func testTheAdminCreatesChangesAndTransfersPeoplesBotsThroughTheServer() async throws {
         let configuration = try ServerConfiguration(yaml: """
         name: Test Server
         data: \(root.appendingPathComponent("Plans").path)
@@ -265,7 +266,8 @@ import WinSDK
         func run(_ words: [String]) async -> (code: Int32, said: String) {
             await Task.detached {
                 var said: [String] = []
-                let code = ServerBotCommand.run(words, socket: socket, say: { said.append($0) }, complain: { said.append($0) })
+                let code = ServerBotCommand.run(words, socket: socket, confirm: { _ in false },
+                                                say: { said.append($0) }, complain: { said.append($0) })
                 return (code, said.joined(separator: "\n"))
             }.value
         }
@@ -311,6 +313,36 @@ import WinSDK
         XCTAssertEqual(result.code, 0, result.said)
         let created = try JSONDecoder().decode(HubAdminAnswer.self, from: Data(result.said.utf8))
         XCTAssertEqual(created.bots?.map(\.name), ["Wooster"], "A script gets the bot it made, with its ID")
+        AdminCommandLine.json = false
+
+        // What only Ada chose for Jeeves stays Ada's: their group, and whom they shared it with.
+        let cy = try hub.add("Cy", plan: "Family")
+        let wooster = try XCTUnwrap(try agent("Wooster"))
+        let staff = try hub.bots.createGroup(LinkGroupDraft(name: "Staff", botIDs: [jeeves.id, wooster.id], leadID: jeeves.id), for: ada)
+        _ = try hub.bots.share(jeeves.id, with: [cy.id], for: ada)
+
+        result = await run(["transfer", "Jeeves", "Cy"])
+        XCTAssertEqual(result.code, 1, "Nothing is given away without a yes: \(result.said)")
+        result = await run(["transfer", "Jeeves", "Ada", "--yes"])
+        XCTAssertEqual(result.said, "Jeeves is Ada's already.")
+        result = await run(["transfer", "Jeeves", "Bea", "--yes"])
+        XCTAssertEqual(result.said, "Bea's plan does not lend the harness Jeeves runs on; give it one with --harness.")
+        XCTAssertEqual(hub.access.owner(ofBot: jeeves.id), ada.id)
+
+        result = await run(["transfer", "Jeeves", "Cy", "--harness", "codex/Work", "--yes"])
+        XCTAssertEqual(result.code, 0, result.said)
+        XCTAssertEqual(result.said, "Gave Jeeves to Cy, on codex/Work. It is no longer Ada's.")
+        XCTAssertEqual(hub.access.owner(ofBot: jeeves.id), cy.id)
+        let given = try XCTUnwrap(try agent("Jeeves"))
+        XCTAssertEqual(given.harnessIdentifier, "codex")
+        XCTAssertEqual(given.modelIdentifier, "gpt-5-codex", "Cy's plan lends only that model on codex/Work")
+        XCTAssertEqual(try hub.bots.groups(for: ada).map(\.draft), [LinkGroupDraft(name: "Staff", botIDs: [wooster.id])],
+                       "It leaves Ada's group, which keeps her other bot")
+        XCTAssertEqual(try hub.bots.groups(for: ada).map(\.id), [staff.id])
+        XCTAssertEqual(try hub.bots.bots(for: cy).map(\.id), [jeeves.id], "Cy has it as their own, not shared")
+        XCTAssertEqual(try hub.bots.bots(for: cy).first?.sharedWith, [])
+        XCTAssertFalse(try hub.bots.bots(for: ada).contains { $0.id == jeeves.id })
+        XCTAssertEqual(hub.access.log?.entries.last?.what, "Gave Ada's bot Jeeves to Cy")
     }
 
     /// noodlectl notify tells people in their conversations, as the Hub's own line, and wakes their bots with it as

@@ -2541,6 +2541,50 @@ extension HubBots {
         noteAdmin(archived ? "Archived" : "Brought back", agent)
     }
 
+    /// Gives a bot to someone else, on `draft`, with its workspace and its owner's conversations with it, as if they
+    /// had made it. What only its old owner chose stays theirs: whom it is shared with, their groups, and their
+    /// connections, computers and browsers it may use.
+    public func adminTransfer(_ agent: AgentRecord, to user: HubUser, with draft: LinkBotDraft) throws -> HubBotSummary {
+        let previous = try adminOwner(of: agent)
+        guard previous.id != user.id else { throw LinkError("\(agent.displayName) is \(user.name)'s already.") }
+        let before = try adminDraft(of: agent)
+        // While it is still theirs, as they would themselves.
+        if try !guestConversations(of: agent.id).isEmpty { _ = try share(agent.id, with: [], for: previous) }
+        for conversation in try repository.loadConversations() where conversation.kind == .group && conversation.participantIDs.contains(agent.id) {
+            var group = group(conversation).draft
+            group.botIDs.removeAll { $0 == agent.id }
+            if group.leadID == agent.id { group.leadID = nil }
+            if group.botIDs.isEmpty { try deleteGroup(conversation.id, for: previous) }
+            else { _ = try updateGroup(conversation.id, with: group, for: previous) }
+        }
+        connections.forget(bot: agent.id)
+        computers?.forget(bot: agent.id)
+        browsers?.forget(bot: agent.id)
+        if toolBroker != nil { try? startTools() }
+        forgetMarks(of: try repository.loadConversations().filter { $0.guest == nil && $0.participantIDs == [agent.id] }.map(\.id))
+        if !access.isPersonal {
+            let away = try repository.loadOwnerAway(forUser: user.id).flatMap { $0.isActive() ? $0 : nil }
+            try repository.saveOwnerAway(away, forAgent: agent.id)
+        }
+        access.setOwner(user, ofBot: agent.id)
+        try repository.appendNotice("Your person is \(user.name) now.", toAgent: agent.id)
+        access.note("Gave \(previous.name)'s bot \(agent.displayName) to \(user.name)", about: [previous.id, user.id])
+        if draft != before {
+            _ = try update(agent.id, with: draft, for: user)
+        } else if running || watching, let saved = try repository.loadAgents().first(where: { $0.id == agent.id }) {
+            // It runs as the new owner's, within their plan's limits.
+            runtime.restart(agent: saved, repository: repository)
+        }
+        applyTokenLimits()
+        onChange?(previous.id, .botsChanged)
+        onChange?(user.id, .botsChanged)
+        onBotsEdited?()
+        guard let saved = try repository.loadAgents().first(where: { $0.id == agent.id }) else {
+            throw LinkError("The bot was given but could not be read back.")
+        }
+        return summary(saved)
+    }
+
     /// Deletes a bot, as its owner would: its workspace and conversations go.
     public func adminDelete(_ agent: AgentRecord) throws {
         guard let owner = access.owner(ofBot: agent.id), let user = access.users.first(where: { $0.id == owner }) else {

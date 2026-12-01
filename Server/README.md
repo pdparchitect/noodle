@@ -183,6 +183,7 @@ port 38415 to the server and set `address` in the file to the name or address th
 sudo -u noodled noodlectl bot
 sudo -u noodled noodlectl bot create Alfred --person Ada --harness codex/Work --model gpt-5-codex
 sudo -u noodled noodlectl bot edit Alfred --person Ada --harness claude-code --effort high
+sudo -u noodled noodlectl bot transfer Alfred Bea --person Ada
 sudo -u noodled noodlectl bot heartbeat Alfred off --person Ada
 sudo -u noodled noodlectl bot archive Alfred --person Ada
 ```
@@ -197,6 +198,12 @@ in Noodle.
 don't give, and the bot starts again with the change. Give the harness as the file names a login,
 such as `codex` or `codex/Work`: it must be one the person's plan lends, and so must the model.
 Without `--model`, the bot runs on the harness's default model, or the first model the plan allows.
+
+`noodlectl bot transfer` gives a bot to someone else, with its workspace and its owner's
+conversations with it, after asking you. It becomes theirs as if they had made it, and its old
+owner no longer has it: it leaves their groups, stops being shared with the people they shared it
+with, and loses the connections and computers they let it use. If the new owner's plan doesn't
+lend the harness or model it runs on, give one it does with `--harness`, `--model` and `--effort`.
 
 Name a bot by its name, adding `--person` when several people's bots share it, or by
 its ID. Its owner's devices see the change, and the server's activity log says who made it.

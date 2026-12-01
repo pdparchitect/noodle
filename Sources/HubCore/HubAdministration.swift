@@ -207,6 +207,8 @@ public enum HubAdminCommand: Codable, Equatable, Sendable {
     /// A bot for `person`, who keeps it as if they had made it.
     case createBot(person: String, HubBotSettings)
     case editBot(bot: String, person: String?, HubBotSettings)
+    /// Gives a bot to the person `to` names, with `settings` for what their plan lends.
+    case transferBot(bot: String, person: String?, to: String, HubBotSettings)
     case notify(HubNotice)
     /// Usage over a period: everyone's, or one person's.
     case usage(LinkUsageQuery)
@@ -319,6 +321,16 @@ extension HubAdministration {
             let harness = try configure(&draft, with: settings, for: owner)
             let bot = try bots.adminUpdate(agent, with: draft)
             return HubAdminAnswer(message: "Saved \(bot.name), \(owner.name)'s bot, on \(Self.login(harness)).", bots: [bot])
+        case .transferBot(let typed, let whose, let recipient, let settings):
+            let (bots, agent) = try namedBot(typed, of: whose)
+            let previous = try bots.adminOwner(of: agent)
+            let owner = try person(recipient)
+            guard previous.id != owner.id else { throw LinkError("\(agent.displayName) is \(owner.name)'s already.") }
+            var draft = try bots.adminDraft(of: agent)
+            let harness = try configure(&draft, with: settings, for: owner)
+            let bot = try bots.adminTransfer(agent, to: owner, with: draft)
+            return HubAdminAnswer(message: "Gave \(bot.name) to \(owner.name), on \(Self.login(harness)). It is no longer \(previous.name)'s.",
+                                  bots: [bot])
         case .usage(let query):
             guard query.from < query.to else { throw LinkError("The period ends before it starts.") }
             return HubAdminAnswer(usage: try await hubBots().usage(query, only: try query.person.map(person)))
@@ -361,7 +373,7 @@ extension HubAdministration {
             harness = found
         } else {
             guard let found = lent.first(where: { $0.provider == draft.provider && $0.profile == draft.profile }) else {
-                throw LinkError("\(owner.name)'s plan no longer lends \(draft.name)'s harness; give it one with --harness.\(lends)")
+                throw LinkError("\(owner.name)'s plan does not lend the harness \(draft.name) runs on; give it one with --harness.\(lends)")
             }
             harness = found
         }

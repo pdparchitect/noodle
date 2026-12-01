@@ -17,6 +17,11 @@ public enum ServerBotCommand {
                                             --description <text>  What it is for.
       bot edit <bot>                        Changes what is given and keeps the rest; it starts again with it.
                                             --name <name>, --harness <login>, and the options of create.
+      bot transfer <bot> <person> [--yes]   Gives it to them, with its workspace and its owner's conversations
+                                            with it. It leaves its old owner's groups and shares, and the
+                                            connections and computers they lent it. Asks first.
+                                            --harness <login>, --model, --effort  As for create, where their
+                                            plan does not lend what it runs on.
       bot heartbeat <bot> on|off            Wakes the bot to check on its work while idle, or not.
       bot access <bot> restricted|extended  Runs it in its sandbox, or with extended access where allowed. It
                                             starts again with the change.
@@ -53,6 +58,18 @@ public enum ServerBotCommand {
             let bot = try words.exactly(1, shape)[0]
             guard !settings.isEmpty else { throw AdminWords.Usage("Say what to change: use noodlectl bot \(shape).") }
             return .editBot(bot: bot, person: person, settings)
+        case "transfer":
+            let yes = words.flag("--yes")
+            let settings = try self.settings(&words)
+            let given = try words.exactly(2, "transfer <bot> <person> [--harness <login>] [--model <model>] [--effort <effort>] [--yes]")
+            guard settings.name == nil, settings.description == nil else {
+                throw AdminWords.Usage("noodlectl bot transfer takes --harness, --model and --effort; change the rest with bot edit.")
+            }
+            guard yes || confirm("Give \(given[0]) to \(given[1]), with its workspace and its owner's conversations with it? "
+                                 + "Its owner no longer has it.") else {
+                throw AdminWords.Usage("Nothing was given.", code: 1)
+            }
+            return .transferBot(bot: given[0], person: person, to: given[1], settings)
         case "heartbeat":
             let shape = "heartbeat <bot> on|off"
             let given = try words.exactly(2, shape)
