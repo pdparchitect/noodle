@@ -1005,7 +1005,9 @@ public final class CodexCapabilityProbe {
             // Read once it runs; its exit ends the reading. Diagnostics are read and dropped, so they cannot fill
             // the pipe and hold up its start.
             let reader = outputReader
-            PipeReader.read(outputPipe.fileHandleForReading, each: { reader.receive($0) }, end: { stopped.outputEnded() })
+            // Its end counts once every line it wrote has been handed on.
+            PipeReader.read(outputPipe.fileHandleForReading, each: { reader.receive($0) },
+                            end: { reader.finish { stopped.outputEnded() } })
             PipeReader.read(errorPipe.fileHandleForReading, each: { _ in }, end: {})
             try send([
                 "method": "initialize",

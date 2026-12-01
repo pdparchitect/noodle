@@ -39,7 +39,7 @@ public final class ProcessEnd: @unchecked Sendable {
     /// From the process's termination handler.
     public func processExited() { mark { $0.exited = true } }
 
-    /// From `PipeReader`'s end.
+    /// Once the output has ended and all of it has been handed on, such as from `JSONLineReader.finish`.
     public func outputEnded() { mark { $0.ended = true } }
 
     private func mark(_ change: (ProcessEnd) -> Void) {

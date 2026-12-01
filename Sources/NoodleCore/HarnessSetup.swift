@@ -253,7 +253,9 @@ enum CodexAccountResponse {
                     try child.run()
                     // Read once it runs; its exit ends the reading.
                     let reader = reader
-                    PipeReader.read(stdoutPipe.fileHandleForReading, each: { reader.receive($0) }, end: { stopped.outputEnded() })
+                    // Its end counts once every line it wrote has been handed on.
+                    PipeReader.read(stdoutPipe.fileHandleForReading, each: { reader.receive($0) },
+                                    end: { reader.finish { stopped.outputEnded() } })
                     process = child
                     input = ProcessInputWriter(handle: stdinPipe.fileHandleForWriting)
                     send("initialize", id: 1, params: ["clientInfo": ["name": "noodle", "version": "1"], "capabilities": [:]])
