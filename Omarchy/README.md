@@ -1,5 +1,7 @@
 # Noodle for Omarchy
 
+[![Omarchy plugin](https://img.shields.io/badge/Omarchy-Plugin-E95420?logo=linux&logoColor=white)](https://github.com/pdparchitect/noodle/releases/download/omarchy-latest/Noodle-Omarchy.tar.gz)
+
 Noodle in your [Omarchy](https://omarchy.org) bar. The Noodle mark sits beside
 your other bar icons. It lights up while a bot is working and dims when Noodle
 Server isn't running. Click it to see what Noodle is doing.
