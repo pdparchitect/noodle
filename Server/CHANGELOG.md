@@ -25,6 +25,7 @@
 
 ### Fixed
 
+- On Windows, the server records what its bots use, which its plans' token limits and `noodlectl usage` count.
 - A bot's heartbeat and access, as `noodlectl bot` sets them, are kept in its `agent.json` and survive the server restarting.
 - On Linux, noodled no longer risks crashing when a bot's harness, or a check or sign-in Codex runs for it, ends while another starts.
 - Checking whose a login is, and whether it works, asks the harness about a copy of it, so the harness can never renew or sign out the login the server shares with its bots while answering.

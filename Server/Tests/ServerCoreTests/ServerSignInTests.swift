@@ -7,12 +7,13 @@ import XCTest
 /// waits, and says which account signed in.
 @MainActor final class ServerSignInTests: XCTestCase {
     /// A Codex whose app server says nobody is signed in, offers a device code, then completes as Ada.
-    /// Plain sh, which every system the tests run on has; methods are matched loosely, as "/" may come escaped.
+    /// Plain sh and its builtins alone, which every system the tests run on has, whatever PATH a harness gets;
+    /// methods are matched loosely, as "/" may come escaped.
     private static let standInCodex = #"""
     #!/bin/sh
     signed=no
     while IFS= read -r line; do
-      i=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+      i=${line#*\"id\":}; i=${i%%[!0-9]*}
       case "$line" in
         *login*start*)
           printf '{"id":%s,"result":{"type":"chatgptDeviceCode","verificationUrl":"https://auth.openai.com/codex/device","userCode":"ABCD-1234","loginId":"L1"}}\n' "$i"
