@@ -101,7 +101,11 @@ public final class UsageLedger: @unchecked Sendable {
     public init(url: URL) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         var handle: OpaquePointer?
-        guard sqlite3_open_v2(url.path, &handle, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil) == SQLITE_OK,
+        // The system's own form of the path: on Windows, `path` is not one SQLite can open.
+        let opened = url.withUnsafeFileSystemRepresentation { path in
+            path.map { sqlite3_open_v2($0, &handle, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil) } ?? SQLITE_CANTOPEN
+        }
+        guard opened == SQLITE_OK,
               let handle else {
             if let handle { sqlite3_close(handle) }
             throw UsageLedgerError("Could not open the usage history.")

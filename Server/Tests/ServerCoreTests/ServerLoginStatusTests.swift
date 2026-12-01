@@ -23,11 +23,11 @@ import XCTest
         #!/bin/sh
         [ "$1 $2 $3" = "auth status --json" ] && printf '%s' '{"loggedIn":true,"email":"ada@example.com"}'
         """)
-        // Plain sh, which every system the tests run on has; methods are matched loosely, as "/" may come escaped.
+        // Plain sh and its builtins alone, whatever PATH a harness gets; methods are matched loosely, as "/" may come escaped.
         let codex = try program("codex", #"""
         #!/bin/sh
         while IFS= read -r line; do
-          i=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+          i=${line#*\"id\":}; i=${i%%[!0-9]*}
           case "$line" in
             *rateLimits*) printf '{"id":%s,"result":{"rateLimits":{"primary":{"usedPercent":42,"windowDurationMins":300,"resetsAt":1900000000}}}}\n' "$i" ;;
             *account*read*) printf '{"id":%s,"result":{"account":{"type":"chatgpt","email":"bob@example.com"}}}\n' "$i" ;;

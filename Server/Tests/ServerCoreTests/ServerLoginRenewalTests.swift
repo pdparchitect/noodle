@@ -8,11 +8,12 @@ import XCTest
 /// renewal runs Codex itself, whose answers reach noodled's main thread, which must not be waiting meanwhile.
 @MainActor final class ServerLoginRenewalTests: XCTestCase {
     /// A Codex whose app server renews a login at once.
-    /// Plain sh, which every system the tests run on has; methods are matched loosely, as "/" may come escaped.
+    /// Plain sh and its builtins alone, which every system the tests run on has, whatever PATH a harness gets;
+    /// methods are matched loosely, as "/" may come escaped.
     private static let renewingCodex = #"""
     #!/bin/sh
     while IFS= read -r line; do
-      i=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+      i=${line#*\"id\":}; i=${i%%[!0-9]*}
       case "$line" in
         *account*read*) printf '{"id":%s,"result":{"account":{"type":"chatgpt","email":"ada@example.com"}}}\n' "$i" ;;
         *initialize*) printf '{"id":%s,"result":{}}\n' "$i" ;;

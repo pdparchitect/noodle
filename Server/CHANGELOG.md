@@ -25,6 +25,7 @@
 
 ### Fixed
 
+- On Windows, the server records what its bots use, which its plans' token limits and `noodlectl usage` count.
 - On Linux, noodled no longer risks crashing when a bot's harness, or a check or sign-in Codex runs for it, ends while another starts.
 - Checking whose a login is, and whether it works, asks the harness about a copy of it, so the harness can never renew or sign out the login the server shares with its bots while answering.
 - A login whose harness no longer accepts it, such as an expired one, is no longer counted as signed in: the server asks the harness, as Noodle does, instead of looking for its files.
