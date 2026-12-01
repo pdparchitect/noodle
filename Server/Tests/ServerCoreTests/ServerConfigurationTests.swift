@@ -42,12 +42,6 @@ final class ServerConfigurationTests: XCTestCase {
         ])
     }
 
-    /// People are live state, managed with noodlectl; a file that still lists them says so instead of being read.
-    func testAFileWithPeopleInItSaysToAddThemWithNoodlectl() {
-        XCTAssertThrowsError(try ServerConfiguration(yaml: "users:\n  Ada:\n    admin: true\n")) {
-            XCTAssertEqual($0.localizedDescription, "users: people are no longer kept in noodled.yaml. Take the section out and add each person with noodlectl user add, such as noodlectl user add Ada --plan Family --admin.")
-        }
-    }
 
     func testAlmostEverythingHasADefault() throws {
         let configuration = try ServerConfiguration(yaml: "")

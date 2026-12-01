@@ -21,7 +21,7 @@
 
 ### Removed
 
-- `users:` is no longer read from `noodled.yaml`: a file that has it says to add the people with `noodlectl user add` instead. Renaming or leaving out someone in the file no longer makes a new person or suspends them. `noodled setup` adds its admin with noodlectl once the server runs.
+- `users:` is gone from `noodled.yaml`: people are added with `noodlectl user add`. `noodled setup` adds its admin that way.
 
 ### Fixed
 

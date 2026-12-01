@@ -138,10 +138,6 @@ public struct ServerConfiguration: Equatable, Sendable {
         } catch {
             throw ServerConfigurationError("noodled.yaml is not valid YAML: \(error)")
         }
-        // People are live state, managed with noodlectl and kept with the Hub's records; the file is policy alone.
-        if case .mapping(let mapping) = root, mapping.keys.contains(where: { $0.string == "users" }) {
-            throw ServerConfigurationError("users: people are no longer kept in noodled.yaml. Take the section out and add each person with noodlectl user add, such as noodlectl user add Ada --plan Family --admin.")
-        }
         let settings = try Self.settings(root, at: "", known: ["name", "data", "socket", "port", "address", "heartbeat", "limits", "computers", "harnesses", "plans"])
         name = try settings["name"].map { try Self.text($0, at: "name") } ?? Self.hostName
         data = try settings["data"].map { URL(fileURLWithPath: try Self.text($0, at: "data")) } ?? Self.defaultData
