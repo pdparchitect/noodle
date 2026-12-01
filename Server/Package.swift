@@ -68,6 +68,7 @@ let package = Package(
             .target(name: "CLinuxSandbox", condition: .when(platforms: [.linux])),
             .product(name: "HubCore", package: "Noodle"),
             .product(name: "NoodleCore", package: "Noodle"),
+            .product(name: "NoodleRuntime", package: "Noodle"),
             .product(name: "HubWire", package: "HubLink"),
             .product(name: "X509", package: "swift-certificates"),
             .product(name: "HubLink", package: "HubLink"),
