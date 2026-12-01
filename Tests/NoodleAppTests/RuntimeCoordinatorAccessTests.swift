@@ -11,17 +11,24 @@ import XCTest
         return f
     }
 
+    /// What the bot's agent.json grants, as the bot would run with it on this host.
+    private func saved(_ f: RuntimeCoordinatorFixture, _ agent: AgentRecord) throws -> AgentAccessConfiguration {
+        var access = AgentAccessConfiguration(unrestrictedAccessTurnedOn: f.defaults.bool(forKey: AgentAccessConfiguration.unrestrictedAccessKey))
+        access.apply(try f.repository.loadBotSettings(agentID: agent.id), for: agent.id)
+        return access
+    }
+
     func testAppsGrantWaitsForStopAndDoesNotGrantSystemAccess() throws {
         for provider: HarnessProvider in [.codex, .claudeCode] {
             let f = try fixture(), agent = try f.agent(harness: provider), process = try f.start(agent)
             XCTAssertFalse(process.launch.appsEnabled)
             process.automaticallyStops = false
             f.runtime.setAppsEnabled(true, agent: agent, repository: f.repository)
-            XCTAssertFalse(AgentAccessConfiguration.load(from: f.defaults).appsEnabled(for: agent))
+            XCTAssertFalse(try saved(f, agent).appsEnabled(for: agent))
             f.runtime.setExtendedAccess(true, agent: agent, repository: f.repository)
             XCTAssertEqual(process.stops, 1)
             process.finishStop(true)
-            XCTAssertTrue(AgentAccessConfiguration.load(from: f.defaults).appsEnabled(for: agent))
+            XCTAssertTrue(try saved(f, agent).appsEnabled(for: agent))
             XCTAssertTrue(try XCTUnwrap(f.factory.processes.last).launch.appsEnabled)
             XCTAssertFalse(try XCTUnwrap(f.factory.processes.last).launch.extendedAccess)
         }
@@ -33,7 +40,7 @@ import XCTest
         let process = try XCTUnwrap(f.factory.processes.last)
         process.automaticallyStops = false
         f.runtime.setAppsEnabled(false, agent: agent, repository: f.repository)
-        XCTAssertFalse(AgentAccessConfiguration.load(from: f.defaults).appsEnabled(for: agent))
+        XCTAssertFalse(try saved(f, agent).appsEnabled(for: agent))
         process.finishStop(false)
         f.runtime.start(agent: agent, repository: f.repository)
         XCTAssertEqual(f.factory.processes.count, 1)
@@ -50,7 +57,7 @@ import XCTest
             f.runtime.setAppsEnabled(true, agent: agent, repository: f.repository)
             if shutdown { f.runtime.stopAll() }
             process.finishStop(shutdown)
-            XCTAssertFalse(AgentAccessConfiguration.load(from: f.defaults).appsEnabled(for: agent))
+            XCTAssertFalse(try saved(f, agent).appsEnabled(for: agent))
             XCTAssertEqual(f.factory.processes.count, 1)
         }
     }
@@ -62,7 +69,7 @@ import XCTest
         XCTAssertTrue(f.factory.processes.isEmpty)
         f.runtime.setAppsEnabled(true, agent: agent, repository: f.repository)
         f.runtime.stop(agentID: agent.id)
-        XCTAssertFalse(AgentAccessConfiguration.load(from: f.defaults).appsEnabled(for: agent))
+        XCTAssertFalse(try saved(f, agent).appsEnabled(for: agent))
     }
 
     func testUnrestrictedAccessStaysOffUntilTurnedOnOutsideTheApp() throws {
@@ -74,10 +81,9 @@ import XCTest
         XCTAssertEqual(f.factory.processes.count, 1, "Nothing restarts")
         XCTAssertFalse(f.runtime.accessConfiguration.isGranted(for: agent), "The grant is refused, not kept for later")
 
-        var saved = AgentAccessConfiguration.load(from: f.defaults)
-        saved.setExtended(true, for: agent.id)
-        saved.save(to: f.defaults)
-        f.runtime.reloadAccess()
+        // As a bot folder copied in with its grant brings it.
+        try f.repository.updateBotSettings(agentID: agent.id) { $0.extendedAccess = true }
+        f.runtime.reloadAccess(agents: [agent], repository: f.repository)
         f.runtime.reconcile(agents: [agent], repository: f.repository, immediately: true)
         XCTAssertFalse(f.runtime.accessConfiguration.isExtended(for: agent), "An earlier grant waits")
         XCTAssertEqual(f.factory.processes.count, 1)
@@ -94,12 +100,12 @@ import XCTest
         let f = try fixture(), agent = try f.agent(), process = try f.start(agent)
         process.automaticallyStops = false
         f.runtime.setExtendedAccess(true, agent: agent, repository: f.repository)
-        XCTAssertFalse(AgentAccessConfiguration.load(from: f.defaults).isExtended(for: agent))
+        XCTAssertFalse(try saved(f, agent).isExtended(for: agent))
         XCTAssertEqual(f.factory.processes.count, 1)
         f.runtime.setExtendedAccess(false, agent: agent, repository: f.repository)
         XCTAssertEqual(process.stops, 1)
         process.finishStop(true)
-        XCTAssertTrue(AgentAccessConfiguration.load(from: f.defaults).isExtended(for: agent))
+        XCTAssertTrue(try saved(f, agent).isExtended(for: agent))
         XCTAssertTrue(f.factory.processes.last!.launch.extendedAccess)
         XCTAssertEqual(f.factory.processes.count, 2)
     }
@@ -110,7 +116,7 @@ import XCTest
         let process = try XCTUnwrap(f.factory.processes.last)
         process.automaticallyStops = false
         f.runtime.setExtendedAccess(false, agent: agent, repository: f.repository)
-        XCTAssertFalse(AgentAccessConfiguration.load(from: f.defaults).isExtended(for: agent))
+        XCTAssertFalse(try saved(f, agent).isExtended(for: agent))
         process.finishStop(false)
         f.runtime.start(agent: agent, repository: f.repository)
         f.runtime.setExtendedAccess(true, agent: agent, repository: f.repository)
@@ -127,7 +133,7 @@ import XCTest
             f.runtime.setExtendedAccess(true, agent: agent, repository: f.repository)
             if shutdown { f.runtime.stopAll() }
             process.finishStop(shutdown)
-            XCTAssertFalse(AgentAccessConfiguration.load(from: f.defaults).isExtended(for: agent))
+            XCTAssertFalse(try saved(f, agent).isExtended(for: agent))
             XCTAssertEqual(f.factory.processes.count, 1)
         }
     }
@@ -143,7 +149,7 @@ import XCTest
         f.runtime.setExtendedAccess(false, agent: agent, repository: f.repository)
         XCTAssertEqual(autonomous.stops, 1)
         XCTAssertFalse(try XCTUnwrap(f.factory.processes.last).launch.extendedAccess)
-        XCTAssertFalse(AgentAccessConfiguration.load(from: f.defaults).isExtended(for: agent))
+        XCTAssertFalse(try saved(f, agent).isExtended(for: agent))
         XCTAssertEqual(f.factory.processes.count, 3)
     }
 
@@ -152,9 +158,9 @@ import XCTest
         f.runtime.setExtendedAccess(true, agent: a, repository: f.repository)
         f.runtime.setExtendedAccess(true, agent: b, repository: f.repository)
         f.runtime.stop(agentID: a.id)
-        let stored = AgentAccessConfiguration.load(from: f.defaults)
-        XCTAssertFalse(stored.isExtended(for: a))
-        XCTAssertTrue(stored.isExtended(for: b))
+        XCTAssertFalse(f.runtime.accessConfiguration.isExtended(for: a))
+        XCTAssertTrue(f.runtime.accessConfiguration.isExtended(for: b))
+        XCTAssertTrue(try saved(f, b).isExtended(for: b))
         XCTAssertEqual(f.runtime.snapshot(for: b.id).phase, .ready)
     }
 

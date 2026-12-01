@@ -86,6 +86,52 @@ import XCTest
         XCTAssertTrue(runtime.accessConfiguration.isGranted(for: bot), "Granted in the file, held back by the host")
     }
 
+    /// Settings shows a bot that is archived, or not started yet, as its agent.json says.
+    func testReloadingTakesEveryBotsSettingsFromItsAgentJSONWithoutStartingIt() throws {
+        let (runtime, repository, bot, _) = try world(allowExtended: true)
+        try repository.updateBotSettings(agentID: bot.id) { $0.heartbeat = false; $0.extendedAccess = true; $0.accountApps = ["codex"] }
+        runtime.archivedAgentIDs = [bot.id]
+        runtime.reloadAccess(agents: [bot], repository: repository)
+        XCTAssertFalse(runtime.heartbeatConfiguration.isEnabled(for: bot.id))
+        XCTAssertTrue(runtime.accessConfiguration.isExtended(for: bot))
+        XCTAssertTrue(runtime.accessConfiguration.appsEnabled(for: bot))
+        XCTAssertNotEqual(runtime.snapshot(for: bot.id).phase, .ready, "Not started")
+
+        try repository.updateBotSettings(agentID: bot.id) { $0 = BotSettings() }
+        runtime.reloadAccess(agents: [bot], repository: repository)
+        XCTAssertTrue(runtime.heartbeatConfiguration.isEnabled(for: bot.id))
+        XCTAssertFalse(runtime.accessConfiguration.isGranted(for: bot))
+        XCTAssertFalse(runtime.accessConfiguration.appsEnabled(for: bot))
+    }
+
+    /// TODO(0.102.0, Hub 0.65.0): remove with AgentRuntimeCoordinator.moveBotSettings. Milestone: Noodle 0.101.0, Hub 0.64.0.
+    func testABotWhoseAgentJSONCannotBeWrittenKeepsItsSettingsToMoveLater() throws {
+        let (runtime, repository, bot, defaults) = try world(allowExtended: true)
+        let other = try repository.createAgent(named: "Bertie", harnessIdentifier: "codex").agent
+        defaults.set([bot.id.uuidString, other.id.uuidString], forKey: "Noodle.access.autonomousAgents")
+        defaults.set([bot.id.uuidString: ["codex"], other.id.uuidString: ["codex"]], forKey: "Noodle.access.accountApps")
+        defaults.set([bot.id.uuidString, other.id.uuidString], forKey: "Noodle.heartbeat.disabledAgents")
+        let file = repository.storage(for: other.id).configuration, saved = try Data(contentsOf: file)
+        try FileManager.default.removeItem(at: file)
+        runtime.moveBotSettings(agents: [bot, other], repository: repository)
+        runtime.loadBotSettings(bot.id, repository: repository)
+
+        XCTAssertEqual(try repository.loadBotSettings(agentID: bot.id), BotSettings(heartbeat: false, extendedAccess: true, accountApps: ["codex"]))
+        XCTAssertEqual(defaults.stringArray(forKey: "Noodle.access.autonomousAgents"), [other.id.uuidString], "Only what was not moved is kept")
+        XCTAssertEqual(defaults.dictionary(forKey: "Noodle.access.accountApps") as? [String: [String]], [other.id.uuidString: ["codex"]])
+        XCTAssertEqual(defaults.stringArray(forKey: "Noodle.heartbeat.disabledAgents"), [other.id.uuidString])
+
+        // A change made since is not undone by the next move.
+        runtime.setHeartbeatEnabled(true, for: bot.id, repository: repository)
+        try saved.write(to: file)
+        runtime.moveBotSettings(agents: [bot, other], repository: repository)
+        XCTAssertEqual(try repository.loadBotSettings(agentID: bot.id), BotSettings(extendedAccess: true, accountApps: ["codex"]))
+        XCTAssertEqual(try repository.loadBotSettings(agentID: other.id), BotSettings(heartbeat: false, extendedAccess: true, accountApps: ["codex"]))
+        for key in ["Noodle.access.autonomousAgents", "Noodle.access.accountApps", "Noodle.heartbeat.disabledAgents"] {
+            XCTAssertNil(defaults.object(forKey: key), key)
+        }
+    }
+
     /// TODO(0.102.0, Hub 0.65.0): remove with AgentRuntimeCoordinator.moveBotSettings. Milestone: Noodle 0.101.0, Hub 0.64.0.
     func testSettingsTheMacKeptInItsPreferencesMoveIntoEachAgentJSONOnce() throws {
         let (runtime, repository, bot, defaults) = try world(allowExtended: true)

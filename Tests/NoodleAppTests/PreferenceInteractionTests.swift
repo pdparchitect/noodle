@@ -195,7 +195,11 @@ import HubLink
         try await wait { !f.runtime.runtime.heartbeatConfiguration.isEnabled }
         let member = try await toggle("Heartbeat for Grace", in: settings)
         try await wait { !self.enabled(member) }
+        // Whose heartbeat is off comes from each bot's agent.json.
+        XCTAssertEqual(try f.repository.loadBotSettings(agentID: f.a.id).heartbeat, false)
+        XCTAssertNil(try f.repository.loadBotSettings(agentID: f.b.id).heartbeat)
         let runtime = AgentRuntimeCoordinator(discovery: f.runtime.discovery, defaults: try reopenedDefaults(f))
+        runtime.reloadAccess(agents: f.store.agents, repository: f.repository)
         XCTAssertEqual(runtime.heartbeatConfiguration, f.runtime.runtime.heartbeatConfiguration)
         XCTAssertEqual(runtime.heartbeatConfiguration.disabledAgentIDs, [f.a.id])
         XCTAssertEqual(runtime.heartbeatConfiguration.intervalMinutes, 7)
@@ -204,6 +208,9 @@ import HubLink
         let ada = try await toggle("Heartbeat for Ada", in: settings)
         let grace = try await toggle("Heartbeat for Grace", in: settings)
         XCTAssertFalse(checked(ada)); XCTAssertTrue(checked(grace))
-        XCTAssertEqual(AgentHeartbeatConfiguration.load(from: try reopenedDefaults(f)), f.runtime.runtime.heartbeatConfiguration)
+        let host = AgentHeartbeatConfiguration.load(from: try reopenedDefaults(f))
+        XCTAssertEqual(host.isEnabled, f.runtime.runtime.heartbeatConfiguration.isEnabled)
+        XCTAssertEqual(host.intervalMinutes, f.runtime.runtime.heartbeatConfiguration.intervalMinutes)
+        XCTAssertEqual(try f.repository.loadBotSettings(agentID: f.a.id).heartbeat, false)
     }
 }

@@ -90,10 +90,16 @@ public struct AgentAccessConfiguration: Equatable, Sendable {
         return result
     }
 
-    /// Forgets the grants the Mac's preferences kept, once they are in each bot's agent.json.
+    /// Forgets the grants the Mac's preferences kept, once they are in each bot's agent.json, but those of `unmoved`.
     /// TODO(0.102.0, Hub 0.65.0): remove with AgentRuntimeCoordinator.moveBotSettings. Milestone: Noodle 0.101.0, Hub 0.64.0.
-    public static func forgetMoved(in defaults: UserDefaults) {
-        for key in [storageKey, harnessGrantsKey, accountAppsKey] { defaults.removeObject(forKey: key) }
+    public static func forgetMoved(in defaults: UserDefaults, keeping unmoved: Set<UUID> = []) {
+        let kept = Set(unmoved.map(\.uuidString))
+        let autonomous = (defaults.stringArray(forKey: storageKey) ?? []).filter(kept.contains)
+        let harnesses = (defaults.dictionary(forKey: harnessGrantsKey) as? [String: [String]] ?? [:]).filter { kept.contains($0.key) }
+        let apps = (defaults.dictionary(forKey: accountAppsKey) as? [String: [String]] ?? [:]).filter { kept.contains($0.key) }
+        if autonomous.isEmpty { defaults.removeObject(forKey: storageKey) } else { defaults.set(autonomous, forKey: storageKey) }
+        if harnesses.isEmpty { defaults.removeObject(forKey: harnessGrantsKey) } else { defaults.set(harnesses, forKey: harnessGrantsKey) }
+        if apps.isEmpty { defaults.removeObject(forKey: accountAppsKey) } else { defaults.set(apps, forKey: accountAppsKey) }
     }
 }
 

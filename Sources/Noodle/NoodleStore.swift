@@ -986,7 +986,7 @@ final class NoodleStore {
             reloadBudgets()
             applySuspensions()
             activityWindows.synchronize(agents: agents)
-            runtime.reloadAccess()
+            runtime.reloadAccess(agents: agents, repository: repository)
             // A bot's session keeps the skills it read; tell it once when this build changed them.
             for id in try repository.synchronizeAgentWorkspaces(agents) {
                 runtime.wake(id, note: AgentWake.skillsUpdatedNote, repository: repository)

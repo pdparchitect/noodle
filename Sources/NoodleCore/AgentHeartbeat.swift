@@ -32,11 +32,13 @@ public struct AgentHeartbeatConfiguration: Equatable, Sendable {
         defaults.set(intervalMinutes, forKey: "Noodle.heartbeat.minutes")
     }
 
-    /// Forgets whose heartbeats the Mac's preferences kept off, once that is in each bot's agent.json.
+    /// Forgets whose heartbeats the Mac's preferences kept off, once that is in each bot's agent.json, but `unmoved`.
     /// TODO(0.102.0, Hub 0.65.0): remove with AgentRuntimeCoordinator.moveBotSettings, and stop `load` reading the
     /// key. Milestone: Noodle 0.101.0, Hub 0.64.0.
-    public static func forgetMoved(in defaults: UserDefaults) {
-        defaults.removeObject(forKey: "Noodle.heartbeat.disabledAgents")
+    public static func forgetMoved(in defaults: UserDefaults, keeping unmoved: Set<UUID> = []) {
+        let key = "Noodle.heartbeat.disabledAgents"
+        let kept = (defaults.stringArray(forKey: key) ?? []).filter { UUID(uuidString: $0).map(unmoved.contains) == true }
+        if kept.isEmpty { defaults.removeObject(forKey: key) } else { defaults.set(kept, forKey: key) }
     }
 }
 
