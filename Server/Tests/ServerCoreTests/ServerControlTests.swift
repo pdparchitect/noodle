@@ -2,6 +2,7 @@ import Foundation
 import HubCore
 import HubWire
 import NoodleCore
+import NoodleRuntime
 @testable import ServerCore
 import XCTest
 #if os(Windows)
@@ -307,9 +308,18 @@ import WinSDK
                                              tokens: UsageTokens(input: tokens), costUSD: nil, session: nil, owner: owner.id))
         }
 
+        // Kept, and read back through both of the history's connections, before noodlectl sums it.
+        let history = try XCTUnwrap(hub.bots.tokenLimits?.usage)
+        let week = UsageReport.range(.week, now: now, calendar: calendar)
+        XCTAssertEqual(history.days(from: week.lowerBound, to: week.upperBound, agentID: nil).reduce(0) { $0 + $1.tokens.total }, 40_000,
+                       "recorded")
+        let loaded = await history.loadDays(from: week.lowerBound, to: week.upperBound, agentID: nil)
+        XCTAssertEqual(loaded.reduce(0) { $0 + $1.tokens.total }, 40_000, "read by the second connection")
+
         var result = await run([])
         XCTAssertEqual(result.code, 0, result.said)
         let lines = result.said.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        guard lines.count >= 4 else { return XCTFail(result.said) }
         XCTAssertTrue(lines[0].hasSuffix(": 40k tokens."), result.said)
         XCTAssertTrue(lines[2].hasPrefix("Ada") && lines[2].contains("30k") && lines[2].contains("75%"), result.said)
         XCTAssertTrue(lines[3].hasPrefix("Bea") && lines[3].contains("10k"), result.said)
