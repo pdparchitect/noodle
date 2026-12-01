@@ -18,7 +18,8 @@ let package = Package(
     targets: [
         .target(name: "HubWire", dependencies: [.product(name: "PushWire", package: "Wire"),
                                                 .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux, .windows])),
-                                                .product(name: "SurfaceWire", package: "Surface")]),
+                                                .product(name: "SurfaceWire", package: "Surface")],
+                linkerSettings: [.linkedLibrary("shlwapi", .when(platforms: [.windows]))]),
         /// msquic, loaded when first used, behind the little the link needs: Linux's and Windows's QUIC,
         /// where Apple platforms use Network.framework. Its headers are vendored in `msquic/`, under their MIT
         /// licence, since Ubuntu's package carries only the library.

@@ -15,6 +15,7 @@ final class KeyboardShortcutsTests: XCTestCase {
         XCTAssertEqual(preferences.binding(for: .capture), KeyBinding("s", modifiers: [.command, .shift]))
         XCTAssertEqual(preferences.binding(for: .saveAnnotation)?.displayName, "⌘↩")
         XCTAssertEqual(preferences.binding(for: .call)?.displayName, "⇧⌘C")
+        XCTAssertEqual(preferences.binding(for: .showTasks)?.displayName, "⌥⌘T")
     }
 
     func testAnyShortcutMayUseOptionAloneButNeverShiftOrNoModifier() throws {

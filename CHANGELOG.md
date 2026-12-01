@@ -6,6 +6,11 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Added
+
+- Choose **Window → Tasks** (**⌥⌘T**) to see every bot's tasks in one window: how many are open, waiting on you, waiting on others and done this week, grouped by conversation, bot, place or state, and filtered by state, bot or words in their title and note. Select a task to see its bot, group, note and latest messages, open its conversation, or write to its bot about it.
+- Bots can mark a task high, normal or low priority, and the Tasks window lists the most important first. From the window you can ask a bot on this Mac to change a task's priority; the bot still makes the change.
+
 ### Changed
 
 - Each bot's heartbeat and access are kept in its own `agent.json`, so they travel with the bot when its folder is copied. This version moves them there from Noodle's preferences, so it is a required step before later updates.

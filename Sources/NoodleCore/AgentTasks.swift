@@ -16,6 +16,17 @@ public struct AgentTask: Codable, Hashable, Identifiable, Sendable {
         public var isFinished: Bool { self == .done || self == .dropped }
     }
 
+    /// How much a task matters next to the bot's others. Tasks from before priorities, and those the bot
+    /// never ranked, are normal.
+    public enum Priority: String, Codable, CaseIterable, Sendable {
+        case high, normal, low
+
+        /// A value from a newer version reads as normal rather than losing the whole task list.
+        public init(from decoder: any Decoder) throws {
+            self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .normal
+        }
+    }
+
     public let id: UUID
     public var title: String
     public var state: State
@@ -27,12 +38,19 @@ public struct AgentTask: Codable, Hashable, Identifiable, Sendable {
     public var note: String?
     public let createdAt: Date
     public var updatedAt: Date
+    /// Nil for normal, so a task the bot never ranked is stored as before priorities.
+    public var priority: Priority?
 
     public init(id: UUID = UUID(), title: String, state: State = .open, conversationID: UUID? = nil,
-                waitingOn: MessageAuthor? = nil, note: String? = nil, createdAt: Date, updatedAt: Date? = nil) {
+                waitingOn: MessageAuthor? = nil, note: String? = nil, createdAt: Date, updatedAt: Date? = nil,
+                priority: Priority? = nil) {
         self.id = id; self.title = title; self.state = state; self.conversationID = conversationID
         self.waitingOn = waitingOn; self.note = note; self.createdAt = createdAt; self.updatedAt = updatedAt ?? createdAt
+        self.priority = priority == .normal ? nil : priority
     }
+
+    /// Normal when the bot never ranked it.
+    public var rank: Priority { priority ?? .normal }
 }
 
 /// Which task a person's message is about, so the bot that owns it knows what to move on.
@@ -73,7 +91,7 @@ struct AgentTaskError: LocalizedError {
 
 extension WorkspaceRepository {
     public func addTask(agentID: UUID, title rawTitle: String, conversationID: UUID? = nil,
-                        note rawNote: String? = nil, now: Date = Date()) throws -> AgentTask {
+                        note rawNote: String? = nil, priority: AgentTask.Priority? = nil, now: Date = Date()) throws -> AgentTask {
         let title = try Self.taskTitle(rawTitle)
         let note = try Self.taskNote(rawNote)
         // Also checks the bot is in the thread.
@@ -82,16 +100,19 @@ extension WorkspaceRepository {
             guard tasks.filter({ !$0.state.isFinished }).count < AgentTaskLimits.open else {
                 throw AgentTaskError("You already have \(AgentTaskLimits.open) open tasks. Mark finished ones done or dropped with --update-task first.")
             }
-            let task = AgentTask(title: title, conversationID: conversationID, note: note, createdAt: Self.wholeSeconds(now))
+            let task = AgentTask(title: title, conversationID: conversationID, note: note, createdAt: Self.wholeSeconds(now),
+                                 priority: priority)
             tasks.append(task)
             return task
         }
     }
 
     /// Giving a state or `waitingOn` sets who the task waits on afresh: `waitingOn` goes only with
-    /// `.waiting`, and leaving waiting forgets it. A nil `note` keeps the note, an empty one removes it.
+    /// `.waiting`, and leaving waiting forgets it. A nil `note` keeps the note, an empty one removes it; a nil
+    /// `priority` keeps the priority.
     public func updateTask(agentID: UUID, id: UUID, state: AgentTask.State? = nil, waitingOn: MessageAuthor? = nil,
-                           title rawTitle: String? = nil, note rawNote: String? = nil, now: Date = Date()) throws -> AgentTask {
+                           title rawTitle: String? = nil, note rawNote: String? = nil, priority: AgentTask.Priority? = nil,
+                           now: Date = Date()) throws -> AgentTask {
         let title = try rawTitle.map(Self.taskTitle)
         let note = try rawNote.map { try Self.taskNote($0) ?? "" }
         let current = try loadTasks(agentID: agentID).first { $0.id == id }
@@ -108,6 +129,7 @@ extension WorkspaceRepository {
             var task = tasks[index]
             if let title { task.title = title }
             if let note { task.note = note.isEmpty ? nil : note }
+            if let priority { task.priority = priority == .normal ? nil : priority }
             if state != nil || waitingOn != nil { task.waitingOn = newState == .waiting ? waitingOn : nil }
             task.state = newState
             task.updatedAt = Self.wholeSeconds(now)

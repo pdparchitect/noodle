@@ -140,6 +140,21 @@ final class ConversationPane {
         time.text = message.createdAt.formatted(date: .omitted, time: .shortened)
         let body: Grid = Xaml.find(row, "Body")
         body.children.append(MessageText.element(message.body))
+        let attachments = store.attachments(of: message)
+        if !attachments.isEmpty {
+            let list: StackPanel = Xaml.find(row, "Attachments")
+            for attachment in attachments { list.children.append(AttachmentView.element(attachment, file: store.file(of: attachment))) }
+            list.visibility = .visible
+        }
+        let reactions = message.reactionGroups
+        if !reactions.isEmpty {
+            let list: StackPanel = Xaml.find(row, "Reactions")
+            for group in reactions {
+                let names = group.reactions.map { store.authorName($0.author) }.joined(separator: ", ")
+                list.children.append(ReactionView.element(group, names: names))
+            }
+            list.visibility = .visible
+        }
         // Under the person's own message: whether it reached the conversation, and whether a bot got it.
         if message.author == .user {
             let delivery: TextBlock = Xaml.find(row, "Delivery")
@@ -200,6 +215,8 @@ final class ConversationPane {
                      Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
         </StackPanel>
         <Grid x:Name="Body"/>
+        <StackPanel x:Name="Attachments" Spacing="6" Margin="0,6,0,0" Visibility="Collapsed"/>
+        <StackPanel x:Name="Reactions" Orientation="Horizontal" Spacing="4" Margin="0,6,0,0" Visibility="Collapsed"/>
         <TextBlock x:Name="Delivery" Style="{StaticResource CaptionTextBlockStyle}" Visibility="Collapsed"
                    Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
       </StackPanel>
