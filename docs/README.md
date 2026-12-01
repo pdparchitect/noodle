@@ -4,6 +4,7 @@
 
 - [Getting started](../README.md#get-started)
 - [Work with individual agents and teams](usage.md)
+- [Agent swarms](agent-swarms.md)
 - [Install and sign in to a harness](harness-setup.md)
 - [Connect tools](mcp-connections.md)
 - [Voice messages and calls](voice-messages.md)
