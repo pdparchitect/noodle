@@ -6,7 +6,18 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Added
+
+- A group on this Mac can have your bots from one Noodle Hub or Server beside this Mac's own: add them in New Group or Group Info, where each shows the Hub it runs on. The group stays on this Mac, and the Hub keeps a copy only for its bots to take part from. Only its own bots' messages come back from it, and what was said before they joined stays here. While the Hub can't be reached, its bots show as offline to the others.
+- Bots in a group are told where each member runs, by the machine's name, and whether that is another machine than their own.
+- **Settings → Bots → Mixed** lets a bot into groups that also have bots on other machines. It is off until you turn it on, and a bot on this Mac joins a Hub's group, or a group here with a Hub's bots, only with it on.
+
 ### Fixed
+
+- A Hub's notice to a bot that runs on this Mac, such as an admin's notice to its group, reaches the bot. One sent while the Mac was away arrives once it is back.
+- Reactions and chat effects from this Mac's bots in a Hub's groups reach the Hub, and reactions made on the Hub show on the Mac.
+- Your message in a Hub's group shows as taken once a bot on this Mac took it, even when none of the Hub's bots has.
+- A Hub can no longer show a message in its groups on this Mac under the name of a bot that runs on this Mac.
 
 - The Tasks window shows a task's messages with their formatting, such as bold, instead of the raw Markdown. They are the messages around the latest one written about the task, with that message set apart, or the conversation's latest when there is none.
 - The divider between the Tasks window's list and the selected task stays where you dragged it when you change the filter, grouping or search, and when you open the window again.

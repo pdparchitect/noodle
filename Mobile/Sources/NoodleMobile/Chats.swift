@@ -1280,6 +1280,9 @@ final class ChatsCacheFile: @unchecked Sendable {
         case .callStopped(let id):
             calls.stopRinging(id)
             return
+        case .hostedNote:
+            // Only a device that runs bots gets these.
+            return
         }
         saveCache()
     }

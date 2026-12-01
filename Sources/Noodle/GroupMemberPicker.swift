@@ -15,6 +15,8 @@ struct GroupMemberPicker: View {
     /// The group's lead, made from a member's context menu; nil where a group can have no lead.
     var lead: Binding<UUID?>? = nil
     var words = GroupMemberWords()
+    /// Where a bot runs, for one on another machine; nil for one here.
+    var place: (AgentRecord) -> String? = { _ in nil }
     /// A member in the grid, 48 points across, opening its profile.
     let member: (AgentRecord) -> AnyView
     /// A bot in the list to add from, 32 points across.
@@ -41,7 +43,8 @@ struct GroupMemberPicker: View {
                 }
                 .disabled(addable.allSatisfy { selectedIDs.contains($0.id) })
                 .popover(isPresented: $showingAdd, arrowEdge: .bottom) {
-                    GroupMemberChooser(agents: addable, selectedIDs: $selectedIDs, search: $search, words: words, picture: chooserPicture)
+                    GroupMemberChooser(agents: addable, selectedIDs: $selectedIDs, search: $search, words: words, picture: chooserPicture,
+                                       place: place)
                 }
             }
             ScrollView {
@@ -158,6 +161,8 @@ struct GroupMemberChooser: View {
     @Binding var search: String
     var words = GroupMemberWords()
     let picture: (AgentRecord) -> AnyView
+    /// Where a bot runs, for one on another machine; nil for one here.
+    var place: (AgentRecord) -> String? = { _ in nil }
 
     private var selected: [AgentRecord] { agents.filter { selectedIDs.contains($0.id) } }
     private var available: [AgentRecord] {
@@ -179,7 +184,12 @@ struct GroupMemberChooser: View {
                         } label: {
                             HStack(spacing: 12) {
                                 picture(agent)
-                                Text(agent.displayName).foregroundStyle(Color.primary)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(agent.displayName).foregroundStyle(Color.primary)
+                                    if let place = place(agent) {
+                                        Text(place).font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }
                                 Spacer()
                                 Image(systemName: "plus.circle.fill").foregroundStyle(Color.accentColor)
                             }

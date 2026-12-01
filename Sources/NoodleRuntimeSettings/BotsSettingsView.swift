@@ -10,11 +10,15 @@ public struct BotsSettingsView: View {
     @State private var showsAccessInfo = false
     @State private var showsAppsInfo = false
     @State private var showsArchiveInfo = false
+    @State private var showsMixedInfo = false
+    /// The bots allowed in groups with bots on other machines, as their agent.json says.
+    @State private var mixing: Set<UUID> = []
     @State private var confirming: AccessConfirmation?
     private let heartbeatColumnWidth: CGFloat = 64
     private let accessColumnWidth: CGFloat = 100
     private let appsColumnWidth: CGFloat = 64
     private let archivedColumnWidth: CGFloat = 64
+    private let mixedColumnWidth: CGFloat = 64
 
     /// An archived bot's switches are disabled; in an inactive window every switch is grey, so they are dimmed too.
     private static let archivedOpacity = 0.4
@@ -77,6 +81,12 @@ public struct BotsSettingsView: View {
                                 .frame(width: accessColumnWidth)
                                 .popover(isPresented: $showsAccessInfo) { AgentAccessInfo(isExtended: true) }
                         }
+                        Button("Mixed") { showsMixedInfo.toggle() }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("About mixed groups")
+                            .help("About mixed groups")
+                            .frame(width: mixedColumnWidth)
+                            .popover(isPresented: $showsMixedInfo) { MixedGroupsInfo() }
                         Button("Apps") { showsAppsInfo.toggle() }
                             .buttonStyle(.plain)
                             .accessibilityLabel("About account apps")
@@ -98,6 +108,8 @@ public struct BotsSettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .onAppear { loadMixing() }
+        .onChange(of: agents.map(\.id)) { loadMixing() }
         .confirmationDialog(confirming?.title ?? "", isPresented: Binding(get: { confirming != nil }, set: { if !$0 { confirming = nil } }),
                             titleVisibility: .visible, presenting: confirming) { request in
             Button(request.kind == .unrestricted ? "Allow Unrestricted Access" : "Allow Apps") {
@@ -194,6 +206,16 @@ public struct BotsSettingsView: View {
                 .frame(width: accessColumnWidth)
             }
 
+            Toggle(isOn: Binding(get: { mixing.contains(agent.id) }, set: { setMixing($0, agent: agent) })) {
+                Text("Mixed groups")
+            }
+            .labelsHidden()
+            .controlSize(.mini)
+            .accessibilityLabel("\(agent.displayName), mixed groups")
+            .disabled(archived)
+            .opacity(archived ? Self.archivedOpacity : 1)
+            .frame(width: mixedColumnWidth)
+
             if provider?.supportsAccountApps == true {
                 Toggle(isOn: Binding(
                     get: { store.runtime.accessConfiguration.appsEnabled(for: agent) || confirming == .init(agent: agent, kind: .apps) },
@@ -238,6 +260,19 @@ public struct BotsSettingsView: View {
         }
     }
 
+    private func loadMixing() {
+        mixing = Set(agents.filter { (try? store.repository.loadBotSettings(agentID: $0.id).mixedGroups) == true }.map(\.id))
+    }
+
+    private func setMixing(_ allowed: Bool, agent: AgentRecord) {
+        do {
+            try store.repository.updateBotSettings(agentID: agent.id) { $0.mixedGroups = allowed ? true : nil }
+            if allowed { mixing.insert(agent.id) } else { mixing.remove(agent.id) }
+        } catch {
+            loadMixing()
+        }
+    }
+
     private func intervalLabel(for minutes: Int) -> String {
         switch minutes {
         case 60:
@@ -258,6 +293,19 @@ public struct BotsSettingsView: View {
     public init(store: any BotSettingsHost, agents: [AgentRecord]? = nil) {
         self.store = store
         self.listedAgents = agents
+    }
+}
+
+private struct MixedGroupsInfo: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Mixed Groups").font(.headline)
+            Text("Allows this bot in groups that also have bots running on other machines, such as your Mac and a Noodle Hub or Server.")
+            Text("Bots on other machines can ask it to do things within its access. Each bot is told where the others run.")
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(20)
+        .frame(width: 360, alignment: .leading)
     }
 }
 

@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+### Added
+
+- A group your Mac keeps can have this Hub's bots: the Hub keeps a copy of it for them to take part from, which only that Mac lists, changes and writes in for you. Your other devices don't see it, and its lead here can't change who is in it.
+- Bots in a group are told where each member runs, by the machine's name, and whether that is another machine than their own.
+- **Settings → Bots → Mixed** lets a bot into groups that also have bots running on a device. It is off until you turn it on.
+
+### Fixed
+
+- A notice to a bot that one of your devices runs, such as an admin's notice to its group, reaches that device, once it is connected.
+- Reactions and chat effects from a device's bots in groups here are kept under the bot that made them.
+
 ## [0.64.0] - 2026-12-01
 
 ### Changed

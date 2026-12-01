@@ -771,7 +771,7 @@ struct GroupInfoSheet: View {
                                       footnote: "Shared with every bot in this group so they understand its purpose.")
 
                 GroupMemberPicker(agents: store.groupCandidates(on: store.hubMirror(forConversation: conversation.id)),
-                                  selectedIDs: $selectedIDs, lead: $leadID)
+                                  selectedIDs: $selectedIDs, lead: $leadID, place: { store.remotePlace(of: $0.id, in: conversation.id) })
 
                 Text("Add at least one bot. Membership changes apply to future messages. Right-click a bot to make it the lead: it hears your messages first.")
                     .font(.caption)
@@ -914,7 +914,8 @@ struct NewGroupSheet: View {
                 .onChange(of: hubID) { selectedIDs.formIntersection(candidates.map(\.id)) }
             }
 
-            GroupMemberPicker(agents: candidates, selectedIDs: $selectedIDs)
+            GroupMemberPicker(agents: candidates, selectedIDs: $selectedIDs,
+                              place: { hubID == nil ? store.remotePlace(of: $0.id, in: nil) : nil })
                 .padding(.horizontal, 16)
                 .padding(.top, 12)
                 .padding(.bottom, 16)
@@ -985,8 +986,9 @@ private struct GroupLocationTile: View {
 
 extension GroupMemberPicker {
     /// Noodle's: each member opens its profile, and messaging it opens a window of its own beside the sheet.
-    init(agents: [AgentRecord], selectedIDs: Binding<Set<UUID>>, lead: Binding<UUID?>? = nil) {
-        self.init(agents: agents, selectedIDs: selectedIDs, lead: lead,
+    init(agents: [AgentRecord], selectedIDs: Binding<Set<UUID>>, lead: Binding<UUID?>? = nil,
+         place: @escaping (AgentRecord) -> String? = { _ in nil }) {
+        self.init(agents: agents, selectedIDs: selectedIDs, lead: lead, place: place,
                   member: { AnyView(AgentProfileButton(agent: $0, size: 48, showsShadow: true, opensMessageInSeparateWindow: true)) },
                   chooserPicture: { AnyView(BotAvatar(agent: $0, size: 32)) })
     }

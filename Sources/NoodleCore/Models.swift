@@ -88,6 +88,17 @@ public struct AgentRecord: Identifiable, Codable, Hashable, Sendable {
     }
 }
 
+/// The device that keeps a group, and the group's ID there.
+public struct KeptGroup: Codable, Hashable, Sendable {
+    public var device: UUID
+    public var conversation: UUID
+
+    public init(device: UUID, conversation: UUID) {
+        self.device = device
+        self.conversation = conversation
+    }
+}
+
 public enum ConversationKind: String, Codable, Hashable, Sendable {
     case direct
     case group
@@ -110,6 +121,9 @@ public struct BotConversation: Identifiable, Codable, Hashable, Sendable {
     /// The bot a person made this group's lead, if any. It hears each of the person's new messages a
     /// moment before the others, so it can answer or hand the message on before they all reply.
     public var leadID: UUID?
+    /// On a Noodle Hub, the copy of a group one of its person's devices keeps, for the Hub's bots in it to take part
+    /// from here. That device decides who is in it and is the only one that writes in it for the person.
+    public var keptOn: KeptGroup?
 
     /// The lead while it is still a member of the group; nil otherwise.
     public var lead: UUID? {
@@ -462,6 +476,10 @@ public struct MessengerParticipantStatus: Codable, Hashable, Sendable {
     public let available: Bool?
     /// Why it cannot answer, while `available` is false.
     public let unavailableReason: String?
+    /// The name of the machine it runs on: a Mac, a Noodle Hub or a Noodle Server.
+    public let location: String?
+    /// True when that is another machine than the one the reading bot runs on.
+    public let remote: Bool?
 
     public init(
         participant: MessengerIdentity,
@@ -469,7 +487,9 @@ public struct MessengerParticipantStatus: Codable, Hashable, Sendable {
         lastActiveAt: Date?,
         suspendedUntil: Date? = nil,
         isLead: Bool = false,
-        unavailable reason: String? = nil
+        unavailable reason: String? = nil,
+        location: String? = nil,
+        remote: Bool? = nil
     ) {
         self.participant = participant
         self.publicDescription = publicDescription
@@ -478,7 +498,26 @@ public struct MessengerParticipantStatus: Codable, Hashable, Sendable {
         self.isLead = isLead ? true : nil
         available = reason == nil ? nil : false
         unavailableReason = reason
+        self.location = location
+        self.remote = remote
     }
+}
+
+/// Where the bots of this data folder's conversations run: the machine itself, by its name, and each bot that runs
+/// on another one, by that one's name. Kept by whatever runs the bots here, read by Messenger.
+public struct AgentLocations: Codable, Equatable, Sendable {
+    /// The name of this machine.
+    public var here: String
+    /// Bots that run on another machine, with its name.
+    public var elsewhere: [UUID: String]
+
+    public init(here: String, elsewhere: [UUID: String] = [:]) {
+        self.here = here
+        self.elsewhere = elsewhere
+    }
+
+    /// Where `agentID` runs, by name.
+    public func location(of agentID: UUID) -> String { elsewhere[agentID] ?? here }
 }
 
 /// A bot a lead knows, from a group they share. Never its private backstory.

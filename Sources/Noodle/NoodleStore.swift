@@ -1208,6 +1208,10 @@ final class NoodleStore {
                         self.runtime.notify(bots, repository: self.repository)
                     }
                 }
+                mirror.onNote = { [weak self] bot, note in
+                    guard let self else { return }
+                    self.runtime.wake(bot, note: note, repository: self.repository)
+                }
                 mirror.onSignInPage = { [weak self] connection, url in
                     guard let self else { throw ToolProviderError("Noodle is closing.") }
                     return try await self.connectionsController.authorizeInBrowser(url, callbackURL: ToolConnectionsController.redirectURI(for: connection.draft.endpoint))
@@ -1221,6 +1225,7 @@ final class NoodleStore {
         }
         hubMirrors = kept
         runtime.remoteAgentIDs = kept.reduce(into: Set<UUID>()) { $0.formUnion($1.localAgentIDs) }
+        noteAgentLocations()
         guard transcriptRefreshTask != nil else { return }
         for mirror in kept where hubMirrorTasks[ObjectIdentifier(mirror)] == nil {
             hubMirrorTasks[ObjectIdentifier(mirror)] = Task { await mirror.run() }
@@ -1373,8 +1378,26 @@ final class NoodleStore {
         agents[index].statusSetAt = saved.statusSetAt
     }
 
+    /// Keeps where this Mac's bots and its Hubs' bots run, and which of the Hubs' bots cannot answer for now, which
+    /// Messenger tells the bots in a group.
+    private func noteAgentLocations() {
+        let locations = HubMirror.agentLocations(here: Host.current().localizedName ?? "Mac", mirrors: hubMirrors)
+        if locations != notedLocations {
+            notedLocations = locations
+            try? repository.saveAgentLocations(locations)
+        }
+        let unavailable = HubMirror.unavailableAgents(mirrors: hubMirrors)
+        if unavailable != notedUnavailable {
+            notedUnavailable = unavailable
+            try? repository.saveUnavailableAgents(unavailable)
+        }
+    }
+    @ObservationIgnored private var notedLocations: AgentLocations?
+    @ObservationIgnored private var notedUnavailable: [UUID: String]?
+
     private func hubBotsChanged() {
         runtime.remoteAgentIDs = hubMirrors.reduce(into: Set<UUID>()) { $0.formUnion($1.localAgentIDs) }
+        noteAgentLocations()
         if let selectedConversationID, !((try? repository.loadConversations()) ?? []).contains(where: { $0.id == selectedConversationID }) {
             self.selectedConversationID = nil
         }
@@ -1411,7 +1434,7 @@ final class NoodleStore {
 
     /// Sends what was just written in a conversation with a bot on a Hub.
     private func sendToHub(_ conversationID: UUID) {
-        guard let mirror = hubMirrors.first(where: { $0.owns(conversation: conversationID) }) else { return }
+        guard let mirror = hubMirrors.first(where: { $0.relays(conversation: conversationID) }) else { return }
         Task { await mirror.pushPending() }
     }
 
@@ -1715,17 +1738,55 @@ final class NoodleStore {
         }
     }
 
-    /// The bots a group kept on `hub` may have, or on this Mac when nil. Groups never mix the two.
-    /// A group is made in a space, so the shown space's bots come first.
+    /// The bots a group kept on `hub` may have, or on this Mac when nil. Either may also have the other's bots where
+    /// the Hub takes part in groups across machines. A group is made in a space, so the shown space's bots come first.
     func groupCandidates(on hub: HubMirror?) -> [AgentRecord] {
-        // A Hub's group may also have this Mac's own bots, which run here and take part from here.
-        let candidates = hub.map { hub in
-            agents.filter { hub.localAgentIDs.contains($0.id) && hub.owner(ofAgent: $0.id) == nil }
-                + (hub.hostsGroupMembers ? agents.filter { runsHere($0.id) && $0.archivedAt == nil } : [])
-        } ?? agents.filter { !runtime.remoteAgentIDs.contains($0.id) }
+        let candidates: [AgentRecord]
+        if let hub {
+            // A Hub's group may also have this Mac's own bots, which run here and take part from here.
+            let hubs: [AgentRecord] = agents.filter { hub.localAgentIDs.contains($0.id) && hub.owner(ofAgent: $0.id) == nil }
+            let here: [AgentRecord] = hub.hostsGroupMembers ? agents.filter { runsHere($0.id) && $0.archivedAt == nil } : []
+            candidates = hubs + here
+        } else {
+            // A group here may also have a Hub's bots, which run there and take part from there.
+            let here: [AgentRecord] = agents.filter { !runtime.remoteAgentIDs.contains($0.id) }
+            let lent: [AgentRecord] = hubMirrors.filter(\.hostsGroupMembers).flatMap { hub in
+                agents.filter { hub.localAgentIDs.contains($0.id) && hub.owner(ofAgent: $0.id) == nil && $0.archivedAt == nil }
+            }
+            candidates = here + lent
+        }
         guard let space = shownSpaceConversationIDs else { return candidates }
         let inSpace = Set(conversations.filter { $0.kind == .direct && space.contains($0.id) }.flatMap(\.participantIDs))
         return candidates.filter { inSpace.contains($0.id) } + candidates.filter { !inSpace.contains($0.id) }
+    }
+
+    /// Where a bot in a group kept on this Mac runs, when that is a Hub; nil for one here, and in a Hub's own group,
+    /// whose bots all run on it.
+    func remotePlace(of agentID: UUID, in conversation: UUID?) -> String? {
+        guard conversation.flatMap(hubMirror(forConversation:)) == nil else { return nil }
+        return hubMirror(forAgent: agentID).map { $0.pairing.hub?.name ?? "Noodle Hub" }
+    }
+
+    /// A group kept on this Mac takes bots from one Hub at most, which keeps its copy of the group for them, and with
+    /// them only bots of this Mac's that their owner allowed in groups across machines.
+    private func checkOneHub(_ participantIDs: Set<UUID>) throws {
+        let hubs = Set(participantIDs.compactMap { hubMirror(forAgent: $0).map(ObjectIdentifier.init) })
+        guard !hubs.isEmpty else { return }
+        guard hubs.count == 1 else { throw LinkError("A group on this Mac can have bots from one Noodle Hub only.") }
+        for agent in agents where participantIDs.contains(agent.id) && runsHere(agent.id) {
+            try HubMirror.checkMixing(agent, in: repository)
+        }
+    }
+
+    /// Gives each Hub's copy of the groups kept here that its bots are in the group as it now is; what the Hub refuses
+    /// is said.
+    private func relayKeptGroups() {
+        for mirror in hubMirrors {
+            Task {
+                await mirror.reconcileLocalGroups()
+                if let error = mirror.error { errorMessage = error }
+            }
+        }
     }
 
     /// A group's folders reach its bots' sandbox only when they launch.
@@ -1752,6 +1813,7 @@ final class NoodleStore {
             return true
         }
         do {
+            try checkOneHub(participantIDs)
             let conversation = try repository.createGroup(
                 named: name,
                 publicDescription: publicDescription,
@@ -1759,6 +1821,7 @@ final class NoodleStore {
                 existingAgents: agents,
                 folders: folders
             )
+            relayKeptGroups()
             conversations.insert(conversation, at: 0)
             restartBots(BotConversation.botsWithChangedFolders(from: nil, to: conversation))
             messagesByConversation[conversation.id] = []
@@ -1786,6 +1849,7 @@ final class NoodleStore {
             }
             messagesByConversation[conversation.id] = try repository.loadMessages(conversationID: conversation.id)
             runtime.notify(participants(for: updated), repository: repository)
+            relayKeptGroups()
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -1815,6 +1879,7 @@ final class NoodleStore {
             return true
         }
         do {
+            try checkOneHub(participantIDs)
             let updated = try repository.updateGroup(
                 conversationID: conversation.id,
                 named: name,
@@ -1840,6 +1905,7 @@ final class NoodleStore {
             conversations.sort { $0.updatedAt > $1.updatedAt }
         }
         restartBots(BotConversation.botsWithChangedFolders(from: before, to: updated))
+        relayKeptGroups()
         if BotConversation.editWakesMembers(from: before, to: updated) {
             messagesByConversation[updated.id] = try repository.loadMessages(conversationID: updated.id)
             runtime.notify(participants(for: updated), repository: repository)
@@ -1886,6 +1952,7 @@ final class NoodleStore {
                 try runtime.deleteAgent(agent, repository: repository)
             } else {
                 try runtime.deleteGroup(conversation, members: agents.filter { runsHere($0.id) }, repository: repository)
+                relayKeptGroups()
             }
 
             drafts.clear(conversation.id)
@@ -2937,6 +3004,7 @@ final class NoodleStore {
                 guard !Task.isCancelled else { break }
                 self.runtime.reconcile(agents: self.agents, repository: self.repository)
                 self.runtime.checkHeartbeats()
+                self.noteAgentLocations()
                 self.budgets.checkExpired()
                 if let saved = try? self.repository.loadOwnerAway() {
                     if self.ownerAway != saved { self.ownerAway = saved }

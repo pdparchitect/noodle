@@ -201,6 +201,8 @@ public enum HubAdminCommand: Codable, Equatable, Sendable {
     /// Bots, with `person` narrowing them to one person's and a bot's name to theirs.
     case bots(person: String?, archived: Bool)
     case setHeartbeat(bot: String, person: String?, on: Bool)
+    /// Lets a bot be in groups with bots on other machines, or not.
+    case setMixedGroups(bot: String, person: String?, on: Bool)
     case setAccess(bot: String, person: String?, extended: Bool)
     case setArchived(bot: String, person: String?, archived: Bool)
     case deleteBot(bot: String, person: String?)
@@ -293,6 +295,11 @@ extension HubAdministration {
             let (bots, agent) = try namedBot(bot, of: whose)
             try bots.setHeartbeat(on, of: agent)
             return HubAdminAnswer(message: on ? "\(agent.displayName)'s heartbeat is on." : "\(agent.displayName)'s heartbeat is off.")
+        case .setMixedGroups(let bot, let whose, let on):
+            let (bots, agent) = try namedBot(bot, of: whose)
+            try bots.setMixedGroups(on, of: agent)
+            return HubAdminAnswer(message: on ? "\(agent.displayName) may be in groups with bots on other machines."
+                                              : "\(agent.displayName) stays out of groups with bots on other machines.")
         case .setAccess(let bot, let whose, let extended):
             let (bots, agent) = try namedBot(bot, of: whose)
             try bots.setExtendedAccess(extended, of: agent)

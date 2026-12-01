@@ -262,7 +262,9 @@ public enum HubThread: Equatable, Sendable {
             try await loadBrowsers()
         // What only the Mac and phone apps show: live views, calls, effects, backgrounds and sign-ins.
         case .signInPage, .computerCreated, .surfaceOpened,
-             .surfaceFailed, .surfaceControls, .backgroundChanged, .usersChanged, .effectWaiting, .callRinging, .callStopped:
+             .surfaceFailed, .surfaceControls, .backgroundChanged, .usersChanged, .effectWaiting, .callRinging, .callStopped,
+             // Only a device that runs bots gets these.
+             .hostedNote:
             return
         }
     }

@@ -35,7 +35,7 @@ public struct SetAsideAgent: Equatable, Sendable {
 /// Why a lead's change to a group's members was refused. A bot it does not know reads the same as one that does not
 /// exist, so refusals never tell it who else is about.
 public enum LeadMembershipError: LocalizedError, Equatable {
-    case leadsNoGroup, notLead, unknownBot, removingSelf, notAMember
+    case leadsNoGroup, notLead, unknownBot, removingSelf, notAMember, keptElsewhere
 
     public var errorDescription: String? {
         switch self {
@@ -44,6 +44,7 @@ public enum LeadMembershipError: LocalizedError, Equatable {
         case .unknownBot: "You can add only a bot you already share a group with. --list-bots shows them."
         case .removingSelf: "You lead this group, so you stay in it. Ask the person to choose another lead if you should leave."
         case .notAMember: "That bot is not in this group."
+        case .keptElsewhere: "This group is kept on the person's device, which decides who is in it. Ask the person if someone should join or leave."
         }
     }
 }
@@ -189,6 +190,21 @@ public struct WorkspaceRepository: Sendable {
 
     private var unavailableAgentsURL: URL {
         rootURL.appendingPathComponent("unavailable-agents.json")
+    }
+
+    /// Where the bots here run, as Messenger tells the others; nil where nothing kept it.
+    public func loadAgentLocations() -> AgentLocations? {
+        guard FileManager.default.fileExists(atPath: agentLocationsURL.path) else { return nil }
+        return try? read(AgentLocations.self, from: agentLocationsURL)
+    }
+
+    public func saveAgentLocations(_ locations: AgentLocations) throws {
+        try prepare()
+        try write(locations, to: agentLocationsURL)
+    }
+
+    private var agentLocationsURL: URL {
+        rootURL.appendingPathComponent("agent-locations.json")
     }
 
     /// The pins and groups' own notification levels of the conversations in `known`. Those of conversations
@@ -914,6 +930,7 @@ public struct WorkspaceRepository: Sendable {
         return try editGroup(conversationID: conversationID, existingAgents: agents, folders: nil, now: now) { group in
             guard group.participantIDs.contains(leadID) else { throw WorkspaceError.missingConversation(conversationID) }
             guard group.archivedAt == nil else { throw WorkspaceError.archivedGroup }
+            guard group.keptOn == nil else { throw LeadMembershipError.keptElsewhere }
             guard group.lead == leadID else { throw LeadMembershipError.notLead }
             var members = group.participantIDs
             if let added, !members.contains(added) {
@@ -1782,6 +1799,7 @@ public struct WorkspaceRepository: Sendable {
 
         let me = MessengerIdentity(handle: .me, agentID: agentID, displayName: readingAgent.displayName)
         let unavailable = loadUnavailableAgents()
+        let locations = loadAgentLocations()
         let participants = conversation.participantIDs.compactMap { participantID -> MessengerParticipantStatus? in
             // An archived bot never runs, so it is no one to address.
             guard let agent = agentsByID[participantID], participantID == agentID || agent.archivedAt == nil else { return nil }
@@ -1794,7 +1812,10 @@ public struct WorkspaceRepository: Sendable {
                 lastActiveAt: lastActivity[participantID],
                 suspendedUntil: agent.isSuspended() ? agent.suspendedUntil : nil,
                 isLead: conversation.lead == participantID,
-                unavailable: participantID == agentID ? nil : unavailable[participantID]
+                unavailable: participantID == agentID ? nil : unavailable[participantID],
+                // The reading bot runs here, so a member is remote when it runs anywhere else.
+                location: locations?.location(of: participantID),
+                remote: locations.map { $0.elsewhere[participantID] != nil }
             )
         }.sorted {
             if $0.participant.handle == .me { return true }

@@ -360,8 +360,9 @@ public enum LinkHostRequest: Codable, Equatable, Sendable {
     case phase(botID: UUID, phase: LinkBotPhase)
     /// The bot's reaction to a message in one of its conversations, or taking it back. Answered with `message`.
     case react(LinkReactionChange)
-    /// A chat effect the bot sent in one of its conversations, which waits on the Hub to be seen. Answered with `done`.
-    case effect(conversationID: UUID, id: UUID, kind: String)
+    /// A chat effect the bot sent in one of its conversations, which waits on the Hub to be seen. `botID` names which
+    /// of the device's bots sent it, in a group that may hold several. Answered with `done`.
+    case effect(conversationID: UUID, id: UUID, kind: String, botID: UUID? = nil)
 }
 
 /// A bot a device hosts, with its conversation with each person it is shared with.
@@ -786,6 +787,9 @@ public enum LinkEvent: Codable, Equatable, Sendable {
     case callRinging(LinkIncomingCall)
     /// A call that rang was answered on some device, declined, or not answered in time: stop ringing.
     case callStopped(id: UUID)
+    /// Pushed to the device that runs `botID`: a note from the Hub to wake that bot with, such as an admin's notice
+    /// to a group it is in. One given while the device was away comes once it subscribes again.
+    case hostedNote(botID: UUID, note: String)
 }
 
 /// Someone else on the Hub, as anyone sharing a bot sees them.
@@ -1612,12 +1616,16 @@ public struct LinkGroupDraft: Codable, Equatable, Sendable {
     /// The bot that leads the group, one of `botIDs`: it hears its user's messages a moment before the others, and
     /// may add and remove bots. Nil when the group has no lead.
     public var leadID: UUID?
+    /// For a group a device keeps itself, its ID on that device: the Hub keeps a copy for its bots in it, which only
+    /// that device lists, changes and writes in for the person. Nil for a group kept on the Hub.
+    public var keptAs: UUID?
 
-    public init(name: String, publicDescription: String = "", botIDs: [UUID], leadID: UUID? = nil) {
+    public init(name: String, publicDescription: String = "", botIDs: [UUID], leadID: UUID? = nil, keptAs: UUID? = nil) {
         self.name = name
         self.publicDescription = publicDescription
         self.botIDs = botIDs
         self.leadID = leadID
+        self.keptAs = keptAs
     }
 }
 
@@ -1897,12 +1905,16 @@ public struct LinkReactionChange: Codable, Equatable, Sendable {
     public var messageID: UUID
     public var emoji: String
     public var present: Bool
+    /// Which of a device's bots reacted, in a group that may hold several. Nil for the person, or for the
+    /// conversation's only bot the device runs.
+    public var botID: UUID?
 
-    public init(conversationID: UUID, messageID: UUID, emoji: String, present: Bool) {
+    public init(conversationID: UUID, messageID: UUID, emoji: String, present: Bool, botID: UUID? = nil) {
         self.conversationID = conversationID
         self.messageID = messageID
         self.emoji = emoji
         self.present = present
+        self.botID = botID
     }
 }
 

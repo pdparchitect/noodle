@@ -217,6 +217,14 @@ import WinSDK
         XCTAssertEqual(result.code, 0, result.said)
         XCTAssertFalse(hub.runtime.heartbeatConfiguration.isEnabled(for: alfred.id))
         XCTAssertEqual(hub.access.log?.entries.last?.what, "Turned off the heartbeat of Ada's bot Alfred")
+        // Allowed in groups with bots on other machines, as Settings > Bots allows in the apps.
+        result = await run(["mixed-groups", alfred.id.uuidString, "on"])
+        XCTAssertEqual(result.code, 0, result.said)
+        XCTAssertEqual(try hub.repository.loadBotSettings(agentID: alfred.id).mixedGroups, true)
+        XCTAssertEqual(hub.access.log?.entries.last?.what, "Allowed in mixed groups: Ada's bot Alfred")
+        result = await run(["mixed-groups", alfred.id.uuidString, "off"])
+        XCTAssertEqual(result.code, 0, result.said)
+        XCTAssertNil(try hub.repository.loadBotSettings(agentID: alfred.id).mixedGroups)
         result = await run(["access", alfred.id.uuidString, "extended"])
         XCTAssertEqual(result.said, "Extended access is not allowed on this Hub.")
 

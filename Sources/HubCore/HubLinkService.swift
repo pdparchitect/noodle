@@ -58,6 +58,7 @@ import ProductIdentity
         didSet {
             let trimmed = customName.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed != customName { customName = trimmed } else { saveSettings() }
+            bots?.placeName = hubName
         }
     }
 
@@ -154,6 +155,7 @@ import ProductIdentity
         opensRouterPort = settings?.opensRouterPort ?? true
         uploadLimit = settings?.uploadLimit ?? Self.defaultUploadLimit
         customName = settings?.name ?? ""
+        bots?.placeName = hubName
         bots?.onChange = { [weak self] user, event in
             self?.push(event, to: user)
             self?.schedulePushes(for: event, of: user)
@@ -507,6 +509,8 @@ import ProductIdentity
             return notificationsChanged(Array(pushedUnread.keys).filter { bots?.isGroup($0, of: user) == true }, of: user)
         default: return
         }
+        // A copy of a group a device keeps is that device's to tell of; the person's other devices do not see it.
+        if bots?.isKept(conversation) == true { return }
         // What waits unread when the Hub first sees a conversation is not news, however soon a reply follows.
         if pushedUnread[conversation] == nil, !read {
             pushedUnread[conversation] = (try? bots?.notifyingUnread(in: conversation, for: user)) ?? 0
@@ -720,13 +724,13 @@ import ProductIdentity
         case .shareBot(let id, let people):
             return try logged(request, from: key) { .bot(try hubBots().share(id, with: people, for: try user(key))) }
         case .groups:
-            return .groups(try hubBots().groups(for: try user(key)))
+            return .groups(try hubBots().groups(for: try user(key), on: try paired(key)))
         case .createGroup(let draft):
-            return .group(try hubBots().createGroup(draft, for: try user(key)))
+            return .group(try hubBots().createGroup(draft, for: try user(key), on: try paired(key)))
         case .updateGroup(let id, let draft):
-            return .group(try hubBots().updateGroup(id, with: draft, for: try user(key)))
+            return .group(try hubBots().updateGroup(id, with: draft, for: try user(key), on: try paired(key)))
         case .deleteGroup(let id):
-            try hubBots().deleteGroup(id, for: try user(key))
+            try hubBots().deleteGroup(id, for: try user(key), on: try paired(key))
             return .done
         case .archive(let change):
             try hubBots().setArchived(change.archived, id: change.id, for: try user(key))
@@ -763,7 +767,7 @@ import ProductIdentity
         case .send(let message):
             return .message(try hubBots().send(message.body, id: message.id, attachmentIDs: message.attachmentIDs,
                                                taskID: message.taskID, in: message.conversationID, for: try user(key),
-                                               interrupt: message.interrupt == true))
+                                               from: try paired(key), interrupt: message.interrupt == true))
         case .upload(let conversationID, let attachment, let offset, let data):
             // Refused at the first piece, before any of the file is kept.
             try checkUploadSize(attachment.byteCount)
@@ -1005,8 +1009,8 @@ import ProductIdentity
             return .done
         case .react(let change):
             return .message(try bots.hostedReact(change, on: device))
-        case .effect(let conversationID, let id, let kind):
-            try bots.hostedEffect(kind, id: id, in: conversationID, on: device)
+        case .effect(let conversationID, let id, let kind, let botID):
+            try bots.hostedEffect(kind, id: id, in: conversationID, botID: botID, on: device)
             return .done
         }
     }

@@ -224,9 +224,24 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         }
     }
 
-    /// Wakes a bot with a note from the Hub; a busy one hears it once free.
+    /// Wakes a bot with a note from the Hub; a busy one hears it once free. A bot one of its owner's devices runs
+    /// hears it from that device, which gets it once it is connected.
     func tell(_ bot: UUID, _ note: String) {
-        runtime.wake(bot, note: note, repository: repository)
+        guard let host = access.host(ofBot: bot) else { return runtime.wake(bot, note: note, repository: repository) }
+        heldNotes[bot, default: []].append(note)
+        if isHostConnected(host) { passHeldNotes() }
+    }
+
+    /// Notes for bots that devices run, kept until their device is connected.
+    private var heldNotes: [UUID: [String]] = [:]
+
+    private func passHeldNotes() {
+        for (bot, notes) in heldNotes {
+            guard let host = access.host(ofBot: bot) else { heldNotes[bot] = nil; continue }
+            guard isHostConnected(host) else { continue }
+            for note in notes { onHostChange?(host, .hostedNote(botID: bot, note: note)) }
+            heldNotes[bot] = nil
+        }
     }
 
     /// Asks each bot to stop a computer it started and then left running unused.
@@ -558,29 +573,49 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         onBotsEdited?()
     }
 
-    public func groups(for user: HubUser) throws -> [LinkGroup] {
+    /// The user's groups, as `device` sees them: a copy another of their devices keeps is that device's alone.
+    public func groups(for user: HubUser, on device: HubDevice? = nil) throws -> [LinkGroup] {
         let agents = try repository.loadAgents()
         return try repository.loadConversations()
-            .filter { $0.kind == .group && owner(of: $0, among: agents) == user.id }
+            .filter { $0.kind == .group && owner(of: $0, among: agents) == user.id && $0.keptOn.map { $0.device == device?.id } ?? true }
             .map(group)
     }
 
-    public func createGroup(_ draft: LinkGroupDraft, for user: HubUser) throws -> LinkGroup {
+    /// A group of the user's bots. With `keptAs`, the copy of a group `device` keeps, made once however often it asks.
+    public func createGroup(_ draft: LinkGroupDraft, for user: HubUser, on device: HubDevice? = nil) throws -> LinkGroup {
         let bots = try draft.botIDs.map { try owned($0, by: user) }
         try Self.checkLead(of: draft)
-        let conversation = try repository.createGroup(named: draft.name, publicDescription: draft.publicDescription,
+        try checkMixing(bots, kept: draft.keptAs != nil)
+        var kept: KeptGroup?
+        if let keptAs = draft.keptAs {
+            guard !access.isPersonal, let device else { throw LinkError("Only a device can keep a group here.") }
+            kept = KeptGroup(device: device.id, conversation: keptAs)
+            if let existing = try repository.loadConversations().first(where: { $0.keptOn == kept }) {
+                return try updateGroup(existing.id, with: draft, for: user, on: device)
+            }
+        }
+        var conversation = try repository.createGroup(named: draft.name, publicDescription: draft.publicDescription,
                                                       participantIDs: bots.map(\.id), existingAgents: bots, leadID: draft.leadID)
+        if let kept {
+            conversation.keptOn = kept
+            try repository.updateConversation(conversation)
+        }
         onChange?(user.id, .groupsChanged)
         onBotsEdited?()
         // As saved, so it matches every later read of the same group.
         return group(try repository.loadConversations().first { $0.id == conversation.id } ?? conversation)
     }
 
-    public func updateGroup(_ id: UUID, with draft: LinkGroupDraft, for user: HubUser) throws -> LinkGroup {
+    /// Changes a group. One a device keeps changes only from that device, or, with `byAdmin`, when an admin takes a
+    /// bot out of it.
+    public func updateGroup(_ id: UUID, with draft: LinkGroupDraft, for user: HubUser, on device: HubDevice? = nil,
+                            byAdmin: Bool = false) throws -> LinkGroup {
         let before = try ownedGroup(id, by: user)
+        if !byAdmin { try checkKeeper(of: before, device) }
         // A bot one of the user's devices runs joins as one the Hub runs; only its owner adds it.
         let bots = try draft.botIDs.map { try owned($0, by: user) }
         try Self.checkLead(of: draft)
+        if !byAdmin { try checkMixing(bots, kept: before.keptOn != nil) }
         let agents = try repository.loadAgents()
         var updated = try repository.updateGroup(conversationID: id, named: draft.name, publicDescription: draft.publicDescription,
                                                  participantIDs: bots.map(\.id), existingAgents: agents)
@@ -597,6 +632,28 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         onChange?(user.id, .groupsChanged)
         onBotsEdited?()
         return group(updated)
+    }
+
+    /// In a group with bots on other machines, each of the Hub's own bots there is one its owner allowed in such groups.
+    private func checkMixing(_ bots: [AgentRecord], kept: Bool) throws {
+        guard kept || bots.contains(where: { access.host(ofBot: $0.id) != nil }) else { return }
+        let refused = bots.filter { access.host(ofBot: $0.id) == nil && (try? repository.loadBotSettings(agentID: $0.id).mixedGroups) != true }
+        guard !refused.isEmpty else { return }
+        let names = refused.map(\.displayName).joined(separator: ", ")
+        throw LinkError("\(names) \(refused.count == 1 ? "isn't" : "aren't") allowed in groups with bots on other machines. "
+                        + "Allow it in the bot's settings on the Hub first.")
+    }
+
+    /// A group a device keeps is that device's to change and write in.
+    private func checkKeeper(of conversation: BotConversation, _ device: HubDevice?) throws {
+        guard let kept = conversation.keptOn, kept.device != device?.id else { return }
+        let name = access.devices.first { $0.id == kept.device }?.name ?? "another device"
+        throw LinkError("\(conversation.displayName) is kept on \(name); change it there.")
+    }
+
+    /// Whether the conversation is the copy of a group one of its person's devices keeps.
+    public func isKept(_ conversationID: UUID) -> Bool {
+        ((try? repository.loadConversations()) ?? []).contains { $0.id == conversationID && $0.keptOn != nil }
     }
 
     private static func checkLead(of draft: LinkGroupDraft) throws {
@@ -625,8 +682,9 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     }
 
     /// Deletes a group and its messages. Its bots stay.
-    public func deleteGroup(_ id: UUID, for user: HubUser) throws {
+    public func deleteGroup(_ id: UUID, for user: HubUser, on device: HubDevice? = nil, byAdmin: Bool = false) throws {
         let group = try ownedGroup(id, by: user)
+        if !byAdmin { try checkKeeper(of: group, device) }
         try repository.deleteConversation(id: id)
         try restartBots(BotConversation.botsWithChangedFolders(from: group, to: nil))
         forgetMarks(of: [id])
@@ -1014,8 +1072,9 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
 
     /// `taskID` names a task of one of the conversation's bots that the message is about.
     public func send(_ body: String, id: UUID, attachmentIDs: [UUID] = [], taskID: UUID? = nil, in conversationID: UUID,
-                     for user: HubUser, interrupt: Bool = false) throws -> LinkMessage {
+                     for user: HubUser, from device: HubDevice? = nil, interrupt: Bool = false) throws -> LinkMessage {
         let (conversation, bots) = try ownedConversation(conversationID, by: user)
+        try checkKeeper(of: conversation, device)
         let files = try attachments(in: conversationID)
         if let existing = try repository.loadMessages(conversationID: conversationID).first(where: { $0.id == id }) {
             return linkMessage(existing, files: files)
@@ -1158,10 +1217,10 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         return LinkHostedBot(id: id, conversations: conversations.sorted { $0.id.uuidString < $1.id.uuidString })
     }
 
-    /// A conversation of a bot the device hosts, and that bot: its conversation with someone it is shared with, or,
-    /// where `inGroups`, a group of its owner's it is in. In a group `bot` says which of the device's bots there; nil
-    /// takes any, or for a reply the only one.
-    private func hostedConversation(_ id: UUID, bot: UUID? = nil, inGroups: Bool = true, replying: Bool = false,
+    /// A conversation of a bot the device hosts, and that bot: its conversation with someone it is shared with, or a
+    /// group of its owner's it is in. In a group `bot` says which of the device's bots there; nil takes any, or, for
+    /// what one bot does (`replying`), the only one.
+    private func hostedConversation(_ id: UUID, bot: UUID? = nil, replying: Bool = false,
                                     on device: HubDevice) throws -> AgentRecord {
         let agents = try repository.loadAgents()
         guard let conversation = try repository.loadConversations().first(where: { $0.id == id }) else {
@@ -1169,7 +1228,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         }
         if conversation.kind == .group, conversation.guest == nil {
             let hosted = conversation.participantIDs.filter { access.host(ofBot: $0) == device.id && (bot == nil || $0 == bot) }
-            guard inGroups, owner(of: conversation, among: agents) != nil, !hosted.isEmpty, !(replying && bot == nil && hosted.count > 1),
+            guard owner(of: conversation, among: agents) != nil, !hosted.isEmpty, !(replying && bot == nil && hosted.count > 1),
                   let agent = agents.first(where: { $0.id == hosted[0] }) else {
                 throw LinkError("There is no such conversation.")
             }
@@ -1256,8 +1315,8 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
 
     /// The bot's reaction to a message in one of its conversations, or taking it back.
     public func hostedReact(_ change: LinkReactionChange, on device: HubDevice) throws -> LinkMessage {
-        // A group's reaction would not say which of the device's bots made it.
-        let agent = try hostedConversation(change.conversationID, inGroups: false, on: device)
+        // In a group, the device names which of its bots reacted, unless it runs only one there.
+        let agent = try hostedConversation(change.conversationID, bot: change.botID, replying: true, on: device)
         let message: ChatMessage
         do {
             message = try repository.setReaction(conversationID: change.conversationID, messageID: change.messageID,
@@ -1272,8 +1331,8 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     }
 
     /// A chat effect the bot sent on the Mac, kept once however often it comes, to wait for the person to see it.
-    public func hostedEffect(_ kind: String, id: UUID, in conversationID: UUID, on device: HubDevice) throws {
-        let agent = try hostedConversation(conversationID, inGroups: false, on: device)
+    public func hostedEffect(_ kind: String, id: UUID, in conversationID: UUID, botID: UUID? = nil, on device: HubDevice) throws {
+        let agent = try hostedConversation(conversationID, bot: botID, replying: true, on: device)
         do {
             _ = try repository.sendEffect(agentID: agent.id, conversationID: conversationID, kind: kind, requestID: id)
         } catch let error as ConversationEffectError {
@@ -1291,6 +1350,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     /// A device connected or went: what it said its bots were doing no longer holds once it is gone.
     public func hostsChanged() {
         for bot in hostedPhases.keys where !(access.host(ofBot: bot).map(isHostConnected) ?? false) { hostedPhases[bot] = nil }
+        passHeldNotes()
         checkForChanges()
     }
 
@@ -1728,6 +1788,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         availabilityChanged.forEach { onChange?($0, .groupsChanged) }
         wake(woken, among: agents)
         noteUnavailable(among: agents)
+        noteLocations(among: agents)
     }
 
     /// Wakes the bots the Hub runs among `ids`, for a message in a group of theirs. On the owner's own Mac, Noodle does.
@@ -1739,6 +1800,25 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
             return lendsBot(agent, to: owner)
         }
         if !reached.isEmpty { runtime.notify(reached, repository: repository) }
+    }
+
+    /// What this Hub is called, which its bots read as where they run. Its link service keeps it.
+    public var placeName = "" {
+        didSet { if placeName != oldValue, let agents = try? repository.loadAgents() { noteLocations(among: agents) } }
+    }
+    private lazy var locations: AgentLocations? = repository.loadAgentLocations()
+
+    /// Keeps where each bot here runs where Messenger lists a group's members: the Hub's own on the Hub, and those a
+    /// device runs on that device, by its name. On the owner's own Mac, Noodle keeps it.
+    private func noteLocations(among agents: [AgentRecord]) {
+        guard !access.isPersonal, !placeName.isEmpty else { return }
+        let elsewhere = Dictionary(agents.compactMap { agent in
+            access.host(ofBot: agent.id).map { host in (agent.id, access.devices.first { $0.id == host }?.name ?? "another device") }
+        }) { first, _ in first }
+        let now = AgentLocations(here: placeName, elsewhere: elsewhere)
+        guard now != locations else { return }
+        locations = now
+        try? repository.saveAgentLocations(now)
     }
 
     /// Keeps which bots cannot answer for now where Messenger lists a group's members, so the bots here know.
@@ -2256,7 +2336,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
 
     private static func draft(of conversation: BotConversation) -> LinkGroupDraft {
         LinkGroupDraft(name: conversation.displayName, publicDescription: conversation.publicDescription ?? "",
-                       botIDs: conversation.participantIDs, leadID: conversation.lead)
+                       botIDs: conversation.participantIDs, leadID: conversation.lead, keptAs: conversation.keptOn?.conversation)
     }
 
     private func bot(_ agent: AgentRecord, conversations: [BotConversation]) throws -> LinkBot? {
@@ -2520,6 +2600,14 @@ extension HubBots {
         noteAdmin(on ? "Turned on the heartbeat of" : "Turned off the heartbeat of", agent)
     }
 
+    /// Lets a bot be in groups with bots on other machines, as its switch in Settings > Bots does. Groups it is in
+    /// already keep it.
+    public func setMixedGroups(_ on: Bool, of agent: AgentRecord) throws {
+        guard (try repository.loadBotSettings(agentID: agent.id).mixedGroups == true) != on else { return }
+        try repository.updateBotSettings(agentID: agent.id) { $0.mixedGroups = on ? true : nil }
+        noteAdmin(on ? "Allowed in mixed groups:" : "Kept out of mixed groups:", agent)
+    }
+
     /// Runs a bot in its sandbox, or with extended access where the Hub allows it, restarting it as the apps do.
     public func setExtendedAccess(_ on: Bool, of agent: AgentRecord) throws {
         let provider = HarnessProvider(rawValue: agent.harnessIdentifier ?? "")
@@ -2554,8 +2642,8 @@ extension HubBots {
             var group = group(conversation).draft
             group.botIDs.removeAll { $0 == agent.id }
             if group.leadID == agent.id { group.leadID = nil }
-            if group.botIDs.isEmpty { try deleteGroup(conversation.id, for: previous) }
-            else { _ = try updateGroup(conversation.id, with: group, for: previous) }
+            if group.botIDs.isEmpty { try deleteGroup(conversation.id, for: previous, byAdmin: true) }
+            else { _ = try updateGroup(conversation.id, with: group, for: previous, byAdmin: true) }
         }
         connections.forget(bot: agent.id)
         computers?.forget(bot: agent.id)
