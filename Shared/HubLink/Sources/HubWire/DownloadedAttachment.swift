@@ -1,13 +1,18 @@
 import Foundation
 #if os(macOS)
 import Darwin
+#elseif os(Windows)
+import WinSDK
 #endif
 
+/// Files a message carried, which a bot or another device may have sent: marked as from the internet once saved,
+/// and opened only when they cannot run. Shared by Noodle Terminal and Noodle for Windows.
 public enum DownloadedAttachment {
-    public static func mark(_ file: URL) throws {
+    /// `app` is named in the mark, as the one that saved the file.
+    public static func mark(_ file: URL, by app: String) throws {
         #if os(macOS)
         let timestamp = String(Int(Date().timeIntervalSince1970), radix: 16)
-        let value = Array("0001;\(timestamp);Noodle Terminal;".utf8)
+        let value = Array("0001;\(timestamp);\(app);".utf8)
         let result = file.path.withCString { path in
             value.withUnsafeBytes { bytes in
                 setxattr(path, "com.apple.quarantine", bytes.baseAddress, bytes.count, 0, XATTR_NOFOLLOW)
@@ -21,13 +26,24 @@ public enum DownloadedAttachment {
         #endif
     }
 
+    /// Kinds of file that run, or hand themselves to something that does, when opened: on any platform, so a file
+    /// saved on one and opened on another is refused too.
+    static let blockedExtensions: Set<String> = [
+        "app", "application", "appref-ms", "bat", "chm", "cmd", "com", "command", "cpl", "desktop", "dll", "exe",
+        "hta", "inf", "jar", "js", "jse", "lnk", "msc", "msi", "msp", "pif", "pkg", "ps1", "psm1", "reg", "scf",
+        "scr", "settingcontent-ms", "sh", "terminal", "url", "vb", "vbe", "vbs", "workflow", "ws", "wsc", "wsf", "wsh",
+    ]
+
     public static func canOpen(_ file: URL) throws -> Bool {
         let trimmed = file.lastPathComponent.reversed().drop(while: { $0 == "." || $0 == " " })
         let name = String(trimmed.reversed()).lowercased()
-        let blocked: Set<String> = ["app", "bat", "cmd", "com", "cpl", "desktop", "dll", "exe",
-                                    "jar", "lnk", "msi", "msp", "pkg", "ps1", "reg", "scr", "sh",
-                                    "url", "vbe", "vbs", "workflow", "wsf"]
-        if let dot = name.lastIndex(of: "."), blocked.contains(String(name[name.index(after: dot)...])) { return false }
+        if let dot = name.lastIndex(of: ".") {
+            if blockedExtensions.contains(String(name[name.index(after: dot)...])) { return false }
+            #if os(Windows)
+            // Windows' own list of types that are unsafe to open, which also covers what installed apps registered.
+            if String(name[dot...]).withCString(encodedAs: UTF16.self, { AssocIsDangerous($0) }) { return false }
+            #endif
+        }
         #if !os(Windows)
         guard !FileManager.default.isExecutableFile(atPath: file.path) else { return false }
         #endif

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Terminal refuses to open more kinds of attachment that could run, such as JavaScript, HTML applications and compiled help files, and shows them in their folder instead. On Windows it also refuses the types Windows itself counts as unsafe.
+
 ## [0.3.1] - 2026-11-30
 
 ### Changed
