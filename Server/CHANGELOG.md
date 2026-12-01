@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-01
+
 ### Added
 
 - Every `noodlectl` command takes `--json`: one JSON document for scripts and panels, with `"version": 1`, and a failure as `{"error", "code"}` on standard error. It exits 64 when used wrongly and 69 when noodled is not running.

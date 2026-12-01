@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.64.0] - 2026-12-01
+
 ### Changed
 
 - Each bot's heartbeat and access are kept in its own `agent.json`, so they travel with the bot when its folder is copied. This version moves them there from Noodle Hub's preferences, so it is a required step before later updates.

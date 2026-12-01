@@ -6,6 +6,8 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+## [0.101.0] - 2026-12-01
+
 ### Added
 
 - Choose **Window → Tasks** (**⌥⌘T**) to see every bot's tasks in one window: how many are open, waiting on you, waiting on others and done this week, grouped by conversation, bot, place or state, and filtered by state, bot or words in their title and note. Select a task to see its bot, group, note and latest messages, open its conversation, or write to its bot about it.
