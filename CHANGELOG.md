@@ -16,6 +16,10 @@ All notable changes to Noodle are documented here, following
 - **Set Away…** sits under Usage in the Noodle menu, in its own section, and its note takes several lines: Return starts a new line, and Command-Return sets you away.
 - A group with one bot shows a group picture with that bot inside, instead of the bot's own picture.
 
+### Fixed
+
+- Opening a long conversation, such as a busy group on a Noodle Hub, shows its newest messages at once, instead of sometimes an empty space above the message field until you scrolled.
+
 ## [0.100.0] - 2026-11-30
 
 ### Added

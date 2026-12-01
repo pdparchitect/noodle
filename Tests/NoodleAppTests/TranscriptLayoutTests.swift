@@ -443,6 +443,149 @@ import NoodleCore
         }
     }
 
+    // MARK: Opening a conversation shows its newest messages
+
+    /// A picture for a link card, as a page's preview image.
+    private func picture(width: Int, height: Int) throws -> NSImage {
+        try XCTUnwrap(NSImage(contentsOf: try imageFile(width: width, height: height)))
+    }
+
+    /// A message body of the kinds a busy group holds: long folded replies with code, tables, links with
+    /// pictured cards and short answers. Every link's card is remembered, so nothing is fetched.
+    private func busyBody(_ index: Int, card: NSImage) -> String {
+        switch index % 6 {
+        case 0:
+            return "Reply **\(index)**:\n\n" + String(repeating: "A long paragraph about the change, with `code` and detail.\n\n", count: 12)
+                + "```swift\nlet value = \(index)\nprint(value)\n```"
+        case 1:
+            return "| File | Lines |\n| --- | --- |\n| ChatView.swift | \(index) |\n| TranscriptScrollView.swift | \(index * 2) |"
+        case 2, 4:
+            let url = URL(string: "https://github.com/pdparchitect/noodle/pull/\(index)")!
+            LinkPreviewMetadataCache.shared.remember(url, title: "Pull request \(index)", image: card)
+            return "Opened \(url.absoluteString)"
+        default:
+            return "Short answer \(index)."
+        }
+    }
+
+    private struct BusyChat {
+        let store: NoodleStore
+        let repository: WorkspaceRepository
+        let bot: AgentRecord
+        let direct: BotConversation
+        let group: BotConversation
+    }
+
+    /// A store with a short direct conversation and a busy group of `count` messages ending in a link card.
+    private func withBusyGroup(messages count: Int, _ body: (BusyChat) async throws -> Void) async throws {
+        let timeout = watchdog()
+        defer { timeout.cancel() }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("transcript-busy-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = WorkspaceRepository(rootURL: root)
+        try repository.prepare()
+        let bot = try repository.createAgent(named: "Busy Bot")
+        let group = try repository.createGroup(named: "Busy Group", participantIDs: [bot.agent.id], existingAgents: [bot.agent])
+        let card = try picture(width: 1200, height: 600)
+        let screenshot = try imageFile(width: 900, height: 1400)
+        for index in 0..<count {
+            // Tall screenshots among them, as bots share.
+            let attachments = try index % 6 == 3
+                ? [repository.importAttachment(from: screenshot, into: group.id, mediaType: "image/png").id] : []
+            try repository.append(ChatMessage(conversationID: group.id,
+                author: index.isMultiple(of: 3) ? .user : .agent(bot.agent.id),
+                body: index == count - 1 ? busyBody(2, card: card) : busyBody(index, card: card), delivery: .delivered,
+                attachmentIDs: attachments))
+        }
+        for index in 0..<4 {
+            try repository.append(ChatMessage(conversationID: bot.conversation.id,
+                author: index.isMultiple(of: 2) ? .user : .agent(bot.agent.id), body: "Hello \(index)", delivery: .delivered))
+        }
+        let suite = "transcript-busy-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let runtime = AgentRuntimeCoordinator(discovery: HarnessDiscovery(homeDirectory: root,
+            applicationsDirectory: root, executableSearchDirectories: [], applicationBundleURL: root), defaults: defaults)
+        let store = NoodleStore(repository: repository, runtime: runtime, connectsServices: false)
+        defer { store.stopMonitoring() }
+        XCTAssertTrue(store.storageReady, store.errorMessage ?? "Storage failed")
+        try await body(BusyChat(store: store, repository: repository, bot: bot.agent, direct: bot.conversation, group: group))
+    }
+
+    /// Whether the newest message of a conversation shows, at the transcript's end and not past it. Prints the geometry.
+    private func newestShows(_ store: NoodleStore, _ conversation: BotConversation, in window: NSWindow,
+                             _ scenario: String) throws -> Bool {
+        let scroll = try XCTUnwrap(findScroll(window.contentView!))
+        let last = try XCTUnwrap(store.messages(for: conversation).last?.id)
+        let shown = TranscriptRenderProbe.shownMessages.contains(last)
+        let ids = Set(store.messages(for: conversation).map(\.id))
+        let end = scroll.documentView!.frame.height + scroll.contentInsets.top + scroll.contentInsets.bottom - scroll.contentView.bounds.height
+        let pastEnd = scroll.contentView.bounds.minY + scroll.contentInsets.top > end + 2
+        let report = "[transcript] \(scenario): newest shown=\(shown) pastEnd=\(pastEnd) rows shown=\(TranscriptRenderProbe.shownMessages.intersection(ids).count)"
+            + " atBottom=\(atBottom(scroll)) offset=\(scroll.contentView.bounds.minY) viewport=\(scroll.contentView.bounds.height)"
+            + " content=\(scroll.documentView!.frame.height) insets=\(scroll.contentInsets.top)/\(scroll.contentInsets.bottom)"
+            + " rows=\(TranscriptRenderProbe.transcriptRows) first=\(firstRowIndex(store, conversation) ?? -1)"
+        print(report)
+        return shown && atBottom(scroll) && !pastEnd
+    }
+
+    /// As clicking a busy group in the sidebar: more than a page of messages of mixed heights, the newest a link card.
+    /// The first layout runs on estimated row heights; the transcript must still come to rest on its newest message.
+    func testOpeningABusyGroupShowsItsNewestMessage() async throws {
+        try await withBusyGroup(messages: 160) { chat in
+            chat.store.selectedConversationID = chat.group.id
+            let window = window(FullTranscriptLayoutFixture(store: chat.store))
+            defer { window.close(); window.contentView = nil }
+            try await settle()
+            var failures: [String] = []
+            if try !newestShows(chat.store, chat.group, in: window, "opened") { failures.append("opened") }
+            for round in 0..<8 {
+                chat.store.selectedConversationID = chat.direct.id
+                try await Task.sleep(for: .milliseconds(round.isMultiple(of: 2) ? 300 : 40))
+                chat.store.selectedConversationID = chat.group.id
+                try await settle()
+                if try !newestShows(chat.store, chat.group, in: window, "switched \(round)") { failures.append("switched \(round)") }
+            }
+            XCTAssertTrue(failures.isEmpty, "The newest message did not show after: \(failures.joined(separator: ", "))")
+        }
+    }
+
+    func testMessagesArrivingAfterAGroupOpensShowTheNewest() async throws {
+        try await withBusyGroup(messages: 0) { chat in
+            chat.store.selectedConversationID = chat.group.id
+            let window = window(FullTranscriptLayoutFixture(store: chat.store))
+            defer { window.close(); window.contentView = nil }
+            try await settle()
+            let card = try picture(width: 1200, height: 600)
+            for index in 0..<160 {
+                try chat.repository.append(ChatMessage(conversationID: chat.group.id,
+                    author: index.isMultiple(of: 3) ? .user : .agent(chat.bot.id), body: busyBody(index == 159 ? 2 : index, card: card),
+                    delivery: .delivered))
+            }
+            chat.store.refreshTranscripts()
+            try await settle()
+            XCTAssertTrue(try newestShows(chat.store, chat.group, in: window, "arrived"), "The newest message did not show")
+        }
+    }
+
+    func testANewestMessageThatGrowsAfterShowingStaysInView() async throws {
+        let timeout = watchdog()
+        defer { timeout.cancel() }
+        for grown: CGFloat in [460, 90] {
+            let model = GrowingTranscriptModel(count: 160, grownHeight: grown)
+            let window = window(GrowingTranscriptFixture(model: model))
+            defer { window.close(); window.contentView = nil }
+            try await Task.sleep(for: .milliseconds(800))
+            let scroll = try XCTUnwrap(findScroll(window.contentView!))
+            let last = try XCTUnwrap(model.ids.last)
+            print("[transcript] grown to \(grown): newest shown=\(model.visible.contains(last)) rows shown=\(model.visible.count)"
+                + " atBottom=\(atBottom(scroll)) offset=\(scroll.contentView.bounds.minY) viewport=\(scroll.contentView.bounds.height)"
+                + " content=\(scroll.documentView!.frame.height)")
+            XCTAssertTrue(model.visible.contains(last), "The newest message, grown to \(grown)pt, is out of view")
+            XCTAssertTrue(atBottom(scroll), "The transcript, its newest message grown to \(grown)pt, is not at its end")
+        }
+    }
+
     private func findScroll(_ view: NSView) -> NSScrollView? {
         if let scroll = view as? NSScrollView { return scroll }
         return view.subviews.lazy.compactMap { self.findScroll($0) }.first
@@ -531,6 +674,54 @@ private struct FullTranscriptLayoutFixture: View {
         if let conversation = store.selectedConversation {
             ChatView(conversation: conversation, attachmentPreview: preview)
                 .environment(store)
+        }
+    }
+}
+
+/// Rows of varied heights whose last few grow or shrink once shown, as a picture only the Hub has does when it comes.
+@MainActor private final class GrowingTranscriptModel {
+    let ids: [UUID]
+    let grownHeight: CGFloat
+    var visible: Set<UUID> = []
+    init(count: Int, grownHeight: CGFloat) {
+        ids = (0..<count).map { _ in UUID() }
+        self.grownHeight = grownHeight
+    }
+}
+
+private struct GrowingTranscriptFixture: View {
+    let model: GrowingTranscriptModel
+    var body: some View {
+        TranscriptScrollView(initialViewport: TranscriptViewport(), lastMessageID: model.ids.last,
+            lastMessageIsFromUser: false, bottomOverlayHeight: 70, saveViewport: { _ in }) {
+            ForEach(Array(model.ids.enumerated()), id: \.element) { index, id in
+                GrowingTranscriptRow(model: model, id: id, index: index, grows: index >= model.ids.count - 3)
+                    .id(TranscriptScrollTarget.message(id))
+            }
+        }
+    }
+}
+
+private struct GrowingTranscriptRow: View {
+    let model: GrowingTranscriptModel
+    let id: UUID
+    let index: Int
+    let grows: Bool
+    @State private var loaded = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Message \(index)")
+            Color.blue.opacity(0.2)
+                .frame(width: 300, height: grows ? (loaded ? model.grownHeight : 200) : CGFloat(30 + (index * 37) % 220))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onScrollVisibilityChange(threshold: 0.01) { visible in
+            if visible { model.visible.insert(id) } else { model.visible.remove(id) }
+            guard visible, grows, !loaded else { return }
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(150))
+                loaded = true
+            }
         }
     }
 }
