@@ -57,6 +57,12 @@ import NoodleCore
 
     private func settle() async throws { try await Task.sleep(for: .milliseconds(250)) }
 
+    /// Waits until a condition holds, for as long as a busy machine may need; the caller then asserts it.
+    private func waitUntil(_ condition: () throws -> Bool) async throws {
+        let end = ContinuousClock.now.advanced(by: .seconds(10))
+        while ContinuousClock.now < end, try !condition() { try await Task.sleep(for: .milliseconds(10)) }
+    }
+
     private func waitForThumbnail(_ file: URL) async throws {
         // Generous for a busy machine; it returns as soon as the thumbnail is cached.
         let end = ContinuousClock.now.advanced(by: .seconds(15))
@@ -346,6 +352,13 @@ import NoodleCore
             // As opening its notification does.
             store.saveTranscriptViewport(TranscriptViewport(isAtBottom: false, messageID: target), for: bot.conversation.id)
             NotificationCenter.default.post(name: .revealTranscriptMessage, object: target)
+            // The reveal pages the older rows in and scrolls to the message on a later turn of the main thread. On a busy
+            // machine paging them in can outlast a settle, which then finds the rows in place but the scroll still to
+            // come, so wait for the scroll itself, then make sure it stays.
+            try await waitUntil {
+                let scroll = try XCTUnwrap(findScroll(window.contentView!))
+                return (firstRowIndex(store, bot.conversation) ?? .max) <= 30 && !atBottom(scroll)
+            }
             try await settle()
             let first = try XCTUnwrap(firstRowIndex(store, bot.conversation))
             XCTAssertLessThanOrEqual(first, 30, "The transcript starts at message \(first), after the revealed one")
