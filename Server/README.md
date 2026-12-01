@@ -191,6 +191,20 @@ access where the server allows it, archive it and bring it back, or delete it, a
 in Noodle. Name a bot by its name, adding `--person` when several people's bots share it, or by
 its ID. Its owner's devices see the change, and the server's activity log says who made it.
 
+## Seeing what bots use
+
+```
+sudo -u noodled noodlectl usage
+sudo -u noodled noodlectl usage --period month --by harness
+sudo -u noodled noodlectl usage --from 2026-11-01 --to 2026-11-30 --person Ada --by bot
+```
+
+`noodlectl usage` shows the tokens the server's bots used over the last 7 days, and their cost
+where the harness reports it. It's broken down by person, largest first, or by bot, harness or
+model with `--by`. Under it is each person's use of their plan's token limit, and whose bots are
+paused until it resets. `--period day` and `--period month` show today and the last 30 days, and
+`--from` and `--to` any days you choose. `noodlectl harness` shows each login's own usage limits.
+
 ## Telling everyone something
 
 ```

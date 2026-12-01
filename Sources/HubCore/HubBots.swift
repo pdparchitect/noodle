@@ -2594,3 +2594,37 @@ extension HubBots {
         return found
     }
 }
+
+// MARK: Usage
+
+extension HubBots {
+    /// What the Hub's bots used over `query`'s period, summed by the Usage window's own report: everyone's, or with
+    /// `only`, one person's bots alone, and each person's standing against their plan's token limit.
+    public func usage(_ query: LinkUsageQuery, only: HubUser?) async throws -> LinkUsageSummary {
+        guard let tokenLimits else { throw LinkError("This Hub keeps no record of usage.") }
+        let owners = Dictionary(uniqueKeysWithValues: try repository.loadAgents().compactMap { agent in
+            access.owner(ofBot: agent.id).map { (agent.id, $0) }
+        })
+        let people = UsagePeople(names: Dictionary(uniqueKeysWithValues: access.users.map { ($0.id, $0.name) }), botOwners: owners)
+        let days = await tokenLimits.usage.loadDays(from: query.from, to: query.to, agentID: nil)
+        let grouping: UsageReport.Grouping = switch query.by {
+        case .bot: .agent
+        case .person: .user
+        case .harness: .harness
+        case .model: .model
+        }
+        let report = UsageReport(days: days, range: query.from..<query.to, bucket: .day, grouping: grouping, metric: .tokens,
+                                 user: only.map { .user($0.id) }, people: people)
+        func tokens(_ value: UsageTokens) -> LinkUsageSummary.Tokens {
+            .init(input: value.input, output: value.output, cacheRead: value.cacheRead, cacheWrite: value.cacheWrite, total: value.total)
+        }
+        let limits = (only.map { [$0] } ?? access.users).compactMap { user -> LinkUsageSummary.Limit? in
+            guard let used = tokenLimits.used(by: user) else { return nil }
+            return .init(person: user.name, plan: access.plans.first { $0.id == user.plan }?.name ?? "Default", used: used.tokens,
+                         limit: used.limit.tokens, period: used.limit.periodName, heldUntil: tokenLimits.holds[user.id])
+        }
+        return LinkUsageSummary(from: query.from, to: query.to, by: query.by, tokens: tokens(report.tokens), cost: report.cost,
+                                rows: report.rows.map { .init(name: $0.group, tokens: tokens($0.tokens), cost: $0.cost, share: report.share(of: $0)) },
+                                limits: limits)
+    }
+}

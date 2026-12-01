@@ -6,6 +6,7 @@ import Glibc
 import HubCore
 import HubLink
 import HubWire
+import NoodleCore
 import ProductIdentity
 @testable import ServerCore
 import XCTest
@@ -230,6 +231,27 @@ import XCTest
             XCTFail("computers were answered")
         } catch {
             XCTAssertEqual(error.localizedDescription, "This Noodle Hub does not keep computers.")
+        }
+
+        // Ada sees her own bots' usage, and nobody else's.
+        let bea = try hub.add("Bea")
+        let jeeves = try hub.repository.createAgent(named: "Jeeves", harnessIdentifier: "claude-code").agent
+        hub.access.setOwner(bea, ofBot: jeeves.id)
+        for (id, name, owner, tokens) in [(bot.id, "Alfred", ada.id, 3000), (jeeves.id, "Jeeves", bea.id, 5000)] {
+            hub.runtime.onUsage?(UsageSample(date: Date(), agentID: id, agentName: name, harness: "claude-code", model: "sonnet",
+                                             tokens: UsageTokens(input: tokens), costUSD: nil, owner: owner))
+        }
+        let week = LinkUsageQuery(from: Date().addingTimeInterval(-86_400), to: Date().addingTimeInterval(86_400), by: .bot)
+        guard case .usage(let mine) = try await device.request(.usage(week)) else { return XCTFail("no usage") }
+        XCTAssertEqual(mine.rows.map(\.name), ["Alfred"])
+        XCTAssertEqual(mine.tokens.total, 3000)
+        var someoneElses = week
+        someoneElses.person = "Bea"
+        do {
+            _ = try await device.request(.usage(someoneElses))
+            XCTFail("Ada saw Bea's usage")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "Only an admin of this Hub can see someone else's usage.")
         }
     }
 }

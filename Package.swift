@@ -202,7 +202,7 @@ let package = Package(
         ),
         /// NoodleCore's tests that also run on Linux.
         .testTarget(name: "NoodleCorePortableTests", dependencies: ["NoodleCore", .product(name: "ProductIdentity", package: "Product")]),
-        .testTarget(name: "HubCorePortableTests", dependencies: ["HubCore", .product(name: "HubWire", package: "HubLink")]),
+        .testTarget(name: "HubCorePortableTests", dependencies: ["HubCore", "NoodleCore", "NoodleRuntime", .product(name: "HubWire", package: "HubLink")]),
         /// The tool connections' tests that also run on Linux.
         .testTarget(name: "NoodleToolConnectionsPortableTests", dependencies: ["NoodleToolConnections", "NoodleCore"]),
         .testTarget(

@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import NoodleRuntimeSettings
+@testable import NoodleRuntime
 @testable import NoodleCore
 
 final class UsageReportTests: XCTestCase {

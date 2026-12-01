@@ -302,6 +302,9 @@ public enum LinkRequest: Codable, Equatable, Sendable {
     /// The user's own bots that one of their devices runs and keeps on this Hub, which may join their groups here
     /// beside the Hub's bots. Answered with `hostedMembers`.
     case hostedMembers
+    /// What bots used over a period: the user's own bots', or for an admin, everyone's or one person's. Answered
+    /// with `usage`.
+    case usage(LinkUsageQuery)
 }
 
 /// A chat effect a bot sent, waiting for its conversation to be seen. Its kind is a name; one an app does
@@ -732,6 +735,7 @@ public enum LinkResponse: Codable, Equatable, Sendable {
     case effect(LinkEffect?)
     case signInForm(LinkSignInForm)
     case hostedMembers([LinkHostedMember])
+    case usage(LinkUsageSummary)
     case done
     case failure(String)
 }

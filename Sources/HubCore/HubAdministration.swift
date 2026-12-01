@@ -204,6 +204,8 @@ public enum HubAdminCommand: Codable, Equatable, Sendable {
     case setArchived(bot: String, person: String?, archived: Bool)
     case deleteBot(bot: String, person: String?)
     case notify(HubNotice)
+    /// Usage over a period: everyone's, or one person's.
+    case usage(LinkUsageQuery)
 }
 
 /// What an admin action did: a sentence for people, and the records it listed or changed.
@@ -214,10 +216,11 @@ public struct HubAdminAnswer: Codable, Equatable, Sendable {
     /// An invitation's link.
     public var link: String?
     public var bots: [HubBotSummary]?
+    public var usage: LinkUsageSummary?
 
     public init(message: String? = nil, people: [HubPerson]? = nil, person: HubPerson? = nil, link: String? = nil,
-                bots: [HubBotSummary]? = nil) {
-        self.message = message; self.people = people; self.person = person; self.link = link; self.bots = bots
+                bots: [HubBotSummary]? = nil, usage: LinkUsageSummary? = nil) {
+        self.message = message; self.people = people; self.person = person; self.link = link; self.bots = bots; self.usage = usage
     }
 }
 
@@ -280,6 +283,9 @@ extension HubAdministration {
             let (bots, agent) = try namedBot(bot, of: whose)
             try bots.adminDelete(agent)
             return HubAdminAnswer(message: "Deleted \(agent.displayName), with its workspace and conversations.")
+        case .usage(let query):
+            guard query.from < query.to else { throw LinkError("The period ends before it starts.") }
+            return HubAdminAnswer(usage: try await hubBots().usage(query, only: try query.person.map(person)))
         case .notify(let notice):
             let bots = try hubBots()
             let reached = try bots.notify(notice.text, bots: try notice.bots.map { try bots.adminBot($0, of: nil) },

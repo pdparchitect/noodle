@@ -283,6 +283,45 @@ import WinSDK
         XCTAssertEqual(try hub.repository.loadMessages(conversationID: beas.id).last?.body, "From this Hub's admin: Back by 23:00.")
     }
 
+    /// noodlectl usage sums what the server's bots used, by the Usage window's own report: by person by default,
+    /// largest first, or one person's alone.
+    func testTheAdminSeesTheServersUsageByPerson() async throws {
+        let socket = root.appendingPathComponent("noodled.sock")
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let now = Date()
+        func run(_ words: [String]) async -> (code: Int32, said: String) {
+            await Task.detached {
+                var said: [String] = []
+                let code = ServerUsageCommand.run(words, socket: socket, now: now, calendar: calendar,
+                                                  say: { said.append($0) }, complain: { said.append($0) })
+                return (code, said.joined(separator: "\n"))
+            }.value
+        }
+        let ada = try XCTUnwrap(hub.access.users.first { $0.name == "Ada" })
+        let bea = try hub.add("Bea")
+        for (owner, name, tokens) in [(ada, "Alfred", 30_000), (bea, "Jeeves", 10_000)] {
+            let agent = try hub.repository.createAgent(named: name, harnessIdentifier: "codex").agent
+            hub.access.setOwner(owner, ofBot: agent.id)
+            hub.runtime.onUsage?(UsageSample(date: now, agentID: agent.id, agentName: name, harness: "codex", model: "gpt-5",
+                                             tokens: UsageTokens(input: tokens), costUSD: nil, session: nil, owner: owner.id))
+        }
+
+        var result = await run([])
+        XCTAssertEqual(result.code, 0, result.said)
+        let lines = result.said.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        XCTAssertTrue(lines[0].hasSuffix(": 40k tokens."), result.said)
+        XCTAssertTrue(lines[2].hasPrefix("Ada") && lines[2].contains("30k") && lines[2].contains("75%"), result.said)
+        XCTAssertTrue(lines[3].hasPrefix("Bea") && lines[3].contains("10k"), result.said)
+
+        result = await run(["--person", "bea", "--by", "bot", "--period", "day"])
+        XCTAssertTrue(result.said.contains("Jeeves") && !result.said.contains("Alfred"), result.said)
+        result = await run(["--by", "plan"])
+        XCTAssertEqual(result.code, 64)
+        result = await run(["--from", "2026-11-30", "--to", "2026-11-01"])
+        XCTAssertEqual(result.said, "--to is before --from.")
+    }
+
     func testSomeoneNotOnTheServerIsNotInvited() async {
         do {
             _ = try await invite("Zed")
