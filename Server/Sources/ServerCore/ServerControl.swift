@@ -224,7 +224,7 @@ import NoodleCore
     private nonisolated static func ask(_ request: Request, socket: URL) throws -> Reply {
         let descriptor: Int32
         do { descriptor = try connect(socket.path) } catch {
-            throw ServerControlError("noodled is not running, or not answering at \(socket.path).")
+            throw ServerControlError("noodled is not running, or not answering at \(socket.path).", notRunning: true)
         }
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         // Nothing goes to a socket another account answers, which could have put it there to listen. Root, asking a
@@ -335,7 +335,7 @@ import NoodleCore
     private nonisolated static func ask(_ request: Request, socket: URL) throws -> Reply {
         let pipe: HANDLE
         do { pipe = try connect(pipeName(socket.path)) } catch {
-            throw ServerControlError("noodled is not running, or not answering at \(socket.path).")
+            throw ServerControlError("noodled is not running, or not answering at \(socket.path).", notRunning: true)
         }
         defer { CloseHandle(pipe) }
         guard writeMessage(pipe, try JSONEncoder().encode(request)),
@@ -444,7 +444,9 @@ import NoodleCore
 
 public struct ServerControlError: LocalizedError, Equatable {
     public let message: String
-    public init(_ message: String) { self.message = message }
+    /// noodled did not answer at all, which a panel shows as offline.
+    public var notRunning = false
+    public init(_ message: String, notRunning: Bool = false) { self.message = message; self.notRunning = notRunning }
     public var errorDescription: String? { message }
 }
 

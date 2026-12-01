@@ -10,13 +10,14 @@ public enum ServerAdminCommands {
             let configuration = try ServerConfiguration(contentsOf: file)
             let problems = configuration.problems()
             guard problems.isEmpty else {
-                print("\(file.path) has \(problems.count == 1 ? "a problem" : "\(problems.count) problems"):")
-                problems.forEach { print("  \($0)") }
+                let text = "\(file.path) has \(problems.count == 1 ? "a problem" : "\(problems.count) problems"):\n"
+                    + problems.map { "  \($0)" }.joined(separator: "\n")
+                AdminCommandLine.fail(AdminCommandLine.json ? problems.joined(separator: "\n") : text, code: .invalid, complain: { print($0) })
                 return nil
             }
             return configuration
         } catch {
-            print("\(file.path): \(error.localizedDescription)")
+            AdminCommandLine.fail("\(file.path): \(error.localizedDescription)", code: .invalid, complain: { print($0) })
             return nil
         }
     }
@@ -25,19 +26,26 @@ public enum ServerAdminCommands {
     public static func check(_ file: URL) -> Int32 {
         guard let configuration = Self.configuration(file) else { return 1 }
         let plans = configuration.plans.count
-        print("\(file.path) is ready: \(plans) \(plans == 1 ? "plan" : "plans"). People are managed with noodlectl user.")
         // Only the server's own account can see its logins.
-        if FileManager.default.isReadableFile(atPath: configuration.data.path) {
-            let unsigned = ServerLogins(configuration: configuration, profiles: HarnessProfileStore(root: configuration.data)).unsigned()
-            if !unsigned.isEmpty { print("\nBots cannot start on these logins yet:\n" + unsigned.map { "  \($0)" }.joined(separator: "\n")) }
-        }
+        let unsigned = FileManager.default.isReadableFile(atPath: configuration.data.path)
+            ? ServerLogins(configuration: configuration, profiles: HarnessProfileStore(root: configuration.data)).unsigned() : []
+        var problem: String?
         #if os(Linux) || os(macOS) || os(Windows)
-        if let problem = PlatformHarnessIsolation().problem() {
-            print("\n\(problem)")
-            return 1
-        }
+        problem = PlatformHarnessIsolation().problem()
         #endif
-        return 0
+        var text = "\(file.path) is ready: \(plans) \(plans == 1 ? "plan" : "plans"). People are managed with noodlectl user."
+        if !unsigned.isEmpty { text += "\n\nBots cannot start on these logins yet:\n" + unsigned.map { "  \($0)" }.joined(separator: "\n") }
+        if let problem { text += "\n\n\(problem)" }
+        AdminCommandLine.answer(text, document: Check(file: file.path, plans: plans, unsignedLogins: unsigned, problem: problem))
+        return problem == nil ? 0 : 1
+    }
+
+    /// What `check --json` says.
+    private struct Check: Encodable {
+        var file: String
+        var plans: Int
+        var unsignedLogins: [String]
+        var problem: String?
     }
 
     /// `harness`: each login the file names, whether its harness accepts it and whose it is, the plans lending
@@ -52,11 +60,11 @@ public enum ServerAdminCommands {
                 statuses = try await ServerHarnesses.statuses(configuration: configuration,
                     logins: ServerLogins(configuration: configuration, profiles: HarnessProfileStore(root: configuration.data)), returns: nil)
             } catch {
-                print(error.localizedDescription)
-                return 1
+                return AdminCommandLine.fail(error)
             }
         }
-        if statuses.isEmpty { print("\(file.path) names no harnesses.") } else { print(ServerHarnesses.text(statuses)) }
+        AdminCommandLine.answer(statuses.isEmpty ? "\(file.path) names no harnesses." : ServerHarnesses.text(statuses),
+                                document: ["logins": statuses])
         return 0
     }
 

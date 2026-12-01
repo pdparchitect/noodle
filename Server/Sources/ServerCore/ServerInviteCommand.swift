@@ -11,19 +11,27 @@ public enum ServerInviteCommand {
         var picture: URL?
         if let index = options.firstIndex(of: "--png") {
             guard index + 1 < options.count else {
-                FileHandle.standardError.write(Data("--png needs the file to save the QR code in.\n".utf8))
-                return 64
+                return AdminCommandLine.fail("--png needs the file to save the QR code in.", code: .invalid)
             }
             picture = URL(fileURLWithPath: options[index + 1])
             options.removeSubrange(index...index + 1)
         }
         guard options.count == 1, !options[0].hasPrefix("--") else {
-            FileHandle.standardError.write(Data("\(command) invite needs the name or ID of someone on the server.\n".utf8))
-            return 64
+            return AdminCommandLine.fail("\(command) invite needs the name or ID of someone on the server.", code: .invalid)
         }
         let user = options[0]
         do {
             let link = try ServerControl.invite(user, socket: socket)
+            let expires = Date().addingTimeInterval(LinkInvitation.lifetime)
+            if AdminCommandLine.json {
+                // Whoever has the picture can pair a device, so only the admin may read it.
+                if let picture, !FileManager.default.createFile(atPath: picture.path, contents: try InvitationCode(link: link).png(),
+                                                                 attributes: [.posixPermissions: 0o600]) {
+                    return AdminCommandLine.fail("Could not save the QR code to \(picture.path).", code: .refused)
+                }
+                AdminCommandLine.answer("", document: Invitation(link: link, expires: expires, picture: picture?.path))
+                return 0
+            }
             print("Send \(user) this link. It pairs one device and works for \(Int(LinkInvitation.lifetime / 60)) minutes:\n\n\(link)")
             if drawsCode || picture != nil {
                 let code = try InvitationCode(link: link)
@@ -39,8 +47,14 @@ public enum ServerInviteCommand {
             }
             return 0
         } catch {
-            print(error.localizedDescription)
-            return 1
+            return AdminCommandLine.fail(error, complain: { print($0) })
         }
+    }
+
+    /// What `invite --json` says.
+    private struct Invitation: Encodable {
+        var link: String
+        var expires: Date
+        var picture: String?
     }
 }

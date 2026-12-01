@@ -322,6 +322,31 @@ import WinSDK
         XCTAssertEqual(result.said, "--to is before --from.")
     }
 
+    /// With --json, each admin command prints one document of the answer's own fields and the version, for scripts;
+    /// a server that does not answer is status 69, a panel's offline.
+    func testScriptsGetOneJSONDocumentAndACodedStatus() async throws {
+        let socket = root.appendingPathComponent("noodled.sock")
+        AdminCommandLine.json = true
+        defer { AdminCommandLine.json = false }
+        let (code, said) = await Task.detached {
+            var said: [String] = []
+            let code = ServerPeopleCommand.run([], socket: socket, say: { said.append($0) }, complain: { _ in })
+            return (code, said)
+        }.value
+        XCTAssertEqual(code, 0)
+        let document = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(said.joined().utf8)) as? [String: Any])
+        XCTAssertEqual(document["version"] as? Int, 1)
+        let people = try XCTUnwrap(document["people"] as? [[String: Any]])
+        XCTAssertEqual(people.first?["name"] as? String, "Ada")
+        XCTAssertEqual(Set(people.first?.keys.map { $0 } ?? []), ["id", "name", "plan", "isAdmin", "isSuspended", "canPairDevices", "devices", "bots"])
+
+        let elsewhere = URL(fileURLWithPath: "/tmp/nd-\(UUID().uuidString.prefix(8))/noodled.sock")
+        let offline = await Task.detached { ServerPeopleCommand.run([], socket: elsewhere, say: { _ in }, complain: { _ in }) }.value
+        XCTAssertEqual(offline, 69)
+        let misused = await Task.detached { ServerPeopleCommand.run(["promote"], socket: socket, say: { _ in }, complain: { _ in }) }.value
+        XCTAssertEqual(misused, 64)
+    }
+
     func testSomeoneNotOnTheServerIsNotInvited() async {
         do {
             _ = try await invite("Zed")

@@ -1,3 +1,4 @@
+import CommandOutput
 import Foundation
 import ServerCore
 
@@ -30,17 +31,22 @@ COMMANDS:
 
 OPTIONS:
   --config <path>  noodled's configuration file, which says where it answers (default: \(ServerConfiguration.defaultFile.path)).
+  --json           Prints one JSON document for scripts, with "version": 1; a failure is {"error", "code"} on
+                   standard error. Exit status: 0 done, 1 refused or failed, 64 used wrongly, 69 noodled not running.
 """
 
-func fail(_ message: String, code: Int32 = 1) -> Never {
-    FileHandle.standardError.write(Data("noodlectl: \(message)\n".utf8))
-    exit(code)
+/// Says what went wrong, as the error object with --json, and ends with its status.
+func fail(_ message: String, code: CommandOutput.Code) -> Never {
+    exit(AdminCommandLine.fail(message, code: code))
 }
 
+func fail(_ error: Error) -> Never { exit(AdminCommandLine.fail(error)) }
+
 var arguments = Array(CommandLine.arguments.dropFirst())
+AdminCommandLine.json = CommandOutput.json(&arguments)
 var file = ServerConfiguration.defaultFile
 if let index = arguments.firstIndex(of: "--config") {
-    guard index + 1 < arguments.count else { fail("--config needs the path to a configuration file.", code: 64) }
+    guard index + 1 < arguments.count else { fail("--config needs the path to a configuration file.", code: .invalid) }
     file = URL(fileURLWithPath: arguments[index + 1])
     arguments.removeSubrange(index...index + 1)
 }
@@ -55,12 +61,12 @@ case ("harness", nil), ("harness", "list"?):
 case ("harness", "login"?):
     Task { @MainActor in exit(await ServerAdminCommands.login(Array(arguments.dropFirst(2)), file: file)) }
     dispatchMain()
-case ("harness", _): fail("Use noodlectl harness, harness list or harness login.", code: 64)
+case ("harness", _): fail("Use noodlectl harness, harness list or harness login.", code: .invalid)
 default: break
 }
 
 let socket: URL
-do { socket = try ServerConfiguration(contentsOf: file).socket } catch { fail("\(file.path): \(error.localizedDescription)") }
+do { socket = try ServerConfiguration(contentsOf: file).socket } catch { fail("\(file.path): \(error.localizedDescription)", code: .invalid) }
 
 switch (command, arguments.dropFirst().first) {
 case ("invite", _):
@@ -76,23 +82,28 @@ case ("usage", _):
 case ("computer", nil), ("computer", "list"?):
     do {
         let computers = try ServerControl.computers(socket: socket)
-        if computers.isEmpty { print("Noodle Computer lends this server no computers yet.") }
-        for computer in computers {
-            print("\(computer.name)\t\(computer.kind)\t\(computer.state)\t\(computer.owner.map { "\($0)'s" } ?? "nobody's")\t\(computer.id.uuidString)")
-        }
-    } catch { fail(error.localizedDescription) }
+        AdminCommandLine.answer(computers.isEmpty ? "Noodle Computer lends this server no computers yet." : computers.map {
+            "\($0.name)\t\($0.kind)\t\($0.state)\t\($0.owner.map { "\($0)'s" } ?? "nobody's")\t\($0.id.uuidString)"
+        }.joined(separator: "\n"), document: ["computers": computers])
+    } catch { fail(error) }
 case ("computer", "lend"?):
     var rest = Array(arguments.dropFirst(2))
-    guard let index = rest.firstIndex(of: "--to"), index + 1 < rest.count else { fail("Use noodlectl computer lend <computer> --to <user>.", code: 64) }
+    guard let index = rest.firstIndex(of: "--to"), index + 1 < rest.count else { fail("Use noodlectl computer lend <computer> --to <user>.", code: .invalid) }
     let user = rest[index + 1]
     rest.removeSubrange(index...index + 1)
-    guard rest.count == 1 else { fail("Use noodlectl computer lend <computer> --to <user>.", code: 64) }
-    do { print(try ServerControl.lend(rest[0], to: user, socket: socket)) } catch { fail(error.localizedDescription) }
+    guard rest.count == 1 else { fail("Use noodlectl computer lend <computer> --to <user>.", code: .invalid) }
+    do {
+        let said = try ServerControl.lend(rest[0], to: user, socket: socket)
+        AdminCommandLine.answer(said, document: ["message": said])
+    } catch { fail(error) }
 case ("computer", "return"?):
-    guard arguments.count == 3 else { fail("Use noodlectl computer return <computer>.", code: 64) }
-    do { print(try ServerControl.takeBack(arguments[2], socket: socket)) } catch { fail(error.localizedDescription) }
+    guard arguments.count == 3 else { fail("Use noodlectl computer return <computer>.", code: .invalid) }
+    do {
+        let said = try ServerControl.takeBack(arguments[2], socket: socket)
+        AdminCommandLine.answer(said, document: ["message": said])
+    } catch { fail(error) }
 case ("computer", _):
-    fail("Use noodlectl computer, computer list, lend or return.", code: 64)
+    fail("Use noodlectl computer, computer list, lend or return.", code: .invalid)
 default:
-    fail("noodlectl has no command \(command).\n\n\(usage)", code: 64)
+    fail("noodlectl has no command \(command).\n\n\(usage)", code: .invalid)
 }

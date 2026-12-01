@@ -1,25 +1,48 @@
+import CommandOutput
 import Foundation
 import HubCore
 
 /// What noodlectl's admin commands share: their words read one way, sent to the running server as one of
 /// `HubAdministration`'s commands, and its answer said back.
 public enum AdminCommandLine {
-    /// Sends what `parse` makes of the words; `render` says a list, or else the answer's sentence is said.
+    /// Whether this run of noodlectl was asked for `--json`: a document for each answer, and the error object.
+    nonisolated(unsafe) public static var json = false
+
+    /// Sends what `parse` makes of the words; `render` says a list, or else the answer's sentence is said. With
+    /// `--json`, the answer's own fields are the document.
     static func run(socket: URL, say: (String) -> Void, complain: (String) -> Void,
                     parse: () throws -> HubAdminCommand, render: (HubAdminAnswer) -> String?) -> Int32 {
         let command: HubAdminCommand
         do { command = try parse() } catch let usage as AdminWords.Usage {
-            complain(usage.message)
-            return usage.code
-        } catch { complain(error.localizedDescription); return 64 }
+            return fail(usage.message, code: usage.code == 64 ? .invalid : .refused, complain: complain)
+        } catch { return fail(error.localizedDescription, code: .invalid, complain: complain) }
         do {
             let answer = try ServerControl.admin(command, socket: socket)
-            if let text = render(answer) ?? answer.message { say(text) }
+            if json { say(try CommandOutput.document(answer)) } else if let text = render(answer) ?? answer.message { say(text) }
             return 0
         } catch {
-            complain(error.localizedDescription)
-            return 1
+            return fail(error, complain: complain)
         }
+    }
+
+    /// Says an answer: `value` as the document with `--json`, else `text`.
+    public static func answer(_ text: @autoclosure () -> String, document value: some Encodable, say: (String) -> Void = { print($0) }) {
+        say(json ? ((try? CommandOutput.document(value)) ?? "{}") : text())
+    }
+
+    /// Says what went wrong, as the error object with `--json`, and returns the status that goes with it.
+    @discardableResult
+    public static func fail(_ message: String, code: CommandOutput.Code, complain: (String) -> Void = AdminCommandLine.complain) -> Int32 {
+        if json { FileHandle.standardError.write(Data((CommandOutput.error(message, code: code) + "\n").utf8)) } else { complain(message) }
+        return code.status
+    }
+
+    /// The same for an error, coded by what it is: noodled not answering, or a refusal by what it says.
+    @discardableResult
+    public static func fail(_ error: Error, complain: (String) -> Void = AdminCommandLine.complain) -> Int32 {
+        let message = error.localizedDescription
+        let code: CommandOutput.Code = (error as? ServerControlError)?.notRunning == true ? .notRunning : .init(refusal: message)
+        return fail(message, code: code, complain: complain)
     }
 
     public static func ask(_ question: String) -> Bool {
