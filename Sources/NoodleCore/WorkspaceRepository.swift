@@ -1925,7 +1925,8 @@ public struct WorkspaceRepository: Sendable {
         )
         try append(message)
         var updated = conversation
-        updated.updatedAt = now
+        // A message written earlier and kept only now does not take the conversation back in time.
+        updated.updatedAt = max(conversation.updatedAt, now)
         try updateConversation(updated)
         return message
     }
@@ -1976,7 +1977,7 @@ public struct WorkspaceRepository: Sendable {
         message.task = task
         message.interrupt = interrupt ? true : nil
         try append(message)
-        conversation.updatedAt = now
+        conversation.updatedAt = max(conversation.updatedAt, now)
         try updateConversation(conversation)
         return message
     }

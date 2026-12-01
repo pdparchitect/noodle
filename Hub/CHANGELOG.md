@@ -12,6 +12,7 @@
 
 - A notice to a bot that one of your devices runs, such as an admin's notice to its group, reaches that device, once it is connected.
 - Reactions and chat effects from a device's bots in groups here are kept under the bot that made them.
+- A message a device wrote while it could not reach the Hub keeps the time it was written, never later than when it arrives nor before its conversation began.
 
 ## [0.64.0] - 2026-12-01
 

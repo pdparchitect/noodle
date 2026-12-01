@@ -400,18 +400,22 @@ public struct LinkHostedReply: Codable, Equatable, Sendable {
     /// Which of the device's bots wrote it, in a group that may hold several. Nil for the conversation's only one,
     /// as from a device from before groups.
     public var botID: UUID?
+    /// When the bot wrote it, for a reply written while the device could not reach the Hub; nil for now. The Hub takes
+    /// no time later than its own now, nor one before the conversation began.
+    public var writtenAt: Date?
 
     public init(conversationID: UUID, id: UUID, body: String, attachmentIDs: [UUID] = [], links: [LinkAttachment] = [],
-                botID: UUID? = nil) {
+                botID: UUID? = nil, writtenAt: Date? = nil) {
         self.conversationID = conversationID
         self.id = id
         self.body = body
         self.attachmentIDs = attachmentIDs
         self.links = links
         self.botID = botID
+        self.writtenAt = writtenAt
     }
 
-    private enum CodingKeys: String, CodingKey { case conversationID, id, body, attachmentIDs, links, botID }
+    private enum CodingKeys: String, CodingKey { case conversationID, id, body, attachmentIDs, links, botID, writtenAt }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -421,6 +425,7 @@ public struct LinkHostedReply: Codable, Equatable, Sendable {
         attachmentIDs = try c.decode(.attachmentIDs, or: [])
         links = try c.decode(.links, or: [])
         botID = try c.decodeIfPresent(UUID.self, forKey: .botID)
+        writtenAt = try c.decodeIfPresent(Date.self, forKey: .writtenAt)
     }
 }
 
@@ -2133,18 +2138,22 @@ public struct LinkOutgoingMessage: Codable, Equatable, Sendable {
     /// One of a bot's tasks the message is about; the Hub carries it to the bot.
     public var taskID: UUID?
     public var interrupt: Bool?
+    /// When it was written, for one written while the device could not reach the Hub; nil for now. The Hub takes no
+    /// time later than its own now, nor one before the conversation began.
+    public var writtenAt: Date?
 
     public init(conversationID: UUID, id: UUID, body: String, attachmentIDs: [UUID] = [],
-                taskID: UUID? = nil, interrupt: Bool? = nil) {
+                taskID: UUID? = nil, interrupt: Bool? = nil, writtenAt: Date? = nil) {
         self.conversationID = conversationID
         self.id = id
         self.body = body
         self.attachmentIDs = attachmentIDs
         self.taskID = taskID
         self.interrupt = interrupt
+        self.writtenAt = writtenAt
     }
 
-    private enum CodingKeys: String, CodingKey { case conversationID, id, body, attachmentIDs, taskID, interrupt }
+    private enum CodingKeys: String, CodingKey { case conversationID, id, body, attachmentIDs, taskID, interrupt, writtenAt }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -2154,6 +2163,7 @@ public struct LinkOutgoingMessage: Codable, Equatable, Sendable {
         attachmentIDs = try c.decode(.attachmentIDs, or: [])
         taskID = try c.decodeIfPresent(UUID.self, forKey: .taskID)
         interrupt = try c.decodeIfPresent(Bool.self, forKey: .interrupt)
+        writtenAt = try c.decodeIfPresent(Date.self, forKey: .writtenAt)
     }
 }
 

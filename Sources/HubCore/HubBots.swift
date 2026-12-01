@@ -1071,8 +1071,16 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     }
 
     /// `taskID` names a task of one of the conversation's bots that the message is about.
+    /// When a device says a message was written, as the Hub keeps it: never later than now, nor before the
+    /// conversation began. Messages still go in the order they come.
+    static func writtenTime(_ claimed: Date?, in conversation: BotConversation, now: Date = Date()) -> Date {
+        guard let claimed else { return now }
+        return min(now, max(claimed, conversation.createdAt))
+    }
+
     public func send(_ body: String, id: UUID, attachmentIDs: [UUID] = [], taskID: UUID? = nil, in conversationID: UUID,
-                     for user: HubUser, from device: HubDevice? = nil, interrupt: Bool = false) throws -> LinkMessage {
+                     for user: HubUser, from device: HubDevice? = nil, interrupt: Bool = false,
+                     writtenAt: Date? = nil) throws -> LinkMessage {
         let (conversation, bots) = try ownedConversation(conversationID, by: user)
         try checkKeeper(of: conversation, device)
         let files = try attachments(in: conversationID)
@@ -1101,7 +1109,8 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
             }.first
         }
         let message = try repository.sendUserMessage(conversationID: conversationID, body: body,
-                                                     attachmentIDs: attachmentIDs, task: task, id: id)
+                                                     attachmentIDs: attachmentIDs, task: task, id: id,
+                                                     now: Self.writtenTime(writtenAt, in: conversation))
         // As on a Mac: a group's lead, and anyone named, hears it first.
         if running || watching {
             runtime.notify(reached, in: conversation, body: body, repository: repository, interrupt: interrupt)
@@ -1302,8 +1311,10 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         for (link, url) in links where !present.contains(link.id) {
             _ = try repository.importLinkAttachment(url, into: reply.conversationID, id: link.id)
         }
+        let conversation = try repository.loadConversations().first { $0.id == reply.conversationID }
         let message = try repository.sendAgentMessage(agentID: agent.id, conversationID: reply.conversationID, body: reply.body,
-                                                      attachmentIDs: reply.attachmentIDs + reply.links.map(\.id), id: reply.id)
+                                                      attachmentIDs: reply.attachmentIDs + reply.links.map(\.id), id: reply.id,
+                                                      now: conversation.map { Self.writtenTime(reply.writtenAt, in: $0) } ?? Date())
         checkForChanges()
         return linkMessage(message, files: try attachments(in: reply.conversationID))
     }

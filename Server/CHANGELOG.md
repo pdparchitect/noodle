@@ -14,6 +14,7 @@
 
 - A notice to a bot that someone's Mac runs, such as the admin's notice to its group, reaches that Mac once it is connected.
 - Reactions and chat effects from a Mac's bots in groups here are kept under the bot that made them.
+- A message a device wrote while it could not reach the server keeps the time it was written, never later than when it arrives nor before its conversation began.
 
 ## [0.8.0] - 2026-12-01
 

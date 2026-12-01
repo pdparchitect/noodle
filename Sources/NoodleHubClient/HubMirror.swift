@@ -125,6 +125,12 @@ import Observation
     private var entries: [Entry] = []
     @ObservationIgnored private let groupsURL: URL
     private var groups: [GroupEntry] = []
+    @ObservationIgnored private let elsewhereURL: URL
+    /// Bots another of the person's devices runs in this Hub's groups, by that device's name. Each is a bot here with the
+    /// same ID, for the group's members and messages, that this Mac never runs, offers, or keeps on the Hub as its own.
+    private var elsewhere: [UUID: String] = [:]
+    /// Whether each of them can answer now: its device is connected to the Hub.
+    private var elsewhereAvailable: [UUID: Bool] = [:]
     /// The names of the other people on the Hub, as last listed, for the bots shared with them.
     private var peopleNames: [UUID: String] = [:]
     /// Local messages the Hub already has, so they are not sent again.
@@ -140,10 +146,18 @@ import Observation
         groupsURL = directory.appendingPathComponent("groups.json")
         entries = (try? JSONDecoder().decode([Entry].self, from: Data(contentsOf: url))) ?? []
         groups = (try? JSONDecoder().decode([GroupEntry].self, from: Data(contentsOf: groupsURL))) ?? []
+        elsewhereURL = directory.appendingPathComponent("elsewhere.json")
+        elsewhere = (try? JSONDecoder().decode([UUID: String].self, from: Data(contentsOf: elsewhereURL))) ?? [:]
         noteGroupMembers()
     }
 
     public var localAgentIDs: Set<UUID> { Set(entries.map(\.agent)) }
+
+    /// The bots here that run elsewhere and never here: this Hub's stand-ins, and those another device runs in its groups.
+    public var remoteAgentIDs: Set<UUID> { localAgentIDs.union(elsewhere.keys) }
+
+    /// Whether a bot here is one another of the person's devices runs, shown in the groups it shares with this Mac.
+    public func runsElsewhere(_ id: UUID) -> Bool { elsewhere[id] != nil }
 
     /// Why each Hub's bots cannot answer in this Mac's groups for now, by their stand-ins: their Hub is not connected,
     /// or it holds them. Messenger tells the Mac's bots in a group of it.
@@ -157,6 +171,9 @@ import Observation
                     reasons[id] = pause.summary
                 }
             }
+            for (id, device) in mirror.elsewhere where reasons[id] == nil && mirror.elsewhereAvailable[id] != true {
+                reasons[id] = "Offline: its Mac (\(device)) is not connected to \(name). Carry on without it."
+            }
         }
     }
 
@@ -165,6 +182,8 @@ import Observation
         AgentLocations(here: here, elsewhere: mirrors.reduce(into: [:]) { elsewhere, mirror in
             let name = mirror.pairing.hub?.name ?? "Noodle Hub"
             for id in mirror.localAgentIDs where elsewhere[id] == nil { elsewhere[id] = name }
+            // Another device's bot runs on that device.
+            for (id, device) in mirror.elsewhere where elsewhere[id] == nil { elsewhere[id] = device }
         })
     }
 
@@ -240,6 +259,47 @@ import Observation
         } else {
             try await dropCopy(GroupEntry(remote: group.id, conversation: kept, synced: 0))
         }
+    }
+
+    /// Keeps a bot here for each one another of the person's devices runs in this Hub's groups, as the Hub lists it, and
+    /// takes away those no longer in any. They get no conversation of their own: nobody talks with them from here.
+    private func keepElsewhere(_ listed: [LinkGroup]) throws {
+        let agents = try repository.loadAgents()
+        let standIns = localAgentIDs
+        // A bot of this Mac's own is in its groups as itself.
+        let own = Set(agents.map(\.id)).subtracting(standIns).subtracting(elsewhere.keys)
+        var wanted: [UUID: LinkHostedMember] = [:]
+        for group in listed where group.draft.keptAs == nil {
+            for member in group.hostedMembers ?? [] where !own.contains(member.id) && !standIns.contains(member.id) {
+                wanted[member.id] = member
+            }
+        }
+        for (id, member) in wanted {
+            let draft = member.draft
+            if let agent = agents.first(where: { $0.id == id }) {
+                if agent.displayName != draft.name || agent.publicDescription != draft.publicDescription
+                    || agent.avatarSymbolName != draft.avatarSymbolName || agent.avatarColorIndex != draft.avatarColorIndex {
+                    _ = try repository.updateAgent(agent, displayName: draft.name, harnessIdentifier: nil, modelIdentifier: nil,
+                                                   reasoningEffort: nil, publicDescription: draft.publicDescription,
+                                                   avatarSymbolName: draft.avatarSymbolName, avatarColorIndex: draft.avatarColorIndex,
+                                                   avatarImageData: agent.avatarImageData)
+                }
+            } else {
+                let created = try repository.createAgent(named: draft.name, publicDescription: draft.publicDescription,
+                                                         avatarSymbolName: draft.avatarSymbolName,
+                                                         avatarColorIndex: draft.avatarColorIndex, id: id)
+                try repository.deleteConversation(id: created.conversation.id)
+            }
+            elsewhere[id] = member.deviceName
+            elsewhereAvailable[id] = member.available
+        }
+        for id in elsewhere.keys where wanted[id] == nil {
+            if let agent = agents.first(where: { $0.id == id }) { try? repository.deleteAgent(agent) }
+            elsewhere[id] = nil
+            elsewhereAvailable[id] = nil
+        }
+        try? FileManager.default.createDirectory(at: elsewhereURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? JSONEncoder().encode(elsewhere).write(to: elsewhereURL, options: .atomic)
     }
 
     /// Takes away the Hub's copy of a group kept here. The group here stays.
@@ -380,6 +440,7 @@ import Observation
         // A group kept here stays; the Hub's bots leave it as their stand-ins go.
         for group in groups where group.keptHere != true { try? forget(group) }
         for entry in entries { try? forget(entry) }
+        try? keepElsewhere([])
         try? FileManager.default.removeItem(at: url)
         try? FileManager.default.removeItem(at: groupsURL)
         hosting.forgetLocalCopies()
@@ -681,6 +742,11 @@ import Observation
                 remote.append(entry.remote)
                 continue
             }
+            // Another device's bot keeps its ID; that device keeps it on the Hub.
+            if elsewhere[id] != nil {
+                remote.append(id)
+                continue
+            }
             guard let agent = try ownAgents().first(where: { $0.id == id }) else { throw LinkError("A bot in this group is not on this Hub.") }
             try Self.checkMixing(agent, in: repository)
             guard hostsGroupMembers else {
@@ -700,16 +766,16 @@ import Observation
 
     /// This Mac's own bots: not stand-ins of this Hub's. Such a bot keeps its ID on the Hub.
     private func ownAgents() throws -> [AgentRecord] {
-        let standIns = localAgentIDs
-        return try repository.loadAgents().filter { !standIns.contains($0.id) }
+        let elsewhere = remoteAgentIDs
+        return try repository.loadAgents().filter { !elsewhere.contains($0.id) }
     }
 
     /// This Mac's own bots in a group here, which run here and take part on the Hub from here.
     private func ownMembers(of thread: Thread, among copies: [BotConversation]? = nil) -> [UUID] {
         guard groups.contains(where: { $0.conversation == thread.local }),
               let copy = (copies ?? (try? repository.loadConversations()))?.first(where: { $0.id == thread.local }) else { return [] }
-        let standIns = localAgentIDs
-        return copy.participantIDs.filter { !standIns.contains($0) }
+        let elsewhere = remoteAgentIDs
+        return copy.participantIDs.filter { !elsewhere.contains($0) }
     }
 
     /// Tells `hosting` which of this Mac's bots are in groups here, which keep them on the Hub.
@@ -1077,6 +1143,7 @@ import Observation
 
     private func syncGroups() async throws {
         guard case .groups(let listed) = try await pairing.request(.groups) else { throw LinkError("The Hub sent an unexpected answer.") }
+        try keepElsewhere(listed)
         var changed = false
         for group in listed {
             if let kept = group.draft.keptAs {
@@ -1223,6 +1290,10 @@ import Observation
                 if let standIn = entries.first(where: { $0.remote == bot })?.agent {
                     guard !kept || keptMembers.contains(standIn) else { continue }
                     author = .agent(standIn)
+                } else if elsewhere[bot] != nil {
+                    // A bot another of the person's devices runs, in a group of the Hub's.
+                    guard !kept else { continue }
+                    author = .agent(bot)
                 } else if own.contains(bot) {
                     // This Mac's own bots' replies are here already; anything else under their names is the Hub's.
                     guard filling else { continue }
@@ -1312,7 +1383,8 @@ import Observation
                 }
                 let sent = (message.attachmentIDs ?? []).filter { files[$0]?.url == nil }
                 _ = try await pairing.request(.send(LinkOutgoingMessage(conversationID: thread.remote, id: message.id, body: message.body,
-                                                    attachmentIDs: sent, taskID: message.task?.id, interrupt: message.interrupt)))
+                                                    attachmentIDs: sent, taskID: message.task?.id, interrupt: message.interrupt,
+                                                    writtenAt: message.createdAt)))
                 acknowledged.insert(message.id)
                 if sentUpTo != nil || keptFrom != nil { setGroup(thread.local) { $0.sentUpTo = max($0.sentUpTo ?? .distantPast, message.createdAt) } }
             }
@@ -1401,14 +1473,16 @@ import Observation
         let wanted = Set(message.reactions.compactMap { reaction -> Reaction? in
             switch reaction.author {
             case .you: Reaction(author: .user, emoji: reaction.emoji)
-            case .bot(let bot): entries.first { $0.remote == bot }.map { Reaction(author: .agent($0.agent), emoji: reaction.emoji) }
+            case .bot(let bot):
+                entries.first { $0.remote == bot }.map { Reaction(author: .agent($0.agent), emoji: reaction.emoji) }
+                    ?? (elsewhere[bot] != nil ? Reaction(author: .agent(bot), emoji: reaction.emoji) : nil)
             case .system: nil
             }
         })
         let present = Set((copy.reactions ?? []).compactMap { reaction -> Reaction? in
             switch reaction.author {
             case .user: Reaction(author: .user, emoji: reaction.emoji)
-            case .agent(let id): standIns.contains(id) ? Reaction(author: reaction.author, emoji: reaction.emoji) : nil
+            case .agent(let id): standIns.contains(id) || elsewhere[id] != nil ? Reaction(author: reaction.author, emoji: reaction.emoji) : nil
             case .system: nil
             }
         })
@@ -1683,7 +1757,7 @@ import Observation
     /// Each bot's stand-in here, or this Mac's own bot, which has the same ID on the Hub.
     private func localAgents(_ bots: [UUID]) -> [UUID] {
         let own = Set(((try? ownAgents()) ?? []).map(\.id))
-        return bots.compactMap { id in entries.first { $0.remote == id }?.agent ?? (own.contains(id) ? id : nil) }
+        return bots.compactMap { id in entries.first { $0.remote == id }?.agent ?? (own.contains(id) || elsewhere[id] != nil ? id : nil) }
     }
 
     private func forget(_ group: GroupEntry) throws {

@@ -18,6 +18,8 @@ All notable changes to Noodle are documented here, following
 - Reactions and chat effects from this Mac's bots in a Hub's groups reach the Hub, and reactions made on the Hub show on the Mac.
 - Your message in a Hub's group shows as taken once a bot on this Mac took it, even when none of the Hub's bots has.
 - A Hub can no longer show a message in its groups on this Mac under the name of a bot that runs on this Mac.
+- What you and this Mac's bots write while a Hub is out of reach reaches it with the time it was written, instead of the time it arrived.
+- A second Mac shows the bots your other Mac runs in a Hub's groups, under their names and as running on that Mac, instead of leaving them out.
 
 - The Tasks window shows a task's messages with their formatting, such as bold, instead of the raw Markdown. They are the messages around the latest one written about the task, with that message set apart, or the conversation's latest when there is none.
 - The divider between the Tasks window's list and the selected task stays where you dragged it when you change the filter, grouping or search, and when you open the window again.

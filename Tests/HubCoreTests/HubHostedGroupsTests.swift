@@ -618,4 +618,98 @@ import XCTest
         XCTAssertEqual(kept.participantIDs, [theo.id])
         XCTAssertTrue(try local.loadMessages(conversationID: group.id).contains { $0.id == said.id })
     }
+
+    /// What the Mac wrote while away keeps the time it was written, as Ada's message and Theo's reply; the Hub takes no
+    /// time later than its own now, nor one before the group began. Each still goes after what is there already.
+    func testAMessageWrittenWhileAwayKeepsTheTimeItWasWritten() async throws {
+        let f = try await fixture()
+        let theo = try await publishTheo(f)
+        let began = Date().addingTimeInterval(-3_600)
+        let made = try f.hub.repository.createGroup(named: "House", participantIDs: [f.alfred, theo],
+                                                    existingAgents: f.hub.repository.loadAgents(), now: began)
+        let said = try f.hub.repository.sendAgentMessage(agentID: f.alfred, conversationID: made.id, body: "Tests are green.")
+        let written = Date().addingTimeInterval(-1_200)
+        func kept(_ id: UUID) throws -> ChatMessage? { try f.hub.repository.loadMessages(conversationID: made.id).first { $0.id == id } }
+
+        let asked = UUID()
+        _ = try await f.mac.request(.send(LinkOutgoingMessage(conversationID: made.id, id: asked, body: "Written away.", writtenAt: written)))
+        XCTAssertEqual(try XCTUnwrap(kept(asked)).createdAt.timeIntervalSince1970, written.timeIntervalSince1970, accuracy: 1)
+        let reply = LinkHostedReply(conversationID: made.id, id: UUID(), body: "Also away.", botID: theo, writtenAt: written)
+        _ = try await f.mac.request(.host(.reply(reply)))
+        XCTAssertEqual(try XCTUnwrap(kept(reply.id)).createdAt.timeIntervalSince1970, written.timeIntervalSince1970, accuracy: 1)
+        XCTAssertEqual(try f.hub.repository.loadMessages(conversationID: made.id).suffix(2).map(\.id), [asked, reply.id],
+                       "They go after what was there, in the order they came")
+        XCTAssertGreaterThan(try XCTUnwrap(f.hub.repository.loadConversations().first { $0.id == made.id }).updatedAt, written,
+                             "The group does not go back in time")
+        _ = said
+
+        let early = LinkHostedReply(conversationID: made.id, id: UUID(), body: "Before it began.", botID: theo,
+                                    writtenAt: began.addingTimeInterval(-86_400))
+        _ = try await f.mac.request(.host(.reply(early)))
+        XCTAssertEqual(try XCTUnwrap(kept(early.id)).createdAt.timeIntervalSince1970, began.timeIntervalSince1970, accuracy: 1)
+        let late = UUID()
+        _ = try await f.mac.request(.send(LinkOutgoingMessage(conversationID: made.id, id: late, body: "From the future.",
+                                                              writtenAt: Date().addingTimeInterval(86_400))))
+        XCTAssertEqual(try XCTUnwrap(kept(late)).createdAt.timeIntervalSince1970, Date().timeIntervalSince1970, accuracy: 5)
+    }
+
+    /// On the Mac: Ada's message and Theo's reply written while the Hub was out of reach go up with the times they were
+    /// written.
+    func testTheMacSendsTheTimeEachMessageWasWritten() async throws {
+        let f = try await fixture()
+        let local = WorkspaceRepository(rootURL: f.root.appendingPathComponent("Noodle"))
+        try local.prepare()
+        let theo = try mixing(local.createAgent(named: "Theo", harnessIdentifier: "codex").agent, in: local)
+        _ = try await publishTheo(f, id: theo.id)
+        let made = try f.hub.repository.createGroup(named: "House", participantIDs: [f.jeeves, theo.id],
+                                                    existingAgents: f.hub.repository.loadAgents(), now: Date().addingTimeInterval(-3_600))
+        let mirror = HubMirror(pairing: f.mac, repository: local, directory: f.mac.directory)
+        await mirror.sync()
+        let copy = try XCTUnwrap(mirror.localConversation(remote: made.id))
+        let written = Date().addingTimeInterval(-1_200)
+        let asked = try local.sendUserMessage(conversationID: copy, body: "Written away.", now: written)
+        let reply = try local.sendAgentMessage(agentID: theo.id, conversationID: copy, body: "Also away.", now: written)
+        await mirror.pushPending()
+        XCTAssertNil(mirror.error)
+        let there = try f.hub.repository.loadMessages(conversationID: made.id)
+        for id in [asked.id, reply.id] {
+            XCTAssertEqual(try XCTUnwrap(there.first { $0.id == id }).createdAt.timeIntervalSince1970,
+                           written.timeIntervalSince1970, accuracy: 1)
+        }
+    }
+
+    /// Ada's second Mac shows Theo, whom her first Mac runs, in their group: under its own name, as running on the first
+    /// Mac, never run or offered as its own, and gone once Theo leaves the group.
+    func testASecondMacShowsTheFirstMacsBotInAGroup() async throws {
+        let f = try await fixture()
+        let theo = try await publishTheo(f)
+        let made = try await group(LinkGroupDraft(name: "House", botIDs: [f.alfred, theo]), from: f.mac)
+        let other = try await device("Other Mac", of: f.ada, root: f.root, link: f.link)
+        let local = WorkspaceRepository(rootURL: f.root.appendingPathComponent("Other Noodle"))
+        try local.prepare()
+        let mirror = HubMirror(pairing: other, repository: local, directory: other.directory)
+        await mirror.sync()
+        XCTAssertNil(mirror.error)
+        let copy = try XCTUnwrap(mirror.localConversation(remote: made.id))
+        let alfred = try XCTUnwrap(mirror.localAgentID(remote: f.alfred))
+        XCTAssertEqual(Set(try XCTUnwrap(local.loadConversations().first { $0.id == copy }).participantIDs), [alfred, theo])
+        XCTAssertEqual(try local.loadAgents().first { $0.id == theo }?.displayName, "Theo")
+        XCTAssertFalse(try local.loadConversations().contains { $0.kind == .direct && $0.participantIDs == [theo] },
+                       "Nobody talks with Theo from here")
+        XCTAssertTrue(mirror.remoteAgentIDs.contains(theo), "This Mac never runs Theo")
+        XCTAssertTrue(mirror.hosting.hostedAgentIDs.isEmpty, "Nor keeps it on the Hub as its own")
+        XCTAssertEqual(HubMirror.agentLocations(here: "Other Mac", mirrors: [mirror]).location(of: theo), "Mac")
+
+        // What Theo says there shows here as Theo's; a change here keeps Theo in the group.
+        let said = try f.hub.repository.sendAgentMessage(agentID: theo, conversationID: made.id, body: "Shipping now.")
+        await mirror.sync()
+        XCTAssertEqual(try local.loadMessages(conversationID: copy).first { $0.id == said.id }?.author, .agent(theo))
+        try await mirror.updateGroup(copy, named: "Home", publicDescription: "", agentIDs: [alfred, theo], lead: nil)
+        XCTAssertEqual(Set(try XCTUnwrap(f.hub.repository.loadConversations().first { $0.id == made.id }).participantIDs), [f.alfred, theo])
+
+        // Theo leaves: it goes from this Mac too.
+        _ = try await f.mac.request(.updateGroup(id: made.id, LinkGroupDraft(name: "Home", botIDs: [f.alfred])))
+        await mirror.sync()
+        XCTAssertFalse(try local.loadAgents().contains { $0.id == theo })
+    }
 }

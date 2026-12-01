@@ -767,7 +767,8 @@ import ProductIdentity
         case .send(let message):
             return .message(try hubBots().send(message.body, id: message.id, attachmentIDs: message.attachmentIDs,
                                                taskID: message.taskID, in: message.conversationID, for: try user(key),
-                                               from: try paired(key), interrupt: message.interrupt == true))
+                                               from: try paired(key), interrupt: message.interrupt == true,
+                                               writtenAt: message.writtenAt))
         case .upload(let conversationID, let attachment, let offset, let data):
             // Refused at the first piece, before any of the file is kept.
             try checkUploadSize(attachment.byteCount)

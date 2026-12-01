@@ -504,7 +504,8 @@ import Observation
         let owner = pairing.hub?.userName ?? "its owner"
         let body = ([message.body] + keptHere.map { "\($0) opens only on \(owner)'s Mac." }).joined(separator: "\n\n")
         _ = try await pairing.request(.host(.reply(LinkHostedReply(
-            conversationID: remote, id: message.id, body: body, attachmentIDs: attachmentIDs, links: links, botID: botID))))
+            conversationID: remote, id: message.id, body: body, attachmentIDs: attachmentIDs, links: links, botID: botID,
+            writtenAt: message.createdAt))))
     }
 
     /// What a live link is called: its card's title, or else the kind of thing it opens.

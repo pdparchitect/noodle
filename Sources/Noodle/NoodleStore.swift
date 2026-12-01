@@ -1224,7 +1224,7 @@ final class NoodleStore {
             hubMirrorTasks[id] = nil
         }
         hubMirrors = kept
-        runtime.remoteAgentIDs = kept.reduce(into: Set<UUID>()) { $0.formUnion($1.localAgentIDs) }
+        runtime.remoteAgentIDs = kept.reduce(into: Set<UUID>()) { $0.formUnion($1.remoteAgentIDs) }
         noteAgentLocations()
         guard transcriptRefreshTask != nil else { return }
         for mirror in kept where hubMirrorTasks[ObjectIdentifier(mirror)] == nil {
@@ -1313,7 +1313,8 @@ final class NoodleStore {
     func runsHere(_ agentID: UUID) -> Bool { !runtime.remoteAgentIDs.contains(agentID) }
 
     /// The bots Settings > Bots lists: those someone shared on a Hub have nothing to set.
-    var configurableAgents: [AgentRecord] { agents.filter { !isShared($0.id) } }
+    /// Neither one shared with this Mac's user nor one another of their devices runs.
+    var configurableAgents: [AgentRecord] { agents.filter { id in !isShared(id.id) && !hubMirrors.contains { $0.runsElsewhere(id.id) } } }
 
     func joinHub(_ invitation: String) async {
         await hubs.join(invitation)
@@ -1396,7 +1397,7 @@ final class NoodleStore {
     @ObservationIgnored private var notedUnavailable: [UUID: String]?
 
     private func hubBotsChanged() {
-        runtime.remoteAgentIDs = hubMirrors.reduce(into: Set<UUID>()) { $0.formUnion($1.localAgentIDs) }
+        runtime.remoteAgentIDs = hubMirrors.reduce(into: Set<UUID>()) { $0.formUnion($1.remoteAgentIDs) }
         noteAgentLocations()
         if let selectedConversationID, !((try? repository.loadConversations()) ?? []).contains(where: { $0.id == selectedConversationID }) {
             self.selectedConversationID = nil

@@ -144,6 +144,12 @@
 
     }
   },
+  "event.hostedNote" : {
+    "hostedNote" : {
+      "botID" : "00000000-0000-0000-0000-000000000005",
+      "note" : "Maintenance at nine."
+    }
+  },
   "event.messageChanged" : {
     "messageChanged" : {
       "_0" : {
@@ -675,6 +681,24 @@
     "version" : 1,
     "waitsWhilePacking" : true
   },
+  "request.createGroup.kept" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "createGroup" : {
+        "_0" : {
+          "botIDs" : [
+            "00000000-0000-0000-0000-000000000001",
+            "00000000-0000-0000-0000-000000000005"
+          ],
+          "keptAs" : "00000000-0000-0000-0000-000000000061",
+          "name" : "Release",
+          "publicDescription" : ""
+        }
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
   "request.decideApproval" : {
     "fetchesPictures" : true,
     "request" : {
@@ -688,86 +712,6 @@
     },
     "version" : 1,
     "waitsWhilePacking" : true
-  },
-  "request.hostedMembers" : {
-    "fetchesPictures" : true,
-    "request" : {
-      "hostedMembers" : {}
-    },
-    "version" : 1,
-    "waitsWhilePacking" : true
-  },
-  "request.host.reply.bot" : {
-    "fetchesPictures" : true,
-    "request" : {
-      "host" : {
-        "_0" : {
-          "reply" : {
-            "_0" : {
-              "attachmentIDs" : [],
-              "body" : "Hi",
-              "botID" : "00000000-0000-0000-0000-000000000005",
-              "conversationID" : "00000000-0000-0000-0000-000000000015",
-              "id" : "00000000-0000-0000-0000-00000000008A",
-              "links" : []
-            }
-          }
-        }
-      }
-    },
-    "version" : 1,
-    "waitsWhilePacking" : true
-  },
-  "response.group.hosted" : {
-    "group" : {
-      "_0" : {
-        "createdAt" : 1700000000,
-        "draft" : {
-          "botIDs" : [
-            "00000000-0000-0000-0000-000000000001",
-            "00000000-0000-0000-0000-000000000005"
-          ],
-          "leadID" : "00000000-0000-0000-0000-000000000005",
-          "name" : "Mixed",
-          "publicDescription" : ""
-        },
-        "hostedMembers" : [
-          {
-            "available" : false,
-            "deviceName" : "Mac",
-            "draft" : {
-              "avatarColorIndex" : 0,
-              "backstory" : "",
-              "imageGeneration" : false,
-              "name" : "Cy",
-              "provider" : "",
-              "publicDescription" : "Runs on a Mac."
-            },
-            "id" : "00000000-0000-0000-0000-000000000005"
-          }
-        ],
-        "id" : "00000000-0000-0000-0000-000000000062"
-      }
-    }
-  },
-  "response.hostedMembers" : {
-    "hostedMembers" : {
-      "_0" : [
-        {
-          "available" : false,
-          "deviceName" : "Mac",
-          "draft" : {
-            "avatarColorIndex" : 0,
-            "backstory" : "",
-            "imageGeneration" : false,
-            "name" : "Cy",
-            "provider" : "",
-            "publicDescription" : "Runs on a Mac."
-          },
-          "id" : "00000000-0000-0000-0000-000000000005"
-        }
-      ]
-    }
   },
   "request.declineCall" : {
     "fetchesPictures" : true,
@@ -972,6 +916,23 @@
     "version" : 1,
     "waitsWhilePacking" : true
   },
+  "request.host.effect.bot" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "host" : {
+        "_0" : {
+          "effect" : {
+            "botID" : "00000000-0000-0000-0000-000000000005",
+            "conversationID" : "00000000-0000-0000-0000-000000000015",
+            "id" : "00000000-0000-0000-0000-00000000008D",
+            "kind" : "confetti"
+          }
+        }
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
   "request.host.messagePage" : {
     "fetchesPictures" : true,
     "request" : {
@@ -1053,6 +1014,26 @@
     "version" : 1,
     "waitsWhilePacking" : true
   },
+  "request.host.react.bot" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "host" : {
+        "_0" : {
+          "react" : {
+            "_0" : {
+              "botID" : "00000000-0000-0000-0000-000000000005",
+              "conversationID" : "00000000-0000-0000-0000-000000000015",
+              "emoji" : "👍",
+              "messageID" : "00000000-0000-0000-0000-000000000087",
+              "present" : true
+            }
+          }
+        }
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
   "request.host.reply" : {
     "fetchesPictures" : true,
     "request" : {
@@ -1074,6 +1055,31 @@
                   "mediaType" : "text/html",
                   "url" : "https://example.com"
                 }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
+  "request.host.reply.bot" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "host" : {
+        "_0" : {
+          "reply" : {
+            "_0" : {
+              "attachmentIDs" : [
+
+              ],
+              "body" : "Hi",
+              "botID" : "00000000-0000-0000-0000-000000000005",
+              "conversationID" : "00000000-0000-0000-0000-000000000015",
+              "id" : "00000000-0000-0000-0000-00000000008A",
+              "links" : [
+
               ]
             }
           }
@@ -1107,6 +1113,32 @@
     "version" : 1,
     "waitsWhilePacking" : true
   },
+  "request.host.reply.written" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "host" : {
+        "_0" : {
+          "reply" : {
+            "_0" : {
+              "attachmentIDs" : [
+
+              ],
+              "body" : "Away",
+              "botID" : "00000000-0000-0000-0000-000000000005",
+              "conversationID" : "00000000-0000-0000-0000-000000000015",
+              "id" : "00000000-0000-0000-0000-00000000008C",
+              "links" : [
+
+              ],
+              "writtenAt" : 1700000040
+            }
+          }
+        }
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
   "request.host.upload" : {
     "fetchesPictures" : true,
     "request" : {
@@ -1124,6 +1156,16 @@
             "offset" : 0
           }
         }
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
+  "request.hostedMembers" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "hostedMembers" : {
+
       }
     },
     "version" : 1,
@@ -1555,6 +1597,24 @@
           "body" : "Plain",
           "conversationID" : "00000000-0000-0000-0000-000000000011",
           "id" : "00000000-0000-0000-0000-000000000084"
+        }
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
+  "request.send.written" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "send" : {
+        "_0" : {
+          "attachmentIDs" : [
+
+          ],
+          "body" : "Away",
+          "conversationID" : "00000000-0000-0000-0000-000000000011",
+          "id" : "00000000-0000-0000-0000-00000000008B",
+          "writtenAt" : 1700000030
         }
       }
     },
@@ -2494,6 +2554,38 @@
       }
     }
   },
+  "response.group.hosted" : {
+    "group" : {
+      "_0" : {
+        "createdAt" : 1700000000,
+        "draft" : {
+          "botIDs" : [
+            "00000000-0000-0000-0000-000000000001",
+            "00000000-0000-0000-0000-000000000005"
+          ],
+          "leadID" : "00000000-0000-0000-0000-000000000005",
+          "name" : "Mixed",
+          "publicDescription" : ""
+        },
+        "hostedMembers" : [
+          {
+            "available" : false,
+            "deviceName" : "Mac",
+            "draft" : {
+              "avatarColorIndex" : 0,
+              "backstory" : "",
+              "imageGeneration" : false,
+              "name" : "Cy",
+              "provider" : "",
+              "publicDescription" : "Runs on a Mac."
+            },
+            "id" : "00000000-0000-0000-0000-000000000005"
+          }
+        ],
+        "id" : "00000000-0000-0000-0000-000000000062"
+      }
+    }
+  },
   "response.groups" : {
     "groups" : {
       "_0" : [
@@ -2560,6 +2652,25 @@
 
           ],
           "id" : "00000000-0000-0000-0000-000000000006"
+        }
+      ]
+    }
+  },
+  "response.hostedMembers" : {
+    "hostedMembers" : {
+      "_0" : [
+        {
+          "available" : false,
+          "deviceName" : "Mac",
+          "draft" : {
+            "avatarColorIndex" : 0,
+            "backstory" : "",
+            "imageGeneration" : false,
+            "name" : "Cy",
+            "provider" : "",
+            "publicDescription" : "Runs on a Mac."
+          },
+          "id" : "00000000-0000-0000-0000-000000000005"
         }
       ]
     }
@@ -3150,6 +3261,7 @@
             ]
           }
         ],
+        "hostsGroupMembers" : true,
         "hubName" : "Home Hub",
         "imageModel" : "flux",
         "isAdmin" : true,
@@ -3160,7 +3272,6 @@
         "protocolVersion" : 1,
         "ringsThroughPush" : true,
         "signsInToBrowsers" : true,
-        "hostsGroupMembers" : true,
         "stopsBots" : true,
         "suspendsBots" : true,
         "userID" : "00000000-0000-0000-0000-0000000000C0",
@@ -3180,6 +3291,7 @@
         "harnesses" : [
 
         ],
+        "hostsGroupMembers" : false,
         "hubName" : "Hub",
         "isAdmin" : false,
         "keepsAnnotations" : false,
@@ -3189,7 +3301,6 @@
         "protocolVersion" : 1,
         "ringsThroughPush" : false,
         "signsInToBrowsers" : false,
-        "hostsGroupMembers" : false,
         "stopsBots" : false,
         "suspendsBots" : false,
         "userName" : ""

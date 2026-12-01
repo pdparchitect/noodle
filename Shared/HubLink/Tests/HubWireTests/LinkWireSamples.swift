@@ -278,6 +278,7 @@ enum LinkWireSamples {
             S.request("createGroup", .createGroup(fullGroup.draft)),
             S.request("updateGroup", .updateGroup(id: id(0x60), minimalGroup.draft)),
             S.request("deleteGroup", .deleteGroup(id: id(0x60))),
+            S.request("createGroup.kept", .createGroup(LinkGroupDraft(name: "Release", botIDs: [id(0x01), id(0x05)], keptAs: id(0x61)))),
             S.request("archive", .archive(LinkArchiveChange(id: id(0x01), archived: true))),
             S.request("suspend", .suspend(LinkSuspension(id: id(0x01), until: date(3600)))),
             S.request("suspend.lift", .suspend(LinkSuspension(id: id(0x01), until: nil))),
@@ -295,6 +296,7 @@ enum LinkWireSamples {
             S.request("send", .send(LinkOutgoingMessage(conversationID: id(0x11), id: id(0x83), body: "Hi",
                                                         attachmentIDs: [id(0x70)], taskID: id(0x40)))),
             S.request("send.minimal", .send(LinkOutgoingMessage(conversationID: id(0x11), id: id(0x84), body: "Plain"))),
+            S.request("send.written", .send(LinkOutgoingMessage(conversationID: id(0x11), id: id(0x8B), body: "Away", writtenAt: date(30)))),
             S.request("upload", .upload(conversationID: id(0x11), attachment: fullAttachment, offset: 0, data: Data([9, 8, 7]))),
             S.request("upload.minimal", .upload(conversationID: id(0x11), attachment: minimalAttachment, offset: 524_288, data: Data())),
             S.request("download", .download(conversationID: id(0x11), attachmentID: id(0x70), offset: 524_288)),
@@ -390,10 +392,15 @@ enum LinkWireSamples {
                                                                           byteCount: 0, url: URL(string: "https://example.com")!)]))),
             S.host("reply.minimal", .reply(LinkHostedReply(conversationID: id(0x15), id: id(0x86), body: ""))),
             S.host("reply.bot", .reply(LinkHostedReply(conversationID: id(0x15), id: id(0x8A), body: "Hi", botID: id(0x05)))),
+            S.host("reply.written", .reply(LinkHostedReply(conversationID: id(0x15), id: id(0x8C), body: "Away", botID: id(0x05),
+                                                           writtenAt: date(40)))),
             S.host("delivered", .delivered(conversationID: id(0x15), messageIDs: [id(0x87), id(0x88)])),
             S.host("phase", .phase(botID: id(0x05), phase: .working)),
             S.host("react", .react(LinkReactionChange(conversationID: id(0x15), messageID: id(0x87), emoji: "❤️", present: false))),
             S.host("effect", .effect(conversationID: id(0x15), id: id(0x89), kind: "confetti")),
+            S.host("react.bot", .react(LinkReactionChange(conversationID: id(0x15), messageID: id(0x87), emoji: "👍", present: true,
+                                                          botID: id(0x05)))),
+            S.host("effect.bot", .effect(conversationID: id(0x15), id: id(0x8D), kind: "confetti", botID: id(0x05))),
         ]
     }
 
@@ -491,6 +498,7 @@ enum LinkWireSamples {
             S.event("callRinging", .callRinging(LinkIncomingCall(id: id(0xE9), botID: id(0x01), conversationID: id(0x11),
                                                                  reason: "Your meeting starts soon", secondsLeft: 45))),
             S.event("callStopped", .callStopped(id: id(0xE9))),
+            S.event("hostedNote", .hostedNote(botID: id(0x05), note: "Maintenance at nine.")),
         ]
     }
 
