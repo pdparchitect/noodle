@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-01
+
 ### Changed
 
 - `noodle-browser` names its commands in the singular: `tab` lists tabs, `bookmark` searches bookmarks, and `download` lists downloads or, given `--download`, copies that one. Bots call them by the same names.

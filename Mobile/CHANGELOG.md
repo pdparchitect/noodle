@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.63.0] - 2026-12-01
+
 ### Changed
 
 - A group with one bot shows a group picture with that bot inside, instead of the bot's own picture.
