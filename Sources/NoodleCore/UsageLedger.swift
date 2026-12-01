@@ -162,20 +162,17 @@ public final class UsageLedger: @unchecked Sendable {
 
     /// Days are local calendar days. `to` is exclusive.
     public func days(from start: Date, to end: Date, agentID: UUID? = nil) throws -> [UsageDay] {
-        // The newest name per agent labels its whole history, so a rename does not split it. The period is totalled
-        // first, then each agent's newest name is found through its index, so the cost follows the period, not the
-        // whole history.
-        try withStatement("""
-            SELECT g.day, g.agent_id,
-                   (SELECT x.agent_name FROM usage x WHERE x.agent_id = g.agent_id ORDER BY x.time DESC LIMIT 1),
-                   g.harness, g.model, g.input, g.output, g.cache_read, g.cache_write, g.reasoning, g.cost, g.owner
-            FROM (SELECT date(time, 'unixepoch', 'localtime') AS day, agent_id, harness, model,
-                         SUM(input) AS input, SUM(output) AS output, SUM(cache_read) AS cache_read,
-                         SUM(cache_write) AS cache_write, SUM(reasoning) AS reasoning, SUM(cost_usd) AS cost, owner
-                  FROM usage
-                  WHERE time >= ? AND time < ? AND (? IS NULL OR agent_id = ?)
-                  GROUP BY day, agent_id, harness, model, owner) g
-            ORDER BY g.day
+        // SQLite totals each quarter of an hour, which no time zone's midnight falls inside, and the day each quarter is
+        // in here is worked out below: never with SQLite's 'localtime', which Windows' own SQLite does not answer.
+        // The newest name per agent labels its whole history, so a rename does not split it; it is found through the
+        // agent's index, once per agent.
+        struct Key: Hashable { var day: Date; var agent: UUID; var harness, model: String; var owner: UUID? }
+        let quarters: [(Key, UsageTokens, Double?)] = try withStatement("""
+            SELECT CAST(time / 900 AS INTEGER) AS quarter, agent_id, harness, model,
+                   SUM(input), SUM(output), SUM(cache_read), SUM(cache_write), SUM(reasoning), SUM(cost_usd), owner
+            FROM usage
+            WHERE time >= ? AND time < ? AND (? IS NULL OR agent_id = ?)
+            GROUP BY quarter, agent_id, harness, model, owner
             """) { statement in
             sqlite3_bind_double(statement, 1, start.timeIntervalSince1970)
             sqlite3_bind_double(statement, 2, end.timeIntervalSince1970)
@@ -186,25 +183,35 @@ public final class UsageLedger: @unchecked Sendable {
                 sqlite3_bind_null(statement, 3)
                 sqlite3_bind_null(statement, 4)
             }
-            let formatter = DateFormatter()
-            formatter.calendar = Calendar(identifier: .gregorian)
-            formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.timeZone = .current
-            formatter.dateFormat = "yyyy-MM-dd"
-            var days: [UsageDay] = []
+            var rows: [(Key, UsageTokens, Double?)] = []
             while sqlite3_step(statement) == SQLITE_ROW {
-                guard let day = formatter.date(from: text(statement, 0)),
-                      let agentID = UUID(uuidString: text(statement, 1)) else { continue }
-                let tokens = UsageTokens(input: Int(sqlite3_column_int64(statement, 5)), output: Int(sqlite3_column_int64(statement, 6)),
-                    cacheRead: Int(sqlite3_column_int64(statement, 7)), cacheWrite: Int(sqlite3_column_int64(statement, 8)),
-                    reasoning: Int(sqlite3_column_int64(statement, 9)))
-                let cost = sqlite3_column_type(statement, 10) == SQLITE_NULL ? nil : sqlite3_column_double(statement, 10)
-                days.append(UsageDay(day: Calendar.current.startOfDay(for: day), agentID: agentID, agentName: text(statement, 2),
-                    harness: text(statement, 3), model: text(statement, 4), tokens: tokens, costUSD: cost,
-                    owner: UUID(uuidString: text(statement, 11))))
+                guard let agentID = UUID(uuidString: text(statement, 1)) else { continue }
+                let quarter = Date(timeIntervalSince1970: Double(sqlite3_column_int64(statement, 0)) * 900)
+                let tokens = UsageTokens(input: Int(sqlite3_column_int64(statement, 4)), output: Int(sqlite3_column_int64(statement, 5)),
+                    cacheRead: Int(sqlite3_column_int64(statement, 6)), cacheWrite: Int(sqlite3_column_int64(statement, 7)),
+                    reasoning: Int(sqlite3_column_int64(statement, 8)))
+                let cost = sqlite3_column_type(statement, 9) == SQLITE_NULL ? nil : sqlite3_column_double(statement, 9)
+                rows.append((Key(day: Calendar.current.startOfDay(for: quarter), agent: agentID, harness: text(statement, 2),
+                                 model: text(statement, 3), owner: UUID(uuidString: text(statement, 10))), tokens, cost))
             }
-            return days
+            return rows
         }
+        var totals: [Key: (tokens: UsageTokens, cost: Double?)] = [:]
+        for (key, tokens, cost) in quarters {
+            let sum = totals[key]
+            totals[key] = ((sum?.tokens ?? UsageTokens()) + tokens, sum?.cost.map { $0 + (cost ?? 0) } ?? cost)
+        }
+        var names: [UUID: String] = [:]
+        for agent in Set(totals.keys.map(\.agent)) {
+            names[agent] = try withStatement("SELECT agent_name FROM usage WHERE agent_id = ? ORDER BY time DESC LIMIT 1") { statement in
+                bind(agent.uuidString, to: statement, at: 1)
+                return sqlite3_step(statement) == SQLITE_ROW ? text(statement, 0) : ""
+            }
+        }
+        return totals.map { key, total in
+            UsageDay(day: key.day, agentID: key.agent, agentName: names[key.agent] ?? "", harness: key.harness, model: key.model,
+                     tokens: total.tokens, costUSD: total.cost, owner: key.owner)
+        }.sorted { ($0.day, $0.agentID.uuidString, $0.harness, $0.model) < ($1.day, $1.agentID.uuidString, $1.harness, $1.model) }
     }
 
     /// Totals per model recorded for one session.
