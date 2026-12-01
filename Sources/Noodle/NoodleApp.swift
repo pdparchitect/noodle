@@ -184,7 +184,8 @@ struct NoodleApp: App {
             }
 
             ConversationCommands(search: {
-                NotificationCenter.default.post(name: .focusSearch, object: nil)
+                // In the Tasks window, its own search.
+                NotificationCenter.default.post(name: TasksWindowTracker.isKey ? .focusTaskSearch : .focusSearch, object: nil)
             }, openInNewWindow: {
                 if let id = store.conversationWindows.conversationID(in: NSApp.keyWindow) { store.dockConversation(id) }
             }, floatOnTop: {
@@ -225,6 +226,15 @@ struct NoodleApp: App {
         .defaultSize(width: 860, height: 680)
         .windowResizability(.contentMinSize)
         // Opened from the app menu, next to Settings.
+        .commandsRemoved()
+
+        Window("Tasks", id: TasksView.windowID) {
+            TasksView()
+                .environment(store)
+        }
+        .defaultSize(width: 980, height: 680)
+        .windowResizability(.contentMinSize)
+        // Opened from the Window menu, with its own shortcut.
         .commandsRemoved()
 
         Settings {

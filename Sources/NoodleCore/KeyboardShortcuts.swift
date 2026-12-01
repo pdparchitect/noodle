@@ -69,7 +69,7 @@ public struct KeyBinding: Codable, Hashable, Sendable {
 
 public enum NoodleShortcut: String, CaseIterable, Codable, Sendable, Identifiable {
     case newBot, newGroup, searchConversations, recordVoice, call, capture, annotateSelection, annotateRegion, saveAnnotation
-    case chooseConversation, chooseConversationWithContext, showUsage, stopBot
+    case chooseConversation, chooseConversationWithContext, showUsage, stopBot, showTasks
     public var id: String { rawValue }
     public var title: String {
         switch self {
@@ -86,6 +86,7 @@ public enum NoodleShortcut: String, CaseIterable, Codable, Sendable, Identifiabl
         case .chooseConversationWithContext: "Choose Conversation with Context"
         case .showUsage: "Usage"
         case .stopBot: "Stop Bot"
+        case .showTasks: "Tasks"
         }
     }
     public var summary: String {
@@ -103,6 +104,7 @@ public enum NoodleShortcut: String, CaseIterable, Codable, Sendable, Identifiabl
         case .chooseConversationWithContext: "Pick a bot or group with the field you are typing in and its window attached."
         case .showUsage: "Show token usage, cost and disk space for every bot."
         case .stopBot: "End the turn the bot in the current chat is working on."
+        case .showTasks: "Show every bot's tasks in one window."
         }
     }
     public var defaultBinding: KeyBinding {
@@ -120,6 +122,7 @@ public enum NoodleShortcut: String, CaseIterable, Codable, Sendable, Identifiabl
         case .chooseConversationWithContext: .doubleTap(.command)
         case .showUsage: KeyBinding("u", modifiers: [.command, .shift])
         case .stopBot: KeyBinding(".")
+        case .showTasks: KeyBinding("t", modifiers: [.command, .option])
         }
     }
 }
@@ -176,6 +179,7 @@ extension ShortcutDefinition {
     public static var chooseConversationWithContext: Self { NoodleShortcut.chooseConversationWithContext.definition }
     public static var showUsage: Self { NoodleShortcut.showUsage.definition }
     public static var stopBot: Self { NoodleShortcut.stopBot.definition }
+    public static var showTasks: Self { NoodleShortcut.showTasks.definition }
 }
 
 /// The person's changes to an app's shortcuts. A missing override uses the default; an explicit nil disables

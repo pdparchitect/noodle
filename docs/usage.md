@@ -139,6 +139,25 @@ in them has changed for a week; a bot that goes back to Codex starts a new
 session from its conversation. A bot with unrestricted
 access keeps its sessions in your own home folder, and those are left alone.
 
+## Review your bots' tasks
+
+Bots keep a list of the work they take on. Choose **Window → Tasks** (**⌥⌘T**)
+to see every bot's tasks in one place. The top of the window counts the tasks
+that are open, waiting on you, waiting on someone else and done this week.
+
+Use the toolbar to show tasks in one state, such as **Waiting on Me**, to show
+one bot's, to group them by conversation, bot, place or state, and to search
+their titles and notes (**⌘F**). Tasks a bot marked high priority come first,
+then the most recently changed. Use the arrow keys to move through the list
+and press Return to open a task's conversation.
+
+The side of the window shows the selected task: its bot and group, its note,
+who it waits on, when it was created and last changed, and the latest
+messages in its conversation. Only the bot changes its tasks: write to it
+about one in the field below, or choose **Ask for Priority** to ask it to
+change the task's priority. Bots on a Noodle Hub show their open and waiting
+tasks, without priorities.
+
 ## Messages and files
 
 - **Return** sends; **Shift+Return** adds a line.
