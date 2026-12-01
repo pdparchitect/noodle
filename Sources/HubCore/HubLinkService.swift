@@ -1138,8 +1138,9 @@ import ProductIdentity
         return bots
     }
 
-    private func status(for device: HubDevice) -> LinkStatus {
-        let user = access.users.first { $0.id == device.user }
+    /// The harnesses a person's bots may run on, each with the models their plan lets them use, as the apps' bot
+    /// editors and noodlectl offer them.
+    public func harnesses(for user: HubUser?) -> [LinkHarness] {
         let plan = access.plans.first { $0.id == user?.plan }
         let lent: [HubHarness]
         if access.isPersonal, let bots {
@@ -1152,7 +1153,7 @@ import ProductIdentity
             // A harness turned off on the Hub is lent to no one, whatever the plan says.
             lent = Array(plan?.harnesses ?? []).filter { bots?.isOn($0.provider) ?? true }
         }
-        let harnesses = lent.compactMap { harness -> LinkHarness? in
+        return lent.compactMap { harness -> LinkHarness? in
             var profileName: String?
             if let id = harness.profile {
                 // A profile deleted outside the plan editor lends nothing.
@@ -1179,8 +1180,13 @@ import ProductIdentity
                                })
         }
         .sorted { ($0.providerName, $0.profileName ?? "") < ($1.providerName, $1.profileName ?? "") }
+    }
+
+    private func status(for device: HubDevice) -> LinkStatus {
+        let user = access.users.first { $0.id == device.user }
+        let plan = access.plans.first { $0.id == user?.plan }
         return LinkStatus(hubName: hubName, userName: user?.name ?? "", planName: plan?.name ?? "",
-                          harnesses: harnesses, endpoints: endpoints, canPairDevices: user?.canPairDevices ?? false,
+                          harnesses: harnesses(for: user), endpoints: endpoints, canPairDevices: user?.canPairDevices ?? false,
                           isAdmin: !access.isPersonal && user?.isAdmin == true, canShareBots: !access.isPersonal && bots != nil,
                           userID: user?.id, avatar: user?.avatar, imageModel: bots?.imageModel, keepsAnnotations: bots != nil,
                           signsInToBrowsers: browsers != nil, ringsThroughPush: callPusher != nil && bots != nil,

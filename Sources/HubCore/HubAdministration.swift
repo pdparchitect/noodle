@@ -204,9 +204,29 @@ public enum HubAdminCommand: Codable, Equatable, Sendable {
     case setAccess(bot: String, person: String?, extended: Bool)
     case setArchived(bot: String, person: String?, archived: Bool)
     case deleteBot(bot: String, person: String?)
+    /// A bot for `person`, who keeps it as if they had made it.
+    case createBot(person: String, HubBotSettings)
+    case editBot(bot: String, person: String?, HubBotSettings)
     case notify(HubNotice)
     /// Usage over a period: everyone's, or one person's.
     case usage(LinkUsageQuery)
+}
+
+/// What the Hub's admin sets on a bot, as typed: its harness as the server's file writes a login, `codex` or
+/// `codex/Work`, and its model and effort by ID or name. Nil keeps what the bot has; a new bot needs a name and a
+/// harness.
+public struct HubBotSettings: Codable, Equatable, Sendable {
+    public var name: String?
+    public var harness: String?
+    public var model: String?
+    public var effort: String?
+    public var description: String?
+
+    public init(name: String? = nil, harness: String? = nil, model: String? = nil, effort: String? = nil, description: String? = nil) {
+        self.name = name; self.harness = harness; self.model = model; self.effort = effort; self.description = description
+    }
+
+    public var isEmpty: Bool { self == HubBotSettings() }
 }
 
 /// What an admin action did: a sentence for people, and the records it listed or changed.
@@ -284,6 +304,21 @@ extension HubAdministration {
             let (bots, agent) = try namedBot(bot, of: whose)
             try bots.adminDelete(agent)
             return HubAdminAnswer(message: "Deleted \(agent.displayName), with its workspace and conversations.")
+        case .createBot(let typed, let settings):
+            let bots = try hubBots()
+            let owner = try person(typed)
+            guard let name = settings.name, settings.harness != nil else { throw LinkError("A new bot needs a name and a harness.") }
+            var draft = LinkBotDraft(name: name, provider: "")
+            let harness = try configure(&draft, with: settings, for: owner)
+            let bot = try bots.adminCreate(draft, for: owner)
+            return HubAdminAnswer(message: "Created \(bot.name) for \(owner.name), on \(Self.login(harness)).", bots: [bot])
+        case .editBot(let typed, let whose, let settings):
+            let (bots, agent) = try namedBot(typed, of: whose)
+            let owner = try bots.adminOwner(of: agent)
+            var draft = try bots.adminDraft(of: agent)
+            let harness = try configure(&draft, with: settings, for: owner)
+            let bot = try bots.adminUpdate(agent, with: draft)
+            return HubAdminAnswer(message: "Saved \(bot.name), \(owner.name)'s bot, on \(Self.login(harness)).", bots: [bot])
         case .usage(let query):
             guard query.from < query.to else { throw LinkError("The period ends before it starts.") }
             return HubAdminAnswer(usage: try await hubBots().usage(query, only: try query.person.map(person)))
@@ -302,6 +337,69 @@ extension HubAdministration {
         try checkHub("Only the Hub itself manages people's bots.")
         guard let bots = link?.bots else { throw LinkError("This Hub keeps no bots.") }
         return bots
+    }
+
+    /// Puts `settings` on `draft`, on a harness and model the owner's plan lends, as their bot editor offers them.
+    /// Returns the harness it runs on.
+    private func configure(_ draft: inout LinkBotDraft, with settings: HubBotSettings, for owner: HubUser) throws -> LinkHarness {
+        guard !owner.isSuspended else { throw LinkError("\(owner.name) is suspended; resume them first.") }
+        let lent = link?.harnesses(for: owner) ?? []
+        let lends = lent.isEmpty ? "" : " It lends \(Self.listed(lent.map(Self.login)))."
+        if let name = settings.name { draft.name = name }
+        if let description = settings.description { draft.publicDescription = description }
+        let harness: LinkHarness
+        if let typed = settings.harness {
+            guard let found = lent.first(where: { NameMatching.same(Self.login($0), typed) }) else {
+                throw LinkError("\(owner.name)'s plan does not lend \(typed).\(lends)")
+            }
+            if found.provider != draft.provider || found.profile != draft.profile {
+                draft.provider = found.provider
+                draft.profile = found.profile
+                // A model, and its effort, belong to a harness.
+                draft.setModel(nil, on: found)
+            }
+            harness = found
+        } else {
+            guard let found = lent.first(where: { $0.provider == draft.provider && $0.profile == draft.profile }) else {
+                throw LinkError("\(owner.name)'s plan no longer lends \(draft.name)'s harness; give it one with --harness.\(lends)")
+            }
+            harness = found
+        }
+        if let typed = settings.model {
+            if let model = harness.models.first(where: { NameMatching.same($0.id, typed) || NameMatching.same($0.name, typed) }) {
+                draft.setModel(model.id, on: harness)
+            } else if harness.restrictsModels {
+                throw LinkError("\(owner.name)'s plan does not lend \(typed) on \(Self.login(harness)). It lends "
+                                + "\(Self.listed(harness.models.map(\.id))).")
+            } else {
+                // A model the Hub does not list yet, as the harness may know more.
+                draft.setModel(typed, on: harness)
+            }
+        } else if harness.restrictsModels, !harness.models.contains(where: { $0.id == draft.model }) {
+            // Only the plan's models may be used, so the bot is not left on the harness's own.
+            draft.setModel(harness.models.first?.id, on: harness)
+        }
+        if let typed = settings.effort {
+            if let model = harness.models.first(where: { $0.id == draft.model }) {
+                guard let effort = model.efforts.first(where: { NameMatching.same($0.id, typed) || NameMatching.same($0.name, typed) }) else {
+                    throw LinkError(model.efforts.isEmpty ? "\(model.name) has no efforts to choose from."
+                                    : "\(model.name) offers the efforts \(Self.listed(model.efforts.map(\.id))).")
+                }
+                draft.reasoningEffort = effort.id
+            } else {
+                draft.reasoningEffort = typed
+            }
+        }
+        return harness
+    }
+
+    /// A harness as the server's file writes a login: `codex`, or `codex/Work`.
+    private static func login(_ harness: LinkHarness) -> String {
+        harness.provider + (harness.profileName.map { "/\($0)" } ?? "")
+    }
+
+    private static func listed(_ items: [String]) -> String {
+        items.count < 2 ? items.joined() : items.dropLast().joined(separator: ", ") + " and " + items.last!
     }
 
     private func namedBot(_ typed: String, of whose: String?) throws -> (HubBots, AgentRecord) {

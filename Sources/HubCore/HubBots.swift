@@ -2446,18 +2446,54 @@ extension HubBots {
     /// Every bot people keep on the Hub, or one person's, for its admin; archived ones only when asked. Bots one of
     /// people's devices runs are their device's, not the Hub's.
     public func everyBot(of person: HubUser? = nil, archived: Bool = false) throws -> [HubBotSummary] {
-        try adminBots(of: person).filter { archived || $0.archivedAt == nil }.map { agent in
-            // As its agent.json says, which it runs with.
-            let settings = (try? repository.loadBotSettings(agentID: agent.id)) ?? BotSettings()
-            var granted = runtime.accessConfiguration
-            granted.apply(settings, for: agent.id)
-            return HubBotSummary(id: agent.id, name: agent.displayName,
-                          owner: access.owner(ofBot: agent.id).flatMap { id in access.users.first { $0.id == id }?.name },
-                          harness: agent.harnessIdentifier, model: agent.modelIdentifier,
-                          access: granted.isExtended(for: agent) ? "extended" : "restricted",
-                          heartbeat: runtime.heartbeatConfiguration.isEnabled && settings.heartbeat != false,
-                          state: runtime.snapshot(for: agent.id).phase.rawValue, archived: agent.archivedAt != nil)
+        try adminBots(of: person).filter { archived || $0.archivedAt == nil }.map(summary)
+    }
+
+    private func summary(_ agent: AgentRecord) -> HubBotSummary {
+        // As its agent.json says, which it runs with.
+        let settings = (try? repository.loadBotSettings(agentID: agent.id)) ?? BotSettings()
+        var granted = runtime.accessConfiguration
+        granted.apply(settings, for: agent.id)
+        return HubBotSummary(id: agent.id, name: agent.displayName,
+                             owner: access.owner(ofBot: agent.id).flatMap { id in access.users.first { $0.id == id }?.name },
+                             harness: agent.harnessIdentifier, model: agent.modelIdentifier,
+                             access: granted.isExtended(for: agent) ? "extended" : "restricted",
+                             heartbeat: runtime.heartbeatConfiguration.isEnabled && settings.heartbeat != false,
+                             state: runtime.snapshot(for: agent.id).phase.rawValue, archived: agent.archivedAt != nil)
+    }
+
+    /// The person a bot is, who the Hub's admin acts for.
+    public func adminOwner(of agent: AgentRecord) throws -> HubUser {
+        guard let owner = access.owner(ofBot: agent.id), let user = access.users.first(where: { $0.id == owner }) else {
+            throw LinkError("\(agent.displayName) is nobody's, so it is not the Hub's to change.")
         }
+        return user
+    }
+
+    /// What a bot is set to, as its owner's bot editor shows it.
+    public func adminDraft(of agent: AgentRecord) throws -> LinkBotDraft {
+        guard let bot = try bot(agent, conversations: try repository.loadConversations()) else { throw LinkError("There is no such bot.") }
+        return bot.draft
+    }
+
+    /// Makes a bot for someone, as they would in the apps.
+    public func adminCreate(_ draft: LinkBotDraft, for user: HubUser) throws -> HubBotSummary {
+        let bot = try create(draft, for: user)
+        guard let agent = try repository.loadAgents().first(where: { $0.id == bot.id }) else {
+            throw LinkError("The bot was created but could not be read back.")
+        }
+        noteAdmin("Created", agent)
+        return summary(agent)
+    }
+
+    /// Saves a bot's settings, as its owner would in the apps; it starts again with them.
+    public func adminUpdate(_ agent: AgentRecord, with draft: LinkBotDraft) throws -> HubBotSummary {
+        _ = try update(agent.id, with: draft, for: try adminOwner(of: agent))
+        guard let saved = try repository.loadAgents().first(where: { $0.id == agent.id }) else {
+            throw LinkError("The bot was saved but could not be read back.")
+        }
+        noteAdmin("Changed", saved)
+        return summary(saved)
     }
 
     /// The bot `typed` names, by ID or by name however it was typed; `person` narrows a name several people's bots

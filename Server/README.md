@@ -181,6 +181,8 @@ port 38415 to the server and set `address` in the file to the name or address th
 
 ```
 sudo -u noodled noodlectl bot
+sudo -u noodled noodlectl bot create Alfred --person Ada --harness codex/Work --model gpt-5-codex
+sudo -u noodled noodlectl bot edit Alfred --person Ada --harness claude-code --effort high
 sudo -u noodled noodlectl bot heartbeat Alfred off --person Ada
 sudo -u noodled noodlectl bot archive Alfred --person Ada
 ```
@@ -188,7 +190,15 @@ sudo -u noodled noodlectl bot archive Alfred --person Ada
 `noodlectl bot` lists every bot people keep on the server, with whose it is, how it runs and
 what it's doing. You can turn a bot's heartbeat off or on, run it in its sandbox or with extended
 access where the server allows it, archive it and bring it back, or delete it, as its owner can
-in Noodle. Name a bot by its name, adding `--person` when several people's bots share it, or by
+in Noodle.
+
+`noodlectl bot create` makes a bot for someone, which is theirs as if they had made it in Noodle.
+`noodlectl bot edit` changes a bot's name, harness, model, effort or description, keeping what you
+don't give, and the bot starts again with the change. Give the harness as the file names a login,
+such as `codex` or `codex/Work`: it must be one the person's plan lends, and so must the model.
+Without `--model`, the bot runs on the harness's default model, or the first model the plan allows.
+
+Name a bot by its name, adding `--person` when several people's bots share it, or by
 its ID. Its owner's devices see the change, and the server's activity log says who made it.
 
 ## Seeing what bots use

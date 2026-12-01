@@ -9,6 +9,14 @@ public enum ServerBotCommand {
                                             state and ID.
                                             --person <name>  Only theirs.
                                             --archived       Archived bots too.
+      bot create <name> --person <name> --harness <login>
+                                            Makes a bot for them, on a login their plan lends, written as in the
+                                            file: codex, or codex/Work.
+                                            --model <model>       Rather than the login's default.
+                                            --effort <effort>     How hard its model thinks.
+                                            --description <text>  What it is for.
+      bot edit <bot>                        Changes what is given and keeps the rest; it starts again with it.
+                                            --name <name>, --harness <login>, and the options of create.
       bot heartbeat <bot> on|off            Wakes the bot to check on its work while idle, or not.
       bot access <bot> restricted|extended  Runs it in its sandbox, or with extended access where allowed. It
                                             starts again with the change.
@@ -22,7 +30,7 @@ public enum ServerBotCommand {
     public static func run(_ arguments: [String], socket: URL, confirm: (String) -> Bool = AdminCommandLine.ask,
                            say: (String) -> Void = { print($0) }, complain: (String) -> Void = AdminCommandLine.complain) -> Int32 {
         AdminCommandLine.run(socket: socket, say: say, complain: complain, parse: { try parse(arguments, confirm: confirm) },
-                             render: { $0.bots.map(table) })
+                             render: { $0.message == nil ? $0.bots.map(table) : nil })
     }
 
     static func parse(_ arguments: [String], confirm: (String) -> Bool) throws -> HubAdminCommand {
@@ -33,6 +41,18 @@ public enum ServerBotCommand {
             let archived = words.flag("--archived")
             _ = try words.exactly(0, "list [--person <name>] [--archived]")
             return .bots(person: person, archived: archived)
+        case "create":
+            let shape = "create <name> --person <name> --harness <login> [--model <model>] [--effort <effort>] [--description <text>]"
+            var settings = try self.settings(&words)
+            guard let person, settings.harness != nil, settings.name == nil else { throw AdminWords.Usage("Use noodlectl bot \(shape).") }
+            settings.name = try words.exactly(1, shape)[0]
+            return .createBot(person: person, settings)
+        case "edit":
+            let shape = "edit <bot> [--name <name>] [--harness <login>] [--model <model>] [--effort <effort>] [--description <text>]"
+            let settings = try self.settings(&words)
+            let bot = try words.exactly(1, shape)[0]
+            guard !settings.isEmpty else { throw AdminWords.Usage("Say what to change: use noodlectl bot \(shape).") }
+            return .editBot(bot: bot, person: person, settings)
         case "heartbeat":
             let shape = "heartbeat <bot> on|off"
             let given = try words.exactly(2, shape)
@@ -54,6 +74,11 @@ public enum ServerBotCommand {
         default:
             throw AdminWords.Usage("noodlectl bot has no command \(words.verb).\n\n\(usage)")
         }
+    }
+
+    private static func settings(_ words: inout AdminWords) throws -> HubBotSettings {
+        HubBotSettings(name: try words.option("--name"), harness: try words.option("--harness"), model: try words.option("--model"),
+                       effort: try words.option("--effort"), description: try words.option("--description"))
     }
 
     /// One line each, aligned, for a person to read.

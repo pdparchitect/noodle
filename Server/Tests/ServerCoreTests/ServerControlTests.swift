@@ -238,6 +238,81 @@ import WinSDK
         XCTAssertEqual(refused, 1, "Nothing is deleted without a yes")
     }
 
+    /// noodlectl bot create makes a bot for someone, and bot edit changes it, as its owner would in the apps: on a
+    /// login and model their plan lends, named as the file names them, and in the activity log.
+    func testTheAdminCreatesAndChangesPeoplesBotsThroughTheServer() async throws {
+        let configuration = try ServerConfiguration(yaml: """
+        name: Test Server
+        data: \(root.appendingPathComponent("Plans").path)
+        harnesses:
+          claude-code: /bin/sh
+          codex:
+            path: /bin/sh
+            profiles: [Work]
+        plans:
+          Family:
+            harnesses: [claude-code, codex/Work]
+            models:
+              codex: [gpt-5-codex]
+        """)
+        let hub = try ServerHub(configuration: configuration, listen: { _, _, _, _ in throw LinkError("not listening") })
+        let ada = try hub.add("Ada", plan: "Family")
+        try hub.add("Bea")
+        let socket = root.appendingPathComponent("plans.sock")
+        let control = ServerControl(hub: hub, socket: socket)
+        try control.start()
+        defer { control.stop() }
+        func run(_ words: [String]) async -> (code: Int32, said: String) {
+            await Task.detached {
+                var said: [String] = []
+                let code = ServerBotCommand.run(words, socket: socket, say: { said.append($0) }, complain: { said.append($0) })
+                return (code, said.joined(separator: "\n"))
+            }.value
+        }
+        func agent(_ name: String) throws -> AgentRecord? { try hub.repository.loadAgents().first { $0.displayName == name } }
+
+        var result = await run(["create", "Alfred", "--harness", "claude-code"])
+        XCTAssertEqual(result.code, 64, result.said)
+        result = await run(["create", "Alfred", "--person", "Bea", "--harness", "claude-code"])
+        XCTAssertEqual(result.said, "Bea's plan does not lend claude-code.")
+        result = await run(["create", "Alfred", "--person", "Ada", "--harness", "codex"])
+        XCTAssertEqual(result.said, "Ada's plan does not lend codex. It lends claude-code and codex/Work.")
+        result = await run(["create", "Alfred", "--person", "Ada", "--harness", "codex/work", "--model", "gpt-4"])
+        XCTAssertEqual(result.said, "Ada's plan does not lend gpt-4 on codex/Work. It lends gpt-5-codex.")
+
+        result = await run(["create", "Alfred", "--person", "Ada", "--harness", "codex/work", "--model", "gpt-5-codex",
+                            "--description", "Butler"])
+        XCTAssertEqual(result.code, 0, result.said)
+        XCTAssertEqual(result.said, "Created Alfred for Ada, on codex/Work.")
+        let alfred = try XCTUnwrap(try agent("Alfred"))
+        XCTAssertEqual(hub.access.owner(ofBot: alfred.id), ada.id)
+        XCTAssertEqual(alfred.harnessIdentifier, "codex")
+        XCTAssertEqual(alfred.modelIdentifier, "gpt-5-codex")
+        XCTAssertEqual(alfred.publicDescription, "Butler")
+        XCTAssertNotNil(try hub.repository.loadAgentHarnessProfile(alfred))
+        XCTAssertEqual(hub.access.log?.entries.last?.what, "Created Ada's bot Alfred")
+
+        result = await run(["edit", "Alfred"])
+        XCTAssertEqual(result.code, 64, result.said)
+        result = await run(["edit", "alfred", "--name", "Jeeves", "--harness", "claude-code"])
+        XCTAssertEqual(result.code, 0, result.said)
+        XCTAssertEqual(result.said, "Saved Jeeves, Ada's bot, on claude-code.")
+        let jeeves = try XCTUnwrap(try agent("Jeeves"))
+        XCTAssertEqual(jeeves.id, alfred.id)
+        XCTAssertEqual(jeeves.harnessIdentifier, "claude-code")
+        XCTAssertNil(jeeves.modelIdentifier, "A new harness starts on its default model")
+        XCTAssertNil(try hub.repository.loadAgentHarnessProfile(jeeves))
+        XCTAssertEqual(jeeves.publicDescription, "Butler", "What is not given stays")
+        XCTAssertEqual(hub.access.log?.entries.last?.what, "Changed Ada's bot Jeeves")
+
+        AdminCommandLine.json = true
+        defer { AdminCommandLine.json = false }
+        result = await run(["create", "Wooster", "--person", "Ada", "--harness", "claude-code"])
+        XCTAssertEqual(result.code, 0, result.said)
+        let created = try JSONDecoder().decode(HubAdminAnswer.self, from: Data(result.said.utf8))
+        XCTAssertEqual(created.bots?.map(\.name), ["Wooster"], "A script gets the bot it made, with its ID")
+    }
+
     /// noodlectl notify tells people in their conversations, as the Hub's own line, and wakes their bots with it as
     /// the admin's notice; it says who it is for, and is in the activity log.
     func testTheAdminsNoticeReachesPeopleInTheirConversationsAndWakesTheirBots() async throws {

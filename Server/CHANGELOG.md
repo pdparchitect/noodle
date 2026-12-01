@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- `noodlectl bot create` makes a bot for someone on a login and model their plan lends, written as in `noodled.yaml`, such as `--harness codex/Work`, and `noodlectl bot edit` changes a bot's name, harness, model, effort or description, as its owner can in Noodle. Each is in the activity log, and the owner's devices see the new bot or the change.
+
 ## [0.8.0] - 2026-12-01
 
 ### Added
