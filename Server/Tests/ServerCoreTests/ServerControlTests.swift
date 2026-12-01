@@ -16,7 +16,7 @@ import WinSDK
 
     override func setUp() async throws {
         // Socket paths are short everywhere; the temporary folder on a Mac is not.
-        root = URL(fileURLWithPath: "/tmp/nd-\(UUID().uuidString.prefix(8))")
+        root = URL(fileURLWithPath: "/tmp/nd-\(Foundation.UUID().uuidString.prefix(8))")
         let configuration = try ServerConfiguration(yaml: """
         name: Test Server
         data: \(root.path)
@@ -96,7 +96,7 @@ import WinSDK
 
     /// The running server lists each login the file names, with what it knows of their usage.
     func testTheRunningServerListsItsLogins() async throws {
-        let other = URL(fileURLWithPath: "/tmp/nd-\(UUID().uuidString.prefix(8))")
+        let other = URL(fileURLWithPath: "/tmp/nd-\(Foundation.UUID().uuidString.prefix(8))")
         addTeardownBlock { try? FileManager.default.removeItem(at: other) }
         let configuration = try ServerConfiguration(yaml: """
         data: \(other.path)
@@ -121,7 +121,7 @@ import WinSDK
     /// noodlectl tells the running server when someone signs in to one of its logins, so bots waiting on it start
     /// again; a login the file does not name is refused.
     func testTheServerHearsOfASignIn() async throws {
-        let other = URL(fileURLWithPath: "/tmp/nd-\(UUID().uuidString.prefix(8))")
+        let other = URL(fileURLWithPath: "/tmp/nd-\(Foundation.UUID().uuidString.prefix(8))")
         addTeardownBlock { try? FileManager.default.removeItem(at: other) }
         let configuration = try ServerConfiguration(yaml: "data: \(other.path)\nharnesses:\n  codex: { path: /bin/sh, profiles: [Work] }\n")
         let hub = try ServerHub(configuration: configuration, listen: { _, _, _, _ in throw LinkError("not listening") })
@@ -150,7 +150,7 @@ import WinSDK
                 return (code, said.joined(separator: "\n"))
             }.value
         }
-        let id = UUID()
+        let id = Foundation.UUID()
         var result = await run(["add", "Bea", "--admin", "--id", id.uuidString])
         XCTAssertEqual(result.code, 0, result.said)
         XCTAssertEqual(result.said, "Added Bea.")
@@ -340,7 +340,7 @@ import WinSDK
         XCTAssertEqual(people.first?["name"] as? String, "Ada")
         XCTAssertEqual(Set(people.first?.keys.map { $0 } ?? []), ["id", "name", "plan", "isAdmin", "isSuspended", "canPairDevices", "devices", "bots"])
 
-        let elsewhere = URL(fileURLWithPath: "/tmp/nd-\(UUID().uuidString.prefix(8))/noodled.sock")
+        let elsewhere = URL(fileURLWithPath: "/tmp/nd-\(Foundation.UUID().uuidString.prefix(8))/noodled.sock")
         let offline = await Task.detached { ServerPeopleCommand.run([], socket: elsewhere, say: { _ in }, complain: { _ in }) }.value
         XCTAssertEqual(offline, 69)
         let misused = await Task.detached { ServerPeopleCommand.run(["promote"], socket: socket, say: { _ in }, complain: { _ in }) }.value
@@ -357,7 +357,7 @@ import WinSDK
     }
 
     func testAskingWhenTheServerIsNotRunningSaysSo() async {
-        let elsewhere = URL(fileURLWithPath: "/tmp/nd-\(UUID().uuidString.prefix(8))/noodled.sock")
+        let elsewhere = URL(fileURLWithPath: "/tmp/nd-\(Foundation.UUID().uuidString.prefix(8))/noodled.sock")
         do {
             _ = try await invite("Ada", socket: elsewhere)
             XCTFail("an invitation came from nowhere")
