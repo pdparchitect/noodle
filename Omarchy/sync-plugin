@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Copies the Noodle plugin in this checkout into Omarchy's plugins folder.
+# With --watch it copies it again after every change, and the shell reloads it.
+#
+# Each copy goes to a folder of a new name, noodle-<time>. The shell keeps the
+# QML it compiled for a path, and reloads a changed plugin from the same path,
+# so only a new path brings in the changed QML. It finds a plugin by the id in
+# its manifest, never by its folder's name.
+set -euo pipefail
+
+plugin=$(cd "$(dirname "$0")/noodle" && pwd)
+plugins="$HOME/.config/omarchy/plugins"
+
+sync() {
+  local next="$plugins/noodle-$(date +%s%N)"
+  # Built out of sight: the shell skips folders whose names start with a dot.
+  local stage="$plugins/.noodle-stage"
+  rm -rf "$stage"
+  cp -a "$plugin/." "$stage/"
+  # The old copy goes first, so two plugins never claim the id at once.
+  rm -rf "$plugins"/noodle "$plugins"/noodle-[0-9]*
+  mv "$stage" "$next"
+}
+
+sync
+[[ ${1:-} == --watch ]] || exit 0
+
+inotifywait -m -r -q -e close_write,create,delete,move --format x "$plugin" |
+  while read -r _; do
+    # A save arrives as several events; copy once they stop.
+    while read -r -t 0.3 _; do :; done
+    sync
+  done

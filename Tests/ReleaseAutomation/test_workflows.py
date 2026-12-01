@@ -107,22 +107,22 @@ class WorkflowTests(unittest.TestCase):
             'needs.versions.outputs.any': 'true', 'needs.checks.result': 'success',
             'needs.workflow-lint.result': 'success',
             'needs.test-noodle-macos27.result': 'success',
-            **{f'needs.test-{p}.result': 'success' for p in ['noodle', 'shared', 'computer', 'applet', 'applet-rendering', 'browser', 'hub', 'mobile', 'bridge', 'terminal', 'terminal-linux', 'terminal-windows', 'server', 'server-linux', 'server-windows']},
-            **{f'needs.versions.outputs.{p}': 'true' for p in ['noodle', 'computer', 'applet', 'browser', 'hub', 'mobile', 'terminal', 'server', 'images']},
-            **{f'needs.prepare-{p}.result': 'success' for p in ['noodle', 'computer', 'applet', 'browser', 'hub', 'mobile', 'terminal', 'server', 'images']},
+            **{f'needs.test-{p}.result': 'success' for p in ['noodle', 'shared', 'computer', 'applet', 'applet-rendering', 'browser', 'hub', 'mobile', 'bridge', 'terminal', 'terminal-linux', 'terminal-windows', 'server', 'server-linux', 'server-windows', 'omarchy']},
+            **{f'needs.versions.outputs.{p}': 'true' for p in ['noodle', 'computer', 'applet', 'browser', 'hub', 'mobile', 'terminal', 'server', 'omarchy', 'images']},
+            **{f'needs.prepare-{p}.result': 'success' for p in ['noodle', 'computer', 'applet', 'browser', 'hub', 'mobile', 'terminal', 'server', 'omarchy', 'images']},
         }
 
     def test_tag_gate_blocks_failed_cancelled_or_skipped_selected_products(self):
         gate = self.jobs['tag']['if']
-        for selected in itertools.product([False, True], repeat=9):
+        for selected in itertools.product([False, True], repeat=10):
             if not any(selected):
                 continue
             values = self.base()
-            for product, active in zip(['noodle', 'computer', 'applet', 'browser', 'hub', 'mobile', 'terminal', 'server', 'images'], selected):
+            for product, active in zip(['noodle', 'computer', 'applet', 'browser', 'hub', 'mobile', 'terminal', 'server', 'omarchy', 'images'], selected):
                 values[f'needs.versions.outputs.{product}'] = str(active).lower()
                 values[f'needs.prepare-{product}.result'] = 'success' if active else 'skipped'
             self.assertTrue(condition(gate, values))
-            for product, active in zip(['noodle', 'computer', 'applet', 'browser', 'hub', 'mobile', 'terminal', 'server', 'images'], selected):
+            for product, active in zip(['noodle', 'computer', 'applet', 'browser', 'hub', 'mobile', 'terminal', 'server', 'omarchy', 'images'], selected):
                 if active:
                     for failure in ['failure', 'cancelled', 'skipped']:
                         self.assertFalse(condition(gate, {**values, f'needs.prepare-{product}.result': failure}))
@@ -205,6 +205,11 @@ class WorkflowTests(unittest.TestCase):
         for result in ['failure', 'cancelled', 'skipped']:
             self.assertFalse(condition(server['if'], {**values, 'needs.tag.result': result}))
         self.assertFalse(condition(server['if'], {**values, 'needs.versions.outputs.server': 'false'}))
+        omarchy = self.jobs['publish-omarchy']
+        self.assertTrue(condition(omarchy['if'], values))
+        for result in ['failure', 'cancelled', 'skipped']:
+            self.assertFalse(condition(omarchy['if'], {**values, 'needs.tag.result': result}))
+        self.assertFalse(condition(omarchy['if'], {**values, 'needs.versions.outputs.omarchy': 'false'}))
 
     def test_suites_run_independently_of_version_changes(self):
         # Only scripts/ci-scope.py's suites decide whether a suite runs; it runs them all for a release. Release
@@ -311,10 +316,10 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn('always()', complete['if'])
         step = complete['steps'][0]
         source = step['run'].split("\n", 1)[1].rsplit("\nPY", 1)[0]
-        for selected in [['noodle'], ['computer', 'images'], ['applet'], ['browser'], ['hub'], ['mobile'], ['terminal'], ['server'], ['noodle', 'applet', 'browser', 'hub', 'mobile', 'terminal', 'server'], ['images']]:
+        for selected in [['noodle'], ['computer', 'images'], ['applet'], ['browser'], ['hub'], ['mobile'], ['terminal'], ['server'], ['omarchy'], ['noodle', 'applet', 'browser', 'hub', 'mobile', 'terminal', 'server', 'omarchy'], ['images']]:
             environment = {**os.environ, 'RELEASE_PRODUCTS': json.dumps(selected),
                            **{p.upper() + '_RESULT': 'success' if p in selected else 'skipped'
-                              for p in ['noodle', 'computer', 'applet', 'browser', 'hub', 'mobile', 'terminal', 'server', 'images']}}
+                              for p in ['noodle', 'computer', 'applet', 'browser', 'hub', 'mobile', 'terminal', 'server', 'omarchy', 'images']}}
             passed = subprocess.run(['python3', '-c', source], env=environment, capture_output=True)
             self.assertEqual(passed.returncode, 0, passed.stderr)
             for product in selected:
@@ -383,14 +388,14 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(self.jobs['prepare-server'].get('secrets'), 'inherit')
 
     def test_preparation_is_read_only_and_publication_uses_artifacts(self):
-        for name in ['prepare-noodle-release.yml', 'computer-release.yml', 'applet-release.yml', 'browser-release.yml', 'hub-release.yml', 'mobile-release.yml', 'terminal-release.yml', 'server-release.yml', 'computer-images.yml']:
+        for name in ['prepare-noodle-release.yml', 'computer-release.yml', 'applet-release.yml', 'browser-release.yml', 'hub-release.yml', 'mobile-release.yml', 'terminal-release.yml', 'server-release.yml', 'omarchy-release.yml', 'computer-images.yml']:
             prepare = workflow(name)
             self.assertEqual(prepare['permissions'], {'contents': 'read'})
             rendered = json.dumps(prepare)
             for write in ['gh release create', 'docker push', 'git push']:
                 self.assertNotIn(write, rendered)
             self.assertIn('actions/upload-artifact@v6', rendered)
-        for job in ['publish-noodle', 'publish-computer', 'publish-applet', 'publish-browser', 'publish-hub', 'publish-mobile', 'publish-terminal', 'publish-server', 'publish-images']:
+        for job in ['publish-noodle', 'publish-computer', 'publish-applet', 'publish-browser', 'publish-hub', 'publish-mobile', 'publish-terminal', 'publish-server', 'publish-omarchy', 'publish-images']:
             self.assertIn('tag', self.jobs[job]['needs'])
             self.assertIn('actions/download-artifact@v7', json.dumps(self.jobs[job]))
 
@@ -458,12 +463,12 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(triggers['push']['branches'], ['main'])
         self.assertNotIn('tags', triggers['push'])
         self.assertIn('workflow_dispatch', triggers)
-        for name in ['prepare-noodle-release.yml', 'computer-release.yml', 'applet-release.yml', 'browser-release.yml', 'hub-release.yml', 'mobile-release.yml', 'terminal-release.yml', 'server-release.yml', 'computer-images.yml']:
+        for name in ['prepare-noodle-release.yml', 'computer-release.yml', 'applet-release.yml', 'browser-release.yml', 'hub-release.yml', 'mobile-release.yml', 'terminal-release.yml', 'server-release.yml', 'omarchy-release.yml', 'computer-images.yml']:
             child = workflow(name)
             self.assertNotIn('push', child.get('on', child.get('true')))
         self.assertEqual(self.jobs['tag']['needs'], [
-            'versions', 'workflow-lint', 'checks', 'test-noodle', 'test-shared', 'test-noodle-macos27', 'test-computer', 'test-applet', 'test-applet-rendering', 'test-browser', 'test-hub', 'test-mobile', 'test-bridge', 'test-terminal', 'test-terminal-linux', 'test-terminal-windows', 'test-server', 'test-server-linux', 'test-server-windows',
-            'prepare-noodle', 'prepare-computer', 'prepare-applet', 'prepare-browser', 'prepare-hub', 'prepare-mobile', 'prepare-terminal', 'prepare-server', 'prepare-images'])
+            'versions', 'workflow-lint', 'checks', 'test-noodle', 'test-shared', 'test-noodle-macos27', 'test-computer', 'test-applet', 'test-applet-rendering', 'test-browser', 'test-hub', 'test-mobile', 'test-bridge', 'test-terminal', 'test-terminal-linux', 'test-terminal-windows', 'test-server', 'test-server-linux', 'test-server-windows', 'test-omarchy',
+            'prepare-noodle', 'prepare-computer', 'prepare-applet', 'prepare-browser', 'prepare-hub', 'prepare-mobile', 'prepare-terminal', 'prepare-server', 'prepare-omarchy', 'prepare-images'])
 
     def test_documentation_only_changes_skip_app_ci_but_release_inputs_do_not(self):
         triggers = self.flow.get('on', self.flow.get('true'))
@@ -935,6 +940,9 @@ class PathScopeTests(unittest.TestCase):
              ['checks', 'noodle', 'shared', 'noodle-macos27', 'computer', 'bridge', 'browser', 'hub', 'server', 'server-linux', 'server-windows']),
             (['Shared/HubLink/Sources/HubLink/Pairing.swift'], ['checks', 'noodle', 'shared', 'noodle-macos27', 'hub', 'mobile', 'terminal', 'terminal-linux', 'terminal-windows', 'server', 'server-linux', 'server-windows']),
             (['Terminal/Sources/NoodleTerminal/App.swift', 'Terminal/Package.swift'], ['checks', 'terminal', 'terminal-linux', 'terminal-windows']),
+            # The Omarchy plugin is QML and JavaScript that no Swift package builds; its own suite tests it.
+            (['Omarchy/noodle/Panel.qml', 'Omarchy/Tests/model.test.mjs', 'Omarchy/VERSION'], ['checks', 'omarchy']),
+            (['scripts/package-omarchy-release.sh'], ['checks', 'omarchy']),
             (['Shared/Patch/Sources/NoodlePatch/Patch.swift'], ['checks', 'noodle', 'shared', 'noodle-macos27', 'hub', 'mobile', 'server', 'server-linux', 'server-windows']),
             (['Computer/Bridge/Sources/ComputerBridge/Bridge.swift'],
              ['checks', 'noodle', 'noodle-macos27', 'computer', 'bridge', 'hub', 'server', 'server-linux', 'server-windows']),
@@ -943,9 +951,9 @@ class PathScopeTests(unittest.TestCase):
             (['Browser/BrowserProtocol/Sources/BrowserBridge/Bridge.swift'],
              ['checks', 'noodle', 'noodle-macos27', 'browser', 'hub', 'server', 'server-linux', 'server-windows']),
             (['Shared/SettingsUI/Sources/NoodleSettingsUI/Window.swift'],
-             [suite for suite in self.everything if suite not in ['mobile', 'terminal', 'terminal-linux', 'terminal-windows']]),
-            # Every protocol is built on the live views.
-            (['Shared/Surface/Sources/NoodleSurface/Surface.swift'], self.everything),
+             [suite for suite in self.everything if suite not in ['mobile', 'terminal', 'terminal-linux', 'terminal-windows', 'omarchy']]),
+            # Every protocol is built on the live views; only the Omarchy plugin, no Swift, is apart.
+            (['Shared/Surface/Sources/NoodleSurface/Surface.swift'], [suite for suite in self.everything if suite != 'omarchy']),
             (['scripts/mobile.sh'], ['checks', 'mobile']),
             (['scripts/build-mlx-metal.sh'], ['checks', 'noodle-macos27']),
             (['Mobile/Sources/NoodleMobile/Chat.swift', 'Browser/Sources/NoodleBrowser/Tabs.swift'],

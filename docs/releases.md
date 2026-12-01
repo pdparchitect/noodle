@@ -16,6 +16,7 @@ Each product has its own version and changelog:
 | Mobile | `Mobile/VERSION` | `Mobile/CHANGELOG.md` | `mobile-vX.Y.Z` |
 | Terminal | `Terminal/VERSION` | `Terminal/CHANGELOG.md` | `terminal-vX.Y.Z` |
 | Server | `Server/VERSION` | `Server/CHANGELOG.md` | `server-vX.Y.Z` |
+| Noodle for Omarchy | `Omarchy/VERSION` | `Omarchy/CHANGELOG.md` | `omarchy-vX.Y.Z` |
 | Images | `Computer/Images/VERSION` | `Computer/Images/CHANGELOG.md` | `computer-images-vX.Y.Z` |
 
 1. Set the product's version to an unused, higher `X.Y.Z`.
@@ -33,6 +34,8 @@ remains in development until its first dated version section is prepared. PRs va
 See [Computer releases](../Computer/RELEASING.md), [Applet releases](../Applet/RELEASING.md), [Browser releases](../Browser/RELEASING.md), and [Hub releases](../Hub/RELEASING.md)
 for their separate download channels, and [image releases](../Computer/RELEASING.md#computer-images) for registry checks.
 Pion, incubating, is none of these products: it releases on its own through **Release Pion**; see [Pion releases](../Incubator/Pion/RELEASING.md).
+Noodle for Omarchy is one `Noodle-Omarchy.tar.gz` of the plugin's folder, on the `omarchy-latest` channel; its
+plugin manifest's version must match `Omarchy/VERSION`, or packing refuses it.
 Mobile has no download: each release goes to TestFlight, and anyone can join the beta from the [public link](https://testflight.apple.com/join/wYKkNSP9).
 Mobile is tested and built on the `xcode-27` image too, since it uses iOS 27 features.
 Once the whole release succeeds, the build joins the External group and goes to beta review, and

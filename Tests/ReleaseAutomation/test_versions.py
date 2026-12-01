@@ -204,6 +204,12 @@ class VersionTests(unittest.TestCase):
             f'[Download ZIP for Apple silicon]({base}-macos-arm64.zip) · '
             f'Linux on [arm64]({base}-linux-arm64.tar.gz) · [x86_64]({base}-linux-x86_64.tar.gz) · '
             f'Windows on [arm64]({base}-windows-arm64.zip) · [x86_64]({base}-windows-x86_64.zip)\n\n- A release change.\n')
+        # The Omarchy plugin is one archive for every machine, unpacked into Omarchy's plugins folder.
+        self.write_version('omarchy', '1.2.3', body='- A release change.')
+        result = run('python3', 'scripts/release-versions.py', 'notes', 'omarchy', cwd=self.root)
+        self.assertEqual(result.stdout,
+            '[Download](https://github.com/pdparchitect/noodle/releases/download/omarchy-v1.2.3/Noodle-Omarchy.tar.gz)'
+            '\n\n- A release change.\n')
         # Container images and the phone app have no macOS app installer.
         for product in ['images', 'mobile']:
             with self.subTest(product=product):

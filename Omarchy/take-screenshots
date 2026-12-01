@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Takes the README's pictures of the Noodle panel, one per tab, with made-up
+# data and the current Omarchy theme, into .github/readme/omarchy-<tab>.png.
+# Runs on an Omarchy machine; nothing shows on screen.
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+out=$(cd "$here/.." && pwd)/.github/readme
+shell=${OMARCHY_PATH:-/usr/share/omarchy}/shell
+
+# Quickshell finds qs.Commons and the plugin beside the shell file.
+config=$(mktemp -d)
+trap 'rm -rf "$config"' EXIT
+cp "$here/Screenshots/shell.qml" "$config/"
+ln -s "$shell/Commons" "$config/Commons"
+ln -s "$shell/Ui" "$config/Ui"
+cp -a "$here/noodle" "$config/noodle"
+
+mkdir -p "$out"
+for tab in bots computers usage; do
+  NOODLE_TAB=$tab NOODLE_SHOT="$out/omarchy-$tab.png" QT_QPA_PLATFORM=offscreen QT_SCALE_FACTOR=2 \
+    timeout 30 quickshell -p "$config/shell.qml" >/dev/null 2>&1 || true
+  [[ -s $out/omarchy-$tab.png ]] || { echo "take-screenshots: no picture of the $tab tab" >&2; exit 1; }
+  echo "$out/omarchy-$tab.png"
+done

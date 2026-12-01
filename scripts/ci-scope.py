@@ -46,6 +46,8 @@ SUITES = {
     "server-windows": (["", "Shared/HubLink", "Shared/Surface", "Shared/WindowsPOSIX", "Server"],
                        ["scripts/test-server-windows.ps1", "scripts/install-swift-windows.ps1", "scripts/fetch-msquic-windows.ps1",
                         "scripts/windows-common.ps1"]),
+    # The Omarchy plugin: QML and JavaScript no Swift package builds, tested and packed by its own job.
+    "omarchy": ([], ["scripts/package-omarchy-release.sh"]),
 }
 EVERYTHING = ["checks", *SUITES]
 # The same files the workflow's trigger leaves out: they never start a run, so they never widen one.
@@ -55,6 +57,8 @@ EVERYWHERE = [".github/", "Tests/ReleaseAutomation/", "Tests/CoverageReporting/"
 # Folders no suite builds: their own workflows test them (embed.yml for the Embed Worker), or nothing yet (the
 # Windows app, built by hand on Windows until it has a job), so here they need only the checks.
 SEPARATE = ["Embed/", "Windows/"]
+# Folders outside every package that one suite owns whole.
+FOLDERS = {"Omarchy/": "omarchy"}
 # What the root package owns outside the other packages. Anything else at the top runs every suite.
 ROOT_FILES = ["Sources/", "Tests/", "Tools/", "Support/", "Enterprise/", "Package.swift", "Package.resolved", "Project.swift",
               "Tuist.swift", "VERSION"]
@@ -124,6 +128,10 @@ def affected(paths, nodes=None):
         extra = {suite for suite, (_, files) in SUITES.items() if path in files}
         if extra:
             selected |= extra
+            continue
+        folder = next((suite for prefix, suite in FOLDERS.items() if path.startswith(prefix)), None)
+        if folder:
+            selected.add(folder)
             continue
         if any(path.startswith(prefix) for prefix in EVERYWHERE):
             return list(EVERYTHING)
