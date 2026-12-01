@@ -81,12 +81,14 @@ struct SheetDescriptionField: View {
     }
 }
 
-/// A bot's backstory or instructions: a fixed-height editor, titled above and explained beneath.
+/// A bot's backstory or instructions, or another note where Return starts a new line: a fixed-height editor, titled above
+/// and explained beneath.
 struct SheetInstructionsEditor: View {
     let title: String
     @Binding var text: String
     var prompt = ""
     var footnote: String?
+    var height: CGFloat = 160
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -107,7 +109,7 @@ struct SheetInstructionsEditor: View {
                         .allowsHitTesting(false)
                 }
             }
-            .frame(height: 160)
+            .frame(height: height)
             if let footnote { Text(footnote).font(.caption).foregroundStyle(.secondary) }
         }
     }

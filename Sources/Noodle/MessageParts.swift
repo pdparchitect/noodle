@@ -53,6 +53,8 @@ struct MessageDeliveryLabel: View {
     private(set) static var linkScans = 0
     private(set) static var transcriptRows = 0
     private(set) static var firstTranscriptRow: UUID?
+    /// The messages whose rows are in view.
+    private(set) static var shownMessages: Set<UUID> = []
     static func bubbleBody() {
         #if DEBUG
         bubbleBodies += 1
@@ -62,6 +64,11 @@ struct MessageDeliveryLabel: View {
         #if DEBUG
         transcriptRows = messages.count
         firstTranscriptRow = messages.first?.id
+        #endif
+    }
+    static func shows(_ message: UUID, _ shown: Bool) {
+        #if DEBUG
+        if shown { shownMessages.insert(message) } else { shownMessages.remove(message) }
         #endif
     }
     static func linkScan() {

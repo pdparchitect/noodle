@@ -23,6 +23,8 @@ private struct TranscriptGeometry: Equatable {
 private final class TranscriptViewportRecorder {
     var viewport: TranscriptViewport
     var lastUserViewport: TranscriptViewport?
+    /// Whether the last scroll asked for anchored its row at the leading side rather than the middle.
+    var anchorsLeading = false
     init(_ viewport: TranscriptViewport) { self.viewport = viewport }
 }
 
@@ -140,7 +142,7 @@ struct TranscriptScrollView<Content: View>: View {
             // into itself. Leave gestures and bottom-following to native scrolling.
             guard didRestoreInitialViewport, oldSize.width > 0, oldSize != newSize, !followsLatest, !userIsScrolling,
                   let target = position.viewID(type: TranscriptScrollTarget.self) else { return }
-            position.scrollTo(id: target, anchor: .top)
+            scroll(to: target, at: .top)
         }
         .defaultScrollAnchor(initialViewport.isAtBottom ? .bottom : .top, for: .initialOffset)
         .defaultScrollAnchor(followsLatest ? .bottom : .top, for: .sizeChanges)
@@ -154,7 +156,8 @@ struct TranscriptScrollView<Content: View>: View {
             didRestoreInitialViewport = true
             let target = initialViewport.isAtBottom ? TranscriptScrollTarget.bottom
                 : initialViewport.messageID.map(TranscriptScrollTarget.message) ?? .start
-            position.scrollTo(id: target, anchor: initialViewport.isAtBottom ? .bottom : .top)
+            // The position already names this row, so only a new request scrolls.
+            scroll(to: target, at: initialViewport.isAtBottom ? .bottom : .top)
         }
         .onScrollGeometryChange(for: TranscriptGeometry.self) { geometry in
             let metrics = TranscriptScrollMetrics(
@@ -222,7 +225,7 @@ struct TranscriptScrollView<Content: View>: View {
                 saveViewport(latest)
             }
             if followsLatest && !userIsScrolling {
-                position.scrollTo(id: TranscriptScrollTarget.bottom, anchor: .bottom)
+                scroll(to: .bottom, at: .bottom)
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .revealTranscriptMessage)) { notification in
@@ -233,8 +236,8 @@ struct TranscriptScrollView<Content: View>: View {
             followsLatest = id == lastMessageID
             Task { @MainActor in
                 await Task.yield()
-                if followsLatest { position.scrollTo(id: TranscriptScrollTarget.bottom, anchor: .bottom) }
-                else { position.scrollTo(id: TranscriptScrollTarget.message(id), anchor: .top) }
+                if followsLatest { scroll(to: .bottom, at: .bottom) }
+                else { scroll(to: .message(id), at: .top) }
             }
         }
         .onDisappear { saveLastUserViewport() }
@@ -270,7 +273,17 @@ struct TranscriptScrollView<Content: View>: View {
         let latest = TranscriptViewport(offset: viewportRecorder.viewport.offset, isAtBottom: true)
         viewportRecorder.lastUserViewport = latest
         saveViewport(latest)
-        withAnimation { position.scrollTo(id: TranscriptScrollTarget.bottom, anchor: .bottom) }
+        withAnimation { scroll(to: .bottom, at: .bottom) }
+    }
+
+    /// Scrolls a row to the top or bottom of the transcript, even when the position already names it. SwiftUI scrolls
+    /// only when the position changes, and until the person scrolls it holds the row last asked for, so asking for the
+    /// end again did nothing: an opening transcript stayed wherever its first layout, on estimated row heights, left
+    /// it, short of its end or past the rows it had built, showing nothing until scrolled. Each request alternates the
+    /// anchor's horizontal half, which moves nothing in a transcript that only scrolls vertically.
+    private func scroll(to target: TranscriptScrollTarget, at edge: VerticalEdge) {
+        viewportRecorder.anchorsLeading.toggle()
+        position.scrollTo(id: target, anchor: UnitPoint(x: viewportRecorder.anchorsLeading ? 0 : 0.5, y: edge == .top ? 0 : 1))
     }
 
     private func readingViewport() -> TranscriptViewport {
