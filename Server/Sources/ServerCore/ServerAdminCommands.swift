@@ -104,12 +104,15 @@ public enum ServerAdminCommands {
             say("\(provider.rawValue) is not one of the harnesses in \(file.path).")
             return 1
         }
-        // Logins signed in by another account, such as root, would be out of the server's reach.
+        // Logins signed in by another account, such as root, would be out of the server's reach. On Windows the
+        // server's data is always the account's own that runs it.
+        #if !os(Windows)
         if let owner = (try? FileManager.default.attributesOfItem(atPath: configuration.data.path))?[.ownerAccountID] as? NSNumber,
            owner.uint32Value != getuid() {
             say("Sign in as the account noodled runs as, which owns \(configuration.data.path), such as: sudo -u noodled noodlectl harness login \(name)")
             return 1
         }
+        #endif
         do {
             let logins = ServerLogins(configuration: configuration, profiles: HarnessProfileStore(root: configuration.data))
             let login = try logins.login(provider, profile: target.profile)
