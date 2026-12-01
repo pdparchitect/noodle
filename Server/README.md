@@ -185,14 +185,13 @@ sudo -u noodled noodlectl bot create Alfred --person Ada --harness codex/Work --
 sudo -u noodled noodlectl bot edit Alfred --person Ada --harness claude-code --effort high
 sudo -u noodled noodlectl bot transfer Alfred Bea --person Ada
 sudo -u noodled noodlectl bot heartbeat Alfred off --person Ada
-sudo -u noodled noodlectl bot mixed-groups Alfred on --person Ada
 sudo -u noodled noodlectl bot archive Alfred --person Ada
 ```
 
 `noodlectl bot` lists every bot people keep on the server, with whose it is, how it runs and
 what it's doing. You can turn a bot's heartbeat off or on, run it in its sandbox or with extended
-access where the server allows it, let it into groups with bots on other machines, archive it and
-bring it back, or delete it, as its owner can in Noodle.
+access where the server allows it, archive it and bring it back, or delete it, as its owner can
+in Noodle.
 
 `noodlectl bot create` makes a bot for someone, which is theirs as if they had made it in Noodle.
 `noodlectl bot edit` changes a bot's name, harness, model, effort or description, keeping what you

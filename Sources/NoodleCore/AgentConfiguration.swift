@@ -24,16 +24,12 @@ public struct BotSettings: Codable, Equatable, Sendable {
     public var unsandboxedHarnesses: [String]?
     /// The harnesses whose account apps it may use.
     public var accountApps: [String]?
-    /// True: it may be in groups with bots that run on other machines, which can ask it to do things within its access.
-    public var mixedGroups: Bool?
 
-    public init(heartbeat: Bool? = nil, extendedAccess: Bool? = nil, unsandboxedHarnesses: [String]? = nil, accountApps: [String]? = nil,
-                mixedGroups: Bool? = nil) {
+    public init(heartbeat: Bool? = nil, extendedAccess: Bool? = nil, unsandboxedHarnesses: [String]? = nil, accountApps: [String]? = nil) {
         self.heartbeat = heartbeat
         self.extendedAccess = extendedAccess
         self.unsandboxedHarnesses = unsandboxedHarnesses
         self.accountApps = accountApps
-        self.mixedGroups = mixedGroups
     }
 
     /// Only what differs from the default is written.

@@ -23,7 +23,6 @@ public enum ServerBotCommand {
                                             --harness <login>, --model, --effort  As for create, where their
                                             plan does not lend what it runs on.
       bot heartbeat <bot> on|off            Wakes the bot to check on its work while idle, or not.
-      bot mixed-groups <bot> on|off         Lets the bot be in groups with bots on other machines, or not.
       bot access <bot> restricted|extended  Runs it in its sandbox, or with extended access where allowed. It
                                             starts again with the change.
       bot archive <bot>                     Archives it, keeping everything; unarchive brings it back.
@@ -75,10 +74,6 @@ public enum ServerBotCommand {
             let shape = "heartbeat <bot> on|off"
             let given = try words.exactly(2, shape)
             return .setHeartbeat(bot: given[0], person: person, on: try words.choice(given[1], ["on": true, "off": false], shape))
-        case "mixed-groups":
-            let shape = "mixed-groups <bot> on|off"
-            let given = try words.exactly(2, shape)
-            return .setMixedGroups(bot: given[0], person: person, on: try words.choice(given[1], ["on": true, "off": false], shape))
         case "access":
             let shape = "access <bot> restricted|extended"
             let given = try words.exactly(2, shape)

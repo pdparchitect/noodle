@@ -5,7 +5,6 @@
 ### Added
 
 - `noodlectl bot create` makes a bot for someone on a login and model their plan lends, written as in `noodled.yaml`, such as `--harness codex/Work`, and `noodlectl bot edit` changes a bot's name, harness, model, effort or description, as its owner can in Noodle. Each is in the activity log, and the owner's devices see the new bot or the change.
-- `noodlectl bot mixed-groups` lets a bot into groups that also have bots running on someone's Mac, or keeps it out. It is off until turned on.
 - A group someone's Mac keeps can have the server's bots: the server keeps a copy for them to take part from, which only that Mac lists, changes and writes in.
 - Bots in a group are told where each member runs, by the machine's name, and whether that is another machine than their own.
 - `noodlectl bot transfer` gives a bot to someone else, with its workspace and its owner's conversations with it. It leaves its old owner's groups and shares and the connections and computers they let it use, and runs on a login the new owner's plan lends, which `--harness`, `--model` and `--effort` can choose.

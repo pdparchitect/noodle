@@ -748,7 +748,6 @@ import Observation
                 continue
             }
             guard let agent = try ownAgents().first(where: { $0.id == id }) else { throw LinkError("A bot in this group is not on this Hub.") }
-            try Self.checkMixing(agent, in: repository)
             guard hostsGroupMembers else {
                 throw LinkError("\(pairing.hub?.name ?? "This Noodle Hub") cannot have \(agent.displayName) in its groups. Update Noodle Hub.")
             }
@@ -756,12 +755,6 @@ import Observation
             remote.append(id)
         }
         return remote
-    }
-
-    /// One of this Mac's own bots joins a group with bots on other machines only once its owner allowed it.
-    public static func checkMixing(_ agent: AgentRecord, in repository: WorkspaceRepository) throws {
-        guard (try? repository.loadBotSettings(agentID: agent.id).mixedGroups) != true else { return }
-        throw LinkError("\(agent.displayName) isn't allowed in groups with bots on other machines. Allow it in Settings > Bots first.")
     }
 
     /// This Mac's own bots: not stand-ins of this Hub's. Such a bot keeps its ID on the Hub.

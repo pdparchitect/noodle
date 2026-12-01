@@ -6,7 +6,6 @@
 
 - A group your Mac keeps can have this Hub's bots: the Hub keeps a copy of it for them to take part from, which only that Mac lists, changes and writes in for you. Your other devices don't see it, and its lead here can't change who is in it.
 - Bots in a group are told where each member runs, by the machine's name, and whether that is another machine than their own.
-- **Settings → Bots → Mixed** lets a bot into groups that also have bots running on a device. It is off until you turn it on.
 
 ### Fixed
 

@@ -585,7 +585,6 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     public func createGroup(_ draft: LinkGroupDraft, for user: HubUser, on device: HubDevice? = nil) throws -> LinkGroup {
         let bots = try draft.botIDs.map { try owned($0, by: user) }
         try Self.checkLead(of: draft)
-        try checkMixing(bots, kept: draft.keptAs != nil)
         var kept: KeptGroup?
         if let keptAs = draft.keptAs {
             guard !access.isPersonal, let device else { throw LinkError("Only a device can keep a group here.") }
@@ -615,7 +614,6 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         // A bot one of the user's devices runs joins as one the Hub runs; only its owner adds it.
         let bots = try draft.botIDs.map { try owned($0, by: user) }
         try Self.checkLead(of: draft)
-        if !byAdmin { try checkMixing(bots, kept: before.keptOn != nil) }
         let agents = try repository.loadAgents()
         var updated = try repository.updateGroup(conversationID: id, named: draft.name, publicDescription: draft.publicDescription,
                                                  participantIDs: bots.map(\.id), existingAgents: agents)
@@ -632,16 +630,6 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         onChange?(user.id, .groupsChanged)
         onBotsEdited?()
         return group(updated)
-    }
-
-    /// In a group with bots on other machines, each of the Hub's own bots there is one its owner allowed in such groups.
-    private func checkMixing(_ bots: [AgentRecord], kept: Bool) throws {
-        guard kept || bots.contains(where: { access.host(ofBot: $0.id) != nil }) else { return }
-        let refused = bots.filter { access.host(ofBot: $0.id) == nil && (try? repository.loadBotSettings(agentID: $0.id).mixedGroups) != true }
-        guard !refused.isEmpty else { return }
-        let names = refused.map(\.displayName).joined(separator: ", ")
-        throw LinkError("\(names) \(refused.count == 1 ? "isn't" : "aren't") allowed in groups with bots on other machines. "
-                        + "Allow it in the bot's settings on the Hub first.")
     }
 
     /// A group a device keeps is that device's to change and write in.
@@ -2609,14 +2597,6 @@ extension HubBots {
         guard runtime.heartbeatConfiguration.isEnabled(for: agent.id) != on else { return }
         runtime.setHeartbeatEnabled(on, for: agent.id, repository: repository)
         noteAdmin(on ? "Turned on the heartbeat of" : "Turned off the heartbeat of", agent)
-    }
-
-    /// Lets a bot be in groups with bots on other machines, as its switch in Settings > Bots does. Groups it is in
-    /// already keep it.
-    public func setMixedGroups(_ on: Bool, of agent: AgentRecord) throws {
-        guard (try repository.loadBotSettings(agentID: agent.id).mixedGroups == true) != on else { return }
-        try repository.updateBotSettings(agentID: agent.id) { $0.mixedGroups = on ? true : nil }
-        noteAdmin(on ? "Allowed in mixed groups:" : "Kept out of mixed groups:", agent)
     }
 
     /// Runs a bot in its sandbox, or with extended access where the Hub allows it, restarting it as the apps do.

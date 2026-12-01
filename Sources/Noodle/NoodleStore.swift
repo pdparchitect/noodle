@@ -1768,15 +1768,11 @@ final class NoodleStore {
         return hubMirror(forAgent: agentID).map { $0.pairing.hub?.name ?? "Noodle Hub" }
     }
 
-    /// A group kept on this Mac takes bots from one Hub at most, which keeps its copy of the group for them, and with
-    /// them only bots of this Mac's that their owner allowed in groups across machines.
+    /// A group kept on this Mac takes bots from one Hub at most, which keeps its copy of the group for them.
     private func checkOneHub(_ participantIDs: Set<UUID>) throws {
         let hubs = Set(participantIDs.compactMap { hubMirror(forAgent: $0).map(ObjectIdentifier.init) })
-        guard !hubs.isEmpty else { return }
-        guard hubs.count == 1 else { throw LinkError("A group on this Mac can have bots from one Noodle Hub only.") }
-        for agent in agents where participantIDs.contains(agent.id) && runsHere(agent.id) {
-            try HubMirror.checkMixing(agent, in: repository)
-        }
+        guard hubs.count > 1 else { return }
+        throw LinkError("A group on this Mac can have bots from one Noodle Hub only.")
     }
 
     /// Gives each Hub's copy of the groups kept here that its bots are in the group as it now is; what the Hub refuses

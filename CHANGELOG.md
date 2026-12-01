@@ -10,7 +10,6 @@ All notable changes to Noodle are documented here, following
 
 - A group on this Mac can have your bots from one Noodle Hub or Server beside this Mac's own: add them in New Group or Group Info, where each shows the Hub it runs on. The group stays on this Mac, and the Hub keeps a copy only for its bots to take part from. Only its own bots' messages come back from it, and what was said before they joined stays here. While the Hub can't be reached, its bots show as offline to the others.
 - Bots in a group are told where each member runs, by the machine's name, and whether that is another machine than their own.
-- **Settings → Bots → Mixed** lets a bot into groups that also have bots on other machines. It is off until you turn it on, and a bot on this Mac joins a Hub's group, or a group here with a Hub's bots, only with it on.
 
 ### Fixed
 

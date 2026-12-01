@@ -44,8 +44,6 @@ import XCTest
         addTeardownBlock { await MainActor.run { hub.bots.stopWatching() } }
         let alfred = try hub.bots.create(LinkBotDraft(name: "Alfred", provider: "codex"), for: ada).id
         let jeeves = try hub.bots.create(LinkBotDraft(name: "Jeeves", provider: "codex"), for: ada).id
-        // Both may be in groups with bots on other machines, as their owner allowed.
-        for bot in [alfred, jeeves] { try hub.repository.updateBotSettings(agentID: bot) { $0.mixedGroups = true } }
         let mac = try await device("Mac", of: ada, root: root, link: link)
         return Fixture(hub: hub, link: link, processes: processes, ada: ada, mac: mac, root: root, alfred: alfred, jeeves: jeeves)
     }
@@ -55,12 +53,6 @@ import XCTest
         await device.join(link.invite(user).url().absoluteString)
         XCTAssertNil(device.error)
         return device
-    }
-
-    /// A bot on Ada's Mac she allowed in groups with bots on other machines.
-    private func mixing(_ agent: AgentRecord, in repository: WorkspaceRepository) throws -> AgentRecord {
-        try repository.updateBotSettings(agentID: agent.id) { $0.mixedGroups = true }
-        return agent
     }
 
     /// Ada's Mac keeps Theo on the Hub, as it does before a group of hers takes it.
@@ -252,7 +244,7 @@ import XCTest
         let f = try await fixture()
         let local = WorkspaceRepository(rootURL: f.root.appendingPathComponent("Noodle"))
         try local.prepare()
-        let theo = try mixing(local.createAgent(named: "Theo", harnessIdentifier: "codex", publicDescription: "Chief programmer.").agent, in: local)
+        let theo = try local.createAgent(named: "Theo", harnessIdentifier: "codex", publicDescription: "Chief programmer.").agent
         let mirror = HubMirror(pairing: f.mac, repository: local, directory: f.mac.directory)
         var arrivals: [(conversation: UUID, members: [UUID], bodies: [String])] = []
         mirror.onGroupArrivals = { arrivals.append(($0, $1, $2.map(\.body))) }
@@ -324,7 +316,7 @@ import XCTest
         let f = try await fixture()
         let local = WorkspaceRepository(rootURL: f.root.appendingPathComponent("Noodle"))
         try local.prepare()
-        let theo = try mixing(local.createAgent(named: "Theo", harnessIdentifier: "codex").agent, in: local)
+        let theo = try local.createAgent(named: "Theo", harnessIdentifier: "codex").agent
         let mirror = HubMirror(pairing: f.mac, repository: local, directory: f.mac.directory)
         await mirror.sync()
         let jeeves = try XCTUnwrap(mirror.localAgentID(remote: f.jeeves))
@@ -380,7 +372,7 @@ import XCTest
         let f = try await fixture()
         let local = WorkspaceRepository(rootURL: f.root.appendingPathComponent("Noodle"))
         try local.prepare()
-        let theo = try mixing(local.createAgent(named: "Theo", harnessIdentifier: "codex").agent, in: local)
+        let theo = try local.createAgent(named: "Theo", harnessIdentifier: "codex").agent
         let mirror = HubMirror(pairing: f.mac, repository: local, directory: f.mac.directory)
         await mirror.sync()
         let jeeves = try XCTUnwrap(mirror.localAgentID(remote: f.jeeves))
@@ -412,7 +404,7 @@ import XCTest
         let f = try await fixture()
         let local = WorkspaceRepository(rootURL: f.root.appendingPathComponent("Noodle"))
         try local.prepare()
-        let theo = try mixing(local.createAgent(named: "Theo", harnessIdentifier: "codex").agent, in: local)
+        let theo = try local.createAgent(named: "Theo", harnessIdentifier: "codex").agent
         let mirror = HubMirror(pairing: f.mac, repository: local, directory: f.mac.directory)
         var notes: [(bot: UUID, note: String)] = []
         mirror.onNote = { notes.append(($0, $1)) }
@@ -438,7 +430,7 @@ import XCTest
         let f = try await fixture()
         let local = WorkspaceRepository(rootURL: f.root.appendingPathComponent("Noodle"))
         try local.prepare()
-        let theo = try mixing(local.createAgent(named: "Theo", harnessIdentifier: "codex").agent, in: local)
+        let theo = try local.createAgent(named: "Theo", harnessIdentifier: "codex").agent
         let mirror = HubMirror(pairing: f.mac, repository: local, directory: f.mac.directory)
         await mirror.sync()
         let jeeves = try XCTUnwrap(mirror.localAgentID(remote: f.jeeves))
@@ -498,11 +490,11 @@ import XCTest
         let f = try await fixture()
         let local = WorkspaceRepository(rootURL: f.root.appendingPathComponent("Noodle"))
         try local.prepare()
-        let theo = try mixing(local.createAgent(named: "Theo", harnessIdentifier: "codex").agent, in: local)
+        let theo = try local.createAgent(named: "Theo", harnessIdentifier: "codex").agent
         let mirror = HubMirror(pairing: f.mac, repository: local, directory: f.mac.directory)
         await mirror.sync()
         let jeeves = try XCTUnwrap(mirror.localAgentID(remote: f.jeeves))
-        let alone = try mixing(local.createAgent(named: "Ada's helper", harnessIdentifier: "codex").agent, in: local)
+        let alone = try local.createAgent(named: "Ada's helper", harnessIdentifier: "codex").agent
         let group = try local.createGroup(named: "Release", participantIDs: [theo.id, alone.id], existingAgents: local.loadAgents())
         let before = try local.sendUserMessage(conversationID: group.id, body: "Said before Jeeves joined.")
 
@@ -566,45 +558,13 @@ import XCTest
         XCTAssertNil(try copy())
     }
 
-    /// A bot joins a group with bots on other machines only when its owner allowed it: on the Hub for its own bots,
-    /// and on the Mac for the Mac's. Groups of one machine's bots need nothing.
-    func testOnlyBotsTheirOwnerAllowedJoinGroupsAcrossMachines() async throws {
-        let f = try await fixture()
-        let theo = try await publishTheo(f)
-        let bunter = try f.hub.bots.create(LinkBotDraft(name: "Bunter", provider: "codex"), for: f.ada).id
-        do {
-            _ = try await group(LinkGroupDraft(name: "Mixed", botIDs: [bunter, theo]), from: f.mac)
-            XCTFail("Bunter joined a group with a bot from the Mac")
-        } catch {
-            XCTAssertTrue("\(error)".contains("Bunter"), "\(error)")
-        }
-        _ = try await group(LinkGroupDraft(name: "Hub only", botIDs: [bunter, f.alfred]), from: f.mac)
-        try f.hub.repository.updateBotSettings(agentID: bunter) { $0.mixedGroups = true }
-        _ = try await group(LinkGroupDraft(name: "Mixed", botIDs: [bunter, theo]), from: f.mac)
-
-        let local = WorkspaceRepository(rootURL: f.root.appendingPathComponent("Noodle"))
-        try local.prepare()
-        let mia = try local.createAgent(named: "Mia", harnessIdentifier: "codex").agent
-        let mirror = HubMirror(pairing: f.mac, repository: local, directory: f.mac.directory)
-        await mirror.sync()
-        let jeeves = try XCTUnwrap(mirror.localAgentID(remote: f.jeeves))
-        do {
-            _ = try await mirror.createGroup(named: "House", publicDescription: "", agentIDs: [jeeves, mia.id])
-            XCTFail("Mia joined a Hub's group without being allowed")
-        } catch {
-            XCTAssertTrue("\(error)".contains("Mia"), "\(error)")
-        }
-        try local.updateBotSettings(agentID: mia.id) { $0.mixedGroups = true }
-        _ = try await mirror.createGroup(named: "House", publicDescription: "", agentIDs: [jeeves, mia.id])
-    }
-
     /// Unpairing the Hub takes its copies and its bots away from the Mac, but a group kept on the Mac stays, with its
     /// messages and its own bots.
     func testUnpairingTheHubLeavesAGroupKeptOnTheMac() async throws {
         let f = try await fixture()
         let local = WorkspaceRepository(rootURL: f.root.appendingPathComponent("Noodle"))
         try local.prepare()
-        let theo = try mixing(local.createAgent(named: "Theo", harnessIdentifier: "codex").agent, in: local)
+        let theo = try local.createAgent(named: "Theo", harnessIdentifier: "codex").agent
         let mirror = HubMirror(pairing: f.mac, repository: local, directory: f.mac.directory)
         await mirror.sync()
         let jeeves = try XCTUnwrap(mirror.localAgentID(remote: f.jeeves))
@@ -659,7 +619,7 @@ import XCTest
         let f = try await fixture()
         let local = WorkspaceRepository(rootURL: f.root.appendingPathComponent("Noodle"))
         try local.prepare()
-        let theo = try mixing(local.createAgent(named: "Theo", harnessIdentifier: "codex").agent, in: local)
+        let theo = try local.createAgent(named: "Theo", harnessIdentifier: "codex").agent
         _ = try await publishTheo(f, id: theo.id)
         let made = try f.hub.repository.createGroup(named: "House", participantIDs: [f.jeeves, theo.id],
                                                     existingAgents: f.hub.repository.loadAgents(), now: Date().addingTimeInterval(-3_600))
