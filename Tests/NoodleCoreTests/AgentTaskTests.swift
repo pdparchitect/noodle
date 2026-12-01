@@ -64,6 +64,63 @@ final class AgentTaskTests: XCTestCase {
             "messenger: This note is 349 characters; a task note is at most 300. Say where the task stands in a sentence or two of plain words, and keep details in a file or the conversation.")
     }
 
+    func testBotRanksItsTasksWithPriority() throws {
+        let bot = try repository.createAgent(named: "Alfred").agent
+        let plain = try decode(AgentTask.self, from: messenger(bot, "--add-task", "Tidy the notes"))
+        XCTAssertNil(plain.priority, "Without --priority a task is normal, stored as before priorities.")
+        XCTAssertEqual(plain.rank, .normal)
+
+        let urgent = try decode(AgentTask.self, from: messenger(bot, "--add-task", "Renew the passport", "--priority", "high"))
+        XCTAssertEqual(urgent.priority, .high)
+
+        // --priority on its own is a change; other fields stay.
+        let lowered = try decode(AgentTask.self, from: messenger(bot, "--update-task", urgent.id.uuidString, "--priority", "low"))
+        XCTAssertEqual(lowered.priority, .low)
+        XCTAssertEqual(lowered.state, .open)
+        XCTAssertEqual(lowered.title, "Renew the passport")
+
+        // Another change leaves the priority as it was.
+        let noted = try decode(AgentTask.self, from: messenger(bot, "--update-task", urgent.id.uuidString, "--note", "Forms printed"))
+        XCTAssertEqual(noted.priority, .low)
+
+        // Normal is the absence of a priority.
+        let normal = try decode(AgentTask.self, from: messenger(bot, "--update-task", urgent.id.uuidString, "--priority", "normal"))
+        XCTAssertNil(normal.priority)
+        XCTAssertEqual(try repository.loadTasks(agentID: bot.id).map(\.priority), [nil, nil])
+
+        XCTAssertNotEqual(messenger(bot, "--add-task", "Something", "--priority", "urgent").exitCode, 0)
+        XCTAssertNotEqual(messenger(bot, "--update-task", urgent.id.uuidString, "--priority").exitCode, 0)
+        XCTAssertEqual(try repository.loadTasks(agentID: bot.id).count, 2)
+        for command in [MessengerCommandKind.addTask, .updateTask] {
+            XCTAssertTrue(command.usage.contains("--priority high|normal|low"), command.rawValue)
+        }
+    }
+
+    /// Tasks saved before priorities read as normal, and a priority from a newer version does not lose the list.
+    func testTasksDecodeWithAndWithoutPriority() throws {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let id = UUID()
+        func task(_ extra: String) throws -> AgentTask {
+            try decoder.decode(AgentTask.self, from: Data("""
+                {"id":"\(id.uuidString)","title":"Venue","state":"open","createdAt":"2026-11-30T10:00:00Z","updatedAt":"2026-11-30T10:00:00Z"\(extra)}
+                """.utf8))
+        }
+        let old = try task("")
+        XCTAssertNil(old.priority)
+        XCTAssertEqual(old.rank, .normal)
+        XCTAssertEqual(try task(#","priority":"high""#).priority, .high)
+        XCTAssertEqual(try task(#","priority":"low""#).rank, .low)
+        XCTAssertEqual(try task(#","priority":"urgent""#).rank, .normal)
+
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        XCTAssertFalse(String(decoding: try encoder.encode(old), as: UTF8.self).contains("priority"))
+        var high = old
+        high.priority = .high
+        XCTAssertEqual(try decoder.decode(AgentTask.self, from: encoder.encode(high)), high)
+    }
+
     func testTaskWithoutThreadIsAllowed() throws {
         let bot = try repository.createAgent(named: "Alfred").agent
         let task = try decode(AgentTask.self, from: messenger(bot, "--add-task", "Tidy the notes"))

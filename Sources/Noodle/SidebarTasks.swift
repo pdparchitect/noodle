@@ -106,8 +106,6 @@ private struct TaskFeedbackPopover: View {
     let agent: AgentRecord
     let task: AgentTask
     let dismiss: () -> Void
-    @State private var text = ""
-    @FocusState private var isFocused: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -126,21 +124,45 @@ private struct TaskFeedbackPopover: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            TextField("Message \(agent.displayName)", text: $text, axis: .vertical)
-                .lineLimit(3...6)
-                .textFieldStyle(.roundedBorder)
-                .focused($isFocused)
-            HStack {
+            TaskComposer(store: store, agent: agent, task: task, focusesOnAppear: true, sent: dismiss) {
                 Button("Open Conversation") {
                     store.openConversation(for: task, of: agent.id)
                     dismiss()
                 }
                 .buttonStyle(.accentLink)
+            }
+        }
+        .padding(14)
+        .frame(width: 320)
+    }
+}
+
+/// The field and Send button for writing to a bot about one of its tasks, in the sidebar's popover and the
+/// Tasks window alike. `leading` goes before Send, such as a link to the conversation.
+struct TaskComposer<Leading: View>: View {
+    let store: any AgentTaskHost
+    let agent: AgentRecord
+    let task: AgentTask
+    var focusesOnAppear = false
+    var sent: () -> Void = {}
+    @ViewBuilder let leading: () -> Leading
+    @State private var text = ""
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            TextField("Message \(agent.displayName)", text: $text, axis: .vertical)
+                .lineLimit(3...6)
+                .textFieldStyle(.roundedBorder)
+                .focused($isFocused)
+            HStack {
+                leading()
                 Spacer()
                 Button("Send") {
                     do {
                         try store.sendFeedback(text, on: task, of: agent.id)
-                        dismiss()
+                        text = ""
+                        sent()
                     } catch {
                         store.reportTaskError(error.localizedDescription)
                     }
@@ -149,9 +171,7 @@ private struct TaskFeedbackPopover: View {
                 .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
-        .padding(14)
-        .frame(width: 320)
-        .onAppear { isFocused = true }
+        .onAppear { if focusesOnAppear { isFocused = true } }
     }
 }
 
