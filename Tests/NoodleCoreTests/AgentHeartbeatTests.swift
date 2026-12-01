@@ -118,6 +118,7 @@ final class AgentHeartbeatTests: XCTestCase {
         XCTAssertEqual(AgentHeartbeatConfiguration(intervalMinutes: Int.max).intervalMinutes, 1_440)
     }
 
+    /// The host keeps whether heartbeats come and how often; whose are off is in each bot's agent.json.
     func testPreferencesPersistAndMissingPreferencesDefaultToOn() {
         let suite = "Noodle.HeartbeatTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
@@ -125,7 +126,8 @@ final class AgentHeartbeatTests: XCTestCase {
         XCTAssertEqual(AgentHeartbeatConfiguration.load(from: defaults), .init())
         let configured = AgentHeartbeatConfiguration(isEnabled: false, intervalMinutes: 45, disabledAgentIDs: [bob])
         configured.save(to: defaults)
-        XCTAssertEqual(AgentHeartbeatConfiguration.load(from: defaults), configured)
+        XCTAssertEqual(AgentHeartbeatConfiguration.load(from: defaults), .init(isEnabled: false, intervalMinutes: 45))
+        XCTAssertNil(defaults.object(forKey: "Noodle.heartbeat.disabledAgents"))
     }
 
     func testHeartbeatIsNotMistakenForAnInboxChange() {

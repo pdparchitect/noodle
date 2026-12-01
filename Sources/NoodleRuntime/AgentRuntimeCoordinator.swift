@@ -486,8 +486,13 @@ public final class AgentRuntimeCoordinator {
 
     private static let preventIdleSleepDefaultsKey = "Noodle.power.preventIdleSleepWhileWorking"
 
-    public func reloadAccess() {
-        accessConfiguration = AgentAccessConfiguration.load(from: defaults)
+    /// The host's switch, and each bot's heartbeat and access as its agent.json says, so Settings shows archived bots
+    /// and those not started yet as they are. Settings the Mac's preferences still keep are moved there first.
+    public func reloadAccess(agents: [AgentRecord], repository: WorkspaceRepository) {
+        // TODO(0.102.0, Hub 0.65.0): remove with moveBotSettings. Milestone: Noodle 0.101.0, Hub 0.64.0.
+        moveBotSettings(agents: agents, repository: repository)
+        accessConfiguration.unrestrictedAccessTurnedOn = defaults.bool(forKey: AgentAccessConfiguration.unrestrictedAccessKey)
+        for agent in agents { loadBotSettings(agent.id, repository: repository) }
     }
 
     public func authorizeSelectedHarness(_ agent: AgentRecord, repository: WorkspaceRepository) {
@@ -519,22 +524,32 @@ public final class AgentRuntimeCoordinator {
     }
 
     /// Moves each bot's heartbeat and access from the Mac's preferences, where they were kept before, into its
-    /// agent.json, once; noodled never kept them there.
-    /// TODO(0.102.0, Hub 0.65.0): remove with its call in startAll, AgentAccessConfiguration.forgetMoved,
-    /// AgentHeartbeatConfiguration.forgetMoved and the legacy keys `load` reads. Milestone: Noodle 0.101.0, Hub 0.64.0.
+    /// agent.json, once; noodled never kept them there. A bot whose agent.json cannot be written keeps its entries,
+    /// to move at the next start; the others' are forgotten, so a later move never undoes a change made since.
+    /// TODO(0.102.0, Hub 0.65.0): remove with its calls in startAll and reloadAccess, AgentAccessConfiguration.forgetMoved,
+    /// AgentHeartbeatConfiguration.forgetMoved, the legacy keys `load` reads and
+    /// BotSettingsTests.testSettingsTheMacKeptInItsPreferencesMoveIntoEachAgentJSONOnce and
+    /// testABotWhoseAgentJSONCannotBeWrittenKeepsItsSettingsToMoveLater. Milestone: Noodle 0.101.0, Hub 0.64.0.
     func moveBotSettings(agents: [AgentRecord], repository: WorkspaceRepository) {
         let keys = ["Noodle.access.autonomousAgents", "Noodle.access.requiredHarnessGrants", "Noodle.access.accountApps",
                     "Noodle.heartbeat.disabledAgents"]
         guard keys.contains(where: { defaults.object(forKey: $0) != nil }) else { return }
         let access = AgentAccessConfiguration.load(from: defaults), heartbeat = AgentHeartbeatConfiguration.load(from: defaults)
-        for agent in agents {
-            try? repository.updateBotSettings(agentID: agent.id) { settings in
-                settings = access.settings(for: agent.id, over: settings)
-                if heartbeat.disabledAgentIDs.contains(agent.id) { settings.heartbeat = false }
-            }
+        // Only bots the preferences name: a bot that is not named there, or no longer, keeps its agent.json as it is.
+        let named = access.autonomousAgentIDs.union(heartbeat.disabledAgentIDs)
+            .union(access.requiredHarnessGrants.keys.compactMap(UUID.init(uuidString:)))
+            .union(access.accountAppGrants.keys.compactMap(UUID.init(uuidString:)))
+        var unmoved = Set<UUID>()
+        for agent in agents where named.contains(agent.id) {
+            do {
+                try repository.updateBotSettings(agentID: agent.id) { settings in
+                    settings = access.settings(for: agent.id, over: settings)
+                    if heartbeat.disabledAgentIDs.contains(agent.id) { settings.heartbeat = false }
+                }
+            } catch { unmoved.insert(agent.id) }
         }
-        AgentAccessConfiguration.forgetMoved(in: defaults)
-        AgentHeartbeatConfiguration.forgetMoved(in: defaults)
+        AgentAccessConfiguration.forgetMoved(in: defaults, keeping: unmoved)
+        AgentHeartbeatConfiguration.forgetMoved(in: defaults, keeping: unmoved)
     }
 
     public func setExtendedAccess(_ enabled: Bool, agent: AgentRecord, repository: WorkspaceRepository) {
@@ -1117,6 +1132,7 @@ public final class AgentRuntimeCoordinator {
     }
 
     public func startAll(agents: [AgentRecord], repository: WorkspaceRepository) {
+        // TODO(0.102.0, Hub 0.65.0): remove with moveBotSettings. Milestone: Noodle 0.101.0, Hub 0.64.0.
         moveBotSettings(agents: agents, repository: repository)
         isStoppingAll = false
         installations = discoveredInstallations()

@@ -912,7 +912,7 @@ import UniformTypeIdentifiers
         }, undo: { try connectionsController.reloadAssignments(); try repository.synchronizeAgentWorkspace(current) })
         reload()
         if running && !isScripted {
-            runtime.authorizeSelectedHarness(updated)
+            runtime.authorizeSelectedHarness(updated, repository: repository)
             runtime.restart(agent: updated, repository: repository,
                             resetThread: previous != instructions.trimmingCharacters(in: .whitespacesAndNewlines))
         }
@@ -985,7 +985,7 @@ import UniformTypeIdentifiers
         reload()
         if running {
             restartBrokers()
-            runtime.authorizeSelectedHarness(created.agent)
+            runtime.authorizeSelectedHarness(created.agent, repository: repository)
             runtime.start(agent: created.agent, repository: repository)
         }
         return created.agent
