@@ -279,7 +279,7 @@ import NoodleCore
         let (found, owner) = try await named(computer)
         if let owner {
             guard owner.id == user.id else {
-                throw LinkError("\(found.name) is \(owner.name)'s. Take it back first, with noodlectl computers return.")
+                throw LinkError("\(found.name) is \(owner.name)'s. Take it back first, with noodlectl computer return.")
             }
             return found
         }
@@ -310,13 +310,11 @@ import NoodleCore
         return found
     }
 
-    /// A computer by its ID, or its name whatever its case and apostrophes (James’s or James's).
+    /// A computer by its ID, or its name whatever its case, apostrophes and quotes (James’s or James's).
     private func named(_ name: String) async throws -> (computer: RemoteComputer, owner: HubUser?) {
-        let all = try await everyComputer()
-        if let id = UUID(uuidString: name), let found = all.first(where: { $0.computer.id == id }) { return found }
-        func plain(_ text: String) -> String { text.replacingOccurrences(of: "[’‘ʼ]", with: "'", options: .regularExpression).lowercased() }
-        let matches = all.filter { plain($0.computer.name) == plain(name) }
-        guard matches.count < 2 else { throw LinkError("More than one computer is named \(name); name it by its ID, from noodlectl computers list.") }
+        // As Noodle Computer's own tools find one.
+        let matches = NameMatching.matches(try await everyComputer(), named: name, id: \.computer.id, name: \.computer.name)
+        guard matches.count < 2 else { throw LinkError("More than one computer is named \(name); name it by its ID, from noodlectl computer list.") }
         guard let found = matches.first else { throw LinkError("Noodle Computer has no computer named \(name).") }
         return found
     }

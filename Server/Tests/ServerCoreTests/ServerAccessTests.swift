@@ -30,16 +30,9 @@ import XCTest
           per: day
       Guests:
         harnesses: [codex]
-    users:
-      Ada:
-        plan: Family
-        admin: true
-        pair-devices: true
-      Bob:
-        plan: Guests
     """
 
-    func testStartingGivesTheHubTheFilesPlansAndUsers() throws {
+    func testStartingGivesTheHubTheFilesPlans() throws {
         let access = access()
         try apply(try ServerConfiguration(yaml: first), to: access)
 
@@ -51,32 +44,22 @@ import XCTest
         let guests = try XCTUnwrap(access.plans.first { $0.name == "Guests" })
         XCTAssertEqual(guests.harnesses, [codex])
         XCTAssertNil(guests.tokenLimit)
-
-        let ada = try XCTUnwrap(access.users.first { $0.name == "Ada" })
-        XCTAssertEqual(ada.plan, family.id)
-        XCTAssertTrue(ada.isAdmin)
-        XCTAssertTrue(ada.canPairDevices)
-        let bob = try XCTUnwrap(access.users.first { $0.name == "Bob" })
-        XCTAssertEqual(bob.plan, guests.id)
-        XCTAssertFalse(bob.isAdmin)
-        XCTAssertFalse(bob.canPairDevices)
+        XCTAssertTrue(access.users.isEmpty, "People are added with noodlectl, not the file")
     }
 
-    /// Editing the file and starting again changes the same records: users keep who they are and their
-    /// devices, one left out is suspended with their data kept, and a plan left out is gone.
+    /// Editing the file and starting again changes the same plans, and a plan left out is gone, its people moving
+    /// to Default. People noodlectl added are left as they are: the file does not know them.
     func testStartingAgainFollowsTheEditedFile() throws {
         let access = access()
         try apply(try ServerConfiguration(yaml: first), to: access)
-        let ada = try XCTUnwrap(access.users.first { $0.name == "Ada" })
-        let bob = try XCTUnwrap(access.users.first { $0.name == "Bob" })
+        let administration = try HubAdministration(access: access, link: nil, as: .hub)
+        let ada = try administration.add(HubPersonDraft(name: "Ada", plan: "Family", isAdmin: true))
+        let bob = try administration.add(HubPersonDraft(name: "Bob", plan: "Guests"))
 
         try apply(try ServerConfiguration(yaml: """
         plans:
           Family:
             harnesses: [codex]
-        users:
-          Ada:
-            plan: Family
         """), to: access)
 
         let family = try XCTUnwrap(access.plans.first { $0.name == "Family" })
@@ -87,17 +70,12 @@ import XCTest
         XCTAssertEqual(access.plans.count, 2, "only Default and Family")
 
         let adaNow = try XCTUnwrap(access.users.first { $0.id == ada.id })
-        XCTAssertFalse(adaNow.isAdmin)
-        XCTAssertFalse(adaNow.canPairDevices)
+        XCTAssertTrue(adaNow.isAdmin)
         XCTAssertFalse(adaNow.isSuspended)
+        XCTAssertEqual(adaNow.plan, family.id)
         let bobNow = try XCTUnwrap(access.users.first { $0.id == bob.id })
-        XCTAssertTrue(bobNow.isSuspended)
-        XCTAssertEqual(bobNow.plan, HubPlan.defaultID)
-
-        // Back in the file, Bob is the same user again.
-        try apply(try ServerConfiguration(yaml: "users:\n  Bob: {}\n"), to: access)
-        XCTAssertEqual(access.users.first { $0.name == "Bob" }?.id, bob.id)
-        XCTAssertEqual(access.users.first { $0.id == bob.id }?.isSuspended, false)
+        XCTAssertFalse(bobNow.isSuspended, "Nobody is suspended for not being in the file")
+        XCTAssertEqual(bobNow.plan, HubPlan.defaultID, "Guests went, so Bob is on Default")
     }
 
     /// A plan's computers in the file are the Hub plan's: how many each person keeps and which kinds they make.
@@ -124,10 +102,9 @@ import XCTest
 
     func testTheDefaultPlanIsSetByItsName() throws {
         let access = access()
-        try apply(try ServerConfiguration(yaml: "plans:\n  Default:\n    harnesses: [codex]\nusers:\n  Ada: {}\n"), to: access)
+        try apply(try ServerConfiguration(yaml: "plans:\n  Default:\n    harnesses: [codex]\n"), to: access)
         let plan = try XCTUnwrap(access.plans.first(where: \.isDefault))
         XCTAssertEqual(plan.harnesses, [HubHarness(provider: .codex, profile: nil)])
-        XCTAssertEqual(access.users.first?.plan, HubPlan.defaultID)
     }
 
     /// Starting with the file unchanged changes nothing.

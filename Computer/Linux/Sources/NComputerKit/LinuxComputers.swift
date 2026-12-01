@@ -129,7 +129,7 @@ import SurfaceWire
     public func addSSH(name: String, address: String, secret: SSHSecret?) async throws -> Computer {
         var destination = try SSHDestination(address: address)
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard try !library.load().contains(where: { $0.name.caseInsensitiveCompare(trimmed) == .orderedSame }) else {
+        guard try !library.load().contains(where: { NameMatching.same($0.name, trimmed) }) else {
             throw ComputerError("There is already a computer named \(trimmed).")
         }
         let connection = try await SSHConnection.connect(to: destination, secret: secret)
@@ -151,11 +151,17 @@ import SurfaceWire
         }
     }
 
-    /// Removes a computer, by name, with its sign-in. One that is running stops first.
+    /// The computer `typed` names, however it was typed, or by its ID, as Noodle Computer's other tools find one.
+    public func named(_ typed: String) throws -> Computer {
+        let matches = NameMatching.matches(try library.load(), named: typed, id: \.id, name: \.name)
+        guard matches.count < 2 else { throw ComputerError("Several computers are named \(typed); name it by its ID, from ncomputerctl list.") }
+        guard let computer = matches.first else { throw ComputerError("There is no computer named \(typed).") }
+        return computer
+    }
+
+    /// Removes a computer, by name or ID, with its sign-in. One that is running stops first.
     public func remove(named name: String) async throws {
-        guard let computer = try library.load().first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else {
-            throw ComputerError("There is no computer named \(name).")
-        }
+        let computer = try named(name)
         await stop(computer.id)
         try FileManager.default.removeItem(at: library.directory(for: computer.id))
         secrets.delete(computer.id)
@@ -590,8 +596,7 @@ import SurfaceWire
         if let agent = (run as? AgentRun)?.agent, !updateAgentIfOlder(agent, of: id) {
             // As on the Mac, each time Windows starts: C: takes any space after it, as after its disk grew.
             Task {
-                let (output, status) = (try? await agent.run(WindowsDisk.extendSystemDrive)) ?? ("", -1)
-                if status != 0 || output.contains("extended") { print("ncomputerd: extending C: ended with \(status): \(output)") }
+                if let said = await WindowsGuestAgent.extendSystemDrive(run: { try await agent.run($0) }) { print("ncomputerd: \(said)") }
             }
         }
         run.onEnd = { [weak self, weak run] in

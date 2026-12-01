@@ -1,4 +1,5 @@
 import AppletBridge
+import ComputerBridge
 import Foundation
 import HubWire
 import NoodleCore
@@ -66,12 +67,12 @@ import ProductIdentity
     @ObservationIgnored public var shareOnHub: ((UUID, String, [UUID]) async throws -> [LinkHubSharing])?
     @ObservationIgnored private let identity: LinkIdentity
     @ObservationIgnored private let directory: URL
-    @ObservationIgnored private let access: HubAccess
+    @ObservationIgnored let access: HubAccess
     @ObservationIgnored private let profiles: HarnessProfilesController
-    @ObservationIgnored private let bots: HubBots?
-    @ObservationIgnored private let connections: HubConnections?
-    @ObservationIgnored private let computers: (any HubComputing)?
-    @ObservationIgnored private let browsers: (any HubBrowsing)?
+    @ObservationIgnored let bots: HubBots?
+    @ObservationIgnored let connections: HubConnections?
+    @ObservationIgnored let computers: (any HubComputing)?
+    @ObservationIgnored let browsers: (any HubBrowsing)?
     @ObservationIgnored private let noodlets: HubNoodlets?
     /// Open event streams, by the key of the device holding each.
     @ObservationIgnored private var streams: [ObjectIdentifier: any LinkServerStream] = [:]
@@ -958,6 +959,20 @@ import ProductIdentity
             return .done
         case .hostedMembers:
             return .hostedMembers(try hubBots().hostedMembers(for: try user(key)))
+        case .usage(let query):
+            // Someone sees their own bots' usage; an admin anyone's, as the Hub's admin does with noodlectl usage.
+            let user = try user(key)
+            let only: HubUser?
+            if user.isAdmin, !access.isPersonal {
+                only = try query.person.map { try HubAdministration(self, as: .admin(user.id)).person($0) }
+            } else {
+                guard query.person.map({ NameMatching.same($0, user.name) || $0 == user.id.uuidString }) ?? true else {
+                    throw LinkError("Only an admin of this Hub can see someone else's usage.")
+                }
+                only = user
+            }
+            guard query.from < query.to else { throw LinkError("The period ends before it starts.") }
+            return .usage(try await hubBots().usage(query, only: only))
         case .shareOnHub(let botID, let hub, let people):
             return .hubSharing(try await sharingThroughHubs(botID, from: key).share(botID, hub, people))
         }
@@ -1106,7 +1121,7 @@ import ProductIdentity
     }
 
     private func admin(_ key: LinkPublicKey) throws -> HubAdmin {
-        try HubAdmin(try user(key), access: access, isConnected: isConnected)
+        try HubAdmin(try user(key), access: access, link: self, isConnected: isConnected)
     }
 
     /// Removes a user with their devices and everything they keep on the Hub.

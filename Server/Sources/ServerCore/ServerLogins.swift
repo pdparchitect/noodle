@@ -2,7 +2,7 @@ import Foundation
 import NoodleCore
 
 /// The server's logins: each harness's own and each of its profiles', kept as files in the Hub's harness
-/// profiles inside the data folder. `noodled login` signs one in with the harness's own sign-in; a bot
+/// profiles inside the data folder. `noodlectl harness login` signs one in with the harness's own sign-in; a bot
 /// works on its own copy of the one its plan lends, and refreshed logins go back to be shared.
 public struct ServerLogins: Sendable {
     public let configuration: ServerConfiguration
@@ -32,7 +32,7 @@ public struct ServerLogins: Sendable {
     /// What says nobody has signed in to a login, and how to.
     private func unsigned(_ provider: HarnessProvider, profile name: String?) -> String {
         let login = name.map { "\(provider.displayName)'s \($0) profile" } ?? provider.displayName
-        let command = "noodled login \(provider.rawValue)" + (name.map { " --profile \($0)" } ?? "")
+        let command = "noodlectl harness login \(provider.rawValue)" + (name.map { "/\($0)" } ?? "")
         return "Nobody has signed in to \(login) on this server. Run: \(command)"
     }
 
@@ -43,6 +43,46 @@ public struct ServerLogins: Sendable {
     public func isSignedIn(_ login: HarnessProfile) -> Bool {
         let file = login.provider == .claudeCode ? ".credentials.json" : "auth.json"
         return FileManager.default.fileExists(atPath: profiles.accountHome(login).appendingPathComponent(file).path)
+    }
+
+    /// What a login's harness says of it: whether it works, whose it is and, where the harness says, how much of its
+    /// subscription is used. Asked as Noodle on the Mac asks, through the shared checks; where the harness cannot be
+    /// asked, signed in means its login is there.
+    public struct Reading: Sendable {
+        public var signedIn: Bool
+        public var account: String?
+        public var usage: SubscriptionUsage?
+    }
+
+    @MainActor public func status(_ login: HarnessProfile) async -> Reading {
+        let fallback = Reading(signedIn: isSignedIn(login))
+        guard let program = configuration.harnesses[login.provider], [.claudeCode, .codex].contains(login.provider) else { return fallback }
+        // No login to copy is no login, whatever files are left.
+        guard let copy = HarnessLoginInspection(provider: login.provider, loginHome: profiles.loginHome(login)) else {
+            return Reading(signedIn: false)
+        }
+        defer { copy.discard() }
+        let environment = environment(login).merging(copy.environment) { _, copy in copy }
+        switch login.provider {
+        case .claudeCode:
+            // On a thread of its own: it waits for Claude Code to answer.
+            let read: Reading? = await withCheckedContinuation { answer in
+                Thread {
+                    let status = try? ClaudeAccountStatus.read(executable: URL(fileURLWithPath: program), environment: environment)
+                    answer.resume(returning: status.map { Reading(signedIn: $0.loggedIn, account: $0.email) })
+                }.start()
+            }
+            return read ?? fallback
+        case .codex:
+            let setup = CodexSetupProvider(codexHome: copy.account, environment: environment)
+            var name: String?, usage: SubscriptionUsage?
+            setup.onAccount = { name = $0 }
+            setup.onUsage = { usage = $0 }
+            guard let status = try? await setup.status(for: HarnessInstallation(provider: .codex, executablePath: program)) else { return fallback }
+            return Reading(signedIn: status == .authenticated, account: name, usage: usage)
+        default:
+            return fallback
+        }
     }
 
     /// Every login in the file nobody has signed in to yet, each with how to.
@@ -57,7 +97,7 @@ public struct ServerLogins: Sendable {
 
     /// Gives the bot at `workspace` its copy of `login`, or the latest one if it has one already.
     public func prepare(_ provider: HarnessProvider, login: HarnessProfile, workspace: URL) throws {
-        guard isSignedIn(login) else { throw HarnessSetupError(unsigned(provider, profile: name(of: login))) }
+        guard isSignedIn(login) else { throw RestrictedHarnessStorage.missingLogin(unsigned(provider, profile: name(of: login))) }
         try RestrictedHarnessStorage.prepare(provider: provider, workspace: workspace, loginHome: profiles.loginHome(login),
                                              secret: { _, _ in nil })
     }

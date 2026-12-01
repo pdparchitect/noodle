@@ -80,6 +80,24 @@ extension ChatsTests {
         XCTAssertNil(chats.conversations[hub.conversationID])
     }
 
+    /// A bot one of the person's devices runs in a group, such as one on their Mac, speaks under its own name.
+    func testABotADeviceRunsInAGroupSpeaksUnderItsOwnName() async throws {
+        let theo = LinkHostedMember(id: UUID(), draft: LinkBotDraft(name: "Theo", provider: "codex"), available: true, deviceName: "Mac")
+        var group = LinkGroup(id: UUID(), draft: LinkGroupDraft(name: "Noodle Dev", botIDs: [hub.botID]), createdAt: Date())
+        group.hostedMembers = [theo]
+        let listed = group
+        hub.answering = { request in if case .groups = request { .groups([listed]) } else { nil } }
+        let (chats, _) = try await loadedThread()
+        let thread = HubThread.group(try XCTUnwrap(chats.groups.first))
+        let said = { (author: UUID) in
+            LinkMessage(id: UUID(), conversationID: group.id, author: .bot(author), body: "Hi", createdAt: Date(), delivered: true)
+        }
+
+        XCTAssertEqual(chats.authorName(of: said(theo.id), in: thread), "Theo")
+        XCTAssertEqual(chats.authorName(of: said(hub.botID), in: thread), chats.bots.first?.draft.name)
+        XCTAssertEqual(chats.authorName(of: said(UUID()), in: thread), "Deleted bot", "Never the group's own name")
+    }
+
     func testAGroupsNotificationsShowAtOnceAndGoBackWhenRefused() async throws {
         let group = LinkGroup(id: UUID(), draft: LinkGroupDraft(name: "Team", botIDs: [hub.botID]), createdAt: Date())
         hub.answering = { request in

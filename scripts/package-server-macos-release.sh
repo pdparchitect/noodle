@@ -21,8 +21,9 @@ archive="Noodle-Server-macos-arm64.zip"
 [[ ! -e "$output/$archive" ]] || { print -u2 "Release output already exists: $output/$archive"; exit 1; }
 
 build=(swift build -c release --arch arm64 --package-path "$project_root/Server"
-       --scratch-path "$project_root/.build/server-release" --product noodled)
-zsh "$project_root/scripts/build-priority.sh" "${build[@]}" >&2
+       --scratch-path "$project_root/.build/server-release")
+zsh "$project_root/scripts/build-priority.sh" "${build[@]}" --product noodled >&2
+zsh "$project_root/scripts/build-priority.sh" "${build[@]}" --product noodlectl >&2
 binary="$("${build[@]}" --show-bin-path)/noodled"
 # The archive holds the program, the example configuration and the README; anything else the build put beside the
 # program would be left behind.
@@ -37,6 +38,13 @@ codesign -dv "$staging/noodled/noodled" 2>&1 | grep -q 'flags=0x10000(runtime)'
 # The signed binary starts on its own, without anything the build left beside it.
 usage="$("$staging/noodled/noodled" help)"
 [[ "$usage" == *'USAGE: noodled'* ]] || { print -u2 'The signed binary did not start.'; exit 1; }
+# noodlectl, the admin's tool, goes beside it, signed the same way.
+cp "$(dirname "$binary")/noodlectl" "$staging/noodled/noodlectl"
+[[ "$(lipo -archs "$staging/noodled/noodlectl")" == arm64 ]] || { print -u2 'noodlectl must be arm64 only.'; exit 1; }
+codesign --force --options runtime --timestamp --identifier com.pdparchitect.noodle.server.ctl \
+    --sign "$NOODLE_SIGNING_IDENTITY" "$staging/noodled/noodlectl"
+codesign --verify --strict "$staging/noodled/noodlectl"
+[[ "$("$staging/noodled/noodlectl" help)" == *'USAGE: noodlectl'* ]] || { print -u2 'The signed noodlectl did not start.'; exit 1; }
 cp "$project_root/Server/noodled.yaml" "$project_root/Server/README.md" "$staging/noodled/"
 
 mkdir "$staging/assets"

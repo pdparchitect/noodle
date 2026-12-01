@@ -20,11 +20,15 @@ public struct ServerConfiguration: Equatable, Sendable {
         public var limits: ResourceLimits?
         /// The computers each person on the plan may keep; nil for any, where the server lends computers.
         public var computers: ComputerAllowance?
+        /// Where a bot continues, in order, when its own login runs out of usage: logins the plan lends, written as
+        /// in `harnesses`. Empty, a bot waits for its own login's usage to come back.
+        public var fallback: [Login]
 
         public init(name: String, harnesses: [HarnessProvider], profiles: [HarnessProvider: [String]] = [:],
                     models: [HarnessProvider: [String]], tokens: TokenLimit?, limits: ResourceLimits? = nil,
-                    computers: ComputerAllowance? = nil) {
+                    computers: ComputerAllowance? = nil, fallback: [Login] = []) {
             self.name = name
+            self.fallback = fallback
             self.harnesses = harnesses
             self.profiles = profiles
             self.models = models
@@ -58,13 +62,6 @@ public struct ServerConfiguration: Equatable, Sendable {
         }
     }
 
-    public struct User: Equatable, Sendable {
-        public var name: String
-        public var plan: String
-        public var isAdmin: Bool
-        public var canPairDevices: Bool
-    }
-
     #if os(macOS)
     /// On a Mac the server keeps its file and its data with the account that runs it.
     public static let folder = FileManager.default.homeDirectoryForCurrentUser
@@ -79,15 +76,37 @@ public struct ServerConfiguration: Equatable, Sendable {
     public static let defaultFile = folder.appendingPathComponent("noodled.yaml")
     public static let defaultData = folder.appendingPathComponent("Data", isDirectory: true)
     #else
-    public static let defaultFile = URL(fileURLWithPath: "/etc/noodled/noodled.yaml")
-    public static let defaultData = URL(fileURLWithPath: "/var/lib/noodled")
+    /// Where ncomputerd's would be for the same account: a person's own folders for their user service, the
+    /// system's for noodled's own account and root.
+    public static let defaultFile = ServicePlaces.current("noodled").configuration
+    public static let defaultData = ServicePlaces.current("noodled").data
     #endif
+
+    /// Where noodlectl reaches the server unless the file says: on Linux where ncomputerd's socket would be for the
+    /// same account, elsewhere in the data folder.
+    static func defaultSocket(data: URL) -> URL {
+        #if os(Linux)
+        ServicePlaces.current("noodled").socket
+        #else
+        data.appendingPathComponent("noodled.sock")
+        #endif
+    }
     public static let defaultPlan = "Default"
+
+    /// One of a harness's logins: its own, or one of its profiles by name, written `codex` or `codex/Work`.
+    public struct Login: Equatable, Sendable {
+        public var provider: HarnessProvider
+        public var profile: String?
+        public init(provider: HarnessProvider, profile: String?) { self.provider = provider; self.profile = profile }
+        public var written: String { profile.map { "\(provider.rawValue)/\($0)" } ?? provider.rawValue }
+    }
     /// The harnesses the server knows how to run in its sandbox.
     public static let supported: [HarnessProvider] = [.claudeCode, .codex]
 
     public var name: String
     public var data: URL
+    /// Where noodlectl reaches the running server, which answers only its own account and root.
+    public var socket: URL
     public var port: UInt16
     /// Where devices away from the server's networks reach it, such as a domain, with a port when it is not `port`.
     public var address: String?
@@ -96,7 +115,6 @@ public struct ServerConfiguration: Equatable, Sendable {
     /// Each harness's profiles, by name: logins besides its own.
     public var profiles: [HarnessProvider: [String]]
     public var plans: [Plan]
-    public var users: [User]
     /// How many minutes a bot doing nothing waits before it is woken to check on its work; nil when bots are never woken so.
     public var heartbeat: Int?
     /// What all the server's bots together may use of the machine.
@@ -120,9 +138,10 @@ public struct ServerConfiguration: Equatable, Sendable {
         } catch {
             throw ServerConfigurationError("noodled.yaml is not valid YAML: \(error)")
         }
-        let settings = try Self.settings(root, at: "", known: ["name", "data", "port", "address", "heartbeat", "limits", "computers", "harnesses", "plans", "users"])
+        let settings = try Self.settings(root, at: "", known: ["name", "data", "socket", "port", "address", "heartbeat", "limits", "computers", "harnesses", "plans"])
         name = try settings["name"].map { try Self.text($0, at: "name") } ?? Self.hostName
         data = try settings["data"].map { URL(fileURLWithPath: try Self.text($0, at: "data")) } ?? Self.defaultData
+        socket = try settings["socket"].map { URL(fileURLWithPath: try Self.text($0, at: "socket")) } ?? Self.defaultSocket(data: data)
         port = try settings["port"].map { try Self.port($0) } ?? 38_415
         address = try settings["address"].map { try Self.text($0, at: "address", expected: "expected a host name or address, with a port if it is not the server's.") }
         heartbeat = try settings["heartbeat"].map { try Self.heartbeat($0) } ?? 30
@@ -154,7 +173,7 @@ public struct ServerConfiguration: Equatable, Sendable {
 
         plans = try Self.named(settings["plans"], at: "plans", expected: "expected each plan by name, with its settings.").map { name, node in
             let path = "plans.\(name)"
-            let plan = try Self.settings(node, at: path, known: ["harnesses", "models", "tokens", "limits", "computers"])
+            let plan = try Self.settings(node, at: path, known: ["harnesses", "models", "tokens", "limits", "computers", "fallback"])
             var models: [HarnessProvider: [String]] = [:]
             for (key, value) in try Self.named(plan["models"], at: "\(path).models", expected: "expected the models of each harness by its name.") {
                 models[try Self.harness(key, at: "\(path).models.\(key)")] = try Self.list(value, at: "\(path).models.\(key)")
@@ -168,16 +187,11 @@ public struct ServerConfiguration: Equatable, Sendable {
             return Plan(name: name, harnesses: own, profiles: lent, models: models,
                         tokens: try plan["tokens"].map { try Self.tokens($0, at: "\(path).tokens") },
                         limits: try plan["limits"].map { try Self.limits($0, at: "\(path).limits") },
-                        computers: try plan["computers"].map { try Self.computerAllowance($0, at: "\(path).computers") })
-        }
-
-        users = try Self.named(settings["users"], at: "users", expected: "expected each user by name, with their settings.").map { name, node in
-            let path = "users.\(name)"
-            let user = try Self.settings(node, at: path, known: ["plan", "admin", "pair-devices"])
-            return User(name: name,
-                        plan: try user["plan"].map { try Self.text($0, at: "\(path).plan") } ?? Self.defaultPlan,
-                        isAdmin: try user["admin"].map { try Self.flag($0, at: "\(path).admin") } ?? false,
-                        canPairDevices: try user["pair-devices"].map { try Self.flag($0, at: "\(path).pair-devices") } ?? false)
+                        computers: try plan["computers"].map { try Self.computerAllowance($0, at: "\(path).computers") },
+                        fallback: try (plan["fallback"].map { try Self.list($0, at: "\(path).fallback") } ?? []).map { entry in
+                            let parts = entry.split(separator: "/", maxSplits: 1).map(String.init)
+                            return Login(provider: try Self.harness(parts[0], at: "\(path).fallback"), profile: parts.count == 2 ? parts[1] : nil)
+                        })
         }
     }
 
@@ -187,6 +201,10 @@ public struct ServerConfiguration: Equatable, Sendable {
         #if !os(Linux)
         if computers != nil { problems.append("computers: only Noodle Server on Linux lends computers, from ncomputerd.") }
         #endif
+        // A socket's path, with the zero ending it, fits in 108 bytes.
+        if socket.path.utf8.count > 107 {
+            problems.append("socket: \(socket.path) is too long for a socket; a socket's path has at most 107 characters.")
+        }
         if let address, LinkEndpoint(text: address, defaultPort: port) == nil {
             problems.append("address: \(address) is not a host name or address, with a port if it is not the server's.")
         }
@@ -208,9 +226,13 @@ public struct ServerConfiguration: Equatable, Sendable {
                 }
             }
         }
-        let planNames = Set(plans.map(\.name) + [Self.defaultPlan])
-        for user in users where !planNames.contains(user.plan) {
-            problems.append("users.\(user.name).plan: there is no plan named \(user.plan).")
+        for plan in plans {
+            for login in plan.fallback {
+                let lent = login.profile.map { (plan.profiles[login.provider] ?? []).contains($0) } ?? plan.harnesses.contains(login.provider)
+                if !lent {
+                    problems.append("plans.\(plan.name).fallback: \(login.written) is not one the plan lends; add it to plans.\(plan.name).harnesses first.")
+                }
+            }
         }
         return problems
     }

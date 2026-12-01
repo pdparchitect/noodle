@@ -193,6 +193,23 @@ public enum WindowsPath {
         return drive.uppercased() + ":\\" + parts.dropFirst().joined(separator: "\\")
     }
 
+    /// The absolute path Windows' agent takes, `C:\Users\agent`, however it was typed: as Windows writes it, with
+    /// forward slashes, as the slash path `/C/Users/agent`, or as Windows' OpenSSH names it, `/C:/Users/agent`.
+    public static func agent(_ path: String) throws -> String {
+        let text = path.replacingOccurrences(of: "\\", with: "/")
+        var parts = text.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        let noDrive = ComputerError("Windows paths start with a drive letter, such as C:\\Users.")
+        guard var drive = parts.first else { throw noDrive }
+        if drive.count == 2, drive.hasSuffix(":") { drive.removeLast() } else if !text.hasPrefix("/") || drive.count != 1 { throw noDrive }
+        guard let letter = drive.unicodeScalars.first, drive.count == 1, letter.isASCII, CharacterSet.letters.contains(letter) else { throw noDrive }
+        parts.removeFirst()
+        let invalid = CharacterSet(charactersIn: ":*?\"<>|")
+        guard parts.allSatisfy({ $0 != ".." && $0.rangeOfCharacter(from: invalid) == nil }) else {
+            throw ComputerError("Windows file names cannot contain : * ? \" < > |.")
+        }
+        return drive.uppercased() + ":\\" + parts.joined(separator: "\\")
+    }
+
     /// A path as Windows writes it, `C:\Users` or `C:/Users`, as the slash path `/C/Users`; any other is left as it is.
     public static func slashed(_ path: String) -> String {
         let characters = Array(path)

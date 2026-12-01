@@ -17,7 +17,8 @@ public enum ComputerExternalPeer {
     private weak var store: ComputerStore?
     private var server: ComputerConnectionServer?
     /// Clients' shells on every computer, by ID.
-    private var terminals: [UUID: ProviderTerminal] = [:]
+    /// Clients' shells, by the rules ncomputerd keeps its own by.
+    private let terminals = ClientTerminals()
     /// Where a person watching remotely types and clicks, one per desktop view.
     /// Live views of displays and terminals. While one is watched, bots are kept off its computer.
     private var surfaces: [String: (computer: UUID, streamer: SurfaceStreamer)] = [:]
@@ -75,7 +76,7 @@ public enum ComputerExternalPeer {
         let owner = ComputerBuildIdentity.principal(for: peer) + ":" + (request.agentID?.uuidString ?? "human")
         if request.operation == .terminalResolve {
             pruneTerminals()
-            guard let id = request.terminalID, let terminal = terminals[id], terminal.owner == owner else {
+            guard let terminal = terminals.terminal(request.terminalID), terminal.owner == owner else {
                 throw ComputerBridgeError("Terminal session is unavailable or belongs to another agent.")
             }
             var response = ComputerResponse()
@@ -184,9 +185,7 @@ public enum ComputerExternalPeer {
         }
         pruneTerminals()
         if request.operation == .revoke {
-            for (id, terminal) in terminals where terminal.owner == owner && terminal.computerID == session.id {
-                await terminals.removeValue(forKey: id)?.shell.close()
-            }
+            await terminals.revoke(owner: owner, on: session.id)
             return .init()
         }
         // A person opening a stopped computer wakes it, as a bot starting it does.
@@ -231,22 +230,12 @@ public enum ComputerExternalPeer {
             return .init(terminalID: try await openTerminal(on: session, runtime: runtime, owner: owner, person: false), offset: 0, exited: false)
         }
         // Owned by the caller, on this computer as it runs now.
-        func owned(_ id: UUID?) throws -> (UUID, ProviderTerminal) {
-            guard let id, let terminal = terminals[id], terminal.owner == owner, terminal.computerID == session.id,
-                  terminal.runtime === runtime else {
-                throw ComputerBridgeError("Terminal session is unavailable or belongs to another agent.")
-            }
-            return (id, terminal)
+        func owned(_ id: UUID?) throws -> (UUID, ClientTerminals.Terminal) {
+            try terminals.owned(id, by: owner, on: session.id, run: runtime)
         }
         if request.operation == .terminalList {
-            var listed: [RemoteTerminal] = []
-            for (id, terminal) in terminals.filter({ $0.value.owner == owner && $0.value.computerID == session.id }).sorted(by: { $0.value.opened < $1.value.opened }) {
-                var running: Bool?
-                if !terminal.shell.exited { running = await terminal.shell.runsCommand() }
-                listed.append(summary(id, opened: terminal.opened, used: terminal.touched, running: running, exited: terminal.shell.exited))
-            }
             var response = ComputerResponse()
-            response.terminals = listed
+            response.terminals = await terminals.list(of: owner, on: session.id)
             return response
         }
         if request.operation == .preview {
@@ -256,7 +245,7 @@ public enum ComputerExternalPeer {
             var response = ComputerResponse()
             if view == "terminal" {
                 let id = try ComputerPresentation.terminal(explicit: request.terminalID,
-                    active: terminals.filter { $0.value.owner == owner && $0.value.computerID == session.id && !$0.value.shell.exited }.map(\.key))
+                    active: Array(terminals.open(of: owner, on: session.id).keys))
                 let (_, terminal) = try owned(id)
                 terminal.touched = now()
                 response = try await terminal.shell.recent(8000)
@@ -280,7 +269,7 @@ public enum ComputerExternalPeer {
         case .terminalResize:
             try await terminal.shell.resize(columns: request.columns ?? 120, rows: request.rows ?? 30)
         case .terminalClose:
-            await terminals.removeValue(forKey: id)?.shell.close()
+            await terminals.close(id)
         default: throw ComputerBridgeError("Unsupported computer operation.")
         }
         return .init()
@@ -294,23 +283,26 @@ public enum ComputerExternalPeer {
     /// Opens a client's shell. `person` for the person's own terminal, which is never closed for being idle.
     private func openTerminal(on session: ComputerSession, runtime: any ComputerRuntime, owner: String, person: Bool) async throws -> UUID {
         await sweepTerminals()
-        guard terminals.count < 64, terminals.values.filter({ $0.computerID == session.id && !$0.shell.exited }).count < 16 else {
-            throw ComputerBridgeError("Too many terminal sessions. Close an unused session first.")
-        }
+        try terminals.checkRoom(on: session.id)
         let shell = try await runtime.openShell()
         guard session.runtime === runtime, session.phase == .running else {
             await shell.close()
             throw ComputerBridgeError("The computer stopped while opening its terminal.")
         }
-        terminals[shell.id] = ProviderTerminal(computerID: session.id, owner: owner, person: person, runtime: runtime, shell: shell, opened: now())
-        return shell.id
+        return terminals.add(shell, computer: session.id, owner: owner, person: person, run: runtime, at: now())
     }
 
-    /// Forgets shells on a computer that stopped or started again, whose runtime they went with.
+    /// Forgets shells on a computer that stopped or started again, whose runtime they went with, and its live views.
     private func pruneTerminals() {
         guard let store else { return }
-        terminals = terminals.filter { _, terminal in
-            store.sessions.contains { $0.id == terminal.computerID && $0.runtime === terminal.runtime && $0.phase == .running }
+        terminals.prune { terminal in
+            store.sessions.contains { $0.id == terminal.computerID && $0.runtime === terminal.run && $0.phase == .running }
+        }
+        // A live view goes with the run it showed, however the computer stopped, as ncomputerd ends its own: one kept
+        // would show a stopped run's screen when the computer started again.
+        for (key, entry) in surfaces where !store.sessions.contains(where: { $0.id == entry.computer && $0.phase == .running }) {
+            entry.streamer.stop()
+            surfaces[key] = nil
         }
     }
 
@@ -318,21 +310,7 @@ public enum ComputerExternalPeer {
     /// forgets shells that exited ten minutes ago.
     func sweepTerminals() async {
         pruneTerminals()
-        let forgotten = now().addingTimeInterval(-600)
-        for (id, terminal) in terminals where terminal.shell.exited && terminal.touched <= forgotten {
-            await terminals.removeValue(forKey: id)?.shell.close()
-        }
-        for (id, terminal) in terminals where AgentTerminalSweep.suspect(used: terminal.touched, person: terminal.person,
-                                                                           watched: isWatched(terminal.computerID), exited: terminal.shell.exited, at: now()) {
-            let running = await terminal.shell.runsCommand()
-            guard terminals[id] === terminal, !terminal.shell.exited, !isWatched(terminal.computerID),
-                  AgentTerminalSweep.closes(used: terminal.touched, running: running, at: now()) else { continue }
-            await terminals.removeValue(forKey: id)?.shell.close()
-        }
-    }
-
-    private func summary(_ id: UUID, opened: Date, used: Date, running: Bool?, exited: Bool) -> RemoteTerminal {
-        RemoteTerminal(id: id, opened: opened, used: used, running: exited ? false : running, exited: exited)
+        await terminals.sweep(at: now(), watched: { self.isWatched($0) })
     }
 
     /// A person watching a running computer: its screen if it has one, else the terminal the card shows.
@@ -344,12 +322,12 @@ public enum ComputerExternalPeer {
         }
         // The terminal the card showed, else another of the bot's, else a new one: a terminal does
         // not outlive a restart.
-        let open = terminals.filter { $0.value.owner == owner && $0.value.computerID == session.id && !$0.value.shell.exited }
+        let open = terminals.open(of: owner, on: session.id)
         let id: UUID
         if let shown = request.terminalID, open[shown] != nil { id = shown }
         else if let other = open.max(by: { $0.value.touched < $1.value.touched })?.key { id = other }
         else { id = try await openTerminal(on: session, runtime: runtime, owner: owner, person: request.agentID == nil) }
-        guard let terminal = terminals[id] else { throw ComputerBridgeError("The terminal is closed.") }
+        guard let terminal = terminals.terminal(id) else { throw ComputerBridgeError("The terminal is closed.") }
         streamer("terminal:\(id)", computer: session.id, capture: { [weak terminal] in
             guard let shell = terminal?.shell else { return nil }
             return TerminalSurface.picture((try? await shell.recent(16_000))?.data ?? Data())
@@ -385,22 +363,5 @@ public enum ComputerExternalPeer {
             colour: appearance?.iconColour ?? 0, icon: (icon?.count ?? 0) <= 65_536 ? icon : nil,
             hasWebDisplay: session.display != nil || session.computer.kind.behavior.clientService?.desktop == true,
             owner: session.computer.hubOwner.map { ComputerOwner(id: $0.id, name: $0.name) })
-    }
-}
-
-/// A client's shell, with whose it is and the computer it runs in.
-@MainActor private final class ProviderTerminal {
-    let computerID: UUID
-    let owner: String
-    /// The person's own terminal, never closed for being idle.
-    let person: Bool
-    /// The runtime the shell was opened in; it goes with it.
-    let runtime: any ComputerRuntime
-    let shell: any ComputerShell
-    let opened: Date
-    var touched: Date
-    init(computerID: UUID, owner: String, person: Bool, runtime: any ComputerRuntime, shell: any ComputerShell, opened: Date) {
-        self.computerID = computerID; self.owner = owner; self.person = person
-        self.runtime = runtime; self.shell = shell; self.opened = opened; touched = opened
     }
 }

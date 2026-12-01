@@ -62,7 +62,7 @@ import XCTest
         do {
             _ = try await computers.lend("Build box", to: bob)
             XCTFail("Lent Ada's computer to Bob")
-        } catch { XCTAssertEqual(error.localizedDescription, "Build box is Ada's. Take it back first, with noodlectl computers return.") }
+        } catch { XCTAssertEqual(error.localizedDescription, "Build box is Ada's. Take it back first, with noodlectl computer return.") }
 
         var told: [(bot: UUID, note: String)] = []
         computers.onNote = { told.append(($0, $1)) }

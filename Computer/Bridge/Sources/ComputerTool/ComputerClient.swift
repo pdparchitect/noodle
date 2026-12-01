@@ -35,11 +35,11 @@ public struct ComputerClient: Sendable {
     #if os(macOS)
     public static let instructions = """
         Noodle Computer runs Linux computers, this Mac's own Local Mac account, Windows computers and servers reached over SSH. \
-        This app sees only computers it created or a person lent it. Start with list. templates and create make a Linux computer; \
+        This app sees only computers it created or a person lent it. Start with list. template and create make a Linux computer; \
         every other kind has to be lent, so use borrow to ask the person for one of theirs. update and delete work only on \
         computers this app created. Pass computer as a name or ID; it may be left out when there is only one. start a stopped \
         computer, open a terminal, then write commands and read their output from the returned offset; close each terminal you \
-        are done with, and stop the computer when it is no longer needed. terminals lists the ones this app has open. upload and \
+        are done with, and stop the computer when it is no longer needed. terminal lists the ones this app has open. upload and \
         download move one file between this Mac and an absolute path in the computer. The person is asked before this app is \
         first allowed in, before it creates a computer, and before it borrows one. A result's idle lists computers you started \
         and then left unused; stop each one you no longer need.
@@ -56,10 +56,10 @@ public struct ComputerClient: Sendable {
     #else
     public static let instructions = """
         Noodle Computer runs Linux computers, Windows computers and servers reached over SSH on this machine. \
-        You use them as the account you run as. Start with list. templates and create make a computer; update and delete \
+        You use them as the account you run as. Start with list. template and create make a computer; update and delete \
         change and remove one. Pass computer as a name or ID; it may be left out when there is only one. start a stopped \
         computer, open a terminal, then write commands and read their output from the returned offset; close each terminal you \
-        are done with, and stop the computer when it is no longer needed. terminals lists the ones you have open. upload and \
+        are done with, and stop the computer when it is no longer needed. terminal lists the ones you have open. upload and \
         download move one file between this machine and an absolute path in the computer. A result's idle lists computers you \
         started and then left unused; stop each one you no longer need.
 
@@ -120,6 +120,8 @@ public struct ComputerClient: Sendable {
             + ComputerOperation.externalCases.map(entry).joined(separator: "\n")
             + "\n  cp FROM TO\n      " + copyUsage
             + "\n  mcp\n      Serve these commands as MCP tools over standard input and output.\n"
+            + "\nAdd --json to a command for its answer as one JSON document, with \"version\": 1; a failure is then {\"error\", \"code\"} "
+            + "on standard error. Exit status: 0 done, 1 refused or failed, 64 used wrongly, 69 Noodle Computer not running.\n"
     }
 
     static let copyUsage = "Copy a file between \(here) and a computer, the computer's side written COMPUTER:PATH as scp writes a host's: "
@@ -148,7 +150,7 @@ public struct ComputerClient: Sendable {
                 "terminal": string("Terminal ID from open."), "offset": integer("Byte offset to read from."),
                 "text": string("Text to send, followed by Enter."), "base64": string("Exact bytes to send, base64-encoded."),
                 "columns": integer("1–500."), "rows": integer("1–200."),
-                "template": string("Template ID from templates."), "name": string("Computer name."), "description": string("What the computer is for."),
+                "template": string("Template ID from template."), "name": string("Computer name."), "description": string("What the computer is for."),
                 "source": string(upload ? "Path of the file on \(here)." : "Absolute path in the computer."),
                 "destination": string(upload ? "Absolute path in the computer." : "Path of a new file on \(here).")]
             var required: [String] = []
@@ -209,7 +211,7 @@ public struct ComputerClient: Sendable {
         if let name, let id = UUID(uuidString: name) { return id }
         let computers = try await transport(ComputerRequest(.list)).checked().computers ?? []
         if let name {
-            let matches = computers.filter { Self.sameName($0.name, name) }
+            let matches = computers.filter { NameMatching.same($0.name, name) }
             guard matches.count == 1 else {
                 throw ComputerBridgeError(matches.isEmpty ? "No computer named \(name). Run list." : "Several computers are named \(name). Use an ID from list.")
             }
@@ -222,15 +224,6 @@ public struct ComputerClient: Sendable {
         return computers[0].id
     }
 
-    /// Whether two names are the same, whatever case or kind of apostrophe and quote they were typed with: one named on
-    /// a Mac or a phone has typographic ones (James’s), which a terminal does not type.
-    static func sameName(_ one: String, _ other: String) -> Bool {
-        func plain(_ name: String) -> String {
-            name.replacingOccurrences(of: "[’‘ʼ´`]", with: "'", options: .regularExpression)
-                .replacingOccurrences(of: "[“”]", with: "\"", options: .regularExpression)
-        }
-        return plain(one).caseInsensitiveCompare(plain(other)) == .orderedSame
-    }
 
     private func request(_ operation: ComputerOperation, options: [String: Any]) throws -> ComputerRequest {
         func text(_ name: String) -> String? { options[name].map { $0 as? String ?? "\($0)" } }

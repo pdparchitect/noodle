@@ -242,7 +242,8 @@ final class ProtocolTests: XCTestCase {
 
     /// A bot lists its own terminals on a computer; an older Noodle Computer is asked to update first.
     func testTerminalsIsABotOperationThatNeedsANewerComputer() throws {
-        XCTAssertEqual(ComputerOperation.terminalList.command, "terminals")
+        XCTAssertEqual(ComputerOperation.terminalList.command, "terminal")
+        XCTAssertEqual(ComputerOperation.templates.command, "template")
         XCTAssertEqual(ComputerOperation.terminalList.options, [])
         XCTAssertTrue(ComputerOperation.agentCases.contains(.terminalList))
         XCTAssertThrowsError(try ComputerRequest(.terminalList).validate(), "terminals names its computer")

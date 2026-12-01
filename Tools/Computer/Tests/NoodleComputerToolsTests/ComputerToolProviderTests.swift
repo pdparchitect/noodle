@@ -71,7 +71,7 @@ final class ComputerToolProviderTests: XCTestCase {
         XCTAssertEqual([provider.manifest.id, provider.manifest.activation.rawValue], ["computer", "assigned:computer"])
         let listed = try await provider.tools(context: .init(agentID: agent, workspace: workspace))
         let tools = try ToolDescriptor.list(mcp: listed)
-        XCTAssertEqual(tools.map(\.name), ["list", "start", "stop", "open", "read", "write", "resize", "close", "terminals", "present", "upload", "download"],
+        XCTAssertEqual(tools.map(\.name), ["list", "start", "stop", "open", "read", "write", "resize", "close", "terminal", "present", "upload", "download"],
                        "revoke, display and terminalResolve stay user-only")
         for tool in tools {
             XCTAssertFalse(tool.description.isEmpty, tool.name)
@@ -155,7 +155,7 @@ final class ComputerToolProviderTests: XCTestCase {
             response.terminals = [RemoteTerminal(id: terminal, opened: opened, used: opened.addingTimeInterval(90), running: true, exited: false)]
             return response
         }
-        let listed = try await call("terminals", ["computer": mine.uuidString])
+        let listed = try await call("terminal", ["computer": mine.uuidString])
         XCTAssertEqual(listed["isError"] as? Bool, false, String(describing: listed["content"]))
         let request = try XCTUnwrap(transport.requests.last)
         XCTAssertEqual([request.operation.rawValue, request.computerID?.uuidString, request.agentID?.uuidString], ["terminalList", mine.uuidString, agent.uuidString])
@@ -165,11 +165,11 @@ final class ComputerToolProviderTests: XCTestCase {
         XCTAssertEqual(first["used"] as? String, "2027-01-15T08:01:30Z")
         XCTAssertEqual(first["running"] as? Bool, true)
         XCTAssertEqual(first["exited"] as? Bool, false)
-        XCTAssertTrue(ComputerToolGuidance.tool("terminals").contains("close"))
+        XCTAssertTrue(ComputerToolGuidance.tool("terminal").contains("close"))
         XCTAssertTrue(provider.manifest.instructions.contains("Close terminals you no longer need"))
 
         transport.capabilities?.features.remove("terminal-list-v1")
-        let old = try await call("terminals", ["computer": mine.uuidString])
+        let old = try await call("terminal", ["computer": mine.uuidString])
         XCTAssertEqual(old["isError"] as? Bool, true)
         XCTAssertEqual(((old["content"] as? [[String: Any]])?.first)?["text"] as? String, "Update Noodle Computer to list your terminals.")
         XCTAssertEqual(transport.requests.count, 1, "an older Noodle Computer is not sent the request")

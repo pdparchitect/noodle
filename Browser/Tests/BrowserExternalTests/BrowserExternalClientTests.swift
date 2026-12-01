@@ -41,7 +41,8 @@ private func client(_ browsers: [RemoteBrowser], environment: [String: String] =
         let required = Dictionary(uniqueKeysWithValues: BrowserExternalClient.tools().map {
             ($0["name"] as! String, Set(($0["inputSchema"] as? [String: Any])?["required"] as? [String] ?? []))
         })
-        let expected: [String: Set<String>] = ["navigate": ["url"], "download": ["download", "output"], "webmcp-call": ["tool"],
+        // download alone lists the downloads, so it needs nothing; naming one, it needs --output, which the browser asks for.
+        let expected: [String: Set<String>] = ["navigate": ["url"], "download": [], "webmcp-call": ["tool"],
             "bookmark-add": ["url"], "bookmark-update": ["bookmark"], "bookmark-remove": ["bookmark"], "fill": ["target", "text"],
             "key": ["text"], "dialog": ["accept"], "upload": ["source", "target"], "screenshot": ["output"],
             "browser-create": ["name"], "browser-update": ["name"]]
@@ -137,7 +138,7 @@ private func client(_ browsers: [RemoteBrowser], environment: [String: String] =
     @Test func theToolsAreWhatOutsideAppsMayCall() throws {
         let tools = BrowserExternalClient.tools()
         let names = Set(tools.compactMap { $0["name"] as? String })
-        #expect(names == Set(BrowserOperation.externalCases.map(\.rawValue)))
+        #expect(names == Set(BrowserOperation.commands(BrowserOperation.externalCases).map(\.command)))
         #expect(!names.contains("present") && !names.contains("surface-stream") && !names.contains("browser-set-owner"))
         for tool in tools {
             let schema = try #require(tool["inputSchema"] as? [String: Any])
@@ -147,7 +148,7 @@ private func client(_ browsers: [RemoteBrowser], environment: [String: String] =
 
     @Test func mcpCallsAnswerWithStructuredContentOrAnError() async throws {
         let source = BrowserMCPSource(client: client([work]))
-        let ok = try JSONSerialization.jsonObject(with: await source.call("tabs", arguments: Data("{}".utf8))) as? [String: Any]
+        let ok = try JSONSerialization.jsonObject(with: await source.call("tab", arguments: Data("{}".utf8))) as? [String: Any]
         #expect(ok?["isError"] as? Bool == false)
         #expect(ok?["structuredContent"] is [String: Any])
         let failed = try JSONSerialization.jsonObject(with: await source.call("present", arguments: Data("{}".utf8))) as? [String: Any]

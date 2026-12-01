@@ -23,8 +23,10 @@ import NoodleRuntime
     public let access: HubAccess
     public let bots: HubBots
     public let link: HubLinkService
-    private let repository: WorkspaceRepository
+    let repository: WorkspaceRepository
     let runtime: AgentRuntimeCoordinator
+    /// The file it started with, for what noodlectl asks of its logins.
+    let configuration: ServerConfiguration
     private let usage: UsageHistory
     private let tokenLimits: HubTokenLimits
     /// Which group each bot runs in, for the file's limits.
@@ -37,6 +39,7 @@ import NoodleRuntime
     /// `groups` are where bots are held to the file's limits, made ready before anything starts; nil without any.
     public init(configuration: ServerConfiguration, listen: @escaping LinkListen, groups: BotGroups? = nil) throws {
         let root = configuration.data
+        self.configuration = configuration
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         repository = WorkspaceRepository(rootURL: root, launcherExecutableURL: HarnessSandbox.messenger)
         try repository.prepare()
@@ -85,6 +88,16 @@ import NoodleRuntime
             tokenLimits.check()
         }
         runtime.recordedUsage = { [usage] in usage.recorded(session: $0) }
+        // A bot paused for want of a login comes back once its login works, as on the Mac: the one it runs on now,
+        // its fallback's while it is on one.
+        let signIns = ServerLogins(configuration: configuration, profiles: repository.harnessProfiles)
+        runtime.checkSignIn = { [weak runtime, repository] agent in
+            guard let runtime, let provider = agent.harnessIdentifier.flatMap(HarnessProvider.init(rawValue:)) else { return nil }
+            guard let login = runtime.runningProfile(for: agent, repository: repository).flatMap({ try? repository.harnessProfiles.profile($0) })
+                ?? (try? signIns.login(provider, profile: nil)) else { return nil }
+            // As the harness says, as on the Mac: an expired login's files are still there.
+            return await signIns.status(login).signedIn
+        }
         access.onTokenLimitsChange = { [tokenLimits] in tokenLimits.check() }
         // One broker serves every tool a bot is given here, whichever kind it is.
         let tools = ToolProviderRegistry(), assignments = ToolAssignmentStore()
@@ -127,6 +140,15 @@ import NoodleRuntime
                               bots: bots, connections: connections, computers: computers, port: configuration.port, listen: listen, network: nil,
                               localEndpoints: { ServerAddresses.local(port: $0) })
         link.manualAddress = configuration.address ?? ""
+    }
+
+    /// Restarts at once the bots waiting for `login`, which someone just signed in to with noodlectl, as a sign-in
+    /// in Noodle's Settings does.
+    func signedIn(_ login: ServerConfiguration.Login) throws {
+        let logins = ServerLogins(configuration: configuration, profiles: repository.harnessProfiles)
+        let profile = login.profile == nil ? nil : try logins.login(login.provider, profile: login.profile).id
+        runtime.retryAfterSignIn(provider: login.provider, profile: profile, agents: (try? repository.loadAgents()) ?? [],
+                                 repository: repository)
     }
 
     /// Starts the bots, as Noodle Hub does before it listens, then serves devices.

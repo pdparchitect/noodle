@@ -1574,6 +1574,14 @@ public struct WorkspaceRepository: Sendable {
         return message
     }
 
+    /// Adds the app's own line to any conversation, such as a notice from the server's admin in a group.
+    @discardableResult
+    public func appendNotice(_ line: String, toConversation conversationID: UUID) throws -> ChatMessage {
+        let message = ChatMessage(conversationID: conversationID, author: .system, body: line, delivery: .delivered)
+        try append(message)
+        return message
+    }
+
     private func inboxURL(for agentID: UUID) -> URL {
         // Mutable messaging state is not skill/configuration data. Codex keeps
         // .agents read-only even within a writable workspace.

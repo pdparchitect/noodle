@@ -2,6 +2,36 @@
 
 ## [Unreleased]
 
+### Added
+
+- Every `noodlectl` command takes `--json`: one JSON document for scripts and panels, with `"version": 1`, and a failure as `{"error", "code"}` on standard error. It exits 64 when used wrongly and 69 when noodled is not running.
+- `noodlectl usage` shows what the server's bots used over a day, a week, a month or any days you choose, broken down by person, bot, harness or model, with each person's use of their plan's token limit and whose bots are paused for it. Devices can ask the server for their own bots' usage, and an admin's for anyone's.
+- `noodlectl notify` tells bots and people something from the server's admin now, such as a maintenance window: people see it in their conversations, and their bots are woken with it as the admin's notice, not a request. Send it to everyone, or to particular people, groups or bots; cron can send it ahead of time.
+- `noodlectl bot` lists every bot people keep on the server and manages each as its owner can in Noodle: heartbeat on or off, restricted or extended access, archive, bring back and delete. Each change is in the activity log, and the owner's devices see it.
+- `noodlectl user` manages the server's people as Noodle Hub's Settings do: add, rename, suspend, resume, move to another plan, make an admin, remove, and list them. People are named by name or ID however they're typed, and adding someone already there with the same settings changes nothing, so scripts can run it again; `--id` sets a known ID.
+- `noodlectl harness` shows each harness and profile in `noodled.yaml`: whose account it is, or how to sign it in, the plans lending it, how much of each usage limit it has used and when that resets, as Noodle shows them, and while the server runs, when a login that ran out comes back. `noodlectl harness login` signs Codex in as Noodle Hub does, showing only the page and the code, then the account.
+- `fallback` on a plan in `noodled.yaml` says where a bot continues when its own login runs out of usage, such as `fallback: [codex, codex/Work, claude-code/Work]`: first the logins on its own harness, such as another profile, then the others, each in the order written, as Noodle does. Only logins the plan lends can be listed, and `noodled check` says so of any other. Without it a bot waits until its own login has usage again.
+
+### Changed
+
+- `noodlectl invite` is now `noodlectl user invite`, beside the other commands for people.
+- noodlectl's commands are singular, and a command given alone lists: `noodlectl computer` in place of `noodlectl computers list`, and `computer lend` and `computer return`.
+- noodled and noodlectl find their configuration, data and socket where Noodle Computer's ncomputerd finds its own: a person's own folders for their own server, such as `~/.config/noodled/noodled.yaml`, so noodlectl needs no `--config` there, and the system's for the `noodled` service. `socket` in `noodled.yaml` puts noodlectl's socket anywhere, such as when the data folder's path is too long for one. noodled answers only the account it runs as and root, and noodlectl talks only to such a noodled.
+- `noodlectl harness login` and `noodlectl check` replace `noodled login` and `noodled check`, and `noodlectl invite` replaces `noodled invite`: noodlectl is the one tool for the server's admin, and noodled only runs the server and sets it up. noodlectl now comes with the server on the Mac and Windows too.
+
+### Removed
+
+- `users:` is gone from `noodled.yaml`: people are added with `noodlectl user add`. `noodled setup` adds its admin that way.
+
+### Fixed
+
+- On Windows, the server records what its bots use, which its plans' token limits and `noodlectl usage` count.
+- On Linux, noodled no longer risks crashing when a bot's harness, or a check or sign-in Codex runs for it, ends while another starts.
+- Checking whose a login is, and whether it works, asks the harness about a copy of it, so the harness can never renew or sign out the login the server shares with its bots while answering.
+- A login whose harness no longer accepts it, such as an expired one, is no longer counted as signed in: the server asks the harness, as Noodle does, instead of looking for its files.
+- A bot starting on a login due for renewal no longer holds up the whole server for up to 30 seconds, nor leaves the renewal failed for an hour.
+- A bot that cannot start for want of a login waits for sign-in instead of being reported broken, and starts again by itself once someone signs in, at once when it is with `noodlectl harness login`. Its message says how to sign in on the server.
+
 ## [0.7.0] - 2026-11-30
 
 ### Added

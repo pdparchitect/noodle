@@ -28,7 +28,7 @@ enum BrowserToolGuidance {
         case .screenshot: "Save the current viewport PNG to --output WORKSPACE_FILE without showing the window. This is an ordinary image with no link back to the browser; present sends a clickable browser card."
         case .upload: "Attach --source WORKSPACE_FILE to --target FILE_INPUT_SELECTOR; optional --frame ID. No Finder dialog."
         case .downloads: "List downloads with IDs and downloading, complete, failed or interrupted state."
-        case .download: "Copy --download UUID to --output WORKSPACE_FILE after downloads reports complete."
+        case .download: "List downloads with IDs and downloading, complete, failed or interrupted state; with --download UUID, copy that one to --output WORKSPACE_FILE once it is complete."
         case .dialog: "Answer a pending alert/confirm/prompt using --accept true|false and optional --text VALUE."
         case .history: "Search persistent visits, newest first: optional --query TEXT, --limit 1–200 (default 50), --offset N. Returns history, totalCount, limit and offset."
         case .bookmarks: "Search saved bookmarks, most recently edited first: optional --query TEXT, --limit 1–200 (default 50), --offset N. Returns bookmarks, totalCount, limit and offset."
@@ -108,7 +108,7 @@ enum BrowserToolGuidance {
           the files to attach. Fill the page from them right before you submit.
         - Fill and submit a form or post in one go, before opening or switching
           to other tabs. Do not leave drafts waiting in background tabs.
-        - Close tabs you no longer need (tabs, close).
+        - Close tabs you no longer need (tab, close).
         """
     }
 
@@ -116,7 +116,7 @@ enum BrowserToolGuidance {
     static var conventions: String {
         """
         Commands return JSON; errors exit 1. list needs no browser ID. Tab operations
-        require the ID returned by open or tabs. Keep the browser and tab IDs together.
+        require the ID returned by open or tab. Keep the browser and tab IDs together.
         Browser metadata may include description, the user's note on what that
         browser is for, and icon, a base64 PNG thumbnail for display only. When
         several browsers are assigned, choose by name and description; ask the

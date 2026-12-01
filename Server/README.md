@@ -5,7 +5,7 @@
 Noodle Server is [Noodle Hub](../Hub/README.md) without its window, for Linux, the Mac and
 Windows. It is the same Hub that runs in a Mac's menu bar, but you set it up in one file and run it
 with commands: on Linux as a service that starts with the machine, on a Mac or Windows in a
-Terminal or PowerShell window. It runs bots for the people you list in that file, on the Claude Code
+Terminal or PowerShell window. It runs bots for the people you add, on the Claude Code
 and Codex you install, with your sign-ins kept on the server. Each bot works in a sandbox of its
 own, and sees nothing of the server, of you or of anyone else's bots.
 
@@ -112,8 +112,7 @@ Everything is in `/etc/noodled/noodled.yaml`, which explains each setting:
 - the harnesses, by where their program is, each with any profiles: logins of their own, such
   as for another account;
 - plans, saying which harnesses and profiles their people may use, which models, and how many
-  tokens;
-- the people the server runs bots for, by name, each with their plan;
+  tokens, and where a bot continues when its own login runs out of usage;
 - how often a bot with nothing to do checks on its work: every 30 minutes unless you say otherwise,
   or never;
 - on Linux, how much memory and how many processes all bots together may use, and each person on a
@@ -122,7 +121,7 @@ Everything is in `/etc/noodled/noodled.yaml`, which explains each setting:
 Check it after every change:
 
 ```
-noodled check
+noodlectl check
 ```
 
 It lists every mistake with where it is in the file, and the logins nobody has signed in to yet.
@@ -132,11 +131,18 @@ It lists every mistake with where it is in the file, and the logins nobody has s
 Sign the server in to each harness, and to each profile, as the `noodled` account:
 
 ```
-sudo -u noodled noodled login claude-code
-sudo -u noodled noodled login codex --profile Work
+sudo -u noodled noodlectl harness login claude-code
+sudo -u noodled noodlectl harness login codex/Work
 ```
 
 Each runs the harness's own sign-in. Bots use the login from their next start.
+
+To see every login, whether it is signed in, which plans lend it and how much of each usage window it
+has used while the server runs:
+
+```
+sudo -u noodled noodlectl harness
+```
 
 ## Starting
 
@@ -145,22 +151,78 @@ sudo systemctl enable --now noodled
 journalctl -u noodled -f
 ```
 
-After changing the file, run `noodled check`, then `sudo systemctl restart noodled`. Someone you
-take out of the file keeps their bots and conversations, but can no longer use the server.
+After changing the file, run `noodlectl check`, then `sudo systemctl restart noodled`.
 
-## Inviting people
+## Adding and inviting people
 
-```
-sudo -u noodled noodlectl invite Ada --qr
-```
-
+People aren't in the file: you add them to the running server, and setup adds you as its admin.
 `noodlectl` is the server's tool for you, its admin; it asks the running server, as its own
-account. This prints a link that pairs one device for Ada and works for 15 minutes. With `--qr` it also
+account.
+
+```
+sudo -u noodled noodlectl user add Ada --plan Family
+sudo -u noodled noodlectl user invite Ada --qr
+```
+
+`noodlectl user` on its own lists everyone. `noodlectl user` can also rename someone, keeping their
+devices and bots, suspend and resume them, move them to another plan, make them an admin, and
+remove them with everything they keep; `noodlectl help` shows how. Adding someone already there
+with the same settings changes nothing, so a script can run it every time, and `--id` gives
+someone the same ID wherever you set them up.
+
+`noodlectl user invite` prints a link that pairs one device for Ada and works for 15 minutes. With `--qr` it also
 draws the link's QR code, which Noodle on a phone can scan; `--png ada.png` saves it as a picture
 to send. On a Mac, Ada chooses **Join** under Noodle Hubs in **Settings → Hub** and pastes the link.
 
 Devices on the server's network find it by themselves. For devices away from it, forward UDP
 port 38415 to the server and set `address` in the file to the name or address they can reach.
+
+## Managing people's bots
+
+```
+sudo -u noodled noodlectl bot
+sudo -u noodled noodlectl bot heartbeat Alfred off --person Ada
+sudo -u noodled noodlectl bot archive Alfred --person Ada
+```
+
+`noodlectl bot` lists every bot people keep on the server, with whose it is, how it runs and
+what it's doing. You can turn a bot's heartbeat off or on, run it in its sandbox or with extended
+access where the server allows it, archive it and bring it back, or delete it, as its owner can
+in Noodle. Name a bot by its name, adding `--person` when several people's bots share it, or by
+its ID. Its owner's devices see the change, and the server's activity log says who made it.
+
+## Seeing what bots use
+
+```
+sudo -u noodled noodlectl usage
+sudo -u noodled noodlectl usage --period month --by harness
+sudo -u noodled noodlectl usage --from 2026-11-01 --to 2026-11-30 --person Ada --by bot
+```
+
+`noodlectl usage` shows the tokens the server's bots used over the last 7 days, and their cost
+where the harness reports it. It's broken down by person, largest first, or by bot, harness or
+model with `--by`. Under it is each person's use of their plan's token limit, and whose bots are
+paused until it resets. `--period day` and `--period month` show today and the last 30 days, and
+`--from` and `--to` any days you choose. `noodlectl harness` shows each login's own usage limits.
+
+## Telling everyone something
+
+```
+sudo -u noodled noodlectl notify --everyone "Maintenance tonight 22:00–23:00: the server restarts."
+```
+
+A notice reaches people in their conversations, as a line from the server, and wakes their bots
+with it, marked as yours rather than a request, so they can finish or save their work. Send it to
+`--everyone`, or to particular people (`--person`), groups (`--group`) or bots (`--bot`).
+
+The server keeps no schedule of its own. To warn ahead of maintenance, let cron send each notice,
+such as in `/etc/cron.d/noodled-maintenance`:
+
+```
+0 22 4 12 *  noodled  noodlectl notify --everyone "Maintenance tomorrow 22:00–23:00: the server restarts."
+0 21 5 12 *  noodled  noodlectl notify --everyone "Maintenance in an hour, 22:00–23:00."
+0 22 5 12 *  noodled  noodlectl notify --everyone "Maintenance starting now. Save your work; back by 23:00."
+```
 
 ## Lending computers
 
@@ -169,9 +231,9 @@ computer you add yourself, such as an SSH computer added with `ncomputerctl add`
 until you lend it to someone:
 
 ```
-sudo -u noodled noodlectl computers list
-sudo -u noodled noodlectl computers lend "Build box" --to Ada
-sudo -u noodled noodlectl computers return "Build box"
+sudo -u noodled noodlectl computer
+sudo -u noodled noodlectl computer lend "Build box" --to Ada
+sudo -u noodled noodlectl computer return "Build box"
 ```
 
 Once lent, the computer is Ada's as if Ada had made it: it shows in Noodle and Ada can give it to
@@ -197,13 +259,13 @@ Edit it as above, naming each harness by its full path, such as `/Users/ada/.loc
 The server keeps its data beside the file, in `Data`. Then check it, sign in and start it:
 
 ```
-noodled/noodled check
-noodled/noodled login claude-code
+noodled/noodlectl check
+noodled/noodlectl harness login claude-code
 noodled/noodled run
 ```
 
 The server runs until you press Control-C. Invite people from another window with
-`noodled/noodled invite Ada --qr`. Setup is for Linux only.
+`noodled/noodlectl user invite Ada --qr`. Setup is for Linux only.
 
 ## On Windows
 
@@ -214,7 +276,7 @@ its own folder, but can read what your account can.
 Download it for
 [arm64](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-windows-arm64.zip)
 or [x86_64](https://github.com/pdparchitect/noodle/releases/download/server-latest/Noodle-Server-windows-x86_64.zip).
-The ZIP holds a `Noodle Server` folder with `noodled.exe` and everything it needs; keep its files
+The ZIP holds a `Noodle Server` folder with `noodled.exe`, `noodlectl.exe` and everything they need; keep its files
 together. Install Claude Code, Codex or both with their own installers rather than npm; Claude Code
 also needs [Git for Windows](https://git-scm.com/downloads/win). Then, in PowerShell, unpack the
 server and put the example configuration where it reads it:
@@ -231,8 +293,8 @@ check it, sign in and start it:
 
 ```
 cd "$env:LOCALAPPDATA\Programs\Noodle Server"
-.\noodled check
-.\noodled login claude-code
+.\noodlectl check
+.\noodlectl harness login claude-code
 .\noodled run
 ```
 
@@ -244,6 +306,6 @@ New-NetFirewallRule -DisplayName "Noodle Server" -Direction Inbound -Protocol UD
 ```
 
 The server runs until you press Control-C. Invite people from another window with
-`.\noodled invite Ada --qr`. `noodled.exe` is not signed yet, so when you first start it from
+`.\noodlectl user invite Ada --qr`. `noodled.exe` is not signed yet, so when you first start it from
 Explorer, Windows SmartScreen asks first: choose **More info**, then **Run anyway**. Starting it
 from PowerShell, as above, does not ask.

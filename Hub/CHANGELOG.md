@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- A Codex bot whose login is missing waits for sign-in, as a Claude Code bot does, instead of being reported as stopped unexpectedly.
+- A bot whose login runs out of usage continues only on a login its person's plan lends. With fallback turned on, the Hub's fallback list could move a guest's bot onto a login their plan did not include, such as the owner's own.
+
 ## [0.63.0] - 2026-11-30
 
 ### Added

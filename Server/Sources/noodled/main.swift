@@ -21,11 +21,7 @@ USAGE: noodled <command> [--config <path>]
 
 COMMANDS:
   setup            Sets up this Linux machine as a Noodle Server, step by step, asking before each change.
-  check            Reads the configuration and reports every problem in it.
   run              Serves devices until stopped.
-  invite <user>    As noodlectl invite: a link that pairs one device for someone in the configuration.
-  login <harness>  Signs the server in to claude-code or codex, with the harness's own sign-in.
-                   --profile <name>  Signs in that profile of the harness instead.
 
 OPTIONS:
   --config <path>    The configuration file (default: \(ServerConfiguration.defaultFile.path)).
@@ -73,21 +69,6 @@ func loadConfiguration() -> ServerConfiguration {
 }
 
 switch arguments.first {
-case "check":
-    let configuration = loadConfiguration()
-    let plans = configuration.plans.count, users = configuration.users.count
-    print("\(configurationFile.path) is ready: \(plans) \(plans == 1 ? "plan" : "plans"), \(users) \(users == 1 ? "user" : "users").")
-    // Only the server's own account can see its logins.
-    if FileManager.default.isReadableFile(atPath: configuration.data.path) {
-        let unsigned = ServerLogins(configuration: configuration, profiles: HarnessProfileStore(root: configuration.data)).unsigned()
-        if !unsigned.isEmpty { print("\nBots cannot start on these logins yet:\n" + unsigned.map { "  \($0)" }.joined(separator: "\n")) }
-    }
-    #if os(Linux) || os(macOS) || os(Windows)
-    if let problem = PlatformHarnessIsolation().problem() {
-        print("\n\(problem)")
-        exit(1)
-    }
-    #endif
 case "run":
     let configuration = loadConfiguration()
     #if os(Linux) || os(macOS) || os(Windows)
@@ -130,10 +111,11 @@ case "run":
                 print("noodled could not start: \(hub.link.state)")
                 exit(1)
             }
-            let asked = ServerControl(hub: hub, data: configuration.data)
+            let asked = ServerControl(hub: hub, socket: configuration.socket)
             try asked.start()
             control = asked
-            print("noodled serves \(configuration.name) on port \(port), for \(configuration.users.count) \(configuration.users.count == 1 ? "user" : "users").")
+            let people = hub.access.users.count
+            print("noodled serves \(configuration.name) on port \(port), for \(people) \(people == 1 ? "person" : "people").")
             #if os(Windows)
             // Ctrl+C, Ctrl+Break and the console closing.
             stopping = {
@@ -164,12 +146,9 @@ case "run":
         }
     }
     dispatchMain()
-case "invite":
-    // noodlectl invite, kept here for those used to it.
-    exit(ServerInviteCommand.run(Array(arguments.dropFirst()), data: loadConfiguration().data, command: "noodled"))
 case "setup":
     #if !os(Linux)
-    print("noodled setup is for Linux. Here, write \(configurationFile.path) from the example beside noodled, then run noodled check and noodled run.")
+    print("noodled setup is for Linux. Here, write \(configurationFile.path) from the example beside noodled, then run noodlectl check and noodled run.")
     exit(1)
     #else
     guard getuid() == 0 else {
@@ -190,48 +169,6 @@ case "setup":
         exit(1)
     }
     #endif
-case "login":
-    var options = Array(arguments.dropFirst())
-    var profile: String?
-    if let index = options.firstIndex(of: "--profile") {
-        guard index + 1 < options.count else {
-            FileHandle.standardError.write(Data("--profile needs the name of one of the harness's profiles.\n".utf8))
-            exit(64)
-        }
-        profile = options[index + 1]
-        options.removeSubrange(index...index + 1)
-    }
-    guard options.count == 1, let provider = HarnessProvider(rawValue: options[0] == "claude" ? "claude-code" : options[0]),
-          ServerConfiguration.supported.contains(provider) else {
-        FileHandle.standardError.write(Data("noodled login needs claude-code or codex.\n".utf8))
-        exit(64)
-    }
-    let configuration = loadConfiguration()
-    guard let program = configuration.harnesses[provider] else {
-        print("\(provider.rawValue) is not one of the harnesses in \(configurationFile.path).")
-        exit(1)
-    }
-    // Logins signed in by another account, such as root, would be out of the server's reach.
-    if let owner = (try? FileManager.default.attributesOfItem(atPath: configuration.data.path))?[.ownerAccountID] as? NSNumber,
-       owner.uint32Value != getuid() {
-        print("Sign in as the account noodled runs as, which owns \(configuration.data.path), such as: sudo -u noodled noodled login \(provider.rawValue)")
-        exit(1)
-    }
-    do {
-        let logins = ServerLogins(configuration: configuration, profiles: HarnessProfileStore(root: configuration.data))
-        let login = try logins.login(provider, profile: profile)
-        let command = try logins.signIn(provider, login: login)
-        let status = try TerminalCommand.run(program, arguments: command.arguments, environment: command.environment)
-        let name = profile.map { "\(provider.displayName)'s \($0) profile" } ?? provider.displayName
-        guard status == 0, logins.isSignedIn(login) else {
-            print("\(name) is not signed in.")
-            exit(1)
-        }
-        print("Signed in to \(name). Bots on it use this login from their next start.")
-    } catch {
-        print(error.localizedDescription)
-        exit(1)
-    }
 case "help", "--help", "-h", nil:
     print(usage)
 default:

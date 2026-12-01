@@ -20,6 +20,8 @@ let package = Package(
         .package(path: "../Computer/Bridge"),
         // Whether noodled.yaml is noodled's own to trust.
         .package(path: "../Shared/TrustedFiles"),
+        // What noodlectl prints for scripts with --json, as every Noodle command line does.
+        .package(path: "../Shared/CommandOutput"),
         .package(path: "../Shared/Product"),
         .package(url: "https://github.com/jpsim/Yams.git", from: "5.1.0"),
         .package(url: "https://github.com/apple/swift-certificates", from: "1.10.0"),
@@ -29,6 +31,7 @@ let package = Package(
     ],
     targets: [
         .target(name: "ServerCore", dependencies: [
+            .product(name: "CommandOutput", package: "CommandOutput"),
             .product(name: "HubCore", package: "Noodle"),
             .product(name: "HubCompanions", package: "Noodle", condition: .when(platforms: [.linux])),
             .product(name: "ComputerBridge", package: "Bridge", condition: .when(platforms: [.linux])),
@@ -57,13 +60,15 @@ let package = Package(
             .product(name: "WindowsPOSIX", package: "WindowsPOSIX", condition: .when(platforms: [.windows])),
         ]),
         // The administrator's tool, asking a running noodled through its control socket.
-        .executableTarget(name: "noodlectl", dependencies: ["ServerCore"]),
+        .executableTarget(name: "noodlectl", dependencies: ["ServerCore", .product(name: "CommandOutput", package: "CommandOutput")]),
         .testTarget(name: "ServerCoreTests", dependencies: [
             "ServerCore",
+            .product(name: "TrustedFiles", package: "TrustedFiles"),
             .product(name: "ComputerBridge", package: "Bridge", condition: .when(platforms: [.linux])),
             .target(name: "CLinuxSandbox", condition: .when(platforms: [.linux])),
             .product(name: "HubCore", package: "Noodle"),
             .product(name: "NoodleCore", package: "Noodle"),
+            .product(name: "NoodleRuntime", package: "Noodle"),
             .product(name: "HubWire", package: "HubLink"),
             .product(name: "X509", package: "swift-certificates"),
             .product(name: "HubLink", package: "HubLink"),

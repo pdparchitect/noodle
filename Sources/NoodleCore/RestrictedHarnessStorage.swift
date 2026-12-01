@@ -4,6 +4,9 @@ import CryptoKit
 import Crypto
 #endif
 import Foundation
+#if canImport(Glibc)
+import Glibc
+#endif
 #if canImport(LocalAuthentication)
 import LocalAuthentication
 #endif
@@ -333,7 +336,7 @@ public enum RestrictedHarnessStorage {
     }
 
     /// Only the Claude.ai OAuth login, never other integrations in the payload.
-    private static func claudeLogin(_ data: Data) throws -> Data? {
+    static func claudeLogin(_ data: Data) throws -> Data? {
         guard let payload = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let oauth = payload["claudeAiOauth"] as? [String: Any],
               let token = oauth["accessToken"] as? String, !token.isEmpty else { return nil }
@@ -453,19 +456,8 @@ public enum RestrictedHarnessStorage {
         }
     }
 
-    private static func accountPath(_ provider: HarnessProvider) -> String? {
-        switch provider {
-        case .codex: ".codex"
-        case .claudeCode: ".claude"
-        case .fx: ".fx"
-        case .grokBuild: ".grok"
-        case .muse: ".config/muse"
-        case .antigravity: ".gemini/antigravity-cli"
-        case .copilot: ".copilot"
-        case .devin: ".local/share/devin"
-        default: nil
-        }
-    }
+    /// OpenCode keeps a login as rows in its own database, which this does not copy.
+    private static func accountPath(_ provider: HarnessProvider) -> String? { provider == .openCode ? nil : provider.accountFolder }
 
     private static func loginNames(_ provider: HarnessProvider) -> [String] {
         switch provider {
@@ -638,8 +630,17 @@ public enum RestrictedHarnessStorage {
 
     /// Worded so the runtime recognises it as a sign-in failure and waits for one.
     private static func missing(_ provider: HarnessProvider) -> HarnessSetupError {
-        HarnessSetupError("Not logged in: \(ProductIdentity.current.name) has no \(provider.displayName) login for this bot. Please sign in to the harness in Settings, then retry startup.")
+        missingLogin("\(ProductIdentity.current.name) has no \(provider.displayName) login for this bot. Please sign in to the harness in Settings, then retry startup.")
     }
+
+    /// Says a bot has no login to start on, with how to give it one. Every host words it so, its own hint after,
+    /// and the runtime then pauses the bot for sign-in, rather than reporting it broken.
+    public static func missingLogin(_ detail: String) -> HarnessSetupError { HarnessSetupError(missingLoginPrefix + detail) }
+
+    /// Whether a start was refused for want of a login, as `missingLogin` says.
+    public static func isMissingLogin(_ text: String) -> Bool { text.hasPrefix(missingLoginPrefix) }
+
+    private static let missingLoginPrefix = "Not logged in: "
 
     public static func readSecret(service: String, account: String) throws -> Data? {
         try readSecret(service: service, account: account, tool: securityTool)
@@ -825,6 +826,13 @@ public enum ClaudeLoginRefresh {
         try process.run()
         defer {
             if process.isRunning { process.terminate() }
+            // Started from a Dispatch or Swift task thread on Linux, it began with nearly every signal blocked, the
+            // request to end included; it cannot block being killed.
+            let patience = Date().addingTimeInterval(2)
+            while process.isRunning, Date() < patience { Thread.sleep(forTimeInterval: 0.05) }
+            #if !os(Windows)
+            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+            #endif
             process.waitUntilExit()
             try? input.fileHandleForWriting.close()
         }

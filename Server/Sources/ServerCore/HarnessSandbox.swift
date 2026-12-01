@@ -139,7 +139,7 @@ public struct HarnessSandbox: Sendable {
         if let backtrace = inherited["SWIFT_BACKTRACE"] { environment["SWIFT_BACKTRACE"] = backtrace }
         switch provider {
         case .claudeCode:
-            environment["CLAUDE_CONFIG_DIR"] = home.appendingPathComponent(".claude").path
+            environment["CLAUDE_CONFIG_DIR"] = home.appendingPathComponent(HarnessProvider.claudeCode.accountFolder!).path
             environment["CLAUDE_CODE_TMPDIR"] = temporary.path
             // The admin updates the harness; a copy updating itself would write where the bot cannot.
             environment["DISABLE_AUTOUPDATER"] = "1"
@@ -148,7 +148,7 @@ public struct HarnessSandbox: Sendable {
                                                        effort: effort, restricted: true)
             return (arguments, environment)
         case .codex:
-            environment["CODEX_HOME"] = home.appendingPathComponent(".codex").path
+            environment["CODEX_HOME"] = home.appendingPathComponent(HarnessProvider.codex.accountFolder!).path
             return (CodexLaunch.appServerArguments(), environment)
         default:
             throw HarnessSetupError("noodled runs only Claude Code and Codex.")
@@ -218,6 +218,8 @@ extension HarnessSandbox: HarnessIsolation {
     private var open = 0
     private var status: Int32?
     private var stopping = false
+    /// Between being asked to start and starting, while a login is renewed.
+    private var starting = false
     private var stopReplies: [(Bool) -> Void] = []
 
     public init(workspace: URL, logins: ServerLogins, profileOverride: UUID? = nil,
@@ -232,7 +234,7 @@ extension HarnessSandbox: HarnessIsolation {
                              extendedAccess: Bool, appsEnabled: Bool, sessionID: UUID?, resumeSession: Bool,
                              modelIdentifier: String?, effortIdentifier: String?,
                              reply: @escaping (Int32, String?) -> Void) {
-        guard launcher == nil, !stopping else { return reply(0, "Runtime already started or stopping.") }
+        guard launcher == nil, !starting, !stopping else { return reply(0, "Runtime already started or stopping.") }
         do {
             var command = try HarnessSandbox.command(provider: provider, workspace: workspace, sessionID: sessionID,
                                                      resumeSession: resumeSession, model: modelIdentifier, effort: effortIdentifier)
@@ -241,7 +243,7 @@ extension HarnessSandbox: HarnessIsolation {
                 throw HarnessSetupError("\(provider.displayName) is not at \(executablePath).")
             }
             let home = HarnessSandbox.home(workspace: workspace)
-            for folder in [home.appendingPathComponent(provider == .codex ? ".codex" : ".claude"),
+            for folder in [home.appendingPathComponent(provider.accountFolder ?? ".codex"),
                            workspace.appendingPathComponent(".noodle/tmp")] {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
                                                         attributes: [.posixPermissions: 0o700])
@@ -251,13 +253,40 @@ extension HarnessSandbox: HarnessIsolation {
                 throw HarnessSetupError("\(provider.displayName) has no login on this server.")
             }
             let loginHome = logins.profiles.loginHome(login)
-            if provider == .codex {
-                SharedLogins.shared.refreshCodexIfDue(loginHome: loginHome, executable: program, environment: logins.environment(login))
+            // A login due for renewal is renewed first, away from the main thread: renewing runs the harness, whose
+            // answers come to the main thread, which would otherwise be waiting for them, as on the Mac's Agent Host.
+            // On a thread of its own, not Dispatch's or a Swift task's: on Linux what those start begins with nearly
+            // every signal blocked, and could not be ended.
+            let environment = logins.environment(login), workspace = workspace
+            starting = true
+            Task { @MainActor [weak self] in
+                await withCheckedContinuation { (renewed: CheckedContinuation<Void, Never>) in
+                    Thread {
+                        if provider == .codex {
+                            SharedLogins.shared.refreshCodexIfDue(loginHome: loginHome, executable: program, environment: environment)
+                        }
+                        // Where the bot's copy holds no refresh token, a login about to expire is renewed before it starts on it.
+                        if provider == .claudeCode {
+                            SharedLogins.shared.refreshClaudeIfDue(workspace: workspace, loginHome: loginHome, executable: program)
+                        }
+                        renewed.resume()
+                    }.start()
+                }
+                guard let self else { return reply(0, "Runtime stopped while it started.") }
+                self.starting = false
+                guard !self.stopping else { return reply(0, "Runtime stopped while it started.") }
+                self.launch(provider: provider, program: program, login: login, loginHome: loginHome, command: command, reply: reply)
             }
-            // Where the bot's copy holds no refresh token, a login about to expire is renewed before it starts on it.
-            if provider == .claudeCode {
-                SharedLogins.shared.refreshClaudeIfDue(workspace: workspace, loginHome: loginHome, executable: program)
-            }
+        } catch {
+            reply(0, error.localizedDescription)
+        }
+    }
+
+    /// Starts the harness on `login`, renewed where it was due.
+    private func launch(provider: HarnessProvider, program: URL, login: HarnessProfile, loginHome: URL,
+                        command: (arguments: [String], environment: [String: String]), reply: @escaping (Int32, String?) -> Void) {
+        var command = command
+        do {
             // A login the harness refused is not tried again until someone signs in, or a while has passed.
             if RestrictedHarnessStorage.refusedAgain(provider: provider, workspace: workspace, loginHome: loginHome, secret: { _, _ in nil }) {
                 throw RestrictedHarnessStorage.refused(provider)
@@ -298,6 +327,8 @@ extension HarnessSandbox: HarnessIsolation {
     /// The harness is asked to end, and ended after 5 seconds if it has not. Its tools end with it: bubblewrap
     /// ends everything in its sandbox, and elsewhere the launcher ends them.
     public func stop(reply: @escaping (Bool) -> Void) {
+        // Asked while its login is renewed, it does not start once that is done.
+        if starting { stopping = true; return reply(true) }
         guard let launcher, status == nil else { return reply(true) }
         stopReplies.append(reply)
         guard !stopping else { return }

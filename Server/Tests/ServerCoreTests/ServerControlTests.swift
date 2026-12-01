@@ -1,12 +1,15 @@
 import Foundation
+import HubCore
 import HubWire
+import NoodleCore
+import NoodleRuntime
 @testable import ServerCore
 import XCTest
 #if os(Windows)
 import WinSDK
 #endif
 
-/// `noodled invite` asks the running server, through a socket only its own account can open, for a link
+/// `noodlectl user invite` asks the running server, through a socket only its own account can open, for a link
 /// that pairs one device for someone in the file.
 @MainActor final class ServerControlTests: XCTestCase {
     private var root: URL!
@@ -14,16 +17,15 @@ import WinSDK
 
     override func setUp() async throws {
         // Socket paths are short everywhere; the temporary folder on a Mac is not.
-        root = URL(fileURLWithPath: "/tmp/nd-\(UUID().uuidString.prefix(8))")
+        root = URL(fileURLWithPath: "/tmp/nd-\(Foundation.UUID().uuidString.prefix(8))")
         let configuration = try ServerConfiguration(yaml: """
         name: Test Server
         data: \(root.path)
         address: hub.example.com
-        users:
-          Ada: {}
         """)
         hub = try ServerHub(configuration: configuration, listen: { _, _, _, _ in throw LinkError("not listening") })
-        let control = ServerControl(hub: hub, data: root)
+        try hub.add("Ada")
+        let control = ServerControl(hub: hub, socket: root.appendingPathComponent("noodled.sock"))
         try control.start()
         addTeardownBlock { @MainActor in control.stop() }
     }
@@ -32,10 +34,20 @@ import WinSDK
         if let root { try? FileManager.default.removeItem(at: root) }
     }
 
-    private func invite(_ name: String, data: URL? = nil) async throws -> String {
-        let data = data ?? root!
-        return try await Task.detached { try ServerControl.invite(name, data: data) }.value
+    private func invite(_ name: String, socket: URL? = nil) async throws -> String {
+        let socket = socket ?? root.appendingPathComponent("noodled.sock")
+        return try await Task.detached { try ServerControl.invite(name, socket: socket) }.value
     }
+
+    #if !os(Windows)
+    /// Whoever can reach the socket, only noodled's own account and root are answered, as ncomputerd answers only
+    /// those it serves: where the socket is no longer decides who may ask.
+    func testOnlyTheServersOwnAccountAndRootAreAnswered() {
+        XCTAssertTrue(ServerControl.answers(peer: getuid()))
+        XCTAssertTrue(ServerControl.answers(peer: 0))
+        if getuid() != 0 { XCTAssertFalse(ServerControl.answers(peer: getuid() + 1)) }
+    }
+    #endif
 
     func testAnInvitationPairsADeviceForThatPerson() async throws {
         let invitation = try LinkInvitation(text: try await invite("Ada"))
@@ -48,7 +60,7 @@ import WinSDK
     func testOnlyTheServersOwnAccountCanAsk() throws {
         #if os(Windows)
         // A named pipe there, which only this account, SYSTEM and Administrators may open.
-        let name = ServerControl.pipeName(ServerControl.socket(in: root).path)
+        let name = ServerControl.pipeName(root.appendingPathComponent("noodled.sock").path)
         let pipe = try XCTUnwrap(name.withCString(encodedAs: UTF16.self) {
             CreateFileW($0, DWORD(READ_CONTROL), 0, nil, DWORD(OPEN_EXISTING), 0, nil)
         })
@@ -78,27 +90,289 @@ import WinSDK
                           "someone else may open the control pipe")
         }
         #else
-        let permissions = try FileManager.default.attributesOfItem(atPath: ServerControl.socket(in: root).path)[.posixPermissions] as? Int
+        let permissions = try FileManager.default.attributesOfItem(atPath: root.appendingPathComponent("noodled.sock").path)[.posixPermissions] as? Int
         XCTAssertEqual(permissions, 0o600)
         #endif
     }
 
-    func testSomeoneNotInTheFileIsNotInvited() async {
+    /// The running server lists each login the file names, with what it knows of their usage.
+    func testTheRunningServerListsItsLogins() async throws {
+        let other = URL(fileURLWithPath: "/tmp/nd-\(Foundation.UUID().uuidString.prefix(8))")
+        addTeardownBlock { try? FileManager.default.removeItem(at: other) }
+        let configuration = try ServerConfiguration(yaml: """
+        data: \(other.path)
+        harnesses:
+          codex: { path: /bin/sh, profiles: [Work] }
+        plans:
+          Family:
+            harnesses: [codex/Work]
+        """)
+        let hub = try ServerHub(configuration: configuration, listen: { _, _, _, _ in throw LinkError("not listening") })
+        let socket = other.appendingPathComponent("noodled.sock")
+        let control = ServerControl(hub: hub, socket: socket)
+        try control.start()
+        addTeardownBlock { @MainActor in control.stop() }
+        let listed = try await Task.detached { try ServerControl.harnesses(socket: socket) }.value
+        XCTAssertEqual(listed.map(\.name), ["codex", "codex/Work"])
+        XCTAssertEqual(listed.map(\.plans), [[], ["Family"]])
+        XCTAssertEqual(listed.map(\.signedIn), [false, false])
+        XCTAssertEqual(listed.map(\.windows), [nil, nil], "Neither the harness nor the running server knows any usage yet")
+    }
+
+    /// noodlectl tells the running server when someone signs in to one of its logins, so bots waiting on it start
+    /// again; a login the file does not name is refused.
+    func testTheServerHearsOfASignIn() async throws {
+        let other = URL(fileURLWithPath: "/tmp/nd-\(Foundation.UUID().uuidString.prefix(8))")
+        addTeardownBlock { try? FileManager.default.removeItem(at: other) }
+        let configuration = try ServerConfiguration(yaml: "data: \(other.path)\nharnesses:\n  codex: { path: /bin/sh, profiles: [Work] }\n")
+        let hub = try ServerHub(configuration: configuration, listen: { _, _, _, _ in throw LinkError("not listening") })
+        let socket = other.appendingPathComponent("noodled.sock")
+        let control = ServerControl(hub: hub, socket: socket)
+        try control.start()
+        addTeardownBlock { @MainActor in control.stop() }
+        try await Task.detached { try ServerControl.signedIn("codex/Work", socket: socket) }.value
+        do {
+            try await Task.detached { try ServerControl.signedIn("codex/Home", socket: socket) }.value
+            XCTFail("A login the file does not name was taken")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "Codex has no profile called Home; add it under harnesses.codex.profiles first.")
+        }
+    }
+
+    /// noodlectl user manages people as the Hub's Settings do, through the running server: added safely again,
+    /// renamed keeping their ID, suspended, moved, and removed; names however typed, and the activity log says who.
+    func testTheAdminManagesPeopleThroughTheServer() async throws {
+        let socket = root.appendingPathComponent("noodled.sock")
+        func run(_ words: [String]) async -> (code: Int32, said: String) {
+            await Task.detached {
+                var said: [String] = []
+                let code = ServerPeopleCommand.run(words, socket: socket, confirm: { _ in true },
+                                                   say: { said.append($0) }, complain: { said.append($0) })
+                return (code, said.joined(separator: "\n"))
+            }.value
+        }
+        let id = Foundation.UUID()
+        var result = await run(["add", "Bea", "--admin", "--id", id.uuidString])
+        XCTAssertEqual(result.code, 0, result.said)
+        XCTAssertEqual(result.said, "Added Bea.")
+        result = await run(["add", "bea", "--admin", "--id", id.uuidString])
+        XCTAssertEqual(result.said, "Bea is on Test Server already.", "Safe to repeat")
+        result = await run(["add", "Bea"])
+        XCTAssertEqual(result.code, 0, "The same person, settings left out")
+        result = await run(["add", "Bea", "--no-pairing"])
+        XCTAssertEqual(result.code, 1)
+        XCTAssertEqual(result.said, "Bea is on Test Server already, with other settings; change them one at a time.")
+
+        result = await run(["rename", "BEA", "Beatrice"])
+        XCTAssertEqual(result.code, 0, result.said)
+        XCTAssertEqual(hub.access.users.first { $0.id == id }?.name, "Beatrice", "Renamed, with the same ID")
+        result = await run(["suspend", "beatrice"])
+        XCTAssertEqual(result.code, 0, result.said)
+        XCTAssertEqual(hub.access.users.first { $0.id == id }?.isSuspended, true)
+        XCTAssertEqual(hub.access.log?.entries.last?.who, "The server's admin")
+        result = await run(["plan", "Beatrice", "Nowhere"])
+        XCTAssertEqual(result.said, "There is no plan called Nowhere on Test Server.")
+
+        result = await run([])
+        XCTAssertTrue(result.said.contains("Beatrice"), result.said)
+        XCTAssertTrue(result.said.contains("admin, suspended"), result.said)
+        XCTAssertTrue(result.said.contains(id.uuidString), result.said)
+
+        result = await run(["remove", "Beatrice"])
+        XCTAssertEqual(result.code, 0, result.said)
+        XCTAssertNil(hub.access.users.first { $0.id == id })
+        result = await run(["promote", "Ada"])
+        XCTAssertEqual(result.code, 64)
+    }
+
+    /// noodlectl bot manages anyone's bot as its owner would in the apps: listed with whose it is, its heartbeat
+    /// turned off, archived and brought back, and deleted; extended access only where the Hub allows it.
+    func testTheAdminManagesPeoplesBotsThroughTheServer() async throws {
+        let socket = root.appendingPathComponent("noodled.sock")
+        func run(_ words: [String]) async -> (code: Int32, said: String) {
+            await Task.detached {
+                var said: [String] = []
+                let code = ServerBotCommand.run(words, socket: socket, confirm: { _ in true },
+                                                say: { said.append($0) }, complain: { said.append($0) })
+                return (code, said.joined(separator: "\n"))
+            }.value
+        }
+        let ada = try XCTUnwrap(hub.access.users.first { $0.name == "Ada" })
+        let bea = try hub.add("Bea")
+        func bot(_ name: String, of owner: HubUser) throws -> AgentRecord {
+            let agent = try hub.repository.createAgent(named: name, harnessIdentifier: "codex").agent
+            hub.access.setOwner(owner, ofBot: agent.id)
+            return agent
+        }
+        let alfred = try bot("Alfred", of: ada)
+        _ = try bot("Alfred", of: bea)
+
+        var result = await run([])
+        XCTAssertEqual(result.code, 0, result.said)
+        XCTAssertTrue(result.said.contains("Ada's") && result.said.contains("Bea's"), result.said)
+        result = await run(["heartbeat", "alfred", "off"])
+        XCTAssertEqual(result.said, "Several people's bots are called alfred; say whose with --person, or name it by its ID.")
+
+        result = await run(["heartbeat", "alfred", "off", "--person", "ada"])
+        XCTAssertEqual(result.code, 0, result.said)
+        XCTAssertFalse(hub.runtime.heartbeatConfiguration.isEnabled(for: alfred.id))
+        XCTAssertEqual(hub.access.log?.entries.last?.what, "Turned off the heartbeat of Ada's bot Alfred")
+        result = await run(["access", alfred.id.uuidString, "extended"])
+        XCTAssertEqual(result.said, "Extended access is not allowed on this Hub.")
+
+        result = await run(["archive", alfred.id.uuidString])
+        XCTAssertEqual(result.code, 0, result.said)
+        result = await run(["--person", "Ada"])
+        XCTAssertFalse(result.said.contains("Alfred"), "Archived bots are left out: \(result.said)")
+        result = await run(["--person", "Ada", "--archived"])
+        XCTAssertTrue(result.said.contains("archived"), result.said)
+        result = await run(["unarchive", alfred.id.uuidString])
+        XCTAssertEqual(result.code, 0, result.said)
+
+        result = await run(["delete", alfred.id.uuidString])
+        XCTAssertEqual(result.code, 0, result.said)
+        XCTAssertNil(try hub.repository.loadAgents().first { $0.id == alfred.id })
+        let refused = await Task.detached {
+            ServerBotCommand.run(["delete", "Alfred"], socket: socket, confirm: { _ in false }, say: { _ in }, complain: { _ in })
+        }.value
+        XCTAssertEqual(refused, 1, "Nothing is deleted without a yes")
+    }
+
+    /// noodlectl notify tells people in their conversations, as the Hub's own line, and wakes their bots with it as
+    /// the admin's notice; it says who it is for, and is in the activity log.
+    func testTheAdminsNoticeReachesPeopleInTheirConversationsAndWakesTheirBots() async throws {
+        let socket = root.appendingPathComponent("noodled.sock")
+        func run(_ words: [String]) async -> (code: Int32, said: String) {
+            await Task.detached {
+                var said: [String] = []
+                let code = ServerNoticeCommand.run(words, socket: socket, say: { said.append($0) }, complain: { said.append($0) })
+                return (code, said.joined(separator: "\n"))
+            }.value
+        }
+        let ada = try XCTUnwrap(hub.access.users.first { $0.name == "Ada" })
+        let bea = try hub.add("Bea")
+        func bot(_ name: String, of owner: HubUser) throws -> (AgentRecord, BotConversation) {
+            let made = try hub.repository.createAgent(named: name, harnessIdentifier: "codex")
+            hub.access.setOwner(owner, ofBot: made.agent.id)
+            return (made.agent, made.conversation)
+        }
+        let (alfred, adas) = try bot("Alfred", of: ada)
+        let (_, beas) = try bot("Jeeves", of: bea)
+
+        var result = await run(["Maintenance at 22:00."])
+        XCTAssertEqual(result.code, 64)
+        XCTAssertEqual(result.said, "Say who the notice is for: --bot, --group, --person or --everyone.")
+
+        result = await run(["--person", "ada", "Maintenance at 22:00."])
+        XCTAssertEqual(result.code, 0, result.said)
+        XCTAssertEqual(result.said, "Sent to 1 bot and posted in 1 conversation.")
+        let line = try XCTUnwrap(hub.repository.loadMessages(conversationID: adas.id).last)
+        XCTAssertEqual(line.author, .system)
+        XCTAssertEqual(line.body, "From this Hub's admin: Maintenance at 22:00.")
+        XCTAssertNotEqual(try hub.repository.loadMessages(conversationID: beas.id).last?.body, line.body, "Bea's are not Ada's")
+        XCTAssertEqual(hub.access.log?.entries.last?.what, "Sent a notice to Ada: Maintenance at 22:00.")
+        var notes: [String] = []
+        for _ in 0..<100 where notes.isEmpty {
+            try await Task.sleep(for: .milliseconds(20))
+            notes += try hub.repository.listWakes(agentID: alfred.id).due.map(\.note)
+        }
+        XCTAssertTrue(notes.contains { $0.contains("A notice from this Hub's admin, not a request") && $0.contains("Maintenance at 22:00.") },
+                      "Alfred is woken with it as the admin's notice: \(notes)")
+
+        result = await run(["--everyone", "Back by 23:00."])
+        XCTAssertEqual(result.said, "Sent to 2 bots and posted in 2 conversations.")
+        XCTAssertEqual(try hub.repository.loadMessages(conversationID: beas.id).last?.body, "From this Hub's admin: Back by 23:00.")
+    }
+
+    /// noodlectl usage sums what the server's bots used, by the Usage window's own report: by person by default,
+    /// largest first, or one person's alone.
+    func testTheAdminSeesTheServersUsageByPerson() async throws {
+        let socket = root.appendingPathComponent("noodled.sock")
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let now = Date()
+        func run(_ words: [String]) async -> (code: Int32, said: String) {
+            await Task.detached {
+                var said: [String] = []
+                let code = ServerUsageCommand.run(words, socket: socket, now: now, calendar: calendar,
+                                                  say: { said.append($0) }, complain: { said.append($0) })
+                return (code, said.joined(separator: "\n"))
+            }.value
+        }
+        let ada = try XCTUnwrap(hub.access.users.first { $0.name == "Ada" })
+        let bea = try hub.add("Bea")
+        for (owner, name, tokens) in [(ada, "Alfred", 30_000), (bea, "Jeeves", 10_000)] {
+            let agent = try hub.repository.createAgent(named: name, harnessIdentifier: "codex").agent
+            hub.access.setOwner(owner, ofBot: agent.id)
+            hub.runtime.onUsage?(UsageSample(date: now, agentID: agent.id, agentName: name, harness: "codex", model: "gpt-5",
+                                             tokens: UsageTokens(input: tokens), costUSD: nil, session: nil, owner: owner.id))
+        }
+
+        // Kept, and read back through both of the history's connections, before noodlectl sums it.
+        let history = try XCTUnwrap(hub.bots.tokenLimits?.usage)
+        let week = UsageReport.range(.week, now: now, calendar: calendar)
+        XCTAssertEqual(history.days(from: week.lowerBound, to: week.upperBound, agentID: nil).reduce(0) { $0 + $1.tokens.total }, 40_000,
+                       "recorded")
+        let loaded = await history.loadDays(from: week.lowerBound, to: week.upperBound, agentID: nil)
+        XCTAssertEqual(loaded.reduce(0) { $0 + $1.tokens.total }, 40_000, "read by the second connection")
+
+        var result = await run([])
+        XCTAssertEqual(result.code, 0, result.said)
+        let lines = result.said.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        guard lines.count >= 4 else { return XCTFail(result.said) }
+        XCTAssertTrue(lines[0].hasSuffix(": 40k tokens."), result.said)
+        XCTAssertTrue(lines[2].hasPrefix("Ada") && lines[2].contains("30k") && lines[2].contains("75%"), result.said)
+        XCTAssertTrue(lines[3].hasPrefix("Bea") && lines[3].contains("10k"), result.said)
+
+        result = await run(["--person", "bea", "--by", "bot", "--period", "day"])
+        XCTAssertTrue(result.said.contains("Jeeves") && !result.said.contains("Alfred"), result.said)
+        result = await run(["--by", "plan"])
+        XCTAssertEqual(result.code, 64)
+        result = await run(["--from", "2026-11-30", "--to", "2026-11-01"])
+        XCTAssertEqual(result.said, "--to is before --from.")
+    }
+
+    /// With --json, each admin command prints one document of the answer's own fields and the version, for scripts;
+    /// a server that does not answer is status 69, a panel's offline.
+    func testScriptsGetOneJSONDocumentAndACodedStatus() async throws {
+        let socket = root.appendingPathComponent("noodled.sock")
+        AdminCommandLine.json = true
+        defer { AdminCommandLine.json = false }
+        let (code, said) = await Task.detached {
+            var said: [String] = []
+            let code = ServerPeopleCommand.run([], socket: socket, say: { said.append($0) }, complain: { _ in })
+            return (code, said)
+        }.value
+        XCTAssertEqual(code, 0)
+        let document = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(said.joined().utf8)) as? [String: Any])
+        XCTAssertEqual(document["version"] as? Int, 1)
+        let people = try XCTUnwrap(document["people"] as? [[String: Any]])
+        XCTAssertEqual(people.first?["name"] as? String, "Ada")
+        XCTAssertEqual(Set(people.first?.keys.map { $0 } ?? []), ["id", "name", "plan", "isAdmin", "isSuspended", "canPairDevices", "devices", "bots"])
+
+        let elsewhere = URL(fileURLWithPath: "/tmp/nd-\(Foundation.UUID().uuidString.prefix(8))/noodled.sock")
+        let offline = await Task.detached { ServerPeopleCommand.run([], socket: elsewhere, say: { _ in }, complain: { _ in }) }.value
+        XCTAssertEqual(offline, 69)
+        let misused = await Task.detached { ServerPeopleCommand.run(["promote"], socket: socket, say: { _ in }, complain: { _ in }) }.value
+        XCTAssertEqual(misused, 64)
+    }
+
+    func testSomeoneNotOnTheServerIsNotInvited() async {
         do {
             _ = try await invite("Zed")
             XCTFail("Zed was invited")
         } catch {
-            XCTAssertEqual(error.localizedDescription, "There is no user called Zed on Test Server.")
+            XCTAssertEqual(error.localizedDescription, "There is nobody called Zed on Test Server.")
         }
     }
 
     func testAskingWhenTheServerIsNotRunningSaysSo() async {
-        let elsewhere = URL(fileURLWithPath: "/tmp/nd-\(UUID().uuidString.prefix(8))")
+        let elsewhere = URL(fileURLWithPath: "/tmp/nd-\(Foundation.UUID().uuidString.prefix(8))/noodled.sock")
         do {
-            _ = try await invite("Ada", data: elsewhere)
+            _ = try await invite("Ada", socket: elsewhere)
             XCTFail("an invitation came from nowhere")
         } catch {
-            XCTAssertEqual(error.localizedDescription, "noodled is not running with its data in \(elsewhere.path).")
+            XCTAssertEqual(error.localizedDescription, "noodled is not running, or not answering at \(elsewhere.path).")
         }
     }
 }

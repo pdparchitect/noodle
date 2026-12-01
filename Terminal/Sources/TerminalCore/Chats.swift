@@ -159,13 +159,10 @@ public enum HubThread: Equatable, Sendable {
 
     public func members(of group: LinkGroup) -> [LinkBot] { group.draft.botIDs.compactMap { id in bots.first { $0.id == id } } }
 
-    /// Who wrote a message.
+    /// Who wrote a message, as every device names them.
     public func authorName(of message: LinkMessage, in thread: HubThread) -> String {
-        switch message.author {
-        case .you: "You"
-        case .bot(let id): bots.first { $0.id == id }?.draft.name ?? thread.name
-        case .system: thread.name
-        }
+        LinkAuthorName.of(message, bots: bots, hosted: groups.flatMap { $0.hostedMembers ?? [] }, conversation: thread.name,
+                          isGroup: thread.group != nil)
     }
 
     /// How far your message got.

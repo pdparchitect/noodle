@@ -1,0 +1,151 @@
+import Foundation
+import NoodleCore
+
+/// What noodlectl does for the server's admin with its file alone, running or not: reading it, and signing its
+/// logins in. Each returns the exit code.
+public enum ServerAdminCommands {
+    /// The file, or nil once why it cannot be used is said.
+    static func configuration(_ file: URL) -> ServerConfiguration? {
+        do {
+            let configuration = try ServerConfiguration(contentsOf: file)
+            let problems = configuration.problems()
+            guard problems.isEmpty else {
+                let text = "\(file.path) has \(problems.count == 1 ? "a problem" : "\(problems.count) problems"):\n"
+                    + problems.map { "  \($0)" }.joined(separator: "\n")
+                AdminCommandLine.fail(AdminCommandLine.json ? problems.joined(separator: "\n") : text, code: .invalid, complain: { print($0) })
+                return nil
+            }
+            return configuration
+        } catch {
+            AdminCommandLine.fail("\(file.path): \(error.localizedDescription)", code: .invalid, complain: { print($0) })
+            return nil
+        }
+    }
+
+    /// `check`: every problem in the file, and the logins nobody has signed in to yet.
+    public static func check(_ file: URL) -> Int32 {
+        guard let configuration = Self.configuration(file) else { return 1 }
+        let plans = configuration.plans.count
+        // Only the server's own account can see its logins.
+        let unsigned = FileManager.default.isReadableFile(atPath: configuration.data.path)
+            ? ServerLogins(configuration: configuration, profiles: HarnessProfileStore(root: configuration.data)).unsigned() : []
+        var problem: String?
+        #if os(Linux) || os(macOS) || os(Windows)
+        problem = PlatformHarnessIsolation().problem()
+        #endif
+        var text = "\(file.path) is ready: \(plans) \(plans == 1 ? "plan" : "plans"). People are managed with noodlectl user."
+        if !unsigned.isEmpty { text += "\n\nBots cannot start on these logins yet:\n" + unsigned.map { "  \($0)" }.joined(separator: "\n") }
+        if let problem { text += "\n\n\(problem)" }
+        AdminCommandLine.answer(text, document: Check(file: file.path, plans: plans, unsignedLogins: unsigned, problem: problem))
+        return problem == nil ? 0 : 1
+    }
+
+    /// What `check --json` says.
+    private struct Check: Encodable {
+        var file: String
+        var plans: Int
+        var unsignedLogins: [String]
+        var problem: String?
+    }
+
+    /// `harness`: each login the file names, whether its harness accepts it and whose it is, the plans lending
+    /// it and its usage; from the running server too, when one that ran out comes back.
+    @MainActor public static func harnesses(_ file: URL) async -> Int32 {
+        guard let configuration = Self.configuration(file) else { return 1 }
+        let statuses: [ServerLoginStatus]
+        if let running = try? ServerControl.harnesses(socket: configuration.socket) {
+            statuses = running
+        } else {
+            do {
+                statuses = try await ServerHarnesses.statuses(configuration: configuration,
+                    logins: ServerLogins(configuration: configuration, profiles: HarnessProfileStore(root: configuration.data)), returns: nil)
+            } catch {
+                return AdminCommandLine.fail(error)
+            }
+        }
+        AdminCommandLine.answer(statuses.isEmpty ? "\(file.path) names no harnesses." : ServerHarnesses.text(statuses),
+                                document: ["logins": statuses])
+        return 0
+    }
+
+    /// The login `arguments` name, as the list and the file write it (`claude-code/Work`), or with `--profile`;
+    /// nil for none, or for a harness the server does not run.
+    static func target(_ arguments: [String]) -> ServerConfiguration.Login? {
+        var options = arguments
+        var profile: String?
+        if let index = options.firstIndex(of: "--profile") {
+            guard index + 1 < options.count else { return nil }
+            profile = options[index + 1]
+            options.removeSubrange(index...index + 1)
+        }
+        guard options.count == 1 else { return nil }
+        let parts = options[0].split(separator: "/", maxSplits: 1).map(String.init)
+        if parts.count == 2 {
+            guard profile == nil else { return nil }
+            profile = parts[1]
+        }
+        guard let provider = HarnessProvider(rawValue: parts[0] == "claude" ? "claude-code" : parts[0]),
+              ServerConfiguration.supported.contains(provider) else { return nil }
+        return ServerConfiguration.Login(provider: provider, profile: profile)
+    }
+
+    /// `harness login <harness>[/<profile>]`, or with `--profile <name>`, as the account the server runs as, so it
+    /// can read what is written. Codex signs in as Noodle Hub signs it in, through the same shared code: its device
+    /// code and page, shown alone, then the account. Claude Code's own sign-in runs in this terminal, where it may ask
+    /// for a code back.
+    @MainActor public static func login(_ arguments: [String], file: URL, say: @escaping (String) -> Void = { print($0) }) async -> Int32 {
+        guard let target = target(arguments) else {
+            FileHandle.standardError.write(Data("noodlectl harness login needs a login, as noodlectl harness names it: claude-code, codex, or one of their profiles, such as claude-code/Work.\n".utf8))
+            return 64
+        }
+        let provider = target.provider, name = target.written
+        guard let configuration = Self.configuration(file) else { return 1 }
+        guard let program = configuration.harnesses[provider] else {
+            say("\(provider.rawValue) is not one of the harnesses in \(file.path).")
+            return 1
+        }
+        // Logins signed in by another account, such as root, would be out of the server's reach. On Windows the
+        // server's data is always the account's own that runs it.
+        #if !os(Windows)
+        if let owner = (try? FileManager.default.attributesOfItem(atPath: configuration.data.path))?[.ownerAccountID] as? NSNumber,
+           owner.uint32Value != getuid() {
+            say("Sign in as the account noodled runs as, which owns \(configuration.data.path), such as: sudo -u noodled noodlectl harness login \(name)")
+            return 1
+        }
+        #endif
+        do {
+            let logins = ServerLogins(configuration: configuration, profiles: HarnessProfileStore(root: configuration.data))
+            let login = try logins.login(provider, profile: target.profile)
+            // The login's own folder and environment, which keep it in a file where a server has no keyring.
+            let command = try logins.signIn(provider, login: login)
+            var account: String?
+            let signedIn: Bool
+            if provider == .codex {
+                let setup = CodexSetupProvider(codexHome: logins.profiles.accountHome(login), environment: command.environment)
+                setup.onAccount = { account = $0 }
+                let status = try await setup.signIn(for: HarnessInstallation(provider: .codex, executablePath: program)) { challenge in
+                    say("Sign in to \(name): open \(challenge.url.absoluteString) and enter \(challenge.code). Waiting…")
+                }
+                signedIn = status == .authenticated
+            } else {
+                signedIn = try TerminalCommand.run(program, arguments: command.arguments, environment: command.environment) == 0
+                account = signedIn ? await logins.status(login).account : nil
+            }
+            guard signedIn, logins.isSignedIn(login) else {
+                say("\(name) is not signed in.")
+                return 1
+            }
+            let who = account.map { " as \($0)" } ?? ""
+            // The running server restarts the bots waiting on it; without one, they use it from their next start.
+            if (try? ServerControl.signedIn(name, socket: configuration.socket)) != nil {
+                say("Signed in to \(name)\(who). Bots waiting on it start again.")
+            } else {
+                say("Signed in to \(name)\(who). Bots on it use this login from their next start.")
+            }
+            return 0
+        } catch {
+            say(error.localizedDescription)
+            return 1
+        }
+    }
+}

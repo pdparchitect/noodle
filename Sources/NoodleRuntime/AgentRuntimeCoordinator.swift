@@ -276,6 +276,12 @@ public final class AgentRuntimeCoordinator {
     @ObservationIgnored public var onHarnessSwitch: (@MainActor (UUID, String) -> Void)?
     /// Bots running on another harness because their own ran out of usage. Runtime state only:
     /// agent.json and Edit Bot keep each bot's own harness.
+    /// Whether the host lets `agent` continue on `target` when its own login runs out: a Hub answers from the bot's
+    /// owner's plan, so a person's bot never reaches past what they were lent. Nil, as in Noodle, allows any.
+    public var fallbackAllowed: (@MainActor (_ agent: AgentRecord, _ target: HarnessFallbackTarget) -> Bool)?
+    /// Where `agent` continues, in order, when its own login runs out, in place of the one list in `harnesses`:
+    /// noodled gives each bot its owner's plan's. Nil from the host, or for a bot, uses `harnesses`' list.
+    public var fallbackTargets: (@MainActor (_ agent: AgentRecord) -> [HarnessFallbackTarget]?)?
     public private(set) var harnessFallbacks: [UUID: HarnessFallback] = [:] {
         didSet {
             for id in oldValue.keys where harnessFallbacks[id] == nil { activity.clearFallbackLogin(id) }
@@ -1696,7 +1702,8 @@ public final class AgentRuntimeCoordinator {
         func usable(_ target: HarnessFallbackTarget) -> Bool {
             let provider = target.provider
             guard target != primary, target != current, !unavailable.contains(target), harnesses.isOn(provider),
-                  installations.contains(where: { $0.provider == provider && $0.isAvailable }) else { return false }
+                  installations.contains(where: { $0.provider == provider && $0.isAvailable }),
+                  fallbackAllowed?(agent, target) ?? true else { return false }
             if let id = target.profile {
                 // Model probes use Default's login. Its failure says nothing about a separate account.
                 guard let profile = try? repository.harnessProfiles.validated(id), profile.provider == provider else { return false }
@@ -1717,8 +1724,14 @@ public final class AgentRuntimeCoordinator {
         let localOrder = Array(local[localStart...]) + Array(local[..<localStart])
         if let next = localOrder.first(where: { harnesses.allowsUsageRetries($0) && usable($0) }) { return next }
 
-        guard harnesses.fallbackIsOn else { return nil }
-        let list = harnesses.fallbackTargets
+        let list: [HarnessFallbackTarget]
+        if let own = fallbackTargets?(agent) {
+            // As on the Mac: another login on the same harness first, then the others, each in the list's order.
+            list = own.filter { $0.provider == current.provider } + own.filter { $0.provider != current.provider }
+        } else {
+            guard harnesses.fallbackIsOn else { return nil }
+            list = harnesses.fallbackTargets
+        }
         let start = list.firstIndex(of: current).map { $0 + 1 } ?? 0
         return (Array(list[start...]) + Array(list[..<start])).first(where: usable)
     }

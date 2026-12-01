@@ -194,7 +194,6 @@ enum CodexAccountResponse {
     private let baseEnvironment: [String: String]?
     private var process: Process?
     private var input: ProcessInputWriter?
-    private var output: FileHandle?
     private var timeout: Task<Void, Never>?
     private var continuation: CheckedContinuation<HarnessAuthenticationStatus, Error>?
     private var onChallenge: (@MainActor (HarnessSignInChallenge) -> Void)?
@@ -244,19 +243,19 @@ enum CodexAccountResponse {
                     // Account failures are reported through JSON-RPC. Do not retain
                     // arbitrary stderr, which may include private configuration.
                     child.standardError = FileHandle.nullDevice
-                    let reader = reader
-                    stdoutPipe.fileHandleForReading.readabilityHandler = { handle in
-                        let data = handle.availableData
-                        if data.isEmpty { handle.readabilityHandler = nil }
-                        else { reader.receive(data) }
-                    }
-                    child.terminationHandler = { [weak self] _ in
+                    // Stopped before answering, once all it said has been read.
+                    let stopped = ProcessEnd { [weak self] in
                         Task { @MainActor in
                             self?.finish(.failure(HarnessSetupError("The harness stopped before setup completed. Try again.")))
                         }
                     }
-                    output = stdoutPipe.fileHandleForReading
+                    child.terminationHandler = { _ in stopped.processExited() }
                     try child.run()
+                    // Read once it runs; its exit ends the reading.
+                    let reader = reader
+                    // Its end counts once every line it wrote has been handed on.
+                    PipeReader.read(stdoutPipe.fileHandleForReading, each: { reader.receive($0) },
+                                    end: { reader.finish { stopped.outputEnded() } })
                     process = child
                     input = ProcessInputWriter(handle: stdinPipe.fileHandleForWriting)
                     send("initialize", id: 1, params: ["clientInfo": ["name": "noodle", "version": "1"], "capabilities": [:]])
@@ -370,8 +369,6 @@ enum CodexAccountResponse {
         loginID = nil
         timeout?.cancel()
         timeout = nil
-        output?.readabilityHandler = nil
-        output = nil
         input = nil
         if let child = process {
             child.terminationHandler = nil

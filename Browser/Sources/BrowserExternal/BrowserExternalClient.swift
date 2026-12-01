@@ -53,7 +53,7 @@ public struct BrowserExternalClient: Sendable {
         case .screenshot: "Save the viewport as a PNG at --output PATH, a new file."
         case .upload: "Attach the file at --source PATH to --target FILE_INPUT_SELECTOR; optional --frame ID."
         case .downloads: "List downloads with IDs and state."
-        case .download: "Copy --download ID to --output PATH, a new file, once downloads says it is complete."
+        case .download: "List downloads with IDs and state; with --download ID, copy that one to --output PATH, a new file, once it is complete."
         case .dialog: "Answer a pending alert, confirm or prompt with --accept true|false and optional --text VALUE."
         case .history: "Search visits, newest first: optional --query TEXT, --limit 1–200, --offset N."
         case .bookmarks: "Search bookmarks: optional --query TEXT, --limit 1–200, --offset N."
@@ -68,7 +68,8 @@ public struct BrowserExternalClient: Sendable {
 
     /// `COMMAND --option value …`, the command being an operation's name.
     public static func parse(_ arguments: [String]) throws -> (BrowserOperation, [String: Any]) {
-        guard let name = arguments.first, let operation = BrowserOperation(rawValue: name),
+        let flags = arguments.dropFirst().filter { $0.hasPrefix("--") }.map { String($0.dropFirst(2)) }
+        guard let name = arguments.first, let operation = BrowserOperation(command: name, options: flags),
               BrowserOperation.externalCases.contains(operation) else {
             throw BrowserError("Unknown command \(arguments.first ?? ""). Run noodle-browser help.")
         }
@@ -92,17 +93,18 @@ public struct BrowserExternalClient: Sendable {
 
     public static var usage: String {
         "Usage: noodle-browser COMMAND [OPTIONS]\n       noodle-browser mcp\n\n" + instructions + "\n\n"
-            + BrowserOperation.externalCases.map(entry).joined(separator: "\n")
+            + BrowserOperation.commands(BrowserOperation.externalCases).map(entry).joined(separator: "\n")
             + "\n  mcp\n      Serve these commands as MCP tools over standard input and output.\n"
     }
 
     /// `COMMAND --help`: that command alone; nil for a command there is not.
     public static func usage(for name: String) -> String? {
-        BrowserOperation(rawValue: name).flatMap { BrowserOperation.externalCases.contains($0) ? "Usage: noodle-browser " + entry($0).dropFirst(2) + "\n" : nil }
+        BrowserOperation.commands(BrowserOperation.externalCases).first { $0.command == name }
+            .map { "Usage: noodle-browser " + entry($0).dropFirst(2) + "\n" }
     }
 
     private static func entry(_ operation: BrowserOperation) -> String {
-        "  \(operation.rawValue) " + accepted(operation).map { "[--\($0) VALUE]" }.joined(separator: " ") + "\n      \(describe(operation))"
+        "  \(operation.command) " + accepted(operation).map { "[--\($0) VALUE]" }.joined(separator: " ") + "\n      \(describe(operation))"
     }
 
     // MARK: MCP
@@ -111,25 +113,26 @@ public struct BrowserExternalClient: Sendable {
         let string: (String) -> [String: Any] = { ["type": "string", "description": $0] }
         let all: [String: [String: Any]] = [
             "browser": string("Browser name or ID from list. May be left out when this app has only one."),
-            "tab": string("Tab ID from open or tabs. Defaults to the selected tab."),
+            "tab": string("Tab ID from open or tab. Defaults to the selected tab."),
             "name": string("Browser name."), "description": string("What the browser is for."),
             "url": string("HTTP or HTTPS URL."), "target": string("CSS selector."), "frame": string("Frame ID from the latest inspect."),
             "text": string("Text, keys or an async JavaScript function body."), "x": ["type": "number", "description": "Viewport x in points."],
             "y": ["type": "number", "description": "Viewport y in points."], "count": ["type": "integer", "description": "1 or 2 clicks."],
-            "download": string("Download ID from downloads."), "accept": ["type": "boolean", "description": "Accept or dismiss the dialog."],
-            "bookmark": string("Bookmark ID from bookmarks."), "title": string("Bookmark title."), "query": string("Search in titles and URLs."),
+            "download": string("Download ID from download."), "accept": ["type": "boolean", "description": "Accept or dismiss the dialog."],
+            "bookmark": string("Bookmark ID from bookmark."), "title": string("Bookmark title."), "query": string("Search in titles and URLs."),
             "limit": ["type": "integer", "description": "1–200 results."], "offset": ["type": "integer", "description": "Results to skip."],
             "tool": string("WebMCP tool ID from webmcp-list."), "args": ["type": "object", "description": "WebMCP tool arguments."],
             "file": string("Path of a UTF-8 script, instead of text."), "args-file": string("Path of a UTF-8 JSON arguments file, instead of args."),
             "source": string("Path of the file to upload."), "output": string("Path of a new file to create.")]
-        return BrowserOperation.externalCases.map { operation in
+        return BrowserOperation.commands(BrowserOperation.externalCases).map { operation in
             // What the browser always needs. Choices, such as a selector or coordinates, stay optional
             // and the browser says which is missing.
             let required: [String] = switch operation {
             case .create, .update: ["name"]
             case .upload: ["source", "target"]
             case .screenshot: ["output"]
-            case .download: ["download", "output"]
+            // Naming none lists the downloads.
+            case .download: []
             case .navigate, .bookmarkAdd: ["url"]
             case .webMCPCall: ["tool"]
             case .bookmarkUpdate, .bookmarkRemove: ["bookmark"]
@@ -138,10 +141,10 @@ public struct BrowserExternalClient: Sendable {
             case .dialog: ["accept"]
             default: []
             }
-            var tool: [String: Any] = ["name": operation.rawValue, "description": describe(operation),
+            var tool: [String: Any] = ["name": operation.command, "description": describe(operation),
                 "inputSchema": ["type": "object", "properties": Dictionary(uniqueKeysWithValues: accepted(operation).map { ($0, all[$0]!) }),
                                 "required": required]]
-            if [.list, .status, .tabs, .inspect, .downloads, .history, .bookmarks, .webMCPList].contains(operation) {
+            if [.list, .status, .tabs, .inspect, .history, .bookmarks, .webMCPList].contains(operation) {
                 tool["annotations"] = ["readOnlyHint": true, "idempotentHint": true]
             }
             if operation == .delete { tool["annotations"] = ["destructiveHint": true] }
@@ -308,8 +311,10 @@ public struct BrowserMCPSource: MCPToolSource {
     public func tools() async throws -> Data { try JSONSerialization.data(withJSONObject: BrowserExternalClient.tools(), options: [.sortedKeys]) }
     public func call(_ name: String, arguments: Data) async -> Data {
         do {
-            guard let operation = BrowserOperation(rawValue: name) else { throw BrowserError("Noodle Browser has no tool named \(name).") }
             let options = try JSONSerialization.jsonObject(with: arguments) as? [String: Any] ?? [:]
+            guard let operation = BrowserOperation(command: name, options: options.keys) else {
+                throw BrowserError("Noodle Browser has no tool named \(name).")
+            }
             let object = try await client.run(operation, options: options)
             let text = String(decoding: try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]), as: UTF8.self)
             return try JSONSerialization.data(withJSONObject: ["content": [["type": "text", "text": text]], "structuredContent": object, "isError": false])

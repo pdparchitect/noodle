@@ -1,6 +1,7 @@
 import Foundation
 import NoodleCore
 @testable import ServerCore
+import TrustedFiles
 import XCTest
 
 final class ServerConfigurationTests: XCTestCase {
@@ -25,14 +26,6 @@ final class ServerConfigurationTests: XCTestCase {
         tokens:
           limit: 50000
           per: 2 days
-    users:
-      Ada:
-        plan: Family
-        admin: true
-        pair-devices: true
-      Bob:
-        plan: Guests
-      Cleo: {}
     """
 
     func testAWholeFileReadsAsWritten() throws {
@@ -47,35 +40,34 @@ final class ServerConfigurationTests: XCTestCase {
                   tokens: TokenLimit(tokens: 2_000_000, length: 1, unit: .weeks)),
             .init(name: "Guests", harnesses: [.codex], models: [:], tokens: TokenLimit(tokens: 50_000, length: 2, unit: .days)),
         ])
-        XCTAssertEqual(configuration.users, [
-            .init(name: "Ada", plan: "Family", isAdmin: true, canPairDevices: true),
-            .init(name: "Bob", plan: "Guests", isAdmin: false, canPairDevices: false),
-            .init(name: "Cleo", plan: "Default", isAdmin: false, canPairDevices: false),
-        ])
     }
 
+
     func testAlmostEverythingHasADefault() throws {
-        let configuration = try ServerConfiguration(yaml: "users:\n  Ada: {}\n")
+        let configuration = try ServerConfiguration(yaml: "")
         #if os(macOS)
         // On a Mac, with the account that runs it.
         let folder = FileManager.default.homeDirectoryForCurrentUser.path + "/Library/Application Support/Noodle Server"
         XCTAssertEqual(configuration.data.path, folder + "/Data")
         XCTAssertEqual(ServerConfiguration.defaultFile.path, folder + "/noodled.yaml")
+        XCTAssertEqual(configuration.socket.path, folder + "/Data/noodled.sock")
         #elseif os(Windows)
         // On Windows too, with the account that runs it.
         let folder = URL(fileURLWithPath: ProcessInfo.processInfo.environment["LOCALAPPDATA"]!).appendingPathComponent("Noodle Server")
         XCTAssertEqual(configuration.data.standardizedFileURL.path, folder.appendingPathComponent("Data").standardizedFileURL.path)
         XCTAssertEqual(ServerConfiguration.defaultFile.path, folder.appendingPathComponent("noodled.yaml").path)
         #else
-        XCTAssertEqual(configuration.data, URL(fileURLWithPath: "/var/lib/noodled"))
-        XCTAssertEqual(ServerConfiguration.defaultFile.path, "/etc/noodled/noodled.yaml")
+        // Where ncomputerd's would be for the same account: a person's own folders, or the system's for noodled.
+        let places = ServicePlaces.current("noodled")
+        XCTAssertEqual(configuration.data, places.data)
+        XCTAssertEqual(ServerConfiguration.defaultFile, places.configuration)
+        XCTAssertEqual(configuration.socket, places.socket)
         #endif
         XCTAssertEqual(configuration.port, 38_415)
         XCTAssertNil(configuration.address)
         XCTAssertFalse(configuration.name.isEmpty)
         XCTAssertEqual(configuration.harnesses, [:])
         XCTAssertEqual(configuration.plans, [])
-        XCTAssertEqual(configuration.users.map(\.plan), ["Default"])
     }
 
     /// Limits on what bots may use: all of them together, and each person on a plan. Neither unless the file says.
@@ -117,8 +109,40 @@ final class ServerConfigurationTests: XCTestCase {
     }
 
     /// Bots doing nothing are woken every 30 minutes, as on a Mac, unless the file says otherwise or turns it off.
+    /// A plan falls back, in order, to logins it lends when a bot's own runs out; one it does not lend is a problem.
+    func testAPlanFallsBackOnlyToLoginsItLends() throws {
+        let configuration = try ServerConfiguration(yaml: """
+        harnesses:
+          claude-code: /bin/sh
+          codex: { path: /bin/sh, profiles: [Work] }
+        plans:
+          Family:
+            harnesses: [claude-code, codex, codex/Work]
+            fallback: [codex, codex/Work]
+          Guests:
+            harnesses: [codex/Work]
+            fallback: [claude-code]
+        """)
+        XCTAssertEqual(configuration.plans.first { $0.name == "Family" }?.fallback,
+                       [.init(provider: .codex, profile: nil), .init(provider: .codex, profile: "Work")])
+        XCTAssertEqual(configuration.plans.first { $0.name == "Guests" }?.fallback, [.init(provider: .claudeCode, profile: nil)])
+        XCTAssertEqual(configuration.problems(isProgram: { _ in true }),
+                       ["plans.Guests.fallback: claude-code is not one the plan lends; add it to plans.Guests.harnesses first."])
+        XCTAssertEqual(try ServerConfiguration(yaml: "plans:\n  Family:\n    harnesses: [codex]\n").plans.first?.fallback, [],
+                       "No fallback unless the file says")
+    }
+
+    /// The socket noodlectl reaches the server through can be anywhere the file says, as ncomputerd's can, but no
+    /// longer than a socket's path may be.
+    func testTheSocketIsWhereTheFileSaysAndFits() throws {
+        XCTAssertEqual(try ServerConfiguration(yaml: "socket: /run/noodle/noodled.sock\n").socket.path, "/run/noodle/noodled.sock")
+        let long = "/tmp/" + String(repeating: "folder/", count: 20) + "noodled.sock"
+        XCTAssertEqual(try ServerConfiguration(yaml: "socket: \(long)\n").problems(isProgram: { _ in true }),
+                       ["socket: \(long) is too long for a socket; a socket's path has at most 107 characters."])
+    }
+
     func testHeartbeatsComeEveryThirtyMinutesUnlessTheFileSays() throws {
-        XCTAssertEqual(try ServerConfiguration(yaml: "users:\n  Ada: {}\n").heartbeat, 30)
+        XCTAssertEqual(try ServerConfiguration(yaml: "").heartbeat, 30)
         XCTAssertEqual(try ServerConfiguration(yaml: "heartbeat: 10\n").heartbeat, 10)
         XCTAssertNil(try ServerConfiguration(yaml: "heartbeat: off\n").heartbeat)
         XCTAssertNil(try ServerConfiguration(yaml: "heartbeat: false\n").heartbeat)
@@ -132,14 +156,13 @@ final class ServerConfigurationTests: XCTestCase {
     /// A misspelt setting or a wrong kind of value is named with where it is, never left out quietly.
     func testMistakesInTheFileSayWhereTheyAre() {
         let cases: [(String, String)] = [
-            ("users:\n  Ada:\n    admn: true\n", "users.Ada.admn: noodled has no such setting."),
+            ("plans:\n  Family:\n    harnessez: [codex]\n", "plans.Family.harnessez: noodled has no such setting."),
             ("port: lots\n", "port: expected a number from 1 to 65535."),
             ("port: 70000\n", "port: expected a number from 1 to 65535."),
             ("plans:\n  Family:\n    tokens:\n      limit: 10\n      per: fortnight\n",
              "plans.Family.tokens.per: expected a period such as week, 2 days or month."),
             ("plans:\n  Family:\n    tokens:\n      limit: 0\n      per: week\n", "plans.Family.tokens.limit: expected a number above 0."),
             ("harnesses:\n  claude-code: [a, b]\n", "harnesses.claude-code: expected the path to the harness."),
-            ("users: [Ada]\n", "users: expected each user by name, with their settings."),
             ("name: [\n", "noodled.yaml is not valid YAML"),
         ]
         for (yaml, message) in cases {
@@ -177,18 +200,12 @@ final class ServerConfigurationTests: XCTestCase {
         plans:
           Family:
             harnesses: [claude-code, opencode]
-        users:
-          Ada:
-            plan: Familly
-          Bob:
-            plan: Family
         """)
         XCTAssertEqual(configuration.problems(), [
             "address: noodle.example.com:lots is not a host name or address, with a port if it is not the server's.",
             "harnesses.codex: \(notes.path) is not a program noodled can run.",
             "harnesses.muse: noodled runs only claude-code and codex for now.",
             "plans.Family.harnesses: opencode is not one of the harnesses this server has.",
-            "users.Ada.plan: there is no plan named Familly.",
         ])
         XCTAssertEqual(try ServerConfiguration(yaml: "harnesses:\n  claude-code: \(claude.path)\n").problems(), [])
     }
@@ -280,7 +297,6 @@ final class ServerConfigurationTests: XCTestCase {
         // Its text, read without the trust check: a checkout may belong to another account, as CI's does.
         let configuration = try ServerConfiguration(yaml: String(decoding: try Data(contentsOf: example), as: UTF8.self))
         XCTAssertEqual(configuration.problems(isProgram: { _ in true }), [])
-        XCTAssertEqual(configuration.users.map(\.name), ["Ada", "Bob"])
     }
 
     #if !os(Windows)

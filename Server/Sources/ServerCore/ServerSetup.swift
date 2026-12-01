@@ -60,6 +60,9 @@ public struct SetupPaths: Sendable {
 
 /// The service noodled runs as. The download carries the same file, which a test keeps identical.
 public enum ServerService {
+    /// Where the system service keeps its data and answers noodlectl, as systemd makes them for it.
+    public static let data = "/var/lib/noodled"
+    public static let socket = "/run/noodled/noodled.sock"
     public static let unit = """
     [Unit]
     Description=Noodle Server
@@ -76,6 +79,9 @@ public enum ServerService {
     # The data folder, kept for noodled alone.
     StateDirectory=noodled
     StateDirectoryMode=0700
+    # Where noodlectl reaches it, kept for noodled alone.
+    RuntimeDirectory=noodled
+    RuntimeDirectoryMode=0700
     UMask=0077
     NoNewPrivileges=yes
     # Lets noodled hold its bots to the limits in its file, in groups of their own.
@@ -119,10 +125,10 @@ public struct ServerSetup {
 
     public func run() throws {
         try checkMachine()
-        let configuration = try configure()
+        let (configuration, admin) = try configure()
         try install(configuration)
         signIn(configuration)
-        try start(configuration)
+        try start(configuration, admin: admin)
     }
 
     // MARK: The machine
@@ -178,7 +184,8 @@ public struct ServerSetup {
 
     // MARK: The file
 
-    private func configure() throws -> ServerConfiguration {
+    /// The file, and the admin's name when this run wrote it.
+    private func configure() throws -> (ServerConfiguration, admin: String?) {
         let file = paths.configuration
         if FileManager.default.fileExists(atPath: file.path) {
             conversation.say("\(file.path) is already there.")
@@ -189,7 +196,7 @@ public struct ServerSetup {
                 guard problems.isEmpty else {
                     throw SetupError("\(file.path) has problems to fix first:\n" + problems.map { "  \($0)" }.joined(separator: "\n"))
                 }
-                return configuration
+                return (configuration, nil)
             }
             let aside = file.deletingLastPathComponent().appendingPathComponent("noodled.yaml.\(Self.stamp(now))")
             try FileManager.default.moveItem(at: file, to: aside)
@@ -229,12 +236,12 @@ public struct ServerSetup {
             admin = conversation.ask("Your name, as the server's admin:", default: nil).trimmingCharacters(in: .whitespaces)
         }
 
-        let text = Self.yaml(name: name, address: address, harnesses: harnesses, admin: admin)
+        let text = Self.yaml(name: name, address: address, harnesses: harnesses)
         let configuration = try ServerConfiguration(yaml: text)
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(text.utf8).write(to: file)
-        conversation.say("Wrote \(file.path). Edit it to add people and plans.")
-        return configuration
+        conversation.say("Wrote \(file.path). Edit it to change plans; people are added with noodlectl user add.")
+        return (configuration, admin)
     }
 
     /// When a file was moved aside, to the minute, in the server's time zone.
@@ -246,15 +253,16 @@ public struct ServerSetup {
         return formatter.string(from: date)
     }
 
-    /// A first file: the harnesses found, one plan lending all of them, and the admin on it.
-    static func yaml(name: String, address: String, harnesses: [(HarnessProvider, String)], admin: String) -> String {
+    /// A first file: the harnesses found, and one plan lending all of them, which the admin is put on.
+    static func yaml(name: String, address: String, harnesses: [(HarnessProvider, String)]) -> String {
         var lines = ["# Noodle Server's configuration, written by noodled setup. After changing it, run",
-                     "# `noodled check`, then `sudo systemctl restart noodled`. The README explains every setting.", "",
-                     "name: \(quoted(name))"]
+                     "# `noodlectl check`, then `sudo systemctl restart noodled`. The README explains every setting.", "",
+                     "name: \(quoted(name))",
+                     // The system service's own places, whoever runs setup: the service runs as noodled.
+                     "data: \(ServerService.data)", "socket: \(ServerService.socket)"]
         if !address.isEmpty { lines.append("address: \(quoted(address))") }
         lines += ["", "harnesses:"] + harnesses.map { "  \($0.0.rawValue): \(quoted($0.1))" }
-        lines += ["", "plans:", "  Everyone:", "    harnesses: [\(harnesses.map(\.0.rawValue).joined(separator: ", "))]"]
-        lines += ["", "users:", "  \(quoted(admin)):", "    plan: Everyone", "    admin: true", "    pair-devices: true", ""]
+        lines += ["", "plans:", "  Everyone:", "    harnesses: [\(harnesses.map(\.0.rawValue).joined(separator: ", "))]", ""]
         return lines.joined(separator: "\n")
     }
 
@@ -293,34 +301,37 @@ public struct ServerSetup {
                 if let login = try? logins.login(provider, profile: profile), logins.isSignedIn(login) { continue }
                 let name = profile.map { "\(provider.displayName)'s \($0) profile" } ?? provider.displayName
                 guard conversation.confirm("Sign in to \(name) now?", default: true) else {
-                    conversation.say("Later: sudo -u noodled noodled login \(provider.rawValue)" + (profile.map { " --profile \($0)" } ?? ""))
+                    conversation.say("Later: sudo -u noodled noodlectl harness login \(provider.rawValue)" + (profile.map { "/\($0)" } ?? ""))
                     continue
                 }
-                var command = noodled(["login", provider.rawValue])
+                var command = noodlectl(["harness", "login", provider.rawValue])
                 if let profile { command.insert(contentsOf: ["--profile", profile], at: command.count - 2) }
                 if system.run(command, interactive: true) != 0 { conversation.say("\(name) is not signed in yet.") }
             }
         }
     }
 
-    private func start(_ configuration: ServerConfiguration) throws {
+    /// Starts the server, then adds the admin this run asked for, as noodlectl adds anyone, and invites them.
+    private func start(_ configuration: ServerConfiguration, admin: String?) throws {
         try runOrFail(["systemctl", "daemon-reload"])
         try runOrFail(["systemctl", "enable", "--now", "noodled"])
-        guard system.waitForServer(ServerControl.socket(in: configuration.data)) else {
+        guard system.waitForServer(configuration.socket) else {
             throw SetupError("noodled did not start. See why with: journalctl -u noodled")
         }
-        let admin = configuration.users.first(where: \.isAdmin) ?? configuration.users.first
         guard let admin else {
-            conversation.say("Noodle Server is running. Add someone under users in \(paths.configuration.path) to invite them.")
+            conversation.say("Noodle Server is running. Add people with: sudo -u noodled noodlectl user add <name>, then invite them with noodlectl user invite <name>.")
             return
         }
+        // Safe to repeat: someone already added with the same settings is left as they are.
+        try runOrFail(noodlectl(["user", "add", admin, "--plan", "Everyone", "--admin"]))
         conversation.say("Noodle Server is running. Pair your first device:")
-        _ = system.run(noodled(["invite", admin.name, "--qr"]), interactive: true)
+        _ = system.run(noodlectl(["user", "invite", admin, "--qr"]), interactive: true)
     }
 
-    /// noodled, run as its own account with this file.
-    private func noodled(_ arguments: [String]) -> [String] {
-        ["runuser", "-u", "noodled", "--", paths.installed.path] + arguments + ["--config", paths.configuration.path]
+    /// noodlectl, installed beside noodled, run as noodled's account with this file.
+    private func noodlectl(_ arguments: [String]) -> [String] {
+        ["runuser", "-u", "noodled", "--", paths.installed.deletingLastPathComponent().appendingPathComponent("noodlectl").path]
+            + arguments + ["--config", paths.configuration.path]
     }
 
     private func runOrFail(_ command: [String]) throws {

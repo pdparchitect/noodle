@@ -1,11 +1,15 @@
-# Noodle Server's configuration. After changing it, run `noodled check`, then restart the server.
+# Noodle Server's configuration. After changing it, run `noodlectl check`, then restart the server.
 
 # What devices call this server.
 name: Home Server
 
 # Where the server keeps its data; on a Mac, in Data beside this file. Only the account noodled runs
-# as may read it.
+# as may read it. On Linux, a person's own server keeps it in ~/.local/share/noodled instead.
 # data: /var/lib/noodled
+
+# Where noodlectl reaches the running server; on a Mac, in the data folder. It answers only the
+# account it runs as and root. On Linux, a person's own server answers in their runtime folder.
+# socket: /run/noodled/noodled.sock
 
 # The port devices connect to.
 # port: 38415
@@ -35,9 +39,13 @@ harnesses:
 
 # What the people on each plan may use. A plan lends a harness's own login, such as codex, or one of
 # its profiles, such as codex/Work. Leave out models to allow any, and tokens for no limit.
+# fallback is where a bot continues when its own login runs out of usage: logins the plan lends. It
+# tries those on its own harness first, such as another profile, then the others, each in the order
+# written. Leave it out and a bot waits until its own login has usage again.
 plans:
   Family:
     harnesses: [claude-code, codex]
+    fallback: [codex]
     tokens:
       limit: 2000000
       per: week
@@ -49,12 +57,6 @@ plans:
       memory: 2G
       processes: 256
 
-# The people the server runs bots for, by name. Someone left out keeps their data but can no longer
-# use the server. An admin manages the other users from Noodle.
-users:
-  Ada:
-    plan: Family
-    admin: true
-    pair-devices: true
-  Bob:
-    plan: Guests
+# People are not kept here: add them with noodlectl, such as
+#   noodlectl user add Ada --plan Family --admin
+#   noodlectl user invite Ada

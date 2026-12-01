@@ -96,7 +96,7 @@ your Hub, invite another device, then paste the invitation link or code into the
 field and press Return. To join another Hub, such as a friend's, type `/join` and the link.
 
 The bots and groups of every Hub you join are together in All. `/space` shows one Hub's
-instead, or All again, and Control-O goes to the next. `/hubs` lists your Hubs and whether
+instead, or All again, and Control-O goes to the next. `/hub` lists your Hubs and whether
 they're connected; choose one to pair another device, manage its users if you're an admin,
 choose how groups notify you, or leave it.
 
@@ -108,8 +108,8 @@ bots and groups too: `/sc` and Return opens Scout. `/help` lists every command.
 
 Conversations:
 
-- `/switch` and a name goes to a bot or group; on its own, it lists them. `/bots` and
-  `/groups` list just those.
+- `/switch` and a name goes to a bot or group; on its own, it lists them. `/bot` and
+  `/group` list just those.
 - `/search` and some words finds bots and groups by name and messages by what they say,
   including older ones. Choose a message to go to it.
 - `/earlier` loads earlier messages.
@@ -132,13 +132,13 @@ Bots and groups:
 - `/edit` changes the name and description, a bot's backstory and a group's bots;
   `/delete` deletes it, after asking.
 - `/harness`, `/model`, `/effort`, `/colour` and `/symbol` change a bot's harness, model,
-  effort, colour and symbol. `/members` chooses a group's bots.
-- `/tools`, `/computers` and `/browsers` choose what a bot can use, and `/share` who else
+  effort, colour and symbol. `/member` chooses a group's bots.
+- `/tool`, `/computer` and `/browser` choose what a bot can use, and `/share` who else
   can talk to it. In these lists, Space checks and unchecks, and Return saves.
 - `/session` starts a bot on a fresh context, `/organize` asks it to tidy its workspace and
   memory, and `/kick` starts it again when it's stuck.
 
-Hubs: `/join`, `/hubs`, `/pair` to invite another of your devices, and `/users` to manage
+Hubs: `/join`, `/hub`, `/pair` to invite another of your devices, and `/user` to manage
 the people on your Hub if you're its admin. `/quit` leaves Noodle Terminal.
 
 To send a message that starts with a slash, type two.

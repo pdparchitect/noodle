@@ -1,3 +1,4 @@
+import CommandOutput
 import Foundation
 import ServerCore
 
@@ -7,61 +8,97 @@ import ServerCore
 let usage = """
 USAGE: noodlectl <command> [--config <path>]
 
-Manages a running Noodle Server. Run it as the account noodled runs as.
+Manages a Noodle Server. Run it as the account noodled runs as.
 
 COMMANDS:
-  invite <user>                         Prints a link that pairs one device for someone in the configuration.
-                                        --qr          Also draws the link's QR code, for a phone to scan.
-                                        --png <file>  Also saves the QR code as a PNG picture.
-  computers list                        Lists the computers Noodle Computer lends the server, and whose each is.
-  computers lend <computer> --to <user> Makes a computer someone's, as one they made is: listed for them, for their
+  check                                 Reads the configuration, reports every problem in it, and lists the
+                                        logins nobody has signed in to yet.
+  harness [list]                        Lists each harness and profile: signed in or not, the plans lending it, and
+                                        while noodled runs, how much of each usage window it has used.
+  harness login <login>                 Signs the server in to a login, as the list names it: claude-code, codex,
+                                        or a profile such as claude-code/Work, with the harness's own sign-in.
+\(ServerPeopleCommand.usage)
+\(ServerBotCommand.usage)
+\(ServerNoticeCommand.usage)
+\(ServerUsageCommand.usage)
+  computer [list]                       Lists the computers Noodle Computer lends the server, and whose each is.
+  computer lend <computer> --to <user>  Makes a computer someone's, as one they made is: listed for them, for their
                                         bots. Name it by its name or ID; one added with ncomputerctl is nobody's.
-  computers return <computer>           Takes a computer back from whoever has it, and from their bots.
+  computer return <computer>            Takes a computer back from whoever has it, and from their bots.
 
 OPTIONS:
-  --config <path>  noodled's configuration file, which says where its data is (default: \(ServerConfiguration.defaultFile.path)).
+  --config <path>  noodled's configuration file, which says where it answers (default: \(ServerConfiguration.defaultFile.path)).
+  --json           Prints one JSON document for scripts, with "version": 1; a failure is {"error", "code"} on
+                   standard error. Exit status: 0 done, 1 refused or failed, 64 used wrongly, 69 noodled not running.
 """
 
-func fail(_ message: String, code: Int32 = 1) -> Never {
-    FileHandle.standardError.write(Data("noodlectl: \(message)\n".utf8))
-    exit(code)
+/// Says what went wrong, as the error object with --json, and ends with its status.
+func fail(_ message: String, code: CommandOutput.Code) -> Never {
+    exit(AdminCommandLine.fail(message, code: code))
 }
 
+func fail(_ error: Error) -> Never { exit(AdminCommandLine.fail(error)) }
+
 var arguments = Array(CommandLine.arguments.dropFirst())
+AdminCommandLine.json = CommandOutput.json(&arguments)
 var file = ServerConfiguration.defaultFile
 if let index = arguments.firstIndex(of: "--config") {
-    guard index + 1 < arguments.count else { fail("--config needs the path to a configuration file.", code: 64) }
+    guard index + 1 < arguments.count else { fail("--config needs the path to a configuration file.", code: .invalid) }
     file = URL(fileURLWithPath: arguments[index + 1])
     arguments.removeSubrange(index...index + 1)
 }
 guard let command = arguments.first, !["help", "--help", "-h"].contains(command) else { print(usage); exit(0) }
 
-let data: URL
-do { data = try ServerConfiguration(contentsOf: file).data } catch { fail("\(file.path): \(error.localizedDescription)") }
+// These read the file alone, whether or not noodled is running.
+switch (command, arguments.dropFirst().first) {
+case ("check", _): exit(ServerAdminCommands.check(file))
+case ("harness", nil), ("harness", "list"?):
+    Task { @MainActor in exit(await ServerAdminCommands.harnesses(file)) }
+    dispatchMain()
+case ("harness", "login"?):
+    Task { @MainActor in exit(await ServerAdminCommands.login(Array(arguments.dropFirst(2)), file: file)) }
+    dispatchMain()
+case ("harness", _): fail("Use noodlectl harness, harness list or harness login.", code: .invalid)
+default: break
+}
+
+let socket: URL
+do { socket = try ServerConfiguration(contentsOf: file).socket } catch { fail("\(file.path): \(error.localizedDescription)", code: .invalid) }
 
 switch (command, arguments.dropFirst().first) {
-case ("invite", _):
-    exit(ServerInviteCommand.run(Array(arguments.dropFirst()), data: data, command: "noodlectl"))
-case ("computers", "list"?):
+case ("user", _):
+    exit(ServerPeopleCommand.run(Array(arguments.dropFirst()), socket: socket))
+case ("bot", _):
+    exit(ServerBotCommand.run(Array(arguments.dropFirst()), socket: socket))
+case ("notify", _):
+    exit(ServerNoticeCommand.run(Array(arguments.dropFirst()), socket: socket))
+case ("usage", _):
+    exit(ServerUsageCommand.run(Array(arguments.dropFirst()), socket: socket))
+case ("computer", nil), ("computer", "list"?):
     do {
-        let computers = try ServerControl.computers(data: data)
-        if computers.isEmpty { print("Noodle Computer lends this server no computers yet.") }
-        for computer in computers {
-            print("\(computer.name)\t\(computer.kind)\t\(computer.state)\t\(computer.owner.map { "\($0)'s" } ?? "nobody's")\t\(computer.id.uuidString)")
-        }
-    } catch { fail(error.localizedDescription) }
-case ("computers", "lend"?):
+        let computers = try ServerControl.computers(socket: socket)
+        AdminCommandLine.answer(computers.isEmpty ? "Noodle Computer lends this server no computers yet." : computers.map {
+            "\($0.name)\t\($0.kind)\t\($0.state)\t\($0.owner.map { "\($0)'s" } ?? "nobody's")\t\($0.id.uuidString)"
+        }.joined(separator: "\n"), document: ["computers": computers])
+    } catch { fail(error) }
+case ("computer", "lend"?):
     var rest = Array(arguments.dropFirst(2))
-    guard let index = rest.firstIndex(of: "--to"), index + 1 < rest.count else { fail("Use noodlectl computers lend <computer> --to <user>.", code: 64) }
+    guard let index = rest.firstIndex(of: "--to"), index + 1 < rest.count else { fail("Use noodlectl computer lend <computer> --to <user>.", code: .invalid) }
     let user = rest[index + 1]
     rest.removeSubrange(index...index + 1)
-    guard rest.count == 1 else { fail("Use noodlectl computers lend <computer> --to <user>.", code: 64) }
-    do { print(try ServerControl.lend(rest[0], to: user, data: data)) } catch { fail(error.localizedDescription) }
-case ("computers", "return"?):
-    guard arguments.count == 3 else { fail("Use noodlectl computers return <computer>.", code: 64) }
-    do { print(try ServerControl.takeBack(arguments[2], data: data)) } catch { fail(error.localizedDescription) }
-case ("computers", _):
-    fail("Use noodlectl computers list, lend or return.", code: 64)
+    guard rest.count == 1 else { fail("Use noodlectl computer lend <computer> --to <user>.", code: .invalid) }
+    do {
+        let said = try ServerControl.lend(rest[0], to: user, socket: socket)
+        AdminCommandLine.answer(said, document: ["message": said])
+    } catch { fail(error) }
+case ("computer", "return"?):
+    guard arguments.count == 3 else { fail("Use noodlectl computer return <computer>.", code: .invalid) }
+    do {
+        let said = try ServerControl.takeBack(arguments[2], socket: socket)
+        AdminCommandLine.answer(said, document: ["message": said])
+    } catch { fail(error) }
+case ("computer", _):
+    fail("Use noodlectl computer, computer list, lend or return.", code: .invalid)
 default:
-    fail("noodlectl has no command \(command).\n\n\(usage)", code: 64)
+    fail("noodlectl has no command \(command).\n\n\(usage)", code: .invalid)
 }

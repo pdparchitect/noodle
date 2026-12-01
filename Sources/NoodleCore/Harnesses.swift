@@ -446,3 +446,22 @@ public enum AgentSleepPolicy {
         enabled && phases.contains(.working)
     }
 }
+
+extension HarnessProvider {
+    /// Where the harness keeps its account inside a home, such as a profile's or a bot's: one table for profiles,
+    /// bots' logins and their sandboxes, on the Mac and the server alike. Nil for one without an account.
+    public var accountFolder: String? {
+        switch self {
+        case .codex: ".codex"
+        case .claudeCode: ".claude"
+        case .fx: ".fx"
+        case .grokBuild: ".grok"
+        case .muse: ".config/muse"
+        case .openCode: ".local/share/opencode"
+        case .antigravity: ".gemini/antigravity-cli"
+        case .copilot: ".copilot"
+        case .devin: ".local/share/devin"
+        default: nil
+        }
+    }
+}

@@ -39,14 +39,11 @@ final class OpenCodeModelProbe: NSObject, URLSessionTaskDelegate, @unchecked Sen
         process.environment = environment.merging(["OPENCODE_PASSWORD": password]) { _, new in new }
         process.standardInput = input; process.standardOutput = output; process.standardError = FileHandle.nullDevice
         let reader = reader, ready = ready, finished = finished
-        output.fileHandleForReading.readabilityHandler = { handle in
-            let data = handle.availableData
-            if data.isEmpty { handle.readabilityHandler = nil } else { reader.receive(data) }
-        }
         process.terminationHandler = { _ in ready.signal(); finished.signal() }
         do {
             try process.run()
             try? input.fileHandleForReading.close(); try? output.fileHandleForWriting.close()
+            PipeReader.read(output.fileHandleForReading, each: { reader.receive($0) }, end: {})
             guard ready.wait(timeout: .now() + 20) == .success else { throw failure() }
             lock.lock(); let address = address; lock.unlock()
             guard let address, let url = URL(string: address), url.scheme == "http", url.host == "127.0.0.1",
@@ -118,7 +115,6 @@ final class OpenCodeModelProbe: NSObject, URLSessionTaskDelegate, @unchecked Sen
 
     func stop() {
         session?.invalidateAndCancel()
-        output.fileHandleForReading.readabilityHandler = nil
         try? input.fileHandleForWriting.close()
         guard process.isRunning else { return }
         let pid = process.processIdentifier

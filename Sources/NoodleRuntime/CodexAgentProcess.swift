@@ -182,7 +182,11 @@ public final class CodexAgentProcess: AgentRuntimeProcess {
             let started: (Int32, String?) -> Void = { [weak self] pid, error in
                 Task { @MainActor in
                     guard let self, self.connectionID == connectionID, !self.intentionallyStopped else { return }
-                    if let error { self.reportUnexpectedTermination(error); return }
+                    if let error {
+                        // A start refused for want of a login waits for sign-in, as Claude Code's does.
+                        if RestrictedHarnessStorage.isMissingLogin(error) { self.pauseForSignIn(error) } else { self.reportUnexpectedTermination(error) }
+                        return
+                    }
                     self.hostPID = pid
                     do { try self.initialize() }
                     catch { self.reportUnexpectedTermination(error.localizedDescription) }
@@ -317,6 +321,20 @@ public final class CodexAgentProcess: AgentRuntimeProcess {
 
     private func didTerminate(status: Int32) {
         reportUnexpectedTermination(lastErrorText ?? "Codex exited with status \(status)")
+    }
+
+    /// Waits for sign-in, in the host's words, which say how to sign in where it runs; the runtime retries the bot
+    /// once its login works, rather than counting it broken.
+    private func pauseForSignIn(_ detail: String) {
+        guard !intentionallyStopped, !terminationReported else { return }
+        trace.finish(.runtimeFailed)
+        connectionID = nil
+        startupTimeout?.cancel()
+        hostRunning = false
+        hostConnection?.invalidate()
+        hostConnection = nil
+        purposes.removeAll()
+        update(.failed, detail, failure: .authenticationRequired)
     }
 
     private func reportUnexpectedTermination(_ detail: String) {
@@ -943,8 +961,6 @@ public final class CodexCapabilityProbe {
     private let executableURL: URL
     private var process: Process?
     private var input: ProcessInputWriter?
-    private var output: FileHandle?
-    private var errors: FileHandle?
     private lazy var outputReader = JSONLineReader { [weak self] message in
         Task { @MainActor in self?.handle(message) }
     }
@@ -974,35 +990,25 @@ public final class CodexCapabilityProbe {
             environment["CODEX_HOME"] = codexHome.path
             child.environment = environment
 
-            let reader = outputReader
-            outputPipe.fileHandleForReading.readabilityHandler = { handle in
-                let data = handle.availableData
-                guard !data.isEmpty else {
-                    handle.readabilityHandler = nil
-                    return
-                }
-                reader.receive(data)
-            }
-            // Readiness callbacks must consume bytes, even when diagnostics are
-            // discarded. Otherwise this spins continuously and can fill the pipe,
-            // preventing the child from completing initialization.
-            errorPipe.fileHandleForReading.readabilityHandler = { handle in
-                if handle.availableData.isEmpty {
-                    handle.readabilityHandler = nil
-                }
-            }
-            child.terminationHandler = { [weak self] child in
+            // Exited before answering, once all it said has been read.
+            let stopped = ProcessEnd { [weak self, child] in
                 Task { @MainActor in
                     guard let self, self.completion != nil else { return }
                     self.finish(.failure(ProbeError("Codex capability check exited with status \(child.terminationStatus)")))
                 }
             }
+            child.terminationHandler = { _ in stopped.processExited() }
 
             try child.run()
             process = child
             input = ProcessInputWriter(handle: inputPipe.fileHandleForWriting)
-            output = outputPipe.fileHandleForReading
-            errors = errorPipe.fileHandleForReading
+            // Read once it runs; its exit ends the reading. Diagnostics are read and dropped, so they cannot fill
+            // the pipe and hold up its start.
+            let reader = outputReader
+            // Its end counts once every line it wrote has been handed on.
+            PipeReader.read(outputPipe.fileHandleForReading, each: { reader.receive($0) },
+                            end: { reader.finish { stopped.outputEnded() } })
+            PipeReader.read(errorPipe.fileHandleForReading, each: { _ in }, end: {})
             try send([
                 "method": "initialize",
                 "id": 1,
@@ -1080,14 +1086,10 @@ public final class CodexCapabilityProbe {
     }
 
     private func tearDown() {
-        output?.readabilityHandler = nil
-        errors?.readabilityHandler = nil
         process?.terminationHandler = nil
         if process?.isRunning == true { process?.terminate() }
         process = nil
         input = nil
-        output = nil
-        errors = nil
     }
 
     private struct ProbeError: LocalizedError {

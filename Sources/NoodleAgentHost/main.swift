@@ -316,11 +316,9 @@ private final class HostSession: NSObject, AgentHostService {
     private var devinSignIn: DevinSignIn?
     private var codexAccount: Task<Void, Never>?
     private var input: ProcessInputWriter?
-    private var outputs: [FileHandle] = []
     private var stopping = false
     private var stopReplies: [(Bool) -> Void] = []
     private var groupID: Int32?
-    private var loginOutput: FileHandle?
     private var loginText = ""
     private var loginChallengeSent = false
 
@@ -467,19 +465,15 @@ private final class HostSession: NSObject, AgentHostService {
                 child.standardInput = stdinPipe
                 child.standardOutput = stdoutPipe
                 child.standardError = stderrPipe
-                self.outputs = [stdoutPipe.fileHandleForReading, stderrPipe.fileHandleForReading]
-                for (index, handle) in self.outputs.enumerated() {
-                    handle.readabilityHandler = { [weak self] handle in
-                        let data = handle.availableData
-                        guard !data.isEmpty else { handle.readabilityHandler = nil; return }
-                        self?.client?.receive(data, isError: index == 1)
-                    }
-                }
                 child.terminationHandler = { [weak self] child in
                     self?.client?.terminated(child.terminationStatus)
                     self?.stop { _ in }
                 }
                 try child.run()
+                // Read once it runs; its exit ends the reading, as on every host.
+                for (index, handle) in [stdoutPipe.fileHandleForReading, stderrPipe.fileHandleForReading].enumerated() {
+                    PipeReader.read(handle, each: { [weak self] data in self?.client?.receive(data, isError: index == 1) }, end: {})
+                }
                 started = true
                 self.egress = egress
                 SharedLogins.shared.add(self, provider: provider, workspace: workspace, loginHome: loginHome,
@@ -532,8 +526,6 @@ private final class HostSession: NSObject, AgentHostService {
             self.devinSignIn = nil
             self.codexAccount?.cancel()
             self.codexAccount = nil
-            self.loginOutput?.readabilityHandler = nil
-            self.loginOutput = nil
             self.loginText = ""
             self.input = nil
             guard let id = self.groupID else { self.finishStop(true); return }
@@ -543,8 +535,6 @@ private final class HostSession: NSObject, AgentHostService {
                 if kill(-id, 0) == 0 { kill(-id, SIGKILL) }
                 if self.process?.isRunning == true { kill(id, SIGKILL) }
                 ProcessExitConfirmation.wait(process: self.process, groupID: id, queue: self.queue) { stopped in
-                    self.outputs.forEach { $0.readabilityHandler = nil }
-                    self.outputs = []
                     if stopped {
                         self.egress?.stop()
                         self.egress = nil
@@ -678,7 +668,11 @@ private final class HostSession: NSObject, AgentHostService {
         queue.async {
             do {
                 if let codex = try self.codexProfile(profileID, executablePath: executablePath) {
-                    return self.runCodexAccount(codex.executable, home: codex.home, signIn: false, reply: reply)
+                    // Asked about a copy, as every host asks, never the login bots share.
+                    guard let copy = HarnessLoginInspection(provider: .codex, loginHome: codex.home.deletingLastPathComponent()) else {
+                        return reply(false, nil)
+                    }
+                    return self.runCodexAccount(codex.executable, home: copy.account, signIn: false, then: copy.discard, reply: reply)
                 }
                 let account = try self.profileAccount(profileID, executablePath: executablePath)
                 reply(try account.status(), nil)
@@ -737,10 +731,13 @@ private final class HostSession: NSObject, AgentHostService {
     /// Codex reports its account over its own app-server protocol, not a login
     /// command. The app runs this itself for a Codex it can execute; a copy Noodle
     /// installed sits in the app's container, where only this host can run it.
-    private func runCodexAccount(_ executable: URL, home: URL, signIn: Bool, reply: @escaping (Bool, String?) -> Void) {
+    /// `then` runs once Codex has answered.
+    private func runCodexAccount(_ executable: URL, home: URL, signIn: Bool, then finish: @escaping @Sendable () -> Void = {},
+                                 reply: @escaping (Bool, String?) -> Void) {
         let environment = accountEnvironment
         codexAccount?.cancel()
         codexAccount = Task { @MainActor [weak self] in
+            defer { finish() }
             let provider = CodexSetupProvider(codexHome: home, environment: environment)
             let installation = HarnessInstallation(provider: .codex, executablePath: executable.path)
             // Only plan limits and the account's email address cross back, never the login itself.
@@ -801,7 +798,13 @@ private final class HostSession: NSObject, AgentHostService {
             case .antigravity:
                 return try AntigravityInspection.authenticated(executable: executable, environment: environment)
             case .claudeCode:
-                return try self.claudeAuthenticationStatus(executable, environment: environment) { self.client?.accountName($0) }
+                // Asked about a copy, as every host asks, never the login bots share.
+                guard let copy = HarnessLoginInspection(provider: .claudeCode, loginHome: profiles.loginHome(profile),
+                                                        secret: profiles.loginSecret(profile)) else { return false }
+                defer { copy.discard() }
+                return try self.claudeAuthenticationStatus(executable, environment: environment.merging(copy.environment) { _, copy in copy }) {
+                    self.client?.accountName($0)
+                }
             case .fx:
                 return try FxInspection.status(executable: executable, environment: environment).authenticated
             case .openCode:
@@ -844,16 +847,15 @@ private final class HostSession: NSObject, AgentHostService {
             login.standardOutput = FileHandle.nullDevice
             login.standardError = FileHandle.nullDevice
             login.environment = environment
+            var loginOutput: FileHandle?, loginReader: ((Data) -> Void)?
             if let challenge {
                 let output = Pipe()
                 login.standardOutput = output
                 login.standardError = output
                 self.loginText = ""
                 self.loginChallengeSent = false
-                self.loginOutput = output.fileHandleForReading
-                output.fileHandleForReading.readabilityHandler = { [weak self] handle in
-                    let data = handle.availableData
-                    if data.isEmpty { handle.readabilityHandler = nil; return }
+                loginOutput = output.fileHandleForReading
+                loginReader = { [weak self] data in
                     self?.queue.async {
                         guard let self, self.accountProcess === login, !self.loginChallengeSent else { return }
                         self.loginText += String(decoding: data, as: UTF8.self)
@@ -870,8 +872,6 @@ private final class HostSession: NSObject, AgentHostService {
                 self?.queue.async {
                     guard let self, self.accountProcess === login else { return }
                     self.accountProcess = nil
-                    self.loginOutput?.readabilityHandler = nil
-                    self.loginOutput = nil
                     self.loginText = ""
                     do {
                         guard login.terminationStatus == 0 else {
@@ -883,6 +883,8 @@ private final class HostSession: NSObject, AgentHostService {
             }
             try login.run()
             self.accountProcess = login
+            // Read once it runs; its exit ends the reading, as on every host.
+            if let loginOutput, let loginReader { PipeReader.read(loginOutput, each: { loginReader($0) }, end: {}) }
         } catch { reply(false, error.localizedDescription) }
     }
 
@@ -954,22 +956,9 @@ private final class HostSession: NSObject, AgentHostService {
     /// `onAccount` hears the signed-in account's email address, the only detail of the login that leaves the host.
     private func claudeAuthenticationStatus(_ executable: URL, environment: [String: String]? = nil,
                                             onAccount: ((String) -> Void)? = nil) throws -> Bool {
-        let process = Process(), output = Pipe()
-        BrowserlessLaunch.configure(process, executable: executable, arguments: ["auth", "status", "--json"])
-        process.currentDirectoryURL = FileManager.default.temporaryDirectory
-        process.standardInput = FileHandle.nullDevice
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        process.environment = environment ?? accountEnvironment
-        try process.run()
-        process.waitUntilExit()
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let loggedIn = object["loggedIn"] as? Bool else {
-            throw HostError("Claude Code returned an unsupported account response.")
-        }
-        if loggedIn, let email = HarnessAccountName.from(object["email"]) { onAccount?(email) }
-        return loggedIn
+        let status = try ClaudeAccountStatus.read(executable: executable, environment: environment ?? accountEnvironment)
+        if let email = status.email { onAccount?(email) }
+        return status.loggedIn
     }
 }
 

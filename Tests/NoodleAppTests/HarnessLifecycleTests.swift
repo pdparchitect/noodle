@@ -37,6 +37,21 @@ import XCTest
         }
     }
 
+    /// A start the host refuses for want of a login waits for sign-in, in the host's own words, which say how to sign
+    /// in where it runs, rather than counting as a failure: the runtime retries it once the login works.
+    func testAStartRefusedForWantOfALoginWaitsForSignIn() async throws {
+        for provider in [HarnessProvider.codex, .claudeCode] {
+            let f = try fixture(), wire = HarnessWire(), p = make(provider, f, wire)
+            wire.automaticStart = false; p.notify()
+            let refusal = RestrictedHarnessStorage.missingLogin("Nobody has signed in to \(provider.displayName) on this server.").message
+            wire.startReply?(0, refusal); await f.drain()
+            try await f.wait { p.snapshot.phase == .failed }
+            XCTAssertEqual(p.snapshot.failure, .authenticationRequired, "\(provider)")
+            XCTAssertEqual(p.snapshot.detail, refusal, "\(provider)")
+            XCTAssertTrue(f.failures.isEmpty, "\(provider): not reported as broken")
+        }
+    }
+
     func testUnacknowledgedInterruptPreservesRecoveryAndStopsTransport() async throws {
         for provider in [HarnessProvider.codex, .claudeCode, .fx] {
             let f = try fixture(), wire = HarnessWire(), p = make(provider, f, wire)

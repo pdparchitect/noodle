@@ -29,7 +29,7 @@ public final class JSONLineReader: @unchecked Sendable {
 
     /// Signal EOF only after queued complete messages have been delivered.
     /// A trailing unterminated frame is incomplete and must not become a response.
-    func finish(_ completion: @escaping @Sendable () -> Void) {
+    public func finish(_ completion: @escaping @Sendable () -> Void) {
         queue.async { [self] in
             pending.removeAll()
             completion()

@@ -1,4 +1,5 @@
 import Foundation
+import TrustedFiles
 #if canImport(Glibc)
 import Glibc
 #endif
@@ -15,19 +16,10 @@ public struct NComputerPlaces: Equatable, Sendable {
     public var configuration: URL
 
     public init(account: String, user: uid_t, home: String, environment: [String: String]) {
-        if account != "ncomputerd", user != 0 {
-            // A session says where its runtime folder is; without one, as in a tool's shell, it is still systemd's.
-            let runtime = environment["XDG_RUNTIME_DIR"].flatMap { $0.isEmpty ? nil : $0 } ?? "/run/user/\(user)"
-            socket = URL(fileURLWithPath: runtime).appendingPathComponent("ncomputerd.sock")
-            let shared = environment["XDG_DATA_HOME"].flatMap { $0.isEmpty ? nil : $0 } ?? home + "/.local/share"
-            data = URL(fileURLWithPath: shared).appendingPathComponent("ncomputerd")
-            let settings = environment["XDG_CONFIG_HOME"].flatMap { $0.isEmpty ? nil : $0 } ?? home + "/.config"
-            configuration = URL(fileURLWithPath: settings).appendingPathComponent("ncomputerd/ncomputerd.yaml")
-        } else {
-            socket = URL(fileURLWithPath: "/run/ncomputerd/ncomputerd.sock")
-            data = URL(fileURLWithPath: "/var/lib/ncomputerd")
-            configuration = URL(fileURLWithPath: "/etc/ncomputerd/ncomputerd.yaml")
-        }
+        let places = ServicePlaces(service: "ncomputerd", account: account, user: user, home: home, environment: environment)
+        socket = places.socket
+        data = places.data
+        configuration = places.configuration
     }
 
     /// For the account this runs as.

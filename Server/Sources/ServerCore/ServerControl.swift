@@ -9,15 +9,21 @@ import WinSDK
 import Foundation
 import HubCore
 import HubWire
+import NoodleCore
 
 /// What the server's own account asks the running server for, such as an invitation, which lives only in
-/// its memory. The socket is in the data folder and only that account may open it. On Windows it is a named
-/// pipe named after that socket's path, with the same access.
+/// its memory. The socket is where the file says, and only that account and root are answered, as the kernel says
+/// who connected. On Windows it is a named pipe named after that socket's path, which only that account may open.
 @MainActor public final class ServerControl {
     /// One thing to ask: an invitation, or something about the computers the server lends.
     private struct Request: Codable {
-        var invite: String?
+        /// An admin action, answered as the Hub's Settings would answer it.
+        var admin: HubAdminCommand?
         var computers: ComputersRequest?
+        /// Asks for every login the file names, with its usage.
+        var harnesses: Bool?
+        /// Says someone just signed in to this login, written as in the file.
+        var signedIn: String?
     }
     private struct ComputersRequest: Codable {
         enum Action: String, Codable { case list, lend, `return` }
@@ -30,6 +36,8 @@ import HubWire
         var error: String?
         var computers: [Computer]?
         var message: String?
+        var logins: [ServerLoginStatus]?
+        var answer: HubAdminAnswer?
     }
 
     /// A computer as noodlectl lists it: whose it is on this Hub, if anyone's.
@@ -50,24 +58,78 @@ import HubWire
     private var source: (any DispatchSourceRead)?
     #endif
 
-    public nonisolated static func socket(in data: URL) -> URL { data.appendingPathComponent("control.sock") }
-
-    public init(hub: ServerHub, data: URL) {
+    /// Serves at `socket`, where the file says, as ncomputerd serves at its own.
+    public init(hub: ServerHub, socket: URL) {
         self.hub = hub
-        path = Self.socket(in: data).path
+        path = socket.path
     }
 
+    #if !os(Windows)
+    /// Whom the server answers, whoever reached the socket: its own account and root. Where the socket is then
+    /// decides nothing, so it can be anywhere the file says.
+    nonisolated static func answers(peer: uid_t) -> Bool { peer == geteuid() || peer == 0 }
+
+    /// Whether noodlectl, as this account, may ask the server answering as `server` at `socket`: its own account or
+    /// root, or for root, the account the socket belongs to.
+    nonisolated static func trusts(server: uid_t, at socket: URL) -> Bool {
+        if answers(peer: server) { return true }
+        guard geteuid() == 0, let owner = (try? FileManager.default.attributesOfItem(atPath: socket.path))?[.ownerAccountID] as? NSNumber else { return false }
+        return owner.uint32Value == server
+    }
+
+    /// The account at the other end of `client`, as the kernel says; nil when it cannot say.
+    private nonisolated static func peer(of client: Int32) -> uid_t? {
+        #if os(Linux)
+        var credentials = PeerCredentials()
+        var size = socklen_t(MemoryLayout<PeerCredentials>.size)
+        guard getsockopt(client, SOL_SOCKET, SO_PEERCRED, &credentials, &size) == 0 else { return nil }
+        return credentials.uid
+        #else
+        var user = uid_t(), group = gid_t()
+        guard getpeereid(client, &user, &group) == 0 else { return nil }
+        return user
+        #endif
+    }
+    #endif
+
     private func answer(_ request: Request) async -> Reply {
-        if let wanted = request.invite {
-            // Someone left out of the file is kept, suspended, and no longer invited.
-            guard let user = user(wanted) else { return Reply(error: "There is no user called \(wanted) on \(hub.link.hubName).") }
-            return Reply(link: hub.link.invite(user).url().absoluteString)
+        if let command = request.admin {
+            // The server's admin acts as the Hub itself, and the activity log and journal say so.
+            let previous = hub.access.actor
+            hub.access.actLocally(as: .serverAdmin)
+            defer { hub.access.actLocally(as: previous) }
+            do {
+                let answer = try await HubAdministration(hub.link, as: .hub).perform(command)
+                if let message = answer.message { print("noodlectl: \(message)") }
+                return Reply(answer: answer)
+            } catch {
+                print("noodlectl: refused: \(error.localizedDescription)")
+                return Reply(error: error.localizedDescription)
+            }
         }
         if let asked = request.computers { return await answer(asked) }
+        if let written = request.signedIn {
+            guard let login = ServerAdminCommands.target([written]) else { return Reply(error: "There is no login called \(written).") }
+            do { try hub.signedIn(login) } catch { return Reply(error: error.localizedDescription) }
+            return Reply(message: "Bots waiting on \(written) start again.")
+        }
+        if request.harnesses == true {
+            let runtime = hub.runtime
+            do {
+                return Reply(logins: try await ServerHarnesses.statuses(
+                    configuration: hub.configuration,
+                    logins: ServerLogins(configuration: hub.configuration, profiles: HarnessProfileStore(root: hub.configuration.data)),
+                    returns: { runtime.usageReturns($0, profile: $1) },
+                    reported: { runtime.subscriptionUsage.usage($0, profile: $1)?.current(at: Date()) ?? [] }))
+            } catch { return Reply(error: error.localizedDescription) }
+        }
         return Reply(error: "noodled did not understand the request.")
     }
 
-    private func user(_ name: String) -> HubUser? { hub.access.users.first { $0.name == name && !$0.isSuspended } }
+    /// Someone to lend to, named as the admin's other commands name people.
+    private func user(_ typed: String) throws -> HubUser {
+        try HubAdministration(hub.link, as: .hub).person(typed)
+    }
 
     private func answer(_ request: ComputersRequest) async -> Reply {
         #if os(Linux)
@@ -82,7 +144,7 @@ import HubWire
                 })
             case .lend:
                 guard let name = request.computer, let to = request.to else { return Reply(error: "Name the computer and who it is for.") }
-                guard let user = user(to) else { return Reply(error: "There is no user called \(to) on \(hub.link.hubName).") }
+                let user = try user(to)
                 let lent = try await computers.lend(name, to: user)
                 return Reply(message: "\(lent.name) is \(user.name)'s now; their bots can be given it.")
             case .return:
@@ -101,8 +163,11 @@ import HubWire
         // A socket that answers belongs to a server still running; one that does not was left by one that stopped.
         if let running = try? Self.connect(path) {
             close(running)
-            throw ServerControlError("noodled is already running with its data in \(URL(fileURLWithPath: path).deletingLastPathComponent().path).")
+            throw ServerControlError("noodled is already running, answering at \(path).")
         }
+        // Its folder, made for noodled alone where nobody made it, as a person's runtime folder or systemd's are.
+        try? FileManager.default.createDirectory(at: URL(fileURLWithPath: path).deletingLastPathComponent(),
+                                                 withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         unlink(path)
         let descriptor = try Self.socket()
         var address = try Self.address(path)
@@ -135,6 +200,14 @@ import HubWire
 
     /// Reads the request away from the main thread, so a client that says nothing holds up nothing.
     private func serve(_ client: Int32) {
+        guard let peer = Self.peer(of: client), Self.answers(peer: peer) else {
+            let refusal = (try? JSONEncoder().encode(Reply(error: "noodled answers only the account it runs as, and root."))) ?? Data()
+            DispatchQueue.global().async {
+                let handle = FileHandle(fileDescriptor: client, closeOnDealloc: true)
+                try? handle.write(contentsOf: refusal)
+            }
+            return
+        }
         var timeout = timeval(tv_sec: 5, tv_usec: 0)
         setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
         // Held while it answers, a few seconds at most; the server holds it as long as it runs.
@@ -148,12 +221,17 @@ import HubWire
         }
     }
 
-    private nonisolated static func ask(_ request: Request, data: URL) throws -> Reply {
+    private nonisolated static func ask(_ request: Request, socket: URL) throws -> Reply {
         let descriptor: Int32
-        do { descriptor = try connect(socket(in: data).path) } catch {
-            throw ServerControlError("noodled is not running with its data in \(data.path).")
+        do { descriptor = try connect(socket.path) } catch {
+            throw ServerControlError("noodled is not running, or not answering at \(socket.path).", notRunning: true)
         }
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        // Nothing goes to a socket another account answers, which could have put it there to listen. Root, asking a
+        // system service, trusts the account the socket belongs to.
+        guard let server = peer(of: descriptor), trusts(server: server, at: socket) else {
+            throw ServerControlError("Another account answers at \(socket.path); noodlectl talks only to noodled running as this account or root.")
+        }
         try handle.write(contentsOf: JSONEncoder().encode(request))
         shutdown(descriptor, Int32(SHUT_WR))
         guard let data = try handle.readToEnd(), let reply = try? JSONDecoder().decode(Reply.self, from: data) else {
@@ -177,7 +255,7 @@ import HubWire
         address.sun_family = sa_family_t(AF_UNIX)
         let bytes = Array(path.utf8)
         guard bytes.count < MemoryLayout.size(ofValue: address.sun_path) else {
-            throw ServerControlError("\(path) is too long for a socket; keep the data folder's path shorter.")
+            throw ServerControlError("\(path) is too long for a socket; set socket: in the file to a shorter path.")
         }
         withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: bytes) }
         #if canImport(Darwin)
@@ -254,10 +332,10 @@ import HubWire
         }
     }
 
-    private nonisolated static func ask(_ request: Request, data: URL) throws -> Reply {
+    private nonisolated static func ask(_ request: Request, socket: URL) throws -> Reply {
         let pipe: HANDLE
-        do { pipe = try connect(pipeName(socket(in: data).path)) } catch {
-            throw ServerControlError("noodled is not running with its data in \(data.path).")
+        do { pipe = try connect(pipeName(socket.path)) } catch {
+            throw ServerControlError("noodled is not running, or not answering at \(socket.path).", notRunning: true)
         }
         defer { CloseHandle(pipe) }
         guard writeMessage(pipe, try JSONEncoder().encode(request)),
@@ -316,28 +394,46 @@ import HubWire
     }
     #endif
 
-    /// An invitation for `user` from the server running with its data in `data`.
-    public nonisolated static func invite(_ user: String, data: URL) throws -> String {
-        let reply = try ask(Request(invite: user), data: data)
-        if let link = reply.link { return link }
+    /// An invitation for `user` from the server answering at `socket`.
+    public nonisolated static func invite(_ user: String, socket: URL) throws -> String {
+        if let link = try admin(.invite(user), socket: socket).link { return link }
+        throw ServerControlError("noodled did not answer.")
+    }
+
+    /// What the server answering at `socket` did with an admin action.
+    public nonisolated static func admin(_ command: HubAdminCommand, socket: URL) throws -> HubAdminAnswer {
+        let reply = try ask(Request(admin: command), socket: socket)
+        if let answer = reply.answer { return answer }
         throw ServerControlError(reply.error ?? "noodled did not answer.")
     }
 
-    /// Every computer the server running with its data in `data` lends, with whose each is.
-    public nonisolated static func computers(data: URL) throws -> [Computer] {
-        let reply = try ask(Request(computers: ComputersRequest(action: .list)), data: data)
+    /// Every computer the server answering at `socket` lends, with whose each is.
+    public nonisolated static func computers(socket: URL) throws -> [Computer] {
+        let reply = try ask(Request(computers: ComputersRequest(action: .list)), socket: socket)
         if let computers = reply.computers { return computers }
         throw ServerControlError(reply.error ?? "noodled did not answer.")
     }
 
+    /// Tells the server answering at `socket` that someone signed in to `login`, written as in the file.
+    public nonisolated static func signedIn(_ login: String, socket: URL) throws {
+        _ = try said(ask(Request(signedIn: login), socket: socket))
+    }
+
+    /// Every login the server's file names, with what the running server knows of its usage.
+    public nonisolated static func harnesses(socket: URL) throws -> [ServerLoginStatus] {
+        let reply = try ask(Request(harnesses: true), socket: socket)
+        if let logins = reply.logins { return logins }
+        throw ServerControlError(reply.error ?? "noodled did not answer.")
+    }
+
     /// Hands `computer` to `user`; what the server says it did.
-    public nonisolated static func lend(_ computer: String, to user: String, data: URL) throws -> String {
-        try said(ask(Request(computers: ComputersRequest(action: .lend, computer: computer, to: user)), data: data))
+    public nonisolated static func lend(_ computer: String, to user: String, socket: URL) throws -> String {
+        try said(ask(Request(computers: ComputersRequest(action: .lend, computer: computer, to: user)), socket: socket))
     }
 
     /// Takes `computer` back from whoever has it; what the server says it did.
-    public nonisolated static func takeBack(_ computer: String, data: URL) throws -> String {
-        try said(ask(Request(computers: ComputersRequest(action: .return, computer: computer)), data: data))
+    public nonisolated static func takeBack(_ computer: String, socket: URL) throws -> String {
+        try said(ask(Request(computers: ComputersRequest(action: .return, computer: computer)), socket: socket))
     }
 
     private nonisolated static func said(_ reply: Reply) throws -> String {
@@ -348,6 +444,17 @@ import HubWire
 
 public struct ServerControlError: LocalizedError, Equatable {
     public let message: String
-    public init(_ message: String) { self.message = message }
+    /// noodled did not answer at all, which a panel shows as offline.
+    public var notRunning = false
+    public init(_ message: String, notRunning: Bool = false) { self.message = message; self.notRunning = notRunning }
     public var errorDescription: String? { message }
 }
+
+#if os(Linux)
+/// Linux's `struct ucred`, which Glibc's module leaves out without `_GNU_SOURCE`.
+private struct PeerCredentials {
+    var pid: pid_t = 0
+    var uid: uid_t = 0
+    var gid: gid_t = 0
+}
+#endif

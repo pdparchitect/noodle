@@ -44,6 +44,27 @@ public enum BrowserOperation: String, Codable, CaseIterable, Sendable {
     /// What apps outside Noodle may call: what bots may, apart from posting into a conversation,
     /// and making, borrowing, changing and deleting browsers.
     public static var externalCases: [Self] { agentCases.filter { $0 != .present } + [.create, .borrow, .update, .delete] }
+    /// The name people, apps and bots call it by, in the singular: `download` alone lists the downloads, as
+    /// `download` naming one copies it.
+    public var command: String {
+        switch self {
+        case .tabs: "tab"
+        case .bookmarks: "bookmark"
+        case .downloads: "download"
+        default: rawValue
+        }
+    }
+    /// The operation `command` names, given the options it came with.
+    public init?(command: String, options: some Sequence<String>) {
+        if command == "download" {
+            self = options.contains("download") ? .download : .downloads
+            return
+        }
+        guard let operation = Self.allCases.first(where: { $0.command == command }) else { return nil }
+        self = operation
+    }
+    /// `cases`, each command once: listing downloads is `download` naming none.
+    public static func commands(_ cases: [Self]) -> [Self] { cases.filter { $0 != .downloads } }
     /// The options each operation takes besides the browser and tab, by their command-line names.
     public var options: [String] {
         switch self {
@@ -241,7 +262,7 @@ public struct BrowserRequest: Codable, Sendable {
         } else if profile != nil {
             throw BrowserError("Browser details require a create or update operation.")
         }
-        guard !operation.needsTab || tabID != nil else { throw BrowserError("Specify --tab UUID from tabs or open.") }
+        guard !operation.needsTab || tabID != nil else { throw BrowserError("Specify --tab UUID from tab or open.") }
         for value in [target, frame, filename] { if let value, value.utf8.count > 4096 || value.utf8.contains(0) { throw BrowserError("Invalid browser argument.") } }
         if let text, text.utf8.count > 1_048_576 { throw BrowserError("Browser script or text exceeds 1 MiB.") }
         for value in [x, y] { if let value, !value.isFinite || abs(value) > 100_000 { throw BrowserError("Invalid coordinate.") } }
@@ -263,14 +284,14 @@ public struct BrowserRequest: Codable, Sendable {
         } else if signIn != nil {
             throw BrowserError("Sign-in values go with sign-in-fill alone.")
         }
-        if operation == .download, fileID == nil { throw BrowserError("Specify --download UUID from downloads.") }
+        if operation == .download, fileID == nil { throw BrowserError("Specify --download UUID from download.") }
         if operation == .dialog, accept == nil { throw BrowserError("Specify --accept true or false.") }
         if let query, query.utf8.count > 1000 || query.utf8.contains(0) { throw BrowserError("Search must be at most 1,000 UTF-8 bytes without null characters.") }
         if let limit, !(1...200).contains(limit) { throw BrowserError("Use --limit 1–200.") }
         if let offset, !(0...Int(Int32.max)).contains(offset) { throw BrowserError("Use a nonnegative --offset up to 2147483647.") }
         if let title, title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || title.utf8.count > 2048 || title.utf8.contains(0) { throw BrowserError("Bookmark title must be 1–2,048 UTF-8 bytes without null characters.") }
         if operation == .bookmarkAdd || (operation == .bookmarkUpdate && url != nil) { _ = try Self.navigationURL(url ?? "") }
-        if [.bookmarkUpdate, .bookmarkRemove].contains(operation), bookmarkID == nil { throw BrowserError("Specify --bookmark UUID from bookmarks.") }
+        if [.bookmarkUpdate, .bookmarkRemove].contains(operation), bookmarkID == nil { throw BrowserError("Specify --bookmark UUID from bookmark.") }
         if operation == .bookmarkUpdate, url == nil && title == nil { throw BrowserError("Specify --title and/or --url to update.") }
     }
     public static func navigationURL(_ input: String) throws -> URL {

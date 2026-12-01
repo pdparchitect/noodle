@@ -143,10 +143,13 @@ public final class BotGroups {
     /// The group `bot` runs in, made ready with its owner's plan's limits; nil where the file sets none.
     func group(forBot bot: UUID) throws -> URL? {
         guard let groups else { return nil }
+        // The owner's plan as the Hub keeps it; the file says what that plan's limits are.
         let owner = access?.owner(ofBot: bot)
-        let name = access?.users.first { $0.id == owner }?.name
-        let plan = configuration.users.first { $0.name == name }?.plan
-        return try groups.group(forPerson: owner, limits: configuration.plans.first { $0.name == plan }?.limits)
+        let plan = access?.users.first { $0.id == owner }.flatMap { user in access?.plans.first { $0.id == user.plan } }
+        let limits = plan.flatMap { plan in
+            configuration.plans.first { $0.name == plan.name || (plan.isDefault && $0.name == ServerConfiguration.defaultPlan) }?.limits
+        }
+        return try groups.group(forPerson: owner, limits: limits)
     }
 
     #if os(Linux)

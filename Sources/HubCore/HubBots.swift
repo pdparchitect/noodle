@@ -1,4 +1,5 @@
 import AppletBridge
+import ComputerBridge
 import Foundation
 import HubWire
 import NoodleCore
@@ -143,6 +144,10 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         connections.store.bots = { [repository] in
             Dictionary(((try? repository.loadAgents()) ?? []).map { ($0.id, $0.displayName) }) { first, _ in first }
         }
+        // A bot falls back only to logins its owner's plan lends, whatever the Hub's own fallback list holds (#456).
+        runtime.fallbackAllowed = { [weak self] agent, target in self?.lendsFallback(target, to: agent) ?? false }
+        // And along its owner's plan's list, where the plan has one (#457).
+        runtime.fallbackTargets = { [weak self] agent in self?.planFallback(for: agent) }
         computers?.onAssignmentsChange = { [weak self] in self?.toolBroker?.synchronizeSkills() }
         browsers?.onAssignmentsChange = { [weak self] in self?.toolBroker?.synchronizeSkills() }
         // A bot given a computer or browser, or losing one, is woken to hear it, as Noodle on the Mac does.
@@ -1996,6 +2001,23 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         return joined.contains { $0.kind == .group }
     }
 
+    /// The bot's owner's plan's fallback list, nil where the plan has none or the bot has no owner.
+    private func planFallback(for agent: AgentRecord) -> [HarnessFallbackTarget]? {
+        guard !access.isPersonal, let owner = access.owner(ofBot: agent.id),
+              let user = access.users.first(where: { $0.id == owner }),
+              let list = access.plans.first(where: { $0.id == user.plan })?.fallback else { return nil }
+        return list.map { HarnessFallbackTarget(provider: $0.provider, profile: $0.profile) }
+    }
+
+    /// Whether the bot's owner's plan lends `target`, with the model the bot would run on it there: its own on its
+    /// own harness, the harness's default on another.
+    private func lendsFallback(_ target: HarnessFallbackTarget, to agent: AgentRecord) -> Bool {
+        guard !access.isPersonal else { return true }
+        guard let owner = access.owner(ofBot: agent.id), let user = access.users.first(where: { $0.id == owner }) else { return false }
+        let model = agent.harnessIdentifier == target.provider.rawValue ? agent.modelIdentifier : nil
+        return access.lends(HubHarness(provider: target.provider, profile: target.profile), model: model, to: user)
+    }
+
     /// Whether the user's plan lends the harness and model the bot runs on.
     private func lendsBot(_ agent: AgentRecord, to user: HubUser) -> Bool {
         guard !access.isPersonal else { return true }
@@ -2401,5 +2423,208 @@ extension LinkIncomingCall {
     init(_ request: AgentCallRequest, now: Date) {
         self.init(id: request.id, botID: request.agentID, conversationID: request.conversationID, reason: request.reason,
                   secondsLeft: max(0, request.expiresAt.timeIntervalSince(now)))
+    }
+}
+
+/// A bot as the Hub's admin sees it.
+public struct HubBotSummary: Codable, Equatable, Sendable {
+    public var id: UUID
+    public var name: String
+    public var owner: String?
+    public var harness: String?
+    public var model: String?
+    /// Restricted, in its sandbox, or extended.
+    public var access: String
+    public var heartbeat: Bool
+    public var state: String
+    public var archived: Bool
+}
+
+// MARK: The Hub's admin
+
+extension HubBots {
+    /// Every bot people keep on the Hub, or one person's, for its admin; archived ones only when asked. Bots one of
+    /// people's devices runs are their device's, not the Hub's.
+    public func everyBot(of person: HubUser? = nil, archived: Bool = false) throws -> [HubBotSummary] {
+        try adminBots(of: person).filter { archived || $0.archivedAt == nil }.map { agent in
+            HubBotSummary(id: agent.id, name: agent.displayName,
+                          owner: access.owner(ofBot: agent.id).flatMap { id in access.users.first { $0.id == id }?.name },
+                          harness: agent.harnessIdentifier, model: agent.modelIdentifier,
+                          access: runtime.accessConfiguration.isExtended(for: agent) ? "extended" : "restricted",
+                          heartbeat: runtime.heartbeatConfiguration.isEnabled(for: agent.id),
+                          state: runtime.snapshot(for: agent.id).phase.rawValue, archived: agent.archivedAt != nil)
+        }
+    }
+
+    /// The bot `typed` names, by ID or by name however it was typed; `person` narrows a name several people's bots
+    /// share.
+    public func adminBot(_ typed: String, of person: HubUser?) throws -> AgentRecord {
+        let matches = NameMatching.matches(try adminBots(of: person), named: typed, id: \.id, name: \.displayName)
+        guard let found = matches.first else {
+            throw LinkError(UUID(uuidString: typed) == nil ? "There is no bot called \(typed)\(person.map { " of \($0.name)'s" } ?? "")."
+                                                           : "That bot is no longer on this Hub.")
+        }
+        guard matches.count == 1 else {
+            throw LinkError("Several people's bots are called \(typed); say whose with --person, or name it by its ID.")
+        }
+        return found
+    }
+
+    /// Turns a bot's heartbeat on or off, within the Hub's: with heartbeats off for the whole Hub, none is turned on.
+    public func setHeartbeat(_ on: Bool, of agent: AgentRecord) throws {
+        guard !on || runtime.heartbeatConfiguration.isEnabled else {
+            throw LinkError("Heartbeats are off on this Hub, so no bot's can be turned on.")
+        }
+        guard runtime.heartbeatConfiguration.isEnabled(for: agent.id) != on else { return }
+        runtime.setHeartbeatEnabled(on, for: agent.id)
+        noteAdmin(on ? "Turned on the heartbeat of" : "Turned off the heartbeat of", agent)
+    }
+
+    /// Runs a bot in its sandbox, or with extended access where the Hub allows it, restarting it as the apps do.
+    public func setExtendedAccess(_ on: Bool, of agent: AgentRecord) throws {
+        let provider = HarnessProvider(rawValue: agent.harnessIdentifier ?? "")
+        if !on, provider?.supportsRestrictedAccess == false {
+            throw LinkError("\(agent.displayName) runs on \(provider!.displayName), which has no sandbox; it always has extended access.")
+        }
+        if on, !runtime.accessConfiguration.allowsUnrestrictedAccess {
+            throw LinkError("Extended access is not allowed on this Hub.")
+        }
+        guard runtime.accessConfiguration.isExtended(for: agent) != on else { return }
+        runtime.setExtendedAccess(on, agent: agent, repository: repository)
+        noteAdmin(on ? "Gave extended access to" : "Put back in its sandbox", agent)
+    }
+
+    /// Archives or brings back a bot, as its owner would.
+    public func adminSetArchived(_ archived: Bool, of agent: AgentRecord) throws {
+        guard (agent.archivedAt != nil) != archived else { return }
+        try setArchived(archived, id: agent.id)
+        noteAdmin(archived ? "Archived" : "Brought back", agent)
+    }
+
+    /// Deletes a bot, as its owner would: its workspace and conversations go.
+    public func adminDelete(_ agent: AgentRecord) throws {
+        guard let owner = access.owner(ofBot: agent.id), let user = access.users.first(where: { $0.id == owner }) else {
+            throw LinkError("\(agent.displayName) is nobody's, so it is not the Hub's to delete.")
+        }
+        noteAdmin("Deleted", agent)
+        try delete(agent.id, for: user)
+    }
+
+    private func adminBots(of person: HubUser?) throws -> [AgentRecord] {
+        try repository.loadAgents().filter { agent in
+            guard !isHidden(agent.id), access.host(ofBot: agent.id) == nil, let owner = access.owner(ofBot: agent.id) else { return false }
+            return person.map { $0.id == owner } ?? true
+        }
+    }
+
+    /// The activity log says who did what to whose bot, and tells the owner's devices.
+    private func noteAdmin(_ what: String, _ agent: AgentRecord) {
+        let owner = access.owner(ofBot: agent.id)
+        let whose = owner.flatMap { id in access.users.first { $0.id == id }?.name }.map { "\($0)'s bot " } ?? ""
+        access.note("\(what) \(whose)\(agent.displayName)", about: owner.map { [$0] } ?? [])
+        if let owner { onChange?(owner, .botsChanged) }
+    }
+}
+
+/// Who a notice from the Hub's admin reaches, each named as typed: bots, groups, people's bots and conversations, or
+/// everyone.
+public struct HubNotice: Codable, Equatable, Sendable {
+    public var text: String
+    public var bots: [String]
+    public var groups: [String]
+    public var people: [String]
+    public var everyone: Bool
+
+    public init(text: String, bots: [String] = [], groups: [String] = [], people: [String] = [], everyone: Bool = false) {
+        self.text = text; self.bots = bots; self.groups = groups; self.people = people; self.everyone = everyone
+    }
+}
+
+extension HubBots {
+    /// What a bot is woken with: the admin's words, marked as theirs and not a request, so it plans around them.
+    static func adminNote(_ text: String) -> String {
+        """
+        A notice from this Hub's admin, not a request from anyone you work with: \(text)
+        Plan around it: finish or save your work as it says, and don't start what it would cut short. You need not \
+        reply to it.
+        """
+    }
+
+    /// Sends a notice from the Hub's admin. Groups and people's conversations get it as the Hub's own line, which
+    /// their people see on their devices; every bot it reaches is woken with it, a busy one once it is free.
+    /// Returns how many bots and conversations it reached.
+    public func notify(_ text: String, bots: [AgentRecord], groups: [BotConversation], people: [HubUser],
+                       everyone: Bool) throws -> (bots: Int, conversations: Int) {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { throw LinkError("Say what the notice is.") }
+        guard everyone || !(bots.isEmpty && groups.isEmpty && people.isEmpty) else {
+            throw LinkError("Say who the notice is for: a bot, a group, a person, or everyone.")
+        }
+        let owned = try adminBots(of: nil).filter { $0.archivedAt == nil }
+        let reached = everyone ? owned : owned.filter { agent in
+            people.contains { access.owner(ofBot: agent.id) == $0.id }
+        }
+        var woken = Set(bots.map(\.id) + reached.map(\.id)), lines: Set<UUID> = []
+        let conversations = try repository.loadConversations()
+        // Each person's own conversations with their bots, where they see it.
+        for agent in reached {
+            if let direct = conversations.first(where: { $0.kind == .direct && $0.participantIDs == [agent.id] && $0.guest == nil }) {
+                lines.insert(direct.id)
+            }
+        }
+        for group in (everyone ? try everyGroup().map(\.conversation).filter { $0.archivedAt == nil } : []) + groups {
+            lines.insert(group.id)
+            woken.formUnion(group.participantIDs)
+        }
+        let line = "From this Hub's admin: \(text)"
+        for conversation in lines { try repository.appendNotice(line, toConversation: conversation) }
+        let note = Self.adminNote(text)
+        for bot in woken { tell(bot, note) }
+        let names = (everyone ? ["everyone"] : bots.map(\.displayName) + groups.map(\.displayName) + people.map(\.name))
+        access.note("Sent a notice to \(names.joined(separator: ", ")): \(text)", about: everyone ? access.users.map(\.id) : people.map(\.id))
+        for owner in Set(woken.compactMap { access.owner(ofBot: $0) }) { onChange?(owner, .botsChanged) }
+        return (woken.count, lines.count)
+    }
+
+    /// The group `typed` names, by ID or by name however it was typed.
+    public func adminGroup(_ typed: String) throws -> BotConversation {
+        let matches = NameMatching.matches(try everyGroup().map(\.conversation), named: typed, id: \.id, name: \.displayName)
+        guard let found = matches.first else { throw LinkError("There is no group called \(typed).") }
+        guard matches.count == 1 else { throw LinkError("Several groups are called \(typed); name it by its ID.") }
+        return found
+    }
+}
+
+// MARK: Usage
+
+extension HubBots {
+    /// What the Hub's bots used over `query`'s period, summed by the Usage window's own report: everyone's, or with
+    /// `only`, one person's bots alone, and each person's standing against their plan's token limit.
+    public func usage(_ query: LinkUsageQuery, only: HubUser?) async throws -> LinkUsageSummary {
+        guard let tokenLimits else { throw LinkError("This Hub keeps no record of usage.") }
+        let owners = Dictionary(uniqueKeysWithValues: try repository.loadAgents().compactMap { agent in
+            access.owner(ofBot: agent.id).map { (agent.id, $0) }
+        })
+        let people = UsagePeople(names: Dictionary(uniqueKeysWithValues: access.users.map { ($0.id, $0.name) }), botOwners: owners)
+        let days = await tokenLimits.usage.loadDays(from: query.from, to: query.to, agentID: nil)
+        let grouping: UsageReport.Grouping = switch query.by {
+        case .bot: .agent
+        case .person: .user
+        case .harness: .harness
+        case .model: .model
+        }
+        let report = UsageReport(days: days, range: query.from..<query.to, bucket: .day, grouping: grouping, metric: .tokens,
+                                 user: only.map { .user($0.id) }, people: people)
+        func tokens(_ value: UsageTokens) -> LinkUsageSummary.Tokens {
+            .init(input: value.input, output: value.output, cacheRead: value.cacheRead, cacheWrite: value.cacheWrite, total: value.total)
+        }
+        let limits = (only.map { [$0] } ?? access.users).compactMap { user -> LinkUsageSummary.Limit? in
+            guard let used = tokenLimits.used(by: user) else { return nil }
+            return .init(person: user.name, plan: access.plans.first { $0.id == user.plan }?.name ?? "Default", used: used.tokens,
+                         limit: used.limit.tokens, period: used.limit.periodName, heldUntil: tokenLimits.holds[user.id])
+        }
+        return LinkUsageSummary(from: query.from, to: query.to, by: query.by, tokens: tokens(report.tokens), cost: report.cost,
+                                rows: report.rows.map { .init(name: $0.group, tokens: tokens($0.tokens), cost: $0.cost, share: report.share(of: $0)) },
+                                limits: limits)
     }
 }

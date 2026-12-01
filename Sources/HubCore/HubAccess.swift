@@ -32,6 +32,10 @@ public struct HubPlan: Identifiable, Codable, Hashable, Sendable {
     public var tokenLimit: HubTokenLimit?
     /// The kinds of computer each user on it may make, by the template Noodle Computer makes them from; nil for every kind.
     public var computerTypes: Set<String>?
+    /// Where its users' bots continue when their own login runs out of usage: logins it lends. A bot tries those on
+    /// its own harness first, then the others, each in this order. Empty, they fall back nowhere; nil, the Hub's own
+    /// fallback list applies.
+    public var fallback: [HubHarness]?
 
     public init(id: UUID = UUID(), name: String, harnesses: Set<HubHarness> = [], models: [HubHarness: Set<String>] = [:],
                 computerLimit: Int? = nil, browserLimit: Int? = nil, tokenLimit: HubTokenLimit? = nil, computerTypes: Set<String>? = nil) {
@@ -45,7 +49,7 @@ public struct HubPlan: Identifiable, Codable, Hashable, Sendable {
         self.computerTypes = computerTypes
     }
 
-    private enum CodingKeys: String, CodingKey { case id, name, harnesses, models, computerLimit, browserLimit, tokenLimit, computerTypes }
+    private enum CodingKeys: String, CodingKey { case id, name, harnesses, models, computerLimit, browserLimit, tokenLimit, computerTypes, fallback }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -59,6 +63,7 @@ public struct HubPlan: Identifiable, Codable, Hashable, Sendable {
         tokenLimit = try? c.decodeIfPresent(HubTokenLimit.self, forKey: .tokenLimit)
         // Plans saved before computer types let their users make every kind.
         computerTypes = try c.decodeIfPresent(Set<String>.self, forKey: .computerTypes)
+        fallback = try c.decodeIfPresent([HubHarness].self, forKey: .fallback)
     }
 
     public var isDefault: Bool { id == Self.defaultID }
@@ -303,9 +308,11 @@ public struct HubCallPush: Codable, Hashable, Sendable {
         log?.record(who: actor.who, what: what, refusal: refusal, users: Set(users + [actor.user].compactMap { $0 }))
     }
 
-    @discardableResult public func addUser(named name: String) throws -> HubUser {
+    /// `id` pins a known ID, as a scripted setup gives the same person the same one each time.
+    @discardableResult public func addUser(named name: String, id: UUID = UUID()) throws -> HubUser {
         guard !isPersonal else { throw LinkError("This Mac is only yours; nobody else can be added.") }
-        let user = HubUser(name: try ConversationName.validated(name))
+        guard !users.contains(where: { $0.id == id }) else { throw LinkError("Someone on this Hub already has the ID \(id.uuidString).") }
+        let user = HubUser(id: id, name: try ConversationName.validated(name))
         users.append(user)
         save()
         note("Added \(user.name)", about: [user.id])
@@ -563,6 +570,12 @@ public struct HubCallPush: Codable, Hashable, Sendable {
 
     /// Limits the tokens each user's bots on the plan may use in a period; nil lets them use any number.
     /// It applies straight away, to tokens already used in the period too.
+    /// Where the plan's users' bots fall back; nil leaves the Hub's own list in charge.
+    public func setFallback(_ list: [HubHarness]?, in plan: HubPlan) {
+        guard let current = plans.first(where: { $0.id == plan.id }), current.fallback != list else { return }
+        update(plan) { $0.fallback = list }
+    }
+
     public func setTokenLimit(_ limit: HubTokenLimit?, in plan: HubPlan) {
         guard let current = plans.first(where: { $0.id == plan.id }), current.tokenLimit != limit else { return }
         update(plan) { $0.tokenLimit = limit }

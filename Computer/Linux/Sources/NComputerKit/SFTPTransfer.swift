@@ -6,11 +6,9 @@ import Glibc
 
 /// A guest path as SFTP or Windows' agent takes it.
 public enum GuestPaths {
-    /// An absolute Windows path as the agent takes it, `C:\Users\agent`, from any of the ways `sftp` accepts.
-    public static func windows(_ path: String) throws -> String {
-        let sftp = try sftp(path, windows: true)
-        return String(sftp.dropFirst()).replacingOccurrences(of: "/", with: "\\")
-    }
+    /// An absolute Windows path as the agent takes it, `C:\Users\agent`, however it was typed, by the rule the Mac's
+    /// Windows computers share.
+    public static func windows(_ path: String) throws -> String { try WindowsPath.agent(path) }
 
     /// An absolute path on the computer. Windows paths may be written as Windows writes them, `C:\Users\agent`, with
     /// forward slashes, or as `/C/Users/agent`; Windows' OpenSSH names them `/C:/Users/agent`.
@@ -21,21 +19,8 @@ public enum GuestPaths {
             }
             return path
         }
-        let text = path.replacingOccurrences(of: "\\", with: "/")
-        var parts = text.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
-        guard var drive = parts.first else { throw ComputerBridgeError("Windows paths start with a drive letter, such as C:\\Users.") }
-        if drive.count == 2, drive.hasSuffix(":") { drive.removeLast() } else if !text.hasPrefix("/") || drive.count != 1 {
-            throw ComputerBridgeError("Windows paths start with a drive letter, such as C:\\Users.")
-        }
-        guard let letter = drive.unicodeScalars.first, drive.count == 1, CharacterSet.letters.contains(letter), letter.isASCII else {
-            throw ComputerBridgeError("Windows paths start with a drive letter, such as C:\\Users.")
-        }
-        parts.removeFirst()
-        let invalid = CharacterSet(charactersIn: ":*?\"<>|")
-        guard parts.allSatisfy({ $0 != ".." && $0.rangeOfCharacter(from: invalid) == nil }) else {
-            throw ComputerBridgeError("Windows file names cannot contain : * ? \" < > |.")
-        }
-        return "/" + drive.uppercased() + ":/" + parts.joined(separator: "/")
+        // Windows' OpenSSH names C:\Users as /C:/Users.
+        return "/" + (try WindowsPath.agent(path)).replacingOccurrences(of: "\\", with: "/")
     }
 }
 

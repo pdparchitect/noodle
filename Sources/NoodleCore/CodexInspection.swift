@@ -53,17 +53,14 @@ public enum CodexInspection {
             process.standardOutput = output
             process.standardError = FileHandle.nullDevice
             BrokenPipe.reportAsError(input.fileHandleForWriting)
+            try process.run()
             let reader = reader
-            output.fileHandleForReading.readabilityHandler = { [weak self] handle in
-                let data = handle.availableData
-                guard data.isEmpty else { return reader.receive(data) }
-                handle.readabilityHandler = nil
+            PipeReader.read(output.fileHandleForReading, each: { reader.receive($0) }, end: { [weak self] in
                 reader.finish { [weak self] in
                     guard let self else { return }
                     self.condition.lock(); self.ended = true; self.condition.broadcast(); self.condition.unlock()
                 }
-            }
-            try process.run()
+            })
         }
 
         func send(_ object: [String: Any]) throws {
@@ -86,8 +83,8 @@ public enum CodexInspection {
             return response["result"] as? [String: Any] ?? [:]
         }
 
+        /// Its exit ends the reading.
         func stop() {
-            output.fileHandleForReading.readabilityHandler = nil
             if process.isRunning { process.terminate() }
         }
     }

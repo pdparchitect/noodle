@@ -13,7 +13,7 @@ import Observation
     /// The time now; tests set their own.
     @ObservationIgnored public var now: () -> Date = Date.init
     @ObservationIgnored private let access: HubAccess
-    @ObservationIgnored private let usage: UsageHistory
+    @ObservationIgnored public let usage: UsageHistory
     @ObservationIgnored private var checked = false
 
     public init(access: HubAccess, usage: UsageHistory) {
