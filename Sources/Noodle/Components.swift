@@ -410,7 +410,9 @@ struct MessageBubble: View {
         .frame(minWidth: 0, maxWidth: .infinity, alignment: isUser ? .trailing : .leading)
         .onScrollVisibilityChange(threshold: 0.01) { visible in
             isVisible = visible
+            TranscriptRenderProbe.shows(message.id, visible)
         }
+        .onDisappear { TranscriptRenderProbe.shows(message.id, false) }
         }
     }
 
