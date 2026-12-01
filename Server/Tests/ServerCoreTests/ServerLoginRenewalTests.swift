@@ -8,14 +8,16 @@ import XCTest
 /// renewal runs Codex itself, whose answers reach noodled's main thread, which must not be waiting meanwhile.
 @MainActor final class ServerLoginRenewalTests: XCTestCase {
     /// A Codex whose app server renews a login at once.
+    /// Plain sh, which every system the tests run on has; methods are matched loosely, as "/" may come escaped.
     private static let renewingCodex = #"""
-    #!/usr/bin/env python3
-    import json, sys
-    for line in sys.stdin:
-        message = json.loads(line)
-        if message.get("method") == "initialize": print(json.dumps({"id": message["id"], "result": {}}), flush=True)
-        elif message.get("method") == "account/read":
-            print(json.dumps({"id": message["id"], "result": {"account": {"type": "chatgpt", "email": "ada@example.com"}}}), flush=True)
+    #!/bin/sh
+    while IFS= read -r line; do
+      i=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+      case "$line" in
+        *account*read*) printf '{"id":%s,"result":{"account":{"type":"chatgpt","email":"ada@example.com"}}}\n' "$i" ;;
+        *initialize*) printf '{"id":%s,"result":{}}\n' "$i" ;;
+      esac
+    done
     """#
 
     func testARenewalDueAtStartDoesNotHoldUpTheServer() throws {

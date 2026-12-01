@@ -7,26 +7,25 @@ import XCTest
 /// waits, and says which account signed in.
 @MainActor final class ServerSignInTests: XCTestCase {
     /// A Codex whose app server says nobody is signed in, offers a device code, then completes as Ada.
+    /// Plain sh, which every system the tests run on has; methods are matched loosely, as "/" may come escaped.
     private static let standInCodex = #"""
-    #!/usr/bin/env python3
-    import json, os, sys
-    signed = False
-    def say(message):
-        sys.stdout.write(json.dumps(message) + "\n"); sys.stdout.flush()
-    for line in sys.stdin:
-        message = json.loads(line)
-        method, ident = message.get("method"), message.get("id")
-        if method == "initialize": say({"id": ident, "result": {}})
-        elif method == "account/read":
-            say({"id": ident, "result": {"account": {"type": "chatgpt", "email": "ada@example.com"}} if signed
-                 else {"account": None, "requiresOpenaiAuth": True}})
-        elif method == "account/login/start":
-            say({"id": ident, "result": {"type": "chatgptDeviceCode", "verificationUrl": "https://auth.openai.com/codex/device",
-                                         "userCode": "ABCD-1234", "loginId": "L1"}})
-            open(os.path.join(os.environ["CODEX_HOME"], "auth.json"), "w").write("{}")
-            signed = True
-            say({"method": "account/login/completed", "params": {"loginId": "L1", "success": True}})
-        elif method == "account/login/cancel": say({"id": ident, "result": {}})
+    #!/bin/sh
+    signed=no
+    while IFS= read -r line; do
+      i=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+      case "$line" in
+        *login*start*)
+          printf '{"id":%s,"result":{"type":"chatgptDeviceCode","verificationUrl":"https://auth.openai.com/codex/device","userCode":"ABCD-1234","loginId":"L1"}}\n' "$i"
+          printf '{}' > "$CODEX_HOME/auth.json"
+          signed=yes
+          printf '{"method":"account/login/completed","params":{"loginId":"L1","success":true}}\n' ;;
+        *login*cancel*) printf '{"id":%s,"result":{}}\n' "$i" ;;
+        *account*read*)
+          if [ "$signed" = yes ]; then printf '{"id":%s,"result":{"account":{"type":"chatgpt","email":"ada@example.com"}}}\n' "$i"
+          else printf '{"id":%s,"result":{"account":null,"requiresOpenaiAuth":true}}\n' "$i"; fi ;;
+        *initialize*) printf '{"id":%s,"result":{}}\n' "$i" ;;
+      esac
+    done
     """#
 
     func testCodexSignsInShowingOnlyThePageAndTheCode() async throws {
