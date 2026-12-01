@@ -14,11 +14,7 @@ struct ConversationAvatar: View {
 
     var body: some View {
         if isGroup {
-            if participants.count == 1, let agent = participants.first {
-                singleMemberGroupAvatar(agent)
-            } else {
-                multiMemberGroupAvatar
-            }
+            groupAvatar
         } else if let agent = participants.first {
             BotAvatar(agent: agent, size: size)
         } else {
@@ -29,22 +25,7 @@ struct ConversationAvatar: View {
         }
     }
 
-    private func singleMemberGroupAvatar(_ agent: AgentRecord) -> some View {
-        let frames = Self.memberFrames(count: 1, size: size, scale: displayScale)
-        return ZStack(alignment: .topLeading) {
-            let back = Self.snapped(size * 0.88, scale: displayScale)
-            let backOrigin = Self.snapped(size * 0.06, scale: displayScale) + (size - back) / 2
-            Circle()
-                .fill(.quaternary)
-                .frame(width: back, height: back)
-                .offset(x: backOrigin, y: backOrigin)
-
-            member(agent, in: frames[0])
-        }
-        .frame(width: size, height: size)
-    }
-
-    private var multiMemberGroupAvatar: some View {
+    private var groupAvatar: some View {
         let members = Array(participants.prefix(3))
         let frames = Self.memberFrames(count: members.count, size: size, scale: displayScale)
         return ZStack(alignment: .topLeading) {
@@ -69,16 +50,12 @@ struct ConversationAvatar: View {
     /// On whole pixels, or the pictures get resampled and look soft.
     static func memberFrames(count: Int, size: CGFloat, scale: CGFloat) -> [CGRect] {
         let snap = { snapped($0, scale: scale) }
-        if count == 1 {
-            let side = snap(size * 0.86)
-            let origin = snap((size - side) / 2 - size * 0.06)
-            return [CGRect(x: origin, y: origin, width: side, height: side)]
-        }
-        if count == 2 {
-            // Diagonally across the middle, as large as the circle holds them.
+        if count <= 2 {
+            // Diagonally across the middle, as large as the circle holds them. One alone takes the first place,
+            // off the middle, so the picture reads as a group rather than as that bot's own.
             let side = snap(size * 0.6)
             let centre = (size - side) / 2
-            return [CGPoint(x: -0.14, y: -0.14), CGPoint(x: 0.14, y: 0.14)].map {
+            return [CGPoint(x: -0.14, y: -0.14), CGPoint(x: 0.14, y: 0.14)].prefix(count).map {
                 CGRect(x: snap(centre + size * $0.x), y: snap(centre + size * $0.y), width: side, height: side)
             }
         }

@@ -133,38 +133,32 @@ struct GroupAvatar: View {
         pictures.statusLook(phase, size: size)
     }
 
-    @ViewBuilder private var pictures: some View {
-        if faces.count == 1, let face = faces.first {
-            // One bot in front of a disc, so it still reads as a group.
-            ZStack {
-                Circle().fill(.quaternary).frame(width: size * 0.88, height: size * 0.88)
-                    .offset(x: size * 0.06, y: size * 0.06)
-                AgentAvatar(face: face, size: size * 0.86)
+    private var pictures: some View {
+        let shown = Array(faces.prefix(3))
+        return ZStack {
+            Circle().fill(.quaternary)
+            ForEach(Array(shown.enumerated()), id: \.offset) { index, face in
+                AgentAvatar(face: face, size: size * Self.scale(shown.count))
+                    // Gray but opaque: the faces overlap, and a group nobody can answer in is dimmed as a whole.
+                    .grayscale(grayFaces.contains(face.id) ? 1 : 0)
+                    // Thinner on a small picture, where a fixed border would cover much of each face.
                     .overlay { Circle().stroke(Color(.systemBackground), lineWidth: max(1, size * 0.04)) }
-                    .offset(x: -size * 0.06, y: -size * 0.06)
+                    .offset(Self.offset(index, of: shown.count, size: size))
             }
-            .frame(width: size, height: size)
-        } else {
-            let shown = Array(faces.prefix(3))
-            ZStack {
-                Circle().fill(.quaternary)
-                ForEach(Array(shown.enumerated()), id: \.offset) { index, face in
-                    AgentAvatar(face: face, size: size * (shown.count == 2 ? 0.6 : 0.62))
-                        // Gray but opaque: the faces overlap, and a group nobody can answer in is dimmed as a whole.
-                        .grayscale(grayFaces.contains(face.id) ? 1 : 0)
-                        // Thinner on a small picture, where a fixed border would cover much of each face.
-                        .overlay { Circle().stroke(Color(.systemBackground), lineWidth: max(1, size * 0.04)) }
-                        .offset(Self.offset(index, of: shown.count, size: size))
-                }
-            }
-            .frame(width: size, height: size)
         }
+        .frame(width: size, height: size)
     }
 
-    private static func offset(_ index: Int, of count: Int, size: CGFloat) -> CGSize {
-        // Two sit diagonally across the middle, as large as the circle holds them, as on the Mac.
+    /// Each member's picture, as a fraction of the group's.
+    static func scale(_ count: Int) -> CGFloat {
+        count <= 2 ? 0.6 : 0.62
+    }
+
+    static func offset(_ index: Int, of count: Int, size: CGFloat) -> CGSize {
+        // Two sit diagonally across the middle, as large as the circle holds them, as on the Mac. One alone takes
+        // the first place, off the middle, so the picture reads as a group rather than as that bot's own.
         switch (count, index) {
-        case (2, 0): CGSize(width: -size * 0.14, height: -size * 0.14)
+        case (1, _), (2, 0): CGSize(width: -size * 0.14, height: -size * 0.14)
         case (2, _): CGSize(width: size * 0.14, height: size * 0.14)
         case (_, 0): CGSize(width: -size * 0.18, height: -size * 0.14)
         case (_, 1): CGSize(width: size * 0.18, height: -size * 0.14)
