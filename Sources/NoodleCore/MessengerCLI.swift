@@ -192,12 +192,13 @@ public enum MessengerCLI {
             case .requestCall(let reason):
                 return .json(try repository.requestCall(agentID: agentID, reason: reason))
 
-            case .addTask(let title, let conversationID, let note):
-                return .json(try repository.addTask(agentID: agentID, title: title, conversationID: conversationID, note: note))
+            case .addTask(let title, let conversationID, let note, let priority):
+                return .json(try repository.addTask(agentID: agentID, title: title, conversationID: conversationID, note: note,
+                                                    priority: priority))
 
-            case .updateTask(let id, let state, let waitingOn, let title, let note):
+            case .updateTask(let id, let state, let waitingOn, let title, let note, let priority):
                 return .json(try repository.updateTask(agentID: agentID, id: id, state: state, waitingOn: waitingOn,
-                                                       title: title, note: note))
+                                                       title: title, note: note, priority: priority))
 
             case .listTasks:
                 return .json(try repository.listTasks(agentID: agentID))
@@ -382,7 +383,8 @@ public enum MessengerCLI {
                     guard let id = UUID(uuidString: raw) else { throw MessengerCLIError.invalidArguments }
                     conversationID = id
                 }
-                action = .addTask(title: title, conversationID: conversationID, note: Self.option("--note", in: values))
+                action = .addTask(title: title, conversationID: conversationID, note: Self.option("--note", in: values),
+                                  priority: try Self.taskPriority(in: values))
             case .updateTask:
                 guard let raw = Self.option("--update-task", in: values), let id = UUID(uuidString: raw) else {
                     throw MessengerCLIError.invalidArguments
@@ -399,8 +401,11 @@ public enum MessengerCLI {
                     else { throw MessengerCLIError.invalidArguments }
                 }
                 let title = Self.option("--title", in: values), note = Self.option("--note", in: values)
-                guard state != nil || waitingOn != nil || title != nil || note != nil else { throw MessengerCLIError.invalidArguments }
-                action = .updateTask(id: id, state: state, waitingOn: waitingOn, title: title, note: note)
+                let priority = try Self.taskPriority(in: values)
+                guard state != nil || waitingOn != nil || title != nil || note != nil || priority != nil else {
+                    throw MessengerCLIError.invalidArguments
+                }
+                action = .updateTask(id: id, state: state, waitingOn: waitingOn, title: title, note: note, priority: priority)
             case .listTasks:
                 action = .listTasks
             case .listApprovals:
@@ -506,6 +511,15 @@ public enum MessengerCLI {
                 return nil
             }
             return arguments[index + 1]
+        }
+
+        /// `--priority high|normal|low`; nil when it is not given.
+        private static func taskPriority(in arguments: [String]) throws -> AgentTask.Priority? {
+            guard arguments.contains("--priority") else { return nil }
+            guard let raw = option("--priority", in: arguments), let priority = AgentTask.Priority(rawValue: raw) else {
+                throw MessengerCLIError.invalidArguments
+            }
+            return priority
         }
 
         private static func options(_ name: String, in arguments: [String]) throws -> [String] {
@@ -627,9 +641,10 @@ public enum MessengerAction: Codable, Sendable {
         case cancelWake(UUID)
         /// Rings the bot's person; see `AgentCallLimits`.
         case requestCall(reason: String)
-        case addTask(title: String, conversationID: UUID?, note: String?)
+        case addTask(title: String, conversationID: UUID?, note: String?, priority: AgentTask.Priority?)
         /// Nil fields stay as they are; see `WorkspaceRepository.updateTask`.
-        case updateTask(id: UUID, state: AgentTask.State?, waitingOn: MessageAuthor?, title: String?, note: String?)
+        case updateTask(id: UUID, state: AgentTask.State?, waitingOn: MessageAuthor?, title: String?, note: String?,
+                        priority: AgentTask.Priority?)
         case listTasks
         case listApprovals
         /// The app's whole tool catalogue, each entry only as set up and given out as the bot may know; see `ToolCatalogueListing`.

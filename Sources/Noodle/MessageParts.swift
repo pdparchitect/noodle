@@ -108,23 +108,21 @@ struct MessageReactionBadges: View {
     @State private var changingReaction = false
 
     var body: some View {
-        let groups = Dictionary(grouping: message.reactions ?? [], by: \.emoji)
-        let emojis = (message.reactions ?? []).map(\.emoji).reduce(into: [String]()) {
-            if !$0.contains($1) { $0.append($1) }
-        }
+        let groups = message.reactionGroups
         return ViewThatFits(in: .horizontal) {
-            HStack(spacing: -6) { badges(emojis, groups: groups) }
+            HStack(spacing: -6) { badges(groups) }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 48))], alignment: .leading, spacing: 4) {
-                badges(emojis, groups: groups)
+                badges(groups)
             }
             .frame(maxWidth: 280)
         }
     }
 
-    @ViewBuilder private func badges(_ emojis: [String], groups: [String: [MessageReaction]]) -> some View {
-        ForEach(emojis, id: \.self) { emoji in
-            let reactions = groups[emoji] ?? []
-            let isMine = reactions.contains { $0.author == .user }
+    @ViewBuilder private func badges(_ groups: [ReactionGroup]) -> some View {
+        ForEach(groups, id: \.emoji) { group in
+            let emoji = group.emoji
+            let reactions = group.reactions
+            let isMine = group.isMine
             let names = reactions.map { name($0.author) }.joined(separator: ", ")
             Button {
                 changingReaction = false

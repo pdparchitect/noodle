@@ -9,6 +9,7 @@
 ### Fixed
 
 - In a group, a bot one of your devices runs, such as one on your Mac, speaks under its own name instead of the group's, and a bot that has left the group shows as a deleted bot.
+- Terminal refuses to open more kinds of attachment that could run, such as JavaScript, HTML applications and compiled help files, and shows them in their folder instead. On Windows it also refuses the types Windows itself counts as unsafe.
 
 ## [0.3.1] - 2026-11-30
 

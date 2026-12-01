@@ -28,13 +28,16 @@ import NoodleRuntimeSettings
     }
 }
 
-/// Opens Noodle Applet, Computer and Browser from the Window menu; those not installed are dimmed.
+/// Opens the Tasks window, then Noodle Applet, Computer and Browser, from the Window menu; companions not
+/// installed are dimmed.
 struct CompanionAppCommands: Commands {
     let store: NoodleStore
     @State private var menu = CompanionAppMenu()
 
     var body: some Commands {
         CommandGroup(after: .windowArrangement) {
+            Divider()
+            TasksMenuButton()
             Divider()
             ForEach(CompanionApp.allCases) { app in
                 Button(app.name) {
