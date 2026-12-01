@@ -41,7 +41,8 @@ private func client(_ browsers: [RemoteBrowser], environment: [String: String] =
         let required = Dictionary(uniqueKeysWithValues: BrowserExternalClient.tools().map {
             ($0["name"] as! String, Set(($0["inputSchema"] as? [String: Any])?["required"] as? [String] ?? []))
         })
-        let expected: [String: Set<String>] = ["navigate": ["url"], "download": ["download", "output"], "webmcp-call": ["tool"],
+        // download alone lists the downloads, so it needs nothing; naming one, it needs --output, which the browser asks for.
+        let expected: [String: Set<String>] = ["navigate": ["url"], "download": [], "webmcp-call": ["tool"],
             "bookmark-add": ["url"], "bookmark-update": ["bookmark"], "bookmark-remove": ["bookmark"], "fill": ["target", "text"],
             "key": ["text"], "dialog": ["accept"], "upload": ["source", "target"], "screenshot": ["output"],
             "browser-create": ["name"], "browser-update": ["name"]]
