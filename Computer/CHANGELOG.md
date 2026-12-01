@@ -4,6 +4,7 @@
 
 ### Changed
 
+- `noodle-computer` and `ncomputer` answer people in readable text: computers and terminals as aligned rows, a terminal's output as itself. Add `--json` for the answer as one JSON document, as they printed before, now with `"version": 1`. `ncomputerctl` takes `--json` too. With it, a failure is `{"error", "code"}`, and every tool exits 64 when used wrongly and 69 when Noodle Computer is not running.
 - `noodle-computer` and `ncomputer` name their commands in the singular: `terminal` lists your terminals and `template` the kinds of computer you can create. Bots call them by the same names.
 - On Linux, `ncomputerd`, `ncomputerctl` and `ncomputer` no longer take `--socket` or `--data`: where ncomputerd keeps its computers and answers is said in `ncomputerd.yaml` alone, which they and Noodle Server all read, so none can be pointed somewhere the others do not look.
 

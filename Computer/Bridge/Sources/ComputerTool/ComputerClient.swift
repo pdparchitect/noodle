@@ -120,6 +120,8 @@ public struct ComputerClient: Sendable {
             + ComputerOperation.externalCases.map(entry).joined(separator: "\n")
             + "\n  cp FROM TO\n      " + copyUsage
             + "\n  mcp\n      Serve these commands as MCP tools over standard input and output.\n"
+            + "\nAdd --json to a command for its answer as one JSON document, with \"version\": 1; a failure is then {\"error\", \"code\"} "
+            + "on standard error. Exit status: 0 done, 1 refused or failed, 64 used wrongly, 69 Noodle Computer not running.\n"
     }
 
     static let copyUsage = "Copy a file between \(here) and a computer, the computer's side written COMPUTER:PATH as scp writes a host's: "

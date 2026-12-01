@@ -4,6 +4,7 @@
 
 ### Added
 
+- Every `noodlectl` command takes `--json`: one JSON document for scripts and panels, with `"version": 1`, and a failure as `{"error", "code"}` on standard error. It exits 64 when used wrongly and 69 when noodled is not running.
 - `noodlectl usage` shows what the server's bots used over a day, a week, a month or any days you choose, broken down by person, bot, harness or model, with each person's use of their plan's token limit and whose bots are paused for it. Devices can ask the server for their own bots' usage, and an admin's for anyone's.
 - `noodlectl notify` tells bots and people something from the server's admin now, such as a maintenance window: people see it in their conversations, and their bots are woken with it as the admin's notice, not a request. Send it to everyone, or to particular people, groups or bots; cron can send it ahead of time.
 - `noodlectl bot` lists every bot people keep on the server and manages each as its owner can in Noodle: heartbeat on or off, restricted or extended access, archive, bring back and delete. Each change is in the activity log, and the owner's devices see it.

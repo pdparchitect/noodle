@@ -17,6 +17,8 @@ let package = Package(
         .package(path: "../Bridge"),
         .package(path: "../../Shared/ExternalTools"),
         .package(path: "../../Shared/TrustedFiles"),
+        // What the command lines print for scripts with --json, as every Noodle command line does.
+        .package(path: "../../Shared/CommandOutput"),
         .package(url: "https://github.com/apple/swift-nio.git", from: "2.86.0"),
         .package(url: "https://github.com/apple/swift-crypto.git", "3.0.0" ..< "5.0.0"),
         .package(url: "https://github.com/jpsim/Yams.git", from: "5.1.0"),
@@ -51,7 +53,7 @@ let package = Package(
         ]),
         .executableTarget(name: "ncomputerctl", dependencies: [
             "NComputerKit", .product(name: "ComputerService", package: "Core"), .product(name: "ComputerCore", package: "Core"),
-            .product(name: "ComputerBridge", package: "Bridge"),
+            .product(name: "ComputerBridge", package: "Bridge"), .product(name: "CommandOutput", package: "CommandOutput"),
         ]),
         .testTarget(name: "NComputerKitTests", dependencies: [
             "NComputerKit",

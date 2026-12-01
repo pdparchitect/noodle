@@ -30,6 +30,8 @@ final class CommandOutputTests: XCTestCase {
         XCTAssertEqual(CommandOutput.Code(refusal: "Only the Hub itself makes admins."), .notAllowed)
         XCTAssertEqual(CommandOutput.Code(refusal: "Extended access is not allowed on this Hub."), .notAllowed)
         XCTAssertEqual(CommandOutput.Code(refusal: "Bea is on Home already, with other settings."), .refused)
+        XCTAssertEqual(CommandOutput.Code(refusal: "Use ncomputerctl remove <name>."), .invalid)
+        XCTAssertEqual(CommandOutput.Code(refusal: "ncomputerctl has no command go."), .invalid)
     }
 
     func testJSONIsTakenFromWhereverItIs() {

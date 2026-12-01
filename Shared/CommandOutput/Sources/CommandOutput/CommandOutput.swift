@@ -26,12 +26,14 @@ public enum CommandOutput {
             }
         }
 
-        /// The code for a refusal said in words, from how Noodle words them: something that is not there, something
-        /// only someone else may do, or anything else refused.
+        /// The code for a refusal said in words, from how Noodle words them: a command used wrongly, something that
+        /// is not there, something only someone else may do, or anything else refused.
         public init(refusal message: String) {
             let found = ["There is no", "There is nobody", "no longer on this Hub", "no longer paired", "is no longer", "No computer",
                          "Unknown computer", "no computer named", "no profile called"]
-            if found.contains(where: { message.localizedCaseInsensitiveContains($0) }) { self = .notFound }
+            if message.hasPrefix("Use ") || message.hasPrefix("Unknown command") || message.contains(" has no command ")
+                || message.contains(" has no option ") || message.contains(" does not take ") { self = .invalid }
+            else if found.contains(where: { message.localizedCaseInsensitiveContains($0) }) { self = .notFound }
             else if message.hasPrefix("Only ") || message.localizedCaseInsensitiveContains("not allowed") { self = .notAllowed }
             else { self = .refused }
         }

@@ -1,3 +1,4 @@
+import CommandOutput
 import ComputerBridge
 import ComputerCore
 import ComputerService
@@ -29,14 +30,24 @@ COMMANDS:
 OPTIONS:
   --config <file>  ncomputerd's file, which says where it keeps its computers and answers (default:
                    \(NComputerPlaces.current.configuration.path), if there is one).
+  --json           Prints one JSON document for scripts, with "version": 1; a failure is {"error", "code"} on
+                   standard error. Exit status: 0 done, 1 refused or failed, 64 used wrongly, 69 ncomputerd not running.
 """
 
-func fail(_ message: String) -> Never {
-    FileHandle.standardError.write(Data("ncomputerctl: \(message)\n".utf8))
-    exit(1)
+var arguments = Array(CommandLine.arguments.dropFirst())
+let json = CommandOutput.json(&arguments)
+
+/// Says what went wrong, as the error object with --json, and ends with its status.
+func fail(_ message: String, code: CommandOutput.Code = .invalid) -> Never {
+    let text = json ? CommandOutput.error(message, code: code) : "ncomputerctl: \(message)"
+    FileHandle.standardError.write(Data((text + "\n").utf8))
+    exit(code.status)
 }
 
-var arguments = Array(CommandLine.arguments.dropFirst())
+/// Says an answer: `value` as the document with --json, else `text`.
+func answer(_ text: @autoclosure () -> String, document value: [String: Any]) {
+    print(json ? ((try? CommandOutput.document(value)) ?? "{}") : text())
+}
 var file: URL?
 var key: String?
 var password = false
@@ -74,12 +85,15 @@ guard let command = words.first else { print(usage); exit(0) }
 
 // Where ncomputerd's file puts it, unless an option says otherwise.
 let configuration: NComputerConfiguration
-do { configuration = try NComputerConfiguration.load(file, places: .current, trusting: "ncomputerd") } catch { fail(error.localizedDescription) }
+do { configuration = try NComputerConfiguration.load(file, places: .current, trusting: "ncomputerd") } catch {
+    fail(error.localizedDescription)
+}
 let data = configuration.data
 let socket = configuration.socket
 
 guard access(data.path, W_OK) == 0 || (errno == ENOENT && access(data.deletingLastPathComponent().path, W_OK) == 0) else {
-    fail("cannot change \(data.path). Run ncomputerctl as ncomputerd's account, as with sudo -u ncomputerd ncomputerctl \(command).")
+    fail("cannot change \(data.path). Run ncomputerctl as ncomputerd's account, as with sudo -u ncomputerd ncomputerctl \(command).",
+         code: .notAllowed)
 }
 
 func secret() throws -> SSHSecret? {
@@ -100,16 +114,25 @@ func secret() throws -> SSHSecret? {
     case "add":
         guard words.count == 3 else { throw ComputerError("Use ncomputerctl add <name> <user@host[:port]>.") }
         let added = try await computers.addSSH(name: words[1], address: words[2], secret: try secret())
-        print("Added \(added.name), \(added.ssh?.address ?? "").")
+        answer("Added \(added.name), \(added.ssh?.address ?? "").",
+               document: ["computer": ["id": added.id, "name": added.name, "address": added.ssh?.address ?? ""]])
     case "list":
         let all = try computers.library.load()
-        if all.isEmpty { print("No computers yet. Add one with ncomputerctl add.") }
-        for computer in all {
+        answer(all.isEmpty ? "No computers yet. Add one with ncomputerctl add." : all.map { computer in
             let owner = computer.hubOwner.map { ", kept for \($0.name)" } ?? ""
             let update = computers.imageUpdateAvailable(computer.id) ? ", newer image out: ncomputerctl update \(computer.name)" : ""
             let resources = computer.kind == .ssh ? "" : ", \(computer.cpuCount) CPUs, \(computer.memoryGiB) GB memory, \(computer.diskGiB) GB disk"
-            print("\(computer.name)\t\(computer.ssh?.address ?? computer.kind.title)\(resources)\(owner)\(update)")
-        }
+            return "\(computer.name)\t\(computer.ssh?.address ?? computer.kind.title)\(resources)\(owner)\(update)"
+        }.joined(separator: "\n"), document: ["computers": all.map { computer -> [String: Any] in
+            var fields: [String: Any] = ["id": computer.id, "name": computer.name, "kind": computer.kind.title,
+                                         "imageUpdate": computers.imageUpdateAvailable(computer.id)]
+            if let address = computer.ssh?.address { fields["address"] = address } else {
+                fields["cpus"] = computer.cpuCount; fields["memoryGiB"] = computer.memoryGiB; fields["diskGiB"] = computer.diskGiB
+                fields["network"] = computer.networkEnabled
+            }
+            if let owner = computer.hubOwner { fields["keptFor"] = owner.name }
+            return fields
+        }])
     case "set":
         guard words.count == 2 else { throw ComputerError("Use ncomputerctl set <name> --cpus N --memory GB --disk GB --network on|off.") }
         let computer = try computers.named(words[1])
@@ -119,7 +142,9 @@ func secret() throws -> SSHSecret? {
         // ncomputerd does it, as it knows whether the computer runs.
         _ = try await ComputerConnection.call(request, socket: socket) { try ComputerConnection.authenticatePeer($0, users: [getuid()]) }
         let changed = try computers.library.load().first { $0.id == computer.id } ?? computer
-        print("\(changed.name): \(changed.cpuCount) CPUs, \(changed.memoryGiB) GB memory, \(changed.diskGiB) GB disk, network \(changed.networkEnabled ? "on" : "off"), from its next start.")
+        answer("\(changed.name): \(changed.cpuCount) CPUs, \(changed.memoryGiB) GB memory, \(changed.diskGiB) GB disk, network \(changed.networkEnabled ? "on" : "off"), from its next start.",
+               document: ["computer": ["id": changed.id, "name": changed.name, "cpus": changed.cpuCount, "memoryGiB": changed.memoryGiB,
+                                       "diskGiB": changed.diskGiB, "network": changed.networkEnabled]])
     case "update":
         guard words.count == 2 else { throw ComputerError("Use ncomputerctl update <name>.") }
         let computer = try computers.named(words[1])
@@ -127,6 +152,8 @@ func secret() throws -> SSHSecret? {
         let authenticate: @Sendable (Int32) throws -> String = { try ComputerConnection.authenticatePeer($0, users: [getuid()]) }
         let socket = socket
         let watch = Task {
+            // A script waits for the one document at the end.
+            guard !json else { return }
             var said = ""
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
@@ -138,14 +165,14 @@ func secret() throws -> SSHSecret? {
             }
         }
         defer { watch.cancel() }
-        print("Updating \(computer.name)…")
-        let answer = try await ComputerConnection.call(ComputerRequest(.updateImage, computerID: computer.id), socket: socket,
-                                                      authenticate: authenticate)
-        print(answer.message ?? "Done.")
+        if !json { print("Updating \(computer.name)…") }
+        let reply = try await ComputerConnection.call(ComputerRequest(.updateImage, computerID: computer.id), socket: socket,
+                                                     authenticate: authenticate)
+        answer(reply.message ?? "Done.", document: ["message": reply.message ?? "Done."])
     case "remove":
         guard words.count == 2 else { throw ComputerError("Use ncomputerctl remove <name>.") }
         try await computers.remove(named: words[1])
-        print("Removed \(words[1]).")
+        answer("Removed \(words[1]).", document: ["message": "Removed \(words[1])."])
     default:
         throw ComputerError("ncomputerctl has no command \(command).\n\n\(usage)")
     }
@@ -153,7 +180,10 @@ func secret() throws -> SSHSecret? {
 
 let done = DispatchSemaphore(value: 0)
 Task { @MainActor in
-    do { try await run() } catch { fail(error.localizedDescription) }
+    do { try await run() } catch {
+        let unavailable = (error as? ComputerBridgeError)?.unavailable == true
+        fail(error.localizedDescription, code: unavailable ? .notRunning : .init(refusal: error.localizedDescription))
+    }
     done.signal()
 }
 // The work runs on the main actor; the main thread serves it until it is done.
