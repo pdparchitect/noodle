@@ -752,8 +752,11 @@ extension Scenario {
         }
         var access = AgentAccessConfiguration(autonomousAgentIDs: Set(agents.filter { $0.unrestricted == true }.compactMap { seeded.agents[$0.key]?.id }))
         if !access.autonomousAgentIDs.isEmpty { defaults.set(true, forKey: AgentAccessConfiguration.unrestrictedAccessKey) }
-        for agent in seeded.agents.values { access.authorizeSelectedHarness(for: agent) }
-        access.save(to: defaults)
+        for agent in seeded.agents.values {
+            access.authorizeSelectedHarness(for: agent)
+            // Kept in each bot's agent.json, as the runtime keeps it.
+            try repository.updateBotSettings(agentID: agent.id) { $0 = access.settings(for: agent.id, over: $0) }
+        }
 
         var unread = Set<UUID>()
         for entry in conversations ?? [] {
