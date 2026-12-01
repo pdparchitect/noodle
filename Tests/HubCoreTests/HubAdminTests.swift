@@ -132,7 +132,7 @@ import XCTest
         let mac = f.access.addDevice(named: "Grace’s Mac", key: key(), for: f.admin, at: paired)
         let admin = try HubAdmin(f.admin, access: f.access, isConnected: { $0.id == phone.id })
 
-        let listed = admin.users()
+        let listed = try admin.users()
         XCTAssertEqual(listed.plans, [LinkPlanChoice(id: HubPlan.defaultID, name: "Default"), LinkPlanChoice(id: f.family.id, name: "Family")])
         XCTAssertEqual(listed.users, [
             LinkUser(id: f.admin.id, name: "Grace", plan: HubPlan.defaultID, canPairDevices: true, isAdmin: true,
@@ -250,7 +250,8 @@ import XCTest
         let admin = try HubAdmin(f.admin, access: f.access)
         let draft = try JSONDecoder().decode(LinkUserDraft.self, from: Data(#"{"name":"Mallory","isAdmin":true}"#.utf8))
         let added = try admin.addUser(draft)
-        _ = try admin.updateUser(f.ada.id, with: draft)
+        // Two people are never given one name: each is found by it.
+        _ = try admin.updateUser(f.ada.id, with: try JSONDecoder().decode(LinkUserDraft.self, from: Data(#"{"name":"Eve","isAdmin":true}"#.utf8)))
         XCTAssertFalse(added.isAdmin)
         XCTAssertEqual(f.access.users.filter(\.isAdmin).map(\.id), [f.admin.id])
     }

@@ -243,15 +243,17 @@ enum CodexAccountResponse {
                     // Account failures are reported through JSON-RPC. Do not retain
                     // arbitrary stderr, which may include private configuration.
                     child.standardError = FileHandle.nullDevice
-                    child.terminationHandler = { [weak self] _ in
+                    // Stopped before answering, once all it said has been read.
+                    let stopped = ProcessEnd { [weak self] in
                         Task { @MainActor in
                             self?.finish(.failure(HarnessSetupError("The harness stopped before setup completed. Try again.")))
                         }
                     }
+                    child.terminationHandler = { _ in stopped.processExited() }
                     try child.run()
                     // Read once it runs; its exit ends the reading.
                     let reader = reader
-                    PipeReader.read(stdoutPipe.fileHandleForReading, each: { reader.receive($0) }, end: {})
+                    PipeReader.read(stdoutPipe.fileHandleForReading, each: { reader.receive($0) }, end: { stopped.outputEnded() })
                     process = child
                     input = ProcessInputWriter(handle: stdinPipe.fileHandleForWriting)
                     send("initialize", id: 1, params: ["clientInfo": ["name": "noodle", "version": "1"], "capabilities": [:]])

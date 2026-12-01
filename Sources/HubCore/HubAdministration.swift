@@ -159,7 +159,8 @@ public struct HubPersonDraft: Codable, Equatable, Sendable {
                   devices: access.devices(of: user).count, bots: access.bots(of: user).count)
     }
 
-    private func checkRole() throws {
+    /// Throws when the role is an admin on a device who is no longer one, checked afresh before each action.
+    func checkRole() throws {
         guard case .admin(let id) = role else { return }
         guard !access.isPersonal, access.users.first(where: { $0.id == id })?.isAdmin == true else {
             throw LinkError("Only an admin of this Hub can do that.")

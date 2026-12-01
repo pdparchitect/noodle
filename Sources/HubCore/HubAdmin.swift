@@ -15,7 +15,12 @@ import NoodleCore
         self.isConnected = isConnected
     }
 
-    func users() -> LinkUsers {
+    func users() throws -> LinkUsers {
+        try administration.checkRole()
+        return usersList()
+    }
+
+    private func usersList() -> LinkUsers {
         LinkUsers(users: access.users.map(link), plans: access.plans.map { LinkPlanChoice(id: $0.id, name: $0.name) })
     }
 
@@ -40,6 +45,7 @@ import NoodleCore
 
     /// A user an admin may remove or invite a device for.
     func managedUser(_ id: UUID) throws -> HubUser {
+        try administration.checkRole()
         let user = try administration.person(id.uuidString)
         guard !user.isAdmin else { throw LinkError("“\(user.name)” is an admin. Admins are managed on the Hub itself.") }
         return user
@@ -47,6 +53,7 @@ import NoodleCore
 
     /// A device an admin may unpair.
     func managedDevice(_ id: UUID) throws -> HubDevice {
+        try administration.checkRole()
         guard let device = access.devices.first(where: { $0.id == id }), let user = access.user(for: device) else {
             throw LinkError("That device is no longer paired with this Hub.")
         }

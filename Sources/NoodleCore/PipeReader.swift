@@ -16,7 +16,7 @@ public enum PipeReader {
             end()
             try? owned.handle.close()
         }
-        thread.name = "Noodle pipe reader"
+        thread.name = "Pipe reader"
         thread.start()
     }
 
@@ -24,5 +24,31 @@ public enum PipeReader {
     private final class Owned: @unchecked Sendable {
         let handle: FileHandle
         init(_ handle: FileHandle) { self.handle = handle }
+    }
+}
+
+/// A child process is done once it has exited and its output has ended, whichever comes last, so what it wrote last
+/// is read before its exit is acted on: its exit alone can come first, as its output is read on another thread.
+public final class ProcessEnd: @unchecked Sendable {
+    private let lock = NSLock()
+    private var exited = false, ended = false, told = false
+    private let done: @Sendable () -> Void
+
+    public init(_ done: @escaping @Sendable () -> Void) { self.done = done }
+
+    /// From the process's termination handler.
+    public func processExited() { mark { $0.exited = true } }
+
+    /// From `PipeReader`'s end.
+    public func outputEnded() { mark { $0.ended = true } }
+
+    private func mark(_ change: (ProcessEnd) -> Void) {
+        let now: Bool = lock.withLock {
+            change(self)
+            guard exited, ended, !told else { return false }
+            told = true
+            return true
+        }
+        if now { done() }
     }
 }

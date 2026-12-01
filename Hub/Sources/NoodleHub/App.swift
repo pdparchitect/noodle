@@ -3,6 +3,7 @@ import HubCore
 import HubLink
 import HubMac
 import NoodleLaunchChecks
+import NoodleRuntime
 import NoodleRuntimeSettings
 import NoodleSettingsUI
 import ServiceManagement
