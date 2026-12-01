@@ -23,15 +23,17 @@ import XCTest
         #!/bin/sh
         [ "$1 $2 $3" = "auth status --json" ] && printf '%s' '{"loggedIn":true,"email":"ada@example.com"}'
         """)
+        // Plain sh, which every system the tests run on has; methods are matched loosely, as "/" may come escaped.
         let codex = try program("codex", #"""
-        #!/usr/bin/env python3
-        import json, sys
-        for line in sys.stdin:
-            m = json.loads(line); method, i = m.get("method"), m.get("id")
-            if method == "initialize": print(json.dumps({"id": i, "result": {}}), flush=True)
-            elif method == "account/read": print(json.dumps({"id": i, "result": {"account": {"type": "chatgpt", "email": "bob@example.com"}}}), flush=True)
-            elif method == "account/rateLimits/read":
-                print(json.dumps({"id": i, "result": {"rateLimits": {"primary": {"usedPercent": 42, "windowDurationMins": 300, "resetsAt": 1900000000}}}}), flush=True)
+        #!/bin/sh
+        while IFS= read -r line; do
+          i=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+          case "$line" in
+            *rateLimits*) printf '{"id":%s,"result":{"rateLimits":{"primary":{"usedPercent":42,"windowDurationMins":300,"resetsAt":1900000000}}}}\n' "$i" ;;
+            *account*read*) printf '{"id":%s,"result":{"account":{"type":"chatgpt","email":"bob@example.com"}}}\n' "$i" ;;
+            *initialize*) printf '{"id":%s,"result":{}}\n' "$i" ;;
+          esac
+        done
         """#)
         let configuration = try ServerConfiguration(yaml: "data: \(root.path)/data\nharnesses:\n  claude-code: \(claude)\n  codex: \(codex)\n")
         let logins = ServerLogins(configuration: configuration, profiles: HarnessProfileStore(root: configuration.data))
