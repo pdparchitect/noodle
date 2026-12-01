@@ -830,7 +830,9 @@ public enum ClaudeLoginRefresh {
             // request to end included; it cannot block being killed.
             let patience = Date().addingTimeInterval(2)
             while process.isRunning, Date() < patience { Thread.sleep(forTimeInterval: 0.05) }
+            #if !os(Windows)
             if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+            #endif
             process.waitUntilExit()
             try? input.fileHandleForWriting.close()
         }

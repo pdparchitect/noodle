@@ -990,12 +990,14 @@ public final class CodexCapabilityProbe {
             environment["CODEX_HOME"] = codexHome.path
             child.environment = environment
 
-            child.terminationHandler = { [weak self] child in
+            // Exited before answering, once all it said has been read.
+            let stopped = ProcessEnd { [weak self, child] in
                 Task { @MainActor in
                     guard let self, self.completion != nil else { return }
                     self.finish(.failure(ProbeError("Codex capability check exited with status \(child.terminationStatus)")))
                 }
             }
+            child.terminationHandler = { _ in stopped.processExited() }
 
             try child.run()
             process = child
@@ -1003,7 +1005,7 @@ public final class CodexCapabilityProbe {
             // Read once it runs; its exit ends the reading. Diagnostics are read and dropped, so they cannot fill
             // the pipe and hold up its start.
             let reader = outputReader
-            PipeReader.read(outputPipe.fileHandleForReading, each: { reader.receive($0) }, end: {})
+            PipeReader.read(outputPipe.fileHandleForReading, each: { reader.receive($0) }, end: { stopped.outputEnded() })
             PipeReader.read(errorPipe.fileHandleForReading, each: { _ in }, end: {})
             try send([
                 "method": "initialize",
