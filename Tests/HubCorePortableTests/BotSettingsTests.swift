@@ -132,6 +132,41 @@ import XCTest
         }
     }
 
+    /// Until a later move writes them, such a bot runs with what the preferences kept, not with an agent.json that
+    /// does not have it yet, so a heartbeat turned off stays off.
+    /// TODO(0.102.0, Hub 0.65.0): remove with AgentRuntimeCoordinator.moveBotSettings. Milestone: Noodle 0.101.0, Hub 0.64.0.
+    func testABotWhoseSettingsCouldNotMoveRunsWithWhatThePreferencesKept() throws {
+        let (_, repository, bot, defaults) = try world(allowExtended: true)
+        defaults.set([bot.id.uuidString], forKey: "Noodle.access.autonomousAgents")
+        defaults.set([bot.id.uuidString], forKey: "Noodle.heartbeat.disabledAgents")
+        // An agent.json that can be read but not written, on every platform: saving one without a backstory is refused.
+        let file = repository.storage(for: bot.id).configuration, saved = try Data(contentsOf: file)
+        var unwritable = try agentJSON(repository, bot)
+        unwritable["backstory"] = nil
+        try JSONSerialization.data(withJSONObject: unwritable).write(to: file)
+        let runtime = AgentRuntimeCoordinator(discovery: HarnessDiscovery(fixed: [.codex: root.appendingPathComponent("bin/codex").path]),
+                                              defaults: defaults, makeProcess: { StandInProcess($0) }, inspectHost: { _ in throw CancellationError() })
+
+        runtime.reloadAccess(agents: [bot], repository: repository)
+        XCTAssertNil(try agentJSON(repository, bot)["settings"], "Not moved")
+        XCTAssertEqual(defaults.stringArray(forKey: "Noodle.heartbeat.disabledAgents"), [bot.id.uuidString])
+        XCTAssertTrue(runtime.accessConfiguration.isExtended(for: bot))
+        XCTAssertFalse(runtime.heartbeatConfiguration.isEnabled(for: bot.id))
+
+        try saved.write(to: file)
+        runtime.reloadAccess(agents: [bot], repository: repository)
+        XCTAssertEqual(try repository.loadBotSettings(agentID: bot.id), BotSettings(heartbeat: false, extendedAccess: true))
+        XCTAssertNil(defaults.object(forKey: "Noodle.heartbeat.disabledAgents"))
+        XCTAssertTrue(runtime.accessConfiguration.isExtended(for: bot))
+        XCTAssertFalse(runtime.heartbeatConfiguration.isEnabled(for: bot.id))
+
+        // Once moved, the agent.json counts again.
+        try repository.updateBotSettings(agentID: bot.id) { $0 = BotSettings() }
+        runtime.reloadAccess(agents: [bot], repository: repository)
+        XCTAssertTrue(runtime.heartbeatConfiguration.isEnabled(for: bot.id))
+        XCTAssertFalse(runtime.accessConfiguration.isGranted(for: bot))
+    }
+
     /// TODO(0.102.0, Hub 0.65.0): remove with AgentRuntimeCoordinator.moveBotSettings. Milestone: Noodle 0.101.0, Hub 0.64.0.
     func testSettingsTheMacKeptInItsPreferencesMoveIntoEachAgentJSONOnce() throws {
         let (runtime, repository, bot, defaults) = try world(allowExtended: true)
