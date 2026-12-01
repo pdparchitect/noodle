@@ -179,3 +179,39 @@ struct TaskBoard: Equatable {
         }
     }
 }
+
+/// The messages the Tasks window shows with a task: a few on each side of the latest one written about it, or the
+/// conversation's last few when none was.
+struct TaskMessageExcerpt: Equatable {
+    static let before = 2, after = 3, latest = 4
+
+    let messages: [ChatMessage]
+    /// The latest message about the task, shown set apart from the others; nil when the conversation has none.
+    let pinnedID: UUID?
+
+    init(task: AgentTask, in conversation: [ChatMessage]) {
+        let shown = conversation.filter { $0.author != .system }
+        if let index = shown.lastIndex(where: { $0.task?.id == task.id }) {
+            messages = Array(shown[max(0, index - Self.before)...min(shown.count - 1, index + Self.after)])
+            pinnedID = shown[index].id
+        } else {
+            messages = Array(shown.suffix(Self.latest))
+            pinnedID = nil
+        }
+    }
+
+    /// A message's text with its Markdown drawn, as its conversation shows it.
+    static func text(of message: ChatMessage) -> AttributedString { MessageMarkdownCache.shared.render(message) }
+}
+
+/// How wide the Tasks window's list is: the width the person last dragged it to, whatever the list shows, within
+/// what leaves the selected task room beside it.
+enum TaskListWidth {
+    static let key = "tasksWindowListWidth"
+    static let ideal = 420.0, minimum = 320.0, detailMinimum = 340.0
+
+    /// `stored` fitted to a split `total` points wide; the stored width itself stays for when the window widens again.
+    static func shown(_ stored: Double, in total: Double) -> Double {
+        max(minimum, min(stored, total - detailMinimum))
+    }
+}

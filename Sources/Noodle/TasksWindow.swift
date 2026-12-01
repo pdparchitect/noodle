@@ -59,6 +59,10 @@ struct TasksView: View {
     @AppStorage(TaskGrouping.key) private var grouping = TaskGrouping.conversation
     @AppStorage(TaskStateFilter.key) private var state = TaskStateFilter.allOpen
     @AppStorage(Self.agentKey) private var agentFilter = ""
+    @AppStorage(TaskListWidth.key) private var listWidth = TaskListWidth.ideal
+    /// The list's width while the divider is dragged, kept once the drag ends.
+    @State private var draggedWidth: Double?
+    @State private var dragStartWidth: Double?
     @State private var search = ""
     @State private var selection: UUID?
     @FocusState private var searchIsFocused: Bool
@@ -76,11 +80,18 @@ struct TasksView: View {
                 .padding([.horizontal, .top], 20)
                 .padding(.bottom, 12)
             Divider()
-            HSplitView {
-                list(sections)
-                    .frame(minWidth: 320, idealWidth: 420, maxHeight: .infinity)
-                detail(sections.flatMap(\.entries).first { $0.id == selection })
-                    .frame(minWidth: 340, maxWidth: .infinity, maxHeight: .infinity)
+            // A split of its own rather than HSplitView, which moved its divider whenever the list's rows changed
+            // and forgot it when the window closed.
+            GeometryReader { proxy in
+                let width = TaskListWidth.shown(draggedWidth ?? listWidth, in: proxy.size.width)
+                HStack(spacing: 0) {
+                    list(sections)
+                        .frame(width: width)
+                    divider(width: width, total: proxy.size.width)
+                    detail(sections.flatMap(\.entries).first { $0.id == selection })
+                        .frame(maxWidth: .infinity)
+                }
+                .frame(maxHeight: .infinity)
             }
         }
         .frame(minWidth: 840, minHeight: 560)
@@ -90,6 +101,32 @@ struct TasksView: View {
         .onReceive(NotificationCenter.default.publisher(for: .focusTaskSearch)) { _ in searchIsFocused = true }
         .toolbar { toolbar() }
         .background(TasksWindowProbe())
+    }
+
+    /// A hairline between the list and the task, dragged anywhere near it as a split view's divider is.
+    private func divider(width: Double, total: Double) -> some View {
+        Divider()
+            .overlay {
+                Color.clear
+                    .frame(width: 9)
+                    .contentShape(Rectangle())
+                    .pointerStyle(.columnResize)
+                    .gesture(
+                        DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                            .onChanged { drag in
+                                let start = dragStartWidth ?? width
+                                dragStartWidth = start
+                                draggedWidth = TaskListWidth.shown(start + drag.translation.width, in: total)
+                            }
+                            .onEnded { _ in
+                                if let draggedWidth { listWidth = draggedWidth }
+                                draggedWidth = nil
+                                dragStartWidth = nil
+                            }
+                    )
+            }
+            // Above the task beside it, so the half of the handle over the task still takes the drag.
+            .zIndex(1)
     }
 
     private func subtitle(_ sections: [TaskBoard.Section]) -> String {
@@ -263,13 +300,11 @@ private struct TaskPriorityMark: View {
     }
 }
 
-/// The selected task: what it is, whose, where and since when, the last messages in its conversation, and a
+/// The selected task: what it is, whose, where and since when, the messages around the latest one about it, and a
 /// field for writing to its bot about it.
 private struct TaskBoardDetail: View {
     @Environment(NoodleStore.self) private var store
     let entry: TaskBoardEntry
-
-    private static let recentMessages = 4
 
     private var conversation: BotConversation? {
         entry.conversationID.flatMap { id in store.conversations.first { $0.id == id } }
@@ -358,12 +393,13 @@ private struct TaskBoardDetail: View {
 
     @ViewBuilder
     private var messages: some View {
-        let recent = conversation.map { Array(store.messages(for: $0).filter { $0.author != .system }.suffix(Self.recentMessages)) } ?? []
-        if !recent.isEmpty {
+        let excerpt = TaskMessageExcerpt(task: entry.task, in: conversation.map { store.messages(for: $0) } ?? [])
+        if !excerpt.messages.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Recent Messages")
+                Text(excerpt.pinnedID == nil ? "Recent Messages" : "Messages")
                     .font(.headline)
-                ForEach(recent) { message in
+                ForEach(excerpt.messages) { message in
+                    let isPinned = message.id == excerpt.pinnedID
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(alignment: .firstTextBaseline) {
                             Text(author(of: message))
@@ -373,14 +409,20 @@ private struct TaskBoardDetail: View {
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
-                        Text(message.body)
+                        Text(TaskMessageExcerpt.text(of: message))
                             .foregroundStyle(.secondary)
                             .lineLimit(4)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(8)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 8))
+                    .background(isPinned ? AnyShapeStyle(Color.accentColor.opacity(0.1)) : AnyShapeStyle(HierarchicalShapeStyle.quaternary.opacity(0.4)),
+                                in: RoundedRectangle(cornerRadius: 8))
+                    .overlay {
+                        if isPinned {
+                            RoundedRectangle(cornerRadius: 8).strokeBorder(Color.accentColor.opacity(0.35))
+                        }
+                    }
                 }
             }
         }
