@@ -165,7 +165,7 @@ public struct BotsSettingsView: View {
 
             Toggle("Heartbeat for \(agent.displayName)", isOn: Binding(
                 get: { !store.runtime.heartbeatConfiguration.disabledAgentIDs.contains(agent.id) },
-                set: { store.runtime.setHeartbeatEnabled($0, for: agent.id) }
+                set: { store.runtime.setHeartbeatEnabled($0, for: agent.id, repository: store.repository) }
             ))
             .labelsHidden()
             .controlSize(.mini)

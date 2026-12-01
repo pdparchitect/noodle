@@ -490,9 +490,51 @@ public final class AgentRuntimeCoordinator {
         accessConfiguration = AgentAccessConfiguration.load(from: defaults)
     }
 
-    public func authorizeSelectedHarness(_ agent: AgentRecord) {
+    public func authorizeSelectedHarness(_ agent: AgentRecord, repository: WorkspaceRepository) {
         accessConfiguration.authorizeSelectedHarness(for: agent)
-        accessConfiguration.save(to: defaults)
+        saveBotSettings(agent.id, repository: repository)
+    }
+
+    /// Takes the bot's heartbeat and access from its agent.json, which is what it runs with: a copied or edited
+    /// file counts from the bot's next start.
+    func loadBotSettings(_ agentID: UUID, repository: WorkspaceRepository) {
+        guard let settings = try? repository.loadBotSettings(agentID: agentID) else { return }
+        accessConfiguration.apply(settings, for: agentID)
+        if heartbeatConfiguration.disabledAgentIDs.contains(agentID) != (settings.heartbeat == false) {
+            var disabled = heartbeatConfiguration.disabledAgentIDs
+            if settings.heartbeat == false { disabled.insert(agentID) } else { disabled.remove(agentID) }
+            heartbeatScheduler.configure(AgentHeartbeatConfiguration(isEnabled: heartbeatConfiguration.isEnabled,
+                intervalMinutes: heartbeatConfiguration.intervalMinutes, disabledAgentIDs: disabled), at: now())
+            heartbeatConfiguration = heartbeatScheduler.configuration
+        }
+    }
+
+    /// Writes the bot's heartbeat and access, as they are now, to its agent.json.
+    private func saveBotSettings(_ agentID: UUID, repository: WorkspaceRepository) {
+        let access = accessConfiguration, heartbeat = !heartbeatConfiguration.disabledAgentIDs.contains(agentID)
+        try? repository.updateBotSettings(agentID: agentID) { settings in
+            settings = access.settings(for: agentID, over: settings)
+            settings.heartbeat = heartbeat ? nil : false
+        }
+    }
+
+    /// Moves each bot's heartbeat and access from the Mac's preferences, where they were kept before, into its
+    /// agent.json, once; noodled never kept them there.
+    /// TODO(0.102.0, Hub 0.65.0): remove with its call in startAll, AgentAccessConfiguration.forgetMoved,
+    /// AgentHeartbeatConfiguration.forgetMoved and the legacy keys `load` reads. Milestone: Noodle 0.101.0, Hub 0.64.0.
+    func moveBotSettings(agents: [AgentRecord], repository: WorkspaceRepository) {
+        let keys = ["Noodle.access.autonomousAgents", "Noodle.access.requiredHarnessGrants", "Noodle.access.accountApps",
+                    "Noodle.heartbeat.disabledAgents"]
+        guard keys.contains(where: { defaults.object(forKey: $0) != nil }) else { return }
+        let access = AgentAccessConfiguration.load(from: defaults), heartbeat = AgentHeartbeatConfiguration.load(from: defaults)
+        for agent in agents {
+            try? repository.updateBotSettings(agentID: agent.id) { settings in
+                settings = access.settings(for: agent.id, over: settings)
+                if heartbeat.disabledAgentIDs.contains(agent.id) { settings.heartbeat = false }
+            }
+        }
+        AgentAccessConfiguration.forgetMoved(in: defaults)
+        AgentHeartbeatConfiguration.forgetMoved(in: defaults)
     }
 
     public func setExtendedAccess(_ enabled: Bool, agent: AgentRecord, repository: WorkspaceRepository) {
@@ -523,7 +565,7 @@ public final class AgentRuntimeCoordinator {
         // Grants are saved only after the previous process has stopped.
         if !enabled {
             apply(&accessConfiguration)
-            accessConfiguration.save(to: defaults)
+            saveBotSettings(agent.id, repository: repository)
         }
         runtimeIDs[agent.id] = nil
         let old = processes.removeValue(forKey: agent.id)
@@ -540,7 +582,7 @@ public final class AgentRuntimeCoordinator {
                 return
             }
             apply(&self.accessConfiguration)
-            self.accessConfiguration.save(to: self.defaults)
+            self.saveBotSettings(agent.id, repository: repository)
             self.start(agent: agent, repository: repository)
         }
         if let old { old.stop(completion: finish) } else { finish(true) }
@@ -554,7 +596,8 @@ public final class AgentRuntimeCoordinator {
         ))
     }
 
-    public func setHeartbeatEnabled(_ enabled: Bool, for agentID: UUID) {
+    /// Kept in the bot's agent.json.
+    public func setHeartbeatEnabled(_ enabled: Bool, for agentID: UUID, repository: WorkspaceRepository) {
         var disabled = heartbeatConfiguration.disabledAgentIDs
         if enabled { disabled.remove(agentID) } else { disabled.insert(agentID) }
         applyHeartbeatConfiguration(AgentHeartbeatConfiguration(
@@ -562,6 +605,7 @@ public final class AgentRuntimeCoordinator {
             intervalMinutes: heartbeatConfiguration.intervalMinutes,
             disabledAgentIDs: disabled
         ))
+        saveBotSettings(agentID, repository: repository)
     }
 
     private func applyHeartbeatConfiguration(_ configuration: AgentHeartbeatConfiguration) {
@@ -1073,6 +1117,7 @@ public final class AgentRuntimeCoordinator {
     }
 
     public func startAll(agents: [AgentRecord], repository: WorkspaceRepository) {
+        moveBotSettings(agents: agents, repository: repository)
         isStoppingAll = false
         installations = discoveredInstallations()
         for agent in agents {
@@ -1082,6 +1127,7 @@ public final class AgentRuntimeCoordinator {
 
     public func start(agent configured: AgentRecord, repository: WorkspaceRepository) {
         let agent = runningAgent(configured)
+        loadBotSettings(agent.id, repository: repository)
         // Whoever lets a held bot go starts it with its unread messages.
         if heldAgents[agent.id] != nil { quietStarts.remove(agent.id); hold(agent.id); return }
         guard !neverStarts(agent.id), processes[agent.id] == nil, !changingAccess.contains(agent.id), !blockedRestarts.contains(agent.id),
@@ -1500,10 +1546,8 @@ public final class AgentRuntimeCoordinator {
         heldForLead[agentID] = nil
         changingAccess.remove(agentID)
         transitionIDs[agentID] = nil
-        if revokeAccess {
-            accessConfiguration.remove(agentID)
-            accessConfiguration.save(to: defaults)
-        }
+        // Its agent.json goes with it.
+        if revokeAccess { accessConfiguration.remove(agentID) }
         processes.removeValue(forKey: agentID)?.stop { _ in }
         failedStops.removeValue(forKey: agentID)?.stop { _ in }
         blockedRestarts.remove(agentID)

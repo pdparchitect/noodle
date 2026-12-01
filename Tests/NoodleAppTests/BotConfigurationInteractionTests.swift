@@ -122,7 +122,7 @@ import NoodleCore
         let f = try fixture()
         let agent = try f.repository.updateAgent(f.a, displayName: f.a.displayName,
             harnessIdentifier: "claude-code", modelIdentifier: "opus", reasoningEffort: "low")
-        f.runtime.runtime.authorizeSelectedHarness(agent)
+        f.runtime.runtime.authorizeSelectedHarness(agent, repository: f.repository)
         f.store.reload()
         let workspace = f.repository.directory(for: agent)
         let marker = workspace.appendingPathComponent("keep.txt")
