@@ -68,8 +68,11 @@ import XCTest
         XCTAssertFalse(f.runtime.accessConfiguration.appsEnabled(for: unsupported))
         XCTAssertTrue(f.factory.processes.isEmpty)
         f.runtime.setAppsEnabled(true, agent: agent, repository: f.repository)
-        f.runtime.stop(agentID: agent.id)
-        XCTAssertFalse(try saved(f, agent).appsEnabled(for: agent))
+        XCTAssertTrue(try saved(f, agent).appsEnabled(for: agent))
+        try f.runtime.deleteAgent(agent, repository: f.repository)
+        XCTAssertFalse(f.runtime.accessConfiguration.appsEnabled(for: agent))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: f.repository.storage(for: agent.id).configuration.path),
+                       "Its agent.json, with the grant, goes with it")
     }
 
     func testUnrestrictedAccessStaysOffUntilTurnedOnOutsideTheApp() throws {
