@@ -107,8 +107,9 @@ public final class UsageLedger: @unchecked Sendable {
         }
         guard opened == SQLITE_OK,
               let handle else {
+            let reason = handle.map { String(cString: sqlite3_errmsg($0)) } ?? "SQLite error \(opened)"
             if let handle { sqlite3_close(handle) }
-            throw UsageLedgerError("Could not open the usage history.")
+            throw UsageLedgerError("Could not open the usage history at \(url.path): \(reason).")
         }
         db = handle
         sqlite3_busy_timeout(db, 2000)
@@ -155,7 +156,7 @@ public final class UsageLedger: @unchecked Sendable {
             if let cost = sample.costUSD { sqlite3_bind_double(statement, 11, cost) } else { sqlite3_bind_null(statement, 11) }
             if let session = sample.session { bind(session, to: statement, at: 12) } else { sqlite3_bind_null(statement, 12) }
             if let owner = sample.owner { bind(owner.uuidString, to: statement, at: 13) } else { sqlite3_bind_null(statement, 13) }
-            guard sqlite3_step(statement) == SQLITE_DONE else { throw UsageLedgerError("Could not save usage.") }
+            guard sqlite3_step(statement) == SQLITE_DONE else { throw UsageLedgerError("Could not save usage: \(reason).") }
         }
     }
 
@@ -250,9 +251,12 @@ public final class UsageLedger: @unchecked Sendable {
         }
     }
 
+    /// What SQLite says went wrong last, which says why on a system where it differs.
+    private var reason: String { String(cString: sqlite3_errmsg(db)) }
+
     private func execute(_ sql: String) throws {
         guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
-            throw UsageLedgerError("Could not prepare the usage history.")
+            throw UsageLedgerError("Could not prepare the usage history: \(reason).")
         }
     }
 
@@ -261,7 +265,7 @@ public final class UsageLedger: @unchecked Sendable {
         defer { lock.unlock() }
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
-            throw UsageLedgerError("Could not read the usage history.")
+            throw UsageLedgerError("Could not read the usage history: \(reason).")
         }
         defer { sqlite3_finalize(statement) }
         return try body(statement)
