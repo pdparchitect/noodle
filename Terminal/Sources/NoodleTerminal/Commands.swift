@@ -51,7 +51,7 @@ extension App {
             },
             Command(name: "copy", summary: "Copy the chosen message, or the newest", isAvailable: hasMessages) { [unowned self] _ in copyMessage() },
             Command(name: "react", argument: "emoji", summary: "React to the chosen message, or the newest", isAvailable: hasMessages,
-                    options: { Self.reactions.map { Picker.Item(id: $0, label: $0) } }) {
+                    options: { HubChats.reactions.map { Picker.Item(id: $0, label: $0) } }) {
                 [unowned self] in react($0)
             },
             Command(name: "open", summary: "Open a link or file in the chosen message, or the newest", isAvailable: hasMessages) {
@@ -152,8 +152,6 @@ extension App {
         default: "Only your own bots and groups can be changed."
         }
     }
-
-    static let reactions = ["👍", "❤️", "😂", "🎉", "👀", "❓"]
 
     /// A row's key as a list item's ID.
     static func itemID(_ key: HubList.Row.Key) -> String { "\(UInt(bitPattern: key.hub.hashValue))/\(key.thread)" }
@@ -341,7 +339,7 @@ extension App {
         Task {
             guard let item = await choose("reactions", filterable: false, {
                 let current = row.chats.messages(of: row.thread).first { $0.id == message.id } ?? message
-                return Self.reactions.map { emoji in
+                return HubChats.reactions.map { emoji in
                     let mine = current.reactions.contains(LinkReaction(author: .you, emoji: emoji))
                     return Picker.Item(id: emoji, label: emoji, detail: mine ? "Take back" : "React", current: mine)
                 }

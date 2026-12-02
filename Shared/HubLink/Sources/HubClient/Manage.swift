@@ -96,6 +96,26 @@ extension HubChats {
         }
     }
 
+    /// Whether the Hub can end the turn a bot is working on; an older one cannot.
+    public var stopsBots: Bool { pairing.status?.stopsBots == true }
+
+    /// Whether the person can stop the bot's turn: one of their own, working, on a Hub that can stop bots.
+    public func canStop(_ bot: LinkBot) -> Bool { stopsBots && bot.owner == nil && bot.isWorking }
+
+    /// Whether the Hub can suspend bots; an older one cannot.
+    public var suspendsBots: Bool { pairing.status?.suspendsBots == true }
+
+    /// Suspends the bot until a moment, `distantFuture` until unsuspended, or unsuspends it with nil.
+    public func setSuspended(until: Date?, _ bot: LinkBot) async throws {
+        try expect(try await pairing.request(.suspend(LinkSuspension(id: bot.id, until: until)))) { if case .done = $0 { true } else { false } }
+        if let index = bots.firstIndex(where: { $0.id == bot.id }) { bots[index].suspendedUntil = until }
+    }
+
+    /// Ends the turn the bot is working on, keeping its session; its unread messages wait for its next turn.
+    public func stop(_ bot: LinkBot) async throws {
+        try expect(try await pairing.request(.stop(botID: bot.id))) { if case .done = $0 { true } else { false } }
+    }
+
     /// A fresh context for the bot; its workspace, memory and messages are kept.
     public func startNewSession(_ bot: LinkBot) async throws {
         try expect(try await pairing.request(.newSession(botID: bot.id))) { if case .done = $0 { true } else { false } }
@@ -200,17 +220,17 @@ extension HubChats {
         try? await loadBrowsers()
     }
 
-    func loadConnections() async throws {
+    public func loadConnections() async throws {
         guard case .connections(let listed) = try await pairing.request(.connections) else { throw LinkError("The Hub sent an unexpected answer.") }
         if connections != listed { connections = listed }
     }
 
-    func loadComputers() async throws {
+    public func loadComputers() async throws {
         guard case .computers(let listed) = try await pairing.request(.computers) else { throw LinkError("The Hub sent an unexpected answer.") }
         if computers != listed { computers = listed }
     }
 
-    func loadBrowsers() async throws {
+    public func loadBrowsers() async throws {
         guard case .browsers(let listed) = try await pairing.request(.browsers) else { throw LinkError("The Hub sent an unexpected answer.") }
         if browsers != listed { browsers = listed }
     }

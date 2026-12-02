@@ -700,6 +700,9 @@ public struct LinkOwnerAway: Codable, Equatable, Sendable {
     public let until: Date
     public let note: String
 
+    /// How many hours away a person is offered, as the Mac's Set Away offers them.
+    public static let hours = [1, 4, 8, 12]
+
     public init(until: Date, note: String) {
         self.until = until
         self.note = note
@@ -1141,6 +1144,14 @@ public struct LinkToolPreset: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+extension LinkConnectionDraft {
+    /// A new connection to a service the Hub offers: its name and address, its summary as the description and its
+    /// instructions as they are.
+    public init(preset: LinkToolPreset) {
+        self.init(name: preset.name, endpoint: preset.endpoint, description: preset.summary, instructions: preset.instructions)
+    }
+}
+
 /// A tool connection one user keeps on the Hub.
 public struct LinkConnection: Codable, Equatable, Identifiable, Sendable {
     public var draft: LinkConnectionDraft
@@ -1423,6 +1434,12 @@ public struct LinkBotDraft: Codable, Equatable, Sendable {
         }
     }
 
+    /// The symbols a bot's icon is offered with, in the order the Mac's bot editor shows them.
+    public static let symbols = [
+        "sparkles", "bolt.fill", "brain.head.profile", "hammer.fill", "terminal.fill", "magnifyingglass",
+        "shippingbox.fill", "paintbrush.fill", "checkmark.seal.fill", "ladybug.fill", "wand.and.stars", "gearshape.2.fill",
+    ]
+
     /// Whether the bot shows a picture, fetched yet or not.
     public var hasPicture: Bool { avatarImageData != nil || avatarImageDigest != nil }
 
@@ -1556,6 +1573,12 @@ public struct LinkApproval: Codable, Equatable, Identifiable, Sendable {
                 reason: String, createdAt: Date) {
         self.id = id; self.conversationID = conversationID; self.providerTitle = providerTitle; self.tool = tool
         self.toolDescription = toolDescription; self.input = input; self.reason = reason; self.createdAt = createdAt
+    }
+
+    /// What the call does in a few words, as a list shows it: the tool and its first value.
+    public var action: String {
+        guard let first = inputLines.first?.value, !first.isEmpty else { return tool }
+        return "\(tool) \(first)"
     }
 
     /// The input as one line per value, for the person to read before deciding.
@@ -1984,6 +2007,14 @@ public struct LinkMessage: Codable, Equatable, Identifiable, Sendable {
         call = try c.decodeIfPresent(LinkCallRecord.self, forKey: .call)
         task = try c.decodeIfPresent(LinkTaskReference.self, forKey: .task)
     }
+}
+
+extension LinkMessage {
+    /// How the Hub's own line for a notice from its admin starts, as `noodlectl notify` sends it.
+    public static let adminNoticePrefix = "From this Hub's admin: "
+
+    /// A notice from the Hub's admin, addressed to the person whatever the conversation.
+    public var isAdminNotice: Bool { author == .system && body.hasPrefix(Self.adminNoticePrefix) }
 }
 
 /// A file in a conversation.

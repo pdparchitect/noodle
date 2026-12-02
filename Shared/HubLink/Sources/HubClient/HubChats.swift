@@ -60,6 +60,14 @@ public enum HubThread: Equatable, Sendable {
         }
     }
 
+    /// The background every device shows behind its conversation, if it has one.
+    public var background: LinkBackground? {
+        switch self {
+        case .bot(let bot): bot.background
+        case .group(let group): group.background
+        }
+    }
+
     public var isArchived: Bool {
         switch self {
         case .bot(let bot): bot.archivedAt != nil
@@ -98,6 +106,13 @@ public enum HubThread: Equatable, Sendable {
     /// Your messages the Hub does not have yet, with why the last try failed, if it did.
     public internal(set) var unsent: [UUID: String?] = [:]
     public private(set) var sending: Set<UUID> = []
+    /// Called with each bot's message, and each notice from the Hub's admin, as it arrives live: not those already
+    /// here when a conversation first loads, nor earlier pages, nor what was read on another device.
+    @ObservationIgnored public var onArrival: ((LinkMessage) -> Void)?
+    /// Called with a sign-in page this device asked for, to open in the browser.
+    @ObservationIgnored public var onSignInPage: ((UUID, URL) -> Void)?
+    /// When the person said they would be back, and their note, if they are away.
+    public internal(set) var ownerAway: LinkOwnerAway?
     /// The conversation on screen, which loads first when everything syncs.
     @ObservationIgnored public var shownConversation: UUID?
     /// Where the next page of each conversation starts: it stops at a message the bot has not taken yet, so that
@@ -183,9 +198,19 @@ public enum HubThread: Equatable, Sendable {
             if await listen() { backoff.reset() }
             guard !Task.isCancelled else { return }
             pairing.reconnect()
-            try? await pause(backoff.next())
+            let pause = pause, delay = backoff.next()
+            let waiting = Task { _ = try? await pause(delay) }
+            retryWait = waiting
+            await waiting.value
+            retryWait = nil
         }
     }
+
+    /// The wait before the next try to reach the Hub, which Try Again ends.
+    @ObservationIgnored private var retryWait: Task<Void, Never>?
+
+    /// Tries reaching the Hub now, rather than after the wait between tries.
+    public func retryNow() { retryWait?.cancel() }
 
     private func listen() async -> Bool {
         var opened = false
@@ -260,9 +285,14 @@ public enum HubThread: Equatable, Sendable {
             try await loadComputers()
         case .browsersChanged:
             try await loadBrowsers()
-        // What only the Mac and phone apps show: live views, calls, effects, backgrounds and sign-ins.
-        case .signInPage, .computerCreated, .surfaceOpened,
-             .surfaceFailed, .surfaceControls, .backgroundChanged, .usersChanged, .effectWaiting, .callRinging, .callStopped,
+        case .signInPage(let id, let url):
+            // Only a web page, for a sign-in this device started.
+            if pairing.takeSignInPage(for: id, url: url) { onSignInPage?(id, url) }
+        case .backgroundChanged(let id, let background):
+            keep(background, for: id)
+        // What only the Mac and phone apps show: live views, calls and effects.
+        case .computerCreated, .surfaceOpened,
+             .surfaceFailed, .surfaceControls, .usersChanged, .effectWaiting, .callRinging, .callStopped,
              // Only a device that runs bots gets these.
              .hostedNote:
             return
@@ -274,11 +304,13 @@ public enum HubThread: Equatable, Sendable {
     public func reload() async throws {
         guard case .bots(let listed) = try await pairing.request(.bots) else { throw LinkError("The Hub sent an unexpected answer.") }
         setBots(pairing.keptPictures(listed))
+        // How far each was read, here or elsewhere, before what came meanwhile loads: a reply read on another device
+        // while this one was away is not new to anyone.
+        for bot in listed { if let upTo = bot.readUpTo { noteRead(bot.conversationID, upTo: upTo) } }
         // A Hub from before groups does not know the request; it has none to show.
         let listedGroups = (try? await listGroups()) ?? []
         let failure = await loadConversations(listed.map(\.conversationID) + listedGroups.map(\.id))
         try Task.checkCancellation()
-        for thread in threads { if let upTo = thread.readUpTo { noteRead(thread.conversationID, upTo: upTo) } }
         let kept = Set(threads.map(\.conversationID))
         for gone in conversations.keys where !kept.contains(gone) {
             conversations[gone] = nil
@@ -353,7 +385,32 @@ public enum HubThread: Equatable, Sendable {
         }
     }
 
+    /// Merges what a load brought, and tells `onArrival` of each reply new to a conversation this device had loaded
+    /// before and not read past.
     private func apply(_ pages: [LinkMessages], to conversationID: UUID) {
+        let known = conversations[conversationID].map { Set($0.map(\.id)) }
+        applyPages(pages, to: conversationID)
+        guard let known, let onArrival else { return }
+        let read = readUpTo[conversationID] ?? .distantPast
+        for message in pages.flatMap(\.messages) where !known.contains(message.id) && message.createdAt > read {
+            if case .bot = message.author { onArrival(message) } else if message.isAdminNotice, isFirstTelling(message) { onArrival(message) }
+        }
+    }
+
+    /// The admin's notices announced, by what they say, with when each was sent: one to everyone lands in each
+    /// conversation as a message of its own, sent at about the same moment, and is announced once. The Hub gives them
+    /// no ID of their own, so the same words sent minutes apart are told apart by when they were sent.
+    @ObservationIgnored private var toldNotices: [String: [Date]] = [:]
+
+    private func isFirstTelling(_ notice: LinkMessage) -> Bool {
+        let earlier = toldNotices[notice.body] ?? []
+        guard !earlier.contains(where: { abs($0.timeIntervalSince(notice.createdAt)) < 120 }) else { return false }
+        // Only the latest few of each are kept; a notice repeats rarely.
+        toldNotices[notice.body] = Array((earlier + [notice.createdAt]).suffix(8))
+        return true
+    }
+
+    private func applyPages(_ pages: [LinkMessages], to conversationID: UUID) {
         for page in pages {
             settle(page.messages)
             merge(page.messages, into: conversationID)
@@ -458,7 +515,10 @@ public enum HubThread: Equatable, Sendable {
 
     /// Shows the message at once and sends it, files first, trying again after short pauses while nothing newer has
     /// come. A message of files alone says how many, as on the Mac and phone.
-    public func send(_ text: String, files: [URL] = [], to thread: HubThread) async throws {
+    /// `interrupt` ends the turn a bot is working on, so it reads the message at once, as Send Immediately does.
+    /// `task` is one of the bot's tasks the message is about.
+    public func send(_ text: String, files: [URL] = [], to thread: HubThread, about task: UUID? = nil, interrupt: Bool = false)
+        async throws {
         let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !typed.isEmpty || !files.isEmpty else { return }
         let attached = try files.map { url in
@@ -469,7 +529,7 @@ public enum HubThread: Equatable, Sendable {
         }
         let body = !typed.isEmpty ? typed : "Sent \(files.count) attachment\(files.count == 1 ? "" : "s")"
         let message = LinkOutgoingMessage(conversationID: thread.conversationID, id: UUID(), body: body,
-                                          attachmentIDs: attached.map(\.attachment.id))
+                                          attachmentIDs: attached.map(\.attachment.id), taskID: task, interrupt: interrupt ? true : nil)
         outgoing[message.id] = Outgoing(message: message, files: attached)
         unsent[message.id] = .some(nil)
         merge([LinkMessage(id: message.id, conversationID: message.conversationID, author: .you, body: body,

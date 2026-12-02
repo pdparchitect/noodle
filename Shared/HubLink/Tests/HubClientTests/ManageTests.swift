@@ -196,3 +196,172 @@ extension ChatsTests {
         XCTAssertEqual(hubs.rows.count, 0)
     }
 }
+
+/// What Noodle for Windows takes from HubClient to stop bots, send at once and notify.
+extension ChatsTests {
+    func testStoppingABotAsksTheHub() async throws {
+        let chats = try await joinedChats()
+        try await chats.reload()
+        let bot = try XCTUnwrap(chats.listedThreads.first?.bot)
+
+        try await chats.stop(bot)
+
+        XCTAssertTrue(hub.requests.contains(.stop(botID: bot.id)))
+    }
+
+    func testSendImmediatelyAsksTheHubToInterrupt() async throws {
+        let chats = try await joinedChats()
+        try await chats.reload()
+        let thread = try XCTUnwrap(chats.listedThreads.first)
+
+        try await chats.send("Now", to: thread, interrupt: true)
+        try await chats.send("Later", to: thread)
+
+        let sent = hub.requests.compactMap { request -> LinkOutgoingMessage? in if case .send(let message) = request { message } else { nil } }
+        XCTAssertEqual(sent.map(\.interrupt), [true, nil])
+    }
+
+    func testOnlyRepliesArrivingLiveAreAnnounced() async throws {
+        hub.messages = [hub.reply("Before", at: Date(timeIntervalSince1970: 10))]
+        let chats = try await joinedChats()
+        var arrived: [String] = []
+        chats.onArrival = { arrived.append($0.body) }
+        try await chats.reload()
+        XCTAssertEqual(arrived, [], "What was there before is not new")
+
+        hub.messages.append(hub.reply("Hello", at: Date()))
+        try await chats.apply(.conversationChanged(conversationID: hub.conversationID, count: hub.messages.count))
+
+        XCTAssertEqual(arrived, ["Hello"])
+        let thread = try XCTUnwrap(chats.listedThreads.first)
+        XCTAssertTrue(chats.notifies(try XCTUnwrap(chats.messages(of: thread).last), in: thread))
+        XCTAssertFalse(chats.notifies(try XCTUnwrap(chats.messages(of: thread).first.map { var mine = $0; mine.author = .you; return mine }),
+                                      in: thread))
+    }
+
+    func testAnAdminsNoticeArrivingLiveIsAnnouncedAndNotifiesEvenInAMutedConversation() async throws {
+        let chats = try await joinedChats()
+        var arrived: [String] = []
+        chats.onArrival = { arrived.append($0.body) }
+        try await chats.reload()
+
+        hub.messages.append(LinkMessage(id: UUID(), conversationID: hub.conversationID, author: .system,
+                                        body: "From this Hub's admin: Maintenance at noon", createdAt: Date(), delivered: true))
+        try await chats.apply(.conversationChanged(conversationID: hub.conversationID, count: hub.messages.count))
+
+        XCTAssertEqual(arrived, ["From this Hub's admin: Maintenance at noon"])
+        let thread = try XCTUnwrap(chats.listedThreads.first)
+        let notice = try XCTUnwrap(chats.messages(of: thread).last)
+        XCTAssertTrue(chats.notifies(notice, in: thread))
+        let mutedGroup = HubThread.group(LinkGroup(id: UUID(), draft: LinkGroupDraft(name: "Team", botIDs: []), createdAt: Date(),
+                                                   notifications: .muted))
+        XCTAssertTrue(chats.notifies(notice, in: mutedGroup), "A notice is addressed to the person")
+    }
+
+    func testAReplyReadOnAnotherDeviceWhileAwayIsNotAnnouncedOnReconnecting() async throws {
+        let chats = try await joinedChats()
+        var arrived: [String] = []
+        chats.onArrival = { arrived.append($0.body) }
+        try await chats.reload()
+
+        // While this device slept, a reply came and was read on the phone.
+        let reply = hub.reply("Done", at: Date())
+        hub.messages.append(reply)
+        hub.readUpTo = reply.createdAt
+        try await chats.reload()
+
+        XCTAssertEqual(arrived, [])
+    }
+
+    func testASuspendedBotSaysUntilWhen() {
+        var bot = LinkBot(id: UUID(), conversationID: UUID(), draft: LinkBotDraft(name: "Blake", provider: "codex"), createdAt: Date(),
+                          phase: .working, status: "Reading")
+        XCTAssertEqual(bot.activity, "working… · Reading")
+        XCTAssertTrue(bot.isWorking)
+        bot.suspendedUntil = .distantFuture
+        XCTAssertEqual(bot.activity, "Suspended")
+    }
+}
+
+/// Joining a Hub that may run on this computer, as Noodle for Windows does.
+extension ChatsTests {
+    func testAHubReachedOverLoopbackKeepsIt() async throws {
+        let hubs = HubList(directory: directory, deviceName: "Test PC")
+
+        await hubs.joinTryingLoopback(hub.invitation.url().absoluteString)
+
+        let pairing = try XCTUnwrap(hubs.chats.first?.pairing)
+        XCTAssertEqual(pairing.hub?.deviceEndpoints, [LinkEndpoint(host: "127.0.0.1", port: hub.port)])
+    }
+
+    func testAHubReachedAnotherWayDropsLoopback() async throws {
+        // Loopback takes the port of the invitation's first address, where nothing listens; the Hub answers on IPv6.
+        var invitation = hub.invitation
+        invitation.endpoints = [LinkEndpoint(host: "127.0.0.1", port: try await Self.closedPort()), LinkEndpoint(host: "::1", port: hub.port)]
+        let hubs = HubList(directory: directory, deviceName: "Test PC")
+
+        await hubs.joinTryingLoopback(invitation.url().absoluteString)
+
+        let pairing = try XCTUnwrap(hubs.chats.first?.pairing)
+        XCTAssertEqual(pairing.endpoint, LinkEndpoint(host: "::1", port: hub.port))
+        XCTAssertEqual(pairing.hub?.deviceEndpoints, [])
+    }
+
+    /// A UDP port nothing listens on, from a Hub started and stopped again.
+    private static func closedPort() async throws -> UInt16 {
+        let other = FakeHub()
+        try await other.start()
+        defer { other.stop() }
+        return other.port
+    }
+
+    func testTheReactionsOfferedAreSixDistinctEmoji() {
+        XCTAssertEqual(HubChats.reactions.count, 6)
+        XCTAssertEqual(Set(HubChats.reactions).count, 6)
+        XCTAssertEqual(HubChats.reactions.first, "👍")
+    }
+
+    func testABotSaysWhyItIsPausedBeforeWhatItIsDoing() {
+        let pause = LinkBotPause(summary: "Paused: plan limit")
+        let bot = LinkBot(id: UUID(), conversationID: UUID(), draft: LinkBotDraft(name: "Blake", provider: "codex"), createdAt: Date(),
+                          phase: .working, status: "Reading", pause: pause)
+        XCTAssertEqual(bot.activity, "Paused: plan limit")
+        XCTAssertFalse(bot.isWorking)
+        XCTAssertNil(LinkBot(id: UUID(), conversationID: UUID(), draft: LinkBotDraft(name: "Blake", provider: "codex"), createdAt: Date()).activity)
+    }
+}
+
+/// A bot's run, as Noodle for Windows manages it.
+extension ChatsTests {
+    func testSuspendingABotShowsUntilWhenAndUnsuspendingClearsIt() async throws {
+        let chats = try await joinedChats()
+        try await chats.reload()
+        let bot = try XCTUnwrap(chats.listedThreads.first?.bot)
+        let until = Date(timeIntervalSince1970: (Date().timeIntervalSince1970 + 3600).rounded())
+
+        try await chats.setSuspended(until: until, bot)
+        XCTAssertEqual(chats.bots.first?.suspendedUntil, until)
+        XCTAssertTrue(hub.requests.contains(.suspend(LinkSuspension(id: bot.id, until: until))))
+
+        try await chats.setSuspended(until: nil, bot)
+        XCTAssertNil(chats.bots.first?.suspendedUntil)
+    }
+
+    func testOnlyYourOwnWorkingBotCanBeStoppedOnAHubThatStopsBots() async throws {
+        hub.answering = { request in
+            guard case .status = request else { return nil }
+            return .status(LinkStatus(hubName: "Studio", userName: "Ada", planName: "Default", harnesses: [], endpoints: [],
+                                      stopsBots: true))
+        }
+        let chats = try await joinedChats()
+        await chats.pairing.refresh()
+        var bot = LinkBot(id: UUID(), conversationID: UUID(), draft: LinkBotDraft(name: "Blake", provider: "codex"), createdAt: Date(),
+                          phase: .working)
+        XCTAssertTrue(chats.canStop(bot))
+        bot.owner = "Grace"
+        XCTAssertFalse(chats.canStop(bot), "A bot shared with you is its owner's to stop")
+        bot.owner = nil
+        bot.phase = .ready
+        XCTAssertFalse(chats.canStop(bot))
+    }
+}

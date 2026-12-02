@@ -2837,7 +2837,7 @@ extension HubBots {
             lines.insert(group.id)
             woken.formUnion(group.participantIDs)
         }
-        let line = "From this Hub's admin: \(text)"
+        let line = LinkMessage.adminNoticePrefix + text
         for conversation in lines { try repository.appendNotice(line, toConversation: conversation) }
         let note = Self.adminNote(text)
         for bot in woken { tell(bot, note) }
