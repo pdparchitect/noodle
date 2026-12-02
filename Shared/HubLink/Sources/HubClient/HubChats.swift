@@ -537,7 +537,7 @@ public enum HubThread: Equatable, Sendable {
         await deliver(message.id, pauses: retryPauses)
     }
 
-    static func mediaType(of url: URL) -> String {
+    public static func mediaType(of url: URL) -> String {
         #if canImport(UniformTypeIdentifiers)
         UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
         #else

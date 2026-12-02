@@ -14,3 +14,9 @@ import HubLink
 }
 
 extension HubChats: ConversationEditing {}
+
+/// What a person does in a conversation on this PC, through the runtime the app runs, as the Mac's store does it.
+@MainActor protocol ConversationActions {
+    /// Keeps the files in the conversation, then sends the message with them, waking its bots.
+    func send(_ text: String, files: [URL], to conversationID: UUID, interrupt: Bool) throws
+}
