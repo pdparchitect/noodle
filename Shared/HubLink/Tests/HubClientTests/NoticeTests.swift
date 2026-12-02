@@ -5,19 +5,39 @@ import XCTest
 
 /// Notices from the Hub's admin, as every client announces them.
 extension ChatsTests {
-    func testANoticeToEveryoneIsAnnouncedOnceThoughItLandsInEachConversation() async throws {
+    private func notice(_ words: String, at date: Date) -> LinkMessage {
+        LinkMessage(id: UUID(), conversationID: hub.conversationID, author: .system, body: "From this Hub's admin: " + words,
+                    createdAt: date, delivered: true)
+    }
+
+    /// The notices announced as `messages` arrive together, as after time away.
+    private func announced(_ messages: [LinkMessage]) async throws -> [String] {
         let chats = try await joinedChats()
         var arrived: [String] = []
         chats.onArrival = { arrived.append($0.body) }
         try await chats.reload()
+        hub.messages.append(contentsOf: messages)
+        try await chats.apply(.conversationChanged(conversationID: hub.conversationID, count: hub.messages.count))
+        return arrived
+    }
 
-        // A notice to everyone lands in each conversation as a message of its own, saying the same.
-        for _ in 0..<2 {
-            hub.messages.append(LinkMessage(id: UUID(), conversationID: hub.conversationID, author: .system,
-                                            body: "From this Hub's admin: Restarting at noon", createdAt: Date(), delivered: true))
-            try await chats.apply(.conversationChanged(conversationID: hub.conversationID, count: hub.messages.count))
-        }
-
+    func testANoticeToEveryoneIsAnnouncedOnceThoughItLandsInEachConversation() async throws {
+        // A notice to everyone lands in each conversation as a message of its own, saying the same at the same moment.
+        let now = Date()
+        let arrived = try await announced([notice("Restarting at noon", at: now), notice("Restarting at noon", at: now.addingTimeInterval(1))])
         XCTAssertEqual(arrived, ["From this Hub's admin: Restarting at noon"])
+    }
+
+    func testADifferentNoticeInTheSameBurstIsAnnouncedToo() async throws {
+        let now = Date()
+        let arrived = try await announced([notice("Restarting at noon", at: now), notice("Back at one", at: now)])
+        XCTAssertEqual(arrived, ["From this Hub's admin: Restarting at noon", "From this Hub's admin: Back at one"])
+    }
+
+    func testTheSameWordsSentAgainLaterAreAnnouncedAgainEvenWhenTheyArriveTogether() async throws {
+        let now = Date()
+        let arrived = try await announced([notice("Restarting at noon", at: now.addingTimeInterval(-600)),
+                                           notice("Restarting at noon", at: now)])
+        XCTAssertEqual(arrived.count, 2)
     }
 }

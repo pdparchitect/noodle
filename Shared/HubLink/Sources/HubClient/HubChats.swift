@@ -387,14 +387,16 @@ public enum HubThread: Equatable, Sendable {
         }
     }
 
-    /// The admin's notices announced lately, by what they say: one to everyone lands in each conversation as a message
-    /// of its own, and is announced once. The Hub gives them no ID of their own.
-    @ObservationIgnored private var toldNotices: [String: Date] = [:]
+    /// The admin's notices announced, by what they say, with when each was sent: one to everyone lands in each
+    /// conversation as a message of its own, sent at about the same moment, and is announced once. The Hub gives them
+    /// no ID of their own, so the same words sent minutes apart are told apart by when they were sent.
+    @ObservationIgnored private var toldNotices: [String: [Date]] = [:]
 
-    private func isFirstTelling(_ notice: LinkMessage, now: Date = Date()) -> Bool {
-        toldNotices = toldNotices.filter { now.timeIntervalSince($0.value) < 120 }
-        guard toldNotices[notice.body] == nil else { return false }
-        toldNotices[notice.body] = now
+    private func isFirstTelling(_ notice: LinkMessage) -> Bool {
+        let earlier = toldNotices[notice.body] ?? []
+        guard !earlier.contains(where: { abs($0.timeIntervalSince(notice.createdAt)) < 120 }) else { return false }
+        // Only the latest few of each are kept; a notice repeats rarely.
+        toldNotices[notice.body] = Array((earlier + [notice.createdAt]).suffix(8))
         return true
     }
 
