@@ -2270,6 +2270,12 @@ public struct LinkInvitation: Codable, Equatable, Sendable {
         self.expires = expires
     }
 
+    /// This computer's loopback at the port the Hub listens on, for a client joining a Hub on the same computer:
+    /// the invitation lists only the Hub's network addresses.
+    public var loopbackEndpoint: LinkEndpoint {
+        LinkEndpoint(host: "127.0.0.1", port: endpoints.first?.port ?? LinkEndpoint.defaultPort)
+    }
+
     /// What the joining device connects as, until it has paired its own key.
     public func joinIdentity() throws -> LinkIdentity {
         LinkIdentity(privateKey: try P256.Signing.PrivateKey(rawRepresentation: joinKey))

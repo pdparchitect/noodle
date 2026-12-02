@@ -562,16 +562,6 @@ struct Command {
         return (fieldTop + (at - visible.startIndex), min(column, width))
     }
 
-    static func phaseName(_ phase: LinkBotPhase) -> String {
-        switch phase {
-        case .offline: "offline"
-        case .starting: "starting"
-        case .ready: "ready"
-        case .working: "working…"
-        case .failed: "needs a kick"
-        }
-    }
-
     /// The bot or group on screen, its Hub and what its bot is doing, then the others waiting to be read; or the
     /// form being filled in; or a notice for a while.
     private func statusLine(_ listed: [HubList.Row], _ row: HubList.Row?) -> String {
@@ -589,7 +579,7 @@ struct Command {
         switch row.thread {
         case .bot(let bot):
             if let owner = bot.owner { parts.append("\(owner)'s bot") }
-            if let pause = bot.pause { parts.append(pause.shown()) } else { parts += [bot.phase.map(Self.phaseName), bot.status].compactMap { $0 } }
+            if let activity = bot.activity { parts.append(activity) }
         case .group(let group):
             parts.append(row.chats.members(of: group).map(\.draft.name).joined(separator: ", "))
         }
