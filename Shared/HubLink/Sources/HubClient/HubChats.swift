@@ -101,6 +101,10 @@ public enum HubThread: Equatable, Sendable {
     /// Called with each bot's message, and each notice from the Hub's admin, as it arrives live: not those already
     /// here when a conversation first loads, nor earlier pages, nor what was read on another device.
     @ObservationIgnored public var onArrival: ((LinkMessage) -> Void)?
+    /// Called with a sign-in page this device asked for, to open in the browser.
+    @ObservationIgnored public var onSignInPage: ((UUID, URL) -> Void)?
+    /// When the person said they would be back, and their note, if they are away.
+    public internal(set) var ownerAway: LinkOwnerAway?
     /// The conversation on screen, which loads first when everything syncs.
     @ObservationIgnored public var shownConversation: UUID?
     /// Where the next page of each conversation starts: it stops at a message the bot has not taken yet, so that
@@ -263,8 +267,11 @@ public enum HubThread: Equatable, Sendable {
             try await loadComputers()
         case .browsersChanged:
             try await loadBrowsers()
-        // What only the Mac and phone apps show: live views, calls, effects, backgrounds and sign-ins.
-        case .signInPage, .computerCreated, .surfaceOpened,
+        case .signInPage(let id, let url):
+            // Only a web page, for a sign-in this device started.
+            if pairing.takeSignInPage(for: id, url: url) { onSignInPage?(id, url) }
+        // What only the Mac and phone apps show: live views, calls, effects and backgrounds.
+        case .computerCreated, .surfaceOpened,
              .surfaceFailed, .surfaceControls, .backgroundChanged, .usersChanged, .effectWaiting, .callRinging, .callStopped,
              // Only a device that runs bots gets these.
              .hostedNote:
@@ -476,7 +483,9 @@ public enum HubThread: Equatable, Sendable {
     /// Shows the message at once and sends it, files first, trying again after short pauses while nothing newer has
     /// come. A message of files alone says how many, as on the Mac and phone.
     /// `interrupt` ends the turn a bot is working on, so it reads the message at once, as Send Immediately does.
-    public func send(_ text: String, files: [URL] = [], to thread: HubThread, interrupt: Bool = false) async throws {
+    /// `task` is one of the bot's tasks the message is about.
+    public func send(_ text: String, files: [URL] = [], to thread: HubThread, about task: UUID? = nil, interrupt: Bool = false)
+        async throws {
         let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !typed.isEmpty || !files.isEmpty else { return }
         let attached = try files.map { url in
@@ -487,7 +496,7 @@ public enum HubThread: Equatable, Sendable {
         }
         let body = !typed.isEmpty ? typed : "Sent \(files.count) attachment\(files.count == 1 ? "" : "s")"
         let message = LinkOutgoingMessage(conversationID: thread.conversationID, id: UUID(), body: body,
-                                          attachmentIDs: attached.map(\.attachment.id), interrupt: interrupt ? true : nil)
+                                          attachmentIDs: attached.map(\.attachment.id), taskID: task, interrupt: interrupt ? true : nil)
         outgoing[message.id] = Outgoing(message: message, files: attached)
         unsent[message.id] = .some(nil)
         merge([LinkMessage(id: message.id, conversationID: message.conversationID, author: .you, body: body,

@@ -700,6 +700,9 @@ public struct LinkOwnerAway: Codable, Equatable, Sendable {
     public let until: Date
     public let note: String
 
+    /// How many hours away a person is offered, as the Mac's Set Away offers them.
+    public static let hours = [1, 4, 8, 12]
+
     public init(until: Date, note: String) {
         self.until = until
         self.note = note
@@ -1138,6 +1141,14 @@ public struct LinkToolPreset: Codable, Equatable, Identifiable, Sendable {
         self.endpoint = endpoint
         self.badge = badge
         self.icon = icon
+    }
+}
+
+extension LinkConnectionDraft {
+    /// A new connection to a service the Hub offers: its name and address, its summary as the description and its
+    /// instructions as they are.
+    public init(preset: LinkToolPreset) {
+        self.init(name: preset.name, endpoint: preset.endpoint, description: preset.summary, instructions: preset.instructions)
     }
 }
 

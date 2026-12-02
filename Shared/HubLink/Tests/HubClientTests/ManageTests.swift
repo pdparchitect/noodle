@@ -337,7 +337,7 @@ extension ChatsTests {
         let chats = try await joinedChats()
         try await chats.reload()
         let bot = try XCTUnwrap(chats.listedThreads.first?.bot)
-        let until = Date(timeIntervalSinceNow: 3600)
+        let until = Date(timeIntervalSince1970: (Date().timeIntervalSince1970 + 3600).rounded())
 
         try await chats.setSuspended(until: until, bot)
         XCTAssertEqual(chats.bots.first?.suspendedUntil, until)
