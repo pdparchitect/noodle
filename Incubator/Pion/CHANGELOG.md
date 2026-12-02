@@ -4,6 +4,8 @@
 
 ### Added
 
+- The member picker shows each agent’s public description below its name, with its location beside the name when available.
+
 - Adapter failures are recorded in the system log, with the operation and failure category. Google Workspace audit watch failures also identify the affected feed.
 
 - Right-click a tool in the Mac sidebar to edit or remove its connection.
