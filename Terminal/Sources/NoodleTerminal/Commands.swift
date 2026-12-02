@@ -1,4 +1,5 @@
 import Foundation
+import HubClient
 import HubLink
 import TerminalCore
 import TerminalScreen
@@ -155,10 +156,10 @@ extension App {
     static let reactions = ["👍", "❤️", "😂", "🎉", "👀", "❓"]
 
     /// A row's key as a list item's ID.
-    static func itemID(_ key: TerminalHubs.Row.Key) -> String { "\(UInt(bitPattern: key.hub.hashValue))/\(key.thread)" }
+    static func itemID(_ key: HubList.Row.Key) -> String { "\(UInt(bitPattern: key.hub.hashValue))/\(key.thread)" }
 
     /// The bot on screen, when it is the person's own to change.
-    var ownedBot: (row: TerminalHubs.Row, bot: LinkBot)? {
+    var ownedBot: (row: HubList.Row, bot: LinkBot)? {
         guard let row, let bot = row.thread.bot, bot.owner == nil else { return nil }
         return (row, bot)
     }
@@ -171,7 +172,7 @@ extension App {
     }
 
     /// What a list says about a bot or group: unread, pinned, when it last moved, its Hub, and what it is.
-    private func detail(of row: TerminalHubs.Row) -> String {
+    private func detail(of row: HubList.Row) -> String {
         let chats = row.chats, thread = row.thread
         return [chats.countsAsUnread(thread) ? "unread" : nil, thread.pinnedAt != nil ? "pinned" : nil,
                 SidebarTimestamp.text(for: chats.recency(of: thread)), hubs.chats.count > 1 ? chats.hubName : nil,
@@ -217,7 +218,7 @@ extension App {
     }
 
     /// Opens the conversation a message found is in, loading earlier messages until it is there, and chooses it.
-    private func show(_ found: TerminalHubs.MessageMatch) async {
+    private func show(_ found: HubList.MessageMatch) async {
         open(found.row)
         let chats = found.row.chats, thread = found.row.thread, id = found.match.messageID
         var pages = 0
@@ -268,8 +269,8 @@ extension App {
 
     private func showArchived() {
         Task {
-            let archived: @MainActor () -> [TerminalHubs.Row] = { [self] in
-                hubs.chats.flatMap { chats in chats.archivedThreads.map { TerminalHubs.Row(chats: chats, thread: $0) } }
+            let archived: @MainActor () -> [HubList.Row] = { [self] in
+                hubs.chats.flatMap { chats in chats.archivedThreads.map { HubList.Row(chats: chats, thread: $0) } }
             }
             guard let item = await choose("archived bots and groups", verb: "brings back", { [self] in
                 archived().map { Picker.Item(id: Self.itemID($0.id), label: $0.thread.name, detail: Self.kind(of: $0, among: hubs)) }
@@ -318,7 +319,7 @@ extension App {
     // MARK: Messages
 
     /// The message a command acts on: the one chosen, or else the newest that suits it, or the newest.
-    private func target(_ suits: (LinkMessage) -> Bool = { _ in true }) -> (row: TerminalHubs.Row, message: LinkMessage)? {
+    private func target(_ suits: (LinkMessage) -> Bool = { _ in true }) -> (row: HubList.Row, message: LinkMessage)? {
         guard let row else { return nil }
         let messages = row.chats.messages(of: row.thread)
         if let selected, let message = messages.first(where: { $0.id == selected }) { return (row, message) }
@@ -393,7 +394,7 @@ extension App {
                 case .file(let file):
                     tell("Downloading \(file.filename)…")
                     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Noodle Terminal/\(message.id)", isDirectory: true)
-                    let downloaded = try await row.chats.download(file, of: message, into: folder)
+                    let downloaded = try await row.chats.download(file, of: message, into: folder, by: HubList.terminalAppName)
                     guard try DownloadedAttachment.canOpen(downloaded) else {
                         try Desktop.reveal(downloaded)
                         tell("This attachment can run code. Showed it in its folder.")
@@ -428,7 +429,7 @@ extension App {
                 tell("Downloading \(file.filename)…")
                 let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
                     ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads", isDirectory: true)
-                let saved = try await row.chats.download(file, of: message, into: downloads)
+                let saved = try await row.chats.download(file, of: message, into: downloads, by: HubList.terminalAppName)
                 tell("Saved to \(saved.path)")
             } catch {
                 tell(error.localizedDescription)

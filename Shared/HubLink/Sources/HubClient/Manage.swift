@@ -247,12 +247,13 @@ extension HubChats {
     // MARK: Files
 
     /// Saves a message's file from the Hub into `folder`, under a name no other file there has, and returns where.
-    public func download(_ attachment: LinkAttachment, of message: LinkMessage, into folder: URL) async throws -> URL {
+    /// The file is marked as downloaded by `app`, as the system shows it.
+    public func download(_ attachment: LinkAttachment, of message: LinkMessage, into folder: URL, by app: String) async throws -> URL {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let destination = Self.freeName(for: attachment.filename, in: folder)
         do {
             try await pairing.download(attachment, from: message.conversationID, to: destination)
-            try DownloadedAttachment.mark(destination, by: "Noodle Terminal")
+            try DownloadedAttachment.mark(destination, by: app)
         } catch {
             try? FileManager.default.removeItem(at: destination)
             throw error

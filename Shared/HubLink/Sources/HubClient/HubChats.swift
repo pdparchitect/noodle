@@ -76,7 +76,7 @@ public enum HubThread: Equatable, Sendable {
     }
 }
 
-/// One Hub's bots, groups and conversations, as this terminal last heard them. Nothing is kept on disk but the
+/// One Hub's bots, groups and conversations, as this device last heard them. Nothing is kept on disk but the
 /// pairing itself: each launch asks the Hub again, as a window onto it.
 @MainActor @Observable public final class HubChats: Identifiable {
     public let pairing: HubPairing
@@ -86,7 +86,7 @@ public enum HubThread: Equatable, Sendable {
     public internal(set) var connections: [LinkConnection] = []
     public internal(set) var computers: [LinkComputer] = []
     public internal(set) var browsers: [LinkBrowser] = []
-    /// Each conversation's messages this terminal has, oldest first.
+    /// Each conversation's messages this device has, oldest first.
     public internal(set) var conversations: [UUID: [LinkMessage]] = [:]
     /// Where the earliest message here sits in each conversation; above zero, earlier ones wait on the Hub.
     public private(set) var start: [UUID: Int] = [:]
@@ -213,7 +213,7 @@ public enum HubThread: Equatable, Sendable {
         return opened
     }
 
-    /// Loads what changed while this terminal was not listening, trying again until the Hub answers.
+    /// Loads what changed while this device was not listening, trying again until the Hub answers.
     private func catchUp() async {
         var backoff = Backoff()
         while !Task.isCancelled {
@@ -551,7 +551,7 @@ public enum HubThread: Equatable, Sendable {
     // MARK: Search
 
     /// Each message in the person's conversations on this Hub that says the term, newest first. The Hub
-    /// searches, so it finds what this terminal has not fetched.
+    /// searches, so it finds what this device has not fetched.
     public func searchMessages(_ search: ConversationSearch) async throws -> [LinkMessageMatch] {
         guard case .messageMatches(let matches) = try await pairing.request(.searchMessages(LinkMessageSearch(term: search.term))) else {
             throw LinkError("The Hub sent an unexpected answer.")
