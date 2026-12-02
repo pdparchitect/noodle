@@ -21,7 +21,13 @@ import WinSDK
         let configuration = try ServerConfiguration(yaml: """
         name: Test Server
         data: \(root.path)
-        address: hub.example.com
+        network:
+          bindings:
+            - interface: all
+              port: 38415
+          addresses:
+            - host: hub.example.com
+              port: 38415
         """)
         hub = try ServerHub(configuration: configuration, listen: { _, _, _, _ in throw LinkError("not listening") })
         try hub.add("Ada")
@@ -54,7 +60,7 @@ import WinSDK
         XCTAssertEqual(invitation.userName, "Ada")
         XCTAssertEqual(invitation.hubName, "Test Server")
         XCTAssertEqual(invitation.hubKey, hub.link.key)
-        XCTAssertTrue(invitation.endpoints.contains(LinkEndpoint(host: "hub.example.com", port: 38_415)), "\(invitation.endpoints)")
+        XCTAssertTrue(invitation.endpoints.isEmpty, "No addresses before the listener starts")
     }
 
     func testOnlyTheServersOwnAccountCanAsk() throws {

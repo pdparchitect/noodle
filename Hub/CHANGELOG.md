@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Stopping the Hub during listener startup keeps its listeners stopped. Turning off **Open Port on Router** still requests removal of the last mapping after a failed renewal.
 - Harness restarts wait for the previous runtime to stop. New Session preserves the saved session if shutdown fails, and edits made during a switch apply to the next start.
 - A paused fallback retries when its own usage returns. Returning to the primary harness preserves safety stops and pauses that need session recovery.
 

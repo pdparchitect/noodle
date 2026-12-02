@@ -8,6 +8,7 @@ All notable changes to Noodle are documented here, following
 
 ### Added
 
+- Noodle Server has explicit network bindings by interface name or IP, multiple ports, additional advertised addresses and optional router port forwarding per binding. Without network settings it accepts only localhost connections.
 - Right-click a tool in the Mac sidebar to edit or remove its connection.
 
 - **Settings › General** lists every group with a Notifications choice of its own, with where it is kept (This Mac or the Hub's name), and lets you change each one there. **Reset All to Default** puts them all back on the default, on this Mac and on the Hubs you joined. With none, it says "Every group uses the default."
@@ -16,6 +17,7 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- Turning off router port forwarding still asks the router to remove its last mapping after a failed renewal. Stopping a Hub while its listeners start keeps them stopped.
 - Harness restarts wait for the previous runtime to stop. New Session preserves the saved session if shutdown fails, and edits made during a switch apply to the next start.
 - A paused fallback retries when its own usage returns. Returning to the primary harness preserves safety stops and pauses that need session recovery.
 

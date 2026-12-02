@@ -95,9 +95,8 @@ import XCTest
     }
     #endif
 
-    /// An invitation names only addresses other computers can reach: never loopback, which a device on the server's
-    /// own computer adds for itself.
-    func testInvitationsNeverNameLoopback() throws {
+    /// No address is advertised until all configured listeners have started successfully.
+    func testAnUnstartedServerAdvertisesNoAddresses() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("noodled-\(UUID())")
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let configuration = try ServerConfiguration(yaml: "data: \(root.appendingPathComponent("Data").path)\n")
@@ -115,7 +114,7 @@ import XCTest
 
         let invitation = hub.link.invite(ada)
 
-        XCTAssertFalse(invitation.endpoints.contains(where: isLoopback), "\(invitation.endpoints)")
+        XCTAssertTrue(invitation.endpoints.isEmpty, "\(invitation.endpoints)")
         XCTAssertFalse(ServerAddresses.local(port: configuration.port).contains(where: isLoopback))
     }
 

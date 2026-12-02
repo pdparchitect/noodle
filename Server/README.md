@@ -32,7 +32,7 @@ sudo noodled/noodled setup
 ```
 
 Setup checks the machine and offers to install what is missing: bubblewrap, msquic, and Claude
-Code or Codex. It asks what to call the server, how devices away from home reach it, and your
+Code or Codex. It asks what to call the server, which interface or IP accepts devices, how devices away from home reach it, and your
 name; writes the configuration; installs the service; signs the server in to each harness; starts
 it; and prints a link and QR code that pair your first device. It asks before every change. Run
 it again on a server already set up and it keeps your configuration, or moves it aside with the
@@ -128,6 +128,54 @@ noodlectl check
 
 It lists every mistake with where it is in the file, and the logins nobody has signed in to yet.
 
+## Network access
+
+Without a `network` section, only programs on the server itself can connect, through
+`127.0.0.1` and `::1` on UDP port 38415. Invitations contain only loopback addresses, and
+the server does not ask the router to forward a port. `noodlectl` still works through
+its local socket, and bots can still use external services.
+
+To accept other devices, specify every binding explicitly:
+
+```yaml
+network:
+  bindings:
+    - interface: enp3s0
+      port: 38415
+      open-router-port: false
+    - interface: tailscale0
+      port: 39000
+      open-router-port: false
+  addresses:
+    - host: noodle.example.com
+      port: 38415
+```
+
+Each `interface` accepts an interface name, an assigned IPv4 or IPv6 address, or `all`.
+An interface name selects its eligible IPv4 and IPv6 addresses; an IP selects only that
+address. Quote IPv6 addresses, such as `interface: "fd00::20"`, and names containing
+spaces, such as `interface: "Ethernet 2"` on Windows. Link-local addresses are omitted.
+To accept connections on every interface, use one binding with `interface: all`.
+Do not combine overlapping bindings on the same port.
+
+The server advertises the selected addresses and ports to clients. `addresses` adds
+hostnames or IPs, each with its own port; it does not make the server listen there.
+Choose a reachable address when devices connect from outside your network.
+
+`open-router-port` defaults to `false`. Set it to `true` on the binding whose UDP port
+the router should forward. It needs an IPv4 route through that interface. With `all`,
+it uses the default router. The server keeps the forwarding renewed and asks the router
+to remove it when it stops. A refusal is logged and retried while local connections
+remain available. Firewall rules on the machine remain under your control.
+
+An unavailable interface, an unassigned IP or overlapping bindings prevents the server
+from listening; it never falls back to `all`. Restart after changing bindings or the
+addresses assigned to a selected interface. Use `noodlectl check` before restarting.
+
+The former top-level `port` and `address` settings are no longer accepted. Move them into
+`network.bindings` and `network.addresses` before upgrading. Setup asks which interface
+to use, defaults to localhost, and writes an explicit binding with router forwarding off.
+
 ## Signing in
 
 Sign the server in to each harness, and to each profile, as the `noodled` account:
@@ -203,8 +251,9 @@ someone the same ID wherever you set them up.
 draws the link's QR code, which Noodle on a phone can scan; `--png ada.png` saves it as a picture
 to send. On a Mac, Ada chooses **Join** under Noodle Hubs in **Settings → Hub** and pastes the link.
 
-Devices on the server's network find it by themselves. For devices away from it, forward UDP
-port 38415 to the server and set `address` in the file to the name or address they can reach.
+Devices use the addresses in their invitation. To accept them from another machine,
+configure [network access](#network-access). For devices away from home, enable router
+forwarding or forward the UDP port yourself, and add the hostname and port they can reach.
 
 ## Managing people's bots
 
@@ -373,7 +422,8 @@ cd "$env:LOCALAPPDATA\Programs\Noodle Server"
 .\noodled run
 ```
 
-Devices reach the server on UDP port 38415. To let them through Windows Firewall, run this once in
+After configuring network access, devices use the UDP ports you selected. For port 38415,
+to let them through Windows Firewall, run this once in
 PowerShell opened as administrator:
 
 ```

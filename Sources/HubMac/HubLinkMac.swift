@@ -12,12 +12,13 @@ extension HubLinkService {
                             browsers: (any HubBrowsing)? = nil,
                             port: UInt16 = LinkEndpoint.defaultPort, router: (any RouterPortMapper)? = nil,
                             routerChecks: RouterChecks = .standard,
+                            networkPolicy: LinkNetwork? = nil,
                             localEndpoints: @escaping (UInt16) -> [LinkEndpoint] = LinkEndpoint.local(port:),
                             now: @escaping () -> Date = Date.init, pushes: (any HubPushPublisher)? = nil, pushDelay: Duration = .seconds(2),
                             callPushes: (any CallPushTransport)? = nil, callPushLog: ((String) -> Void)? = nil) {
         self.init(hubName: hubName, directory: directory, access: access, profiles: profiles, bots: bots, connections: connections,
                   computers: computers, browsers: browsers, port: port, listen: LinkServer.listen, network: PathNetworkWatcher(),
-                  router: router, routerChecks: routerChecks, localEndpoints: localEndpoints, now: now, pushes: pushes,
+                  router: router, routerChecks: routerChecks, networkPolicy: networkPolicy, localEndpoints: localEndpoints, now: now, pushes: pushes,
                   pushDelay: pushDelay, callPushes: callPushes, callPushLog: callPushLog)
     }
 }

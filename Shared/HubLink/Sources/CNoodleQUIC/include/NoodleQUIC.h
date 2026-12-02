@@ -31,6 +31,9 @@ typedef struct {
 /// `key` are PEM files.
 nq_listener *nq_listen(const char *certificate, const char *key, uint16_t port, uint16_t idle_seconds,
                        nq_callbacks callbacks, char *error, size_t error_length);
+/// `host` is a numeric local IP, or NULL for an explicitly requested wildcard binding.
+nq_listener *nq_listen_at(const char *certificate, const char *key, const char *host, uint16_t port, uint16_t idle_seconds,
+                         nq_callbacks callbacks, char *error, size_t error_length);
 uint16_t nq_listener_port(nq_listener *listener);
 /// Stops taking connections and closes the ones open, then frees the listener.
 void nq_listener_close(nq_listener *listener);

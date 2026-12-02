@@ -16,34 +16,11 @@ extension LinkEndpoint {
         if let name = SCDynamicStoreCopyLocalHostName(nil) as String?, !name.isEmpty {
             hosts.append("\(name).local")
         }
-        var ipv4: [String] = [], ipv6: [String] = []
-        var list: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&list) == 0, let first = list else { return hosts.map { LinkEndpoint(host: $0, port: port) } }
-        defer { freeifaddrs(list) }
-        for pointer in sequence(first: first, next: { $0.pointee.ifa_next }) {
-            let entry = pointer.pointee
-            let flags = Int32(entry.ifa_flags)
-            guard flags & IFF_UP != 0, flags & IFF_RUNNING != 0, flags & IFF_LOOPBACK == 0,
-                  let address = entry.ifa_addr else { continue }
-            switch Int32(address.pointee.sa_family) {
-            case AF_INET:
-                var value = address.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr }
-                var buffer = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
-                guard inet_ntop(AF_INET, &value, &buffer, socklen_t(buffer.count)) != nil else { continue }
-                let text = String(cString: buffer)
-                guard !text.hasPrefix("169.254.") else { continue }
-                ipv4.append(text)
-                if let name = tailnetName(of: text, resolve: cachedReverseLookup) { hosts.append(name) }
-            case AF_INET6:
-                var value = address.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { $0.pointee.sin6_addr }
-                // Link-local addresses need an interface to be usable, and temporary ones rotate.
-                let bytes = withUnsafeBytes(of: value) { Array($0) }
-                guard !(bytes[0] == 0xFE && bytes[1] & 0xC0 == 0x80) else { continue }
-                var buffer = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
-                guard inet_ntop(AF_INET6, &value, &buffer, socklen_t(buffer.count)) != nil else { continue }
-                ipv6.append(String(cString: buffer))
-            default: continue
-            }
+        let addresses = LinkInterfaceAddress.system().filter { !$0.isLoopback }
+        let ipv4 = addresses.filter { !$0.address.contains(":") }.map(\.address)
+        let ipv6 = addresses.filter { $0.address.contains(":") }.map(\.address)
+        for address in ipv4 {
+            if let name = tailnetName(of: address, resolve: cachedReverseLookup) { hosts.append(name) }
         }
         var seen = Set<String>()
         return (hosts + ipv4 + ipv6).filter { seen.insert($0).inserted }.map { LinkEndpoint(host: $0, port: port) }

@@ -6,6 +6,7 @@ import Darwin
 import WinSDK
 #endif
 import Foundation
+import HubWire
 import NoodleCore
 
 /// Who `noodled setup` talks to: it says what it does and asks before doing anything.
@@ -206,6 +207,7 @@ public struct ServerSetup {
         }
 
         let name = conversation.ask("What should devices call this server?", default: system.hostName())
+        let interface = conversation.ask("Which interface or IP should accept devices? Use all for every interface, or 127.0.0.1 for this machine only.", default: "127.0.0.1")
         let address = conversation.ask("How do devices away from this network reach it, such as a domain name? Leave it empty for none.",
                                        default: "")
         var harnesses: [(HarnessProvider, String)] = []
@@ -238,7 +240,7 @@ public struct ServerSetup {
             admin = conversation.ask("Your name, as the server's admin:", default: nil).trimmingCharacters(in: .whitespaces)
         }
 
-        let text = Self.yaml(name: name, address: address, harnesses: harnesses)
+        let text = Self.yaml(name: name, address: address, harnesses: harnesses, interface: interface)
         let configuration = try ServerConfiguration(yaml: text)
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(text.utf8).write(to: file)
@@ -256,13 +258,18 @@ public struct ServerSetup {
     }
 
     /// A first file: the harnesses found, and one plan lending all of them, which the admin is put on.
-    static func yaml(name: String, address: String, harnesses: [(HarnessProvider, String)]) -> String {
+    static func yaml(name: String, address: String, harnesses: [(HarnessProvider, String)], interface: String = "127.0.0.1") -> String {
         var lines = ["# Noodle Server's configuration, written by noodled setup. After changing it, run",
                      "# `noodlectl check`, then `sudo systemctl restart noodled`. The README explains every setting.", "",
                      "name: \(quoted(name))",
                      // The system service's own places, whoever runs setup: the service runs as noodled.
                      "data: \(ServerService.data)", "socket: \(ServerService.socket)"]
-        if !address.isEmpty { lines.append("address: \(quoted(address))") }
+        lines += ["network:", "  bindings:", "    - interface: \(quoted(interface))", "      port: 38415", "      open-router-port: false"]
+        if !address.isEmpty {
+            let endpoint = LinkEndpoint(text: address, defaultPort: LinkEndpoint.defaultPort)
+                ?? LinkEndpoint(host: address, port: LinkEndpoint.defaultPort)
+            lines += ["  addresses:", "    - host: \(quoted(endpoint.host))", "      port: \(endpoint.port)"]
+        }
         lines += ["", "harnesses:"] + harnesses.map { "  \($0.0.rawValue): \(quoted($0.1))" }
         lines += ["", "plans:", "  Everyone:", "    harnesses: [\(harnesses.map(\.0.rawValue).joined(separator: ", "))]", ""]
         return lines.joined(separator: "\n")

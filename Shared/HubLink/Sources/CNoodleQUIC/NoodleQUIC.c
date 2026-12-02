@@ -351,6 +351,23 @@ static HQUIC configuration(const char *certificate, const char *key, uint16_t id
 
 nq_listener *nq_listen(const char *certificate, const char *key, uint16_t port, uint16_t idle_seconds,
                        nq_callbacks callbacks, char *error, size_t error_length) {
+    return nq_listen_at(certificate, key, NULL, port, idle_seconds, callbacks, error, error_length);
+}
+
+nq_listener *nq_listen_at(const char *certificate, const char *key, const char *host, uint16_t port, uint16_t idle_seconds,
+                         nq_callbacks callbacks, char *error, size_t error_length) {
+    QUIC_ADDR address = {0};
+    if (host) {
+        if (inet_pton(AF_INET, host, &address.Ipv4.sin_addr) == 1) QuicAddrSetFamily(&address, QUIC_ADDRESS_FAMILY_INET);
+        else if (inet_pton(AF_INET6, host, &address.Ipv6.sin6_addr) == 1) QuicAddrSetFamily(&address, QUIC_ADDRESS_FAMILY_INET6);
+        else {
+            snprintf(error, error_length, "The local binding address is not a numeric IP address.");
+            return NULL;
+        }
+    } else {
+        QuicAddrSetFamily(&address, QUIC_ADDRESS_FAMILY_UNSPEC);
+    }
+    QuicAddrSetPort(&address, port);
     if (!ready(error, error_length)) return NULL;
     nq_listener *listener = calloc(1, sizeof *listener);
     listener->callbacks = callbacks;
@@ -363,9 +380,6 @@ nq_listener *nq_listen(const char *certificate, const char *key, uint16_t port, 
         return NULL;
     }
     QUIC_STATUS status = api->ListenerOpen(registration, listener_callback, listener, &listener->handle);
-    QUIC_ADDR address = {0};
-    QuicAddrSetFamily(&address, QUIC_ADDRESS_FAMILY_UNSPEC);
-    QuicAddrSetPort(&address, port);
     if (QUIC_SUCCEEDED(status)) status = api->ListenerStart(listener->handle, &alpn, 1, &address);
     if (QUIC_FAILED(status)) {
 #ifdef _WIN32

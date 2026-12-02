@@ -5,6 +5,16 @@ import XCTest
 /// `noodled setup`: it checks the machine, asks a few questions, writes the file and starts the server,
 /// doing exactly what the README's manual route does.
 final class ServerSetupTests: XCTestCase {
+    func testSetupWritesExplicitBindingsWithRouterMappingOff() throws {
+        for interface in ["127.0.0.1", "all", "192.168.1.20", "Ethernet 2"] {
+            let yaml = ServerSetup.yaml(name: "Test", address: "hub.example.com:443", harnesses: [], interface: interface)
+            let configuration = try ServerConfiguration(yaml: yaml)
+            XCTAssertEqual(configuration.network.bindings.first?.interface, interface)
+            XCTAssertEqual(configuration.network.bindings.first?.openRouterPort, false)
+            XCTAssertEqual(configuration.network.addresses.first?.host, "hub.example.com")
+            XCTAssertEqual(configuration.network.addresses.first?.port, 443)
+        }
+    }
     /// Answers given in order, and everything setup said, ran and wrote.
     private final class Machine: SetupConversation, SetupSystem, @unchecked Sendable {
         var answers: [String]
@@ -31,6 +41,7 @@ final class ServerSetupTests: XCTestCase {
         func say(_ text: String) { said.append(text) }
         func ask(_ question: String, default value: String?) -> String {
             said.append(question)
+            if question.hasPrefix("Which interface or IP") { return "all" }
             let answer = answers.isEmpty ? "" : answers.removeFirst()
             return answer.isEmpty ? value ?? "" : answer
         }
@@ -133,7 +144,7 @@ final class ServerSetupTests: XCTestCase {
 
         let configuration = try ServerConfiguration(contentsOf: paths().configuration)
         XCTAssertEqual(configuration.name, "studio")
-        XCTAssertEqual(configuration.address, "noodle.example.com")
+        XCTAssertEqual(configuration.network.addresses.first?.host, "noodle.example.com")
         XCTAssertEqual(configuration.harnesses, [.claudeCode: "/usr/local/bin/claude", .codex: "/usr/local/bin/codex"])
         XCTAssertFalse(try String(contentsOf: paths().configuration, encoding: .utf8).contains("users:"), "People are not in the file")
         XCTAssertEqual(configuration.problems(isProgram: { _ in true }), [])

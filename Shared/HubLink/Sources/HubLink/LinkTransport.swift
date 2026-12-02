@@ -237,7 +237,9 @@ public final class LinkServer: LinkListening, @unchecked Sendable {
 
     public typealias Handler = @Sendable (LinkPublicKey, Data) async -> LinkReply
 
-    private let listener: NWListener
+    private var listener: NWListener?
+    let parameters: NWParameters
+    private let requestedPort: NWEndpoint.Port
     private let admits: @Sendable (LinkPublicKey) -> Bool
     private let handler: Handler
     private let lock = NSLock()
@@ -247,13 +249,22 @@ public final class LinkServer: LinkListening, @unchecked Sendable {
     public init(identity: LinkIdentity, port: UInt16, admits: @escaping @Sendable (LinkPublicKey) -> Bool,
                 handler: @escaping Handler) throws {
         guard let port = NWEndpoint.Port(rawValue: port) else { throw LinkError("The port is not valid.") }
-        listener = try NWListener(using: try LinkQUIC.parameters(identity: identity, verify: admits), on: port)
+        parameters = try LinkQUIC.parameters(identity: identity, verify: admits)
+        requestedPort = port
         self.admits = admits
         self.handler = handler
     }
 
     /// Returns once the port is open.
+    public func bind(to host: String?) throws {
+        guard listener == nil else { throw LinkError("Stop the listener before changing its binding.") }
+        guard host == nil || LinkNetwork.canonicalIP(host!) != nil else { throw LinkError("The binding must be a numeric IP address.") }
+        parameters.requiredLocalEndpoint = host.map { .hostPort(host: NWEndpoint.Host($0), port: requestedPort) }
+    }
+
     public func start() async throws {
+        let listener = try NWListener(using: parameters, on: requestedPort)
+        self.listener = listener
         listener.newConnectionHandler = { [weak self] stream in self?.accept(stream) }
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             let once = Once()
@@ -270,10 +281,11 @@ public final class LinkServer: LinkListening, @unchecked Sendable {
         }
     }
 
-    public var port: UInt16? { listener.port?.rawValue }
+    public var port: UInt16? { listener?.port?.rawValue }
 
     public func stop() {
-        listener.cancel()
+        listener?.cancel()
+        listener = nil
         let open = lock.withLock { () -> [LinkStream] in
             streams.values.forEach { $0.cancel() }
             streams.removeAll()
