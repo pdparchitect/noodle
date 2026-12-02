@@ -17,9 +17,20 @@ public enum ComputerWorkspaceFiles {
         }
         // Preserve '..' until descriptor validation; lexical normalization can
         // silently change the meaning of a path that traverses a symlink.
+        #if os(Windows)
+        // One spelling for both sides: forward slashes and no slash before the drive. Windows paths ignore case.
+        let root = WindowsPath.normalized(workspace.resolvingSymlinksInPath().path)
+        let given = WindowsPath.normalized(path)
+        let absolute = WindowsPath.isAbsolute(given) ? given
+            : WindowsPath.normalized(currentDirectory.resolvingSymlinksInPath().path) + "/" + given
+        guard absolute.lowercased().hasPrefix(root.lowercased() + "/") else {
+            throw ComputerBridgeError("Local files must be inside this bot's workspace.")
+        }
+        #else
         let root = workspace.resolvingSymlinksInPath().path
         let absolute = path.hasPrefix("/") ? path : currentDirectory.resolvingSymlinksInPath().path + "/" + path
         guard absolute.hasPrefix(root + "/") else { throw ComputerBridgeError("Local files must be inside this bot's workspace.") }
+        #endif
         let relative = String(absolute.dropFirst(root.count + 1))
         _ = try components(relative)
         return relative
