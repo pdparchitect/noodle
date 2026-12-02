@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.64.0] - 2026-12-02
+
 ### Changed
 
 - In New Group and Group Info, bots show where they run only when they run in more than one place, such as the Hub and your Mac: then the Hub's bots show its name too.

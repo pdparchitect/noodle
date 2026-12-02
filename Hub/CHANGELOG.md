@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.65.0] - 2026-12-02
+
 ### Added
 
 - **Export Bots…** in the menu saves the Hub's bots to move to another Hub or Server, and archives them here. **Import Bot…** takes a bot saved by Noodle or another Hub for one of the Hub's people.

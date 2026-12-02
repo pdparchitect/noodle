@@ -6,6 +6,8 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+## [0.102.0] - 2026-12-02
+
 ### Added
 
 - **File → Export Bots…** saves bots to move to a Noodle Hub or Server, each with its memory, files and chat with you, and archives them here so they stop working on this Mac. Once a moved bot shows up from the Hub, it takes its place in your groups here again, with its earlier messages. **File → Import Bot…** brings one back. Scripts can open the window with `open noodle://export-bots`; when that opens Noodle, its bots stay stopped until the window closes.

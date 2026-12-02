@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-02
+
 ### Added
 
 - `noodlectl bot import` takes a bot saved by Noodle's **Export Bots…** for someone, with its memory, files and chat, on a login and model their plan lends.
