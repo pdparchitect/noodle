@@ -56,7 +56,7 @@ public struct RestrictedTokenSandbox: Sendable {
     }
 
     /// What a Windows program needs to find Windows, with `home` standing in for the account's own folders.
-    static func environment(home: URL, temporary: URL) -> [String: String] {
+    public static func environment(home: URL, temporary: URL) -> [String: String] {
         [
             "HOME": native(home), "USERPROFILE": native(home),
             "APPDATA": native(home.appendingPathComponent("AppData/Roaming", isDirectory: true)),

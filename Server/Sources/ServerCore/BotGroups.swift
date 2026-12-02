@@ -4,6 +4,7 @@ import Glibc
 import Foundation
 import HubCore
 import NoodleCore
+import NoodleHarnessExecution
 
 /// The control groups noodled keeps its bots in on Linux, so the kernel holds them to the file's limits:
 ///

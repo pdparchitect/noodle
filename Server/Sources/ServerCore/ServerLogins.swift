@@ -1,5 +1,6 @@
 import Foundation
 import NoodleCore
+import NoodleHarnessExecution
 
 /// The server's logins: each harness's own and each of its profiles', kept as files in the Hub's harness
 /// profiles inside the data folder. `noodlectl harness login` signs one in with the harness's own sign-in; a bot

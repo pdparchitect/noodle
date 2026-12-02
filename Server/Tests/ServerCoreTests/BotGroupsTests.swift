@@ -1,6 +1,7 @@
 #if os(Linux)
 import Foundation
 import NoodleCore
+@testable import NoodleHarnessExecution
 @testable import ServerCore
 import XCTest
 

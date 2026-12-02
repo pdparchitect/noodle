@@ -8,6 +8,7 @@ import WinSDK
 import Foundation
 import HubWire
 import NoodleCore
+import NoodleHarnessExecution
 
 /// Who `noodled setup` talks to: it says what it does and asks before doing anything.
 public protocol SetupConversation {
