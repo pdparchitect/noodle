@@ -24,6 +24,8 @@ import NoodleCore
         var harnesses: Bool?
         /// Says someone just signed in to this login, written as in the file.
         var signedIn: String?
+        /// Asks the server to stop, as `noodlectl stop` does.
+        var stop: Bool?
     }
     private struct ComputersRequest: Codable {
         enum Action: String, Codable { case list, lend, `return` }
@@ -51,6 +53,8 @@ import NoodleCore
 
     private let hub: ServerHub
     private let path: String
+    /// Stops the server, as Ctrl+C or the service manager does, once `noodlectl stop` has its answer.
+    public var stops: (@MainActor () -> Void)?
     #if os(Windows)
     private var listening: Thread?
     private nonisolated(unsafe) var stopped = false
@@ -108,6 +112,16 @@ import NoodleCore
             }
         }
         if let asked = request.computers { return await answer(asked) }
+        if request.stop == true {
+            guard let stops else { return Reply(error: "This noodled cannot be stopped from noodlectl.") }
+            print("noodlectl: stopping.")
+            // After the answer goes, so noodlectl hears it.
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(100))
+                stops()
+            }
+            return Reply(message: "noodled is stopping.")
+        }
         if let written = request.signedIn {
             guard let login = ServerAdminCommands.target([written]) else { return Reply(error: "There is no login called \(written).") }
             do { try hub.signedIn(login) } catch { return Reply(error: error.localizedDescription) }
@@ -434,6 +448,23 @@ import NoodleCore
     /// Takes `computer` back from whoever has it; what the server says it did.
     public nonisolated static func takeBack(_ computer: String, socket: URL) throws -> String {
         try said(ask(Request(computers: ComputersRequest(action: .return, computer: computer)), socket: socket))
+    }
+
+    /// Asks the server answering at `socket` to stop; what it says. It stops just after answering.
+    public nonisolated static func stopServer(socket: URL) throws -> String {
+        try said(ask(Request(stop: true), socket: socket))
+    }
+
+    /// Whether a server answers at `socket`, as one that is stopping soon does not.
+    public nonisolated static func answers(at socket: URL) -> Bool {
+        do {
+            _ = try ask(Request(), socket: socket)
+            return true
+        } catch let error as ServerControlError {
+            return !error.notRunning
+        } catch {
+            return true
+        }
     }
 
     private nonisolated static func said(_ reply: Reply) throws -> String {

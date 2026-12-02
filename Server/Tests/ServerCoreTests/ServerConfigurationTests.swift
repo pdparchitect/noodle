@@ -64,6 +64,7 @@ final class ServerConfigurationTests: XCTestCase {
         XCTAssertEqual(configuration.socket, places.socket)
         #endif
         XCTAssertEqual(configuration.port, 38_415)
+        XCTAssertEqual(configuration.listen, .network)
         XCTAssertNil(configuration.address)
         XCTAssertFalse(configuration.name.isEmpty)
         XCTAssertEqual(configuration.harnesses, [:])
@@ -159,6 +160,7 @@ final class ServerConfigurationTests: XCTestCase {
             ("plans:\n  Family:\n    harnessez: [codex]\n", "plans.Family.harnessez: noodled has no such setting."),
             ("port: lots\n", "port: expected a number from 1 to 65535."),
             ("port: 70000\n", "port: expected a number from 1 to 65535."),
+            ("listen: everywhere\n", "listen: expected network or local."),
             ("plans:\n  Family:\n    tokens:\n      limit: 10\n      per: fortnight\n",
              "plans.Family.tokens.per: expected a period such as week, 2 days or month."),
             ("plans:\n  Family:\n    tokens:\n      limit: 0\n      per: week\n", "plans.Family.tokens.limit: expected a number above 0."),
@@ -170,6 +172,17 @@ final class ServerConfigurationTests: XCTestCase {
                 XCTAssertTrue($0.localizedDescription.hasPrefix(message), "\($0.localizedDescription) — \(yaml)")
             }
         }
+    }
+
+    /// A server only Noodle on the same computer uses listens there alone, so it is never on the network and the
+    /// firewall has nothing to ask; another device needs the network again, so an address for them is a mistake.
+    func testAServerCanListenOnlyOnItsOwnComputer() throws {
+        XCTAssertEqual(try ServerConfiguration(yaml: "listen: local\n").listen, .local)
+        XCTAssertEqual(try ServerConfiguration(yaml: "listen: network\n").listen, .network)
+        XCTAssertEqual(try ServerConfiguration(yaml: "listen: local\n").problems(), [])
+        XCTAssertEqual(try ServerConfiguration(yaml: "listen: local\naddress: noodle.example.com\n").problems(), [
+            "address: devices elsewhere cannot reach a server that listens only on this computer; set listen: network for them.",
+        ])
     }
 
     /// What reads fine can still not work here: each problem is listed, so one check finds them all.

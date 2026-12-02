@@ -28,8 +28,8 @@ typedef struct {
 } nq_callbacks;
 
 /// Nil, with why in `error`, when msquic is missing or the port cannot be opened. `certificate` and
-/// `key` are PEM files.
-nq_listener *nq_listen(const char *certificate, const char *key, uint16_t port, uint16_t idle_seconds,
+/// `key` are PEM files. With `loopback_only`, it listens on 127.0.0.1 alone, out of reach of the network.
+nq_listener *nq_listen(const char *certificate, const char *key, uint16_t port, int loopback_only, uint16_t idle_seconds,
                        nq_callbacks callbacks, char *error, size_t error_length);
 uint16_t nq_listener_port(nq_listener *listener);
 /// Stops taking connections and closes the ones open, then frees the listener.

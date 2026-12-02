@@ -154,6 +154,8 @@ journalctl -u noodled -f
 ```
 
 After changing the file, run `noodlectl check`, then `sudo systemctl restart noodled`.
+Where no service manager runs it, as on a Mac or Windows, `noodlectl stop` stops the server, and returns once it
+has; then start it again.
 
 ## Signing in to tools on Linux
 
@@ -205,6 +207,10 @@ to send. On a Mac, Ada chooses **Join** under Noodle Hubs in **Settings → Hub*
 
 Devices on the server's network find it by themselves. For devices away from it, forward UDP
 port 38415 to the server and set `address` in the file to the name or address they can reach.
+
+A server only Noodle on the same computer uses can listen there alone with `listen: local` in the file: nothing on
+the network reaches it, so no firewall asks about it, and its invitations work on that computer only. To pair
+another device, change it to `listen: network` and restart the server.
 
 ## Managing people's bots
 
@@ -373,14 +379,15 @@ cd "$env:LOCALAPPDATA\Programs\Noodle Server"
 .\noodled run
 ```
 
-Devices reach the server on UDP port 38415. To let them through Windows Firewall, run this once in
+Devices reach the server on UDP port 38415. With `listen: local` only this PC does, and Windows
+Firewall has nothing to ask. To let other devices through Windows Firewall, run this once in
 PowerShell opened as administrator:
 
 ```
 New-NetFirewallRule -DisplayName "Noodle Server" -Direction Inbound -Protocol UDP -LocalPort 38415 -Action Allow
 ```
 
-The server runs until you press Control-C. Invite people from another window with
+The server runs until you press Control-C or run `.\noodlectl stop`. Invite people from another window with
 `.\noodlectl user invite Ada --qr`. `noodled.exe` is not signed yet, so when you first start it from
 Explorer, Windows SmartScreen asks first: choose **More info**, then **Run anyway**. Starting it
 from PowerShell, as above, does not ask.

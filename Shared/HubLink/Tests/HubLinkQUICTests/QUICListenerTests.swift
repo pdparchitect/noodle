@@ -29,9 +29,11 @@ final class QUICListenerTests: XCTestCase {
 
     override func tearDown() { try? FileManager.default.removeItem(at: folder) }
 
-    private func listen(_ handler: @escaping @Sendable (LinkPublicKey, Data) async -> LinkReply) async throws -> any LinkListening {
+    private func listen(onlyLoopback: Bool = false, _ handler: @escaping @Sendable (LinkPublicKey, Data) async -> LinkReply)
+        async throws -> any LinkListening {
         let admitted = admitted
-        let listener = try QUICListener.listen(certificates: folder.appendingPathComponent("hub"))(hub, 0, { admitted.contains($0) }, handler)
+        let listen = QUICListener.listen(certificates: folder.appendingPathComponent("hub"), onlyLoopback: onlyLoopback)
+        let listener = try listen(hub, 0, { admitted.contains($0) }, handler)
         try await listener.start()
         addTeardownBlock { listener.stop() }
         return listener
@@ -40,15 +42,16 @@ final class QUICListenerTests: XCTestCase {
     private final class Peer: @unchecked Sendable { var certificate: [UInt8] = [] }
 
     /// Connects as `identity`, returning the client and the key the server's certificate carries.
-    private func connect(to listener: any LinkListening, as identity: LinkIdentity? = nil) throws -> (OpaquePointer, LinkPublicKey?) {
+    private func connect(to listener: any LinkListening, as identity: LinkIdentity? = nil, at host: String = "127.0.0.1",
+                         waiting milliseconds: Int32 = 5_000) throws -> (OpaquePointer, LinkPublicKey?) {
         let pem = try LinkCertificate.pem(for: identity ?? device)
         let peer = Unmanaged.passRetained(Peer())
         defer { peer.release() }
         var answered: Int32 = 0, error = [CChar](repeating: 0, count: 256)
-        guard let client = nq_connect("127.0.0.1", listener.port!, pem.certificate, pem.key, { context, bytes, length in
+        guard let client = nq_connect(host, listener.port!, pem.certificate, pem.key, { context, bytes, length in
             Unmanaged<Peer>.fromOpaque(context!).takeUnretainedValue().certificate = Array(UnsafeBufferPointer(start: bytes, count: length))
             return 1
-        }, peer.toOpaque(), 5_000, &answered, &error, error.count) else {
+        }, peer.toOpaque(), milliseconds, &answered, &error, error.count) else {
             throw LinkError(String(cString: error))
         }
         addTeardownBlock { nq_client_close(client) }
@@ -81,6 +84,40 @@ final class QUICListenerTests: XCTestCase {
         let (client, serverKey) = try connect(to: listener)
         XCTAssertEqual(serverKey, hub.publicKey)
         XCTAssertEqual(readAll(open(client, Data("hello".utf8))), Data("65:hello".utf8))
+    }
+
+    /// A server only this computer uses listens on loopback alone: nothing on the network reaches it.
+    func testALoopbackListenerIsNotReachedFromTheNetwork() async throws {
+        let listener = try await listen(onlyLoopback: true) { _, request in .response(request) }
+        let (client, _) = try connect(to: listener)
+        XCTAssertEqual(readAll(open(client, Data("here".utf8))), Data("here".utf8))
+
+        guard let address = Self.networkAddress() else { throw XCTSkip("No network address to try from here") }
+        XCTAssertThrowsError(try connect(to: listener, at: address, waiting: 1_500))
+
+        let open = try await listen { _, request in .response(request) }
+        XCTAssertNoThrow(try connect(to: open, at: address), "Listening everywhere, it is reached at \(address)")
+    }
+
+    /// An IPv4 address of this computer that is not loopback.
+    private static func networkAddress() -> String? {
+        #if os(Linux)
+        var list: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&list) == 0, let first = list else { return nil }
+        defer { freeifaddrs(list) }
+        for pointer in sequence(first: first, next: { $0.pointee.ifa_next }) {
+            let entry = pointer.pointee
+            guard Int32(entry.ifa_flags) & Int32(IFF_UP) != 0, Int32(entry.ifa_flags) & Int32(IFF_LOOPBACK) == 0,
+                  let address = entry.ifa_addr, Int32(address.pointee.sa_family) == AF_INET else { continue }
+            var value = address.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr }
+            var buffer = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+            guard inet_ntop(AF_INET, &value, &buffer, socklen_t(buffer.count)) != nil else { continue }
+            return String(cString: buffer)
+        }
+        return nil
+        #else
+        return nil
+        #endif
     }
 
     func testManyRequestsShareOneConnection() async throws {

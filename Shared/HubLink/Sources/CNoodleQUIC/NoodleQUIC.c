@@ -349,7 +349,7 @@ static HQUIC configuration(const char *certificate, const char *key, uint16_t id
     return handle;
 }
 
-nq_listener *nq_listen(const char *certificate, const char *key, uint16_t port, uint16_t idle_seconds,
+nq_listener *nq_listen(const char *certificate, const char *key, uint16_t port, int loopback_only, uint16_t idle_seconds,
                        nq_callbacks callbacks, char *error, size_t error_length) {
     if (!ready(error, error_length)) return NULL;
     nq_listener *listener = calloc(1, sizeof *listener);
@@ -364,8 +364,12 @@ nq_listener *nq_listen(const char *certificate, const char *key, uint16_t port, 
     }
     QUIC_STATUS status = api->ListenerOpen(registration, listener_callback, listener, &listener->handle);
     QUIC_ADDR address = {0};
-    QuicAddrSetFamily(&address, QUIC_ADDRESS_FAMILY_UNSPEC);
-    QuicAddrSetPort(&address, port);
+    if (loopback_only) {
+        QuicAddrFromString("127.0.0.1", port, &address);
+    } else {
+        QuicAddrSetFamily(&address, QUIC_ADDRESS_FAMILY_UNSPEC);
+        QuicAddrSetPort(&address, port);
+    }
     if (QUIC_SUCCEEDED(status)) status = api->ListenerStart(listener->handle, &alpn, 1, &address);
     if (QUIC_FAILED(status)) {
 #ifdef _WIN32

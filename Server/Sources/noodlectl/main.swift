@@ -17,6 +17,8 @@ COMMANDS:
                                         while noodled runs, how much of each usage window it has used.
   harness login <login>                 Signs the server in to a login, as the list names it: claude-code, codex,
                                         or a profile such as claude-code/Work, with the harness's own sign-in.
+  stop                                  Stops the running server, as Ctrl+C or the service manager would, and
+                                        returns once it no longer answers.
 \(ServerPeopleCommand.usage)
 \(ServerBotCommand.usage)
 \(ServerNoticeCommand.usage)
@@ -66,6 +68,17 @@ let socket: URL
 do { socket = try ServerConfiguration(contentsOf: file).socket } catch { fail("\(file.path): \(error.localizedDescription)", code: .invalid) }
 
 switch (command, arguments.dropFirst().first) {
+case ("stop", nil):
+    do {
+        _ = try ServerControl.stopServer(socket: socket)
+        // Gone once it no longer answers, which it stops doing after its port has closed.
+        let deadline = Date().addingTimeInterval(10)
+        while ServerControl.answers(at: socket), Date() < deadline { Thread.sleep(forTimeInterval: 0.1) }
+        guard !ServerControl.answers(at: socket) else { fail("noodled said it was stopping but still answers.", code: .refused) }
+        AdminCommandLine.answer("noodled stopped.", document: ["message": "noodled stopped."])
+    } catch { fail(error) }
+case ("stop", _):
+    fail("Use noodlectl stop.", code: .invalid)
 case ("user", _):
     exit(ServerPeopleCommand.run(Array(arguments.dropFirst()), socket: socket))
 case ("bot", _):

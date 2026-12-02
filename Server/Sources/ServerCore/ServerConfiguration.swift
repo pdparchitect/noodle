@@ -108,6 +108,10 @@ public struct ServerConfiguration: Equatable, Sendable {
     /// Where noodlectl reaches the running server, which answers only its own account and root.
     public var socket: URL
     public var port: UInt16
+    /// Who reaches the server: devices on its networks and beyond, or only Noodle on this computer.
+    public enum Listen: String, Equatable, Sendable { case network, local }
+    /// Only this computer when local, so the server is not on the network and no firewall asks about it.
+    public var listen: Listen
     /// Where devices away from the server's networks reach it, such as a domain, with a port when it is not `port`.
     public var address: String?
     /// Each harness the admin installed, by where its program is.
@@ -138,11 +142,17 @@ public struct ServerConfiguration: Equatable, Sendable {
         } catch {
             throw ServerConfigurationError("noodled.yaml is not valid YAML: \(error)")
         }
-        let settings = try Self.settings(root, at: "", known: ["name", "data", "socket", "port", "address", "heartbeat", "limits", "computers", "harnesses", "plans"])
+        let settings = try Self.settings(root, at: "", known: ["name", "data", "socket", "port", "listen", "address", "heartbeat", "limits", "computers", "harnesses", "plans"])
         name = try settings["name"].map { try Self.text($0, at: "name") } ?? Self.hostName
         data = try settings["data"].map { URL(fileURLWithPath: try Self.text($0, at: "data")) } ?? Self.defaultData
         socket = try settings["socket"].map { URL(fileURLWithPath: try Self.text($0, at: "socket")) } ?? Self.defaultSocket(data: data)
         port = try settings["port"].map { try Self.port($0) } ?? 38_415
+        listen = try settings["listen"].map {
+            guard let value = Listen(rawValue: try Self.text($0, at: "listen", expected: "expected network or local.")) else {
+                throw ServerConfigurationError("listen: expected network or local.")
+            }
+            return value
+        } ?? .network
         address = try settings["address"].map { try Self.text($0, at: "address", expected: "expected a host name or address, with a port if it is not the server's.") }
         heartbeat = try settings["heartbeat"].map { try Self.heartbeat($0) } ?? 30
         limits = try settings["limits"].map { try Self.limits($0, at: "limits") }
@@ -207,6 +217,8 @@ public struct ServerConfiguration: Equatable, Sendable {
         }
         if let address, LinkEndpoint(text: address, defaultPort: port) == nil {
             problems.append("address: \(address) is not a host name or address, with a port if it is not the server's.")
+        } else if address != nil, listen == .local {
+            problems.append("address: devices elsewhere cannot reach a server that listens only on this computer; set listen: network for them.")
         }
         for (provider, path) in harnesses.sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
             if !Self.supported.contains(provider) {
