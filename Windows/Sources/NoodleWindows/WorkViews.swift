@@ -1,6 +1,7 @@
 import Foundation
 import HubClient
 import HubLink
+import NoodleWallpaperCore
 import WindowsFoundation
 import WinUI
 
@@ -451,5 +452,57 @@ import WinUI
 
     func back() async {
         do { try await hubs.setOwnerAway(nil) } catch { await Dialog.tell("That didn't work", error.localizedDescription, over: root) }
+    }
+
+    // MARK: Files and backgrounds
+
+    /// Forward…: the bots and groups a file can go to, with words to send with it; one click sends it there.
+    func showForward(_ attachment: ShownAttachment, in id: String) async {
+        let dialog = dialog("Forward \(attachment.filename)", close: "Cancel", content: """
+
+              <TextBox x:Name="Words" PlaceholderText="Add a message" AcceptsReturn="True" TextWrapping="Wrap"/>
+              <StackPanel x:Name="Targets" Spacing="6"/>
+        """)
+        let words: TextBox = Xaml.find(dialog, "Words"), targets: StackPanel = Xaml.find(dialog, "Targets")
+        var chosen: String?
+        for row in hubs.forwardTargets(leaving: id) {
+            targets.children.append(button(row.title) { [weak dialog] in
+                chosen = row.id
+                try? dialog?.hide()
+            })
+        }
+        while true {
+            chosen = nil
+            _ = await Dialog.show(dialog)
+            guard let target = chosen else { return }
+            do {
+                try await hubs.forward(attachment, in: id, saying: words.text, to: target)
+                return
+            } catch {
+                fail(dialog, error)
+            }
+        }
+    }
+
+    /// Change Background…: one of Noodle's gradients behind the conversation, or none, for every device.
+    func changeBackground(in id: String, current: String?) async {
+        let dialog = dialog("Change Background", primary: "Save", close: "Cancel", content: """
+
+              <ComboBox x:Name="Preset" Header="Background" MinWidth="220"/>
+        """)
+        let box: ComboBox = Xaml.find(dialog, "Preset")
+        let presets = ConversationBackgroundPreset.allCases
+        box.items.append("None")
+        for preset in presets { box.items.append(preset.name) }
+        box.selectedIndex = Int32(presets.firstIndex { $0.rawValue == current }.map { $0 + 1 } ?? 0)
+        while await Dialog.show(dialog) == .primary {
+            let index = Int(box.selectedIndex)
+            do {
+                try await hubs.setBackground(preset: index > 0 ? presets[index - 1].rawValue : nil, in: id)
+                return
+            } catch {
+                fail(dialog, error)
+            }
+        }
     }
 }

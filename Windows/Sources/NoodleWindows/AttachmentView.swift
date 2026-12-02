@@ -9,6 +9,7 @@ import WinUI
 @MainActor enum AttachmentView {
     /// `file` gives the attachment's local copy, fetching it first if need be.
     static func element(_ attachment: ShownAttachment, file: @escaping () async throws -> URL) -> FrameworkElement {
+        if let note = attachment.annotation { return annotation(note) }
         if let url = attachment.url {
             if attachment.detail != nil || attachment.image != nil { return card(url, attachment) }
             return link(url, title: attachment.title)
@@ -66,6 +67,24 @@ import WinUI
         return Xaml.load("""
         <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
           <RichTextBlock IsTextSelectionEnabled="True"><Paragraph>\(inline)</Paragraph></RichTextBlock>
+        </Grid>
+        """) as! FrameworkElement
+    }
+
+    /// A comment on another file of the conversation: which file, the words it is about, and the comment.
+    private static func annotation(_ note: ShownAttachment.Annotation) -> FrameworkElement {
+        let quote = note.quote.map {
+            #"<TextBlock Text="\#(MessageText.escaped("“" + $0 + "”"))" TextWrapping="Wrap" FontStyle="Italic" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>"#
+        } ?? ""
+        return Xaml.load("""
+        <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" HorizontalAlignment="Left" Padding="10,8" CornerRadius="8"
+              MaxWidth="420" Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+          <StackPanel Spacing="4">
+            <TextBlock Text="\(MessageText.escaped("On " + note.source))" Style="{StaticResource CaptionTextBlockStyle}"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+            \(quote)
+            <TextBlock Text="\(MessageText.escaped(note.comment))" TextWrapping="Wrap" IsTextSelectionEnabled="True"/>
+          </StackPanel>
         </Grid>
         """) as! FrameworkElement
     }

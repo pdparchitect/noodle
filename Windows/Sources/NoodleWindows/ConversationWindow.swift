@@ -1,4 +1,5 @@
 import Foundation
+import WinSDK
 import WinUI
 
 /// A conversation in a window of its own, beside the main one, drawn again as its source changes. One per conversation.
@@ -6,23 +7,39 @@ import WinUI
     let id: String
     private let window = Window()
     let pane: ConversationPane
+    private let source: ChatSource
     /// After it closed, to forget it.
     var closed: (() -> Void)?
 
     init(id: String, source: ChatSource) {
         self.id = id
+        self.source = source
         pane = ConversationPane(source: source)
         window.systemBackdrop = MicaBackdrop()
         window.content = pane.root
         MainWindow.setIcon(of: window)
         window.closed.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.closed?() } }
+        // Read while it is the window in front, as the main window's conversation is.
+        window.activated.addHandler { [weak self, source] _, args in
+            MainActor.assumeIsolated {
+                guard let self, args?.windowActivationState != .deactivated else { return }
+                source.markRead(self.id)
+            }
+        }
     }
 
     func refresh(_ chat: ShownChat?) {
         guard let chat else { return }
         window.title = chat.title
         pane.show(chat)
+        if isInFront { source.markRead(id) }
     }
 
     func activate() { try? window.activate() }
+
+    /// Whether this window is the one the person is using.
+    private var isInFront: Bool {
+        guard let handle = MainWindow.handle(of: window) else { return false }
+        return GetForegroundWindow() == handle
+    }
 }

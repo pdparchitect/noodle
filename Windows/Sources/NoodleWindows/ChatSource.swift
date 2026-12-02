@@ -37,6 +37,8 @@ import Foundation
     func setArchived(_ archived: Bool, _ id: String) async throws
     /// How many bots and groups have unread replies.
     var unreadCount: Int { get }
+    /// Marks the conversation read, as when a window showing it comes to the front.
+    func markRead(_ id: String)
     /// Tries reaching the conversation's Hub again now.
     func retry(_ id: String)
     /// The names an @ in a conversation offers: its own bots first, then the Hub's others.
@@ -103,6 +105,10 @@ struct ShownChat: Equatable {
     let canStop: Bool
     /// Why the conversation's Hub cannot be reached, with what to try, while it cannot.
     var unreachable: Unreachable? = nil
+    /// The gradient behind the conversation, by its name, if it has one.
+    var background: String? = nil
+    /// Whether it is the person's own bot, whose icon a picture can become.
+    var isOwnBot: Bool = false
 
     struct Unreachable: Equatable {
         let title: String
@@ -127,6 +133,8 @@ struct ShownMessage: Equatable {
     /// Not delivered: it can be tried again while it is the newest, and taken back.
     let canTryAgain: Bool
     let canDiscard: Bool
+    /// The bot's task the message was written about, for its label.
+    var task: String? = nil
 }
 
 struct ShownAttachment: Equatable {
@@ -141,6 +149,18 @@ struct ShownAttachment: Equatable {
     /// What a live link's card says under its title, and its picture, when the Hub has one.
     var detail: String? = nil
     var image: Data? = nil
+    /// A comment on another file of the conversation, rather than a file of its own.
+    var annotation: Annotation? = nil
+
+    struct Annotation: Equatable {
+        let source: String
+        let quote: String?
+        let comment: String
+    }
+
+    var isPicture: Bool { url == nil && annotation == nil && mediaType.hasPrefix("image/") }
+    /// Files only: a link and a comment stay where they were made.
+    var isFile: Bool { url == nil && annotation == nil }
 }
 
 /// One emoji under a message, with everyone who chose it.

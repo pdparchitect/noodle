@@ -72,6 +72,7 @@ import WinUI
         }
         conversation.pickFiles = { [window] in await Self.pickFiles(for: window) }
         conversation.saveTable = { [window] table in Task { @MainActor in await Self.save(table, for: window) } }
+        conversation.attachmentAction = { [weak self] action, attachment, id in self?.act(action, attachment, in: id) }
         source.onReply = { [weak self] reply in
             guard let self, !(Keyboard.isAppInFront && reply.chat == self.selection) else { return }
             self.notifier.post(reply)
@@ -254,6 +255,44 @@ import WinUI
         selection = nil
         select(chat)
         fillPane()
+    }
+
+    /// What the person chose for a file in a message, through the Hub, or on this PC for saving and showing it.
+    private func act(_ action: AttachmentAction, _ attachment: ShownAttachment, in id: String) {
+        Task { @MainActor in
+            do {
+                switch action {
+                case .forward:
+                    await work?.showForward(attachment, in: id)
+                case .saveAs:
+                    let file = try await source.file(of: attachment, in: id)
+                    await Self.save(file, as: attachment.filename, for: window)
+                case .showInFolder:
+                    let file = try await source.file(of: attachment, in: id)
+                    let path = file.withUnsafeFileSystemRepresentation { $0.map { String(cString: $0) } } ?? file.path
+                    _ = ShellExecuteW(nil, "open".wide, "explorer.exe".wide, "/select,\"\(path)\"".wide, nil, SW_SHOWNORMAL)
+                case .useAsBackground:
+                    try await (source as? HubSource)?.useAsBackground(attachment, in: id)
+                case .useAsIcon:
+                    try await (source as? HubSource)?.useAsIcon(attachment, in: id)
+                }
+            } catch {
+                await Dialog.tell("That didn't work", error.localizedDescription, over: root)
+            }
+        }
+    }
+
+    /// A file saved where the person chooses, under its own name unless they change it.
+    private static func save(_ file: URL, as name: String, for window: Window) async {
+        guard let id = window.appWindow?.id else { return }
+        let picker = FileSavePicker(id)
+        picker.suggestedFileName = (name as NSString).deletingPathExtension
+        let suffix = (name as NSString).pathExtension
+        if !suffix.isEmpty { picker.defaultFileExtension = "." + suffix }
+        guard let chosen = try? await picker.pickSaveFileAsync().get(), !chosen.path.isEmpty else { return }
+        let destination = URL(fileURLWithPath: chosen.path)
+        try? FileManager.default.removeItem(at: destination)
+        try? FileManager.default.copyItem(at: file, to: destination)
     }
 
     /// A table as a CSV file, where the person chooses with Windows App SDK's picker.
@@ -458,6 +497,7 @@ import WinUI
         let opened = ConversationWindow(id: id, source: source)
         opened.pane.pickFiles = { [window] in await Self.pickFiles(for: window) }
         opened.pane.saveTable = conversation.saveTable
+        opened.pane.attachmentAction = conversation.attachmentAction
         opened.closed = { [weak self] in self?.windows[id] = nil }
         windows[id] = opened
         // Shown first, so the list it draws is measured and opens at its newest message.

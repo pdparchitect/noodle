@@ -112,6 +112,7 @@ import NoodleRuntime
     var onReply: ((Reply) -> Void)?
     func mentionNames(in id: String) -> (preferred: [String], others: [String]) { ([], []) }
     func retry(_ id: String) {}
+    func markRead(_ id: String) {}
 
     func toggleReaction(_ emoji: String, on message: UUID, in id: String) async throws {}
 

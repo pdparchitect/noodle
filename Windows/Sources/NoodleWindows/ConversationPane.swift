@@ -1,6 +1,7 @@
 import Foundation
 import HubLink
 import NoodleCore
+import NoodleWallpaperCore
 import UWP
 import WinAppSDK
 import WindowsFoundation
@@ -13,6 +14,29 @@ import WinUI
     let root: Grid
     /// Asks the person for files to attach, with the window's own picker.
     var pickFiles: (() async -> [URL])?
+    /// The gradient drawn behind the conversation, by name.
+    private var backgroundShown: String?
+
+    /// One of Noodle's gradients behind the conversation, as NoodleWallpaperCore draws it, faded so words stay clear.
+    private func showBackground(_ name: String?) {
+        guard name != backgroundShown else { return }
+        backgroundShown = name
+        let backdrop: Grid = Xaml.find(root, "Backdrop")
+        backdrop.children.clear()
+        guard let name, let preset = ConversationBackgroundPreset(rawValue: name) else { return }
+        let colours = preset.stops.map { String(format: "#%02X%02X%02X", Int($0.red * 255), Int($0.green * 255), Int($0.blue * 255)) }
+        let stops = colours.enumerated().map { #"<GradientStop Color="\#($0.element)" Offset="\#(Double($0.offset) / Double(max(1, colours.count - 1)))"/>"# }
+        backdrop.children.append(Xaml.load("""
+        <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
+          <Grid.Background>
+            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">\(stops.joined())</LinearGradientBrush>
+          </Grid.Background>
+        </Grid>
+        """) as! UIElement)
+    }
+
+    /// What the person chose for a file in a message: forwarding it, saving it, showing it, or using a picture.
+    var attachmentAction: ((AttachmentAction, ShownAttachment, String) -> Void)?
     /// Saves a message's table as a CSV file where the person chooses.
     var saveTable: ((MessageTable) -> Void)?
     /// Shows the profile of the conversation's bot or group, from its name.
@@ -166,6 +190,7 @@ import WinUI
             status.visibility = .collapsed
         }
         working.visibility = chat.isWorking ? .visible : .collapsed
+        showBackground(chat.background)
         if let unreachable = chat.unreachable {
             (Xaml.find(root, "BannerTitle") as TextBlock).text = unreachable.title
             (Xaml.find(root, "BannerAdvice") as TextBlock).text = unreachable.advice.map { "• " + $0 }.joined(separator: "\n")
@@ -453,12 +478,19 @@ import WinUI
         picture.children.append(BotAvatar.element(message.picture, name: message.author, size: 32))
         (Xaml.find(row, "Author") as TextBlock).text = message.author
         (Xaml.find(row, "Time") as TextBlock).text = message.createdAt.formatted(date: .omitted, time: .shortened)
+        if let task = message.task {
+            let label: TextBlock = Xaml.find(row, "Task")
+            label.text = "About the task " + task
+            label.visibility = .visible
+        }
         let body: Grid = Xaml.find(row, "Body")
         body.children.append(MessageBody.element(message.body) { [weak self] table in self?.saveTable?(table) })
         if !message.attachments.isEmpty {
             let list: StackPanel = Xaml.find(row, "Attachments")
             for attachment in message.attachments {
-                list.children.append(AttachmentView.element(attachment) { [source] in try await source.file(of: attachment, in: id) })
+                let element = AttachmentView.element(attachment) { [source] in try await source.file(of: attachment, in: id) }
+                if let menu = attachmentMenu(attachment, in: id) { element.contextFlyout = menu }
+                list.children.append(element)
             }
             list.visibility = .visible
         }
@@ -506,6 +538,28 @@ import WinUI
         return row
     }
 
+    /// A file's context menu: Forward…, Save As… and Show in Folder, and for a picture Use as Background, and Use as
+    /// Icon in the person's own bot's conversation. A link or a comment has none.
+    private func attachmentMenu(_ attachment: ShownAttachment, in id: String) -> MenuFlyout? {
+        guard attachment.isFile, let act = attachmentAction else { return nil }
+        let menu = MenuFlyout()
+        func add(_ title: String, _ action: AttachmentAction) {
+            let item = MenuFlyoutItem()
+            item.text = title
+            item.click.addHandler { _, _ in MainActor.assumeIsolated { act(action, attachment, id) } }
+            menu.items.append(item)
+        }
+        add("Forward…", .forward)
+        add("Save As…", .saveAs)
+        add("Show in Folder", .showInFolder)
+        if attachment.isPicture {
+            menu.items.append(MenuFlyoutSeparator())
+            add("Use as Background", .useAsBackground)
+            if shown?.isOwnBot == true { add("Use as Icon", .useAsIcon) }
+        }
+        return menu
+    }
+
     private func react(_ emoji: String, on message: UUID, in id: String) {
         perform { [source] in try await source.toggleReaction(emoji, on: message, in: id) }
     }
@@ -524,6 +578,7 @@ import WinUI
         <RowDefinition Height="*"/>
         <RowDefinition Height="Auto"/>
       </Grid.RowDefinitions>
+      <Grid x:Name="Backdrop" Grid.RowSpan="3" Opacity="0.5"/>
       <Grid Padding="24,16,24,8" ColumnSpacing="12">
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="*"/>
@@ -613,6 +668,8 @@ import WinUI
           <TextBlock x:Name="Time" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center"
                      Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
         </StackPanel>
+        <TextBlock x:Name="Task" Style="{StaticResource CaptionTextBlockStyle}" Visibility="Collapsed"
+                   Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" TextTrimming="CharacterEllipsis"/>
         <Grid x:Name="Body"/>
         <StackPanel x:Name="Attachments" Spacing="6" Margin="0,6,0,0" Visibility="Collapsed"/>
         <StackPanel x:Name="Reactions" Orientation="Horizontal" Spacing="4" Margin="0,6,0,0" Visibility="Collapsed"/>
@@ -636,4 +693,9 @@ import WinUI
                Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Margin="0,8"/>
     """
+}
+
+/// What can be done with a file in a message.
+enum AttachmentAction {
+    case forward, saveAs, showInFolder, useAsBackground, useAsIcon
 }

@@ -241,7 +241,8 @@ import ProductIdentity
         return ShownChat(id: id, title: thread.name, detail: detail, status: status,
                          unavailable: chats.composerUnavailableReason(for: thread), messages: messages,
                          hasEarlier: chats.hasEarlier(thread), isWorking: working, canStop: thread.bot.map(chats.canStop) ?? false,
-                         unreachable: unreachable(chats))
+                         unreachable: unreachable(chats), background: thread.background?.preset,
+                         isOwnBot: thread.bot.map { $0.owner == nil } ?? false)
     }
 
     /// While a Hub that answered before does not, what HubTroubleshooting suggests, in words for a PC.
@@ -284,14 +285,16 @@ import ProductIdentity
         }
         let attachments = message.attachments.map {
             ShownAttachment(id: $0.id, message: message.id, filename: $0.filename, mediaType: $0.mediaType, byteCount: $0.byteCount,
-                            url: $0.url, title: $0.card?.title, detail: $0.card?.detail, image: $0.card?.image)
+                            url: $0.url, title: $0.card?.title, detail: $0.card?.detail, image: $0.card?.image,
+                            annotation: $0.annotation.map { .init(source: $0.sourceFilename, quote: $0.quote, comment: $0.comment) })
         }
         return ShownMessage(id: message.id, author: author, picture: picture, createdAt: message.createdAt, body: message.body,
                             isNotice: message.author == .system, isMine: message.author == .you, attachments: attachments,
                             reactions: reactions, delivery: chats.delivery(of: message),
                             canReact: message.author != .system && chats.unsent[message.id] == nil,
                             canTryAgain: chats.canTryAgain(message),
-                            canDiscard: chats.unsent[message.id] != nil && !chats.sending.contains(message.id))
+                            canDiscard: chats.unsent[message.id] != nil && !chats.sending.contains(message.id),
+                            task: message.task?.title)
     }
 
     private func name(of author: LinkMessage.Author, in chats: HubChats) -> String {
@@ -363,6 +366,53 @@ import ProductIdentity
     var onReply: ((Reply) -> Void)?
 
     func retry(_ id: String) { row(id)?.chats.retryNow() }
+
+    func markRead(_ id: String) {
+        guard let row = row(id), row.chats.isUnread(row.thread) else { return }
+        row.chats.markRead(row.thread)
+    }
+
+    // MARK: Files and backgrounds
+
+    private func message(of attachment: ShownAttachment, in id: String) -> (HubList.Row, LinkMessage, LinkAttachment)? {
+        guard let row = row(id), let message = row.chats.messages(of: row.thread).first(where: { $0.id == attachment.message }),
+              let file = message.attachments.first(where: { $0.id == attachment.id }) else { return nil }
+        return (row, message, file)
+    }
+
+    /// Where a file can be forwarded: every bot and group that takes messages now, but its own conversation.
+    func forwardTargets(leaving id: String) -> [ChatRow] {
+        sections.filter { !["Approvals", "Waiting on You"].contains($0.title) }.flatMap(\.rows).filter { row in
+            row.id != id && self.row(row.id).map { $0.chats.composerUnavailableReason(for: $0.thread) == nil } == true
+        }
+    }
+
+    func forward(_ attachment: ShownAttachment, in id: String, saying words: String, to target: String) async throws {
+        guard let (row, message, file) = message(of: attachment, in: id), let to = self.row(target) else { return }
+        try await row.chats.forward(file, of: message, saying: words, to: to.thread, in: to.chats)
+    }
+
+    /// A picture as the background of its own conversation, where the Hub keeps pictures.
+    func useAsBackground(_ attachment: ShownAttachment, in id: String) async throws {
+        guard let row = row(id) else { return }
+        try await row.chats.setBackground(file: try await file(of: attachment, in: id), for: row.thread)
+    }
+
+    /// A picture as the icon of the bot whose conversation it is in.
+    func useAsIcon(_ attachment: ShownAttachment, in id: String) async throws {
+        guard let row = row(id), let bot = row.thread.bot else { return }
+        let data = try Data(contentsOf: try await file(of: attachment, in: id))
+        guard data.count <= BotEditor.pictureLimit else { throw LinkError("Choose a picture under 1 MB.") }
+        var draft = bot.draft
+        draft.avatarImageData = data
+        draft.avatarImageDigest = nil
+        try await row.chats.update(bot, to: draft)
+    }
+
+    func setBackground(preset: String?, in id: String) async throws {
+        guard let row = row(id) else { return }
+        try await row.chats.setBackground(preset: preset, for: row.thread)
+    }
 
     func mentionNames(in id: String) -> (preferred: [String], others: [String]) {
         guard let row = row(id) else { return ([], []) }

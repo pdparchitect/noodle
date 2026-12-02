@@ -18,6 +18,7 @@ let package = Package(
         .package(name: "Noodle", path: ".."),
         .package(path: "../Shared/HubLink"),
         .package(path: "../Shared/Product"),
+        .package(path: "../Shared/Wallpaper"),
     ],
     targets: [
         .target(name: "CWinRT", path: "\(bindings)/CWinRT"),
@@ -37,6 +38,7 @@ let package = Package(
                 .product(name: "HubLink", package: "HubLink"),
                 .product(name: "HubClient", package: "HubLink"),
                 .product(name: "ProductIdentity", package: "Product"),
+                .product(name: "NoodleWallpaperCore", package: "Wallpaper"),
             ],
             swiftSettings: [.swiftLanguageMode(.v5)],
             // A window app, without a console, in release builds; debug builds keep the console for print. Its icon and

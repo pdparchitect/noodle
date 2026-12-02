@@ -100,6 +100,9 @@ import WinUI
             action("Edit…") { [self] in _ = await GroupEditor.run(group, on: chats, over: root) }
             action("Delete Group") { [self] in await delete(group, on: chats) }
         }
+        action("Change Background…") { [self] in
+            await work.changeBackground(in: HubSource.id(row.id), current: thread.background?.preset)
+        }
         actions.visibility = actions.children.size > 0 ? .visible : .collapsed
         return card
     }
