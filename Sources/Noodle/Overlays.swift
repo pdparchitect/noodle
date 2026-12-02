@@ -770,8 +770,9 @@ struct GroupInfoSheet: View {
                 SheetDescriptionField(title: "Description", prompt: "Describe the purpose and context of this group…", text: $publicDescription,
                                       footnote: "Shared with every bot in this group so they understand its purpose.")
 
-                GroupMemberPicker(agents: store.groupCandidates(on: store.hubMirror(forConversation: conversation.id)),
-                                  selectedIDs: $selectedIDs, lead: $leadID, place: { store.remotePlace(of: $0.id, in: conversation.id) })
+                let candidates = store.groupCandidates(on: store.hubMirror(forConversation: conversation.id))
+                let origins = store.origins(of: candidates)
+                GroupMemberPicker(agents: candidates, selectedIDs: $selectedIDs, lead: $leadID, place: { origins[$0.id] })
 
                 Text("Add at least one bot. Membership changes apply to future messages. Right-click a bot to make it the lead: it hears your messages first.")
                     .font(.caption)
@@ -914,8 +915,8 @@ struct NewGroupSheet: View {
                 .onChange(of: hubID) { selectedIDs.formIntersection(candidates.map(\.id)) }
             }
 
-            GroupMemberPicker(agents: candidates, selectedIDs: $selectedIDs,
-                              place: { hubID == nil ? store.remotePlace(of: $0.id, in: nil) : nil })
+            let origins = store.origins(of: candidates)
+            GroupMemberPicker(agents: candidates, selectedIDs: $selectedIDs, place: { origins[$0.id] })
                 .padding(.horizontal, 16)
                 .padding(.top, 12)
                 .padding(.bottom, 16)

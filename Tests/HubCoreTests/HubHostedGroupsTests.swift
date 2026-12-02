@@ -672,4 +672,19 @@ import XCTest
         await mirror.sync()
         XCTAssertFalse(try local.loadAgents().contains { $0.id == theo })
     }
+
+    /// A Hub's bot is here under its own ID while no bot here has it, so a bot moved from this Mac to the Hub keeps its
+    /// messages in the groups here. One whose ID a bot here has gets another.
+    func testAHubsBotKeepsItsOwnIDHere() async throws {
+        let f = try await fixture()
+        let local = WorkspaceRepository(rootURL: f.root.appendingPathComponent("Noodle"))
+        try local.prepare()
+        _ = try local.createAgent(named: "Not Jeeves", harnessIdentifier: "codex", id: f.jeeves)
+        let mirror = HubMirror(pairing: f.mac, repository: local, directory: f.mac.directory)
+        await mirror.sync()
+        XCTAssertEqual(mirror.localAgentID(remote: f.alfred), f.alfred)
+        let jeeves = try XCTUnwrap(mirror.localAgentID(remote: f.jeeves))
+        XCTAssertNotEqual(jeeves, f.jeeves, "The bot here keeps its ID")
+        XCTAssertEqual(try local.loadAgents().first { $0.id == f.jeeves }?.displayName, "Not Jeeves")
+    }
 }

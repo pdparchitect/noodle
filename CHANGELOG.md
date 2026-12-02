@@ -8,7 +8,7 @@ All notable changes to Noodle are documented here, following
 
 ### Added
 
-- A group on this Mac can have your bots from one Noodle Hub or Server beside this Mac's own: add them in New Group or Group Info, where each shows the Hub it runs on. The group stays on this Mac, and the Hub keeps a copy only for its bots to take part from. Only its own bots' messages come back from it, and what was said before they joined stays here. While the Hub can't be reached, its bots show as offline to the others.
+- A group on this Mac can have your bots from one Noodle Hub or Server beside this Mac's own: add them in New Group or Group Info. When the bots to choose from run in more than one place, each shows where it runs: This Mac, the Hub, or another of your Macs. The group stays on this Mac, and the Hub keeps a copy only for its bots to take part from. Only its own bots' messages come back from it, and what was said before they joined stays here. While the Hub can't be reached, its bots show as offline to the others.
 - Bots in a group are told where each member runs, by the machine's name, and whether that is another machine than their own.
 
 ### Fixed
@@ -18,6 +18,7 @@ All notable changes to Noodle are documented here, following
 - Your message in a Hub's group shows as taken once a bot on this Mac took it, even when none of the Hub's bots has.
 - A Hub can no longer show a message in its groups on this Mac under the name of a bot that runs on this Mac.
 - What you and this Mac's bots write while a Hub is out of reach reaches it with the time it was written, instead of the time it arrived.
+- A Hub's bot keeps its own ID on this Mac while no bot here has it, so a bot moved from this Mac to a Hub keeps its earlier messages in the groups here.
 - A second Mac shows the bots your other Mac runs in a Hub's groups, under their names and as running on that Mac, instead of leaving them out.
 
 - The Tasks window shows a task's messages with their formatting, such as bold, instead of the raw Markdown. They are the messages around the latest one written about the task, with that message set apart, or the conversation's latest when there is none.

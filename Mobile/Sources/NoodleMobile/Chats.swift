@@ -4812,13 +4812,16 @@ struct GroupEditor: View {
                     if bots.isEmpty, hosted.isEmpty {
                         Text("No Bots").foregroundStyle(.secondary)
                     }
+                    let origins = origins
                     ForEach(bots) { bot in
-                        row(bot.id, draft: bot.draft, detail: bot.about.isEmpty ? nil : bot.about)
+                        let detail = [origins[bot.id].map { "On \($0)" }, bot.about.isEmpty ? nil : bot.about].compactMap { $0 }
+                        row(bot.id, draft: bot.draft, detail: detail.isEmpty ? nil : detail.joined(separator: " · "))
                     }
                     // The user's bots their Mac runs take part from there, and answer only while it is connected.
                     ForEach(hosted) { member in
                         let mac = member.deviceName.isEmpty ? "your Mac" : member.deviceName
-                        row(member.id, draft: member.draft, detail: member.available ? "On \(mac)" : "Offline: \(mac) is not connected")
+                        row(member.id, draft: member.draft,
+                            detail: member.available ? origins[member.id].map { "On \($0)" } : "Offline: \(mac) is not connected")
                     }
                 }
                 if let problem {
@@ -4857,6 +4860,13 @@ struct GroupEditor: View {
 
     /// The chosen bots still on the Hub; one deleted meanwhile is left out.
     private var members: [UUID] { draft.botIDs.filter { chats.agent($0) != nil || chats.hostedMember($0) != nil } }
+
+    /// Where each bot offered runs, the Hub or one of the user's Macs, named only when they run in more than one place.
+    private var origins: [UUID: String] {
+        var places = Dictionary(bots.map { ($0.id, chats.pairing.hubName) }) { first, _ in first }
+        for member in hosted { places[member.id] = member.deviceName.isEmpty ? "your Mac" : member.deviceName }
+        return BotOrigins.labels(places)
+    }
 
     /// The user's bots their devices run that the Hub keeps: those in the group, then those that may join it.
     private var hosted: [LinkHostedMember] {

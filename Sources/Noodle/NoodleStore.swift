@@ -1761,11 +1761,15 @@ final class NoodleStore {
         return candidates.filter { inSpace.contains($0.id) } + candidates.filter { !inSpace.contains($0.id) }
     }
 
-    /// Where a bot in a group kept on this Mac runs, when that is a Hub; nil for one here, and in a Hub's own group,
-    /// whose bots all run on it.
-    func remotePlace(of agentID: UUID, in conversation: UUID?) -> String? {
-        guard conversation.flatMap(hubMirror(forConversation:)) == nil else { return nil }
-        return hubMirror(forAgent: agentID).map { $0.pairing.hub?.name ?? "Noodle Hub" }
+    /// Where each of `agents` runs, for a list to add them to a group from: labelled only when they run in more than
+    /// one place, this Mac, a Hub or another of the person's Macs.
+    func origins(of agents: [AgentRecord]) -> [UUID: String] {
+        BotOrigins.labels(Dictionary(agents.map { ($0.id, place(of: $0.id)) }) { first, _ in first })
+    }
+
+    private func place(of agentID: UUID) -> String {
+        if let hub = hubMirror(forAgent: agentID) { return hub.pairing.hub?.name ?? "Noodle Hub" }
+        return hubMirrors.lazy.compactMap { $0.device(running: agentID) }.first ?? "This Mac"
     }
 
     /// A group kept on this Mac takes bots from one Hub at most, which keeps its copy of the group for them.

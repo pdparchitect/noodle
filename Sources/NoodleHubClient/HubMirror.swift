@@ -159,6 +159,9 @@ import Observation
     /// Whether a bot here is one another of the person's devices runs, shown in the groups it shares with this Mac.
     public func runsElsewhere(_ id: UUID) -> Bool { elsewhere[id] != nil }
 
+    /// The name of the device that runs a bot here another of the person's devices runs.
+    public func device(running id: UUID) -> String? { elsewhere[id] }
+
     /// Why each Hub's bots cannot answer in this Mac's groups for now, by their stand-ins: their Hub is not connected,
     /// or it holds them. Messenger tells the Mac's bots in a group of it.
     public static func unavailableAgents(mirrors: [HubMirror]) -> [UUID: String] {
@@ -1644,11 +1647,13 @@ import Observation
     /// Makes the local stand-in for a bot on the Hub.
     private func adopt(_ bot: LinkBot) throws -> AgentRecord {
         let draft = bot.draft
+        // Its own ID while no bot here has it, so a bot moved from this Mac to the Hub keeps its messages here.
+        let free = !FileManager.default.fileExists(atPath: repository.storage(for: bot.id).package.path)
         let created = try repository.createAgent(
             named: draft.name, harnessIdentifier: draft.provider, modelIdentifier: draft.model,
             reasoningEffort: draft.reasoningEffort, publicDescription: draft.publicDescription,
             avatarSymbolName: draft.avatarSymbolName, avatarColorIndex: draft.avatarColorIndex,
-            avatarImageData: draft.avatarImageData, backstory: draft.backstory)
+            avatarImageData: draft.avatarImageData, backstory: draft.backstory, id: free ? bot.id : UUID())
         entries.append(Entry(remote: bot.id, remoteConversation: bot.conversationID, agent: created.agent.id,
                              conversation: created.conversation.id, synced: 0, profile: draft.profile, owner: bot.owner,
                              sharedWith: bot.sharedWith, canCall: bot.canCall, pinnedAt: bot.pinnedAt,

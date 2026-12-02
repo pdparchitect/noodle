@@ -15,7 +15,7 @@ struct GroupMemberPicker: View {
     /// The group's lead, made from a member's context menu; nil where a group can have no lead.
     var lead: Binding<UUID?>? = nil
     var words = GroupMemberWords()
-    /// Where a bot runs, for one on another machine; nil for one here.
+    /// Where a bot runs, while the bots to choose from run in more than one place; nil otherwise.
     var place: (AgentRecord) -> String? = { _ in nil }
     /// A member in the grid, 48 points across, opening its profile.
     let member: (AgentRecord) -> AnyView
@@ -161,7 +161,7 @@ struct GroupMemberChooser: View {
     @Binding var search: String
     var words = GroupMemberWords()
     let picture: (AgentRecord) -> AnyView
-    /// Where a bot runs, for one on another machine; nil for one here.
+    /// Where a bot runs, while the bots to choose from run in more than one place; nil otherwise.
     var place: (AgentRecord) -> String? = { _ in nil }
 
     private var selected: [AgentRecord] { agents.filter { selectedIDs.contains($0.id) } }
