@@ -135,6 +135,27 @@ import XCTest
         XCTAssertTrue(FileManager.default.fileExists(atPath: state.appendingPathExtension("unfinished").path))
     }
 
+    func testKickAfterAFailedStopStillStartsTheRequestedNewSession() throws {
+        let f = try fixture(), old = try f.start()
+        let state = f.repository.storage(for: f.agent.id).sessionState(provider: .codex, extendedAccess: false)
+        let unfinished = state.appendingPathExtension("unfinished")
+        try Data("saved session".utf8).write(to: state)
+        try Data("unfinished work".utf8).write(to: unfinished)
+        old.delaysStop = true
+
+        f.runtime.startNewSession(agent: f.agent, repository: f.repository)
+        old.finishStop(false)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: state.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: unfinished.path))
+        XCTAssertEqual(f.factory.processes.count, 1)
+
+        _ = f.runtime.kick(agent: f.agent, repository: f.repository)
+        old.finishStop(true)
+        XCTAssertEqual(f.factory.processes.count, 2)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: state.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: unfinished.path))
+    }
+
     func testTheLatestEditWinsWhileTheOldHarnessIsStopping() throws {
         let f = try fixture(), old = try f.start()
         old.delaysStop = true

@@ -609,6 +609,7 @@ public final class AgentRuntimeCoordinator {
             self.transitionIDs[agent.id] = nil
             let pending = self.pendingRestarts.removeValue(forKey: agent.id)
             guard stopped else {
+                if pending?.resetThread == true { self.pendingRestarts[agent.id] = pending }
                 self.failedStops[agent.id] = old
                 self.blockedRestarts.insert(agent.id)
                 self.snapshots[agent.id] = .init(agentID: agent.id, phase: .failed, detail: "Could not confirm that the old runtime stopped. Use Kick to retry.")
@@ -1453,7 +1454,7 @@ public final class AgentRuntimeCoordinator {
     private func restart(
         agent: AgentRecord,
         repository: WorkspaceRepository,
-        resetThread: Bool = false,
+        resetThread requestedReset: Bool = false,
         sessionRecovery: SessionRecovery?,
         pauseAfterStop: Bool = false,
         retryFailedStop: Bool = false,
@@ -1462,6 +1463,8 @@ public final class AgentRuntimeCoordinator {
     ) {
         guard !isStoppingAll, !changingAccess.contains(agent.id),
               !blockedRestarts.contains(agent.id) || retryFailedStop else { return }
+        let deferredRestart = pendingRestarts.removeValue(forKey: agent.id)
+        let resetThread = requestedReset || deferredRestart?.resetThread == true
         blockedRecoveries.remove(agent.id)
         if pauseAfterStop { blockedRecoveries.insert(agent.id) }
         cancelSupervision(for: agent.id, resetAttempts: scheduleAfterStop == nil)
@@ -1539,6 +1542,10 @@ public final class AgentRuntimeCoordinator {
                 }
             }
             else {
+                // Retry the requested reset only after the old runtime confirms shutdown.
+                if resetThread {
+                    self.pendingRestarts[agent.id] = PendingRestart(agent: agent, resetThread: true)
+                }
                 self.failedStops[agent.id] = old
                 self.blockedRestarts.insert(agent.id)
                 self.snapshots[agent.id] = .init(agentID: agent.id, phase: .failed, detail: "The previous runtime could not be stopped. Use Kick to retry.")
