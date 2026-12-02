@@ -309,8 +309,16 @@ extension HubConnections {
                 || $0.tokenScheme != record.tokenScheme || $0.clientCredentials != record.clientCredentials
                 || $0.awsIdentityCenter != record.awsIdentityCenter || $0.open != record.open
         } ?? false
+        if changedLogin {
+            guard signingIn.insert(id).inserted else { throw LinkError("This connection is already signing in.") }
+            defer { signingIn.remove(id) }
+            // Do not publish a new destination until the old credentials are gone.
+            try await store.service.disconnect(id)
+            guard try owned(id, by: user) == previous else {
+                throw LinkError("This connection changed while its credentials were being cleared. Try again.")
+            }
+        }
         _ = try add(record, for: user)
-        if changedLogin { try await store.service.disconnect(id) }
         await store.readSignIns()
         onChanged?(user.id)
         return record
@@ -318,7 +326,8 @@ extension HubConnections {
 
     func saveCredentials(_ secret: HubToolCredential, for id: UUID, user: HubUser) async throws {
         let record = try owned(id, by: user)
-        guard !signingIn.contains(id) else { throw LinkError("This connection is already signing in.") }
+        guard signingIn.insert(id).inserted else { throw LinkError("This connection is already signing in.") }
+        defer { signingIn.remove(id) }
         do {
             switch secret {
             case .token(let token): try await store.service.saveToken(token, for: record)
