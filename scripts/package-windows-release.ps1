@@ -30,8 +30,12 @@ try {
     Copy-Item "$root/Windows/Bindings/Microsoft.WindowsAppRuntime.Bootstrap.dll" $folder
     & "$PSScriptRoot/fetch-msquic-windows.ps1" -Destination $folder -Architecture $arch
     Copy-Item "$root/Shared/HubLink/Sources/CNoodleQUIC/msquic/LICENSE" "$folder/msquic-LICENSE.txt"
-    $usage = & "$folder/NoodleWindowsMessenger.exe" messenger --help | Out-String
-    if ($LASTEXITCODE -ne 0 -or $usage -notmatch '--list-conversations') { throw 'Noodle Messenger did not start.' }
+    # Outside a bot workspace Messenger refuses with exit 2 and its help on standard error, unless the environment
+    # names one; either way, printing the help shows it starts with the runtime packed beside it.
+    $check = Start-Process "$folder/NoodleWindowsMessenger.exe" -ArgumentList 'messenger', '--help' -Wait -PassThru -NoNewWindow `
+        -RedirectStandardOutput "$stage/messenger.out" -RedirectStandardError "$stage/messenger.err"
+    $usage = (Get-Content -Raw "$stage/messenger.out") + (Get-Content -Raw "$stage/messenger.err")
+    if ($check.ExitCode -notin 0, 2 -or $usage -notmatch '--list-conversations') { throw 'Noodle Messenger did not start.' }
     if ((Get-Item "$folder/NoodleWindows.exe").VersionInfo.ProductVersion -ne $version) { throw 'The app does not carry VERSION.' }
 
     $out = "$root/dist/windows-$version"
