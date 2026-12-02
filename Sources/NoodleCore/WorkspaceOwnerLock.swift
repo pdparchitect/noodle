@@ -6,6 +6,7 @@ import Glibc
 import WindowsPOSIX
 #endif
 import Foundation
+import ProductIdentity
 
 /// One process at a time owns a workspace folder: it alone writes its files and supervises its bots.
 ///
@@ -16,7 +17,7 @@ public final class WorkspaceOwnerLock: @unchecked Sendable {
     public struct Held: LocalizedError {
         /// The process that owns the workspace, when it recorded one.
         public let owner: Int32?
-        public var errorDescription: String? { "This workspace is already open in another Noodle process." }
+        public var errorDescription: String? { "This workspace is already open in another \(ProductIdentity.current.name) process." }
     }
 
     private let lock = NSLock()
