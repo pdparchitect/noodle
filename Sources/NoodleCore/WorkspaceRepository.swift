@@ -406,16 +406,34 @@ public struct WorkspaceRepository: Sendable {
             try workspaceFiles.writeData(Data(initial.utf8), named: name, replaceExisting: false)
         }
         try workspaceFiles.writeData(Data((Self.renderedAgentInstructions(configuration.agent, backstory: backstory, owner: configuration.owner) + folderInstructions + ToolProviderSkills.instructions(workspace: directory)).utf8), named: "AGENTS.md")
+        #if os(Windows)
+        // Windows can refuse symbolic links under a standard user token.
+        if !workspaceFiles.contains("CLAUDE.md") {
+            try workspaceFiles.writeData(Data("@AGENTS.md\n".utf8), named: "CLAUDE.md", replaceExisting: false)
+        }
+        #else
         try workspaceFiles.symlink("CLAUDE.md", destination: "AGENTS.md")
+        #endif
         try AgentTips.synchronize(workspace: directory)
+        #if !os(Windows)
         _ = try synchronizeClaudeSkillLinks(in: directory)
+        #endif
 
         let skillsChanged = agent.archivedAt == nil ? try recordSkills(of: agent, hadSkills: messengerFiles.contains("SKILL.md")) : false
         try messengerFiles.writeData(Data(Self.messengerSkill.utf8), named: "SKILL.md")
         try WorkspaceMailbox(workspace: directory, path: ".agents/skills/preferences-and-memory", create: true)
             .writeData(Data(Self.preferencesAndMemorySkill.utf8), named: "SKILL.md")
+        #if os(Windows)
+        try synchronizeWindowsClaudeSkills(in: directory)
+        #endif
         if let launcherExecutableURL {
+            #if os(Windows)
+            if messengerFiles.linkDestination(MessengerCLI.executableName) != launcherExecutableURL.path {
+                try messengerFiles.copy(from: launcherExecutableURL, named: MessengerCLI.executableName)
+            }
+            #else
             try messengerFiles.symlink(MessengerCLI.executableName, destination: launcherExecutableURL.path)
+            #endif
         }
         return skillsChanged
     }
@@ -707,6 +725,23 @@ public struct WorkspaceRepository: Sendable {
         throw WorkspaceError.everyBotArchived
     }
 
+    #if os(Windows)
+    /// Give Claude the generated skills as ordinary files. Existing user skills or redirects are left alone.
+    private func synchronizeWindowsClaudeSkills(in directory: URL) throws {
+        guard let native = try? WorkspaceMailbox(workspace: directory, path: ".claude/skills", create: true) else { return }
+        let generated = ".noodle-managed"
+        for name in ["messenger", "preferences-and-memory", "tips"] {
+            guard let source = try? WorkspaceMailbox(workspace: directory, path: ".agents/skills/\(name)") else { continue }
+            if name == "tips", !source.contains(generated) { continue }
+            let data = try source.read("SKILL.md", limit: 1_048_576)
+            let existed = native.contains(name)
+            guard let target = try? WorkspaceMailbox(workspace: directory, path: ".claude/skills/\(name)", create: true) else { continue }
+            guard !existed || target.contains(generated) else { continue }
+            try target.writeData(Data(), named: generated)
+            try target.writeData(data, named: "SKILL.md")
+        }
+    }
+    #else
     private func synchronizeClaudeSkillLinks(in directory: URL) throws -> [String] {
         let root = try WorkspaceMailbox(workspace: directory, path: "")
         // Preserve user redirects, without following them for privileged I/O.
@@ -732,6 +767,7 @@ public struct WorkspaceRepository: Sendable {
         }
         return managedPaths
     }
+    #endif
 
     private static let initialAgentPreferences = "# Preferences\n\n"
     private static let initialAgentAssignments = "# Assignments\n\n"
