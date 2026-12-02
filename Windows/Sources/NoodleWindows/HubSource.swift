@@ -247,6 +247,10 @@ import ProductIdentity
     /// While a Hub that answered before does not, what HubTroubleshooting suggests, in words for a PC.
     private func unreachable(_ chats: HubChats) -> ShownChat.Unreachable? {
         guard !chats.isConnected, chats.error != nil, let hub = chats.pairing.hub else { return nil }
+        // A Hub on this PC is reached over loopback, whatever the network: only its running matters.
+        if hub.deviceEndpoints.contains(where: { ["127.0.0.1", "::1", "localhost"].contains($0.host) }) {
+            return ShownChat.Unreachable(title: "Can't reach \(chats.hubName)", advice: ["Make sure Noodle Server is running on this PC."])
+        }
         // A PC is taken to be online: Windows tells an app little about its networks without asking it more.
         let device = HubTroubleshooting.Device(isOnline: true, isOnWiFi: false, isOnTailnet: false, isLocalNetworkDenied: false)
         let advice = HubTroubleshooting.advice(for: hub.endpoints + hub.deviceEndpoints, on: device).map { advice -> String in
@@ -280,7 +284,7 @@ import ProductIdentity
         }
         let attachments = message.attachments.map {
             ShownAttachment(id: $0.id, message: message.id, filename: $0.filename, mediaType: $0.mediaType, byteCount: $0.byteCount,
-                            url: $0.url, title: $0.card?.title)
+                            url: $0.url, title: $0.card?.title, detail: $0.card?.detail, image: $0.card?.image)
         }
         return ShownMessage(id: message.id, author: author, picture: picture, createdAt: message.createdAt, body: message.body,
                             isNotice: message.author == .system, isMine: message.author == .you, attachments: attachments,
@@ -357,6 +361,18 @@ import ProductIdentity
     var unreadCount: Int { hubs.unreadCount }
 
     var onReply: ((Reply) -> Void)?
+
+    func retry(_ id: String) { row(id)?.chats.retryNow() }
+
+    func mentionNames(in id: String) -> (preferred: [String], others: [String]) {
+        guard let row = row(id) else { return ([], []) }
+        let own: [LinkBot] = switch row.thread {
+        case .bot(let bot): [bot]
+        case .group(let group): row.chats.members(of: group)
+        }
+        let others = row.chats.bots.filter { bot in bot.archivedAt == nil && !own.contains { $0.id == bot.id } }
+        return (own.map(\.draft.name), others.map(\.draft.name))
+    }
 
     /// Each Hub reports the replies arriving live; those that should notify go on to `onReply`.
     private func announceReplies() {

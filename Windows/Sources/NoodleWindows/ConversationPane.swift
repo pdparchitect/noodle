@@ -13,6 +13,8 @@ import WinUI
     let root: Grid
     /// Asks the person for files to attach, with the window's own picker.
     var pickFiles: (() async -> [URL])?
+    /// Saves a message's table as a CSV file where the person chooses.
+    var saveTable: ((MessageTable) -> Void)?
     /// Shows the profile of the conversation's bot or group, from its name.
     var showProfile: ((String, FrameworkElement) -> Void)?
     private let titleButton: Button
@@ -30,6 +32,9 @@ import WinUI
     private let composerBar: Grid
     private let composer: TextBox
     private let pendingFiles: StackPanel
+    /// The bots an @ being typed could name, to choose one.
+    private let mentions: StackPanel
+    private var mention: AgentNameCompletion?
     private let attach: Button
     private let sendNow: Button
     private let send: Button
@@ -72,10 +77,33 @@ import WinUI
         composerBar = Xaml.find(root, "ComposerBar")
         composer = Xaml.find(root, "Composer")
         pendingFiles = Xaml.find(root, "PendingFiles")
+        mentions = Xaml.find(root, "Mentions")
         attach = Xaml.find(root, "Attach")
         sendNow = Xaml.find(root, "SendNow")
         send = Xaml.find(root, "Send")
-        composer.textChanged.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.draftChanged() } }
+        let tryAgain = Button()
+        tryAgain.content = "Try Again"
+        tryAgain.click.addHandler { [weak self] _, _ in
+            MainActor.assumeIsolated {
+                guard let self, let chat = self.shown else { return }
+                self.source.retry(chat.id)
+            }
+        }
+        (Xaml.find(root, "BannerActions") as StackPanel).children.append(tryAgain)
+        composer.textChanged.addHandler { [weak self] _, _ in
+            MainActor.assumeIsolated {
+                self?.draftChanged()
+                self?.offerMentions()
+            }
+        }
+        // Tab takes the first bot offered for an @ being typed.
+        composer.previewKeyDown.addHandler { [weak self] _, args in
+            MainActor.assumeIsolated {
+                guard let self, let args, args.key.rawValue == 9, let first = self.offered.first else { return }
+                args.handled = true
+                self.complete(with: first)
+            }
+        }
         send.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.sendDraft(interrupt: false) } }
         sendNow.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.sendDraft(interrupt: true) } }
         attach.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.chooseFiles() } }
@@ -126,7 +154,8 @@ import WinUI
         if isNew { problem = nil }
         shown = chat
         title.text = chat.title
-        titleButton.isEnabled = showProfile != nil
+        // A disabled button would grey the name; one without a profile to show only does not take clicks.
+        titleButton.isHitTestVisible = showProfile != nil
         detail.text = problem ?? chat.detail
         composerBar.visibility = .visible
         if let line = chat.status {
@@ -166,7 +195,7 @@ import WinUI
     func showProblem(_ problem: String, detail: String) {
         shown = nil
         rows = []
-        titleButton.isEnabled = false
+        titleButton.isHitTestVisible = false
         title.text = problem
         self.detail.text = detail
         status.visibility = .collapsed
@@ -271,6 +300,48 @@ import WinUI
         send.isEnabled = canSend
         sendNow.visibility = chat.isWorking ? .visible : .collapsed
         sendNow.isEnabled = canSend
+    }
+
+    // MARK: Mentions
+
+    /// The names offered for the @ being typed, as the Mac's composer offers them.
+    private var offered: [String] = []
+
+    private func offerMentions() {
+        guard let chat = shown else { return }
+        let text = composer.text
+        let caret = Int(composer.selectionStart)
+        mention = AgentNameCompletion.request(in: text, selection: NSRange(location: caret, length: 0))
+        let names: [String] = mention.map { request in
+            // The conversation's own bots first, then the Hub's others, each once.
+            let names = source.mentionNames(in: chat.id)
+            let first = request.matches(people: names.preferred), rest = request.matches(people: names.others)
+            return first + rest.filter { !first.contains($0) }
+        } ?? []
+        offered = Array(names.prefix(6))
+        mentions.children.clear()
+        mentions.visibility = offered.isEmpty ? .collapsed : .visible
+        for name in offered {
+            let button = Button()
+            button.content = "@" + name
+            button.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.complete(with: name) } }
+            mentions.children.append(button)
+        }
+    }
+
+    /// Writes the chosen bot's plain name where the @ and what followed it were.
+    private func complete(with name: String) {
+        guard let mention, let range = Range(mention.range, in: composer.text) else { return }
+        var text = composer.text
+        let replacement = mention.replacement(name: name, in: text)
+        let caret = text[..<range.lowerBound].utf16.count + replacement.utf16.count
+        text.replaceSubrange(range, with: replacement)
+        composer.text = text
+        composer.selectionStart = Int32(caret)
+        self.mention = nil
+        offered = []
+        mentions.children.clear()
+        mentions.visibility = .collapsed
     }
 
     private func chooseFiles() {
@@ -383,7 +454,7 @@ import WinUI
         (Xaml.find(row, "Author") as TextBlock).text = message.author
         (Xaml.find(row, "Time") as TextBlock).text = message.createdAt.formatted(date: .omitted, time: .shortened)
         let body: Grid = Xaml.find(row, "Body")
-        body.children.append(MessageText.element(message.body))
+        body.children.append(MessageBody.element(message.body) { [weak self] table in self?.saveTable?(table) })
         if !message.attachments.isEmpty {
             let list: StackPanel = Xaml.find(row, "Attachments")
             for attachment in message.attachments {
@@ -461,7 +532,7 @@ import WinUI
         </Grid.ColumnDefinitions>
         <StackPanel Spacing="2">
           <Button x:Name="TitleButton" Padding="4,0" Margin="-4,0,0,0" Background="Transparent" BorderThickness="0"
-                  ToolTipService.ToolTip="Show Profile" IsEnabled="False">
+                  ToolTipService.ToolTip="Show Profile" IsHitTestVisible="False">
             <TextBlock x:Name="Title" Style="{StaticResource SubtitleTextBlockStyle}" TextTrimming="CharacterEllipsis"/>
           </Button>
           <TextBlock x:Name="Detail" Style="{StaticResource CaptionTextBlockStyle}"
@@ -490,6 +561,7 @@ import WinUI
           <StackPanel Spacing="4">
             <TextBlock x:Name="BannerTitle" Style="{StaticResource BodyStrongTextBlockStyle}"/>
             <TextBlock x:Name="BannerAdvice" TextWrapping="Wrap"/>
+            <StackPanel x:Name="BannerActions" Orientation="Horizontal"/>
           </StackPanel>
         </Grid>
         <ListView x:Name="Messages" Grid.Row="1" SelectionMode="None" Padding="8,0,8,8"/>
@@ -505,7 +577,10 @@ import WinUI
           <ColumnDefinition Width="Auto"/>
           <ColumnDefinition Width="Auto"/>
         </Grid.ColumnDefinitions>
-        <StackPanel x:Name="PendingFiles" Grid.ColumnSpan="4" Orientation="Horizontal" Spacing="6" Visibility="Collapsed"/>
+        <StackPanel Grid.ColumnSpan="4" Spacing="6">
+          <StackPanel x:Name="Mentions" Orientation="Horizontal" Spacing="6" Visibility="Collapsed"/>
+          <StackPanel x:Name="PendingFiles" Orientation="Horizontal" Spacing="6" Visibility="Collapsed"/>
+        </StackPanel>
         <Button x:Name="Attach" Grid.Row="1" VerticalAlignment="Bottom" ToolTipService.ToolTip="Attach Files…"
                 AutomationProperties.Name="Attach Files">
           <FontIcon Glyph="&#xE723;" FontSize="16"/>

@@ -33,6 +33,8 @@ import WinUI
     /// The title bar's menu, filled again when being away changes, so it offers Set Away or I'm Back.
     private var moreMenu: MenuFlyout?
     private var menuAway: Bool?
+    /// Conversations open in windows of their own, by their sidebar ID.
+    private var windows: [String: ConversationWindow] = [:]
     private var settings: SettingsPage?
     private var usage: UsagePage?
     /// The page beside the sidebar instead of the conversation, such as Settings, while one is.
@@ -69,6 +71,7 @@ import WinUI
             }
         }
         conversation.pickFiles = { [window] in await Self.pickFiles(for: window) }
+        conversation.saveTable = { [window] table in Task { @MainActor in await Self.save(table, for: window) } }
         source.onReply = { [weak self] reply in
             guard let self, !(Keyboard.isAppInFront && reply.chat == self.selection) else { return }
             self.notifier.post(reply)
@@ -126,14 +129,7 @@ import WinUI
             }
         }
         window.closed.addHandler { [notifier] _, _ in MainActor.assumeIsolated { notifier.remove() } }
-        // The app's icon on its title bar, taskbar button and Alt+Tab.
-        if let handle {
-            for (kind, small) in [(ICON_BIG, false), (ICON_SMALL, true)] {
-                if let icon = Notifier.appIcon(small: small) {
-                    SendMessageW(handle, UINT(WM_SETICON), WPARAM(kind), LPARAM(Int(bitPattern: UnsafeRawPointer(icon))))
-                }
-            }
-        }
+        Self.setIcon(of: window)
         if let hubs = source as? HubSource, !hubs.hasHubs { showJoinPage() }
         refresh()
     }
@@ -229,7 +225,19 @@ import WinUI
 
     /// The window's own handle, for what only Win32 offers, such as the taskbar badge. Windows App SDK's window
     /// IDs are their handles.
-    private var handle: HWND? { window.appWindow.flatMap { HWND(bitPattern: UInt($0.id.value)) } }
+    private var handle: HWND? { Self.handle(of: window) }
+
+    static func handle(of window: Window) -> HWND? { window.appWindow.flatMap { HWND(bitPattern: UInt($0.id.value)) } }
+
+    /// The app's icon on a window's title bar, taskbar button and Alt+Tab.
+    static func setIcon(of window: Window) {
+        guard let handle = handle(of: window) else { return }
+        for (kind, small) in [(ICON_BIG, false), (ICON_SMALL, true)] {
+            if let icon = Notifier.appIcon(small: small) {
+                SendMessageW(handle, UINT(WM_SETICON), WPARAM(kind), LPARAM(Int(bitPattern: UnsafeRawPointer(icon))))
+            }
+        }
+    }
 
     /// Brings the window forward, back from the taskbar if need be, on the conversation a notification was about.
     private func open(_ chat: String?) {
@@ -246,6 +254,16 @@ import WinUI
         selection = nil
         select(chat)
         fillPane()
+    }
+
+    /// A table as a CSV file, where the person chooses with Windows App SDK's picker.
+    private static func save(_ table: MessageTable, for window: Window) async {
+        guard let id = window.appWindow?.id else { return }
+        let picker = FileSavePicker(id)
+        picker.suggestedFileName = "Table"
+        picker.defaultFileExtension = ".csv"
+        guard let chosen = try? await picker.pickSaveFileAsync().get(), !chosen.path.isEmpty else { return }
+        try? Data(table.csv.utf8).write(to: URL(fileURLWithPath: chosen.path))
     }
 
     /// A picture for a bot's icon, from Windows App SDK's picker.
@@ -298,6 +316,7 @@ import WinUI
             badgeCount = unread
             if let handle { notifier.setBadge(unread, on: handle) }
         }
+        for (id, opened) in windows { opened.refresh(source.chat(id)) }
         if let selection, let chat = source.chat(selection) {
             conversation.show(chat)
         } else if sections.isEmpty && archived.isEmpty {
@@ -433,7 +452,20 @@ import WinUI
         return item
     }
 
-    /// Pin or Unpin, then Archive or Unarchive, as the Mac's sidebar offers them.
+    /// The conversation in a window of its own, or that window brought forward when it has one.
+    private func openWindow(_ id: String) {
+        if let opened = windows[id] { return opened.activate() }
+        let opened = ConversationWindow(id: id, source: source)
+        opened.pane.pickFiles = { [window] in await Self.pickFiles(for: window) }
+        opened.pane.saveTable = conversation.saveTable
+        opened.closed = { [weak self] in self?.windows[id] = nil }
+        windows[id] = opened
+        // Shown first, so the list it draws is measured and opens at its newest message.
+        opened.activate()
+        opened.refresh(source.chat(id))
+    }
+
+    /// Open in New Window, then Pin or Unpin, then Archive or Unarchive, as the Mac's sidebar offers them.
     private func menu(for chat: ChatRow) -> MenuFlyout {
         let menu = MenuFlyout()
         func add(_ title: String, _ work: @escaping @MainActor () async throws -> Void) {
@@ -447,6 +479,10 @@ import WinUI
             menu.items.append(item)
         }
         let id = chat.id
+        let separate = MenuFlyoutItem()
+        separate.text = "Open in New Window"
+        separate.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.openWindow(id) } }
+        menu.items.append(separate)
         if !chat.isArchived {
             add(chat.isPinned ? "Unpin" : "Pin") { [source] in try await source.setPinned(!chat.isPinned, id) }
         }

@@ -37,6 +37,10 @@ import Foundation
     func setArchived(_ archived: Bool, _ id: String) async throws
     /// How many bots and groups have unread replies.
     var unreadCount: Int { get }
+    /// Tries reaching the conversation's Hub again now.
+    func retry(_ id: String)
+    /// The names an @ in a conversation offers: its own bots first, then the Hub's others.
+    func mentionNames(in id: String) -> (preferred: [String], others: [String])
     /// Called with each reply that should notify the person, as it arrives.
     var onReply: ((Reply) -> Void)? { get set }
 }
@@ -134,6 +138,9 @@ struct ShownAttachment: Equatable {
     /// For a link, which travels as its address rather than as a file.
     let url: URL?
     let title: String?
+    /// What a live link's card says under its title, and its picture, when the Hub has one.
+    var detail: String? = nil
+    var image: Data? = nil
 }
 
 /// One emoji under a message, with everyone who chose it.

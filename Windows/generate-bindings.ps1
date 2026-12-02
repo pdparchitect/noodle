@@ -49,6 +49,7 @@ $Include = @(
     "Microsoft.UI.Xaml.Controls.ScrollViewer"
     "Microsoft.UI.Xaml.Media.VisualTreeHelper"
     "Microsoft.Windows.Storage.Pickers.FileOpenPicker"
+    "Microsoft.Windows.Storage.Pickers.FileSavePicker"
     "Microsoft.UI.Xaml.Controls.ContentDialog"
     "Microsoft.UI.Xaml.Controls.ComboBox"
     "Microsoft.UI.Xaml.Controls.CheckBox"
