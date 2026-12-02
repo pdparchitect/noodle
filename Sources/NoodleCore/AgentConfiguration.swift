@@ -55,13 +55,15 @@ struct AgentConfiguration: Codable {
     var budget: BotBudget?
     /// Its heartbeat and access.
     var settings = BotSettings()
+    /// When it was packed to move to another machine and archived here; it gives way when it shows up from there.
+    var movedAt: Date?
 
     init(agent: AgentRecord, backstory: String) {
         self.agent = agent
         self.backstory = backstory
     }
 
-    private enum CodingKeys: String, CodingKey { case backstory, folders, groupFolders, harnessProfile, owner, voice, budget, settings }
+    private enum CodingKeys: String, CodingKey { case backstory, folders, groupFolders, harnessProfile, owner, voice, budget, settings, movedAt }
 
     init(from decoder: Decoder) throws {
         agent = try AgentRecord(from: decoder)
@@ -76,6 +78,7 @@ struct AgentConfiguration: Codable {
         voice = try values.decodeIfPresent(String.self, forKey: .voice)
         budget = try values.decodeIfPresent(BotBudget.self, forKey: .budget)
         settings = try values.decodeIfPresent(BotSettings.self, forKey: .settings) ?? BotSettings()
+        movedAt = try values.decodeIfPresent(Date.self, forKey: .movedAt)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -89,6 +92,7 @@ struct AgentConfiguration: Codable {
         try values.encodeIfPresent(voice, forKey: .voice)
         try values.encodeIfPresent(budget, forKey: .budget)
         if !settings.isDefault { try values.encode(settings, forKey: .settings) }
+        try values.encodeIfPresent(movedAt, forKey: .movedAt)
     }
 
     func requireBackstory() throws -> String {

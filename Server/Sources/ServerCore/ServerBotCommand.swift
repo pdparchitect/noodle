@@ -22,6 +22,9 @@ public enum ServerBotCommand {
                                             connections and computers they lent it. Asks first.
                                             --harness <login>, --model, --effort  As for create, where their
                                             plan does not lend what it runs on.
+      bot import <bundle> --person <name>   Takes a bot packed on a Mac (a .noodlebot) for them, under its own ID.
+                                            --harness <login>, --model, --effort  As for create, where their
+                                            plan does not lend what it runs on.
       bot heartbeat <bot> on|off            Wakes the bot to check on its work while idle, or not.
       bot access <bot> restricted|extended  Runs it in its sandbox, or with extended access where allowed. It
                                             starts again with the change.
@@ -70,6 +73,16 @@ public enum ServerBotCommand {
                 throw AdminWords.Usage("Nothing was given.", code: 1)
             }
             return .transferBot(bot: given[0], person: person, to: given[1], settings)
+        case "import":
+            let shape = "import <bundle> --person <name> [--harness <login>] [--model <model>] [--effort <effort>]"
+            let settings = try self.settings(&words)
+            let path = try words.exactly(1, shape)[0]
+            guard let person else { throw AdminWords.Usage("Say whose it is: use noodlectl bot \(shape).") }
+            guard settings.name == nil, settings.description == nil else {
+                throw AdminWords.Usage("noodlectl bot import takes --harness, --model and --effort; change the rest with bot edit.")
+            }
+            // noodled reads the bundle; it may run from another folder.
+            return .importBot(path: URL(fileURLWithPath: path).standardizedFileURL.path, person: person, settings)
         case "heartbeat":
             let shape = "heartbeat <bot> on|off"
             let given = try words.exactly(2, shape)

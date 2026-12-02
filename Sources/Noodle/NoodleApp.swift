@@ -109,7 +109,8 @@ struct NoodleApp: App {
         // Before any bot starts: an organisation's configuration profile decides what may.
         ManagedPreferences.shared.start()
         let store = NoodleStore()
-        store.startMonitoring()
+        // The bots start once Noodle has finished opening, when it knows whether a link opened it to export some.
+        store.startMonitoring(startingAgents: false)
         _store = State(initialValue: store)
         _errorAlert = State(initialValue: StoreErrorAlert(store: store))
     }
@@ -121,7 +122,9 @@ struct NoodleApp: App {
                 .frame(minWidth: 980, minHeight: 670)
                 .background(WindowConfiguration())
         } onOpenURL: {
-            if !store.openWidgetLink($0), !store.receiveHubInvitation($0) { store.connectionsController.receiveAuthorizationCallback($0) }
+            if !store.openWidgetLink($0), !store.openExportLink($0), !store.receiveHubInvitation($0) {
+                store.connectionsController.receiveAuthorizationCallback($0)
+            }
         }
         .defaultSize(width: 1160, height: 810)
         // Until the person moves it, which macOS then restores.
@@ -183,6 +186,18 @@ struct NoodleApp: App {
                     NotificationCenter.default.post(name: .newGroup, object: nil)
                 }
                 .appShortcut(.newGroup)
+
+                Divider()
+
+                Button("Export Bots…") { store.openExportLink(URL(string: "noodle://\(NoodleStore.exportBotsHost)")!) }
+                Button("Import Bot…") {
+                    let panel = NSOpenPanel()
+                    panel.canChooseDirectories = true
+                    panel.canChooseFiles = false
+                    panel.prompt = "Import"
+                    panel.message = "Choose a .\(BotBundle.fileExtension) bundle."
+                    if panel.runModal() == .OK, let url = panel.url { store.importBot(from: url) }
+                }
             }
 
             ConversationCommands(search: {
@@ -230,6 +245,18 @@ struct NoodleApp: App {
         // Opened from the app menu, next to Settings.
         .commandsRemoved()
 
+        Window("Export Bots", id: "export-bots") {
+            ExportBotsView(agents: store.exportableAgents,
+                           afterward: "These bots are archived here. Import each on its Hub; when it shows up, it takes its place in your groups here.",
+                           picture: { AnyView(BotAvatar(agent: $0, size: 24)) },
+                           export: { try store.moveOut($0, into: $1) })
+                .frame(minWidth: 420, minHeight: 420)
+                .onDisappear { store.releaseExportHold() }
+        }
+        .defaultSize(width: 460, height: 520)
+        .windowResizability(.contentMinSize)
+        .commandsRemoved()
+
         Window("Tasks", id: TasksView.windowID) {
             TasksView()
                 .environment(store)
@@ -258,6 +285,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                           deliver: { await NoodleStore.active?.processSharedInbox() })
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // After a launch link, if any, was heard: one to export bots holds them first.
+        DispatchQueue.main.async { NoodleStore.active?.startAgents() }
         WindowFocusGuard.shared.start()
         OrphanedSheetSweeper.shared.start()
         AgentPickerController.shared.start()
@@ -295,6 +324,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func application(_ application: NSApplication, open urls: [URL]) {
         let types = Bundle.main.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]]
         let scheme = (types?.first?["CFBundleURLSchemes"] as? [String])?.first ?? "noodle"
+        // Opened to export bots: none starts until the Export Bots window closes. The window itself opens from the
+        // scene's own link handler.
+        if urls.contains(where: { $0.scheme == scheme && $0.host == NoodleStore.exportBotsHost }) { NoodleStore.active?.holdForExport() }
         guard urls.contains(where: { $0.scheme == scheme && $0.host == "shared" }) else { return }
         Task { await NoodleStore.active?.processSharedInbox() }
     }
@@ -389,6 +421,10 @@ struct RootView: View {
             } else {
                 content()
             }
+        }
+        // The export-bots link, also when it opened Noodle before this window was up.
+        .task(id: store.exportBotsRequests) {
+            if store.exportBotsRequests > 0 { openWindow(id: "export-bots") }
         }
         .task(id: store.storageReady) {
             guard store.storageReady else { return }

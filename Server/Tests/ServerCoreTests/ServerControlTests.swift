@@ -238,6 +238,55 @@ import WinSDK
         XCTAssertEqual(refused, 1, "Nothing is deleted without a yes")
     }
 
+    /// noodlectl bot import takes a bot packed on a Mac, under its own ID, for the person named: on its own login and
+    /// model when their plan lends them, or on one given when it does not. A bundle whose bot is there already is refused.
+    func testTheAdminImportsABotPackedOnAMac() async throws {
+        let configuration = try ServerConfiguration(yaml: """
+        name: Test Server
+        data: \(root.appendingPathComponent("Imports").path)
+        harnesses:
+          claude-code: /bin/sh
+          codex: /bin/sh
+        plans:
+          Family:
+            harnesses: [codex]
+        """)
+        let hub = try ServerHub(configuration: configuration, listen: { _, _, _, _ in throw LinkError("not listening") })
+        let ada = try hub.add("Ada", plan: "Family")
+        let socket = root.appendingPathComponent("imports.sock")
+        let control = ServerControl(hub: hub, socket: socket)
+        try control.start()
+        defer { control.stop() }
+        func run(_ words: [String]) async -> (code: Int32, said: String) {
+            await Task.detached {
+                var said: [String] = []
+                let code = ServerBotCommand.run(words, socket: socket, confirm: { _ in false },
+                                                say: { said.append($0) }, complain: { said.append($0) })
+                return (code, said.joined(separator: "\n"))
+            }.value
+        }
+        let mac = WorkspaceRepository(rootURL: root.appendingPathComponent("Mac"))
+        try mac.prepare()
+        let diego = try mac.createAgent(named: "Diego", harnessIdentifier: "claude-code", modelIdentifier: "opus").agent
+        let bundle = try mac.exportBot(diego.id, into: root.appendingPathComponent("Bundles"))
+
+        var result = await run(["import", bundle.path, "--person", "Ada"])
+        XCTAssertEqual(result.code, 1, result.said)
+        XCTAssertTrue(result.said.hasPrefix("Ada's plan does not lend the harness Diego runs on"), result.said)
+        XCTAssertFalse(try hub.repository.loadAgents().contains { $0.id == diego.id }, "Nothing is left of a refused import")
+
+        result = await run(["import", bundle.path, "--person", "Ada", "--harness", "codex"])
+        XCTAssertEqual(result.code, 0, result.said)
+        XCTAssertEqual(result.said, "Imported Diego for Ada, on codex.")
+        let imported = try XCTUnwrap(hub.repository.loadAgents().first { $0.id == diego.id })
+        XCTAssertEqual(imported.harnessIdentifier, "codex")
+        XCTAssertEqual(hub.access.owner(ofBot: diego.id), ada.id)
+        XCTAssertEqual(hub.access.log?.entries.last?.what, "Imported Ada's bot Diego")
+
+        result = await run(["import", bundle.path, "--person", "Ada", "--harness", "codex"])
+        XCTAssertEqual(result.said, "Diego is here already. Delete it here first to import it again.")
+    }
+
     /// noodlectl bot create makes a bot for someone, bot edit changes it, as its owner would in the apps, and bot
     /// transfer gives it to someone else: on a login and model their plan lends, named as the file names them, and in
     /// the activity log.

@@ -2565,6 +2565,54 @@ extension HubBots {
         return summary(agent)
     }
 
+    /// Packs these bots, the Hub's own, into `folder` to move to another Hub or Server, and archives each here, marked as
+    /// moved, so none runs in two places. Brought back meanwhile, a bot stays.
+    public func moveOut(_ ids: [UUID], into folder: URL) throws -> [URL] {
+        var bundles: [URL] = [], owners: Set<UUID> = []
+        for agent in try repository.loadAgents() where ids.contains(agent.id) && access.host(ofBot: agent.id) == nil {
+            if running || watching { runtime.stop(agentID: agent.id) }
+            bundles.append(try repository.moveOut(agent.id, into: folder))
+            noteAdmin("Exported", agent)
+            if let owner = access.owner(ofBot: agent.id) { owners.insert(owner) }
+        }
+        for owner in owners { onChange?(owner, .botsChanged) }
+        onBotsEdited?()
+        return bundles
+    }
+
+    /// Takes a bot packed on another machine for someone, under its own ID, as if they had made it here. `configure`
+    /// puts it on a login and model their plan lends, and throws when it cannot; nothing of the bot is left then.
+    public func adminImport(_ bundle: URL, for user: HubUser,
+                            configure: (inout LinkBotDraft) throws -> Void = { _ in }) throws -> HubBotSummary {
+        let agent = try repository.importBot(from: bundle)
+        do {
+            if agent.archivedAt != nil { _ = try repository.setAgentArchived(false, agentID: agent.id) }
+            access.setOwner(user, ofBot: agent.id)
+            let before = try adminDraft(of: agent)
+            var draft = before
+            try configure(&draft)
+            if draft != before { _ = try update(agent.id, with: draft, for: user) }
+        } catch {
+            _ = try? remove(agent)
+            throw error
+        }
+        if running {
+            try? messenger.start(agents: try repository.loadAgents())
+            runtime.refresh(agents: try repository.loadAgents())
+            applyTokenLimits()
+            if let saved = try repository.loadAgents().first(where: { $0.id == agent.id }) { runtime.start(agent: saved, repository: repository) }
+        }
+        if toolBroker != nil { try? startTools() }
+        if running { applets?.start(agents: (try? repository.loadAgents()) ?? []) }
+        onChange?(user.id, .botsChanged)
+        onBotsEdited?()
+        guard let saved = try repository.loadAgents().first(where: { $0.id == agent.id }) else {
+            throw LinkError("The bot was imported but could not be read back.")
+        }
+        noteAdmin("Imported", saved)
+        return summary(saved)
+    }
+
     /// Saves a bot's settings, as its owner would in the apps; it starts again with them.
     public func adminUpdate(_ agent: AgentRecord, with draft: LinkBotDraft) throws -> HubBotSummary {
         _ = try update(agent.id, with: draft, for: try adminOwner(of: agent))

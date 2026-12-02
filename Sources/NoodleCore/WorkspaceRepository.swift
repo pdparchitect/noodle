@@ -658,6 +658,8 @@ public struct WorkspaceRepository: Sendable {
         var configuration = try AgentConfiguration.load(from: layout)
         guard (configuration.agent.archivedAt != nil) != archived else { return configuration.agent }
         configuration.agent.archivedAt = archived ? now : nil
+        // Brought back, a bot that was moved out stays here.
+        if !archived { configuration.movedAt = nil }
         try configuration.save(to: layout)
         return configuration.agent
     }

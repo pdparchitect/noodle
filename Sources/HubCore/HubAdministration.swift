@@ -209,6 +209,8 @@ public enum HubAdminCommand: Codable, Equatable, Sendable {
     case editBot(bot: String, person: String?, HubBotSettings)
     /// Gives a bot to the person `to` names, with `settings` for what their plan lends.
     case transferBot(bot: String, person: String?, to: String, HubBotSettings)
+    /// Takes a bot packed on another machine, at `path` where the Hub reads it, for the person named.
+    case importBot(path: String, person: String, HubBotSettings)
     case notify(HubNotice)
     /// Usage over a period: everyone's, or one person's.
     case usage(LinkUsageQuery)
@@ -330,6 +332,14 @@ extension HubAdministration {
             let harness = try configure(&draft, with: settings, for: owner)
             let bot = try bots.adminTransfer(agent, to: owner, with: draft)
             return HubAdminAnswer(message: "Gave \(bot.name) to \(owner.name), on \(Self.login(harness)). It is no longer \(previous.name)'s.",
+                                  bots: [bot])
+        case .importBot(let path, let typed, let settings):
+            let owner = try person(typed)
+            var harness: LinkHarness?
+            let bot = try hubBots().adminImport(URL(fileURLWithPath: path), for: owner) { draft in
+                harness = try configure(&draft, with: settings, for: owner)
+            }
+            return HubAdminAnswer(message: "Imported \(bot.name) for \(owner.name)\(harness.map { ", on \(Self.login($0))" } ?? "").",
                                   bots: [bot])
         case .usage(let query):
             guard query.from < query.to else { throw LinkError("The period ends before it starts.") }

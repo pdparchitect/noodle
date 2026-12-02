@@ -8,6 +8,8 @@ All notable changes to Noodle are documented here, following
 
 ### Added
 
+- **File → Export Bots…** saves bots to move to a Noodle Hub or Server, each with its memory, files and chat with you, and archives them here so they stop working on this Mac. Once a moved bot shows up from the Hub, it takes its place in your groups here again, with its earlier messages. **File → Import Bot…** brings one back. Scripts can open the window with `open noodle://export-bots`; when that opens Noodle, its bots stay stopped until the window closes.
+
 - A group on this Mac can have your bots from one Noodle Hub or Server beside this Mac's own: add them in New Group or Group Info. When the bots to choose from run in more than one place, each shows where it runs: This Mac, the Hub, or another of your Macs. The group stays on this Mac, and the Hub keeps a copy only for its bots to take part from. Only its own bots' messages come back from it, and what was said before they joined stays here. While the Hub can't be reached, its bots show as offline to the others.
 - Bots in a group are told where each member runs, by the machine's name, and whether that is another machine than their own.
 

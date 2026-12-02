@@ -1647,6 +1647,12 @@ import Observation
     /// Makes the local stand-in for a bot on the Hub.
     private func adopt(_ bot: LinkBot) throws -> AgentRecord {
         let draft = bot.draft
+        // A bot moved from here to the Hub: the copy archived here gives way, and the Hub's takes its place in its groups.
+        var rejoined: [BotConversation] = []
+        if repository.isMovedOut(bot.id), let moved = try repository.loadAgents().first(where: { $0.id == bot.id }) {
+            rejoined = try repository.loadConversations().filter { $0.kind == .group && $0.participantIDs.contains(bot.id) }
+            try repository.deleteAgent(moved)
+        }
         // Its own ID while no bot here has it, so a bot moved from this Mac to the Hub keeps its messages here.
         let free = !FileManager.default.fileExists(atPath: repository.storage(for: bot.id).package.path)
         let created = try repository.createAgent(
@@ -1660,6 +1666,12 @@ import Observation
                              imageGeneration: draft.imageGeneration))
         save()
         var agent = created.agent
+        for group in rejoined {
+            guard let now = try repository.loadConversations().first(where: { $0.id == group.id }) else { continue }
+            _ = try repository.updateGroup(conversationID: now.id, named: now.displayName, publicDescription: now.publicDescription,
+                                           participantIDs: now.participantIDs + [agent.id], existingAgents: repository.loadAgents())
+            if group.lead == agent.id { _ = try repository.setGroupLead(conversationID: now.id, agentID: agent.id, existingAgents: repository.loadAgents()) }
+        }
         // Shown in the bot's editor here; the Hub calls with it.
         if let voice = draft.voice { try repository.updateAgentVoice(agent, voice: voice) }
         if let archivedAt = bot.archivedAt { agent = try repository.setAgentArchived(true, agentID: agent.id, now: archivedAt) }

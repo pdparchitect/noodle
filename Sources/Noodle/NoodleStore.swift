@@ -1379,6 +1379,64 @@ final class NoodleStore {
         agents[index].statusSetAt = saved.statusSetAt
     }
 
+    /// Asks for the Export Bots window, as the `export-bots` link does.
+    private(set) var exportBotsRequests = 0
+
+    /// Whether `url` is the link that opens Export Bots; opening it shows the window.
+    @discardableResult
+    func openExportLink(_ url: URL) -> Bool {
+        guard url.host == Self.exportBotsHost else { return false }
+        exportBotsRequests += 1
+        return true
+    }
+    static let exportBotsHost = "export-bots"
+
+    /// The bots that run on this Mac and can move to another machine.
+    var exportableAgents: [AgentRecord] {
+        agents.filter { runsHere($0.id) && $0.archivedAt == nil && !isShared($0.id) }
+    }
+
+    /// Holds this Mac's bots while Noodle opened to export some: none starts until the Export Bots window closes.
+    func holdForExport() {
+        runtime.hold(Dictionary(exportableAgents.map { ($0.id, "Held while bots are exported") }) { first, _ in first }, for: .export)
+    }
+
+    /// Lets the bots held for an export go, starting each that runs here.
+    func releaseExportHold() {
+        let released = runtime.hold([:], for: .export)
+        guard agentsStarted else { return }
+        for agent in agents where released.contains(agent.id) && runsHere(agent.id) && agent.archivedAt == nil {
+            runtime.start(agent: agent, repository: repository)
+        }
+    }
+
+    /// Packs these bots into `folder` to move to another machine, and archives each here, marked as moved: a bot then
+    /// shows up from a Hub under its own ID and takes its place in its groups here.
+    func moveOut(_ ids: [UUID], into folder: URL) throws -> [URL] {
+        let access = folder.startAccessingSecurityScopedResource()
+        defer { if access { folder.stopAccessingSecurityScopedResource() } }
+        var bundles: [URL] = []
+        for id in ids {
+            runtime.stop(agentID: id)
+            bundles.append(try repository.moveOut(id, into: folder))
+        }
+        reload()
+        return bundles
+    }
+
+    /// Takes a bot packed on another machine here, under its own ID.
+    func importBot(from bundle: URL) {
+        let access = bundle.startAccessingSecurityScopedResource()
+        defer { if access { bundle.stopAccessingSecurityScopedResource() } }
+        do {
+            let agent = try repository.importBot(from: bundle)
+            reload()
+            if agentsStarted, let saved = agents.first(where: { $0.id == agent.id }) { runtime.start(agent: saved, repository: repository) }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
     /// Keeps where this Mac's bots and its Hubs' bots run, and which of the Hubs' bots cannot answer for now, which
     /// Messenger tells the bots in a group.
     private func noteAgentLocations() {
@@ -2977,7 +3035,7 @@ final class NoodleStore {
     }
 
     func startAgents() {
-        guard storageReady else { return }
+        guard storageReady, !agentsStarted else { return }
         agentsStarted = true
         runtime.seedHeartbeatActivity(for: agents, conversations: conversations) { id in
             self.messagesByConversation[id]?.map(\.createdAt).max()
@@ -2988,13 +3046,15 @@ final class NoodleStore {
         for agent in agents where runsHere(agent.id) { ringCall(of: agent.id) }
     }
 
-    func startMonitoring() {
+    /// `startingAgents` false leaves the bots for the app to start once it knows why it opened: opened by the link to
+    /// export bots, they stay held.
+    func startMonitoring(startingAgents: Bool = true) {
         guard transcriptRefreshTask == nil else { return }
         noodletAnnotations.listen()
         do { ownerAway = try repository.loadOwnerAway() }
         catch { errorMessage = error.localizedDescription }
         if ownerAway?.isActive() == false { setOwnerAway(nil) }
-        startAgents()
+        if startingAgents { startAgents() }
         transcriptRefreshTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
@@ -3003,8 +3063,11 @@ final class NoodleStore {
                 await self.refreshTranscriptsInBackground()
                 await self.processSharedInbox()
                 guard !Task.isCancelled else { break }
-                self.runtime.reconcile(agents: self.agents, repository: self.repository)
-                self.runtime.checkHeartbeats()
+                // Until the bots are started, nothing restarts or wakes one.
+                if self.agentsStarted {
+                    self.runtime.reconcile(agents: self.agents, repository: self.repository)
+                    self.runtime.checkHeartbeats()
+                }
                 self.noteAgentLocations()
                 self.budgets.checkExpired()
                 if let saved = try? self.repository.loadOwnerAway() {

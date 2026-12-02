@@ -208,6 +208,29 @@ lend the harness or model it runs on, give one it does with `--harness`, `--mode
 Name a bot by its name, adding `--person` when several people's bots share it, or by
 its ID. Its owner's devices see the change, and the server's activity log says who made it.
 
+## Moving a bot from a Mac
+
+A bot can move from Noodle on a Mac to the server with its memory, files and its chat with you.
+In Noodle, choose **File → Export Bots…**, pick the bots and a folder, and choose **Export**. Each
+bot is saved as a `.noodlebot` folder and archived on the Mac, so it stops working there. Copy the
+folder to the server, somewhere the server's account can read, and import it for its person:
+
+```
+scp -r ~/Desktop/Diego.noodlebot server:/tmp/
+sudo -u noodled noodlectl bot import /tmp/Diego.noodlebot --person Ada
+```
+
+It keeps its name, model and effort. If the person's plan doesn't lend the harness or model it
+ran on, give one it does with `--harness`, `--model` and `--effort`. It starts fresh with its
+harness: sign-ins and session history stay behind.
+
+Groups stay on the Mac. Once the bot shows up there from the server, it takes its place in its
+groups again, and its earlier messages are still its own. A bot that is already on the server is
+not imported again.
+
+Noodle can also open the export window from a script with `open noodle://export-bots`. When that
+opens Noodle, its bots stay stopped until the window closes.
+
 ## Seeing what bots use
 
 ```

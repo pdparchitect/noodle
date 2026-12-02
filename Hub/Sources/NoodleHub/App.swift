@@ -60,6 +60,15 @@ struct NoodleHubApp: App {
         }
         .defaultSize(width: 860, height: 680)
         .windowResizability(.contentMinSize)
+        Window("Export Bots", id: HubExportBotsWindow.windowID) {
+            HubExportBotsWindow(host: delegate.settings)
+        }
+        .defaultSize(width: 460, height: 520)
+        .windowResizability(.contentMinSize)
+        Window("Import Bot", id: HubImportBotWindow.windowID) {
+            HubImportBotWindow(hub: delegate.settings.hub)
+        }
+        .windowResizability(.contentSize)
         Window("Logs", id: HubActivityView.windowID) {
             if let log = delegate.settings.hub.access.log {
                 HubActivityView(log: log, access: delegate.settings.hub.access)
@@ -250,6 +259,17 @@ struct HubMenu: View {
             NSApp.unhide(nil)
             NSApp.activate(ignoringOtherApps: true)
             openWindow(id: HubActivityView.windowID)
+        }
+        Divider()
+        Button("Export Bots…") {
+            NSApp.unhide(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            openWindow(id: HubExportBotsWindow.windowID)
+        }
+        Button("Import Bot…") {
+            NSApp.unhide(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            openWindow(id: HubImportBotWindow.windowID)
         }
         Divider()
         Button("Settings…") {

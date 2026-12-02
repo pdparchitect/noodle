@@ -224,6 +224,8 @@ public final class AgentRuntimeCoordinator {
         case planLimit
         /// It used up its own spending budget.
         case budget
+        /// The app opened to export bots; they start once that is done.
+        case export
     }
     @ObservationIgnored private var holds: [Hold: [UUID: String]] = [:]
     /// Bots that may take no new turn for now, each with why, shown as its status. One at work finishes
