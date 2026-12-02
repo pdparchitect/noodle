@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Noodle Server starts and can launch sandboxed bots when run without administrator privileges on Windows.
 - Bots on Noodle Server can restart or switch harnesses after a lost connection without getting stuck reporting that the bot is already running.
 
 ## [0.9.0] - 2026-12-02
