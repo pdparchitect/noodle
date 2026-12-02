@@ -1,0 +1,14 @@
+import Foundation
+import NoodleCore
+import NoodleHarnessExecution
+
+#if os(Linux) || os(macOS) || os(Windows)
+extension SandboxedHarnessConnection {
+    convenience init(workspace: URL, logins: ServerLogins, profileOverride: UUID? = nil,
+                     isolation: any HarnessIsolation = PlatformHarnessIsolation()) {
+        self.init(workspace: workspace, profiles: logins.profiles, profileOverride: profileOverride, isolation: isolation,
+                  loginEnvironment: logins.environment, prepareLogin: logins.prepare,
+                  missingLogin: { HarnessSetupError("\($0.displayName) has no login on this server.") })
+    }
+}
+#endif

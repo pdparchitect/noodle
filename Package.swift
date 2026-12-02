@@ -45,6 +45,7 @@ let package = Package(
     ],
     products: [
         .library(name: "NoodleCore", targets: ["NoodleCore"]),
+        .library(name: "NoodleHarnessExecution", targets: ["NoodleHarnessExecution"]),
         .library(name: "NoodleRuntime", targets: ["NoodleRuntime"]),
         .library(name: "NoodleRuntimeSettings", targets: ["NoodleRuntimeSettings"]),
         .library(name: "NoodleHubClient", targets: ["NoodleHubClient"]),
@@ -137,6 +138,18 @@ let package = Package(
         .target(name: "NoodleToolProbe", dependencies: ["NoodleCore", "NoodleToolConnections"]),
         .executableTarget(name: "NoodleToolProbeCommand", dependencies: ["NoodleCore", "NoodleToolProbe"]),
         .target(name: "NoodleSharing", dependencies: ["NoodleCore", .product(name: "ProductIdentity", package: "Product")]),
+        .target(name: "CLinuxSandbox"),
+        .target(name: "CWindowsSandbox", linkerSettings: [
+            .linkedLibrary("userenv", .when(platforms: [.windows])),
+            .linkedLibrary("advapi32", .when(platforms: [.windows])),
+            .linkedLibrary("user32", .when(platforms: [.windows])),
+        ]),
+        .target(name: "NoodleHarnessExecution", dependencies: [
+            "NoodleCore", "NoodleRuntime",
+            .target(name: "CLinuxSandbox", condition: .when(platforms: [.linux])),
+            .target(name: "CWindowsSandbox", condition: .when(platforms: [.windows])),
+            .product(name: "WindowsPOSIX", package: "WindowsPOSIX", condition: .when(platforms: [.windows])),
+        ]),
         /// Runs bots: harness processes, their discovery probes and message delivery. Shared by the
         /// apps that host bots, with none of their interface.
         .target(name: "NoodleRuntime", dependencies: ["NoodleCore", "NoodleAgentBridge", .product(name: "WindowsPOSIX", package: "WindowsPOSIX", condition: .when(platforms: [.windows])), .product(name: "ProductIdentity", package: "Product"), .product(name: "AppletBridge", package: "Protocol")],
@@ -202,7 +215,7 @@ let package = Package(
             dependencies: ["NoodleCore", .product(name: "ProductIdentity", package: "Product")]
         ),
         /// NoodleCore's tests that also run on Linux.
-        .testTarget(name: "NoodleCorePortableTests", dependencies: ["NoodleCore", .target(name: "CSQLite", condition: .when(platforms: [.linux, .windows])), .product(name: "ProductIdentity", package: "Product")]),
+        .testTarget(name: "NoodleCorePortableTests", dependencies: ["NoodleCore", .target(name: "CLinuxSandbox", condition: .when(platforms: [.linux])), .target(name: "CSQLite", condition: .when(platforms: [.linux, .windows])), .product(name: "ProductIdentity", package: "Product")]),
         .testTarget(name: "HubCorePortableTests", dependencies: ["HubCore", "NoodleCore", "NoodleRuntime", "NoodleToolConnections", .product(name: "HubWire", package: "HubLink")]),
         /// The tool connections' tests that also run on Linux.
         .testTarget(name: "NoodleToolConnectionsPortableTests", dependencies: ["NoodleToolConnections", "NoodleCore"]),
@@ -256,8 +269,8 @@ if ProcessInfo.processInfo.environment["NOODLE_APPLE_HARNESS_ONLY"] == "1" {
 
 #if os(Linux) || os(Windows)
 // Only the Hub engine builds on Linux and Windows, with the tests that run there.
-var linux: Set<String> = ["CSQLite", "NoodleCore", "NoodleToolConnections", "NoodleAgentBridge", "NoodleRuntime", "HubCore", "NoodleCorePortableTests", "NoodleToolConnectionsPortableTests", "HubCorePortableTests"]
-var linuxProducts: Set<String> = ["NoodleCore", "NoodleToolConnections", "NoodleAgentBridge", "NoodleRuntime", "HubCore"]
+var linux: Set<String> = ["CSQLite", "NoodleCore", "NoodleToolConnections", "NoodleAgentBridge", "NoodleRuntime", "NoodleHarnessExecution", "CLinuxSandbox", "CWindowsSandbox", "HubCore", "NoodleCorePortableTests", "NoodleToolConnectionsPortableTests", "HubCorePortableTests"]
+var linuxProducts: Set<String> = ["NoodleCore", "NoodleToolConnections", "NoodleAgentBridge", "NoodleRuntime", "NoodleHarnessExecution", "HubCore"]
 #if os(Linux)
 // On Linux a Hub lends computers too, from ncomputerd.
 linux.formUnion(["NoodleComputerTools", "HubCompanions"])

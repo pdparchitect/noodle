@@ -6,6 +6,7 @@ import Darwin
 #endif
 import Foundation
 import NoodleCore
+@testable import NoodleHarnessExecution
 @testable import ServerCore
 import XCTest
 

@@ -1,5 +1,6 @@
 #if os(Linux) || os(macOS)
 import Foundation
+@testable import NoodleHarnessExecution
 @testable import ServerCore
 import XCTest
 

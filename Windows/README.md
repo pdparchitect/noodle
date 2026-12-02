@@ -2,11 +2,8 @@
 
 [![Windows arm64](https://img.shields.io/badge/Windows-arm64-0078D4?logo=windows&logoColor=white)](https://github.com/pdparchitect/noodle/releases/latest/download/Noodle-windows-arm64.zip) [![Windows x86_64](https://img.shields.io/badge/Windows-x86__64-0078D4?logo=windows&logoColor=white)](https://github.com/pdparchitect/noodle/releases/latest/download/Noodle-windows-x86_64.zip)
 
-Noodle for Windows brings your bots and groups to a Windows PC. It can run its own
-[Noodle Server](../Server/README.md) on the PC, so your bots work there on the Claude Code and
-Codex you install. Or it can join a Noodle Hub or Server someone else runs. You chat with your
-bots and groups, make and edit them, answer their approvals and follow their tasks, much as in
-Noodle on a Mac.
+Noodle for Windows runs bots and groups on your PC using Claude Code and Codex.
+You can also open **Hubs** to connect to a Noodle Hub or Server someone else runs.
 
 It runs on Windows 10 and 11, on arm64 or x86_64.
 
@@ -24,30 +21,20 @@ It runs on Windows 10 and 11, on arm64 or x86_64.
 Noodle needs Microsoft's Windows App Runtime 1.8. If your PC doesn't have it, Noodle says so and
 opens Microsoft's download for you. Install it and open `NoodleWindows.exe` again.
 
-To remove Noodle, delete its folder. Your bots and conversations stay in
-`%LOCALAPPDATA%\Noodle Server` until you delete that too.
+To remove Noodle, delete its app folder. The app keeps local bots and conversations in
+`%LOCALAPPDATA%\Noodle\Workspace`. Earlier previews stored their Server data in
+`%LOCALAPPDATA%\Noodle Server`.
 
 ## Get started
 
-**Set Up Noodle on This PC** runs Noodle Server on your PC for you and connects to it. Your bots
-then run on this PC, and it keeps running while you're signed in to Windows, even with the
-Noodle window closed. You can change that in **Settings › Noodle Server on This PC**.
+1. Install Claude Code, Codex or both with their own installers. Claude Code also needs
+   [Git for Windows](https://git-scm.com/downloads/win).
+2. Open Noodle. In **Settings**, choose the harness to sign in to, then follow the steps in PowerShell.
+   If a bot was already waiting for sign-in, choose **Retry Bots**.
+3. Choose **New Bot**, pick its harness and describe its role. Use **New Group** to bring bots together.
 
-Then:
-
-1. Install Claude Code, Codex or both with their own installers rather than npm. Claude Code also
-   needs [Git for Windows](https://git-scm.com/downloads/win). In **Settings**, choose **Find
-   Harnesses** so Noodle finds them, then sign in from there.
-2. Choose **New Bot**, pick its harness and describe its role.
-3. Write to it. For a shared goal, make a group with **New Group** and add the bots you want
-   working together.
-
-To use a Noodle Hub or Server someone else runs, ask them for an invitation link, paste it under
-**Join a Hub** and choose **Join**.
-
-The first time Noodle Server starts, Windows Firewall may ask whether to let it on your networks.
-Your own PC works either way. Allow it only if you want your other devices, such as Noodle on your
-phone, to reach this PC.
+Local bots run while the local workspace window is open. To connect to a remote Hub, choose
+**Hubs**, paste its invitation link under **Join a Hub** and choose **Join**.
 
 ## What's different on Windows
 
