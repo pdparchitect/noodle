@@ -316,7 +316,24 @@ import WinUI
         composer.text = ""
         showFiles()
         followsNext = true
-        perform { [source] in try await source.send(text, files: attached, to: chat.id, interrupt: interrupt) }
+        perform { [weak self, source] in
+            do {
+                try await source.send(text, files: attached, to: chat.id, interrupt: interrupt)
+            } catch {
+                // Not taken, as when a file was moved away: the words and files come back to be sent again.
+                self?.restoreDraft(text, files: attached, in: chat.id)
+                throw error
+            }
+        }
+    }
+
+    private func restoreDraft(_ text: String, files attached: [URL], in id: String) {
+        if drafts[id]?.text.isEmpty != false { drafts[id, default: .init()].text = text }
+        files[id] = attached + (files[id] ?? []).filter { !attached.contains($0) }
+        guard shown?.id == id else { return }
+        if composer.text.isEmpty { composer.text = drafts[id]?.text ?? "" }
+        showFiles()
+        draftChanged()
     }
 
     private func stopBot() {
