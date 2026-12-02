@@ -8,6 +8,8 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- Bots on Noodle Server can restart or switch harnesses after a lost connection without getting stuck reporting that the bot is already running.
+
 - A bot's profile shows **Unsuspend** in full instead of cutting it short.
 - The Usage window opens wide enough to show all of its toolbar: Period, Bot, Group By and Measure, Disk included.
 - **Usage › Disk** shows None for Harnesses when Noodle has installed none of its own, as when every bot uses a harness you installed, instead of Zero kB.

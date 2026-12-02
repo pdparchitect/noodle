@@ -212,6 +212,7 @@ extension HarnessSandbox: HarnessIsolation {
     /// A login the bot runs on for now, in place of its own, as when its own ran out.
     private let profileOverride: UUID?
     private let isolation: any HarnessIsolation
+    var makeLauncher: () -> any HarnessLauncher = { PlatformHarnessLauncher() }
     private var launcher: (any HarnessLauncher)?
     private var lock: Int32?
     /// The pipes still open and whether the process ended, before its exit is reported.
@@ -297,12 +298,14 @@ extension HarnessSandbox: HarnessIsolation {
                                             command: command.arguments, environment: command.environment)
             // Held until the harness is gone, so no second server runs this bot.
             let lock = try AgentRuntimeLock.acquire(layout: AgentStorageLayout(workspace: workspace))
-            let launcher = PlatformHarnessLauncher()
+            let launcher = makeLauncher()
             let identifier: Int32
             do {
                 identifier = try launcher.run(plan, received: { [weak self] data, isError in self?.onData?(data, isError) },
                                               closed: { [weak self] in self?.closed() },
-                                              exited: { [weak self] status in self?.terminated(status) })
+                                              // Invalidation discards the runtime transport before the child exits.
+                                              // Keep its owner alive to release the bot lock on confirmed exit.
+                                              exited: { [self] status in terminated(status) })
             } catch {
                 close(lock)
                 throw HarnessSetupError("\(plan.name) could not start: \(error.localizedDescription)")
@@ -354,6 +357,7 @@ extension HarnessSandbox: HarnessIsolation {
 
     private func terminated(_ status: Int32) {
         self.status = status
+        launcher = nil
         SharedLogins.shared.remove(self)
         if let lock { close(lock) }
         lock = nil
