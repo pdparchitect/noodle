@@ -97,6 +97,10 @@ import NoodleCore
     #endif
 
     private func answer(_ request: Request) async -> Reply {
+        if request.stop == true {
+            guard stops != nil else { return Reply(error: "This noodled cannot be stopped from noodlectl.") }
+            return Reply(message: "noodled is stopping.")
+        }
         if let command = request.admin {
             // The server's admin acts as the Hub itself, and the activity log and journal say so.
             let previous = hub.access.actor
@@ -112,16 +116,6 @@ import NoodleCore
             }
         }
         if let asked = request.computers { return await answer(asked) }
-        if request.stop == true {
-            guard let stops else { return Reply(error: "This noodled cannot be stopped from noodlectl.") }
-            print("noodlectl: stopping.")
-            // After the answer goes, so noodlectl hears it.
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(100))
-                stops()
-            }
-            return Reply(message: "noodled is stopping.")
-        }
         if let written = request.signedIn {
             guard let login = ServerAdminCommands.target([written]) else { return Reply(error: "There is no login called \(written).") }
             do { try hub.signedIn(login) } catch { return Reply(error: error.localizedDescription) }
@@ -230,7 +224,12 @@ import NoodleCore
             let request = (try? handle.readToEnd()).flatMap { try? JSONDecoder().decode(Request.self, from: $0) }
             Task { @MainActor in
                 let reply = if let request { await answer(request) } else { Reply(error: "noodled did not understand the request.") }
-                DispatchQueue.global().async { try? handle.write(contentsOf: JSONEncoder().encode(reply)) }
+                let stopAfterReply = request?.stop == true && reply.error == nil ? stops : nil
+                DispatchQueue.global().async {
+                    let sent = (try? handle.write(contentsOf: JSONEncoder().encode(reply))) != nil
+                    try? handle.close()
+                    if sent, let stopAfterReply { Task { @MainActor in stopAfterReply() } }
+                }
             }
         }
     }
@@ -336,11 +335,13 @@ import NoodleCore
             let request = Self.readMessage(pipe).flatMap { try? JSONDecoder().decode(Request.self, from: $0) }
             Task { @MainActor in
                 let reply = if let request { await answer(request) } else { Reply(error: "noodled did not understand the request.") }
+                let stopAfterReply = request?.stop == true && reply.error == nil ? stops : nil
                 DispatchQueue.global().async {
-                    if let data = try? JSONEncoder().encode(reply) { Self.writeMessage(pipe, data) }
-                    FlushFileBuffers(pipe)
+                    let sent = (try? JSONEncoder().encode(reply)).map { Self.writeMessage(pipe, $0) } ?? false
+                    if sent { FlushFileBuffers(pipe) }
                     DisconnectNamedPipe(pipe)
                     CloseHandle(pipe)
+                    if sent, let stopAfterReply { Task { @MainActor in stopAfterReply() } }
                 }
             }
         }

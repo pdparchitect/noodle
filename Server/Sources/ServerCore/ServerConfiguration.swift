@@ -110,7 +110,7 @@ public struct ServerConfiguration: Equatable, Sendable {
     public var port: UInt16
     /// Who reaches the server: devices on its networks and beyond, or only Noodle on this computer.
     public enum Listen: String, Equatable, Sendable { case network, local }
-    /// Only this computer when local, so the server is not on the network and no firewall asks about it.
+    /// In local mode, only connections addressed to loopback are accepted.
     public var listen: Listen
     /// Where devices away from the server's networks reach it, such as a domain, with a port when it is not `port`.
     public var address: String?
