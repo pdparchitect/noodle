@@ -248,3 +248,51 @@ extension ChatsTests {
         XCTAssertEqual(bot.activity, "Suspended")
     }
 }
+
+/// Joining a Hub that may run on this computer, as Noodle for Windows does.
+extension ChatsTests {
+    func testAHubReachedOverLoopbackKeepsIt() async throws {
+        let hubs = HubList(directory: directory, deviceName: "Test PC")
+
+        await hubs.joinTryingLoopback(hub.invitation.url().absoluteString)
+
+        let pairing = try XCTUnwrap(hubs.chats.first?.pairing)
+        XCTAssertEqual(pairing.hub?.deviceEndpoints, [LinkEndpoint(host: "127.0.0.1", port: hub.port)])
+    }
+
+    func testAHubReachedAnotherWayDropsLoopback() async throws {
+        // Loopback takes the port of the invitation's first address, where nothing listens; the Hub answers on IPv6.
+        var invitation = hub.invitation
+        invitation.endpoints = [LinkEndpoint(host: "127.0.0.1", port: try await Self.closedPort()), LinkEndpoint(host: "::1", port: hub.port)]
+        let hubs = HubList(directory: directory, deviceName: "Test PC")
+
+        await hubs.joinTryingLoopback(invitation.url().absoluteString)
+
+        let pairing = try XCTUnwrap(hubs.chats.first?.pairing)
+        XCTAssertEqual(pairing.endpoint, LinkEndpoint(host: "::1", port: hub.port))
+        XCTAssertEqual(pairing.hub?.deviceEndpoints, [])
+    }
+
+    /// A UDP port nothing listens on, from a Hub started and stopped again.
+    private static func closedPort() async throws -> UInt16 {
+        let other = FakeHub()
+        try await other.start()
+        defer { other.stop() }
+        return other.port
+    }
+
+    func testTheReactionsOfferedAreSixDistinctEmoji() {
+        XCTAssertEqual(HubChats.reactions.count, 6)
+        XCTAssertEqual(Set(HubChats.reactions).count, 6)
+        XCTAssertEqual(HubChats.reactions.first, "👍")
+    }
+
+    func testABotSaysWhyItIsPausedBeforeWhatItIsDoing() {
+        let pause = LinkBotPause(summary: "Paused: plan limit")
+        let bot = LinkBot(id: UUID(), conversationID: UUID(), draft: LinkBotDraft(name: "Blake", provider: "codex"), createdAt: Date(),
+                          phase: .working, status: "Reading", pause: pause)
+        XCTAssertEqual(bot.activity, "Paused: plan limit")
+        XCTAssertFalse(bot.isWorking)
+        XCTAssertNil(LinkBot(id: UUID(), conversationID: UUID(), draft: LinkBotDraft(name: "Blake", provider: "codex"), createdAt: Date()).activity)
+    }
+}
