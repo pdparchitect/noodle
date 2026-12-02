@@ -1,5 +1,4 @@
 import Foundation
-import HubClient
 import HubLink
 import WindowsFoundation
 import WinUI
@@ -7,7 +6,7 @@ import WinUI
 /// New Bot and Edit Bot: its name, what it is for and its backstory, the harness, model and effort the Hub lends it,
 /// and its icon, a symbol on a colour or a picture. It saves through HubClient once the Hub takes it.
 @MainActor final class BotEditor {
-    private let chats: HubChats
+    private let chats: any ConversationEditing
     private let bot: LinkBot?
     private var draft: LinkBotDraft
     private let harnesses: [LinkHarness]
@@ -21,11 +20,11 @@ import WinUI
     private var filling = false
 
     /// Opens the editor for `bot`, or for a new bot on `chats`'s Hub. Returns the bot as the Hub saved it, if it did.
-    static func run(_ bot: LinkBot?, on chats: HubChats, over root: UIElement, pickPicture: @escaping () async -> URL?) async -> LinkBot? {
+    static func run(_ bot: LinkBot?, on chats: any ConversationEditing, over root: UIElement, pickPicture: @escaping () async -> URL?) async -> LinkBot? {
         await BotEditor(bot, on: chats, over: root, pickPicture: pickPicture).run()
     }
 
-    private init(_ bot: LinkBot?, on chats: HubChats, over root: UIElement, pickPicture: @escaping () async -> URL?) {
+    private init(_ bot: LinkBot?, on chats: any ConversationEditing, over root: UIElement, pickPicture: @escaping () async -> URL?) {
         self.chats = chats
         self.bot = bot
         self.pickPicture = pickPicture

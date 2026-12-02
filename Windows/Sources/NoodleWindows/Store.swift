@@ -7,6 +7,7 @@ import NoodleRuntime
 /// names one. The person's messages are saved to it; no bot runs here, so nothing is woken by them.
 @MainActor final class StoreSource: ChatSource {
     let folder: URL
+    let runtime: LocalRuntime?
     var changed: (() -> Void)?
     private var store: Store?
     private var problem: String?
@@ -19,14 +20,21 @@ import NoodleRuntime
         return URL(fileURLWithPath: data, isDirectory: true)
     }
 
-    init(folder: URL) {
+    init(folder: URL, runtime: LocalRuntime? = nil) {
         self.folder = folder
+        self.runtime = runtime
         load()
+        runtime?.hub.onChange = { [weak self] _, _ in self?.refresh() }
+    }
+
+    private func refresh() {
+        load()
+        changed?()
     }
 
     private func load() {
         do {
-            store = try Store(folder: folder)
+            store = try Store(repository: runtime?.repository ?? WorkspaceRepository(rootURL: folder))
             problem = nil
         } catch {
             store = nil
@@ -93,9 +101,12 @@ import NoodleRuntime
     func send(_ text: String, files: [URL], to id: String, interrupt: Bool) async throws {
         guard let store, let conversation = UUID(uuidString: id).flatMap(store.conversation(withID:)) else { return }
         guard files.isEmpty else { throw CocoaError(.featureUnsupported) }
-        _ = try store.send(text, to: conversation)
-        load()
-        changed?()
+        if let runtime {
+            _ = try runtime.hub.send(text, id: UUID(), in: conversation.id, for: runtime.owner, interrupt: interrupt)
+        } else {
+            _ = try store.send(text, to: conversation)
+        }
+        refresh()
     }
 
     var reactions: [String] { [] }
@@ -132,8 +143,7 @@ struct Store {
     private let messagesByConversation: [UUID: [ChatMessage]]
     private let attachmentsByID: [UUID: ConversationAttachment]
 
-    init(folder: URL) throws {
-        let repository = WorkspaceRepository(rootURL: folder)
+    init(repository: WorkspaceRepository) throws {
         self.repository = repository
         let agents = try repository.loadAgents()
         self.agents = agents

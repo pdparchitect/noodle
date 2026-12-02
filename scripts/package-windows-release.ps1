@@ -17,6 +17,7 @@ $arch = Get-SwiftTargetArchitecture
 & "$root/Windows/generate-bindings.ps1" -Architecture $arch
 $app = @('build', '-c', 'release', '--package-path', "$root/Windows") + $SwiftWindowsFlags
 Invoke-Swift @app --product NoodleWindows
+Invoke-Swift @app --product NoodleWindowsMessenger
 $appBin = (Invoke-Swift @app --show-bin-path | Select-Object -Last 1).Trim()
 $server = @('build', '-c', 'release', '--package-path', "$root/Server",
             '--scratch-path', "$root/.build/server-windows-release") + $SwiftWindowsFlags
@@ -27,8 +28,8 @@ $serverBin = (Invoke-Swift @server --show-bin-path | Select-Object -Last 1).Trim
 $stage = Join-Path ([IO.Path]::GetTempPath()) "noodle-windows-$([guid]::NewGuid())"
 $folder = New-Item -ItemType Directory (Join-Path $stage 'Noodle')
 try {
-    Copy-Item "$appBin/NoodleWindows.exe", "$serverBin/noodled.exe", "$serverBin/noodlectl.exe" $folder
-    foreach ($program in 'NoodleWindows.exe', 'noodled.exe', 'noodlectl.exe') {
+    Copy-Item "$appBin/NoodleWindows.exe", "$appBin/NoodleWindowsMessenger.exe", "$serverBin/noodled.exe", "$serverBin/noodlectl.exe" $folder
+    foreach ($program in 'NoodleWindows.exe', 'NoodleWindowsMessenger.exe', 'noodled.exe', 'noodlectl.exe') {
         Copy-WindowsRuntime -Folder $folder -Program $program -Architecture $arch
     }
     # The app finds the Windows App Runtime through it; generate-bindings.ps1 fetched it for this processor.
@@ -37,6 +38,8 @@ try {
     Copy-Item "$root/Shared/HubLink/Sources/CNoodleQUIC/msquic/LICENSE" "$folder/msquic-LICENSE.txt"
     Copy-Item "$root/Server/noodled.yaml" "$folder/noodled.example.yaml"
     Copy-Item "$root/Server/README.md" "$folder/Noodle Server README.md"
+    $usage = & "$folder/NoodleWindowsMessenger.exe" messenger --help | Out-String
+    if ($LASTEXITCODE -ne 0 -or $usage -notmatch '--list-conversations') { throw 'Noodle Messenger did not start.' }
     $usage = & "$folder/noodled.exe" --help | Out-String
     if ($usage -notmatch 'USAGE: noodled') { throw 'noodled did not start.' }
     $usage = & "$folder/noodlectl.exe" --help | Out-String

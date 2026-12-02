@@ -50,6 +50,26 @@ public final class NoodleApp: Application, IXamlMetadataProvider {
             Self.log.error("XAML failed: \(args.message, privacy: .public)")
         }
         MainActor.assumeIsolated {
+            if let path = ProcessInfo.processInfo.environment["NOODLE_LOCAL_DATA"], !path.isEmpty {
+                do {
+                    let root = URL(fileURLWithPath: path, isDirectory: true)
+                    let messenger = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
+                        .appendingPathComponent("NoodleWindowsMessenger.exe")
+                    guard FileManager.default.isExecutableFile(atPath: messenger.path) else {
+                        throw CocoaError(.fileNoSuchFile, userInfo: [NSFilePathErrorKey: messenger.path])
+                    }
+                    let runtime = try LocalRuntime(root: root, messenger: messenger)
+                    try runtime.start()
+                    window = MainWindow(source: StoreSource(folder: root, runtime: runtime))
+                    window?.activate()
+                } catch {
+                    Self.log.error("Local runtime failed: \(error.localizedDescription, privacy: .public)")
+                    let message = "Noodle could not open its local workspace. \(error.localizedDescription)"
+                    _ = MessageBoxW(nil, message.wide, "Noodle".wide, UINT(MB_OK | MB_ICONERROR))
+                    Foundation.exit(1)
+                }
+                return
+            }
             // A store folder only when NOODLE_DATA names one, for development and scenarios; otherwise the Hubs joined.
             let source: ChatSource
             if let folder = StoreSource.folder {

@@ -1,12 +1,11 @@
 import Foundation
-import HubClient
 import HubLink
 import WindowsFoundation
 import WinUI
 
 /// New Group and Edit Group: its name, what it is for, which of the Hub's bots are in it and which of them leads.
 @MainActor final class GroupEditor {
-    private let chats: HubChats
+    private let chats: any ConversationEditing
     private let group: LinkGroup?
     private let dialog: ContentDialog
     private let name: TextBox, about: TextBox, lead: ComboBox, problem: TextBlock
@@ -16,11 +15,11 @@ import WinUI
     private var leads: [LinkBot] = []
     private var leadID: UUID?
 
-    static func run(_ group: LinkGroup?, on chats: HubChats, over root: UIElement) async -> LinkGroup? {
+    static func run(_ group: LinkGroup?, on chats: any ConversationEditing, over root: UIElement) async -> LinkGroup? {
         await GroupEditor(group, on: chats, over: root).run()
     }
 
-    private init(_ group: LinkGroup?, on chats: HubChats, over root: UIElement) {
+    private init(_ group: LinkGroup?, on chats: any ConversationEditing, over root: UIElement) {
         self.chats = chats
         self.group = group
         leadID = group?.draft.leadID

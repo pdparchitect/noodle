@@ -129,6 +129,33 @@ import WinUI
                 }
             }
         }
+        if let runtime = (source as? StoreSource)?.runtime {
+            (Xaml.find(root, "NewBot") as NavigationViewItem).visibility = .visible
+            (Xaml.find(root, "NewGroup") as NavigationViewItem).visibility = .visible
+            navigation.itemInvoked.addHandler { [weak self] _, args in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    switch (args?.invokedItemContainer as? FrameworkElement)?.name {
+                    case "NewBot":
+                        Task { @MainActor in
+                            if let bot = await BotEditor.run(nil, on: runtime, over: root, pickPicture: {
+                                await Self.pickPicture(for: self.window)
+                            }) {
+                                self.open(bot.conversationID.uuidString)
+                            }
+                        }
+                    case "NewGroup":
+                        Task { @MainActor in
+                            if let group = await GroupEditor.run(nil, on: runtime, over: root) {
+                                self.open(group.id.uuidString)
+                            }
+                        }
+                    default: break
+                    }
+                }
+            }
+            window.closed.addHandler { _, _ in MainActor.assumeIsolated { runtime.stop() } }
+        }
         window.closed.addHandler { [notifier] _, _ in MainActor.assumeIsolated { notifier.remove() } }
         Self.setIcon(of: window)
         if let hubs = source as? HubSource, !hubs.hasHubs { showJoinPage() }
