@@ -72,18 +72,40 @@ enum LocalServer {
         let path: String?
     }
 
-    /// Claude Code and Codex, each where its own installer puts it or on the PATH.
+    /// Claude Code and Codex, including PATH changes from installers run after Noodle opened.
     static var harnesses: [Harness] {
         let environment = ProcessInfo.processInfo.environment
-        let home = environment["USERPROFILE"].map { URL(fileURLWithPath: $0, isDirectory: true) }
-        func find(_ program: String, besides: [URL]) -> String? {
-            let path = (environment["PATH"] ?? environment["Path"] ?? "").split(separator: ";").map { URL(fileURLWithPath: String($0)) }
-            return (besides + path).map { $0.appendingPathComponent(program) }
+        let paths = [environment["PATH"] ?? environment["Path"],
+                     registeredPath(HKEY_CURRENT_USER, under: "Environment"),
+                     registeredPath(HKEY_LOCAL_MACHINE, under: #"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"#)]
+        let search = paths.compactMap { $0 }.flatMap { $0.split(separator: ";") }.compactMap { entry -> URL? in
+            let folder = entry.trimmingCharacters(in: .whitespacesAndNewlines)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+            return folder.isEmpty ? nil : URL(fileURLWithPath: folder, isDirectory: true)
+        }
+        let local = environment["USERPROFILE"].map {
+            [URL(fileURLWithPath: $0, isDirectory: true).appendingPathComponent(".local/bin", isDirectory: true)]
+        } ?? []
+        let folders = local + search
+        func find(_ program: String) -> String? {
+            folders.lazy.map { $0.appendingPathComponent(program) }
                 .first { FileManager.default.isExecutableFile(atPath: $0.path) }?.path
         }
-        let local = home.map { [$0.appendingPathComponent(".local/bin", isDirectory: true)] } ?? []
-        return [Harness(name: "Claude Code", provider: "claude-code", path: find("claude.exe", besides: local)),
-                Harness(name: "Codex", provider: "codex", path: find("codex.exe", besides: local))]
+        return [Harness(name: "Claude Code", provider: "claude-code", path: find("claude.exe")),
+                Harness(name: "Codex", provider: "codex", path: find("codex.exe"))]
+    }
+
+    /// Windows normally gives an app a snapshot of PATH at launch. Read installer updates from the registry.
+    private static func registeredPath(_ hive: HKEY?, under subkey: String) -> String? {
+        let key = subkey.wide, name = "Path".wide
+        let types = DWORD(RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ)
+        var size: DWORD = 0
+        guard RegGetValueW(hive, key, name, types, nil, nil, &size) == ERROR_SUCCESS, size > 0 else { return nil }
+        var buffer = [WCHAR](repeating: 0, count: Int(size) / MemoryLayout<WCHAR>.stride)
+        return buffer.withUnsafeMutableBufferPointer { value in
+            guard RegGetValueW(hive, key, name, types, nil, value.baseAddress, &size) == ERROR_SUCCESS else { return nil }
+            return String(decoding: value.prefix { $0 != 0 }, as: UTF16.self)
+        }
     }
 
     /// The configuration the app writes: this PC's name, the harnesses found, and the Default plan lending them.

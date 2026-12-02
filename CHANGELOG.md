@@ -22,7 +22,7 @@ All notable changes to Noodle are documented here, following
 
 - A group's own Notifications choice (All Messages, Mentions Only or Muted) is no longer lost when Noodle quits and opens again. A choice now goes only when its group is deleted.
 - Dragging or saving a read-only attachment now marks the exported copy as downloaded before restoring its read-only permissions.
-- Harness sign-in on Windows can use the `noodlectl` included with the app. Checking for harnesses leaves Noodle Server running if its configuration is unchanged.
+- Harness sign-in on Windows can use the `noodlectl` included with the app. Checking for harnesses finds installer updates to PATH without reopening Noodle, and leaves Noodle Server running if its configuration is unchanged.
 
 - Bots on Noodle Server can restart or switch harnesses after a lost connection without getting stuck reporting that the bot is already running.
 
