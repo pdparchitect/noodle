@@ -16,6 +16,7 @@ All notable changes to Noodle are documented here, following
 
 - Noodle for Windows groups Settings into General, Conversation, Harness, Keybindings, and Hub pages.
 - The **More** menu in Noodle for Windows is now in the sidebar, above **Settings**.
+- Windows can set up its own Server after joining a remote Hub. The local Server stays under **Settings › Hub**, with controls to pair other devices.
 
 ### Fixed
 

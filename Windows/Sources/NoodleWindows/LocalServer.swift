@@ -1,4 +1,5 @@
 import Foundation
+import HubLink
 import ProductIdentity
 import WinSDK
 
@@ -35,6 +36,15 @@ enum LocalServer {
     }
 
     private static var setUpMark: URL { folder.deletingLastPathComponent().appendingPathComponent("Noodle/Runs Noodle Server") }
+
+    /// The pairing created by Set Up Noodle on This PC. Older setups kept an empty marker and a loopback route.
+    @MainActor static func owns(_ pairing: HubPairing) -> Bool {
+        guard isSetUp, let hub = pairing.hub else { return false }
+        if let key = try? Data(contentsOf: setUpMark), !key.isEmpty {
+            return hub.key.x963 == key
+        }
+        return hub.deviceEndpoints.contains { $0.host == "127.0.0.1" || $0.host == "::1" }
+    }
 
     // MARK: Programs
 
@@ -155,7 +165,7 @@ enum LocalServer {
     static func setUp(joining hubs: HubSource) async throws {
         guard let programs else { throw ServerError("Noodle Server is not beside Noodle. Download Noodle again.") }
         if !FileManager.default.fileExists(atPath: configuration.path) { try writeConfiguration() }
-        isSetUp = true
+        if !isSetUp { isSetUp = true }
         try await ensureRunning()
         let person = ProcessInfo.processInfo.environment["USERNAME"].flatMap { $0.isEmpty ? nil : $0 } ?? "Me"
         let added = await run(programs.noodlectl, ["user", "add", person, "--admin", "--json"])
@@ -163,7 +173,9 @@ enum LocalServer {
         let invited = await run(programs.noodlectl, ["user", "invite", person, "--json"])
         guard invited.status == 0, let link = (try? JSONSerialization.jsonObject(with: Data(invited.output.utf8)) as? [String: Any])?["link"] as? String
         else { throw ServerError(problem(invited.output) ?? "Noodle Server made no invitation.") }
+        let hubKey = try LinkInvitation(text: link).hubKey.x963
         if let error = await hubs.join(link) { throw ServerError(error) }
+        try hubKey.write(to: setUpMark, options: .atomic)
         setStartsAtSignIn(true)
     }
 

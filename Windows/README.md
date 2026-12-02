@@ -43,7 +43,9 @@ Then:
    working together.
 
 To use a Noodle Hub or Server someone else runs, ask them for an invitation link, paste it under
-**Join a Hub** and choose **Join**.
+**Join a Hub** and choose **Join**. If you joined a remote Hub first, you can still choose
+**Set Up Noodle on This PC** from **Settings › Hub**. To connect another of your devices to
+this PC, choose **Pair Another Device…** under **Noodle Server on This PC**.
 
 The first time Noodle Server starts, Windows Firewall may ask whether to let it on your networks.
 Your own PC works either way. Allow it only if you want your other devices, such as Noodle on your

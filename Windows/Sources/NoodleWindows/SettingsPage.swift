@@ -18,6 +18,7 @@ import WinUI
 
     private let content: StackPanel
     private var page: Page?
+    private var isSettingUp = false
     private let hubs: HubSource
     private let over: UIElement
     private let pickPicture: () async -> URL?
@@ -67,9 +68,7 @@ import WinUI
         case .conversation: chat()
         case .harness: harnessSettings()
         case .keybindings: shortcuts()
-        case .hub:
-            thisPC()
-            hubSections()
+        case .hub: hubSettings()
         }
     }
 
@@ -165,7 +164,6 @@ import WinUI
 
     /// The server the app set up here and its Windows startup setting.
     private func thisPC() {
-        guard LocalServer.isSetUp else { return }
         heading("Noodle Server on This PC")
         let status = Xaml.load("""
         <TextBlock xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Text="Checking…"
@@ -216,25 +214,52 @@ import WinUI
 
     // MARK: Hubs
 
-    private func hubSections() {
-        for chats in hubs.hubs.chats {
+    private func hubSettings() {
+        if let local = hubs.hubs.chats.first(where: { LocalServer.owns($0.pairing) }) {
+            thisPC()
+            hubDetails(local, isLocal: true)
+        } else if LocalServer.programs != nil {
+            heading("Noodle Server on This PC")
+            line("Run bots and harnesses on this PC and invite other devices to connect.", secondary: true)
+            let setup = button("Set Up Noodle on This PC") { [weak self] in await self?.setUpThisPC() }
+            setup.isEnabled = !isSettingUp
+            buttons([setup])
+        }
+
+        for chats in hubs.hubs.chats where !LocalServer.owns(chats.pairing) {
             heading(chats.hubName)
-            let status = chats.pairing.status
-            line([chats.isConnected ? "Connected" : "Not connected", status.map { "as \($0.userName) on the \($0.planName) plan" }]
-                .compactMap { $0 }.joined(separator: " "), secondary: true)
-            var actions = [button("Your Picture…") { [self] in await choosePicture(on: chats) }]
-            if chats.pairing.avatar?.image != nil || chats.pairing.avatar?.imageDigest != nil {
-                actions.append(button("Remove Picture") { [self] in await perform { try await chats.pairing.setAvatar(nil) } })
-            }
-            if status?.canPairDevices == true {
-                actions.append(button("Pair Another Device…") { [self] in await pair(on: chats) })
-            }
-            actions.append(button("Leave…") { [self] in await leave(chats) })
-            buttons(actions)
-            if status?.isAdmin == true { people(chats) }
+            hubDetails(chats, isLocal: false)
         }
         heading("Join Another Hub")
         buttons([button("Join Hub…") { [self] in await join() }])
+    }
+
+    private func setUpThisPC() async {
+        guard !isSettingUp else { return }
+        isSettingUp = true
+        show()
+        await perform {
+            defer { self.isSettingUp = false }
+            try await LocalServer.setUp(joining: self.hubs)
+        }
+    }
+
+    private func hubDetails(_ chats: HubChats, isLocal: Bool) {
+        let status = chats.pairing.status
+        line([chats.isConnected ? "Connected" : "Not connected", status.map { "as \($0.userName) on the \($0.planName) plan" }]
+            .compactMap { $0 }.joined(separator: " "), secondary: true)
+        var actions = [button("Your Picture…") { [self] in await choosePicture(on: chats) }]
+        if chats.pairing.avatar?.image != nil || chats.pairing.avatar?.imageDigest != nil {
+            actions.append(button("Remove Picture") { [self] in await perform { try await chats.pairing.setAvatar(nil) } })
+        }
+        if status?.canPairDevices == true {
+            actions.append(button("Pair Another Device…") { [self] in await pair(on: chats) })
+        }
+        if !isLocal {
+            actions.append(button("Leave…") { [self] in await leave(chats) })
+        }
+        buttons(actions)
+        if status?.isAdmin == true { people(chats) }
     }
 
     private func choosePicture(on chats: HubChats) async {
