@@ -9,6 +9,13 @@ import Observation
         public var key: LinkPublicKey
         public var endpoints: [LinkEndpoint]
         public var userName: String
+        /// Addresses this device adds for the Hub, such as loopback for a Hub on the same computer, which the
+        /// Hub never hands out. Kept when the Hub's own addresses change, and tried along with them.
+        public var deviceEndpoints: [LinkEndpoint] = []
+
+        var reachableEndpoints: [LinkEndpoint] {
+            deviceEndpoints + endpoints.filter { !deviceEndpoints.contains($0) }
+        }
     }
 
     public private(set) var hub: Hub?
@@ -37,27 +44,43 @@ import Observation
     public var keyFingerprint: String? { try? identity().publicKey.fingerprint }
 
     /// Pairs with the Hub the invitation names, over the same connection every later request uses.
-    public func join(_ invitationText: String, now: Date = Date()) async {
+    /// `deviceEndpoints` are this device's own addresses for the Hub, tried along with the Hub's and kept (see `Hub.deviceEndpoints`);
+    /// nil keeps those of a Hub joined again.
+    public func join(_ invitationText: String, deviceEndpoints: [LinkEndpoint]? = nil, now: Date = Date()) async {
         await perform {
             let invitation = try LinkInvitation(text: invitationText)
             guard invitation.expires > now else { throw LinkError("This invitation has expired. Ask for a new one.") }
             let join = try invitation.joinIdentity(), device = try self.identity()
             let enroll = LinkRequest.enroll(deviceKey: device.publicKey, proof: try device.joinProof(for: join.publicKey),
                                             deviceName: self.deviceName)
-            let status = try await self.exchange(enroll, as: join, key: invitation.hubKey, endpoints: invitation.endpoints)
-            try self.save(Hub(name: status.hubName, key: invitation.hubKey, endpoints: status.endpoints, userName: status.userName))
+            let local = deviceEndpoints ?? (self.hub?.key == invitation.hubKey ? self.hub?.deviceEndpoints : nil) ?? []
+            let endpoints = local + invitation.endpoints.filter { !local.contains($0) }
+            let status = try await self.exchange(enroll, as: join, key: invitation.hubKey, endpoints: endpoints)
+            try self.save(Hub(name: status.hubName, key: invitation.hubKey, endpoints: status.endpoints, userName: status.userName,
+                              deviceEndpoints: local))
             self.remember(status)
         }
+    }
+
+    /// Sets this device's own addresses for the joined Hub; see `Hub.deviceEndpoints`.
+    public func setDeviceEndpoints(_ endpoints: [LinkEndpoint]) throws {
+        guard var hub else { return }
+        hub.deviceEndpoints = endpoints
+        try save(hub)
+        // A connection kept to an address no longer listed would otherwise go on carrying requests.
+        reconnect()
     }
 
     /// Asks the paired Hub what it lends now. A quiet check leaves `isWorking` alone.
     public func refresh(quietly: Bool = false) async {
         guard let hub else { return }
         await perform(quietly: quietly) {
-            let status = try await self.exchange(.status, as: try self.identity(), key: hub.key, endpoints: hub.endpoints)
+            let status = try await self.exchange(.status, as: try self.identity(), key: hub.key, endpoints: hub.reachableEndpoints)
             // Left or joined another Hub while this was in flight.
             guard self.hub?.key == hub.key else { return }
-            try self.save(Hub(name: status.hubName, key: hub.key, endpoints: status.endpoints, userName: status.userName))
+            // Only the Hub's own addresses change: what this device added stays, as set now.
+            try self.save(Hub(name: status.hubName, key: hub.key, endpoints: status.endpoints, userName: status.userName,
+                              deviceEndpoints: self.hub?.deviceEndpoints ?? hub.deviceEndpoints))
             self.remember(status)
             if let me = self.me {
                 await self.fetchPictures([me])
@@ -183,7 +206,7 @@ import Observation
               let identity = try? LinkIdentity.loadOrCreate(at: folder.appendingPathComponent(keyName)),
               let request = try? LinkProtocol.encode(.leave) else { return true }
         do {
-            _ = try await LinkClient.exchange(request, identity: identity, hubKey: hub.key, endpoints: try allowed(hub.endpoints))
+            _ = try await LinkClient.exchange(request, identity: identity, hubKey: hub.key, endpoints: try allowed(hub.reachableEndpoints))
             return true
         } catch {
             return false
@@ -209,7 +232,7 @@ import Observation
     /// Sends any request to the joined Hub, as this device.
     public func request(_ request: LinkRequest) async throws -> LinkResponse {
         guard let hub else { throw LinkError("This Mac has not joined a Noodle Hub.") }
-        return try await send(request, as: try identity(), key: hub.key, endpoints: hub.endpoints)
+        return try await send(request, as: try identity(), key: hub.key, endpoints: hub.reachableEndpoints)
     }
 
     /// How long a sign-in this device started waits for the Hub to send its page.
@@ -380,7 +403,7 @@ import Observation
         var video = false
         if case .openSurface = request { video = true }
         let channel = try await LinkClient.channel(try LinkProtocol.encode(request), identity: try identity(),
-                                                   hubKey: hub.key, endpoints: try Self.allowed(hub.endpoints), ownConnection: video)
+                                                   hubKey: hub.key, endpoints: try Self.allowed(hub.reachableEndpoints), ownConnection: video)
         return channel
     }
 
@@ -389,7 +412,7 @@ import Observation
     public func stream(_ request: LinkRequest) async throws -> AsyncThrowingStream<LinkEvent, Error> {
         guard let hub else { throw LinkError("This Mac has not joined a Noodle Hub.") }
         let subscription = try await LinkClient.subscribe(try LinkProtocol.encode(request), identity: try identity(),
-                                                          hubKey: hub.key, endpoints: try Self.allowed(hub.endpoints))
+                                                          hubKey: hub.key, endpoints: try Self.allowed(hub.reachableEndpoints))
         do {
             try await subscription.heard()
         } catch {
@@ -517,5 +540,21 @@ public actor LinkNoodletSession {
         case .noodletAnswer(let answer): return answer
         default: throw LinkError("The Hub sent an unexpected answer.")
         }
+    }
+}
+
+extension HubPairing.Hub {
+    private enum CodingKeys: String, CodingKey {
+        case name, key, endpoints, userName, deviceEndpoints
+    }
+
+    /// A Hub saved before devices kept addresses of their own has none.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        name = try container.decode(String.self, forKey: .name)
+        key = try container.decode(LinkPublicKey.self, forKey: .key)
+        endpoints = try container.decode([LinkEndpoint].self, forKey: .endpoints)
+        userName = try container.decode(String.self, forKey: .userName)
+        deviceEndpoints = try container.decodeIfPresent([LinkEndpoint].self, forKey: .deviceEndpoints) ?? []
     }
 }

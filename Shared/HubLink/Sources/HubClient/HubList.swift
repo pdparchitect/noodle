@@ -48,9 +48,10 @@ import Observation
         syncChats()
     }
 
-    /// Joins the Hub an invitation link or code names, and starts following it.
-    public func join(_ invitationText: String) async {
-        await memberships.join(invitationText)
+    /// Joins the Hub an invitation link or code names, and starts following it. `deviceEndpoints` are this device's
+    /// own addresses for it, such as loopback for a Hub on this computer.
+    public func join(_ invitationText: String, deviceEndpoints: [LinkEndpoint]? = nil) async {
+        await memberships.join(invitationText, deviceEndpoints: deviceEndpoints)
         syncChats()
     }
 

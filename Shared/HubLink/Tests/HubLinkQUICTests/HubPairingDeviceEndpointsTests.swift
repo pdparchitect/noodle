@@ -1,0 +1,111 @@
+import Foundation
+@testable import HubLink
+import HubWire
+import XCTest
+
+/// Addresses a device keeps for a Hub on its own computer, which the Hub never puts in its invitations or status:
+/// kept across joining and checking in, tried along with the Hub's, and trusted no more than any other address.
+@MainActor final class HubPairingDeviceEndpointsTests: XCTestCase {
+    /// A Hub saved before devices kept addresses of their own still loads, with none.
+    func testAHubSavedWithoutLocalAddressesLoads() throws {
+        let key = LinkIdentity().publicKey
+        let old = HubPairing.Hub(name: "Studio", key: key, endpoints: [LinkEndpoint(host: "192.0.2.1", port: 1)], userName: "Ada")
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(old)) as? [String: Any])
+        json["deviceEndpoints"] = nil
+        let loaded = try JSONDecoder().decode(HubPairing.Hub.self, from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertEqual(loaded, old)
+        XCTAssertEqual(loaded.deviceEndpoints, [])
+    }
+
+    #if os(Linux) || os(Windows)
+    private var folder: URL!
+
+    override func setUp() async throws {
+        folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+
+    override func tearDown() async throws { try? FileManager.default.removeItem(at: folder) }
+
+    /// A Hub reachable only on this computer's loopback, which tells devices of an address that answers nothing.
+    private func listen(as hub: LinkIdentity) async throws -> LinkEndpoint {
+        let elsewhere = [LinkEndpoint(host: "192.0.2.1", port: 9)]
+        let listener = try QUICListener.listen(certificates: folder.appendingPathComponent("Certificates"))(hub, 0, { _ in true }) { _, data in
+            guard case .success(let request) = LinkProtocol.decode(data) else { return .response(LinkProtocol.encode(LinkResponse.failure("?"))) }
+            switch request {
+            case .enroll, .status:
+                return .response(LinkProtocol.encode(LinkResponse.status(LinkStatus(
+                    hubName: "Studio", userName: "Ada", planName: "Default", harnesses: [], endpoints: elsewhere))))
+            default:
+                return .response(LinkProtocol.encode(LinkResponse.done))
+            }
+        }
+        try await listener.start()
+        addTeardownBlock { listener.stop() }
+        return LinkEndpoint(host: "127.0.0.1", port: try XCTUnwrap(listener.port))
+    }
+
+    private func invitation(to hub: LinkIdentity, endpoints: [LinkEndpoint] = [LinkEndpoint(host: "192.0.2.1", port: 9)]) -> String {
+        LinkInvitation(hubName: "Studio", hubKey: hub.publicKey, endpoints: endpoints, userName: "Ada",
+                       joinKey: LinkIdentity().privateKey.rawRepresentation, expires: Date().addingTimeInterval(600)).url().absoluteString
+    }
+
+    func testALocalAddressIsKeptAcrossJoiningAndCheckingInAndTriedFirst() async throws {
+        let hub = LinkIdentity()
+        let loopback = try await listen(as: hub)
+        let device = folder.appendingPathComponent("Device")
+        let pairing = HubPairing(directory: device, deviceName: "Laptop")
+
+        await pairing.join(invitation(to: hub), deviceEndpoints: [loopback])
+
+        XCTAssertNil(pairing.error)
+        XCTAssertEqual(pairing.endpoint, loopback)
+        XCTAssertEqual(pairing.hub?.endpoints, [LinkEndpoint(host: "192.0.2.1", port: 9)], "the Hub's own addresses as it said")
+        XCTAssertEqual(pairing.hub?.deviceEndpoints, [loopback])
+        XCTAssertEqual(pairing.hub?.reachableEndpoints.first, loopback)
+
+        await pairing.refresh()
+        XCTAssertNil(pairing.error)
+        XCTAssertEqual(pairing.hub?.deviceEndpoints, [loopback])
+        guard case .done = try await pairing.request(.markRead(LinkReadMark(conversationID: UUID(), messageID: UUID()))) else {
+            return XCTFail("not answered")
+        }
+        XCTAssertEqual(pairing.endpoint, loopback)
+
+        // Kept between launches too.
+        let again = HubPairing(directory: device, deviceName: "Laptop")
+        XCTAssertEqual(again.hub?.deviceEndpoints, [loopback])
+        await again.refresh()
+        XCTAssertNil(again.error)
+        XCTAssertEqual(again.endpoint, loopback)
+    }
+
+    /// A local address is no reason to trust what answers there: another Hub at it is refused.
+    func testAnotherHubAtTheLocalAddressIsRefused() async throws {
+        let impostor = try await listen(as: LinkIdentity())
+        let pairing = HubPairing(directory: folder.appendingPathComponent("Device"), deviceName: "Laptop")
+
+        await pairing.join(invitation(to: LinkIdentity(), endpoints: []), deviceEndpoints: [impostor])
+
+        XCTAssertNotNil(pairing.error)
+        XCTAssertNil(pairing.hub)
+    }
+
+    /// Addresses set for a Hub already joined are kept and used from then on.
+    func testLocalAddressesCanBeSetAfterJoining() async throws {
+        let hub = LinkIdentity()
+        let loopback = try await listen(as: hub)
+        let pairing = HubPairing(directory: folder.appendingPathComponent("Device"), deviceName: "Laptop")
+        await pairing.join(invitation(to: hub), deviceEndpoints: [loopback])
+        try pairing.setDeviceEndpoints([])
+        XCTAssertEqual(pairing.hub?.deviceEndpoints, [])
+
+        try pairing.setDeviceEndpoints([loopback])
+
+        XCTAssertEqual(HubPairing(directory: pairing.directory, deviceName: "Laptop").hub?.deviceEndpoints, [loopback])
+        await pairing.refresh()
+        XCTAssertNil(pairing.error)
+        XCTAssertEqual(pairing.endpoint, loopback)
+    }
+    #endif
+}

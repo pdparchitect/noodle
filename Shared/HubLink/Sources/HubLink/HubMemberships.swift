@@ -38,8 +38,9 @@ import Observation
         }
     }
 
-    /// Joins the invitation's Hub; one already joined is joined again in place.
-    public func join(_ invitationText: String) async {
+    /// Joins the invitation's Hub; one already joined is joined again in place. `deviceEndpoints` are this device's own
+    /// addresses for it, such as loopback for a Hub on this computer; nil keeps those of a Hub joined again.
+    public func join(_ invitationText: String, deviceEndpoints: [LinkEndpoint]? = nil) async {
         guard !isJoining else { return }
         isJoining = true
         defer { isJoining = false }
@@ -58,7 +59,7 @@ import Observation
         joining = invitation
         defer { joining = nil }
         joinCancelled = false
-        let task = Task { await pairing.join(invitationText) }
+        let task = Task { await pairing.join(invitationText, deviceEndpoints: deviceEndpoints) }
         joinTask = task
         await task.value
         joinTask = nil

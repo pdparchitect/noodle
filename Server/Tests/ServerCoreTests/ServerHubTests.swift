@@ -95,6 +95,30 @@ import XCTest
     }
     #endif
 
+    /// An invitation names only addresses other computers can reach: never loopback, which a device on the server's
+    /// own computer adds for itself.
+    func testInvitationsNeverNameLoopback() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("noodled-\(UUID())")
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let configuration = try ServerConfiguration(yaml: "data: \(root.appendingPathComponent("Data").path)\n")
+        #if os(Linux) || os(Windows)
+        let listen = QUICListener.listen(certificates: root.appendingPathComponent("Certificates"))
+        #else
+        let listen = LinkServer.listen
+        #endif
+        let hub = try ServerHub(configuration: configuration, listen: listen)
+        let ada = try hub.add("Ada")
+        func isLoopback(_ endpoint: LinkEndpoint) -> Bool {
+            let host = endpoint.host.lowercased()
+            return host.hasPrefix("127.") || host == "::1" || host == "localhost" || host.hasPrefix("::ffff:127.")
+        }
+
+        let invitation = hub.link.invite(ada)
+
+        XCTAssertFalse(invitation.endpoints.contains(where: isLoopback), "\(invitation.endpoints)")
+        XCTAssertFalse(ServerAddresses.local(port: configuration.port).contains(where: isLoopback))
+    }
+
     /// Whoever looks after the server finds in its log who paired, connected and left, what was refused, and
     /// what the server did itself, without opening Noodle.
     func testTheLogSaysWhoCameWentAndWasRefused() async throws {
