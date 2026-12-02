@@ -91,11 +91,6 @@ enum LocalServer {
         try (lines.joined(separator: "\r\n") + "\r\n").write(to: configuration, atomically: true, encoding: .utf8)
     }
 
-    /// Whether the configuration is the app's own, which Find Harnesses may write again.
-    static var isAppsConfiguration: Bool {
-        (try? String(contentsOf: configuration, encoding: .utf8))?.hasPrefix(marker) == true
-    }
-
     // MARK: Running
 
     /// Whether noodled answers: noodlectl says so, with its own status for a server that is not running.
@@ -112,24 +107,6 @@ enum LocalServer {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try launch(programs.noodled, ["run"], output: output, wait: false)
         log.notice("Started Noodle Server on this PC")
-    }
-
-    /// Ends noodled, to start it again with a new configuration. It has no command of its own to stop.
-    static func stop() {
-        let snapshot = CreateToolhelp32Snapshot(DWORD(TH32CS_SNAPPROCESS), 0)
-        guard snapshot != INVALID_HANDLE_VALUE else { return }
-        defer { CloseHandle(snapshot) }
-        var entry = PROCESSENTRY32W()
-        entry.dwSize = DWORD(MemoryLayout<PROCESSENTRY32W>.size)
-        var more = Process32FirstW(snapshot, &entry)
-        while more {
-            let name = withUnsafeBytes(of: entry.szExeFile) { String(decoding: $0.bindMemory(to: UInt16.self).prefix { $0 != 0 }, as: UTF16.self) }
-            if name.lowercased() == "noodled.exe", let process = OpenProcess(DWORD(PROCESS_TERMINATE), false, entry.th32ProcessID) {
-                TerminateProcess(process, 0)
-                CloseHandle(process)
-            }
-            more = Process32NextW(snapshot, &entry)
-        }
     }
 
     /// Starts noodled unless it answers already, then waits until it does.

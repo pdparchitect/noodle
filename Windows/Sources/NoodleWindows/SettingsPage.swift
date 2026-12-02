@@ -194,23 +194,11 @@ import WinUI
             heading(harness.name, style: "BodyStrongTextBlockStyle")
             line(harness.path == nil ? "Installation not found" : "Installed", secondary: true)
         }
-        var actions = [button("Installation Guide") {
+        buttons([button("Installation Guide") {
             if let guide = URL(string: "https://github.com/pdparchitect/noodle/blob/main/Windows/README.md#get-started") {
                 Browser.open(guide)
             }
-        }]
-        if LocalServer.isAppsConfiguration {
-            line("Checking for harnesses restarts Noodle Server.", secondary: true)
-            actions.append(button("Check for Harnesses") { [self] in
-                await perform {
-                    try LocalServer.writeConfiguration()
-                    LocalServer.stop()
-                    try await Task.sleep(for: .seconds(1))
-                    try await LocalServer.ensureRunning()
-                }
-            })
-        }
-        buttons(actions)
+        }])
     }
 
     // MARK: Hubs
