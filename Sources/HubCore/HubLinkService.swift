@@ -32,6 +32,7 @@ import ProductIdentity
         didSet {
             guard opensRouterPort != oldValue else { return }
             saveSettings()
+            guard networkPolicy == nil else { return }
             if opensRouterPort { Task { await openRouterPort() } } else { closeRouterPort() }
         }
     }
@@ -82,15 +83,16 @@ import ProductIdentity
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private let listen: LinkListen
     @ObservationIgnored private var server: (any LinkListening)?
+    @ObservationIgnored private var listenerGeneration = 0
     @ObservationIgnored private let network: (any HubNetworkWatching)?
     /// The interfaces and routers the network last had, to tell a new network from the same one again.
     @ObservationIgnored private var networkPath: String?
     @ObservationIgnored private let routerMapper: (any RouterPortMapper)?
     @ObservationIgnored private let routerChecks: RouterChecks
-    /// Keeps the router's port open until cancelled.
-    @ObservationIgnored private var routerRenewal: Task<Void, Never>?
-    /// Times in a row the router refused or did not answer.
-    @ObservationIgnored private var routerFailures = 0
+    @ObservationIgnored private var routerLeases: [RouterPortLease] = []
+    @ObservationIgnored private let networkPolicy: LinkNetwork?
+    @ObservationIgnored private let interfaces: @Sendable () -> [LinkInterfaceAddress]
+    @ObservationIgnored private let makeRouter: @Sendable (LinkNetwork.Resolved) -> any RouterPortMapper
     /// Unused invitations by their key. Kept in memory: an invitation outlives no relaunch.
     @ObservationIgnored private var invitations: [LinkPublicKey: (user: UUID, expires: Date, issuer: String)] = [:]
     @ObservationIgnored private let gate = LinkGate()
@@ -121,7 +123,12 @@ import ProductIdentity
                 browsers: (any HubBrowsing)? = nil,
                 port: UInt16 = LinkEndpoint.defaultPort, listen: @escaping LinkListen, network: (any HubNetworkWatching)?,
                 router: (any RouterPortMapper)? = nil, routerChecks: RouterChecks = .standard,
-                localEndpoints: @escaping (UInt16) -> [LinkEndpoint],
+                networkPolicy: LinkNetwork? = nil,
+                interfaces: @escaping @Sendable () -> [LinkInterfaceAddress] = LinkInterfaceAddress.system,
+                makeRouter: @escaping @Sendable (LinkNetwork.Resolved) -> any RouterPortMapper = { SystemRouterPortMapper(localAddress: $0.host) },
+                localEndpoints: @escaping (UInt16) -> [LinkEndpoint] = { port in
+                    LinkInterfaceAddress.system().filter { !$0.isLoopback }.map { LinkEndpoint(host: $0.address, port: port) }
+                },
                 now: @escaping () -> Date = Date.init, pushes: (any HubPushPublisher)? = nil, pushDelay: Duration = .seconds(2),
                 callPushes: (any CallPushTransport)? = nil, callPushLog: ((String) -> Void)? = nil) {
         macName = hubName
@@ -140,6 +147,9 @@ import ProductIdentity
         self.network = network
         routerMapper = router
         self.routerChecks = routerChecks
+        self.networkPolicy = networkPolicy
+        self.interfaces = interfaces
+        self.makeRouter = makeRouter
         self.localEndpoints = localEndpoints
         self.now = now
         self.pushes = pushes
@@ -182,17 +192,25 @@ import ProductIdentity
 
     public func start() async {
         guard server == nil else { return }
+        listenerGeneration += 1
+        let ticket = listenerGeneration
         state = .starting
         for user in access.users { pushedApprovals[user.id] = bots?.pendingApprovalIDs(of: user.id) ?? [] }
         do {
-            let server = try listen(identity, port, gate.admits) { [weak self] key, request in
+            let policy = networkPolicy ?? LinkNetwork(bindings: [.init(interface: "all", port: port)])
+            let bindings = try policy.resolve(interfaces: interfaces())
+            let server = LinkListenerSet(identity: identity, bindings: bindings, listen: listen, admits: gate.admits) { [weak self] key, request in
                 await self?.reply(to: request, from: key) ?? .response(Data())
             }
-            try await server.start()
             self.server = server
+            try await server.start()
+            guard listenerGeneration == ticket else { server.stop(); return }
             state = .listening(port: server.port ?? port)
             watchNetwork()
         } catch {
+            guard listenerGeneration == ticket else { return }
+            server?.stop()
+            server = nil
             state = .failed(error.localizedDescription)
             return
         }
@@ -200,6 +218,7 @@ import ProductIdentity
     }
 
     public func stop() {
+        listenerGeneration += 1
         closeRouterPort()
         streams.values.forEach { $0.close() }
         streams.removeAll()
@@ -213,6 +232,13 @@ import ProductIdentity
     /// What invitations and paired devices are told to try, in order.
     public var endpoints: [LinkEndpoint] {
         _ = networkChanges
+        if let networkPolicy {
+            guard case .listening = state, let server = server as? LinkListenerSet else { return [] }
+            var seen = Set<LinkEndpoint>()
+            return (server.bindings.flatMap(\.advertised) + routerLeases.compactMap {
+                if case .open(let mapping) = $0.state { return mapping.endpoint }; return nil
+            } + networkPolicy.addresses).filter { seen.insert($0).inserted }
+        }
         var endpoints = localEndpoints(listeningPort)
         if case .open(let mapping) = router { endpoints.append(mapping.endpoint) }
         if let manualEndpoint, !endpoints.contains(manualEndpoint) { endpoints.append(manualEndpoint) }
@@ -394,8 +420,8 @@ import ProductIdentity
         let isNew = networkPath != nil
         networkPath = network
         // A new router, or a new address from this one, does not forward the port the old one did.
-        guard isNew, let routerMapper, opensRouterPort, routerRenewal != nil, case .listening(let port) = state else { return }
-        keepRouterPortOpen(port, with: routerMapper, after: routerChecks.settle, afresh: true)
+        guard isNew else { return }
+        routerLeases.forEach { $0.networkChanged() }
     }
 
     /// What admins see of the users, without the check-ins that change it every minute.
@@ -1195,65 +1221,35 @@ import ProductIdentity
                           suspendsBots: bots != nil, stopsBots: bots != nil, hostsGroupMembers: !access.isPersonal && bots != nil)
     }
 
-    /// Opens the port on the router, then keeps it open.
+    /// Desktop settings and explicit server bindings use the same lease implementation.
     private func openRouterPort() async {
-        guard let routerMapper, opensRouterPort, case .listening(let port) = state, router == .off else { return }
-        router = .opening
-        let delay = await mapRouterPort(port, with: routerMapper)
-        // Turned off, or off and on again, while the router was answering.
-        guard opensRouterPort, case .listening = state, routerRenewal == nil else { return }
-        keepRouterPortOpen(port, with: routerMapper, after: delay)
-    }
-
-    /// Makes sure every few minutes that the router still forwards the port, renewing its lease,
-    /// and opens it again at once when the router forgot it or has a new outside address, so a
-    /// router that restarts loses devices away from home for minutes, not half an hour. While the
-    /// router refuses, asks again with growing waits. `afresh` maps the port from scratch first.
-    private func keepRouterPortOpen(_ port: UInt16, with mapper: any RouterPortMapper, after delay: Duration, afresh: Bool = false) {
-        routerRenewal?.cancel()
-        routerRenewal = Task { [weak self] in
-            var delay = delay, afresh = afresh
-            while !Task.isCancelled {
-                try? await Task.sleep(for: delay)
-                guard !Task.isCancelled, let self else { return }
-                delay = await self.mapRouterPort(port, with: mapper, afresh: afresh)
-                afresh = false
+        guard routerLeases.isEmpty, case .listening(let port) = state else { return }
+        let ticket = listenerGeneration
+        var requests: [(UInt16, any RouterPortMapper)] = []
+        if networkPolicy != nil, let server = server as? LinkListenerSet {
+            var mapped = Set<Int>()
+            for binding in server.bindings where binding.binding.openRouterPort && !(binding.host?.contains(":") ?? false) {
+                guard mapped.insert(binding.index).inserted else { continue }
+                requests.append((binding.binding.port, makeRouter(binding)))
             }
+        } else if opensRouterPort, let routerMapper { requests.append((port, routerMapper)) }
+        for (port, mapper) in requests {
+            let lease = RouterPortLease(port: port, mapper: mapper, checks: routerChecks) { [weak self] in self?.routerChanged() }
+            routerLeases.append(lease)
+            await lease.open()
+            guard ticket == listenerGeneration, case .listening = state else { lease.close(); return }
         }
     }
 
-    /// Renews the open port, or maps it afresh when that fails or there is none. Returns when to ask again.
-    private func mapRouterPort(_ port: UInt16, with mapper: any RouterPortMapper, afresh: Bool = false) async -> Duration {
-        do {
-            let mapping: RouterMapping
-            if !afresh, case .open(let open) = router, let renewed = try? await mapper.renew(open) {
-                mapping = renewed
-            } else {
-                mapping = try await mapper.map(port: port)
-            }
-            guard opensRouterPort, case .listening = state else {
-                await mapper.unmap(mapping)
-                return .zero
-            }
-            // A network change started a newer check while the router was answering.
-            guard !Task.isCancelled else { return .zero }
-            routerFailures = 0
-            // Unchanged, it leaves views and the endpoints devices are told alone.
-            if router != .open(mapping) { router = .open(mapping) }
-            return routerChecks.delay(keeping: mapping)
-        } catch {
-            guard opensRouterPort, !Task.isCancelled else { return .zero }
-            router = .failed(error.localizedDescription)
-            routerFailures += 1
-            return routerChecks.retry(after: routerFailures)
-        }
+    private func routerChanged() {
+        networkChanges += 1
+        router = routerLeases.first?.state ?? .off
     }
 
     private func closeRouterPort() {
-        routerRenewal?.cancel()
-        routerRenewal = nil
-        routerFailures = 0
-        if case .open(let mapping) = router, let routerMapper { Task { await routerMapper.unmap(mapping) } }
+        let leases = routerLeases
+        routerLeases = []
+        leases.forEach { $0.close() }
         router = .off
     }
 

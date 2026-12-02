@@ -11,8 +11,18 @@ name: Home Server
 # account it runs as and root. On Linux, a person's own server answers in their runtime folder.
 # socket: /run/noodled/noodled.sock
 
-# The port devices connect to.
-# port: 38415
+# With no network section, only this machine can connect, on 127.0.0.1 and ::1, UDP port 38415.
+# To accept other devices, explicitly choose interfaces or IP addresses. "all" means every interface.
+# Each binding advertises its addresses. open-router-port asks the router to forward that binding's port;
+# it defaults to false. Additional addresses are advertised to clients but do not create listeners.
+# network:
+#   bindings:
+#     - interface: all
+#       port: 38415
+#       open-router-port: false
+#   addresses:
+#     - host: noodle.example.com
+#       port: 38415
 
 # How many minutes a bot doing nothing waits before it is woken to check on its work, from 1 to 1440,
 # or off.
@@ -24,10 +34,6 @@ name: Home Server
 # limits:
 #   memory: 75%
 #   processes: 4096
-
-# How devices away from this network reach the server, such as a domain name, with a port if it is
-# not the one above. Devices on the same network find it without this.
-# address: noodle.example.com
 
 # The harnesses you installed, by where their program is. A harness can also have profiles: logins
 # of their own, such as for another account.

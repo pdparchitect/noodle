@@ -4,11 +4,17 @@
 
 ### Added
 
+- Explicit `network` settings choose interfaces or IPs and ports, additional advertised hostnames and router port forwarding per binding. Setup asks which interface to use and leaves router forwarding off.
+
+### Changed
+
+- Without a `network` section, the server listens only on localhost. Replace former top-level `port` and `address` settings with `network.bindings` and `network.addresses`; old settings produce a configuration error. Missing interfaces and overlapping bindings fail without opening other interfaces.
 - `noodlectl tool` lists, creates, edits, inspects, checks and deletes each person's MCP connections, assigns them to bots and manages tokens, credential pairs and client secrets through hidden prompts or input. Browser sign-in stays in the connected apps.
 - Noodle Server on Linux can securely keep tool connection sign-ins when its encryption key is supplied through systemd. Without a key, signed-in tools are refused with a clear error while tools needing no sign-in remain available.
 
 ### Fixed
 
+- Stopping the server during listener startup prevents it reopening, and disabling router forwarding retains the last mapping for removal after a failed renewal.
 - Harness restarts wait for the previous runtime to stop. New Session preserves the saved session if shutdown fails, and edits made during a switch apply to the next start.
 - A paused fallback retries when its own usage returns. Returning to the primary harness preserves safety stops and pauses that need session recovery.
 

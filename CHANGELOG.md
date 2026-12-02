@@ -8,6 +8,7 @@ All notable changes to Noodle are documented here, following
 
 ### Added
 
+- Noodle Server has explicit network bindings by interface name or IP, multiple ports, additional advertised addresses and optional router port forwarding per binding. Without network settings it accepts only localhost connections.
 - Right-click a tool in the Mac sidebar to edit or remove its connection.
 
 - `noodlectl tool` manages each person's MCP connections: list, create, edit, inspect, check, assign to bots, forget credentials and delete. Tokens, credential pairs and client secrets can be entered privately or supplied through input; browser sign-in stays in the connected apps.
@@ -17,6 +18,7 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- Turning off router port forwarding still asks the router to remove its last mapping after a failed renewal. Stopping a Hub while its listeners start keeps them stopped.
 - Harness restarts wait for the previous runtime to stop. New Session preserves the saved session if shutdown fails, and edits made during a switch apply to the next start.
 - A paused fallback retries when its own usage returns. Returning to the primary harness preserves safety stops and pauses that need session recovery.
 

@@ -16,6 +16,7 @@ public final class QUICListener: LinkListening, @unchecked Sendable {
 
     private let identityFiles: (certificate: URL, key: URL)
     private let requestedPort: UInt16
+    private var binding: String?
     private let admits: @Sendable (LinkPublicKey) -> Bool
     private let handler: @Sendable (LinkPublicKey, Data) async -> LinkReply
     private let lock = NSLock()
@@ -35,6 +36,12 @@ public final class QUICListener: LinkListening, @unchecked Sendable {
         self.handler = handler
     }
 
+    public func bind(to host: String?) throws {
+        guard lock.withLock({ listener == nil }) else { throw LinkError("Stop the listener before changing its binding.") }
+        guard host == nil || LinkNetwork.canonicalIP(host!) != nil else { throw LinkError("The binding must be a numeric IP address.") }
+        binding = host
+    }
+
     public func start() async throws {
         var callbacks = nq_callbacks()
         callbacks.context = Unmanaged.passUnretained(self).toOpaque()
@@ -50,7 +57,7 @@ public final class QUICListener: LinkListening, @unchecked Sendable {
         callbacks.stream_closed = { context, stream in QUICListener.from(context).closed(stream!) }
         callbacks.connection_closed = { context, connection in QUICListener.from(context).forget(connection!) }
         var error = [CChar](repeating: 0, count: 256)
-        guard let opened = nq_listen(identityFiles.certificate.path, identityFiles.key.path, requestedPort,
+        guard let opened = nq_listen_at(identityFiles.certificate.path, identityFiles.key.path, binding, requestedPort,
                                      UInt16(LinkLimits.idleTimeout), callbacks, &error, error.count) else {
             throw LinkError(String(cString: error))
         }
