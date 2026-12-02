@@ -19,6 +19,8 @@ All notable changes to Noodle are documented here, following
 ### Fixed
 
 - Turning off router port forwarding still asks the router to remove its last mapping after a failed renewal. Stopping a Hub while its listeners start keeps them stopped.
+- `noodlectl tool catalog` includes the shipped MCP presets requiring browser sign-in. Administrators can prepare connections and their setup fields for each person before that person authenticates them. The catalog distinguishes authentication requirements from adapter availability.
+- Connections using an API adapter with browser sign-in no longer appear connected merely because their instance exists.
 - Harness restarts wait for the previous runtime to stop. New Session preserves the saved session if shutdown fails, and edits made during a switch apply to the next start.
 - A paused fallback retries when its own usage returns. Returning to the primary harness preserves safety stops and pauses that need session recovery.
 

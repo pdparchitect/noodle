@@ -10,6 +10,27 @@ import Glibc
 #endif
 
 final class ServerToolCommandTests: XCTestCase {
+    func testCustomBrowserAuthenticationCanBeConfiguredWithoutStartingSignIn() throws {
+        let command = try ServerToolCommand.parse(["create", "Browser", "--person", "Ada", "--url", "https://fixture.invalid/mcp", "--auth", "oauth"])
+        guard case .tools(.create(_, let settings)) = command else { return XCTFail("Not a create command") }
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(settings)) as? [String: Any])
+        XCTAssertEqual(object["authentication"] as? String, "oauth")
+    }
+
+    func testCustomConnectionsDefaultToPendingBrowserSignInRatherThanAssumingNoAuthentication() throws {
+        let command = try ServerToolCommand.parse(["create", "Browser", "--person", "Ada", "--url", "https://fixture.invalid/mcp"])
+        guard case .tools(.create(_, let settings)) = command else { return XCTFail("Not a create command") }
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(settings)) as? [String: Any])
+        XCTAssertEqual(object["authentication"] as? String, "oauth")
+    }
+
+    func testCatalogShowsAuthenticationAndRuntimeAvailabilitySeparately() throws {
+        let answer = try JSONDecoder().decode(HubAdminAnswer.self, from: Data(#"{"toolPresets":[{"id":"browser","name":"Browser fixture","fields":[],"kind":"MCP","authentication":"oauth","runtimeAvailable":true},{"id":"adapter","name":"Adapter fixture","fields":["tenant"],"kind":"API","authentication":"token","runtimeAvailable":false}]}"#.utf8))
+        let rendered = try XCTUnwrap(ServerToolCommand.render(answer, detailed: false))
+        XCTAssertTrue(rendered.contains("SIGN-IN"))
+        XCTAssertTrue(rendered.contains("Browser"))
+        XCTAssertTrue(rendered.contains("Adapter not loaded"))
+    }
     func testCreateAndAssignmentUseTheSharedAdminCommands() throws {
         let command = try ServerToolCommand.parse(["create", "Work", "--person", "Ada", "--url", "https://fixture.invalid/mcp", "--auth", "token", "--header", "x-apikey"])
         guard case .tools(.create(let owner, let settings)) = command else { return XCTFail("Not a shared tool command") }
@@ -186,5 +207,17 @@ final class ServerToolCommandTests: XCTestCase {
             _ = try await request(["credentials", id.uuidString, "--person", "Ada", "--token-stdin"], input: Data("do-not-echo".utf8))
             XCTFail("Another person's credentials were changed")
         } catch { XCTAssertFalse(error.localizedDescription.contains("do-not-echo")) }
+    }
+
+    func testStandardPresetCanBePreparedForItsOwnerBeforeAuthentication() async throws {
+        let catalog = try await request(["catalog"])
+        XCTAssertTrue(catalog.toolPresets?.contains { $0.name == "Notion" } == true)
+        let created = try await request(["create", "Ada's notes", "--person", "Ada", "--preset", "Notion"])
+        let row = try XCTUnwrap(created.tools?.first)
+        XCTAssertEqual(row.authentication, "oauth")
+        XCTAssertFalse(row.credentialsStored)
+        XCTAssertTrue(row.botIDs.isEmpty)
+        let bobs = try await request(["list", "--person", "Bob"])
+        XCTAssertTrue(bobs.tools?.isEmpty == true)
     }
 }

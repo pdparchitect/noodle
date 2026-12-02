@@ -10,6 +10,18 @@ public enum ToolKind: String, Equatable, Sendable {
     case adapter = "API"
 }
 
+/// Required authentication, independent of whether an instance exists, its runtime is loaded, or its owner signed in.
+public enum ToolAuthentication: String, Codable, Sendable {
+    case none, token, client, oauth, aws
+
+    static func resolve(token: Bool, client: Bool, aws: Bool, open: Bool, browser: Bool) -> Self {
+        if token { return .token }
+        if client { return .client }
+        if aws { return .aws }
+        return open || !browser ? .none : .oauth
+    }
+}
+
 /// What adding a catalogue entry makes: a tool connection, which an MCP server or the app's adapter serves.
 public enum ToolConfiguration: Equatable, Sendable {
     case connection(ToolConnectionConfiguration)
@@ -194,6 +206,10 @@ public struct ToolConnectionConfiguration: Equatable, Sendable {
     public let composedToken: ComposedToken?
     /// Whether its accounts prove themselves with a token, in a header or in their address.
     public var usesToken: Bool { tokenHeader != nil || tokenParameter != nil }
+    public var authentication: ToolAuthentication {
+        .resolve(token: usesToken, client: clientCredentials != nil, aws: signsInWithAWSIdentityCenter,
+                 open: open, browser: adapter == nil || oauth != nil)
+    }
     /// What each account fills in, used in `endpointTemplate` as {key}.
     public let fields: [ToolField]
     /// The address with a {key} for each field it needs, such as https://{domain}/mcp; nil for a fixed address.

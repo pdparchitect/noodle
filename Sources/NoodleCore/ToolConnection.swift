@@ -74,6 +74,14 @@ public struct ToolConnection: Codable, Identifiable, Equatable, Sendable {
     public var awsIdentityCenter: ConnectionAWSIdentityCenter?
     /// Whether it proves itself with a secret kept in Keychain: a token, a client ID and secret or an Identity Center sign-in.
     public var keepsSecret: Bool { usesToken || clientCredentials != nil || awsIdentityCenter != nil }
+    public var authentication: ToolAuthentication {
+        let browser: Bool
+        if adapter == nil { browser = true }
+        else if case .connection(let configuration)? = ToolCatalog.definition(for: self)?.configuration { browser = configuration.oauth != nil }
+        else { browser = false }
+        return .resolve(token: usesToken, client: clientCredentials != nil, aws: awsIdentityCenter != nil,
+                        open: open == true, browser: browser)
+    }
     /// True for an MCP server that answers without a sign-in or a key, as its catalogue entry says or connecting it
     /// found; it is then called with no authorization at all.
     public var open: Bool?

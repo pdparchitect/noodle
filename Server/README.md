@@ -265,10 +265,29 @@ It asks for the secret with typing hidden. On Linux, storing either kind of cred
 requires the server key described above. Saved credentials stay encrypted on the server;
 listing and inspecting a connection never reveals them.
 
-`noodlectl tool catalog` lists presets accepting direct input and the fields they need.
-Choose one with `--preset <id>` instead of `--url`, filling its fields with repeated
-`--field key=value` options. For a preset taking two credential values, use
+`noodlectl tool catalog` lists the shipped presets, including those requiring browser
+sign-in, with their type, sign-in requirement, runtime availability and setup fields.
+Choose one by name or ID with `--preset` instead of `--url`, filling its fields with
+repeated `--field key=value` options.
+
+```sh
+sudo -u noodled noodlectl tool create "Ada's notes" --person Ada --preset Notion
+```
+
+This creates Ada's own connection; it does not sign her in or give any bot access.
+The administrator supplies any required setup fields, such as a domain, tenant or
+client ID. Ada then opens the connection in her connected Noodle app and completes
+browser sign-in. Assigning the connection to a bot can happen before sign-in, but the
+bot still needs the connection authenticated before it can use it.
+
+Custom connections created with `--url` default to browser authentication (`--auth oauth`)
+and await the owner's sign-in. Choose `--auth none` explicitly for a service needing no sign-in.
+For a preset taking two credential values, use
 `tool credentials <tool> --person Ada --pair`.
+
+API connections need a server build that includes their adapter. **Adapter not loaded**
+describes the server's runtime, independently of the owner's sign-in; the connection's
+settings can still be prepared. The stock Server ships the standard MCP presets.
 
 ```sh
 sudo -u noodled noodlectl tool inspect Work --person Ada

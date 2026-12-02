@@ -5,10 +5,11 @@ import HubCore
 public enum ServerToolCommand {
     public static let usage = """
       tool [list] [--person <name>]        Lists tool connections, their owner, authentication and credential status.
-      tool catalog                         Lists MCP presets that accept direct input, with their field names.
+      tool catalog                         Lists the shared presets, sign-in requirements, runtime availability and fields.
       tool create <name> --person <name>   Creates a connection, assigned to no bot.
-                                            --url <https-url> or --preset <id> [--field key=value ...]
-                                            --auth none|token|client  Defaults to none for a custom MCP.
+                                            --url <https-url> or --preset <name-or-id> [--field key=value ...]
+                                            --auth oauth|none|token|client  Defaults to oauth for a custom MCP.
+                                            Creates the user's instance without signing in or assigning it to bots.
                                             --header <name> or --parameter <name>, --scheme <word>  Token options.
                                             --token-url <https-url>, --scope <text>, --token-field key=value ...  Client options.
       tool edit <tool> --person <name>     Changes only the given settings; options as for create, plus --name,
@@ -55,8 +56,8 @@ public enum ServerToolCommand {
             settings.endpoint = try address(words.option("--url"))
             settings.preset = try words.option("--preset")
             if let mode = try words.option("--auth") {
-                let choices: [String: HubToolAuthentication] = ["none": .none, "token": .token, "client": .client]
-                settings.authentication = try words.choice(mode, choices, "create|edit --auth none|token|client")
+                let choices: [String: HubToolAuthentication] = ["none": .none, "token": .token, "client": .client, "oauth": .oauth]
+                settings.authentication = try words.choice(mode, choices, "create|edit --auth oauth|none|token|client")
             }
             settings.tokenHeader = try words.option("--header")
             settings.tokenParameter = try words.option("--parameter")
@@ -71,7 +72,7 @@ public enum ServerToolCommand {
             if words.verb == "create" {
                 guard settings.name == nil else { throw AdminWords.Usage("Give the new tool's name once, after create.") }
                 settings.name = name
-                if settings.preset == nil, settings.authentication == nil { settings.authentication = HubToolAuthentication.none }
+                if settings.preset == nil, settings.authentication == nil { settings.authentication = .oauth }
                 return .tools(.create(person: person, settings: settings))
             }
             return .tools(.edit(tool: name, person: person, settings: settings))
@@ -141,8 +142,11 @@ public enum ServerToolCommand {
     }
     static func render(_ answer: HubAdminAnswer, detailed: Bool) -> String? {
         if let presets = answer.toolPresets {
-            return presets.isEmpty ? "No direct-input MCP presets are available." : AdminCommandLine.table(
-                [["PRESET", "ID", "FIELDS"]] + presets.map { [$0.name, $0.id, $0.fields.joined(separator: ", ")] })
+            return presets.isEmpty ? "No tool presets are available." : AdminCommandLine.table(
+                [["PRESET", "TYPE", "SIGN-IN", "RUNTIME", "ID", "FIELDS"]] + presets.map {
+                    [$0.name, $0.kind ?? "MCP", signIn($0.authentication),
+                     $0.runtimeAvailable.map { $0 ? "Available" : "Adapter not loaded" } ?? "Unknown", $0.id, $0.fields.joined(separator: ", ")]
+                })
         }
         if let functions = answer.functions {
             return functions.isEmpty ? "The connection offers no tools." : AdminCommandLine.table(
@@ -164,5 +168,16 @@ public enum ServerToolCommand {
         }
         return tools.isEmpty ? "No tool connections." : AdminCommandLine.table([["TOOL", "OWNER", "AUTH", "CREDENTIALS", "ID"]]
             + tools.map { [$0.name, $0.person, $0.authentication, $0.credentialsStored ? "Stored" : "None", $0.id.uuidString] })
+    }
+
+    private static func signIn(_ kind: String?) -> String {
+        switch kind {
+        case "none": "None"
+        case "token": "Token"
+        case "client": "Client credentials"
+        case "oauth": "Browser (app)"
+        case "aws": "AWS (app)"
+        default: "Unknown"
+        }
     }
 }

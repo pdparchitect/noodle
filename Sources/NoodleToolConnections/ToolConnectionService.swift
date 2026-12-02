@@ -99,6 +99,8 @@ public actor ToolConnectionService {
     public func useAdapters(_ adapters: [String: any ToolConnectionAdapter]) {
         self.adapters = adapters
     }
+    /// Runtime availability is separate from a preset's configuration and its owner's authentication.
+    public func hasAdapter(_ name: String) -> Bool { adapters[name] != nil }
 
     /// Whether the connection holds what it signs in with, its sign-in checked as using it checks it: against the
     /// account's own client, scopes and, for one whose sign-in server is its own, that server.
@@ -441,13 +443,12 @@ public actor ToolConnectionService {
     /// Whether the connection signs in through the browser: an MCP server's that keeps no key and is not open, or one
     /// the app's adapter answers whose catalogue entry names how to sign in, as Google's do.
     public nonisolated static func signsInThroughBrowser(_ connection: ToolConnection) -> Bool {
-        !connection.keepsSecret && connection.open != true
-            && (connection.adapter == nil || connectionConfiguration(for: connection)?.oauth != nil)
+        connection.authentication == .oauth
     }
     /// Whether it needs nothing from the person: an open MCP server, or the app's own adapter answering it without a
     /// key or a sign-in.
     public nonisolated static func needsNoSignIn(_ connection: ToolConnection) -> Bool {
-        !connection.keepsSecret && !signsInThroughBrowser(connection)
+        connection.authentication == .none
     }
     /// Whether it signs in with a code the person approves on the service's page, rather than by being sent back.
     public nonisolated static func signsInWithCode(_ connection: ToolConnection) -> Bool {

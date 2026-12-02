@@ -16,6 +16,11 @@ separately; cancelling the bot editor leaves the connection unassigned.
 
 ## Accounts and permissions
 
+On a Server, an administrator can prepare a connection for you, including any required
+domain, tenant or client ID. This does not sign you in. Complete browser sign-in from
+the connection in your connected Noodle app. A connection can be assigned to a bot
+before sign-in; the assignment does not authenticate it.
+
 Add separate, clearly named connections for different accounts. Each has its own
 sign-in. Reconnecting can change the account while keeping bot assignments.
 Editing a connection's instructions affects every bot assigned to it.

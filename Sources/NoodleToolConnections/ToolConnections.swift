@@ -95,7 +95,7 @@ import Observation
     /// without a secret, or an open server, always is.
     public func readSignIns() async {
         for connection in registry.connections {
-            let open = (connection.adapter != nil && !connection.keepsSecret) || connection.open == true
+            let open = ToolConnectionService.needsNoSignIn(connection)
             let signedIn = await service.hasCredentials(connection)
             if open || signedIn {
                 ready.insert(connection.id)

@@ -215,12 +215,21 @@ extension HubConnections {
 }
 
 extension HubConnections {
-    /// MCP presets whose configuration can be entered directly. App adapters are supplied by their product.
-    static var directInputPresets: [ToolDefinition] {
-        ToolCatalog.entries.filter {
-            guard case .connection(let configuration) = $0.configuration else { return false }
-            return configuration.adapter == nil && (configuration.open || configuration.usesToken || configuration.clientCredentials != nil)
+    /// List the product's complete shared catalogue. Configuration, runtime availability and authentication are independent.
+    func administrativeCatalog() async -> [HubToolPreset] {
+        var result: [HubToolPreset] = []
+        for preset in ToolCatalog.matching("") {
+            switch preset.configuration {
+            case .connection(let configuration):
+                let available: Bool
+                if let adapter = configuration.adapter { available = await store.service.hasAdapter(adapter) }
+                else { available = true }
+                result.append(HubToolPreset(id: preset.id, name: preset.name, fields: configuration.fields.map(\.key),
+                    kind: preset.kind.rawValue, authentication: configuration.authentication.rawValue,
+                    adapter: configuration.adapter, runtimeAvailable: available))
+            }
         }
+        return result
     }
 
     func named(_ typed: String, for user: HubUser) throws -> ToolConnection {
@@ -233,10 +242,8 @@ extension HubConnections {
     func summaries(for user: HubUser) async -> [HubToolSummary] {
         var result: [HubToolSummary] = []
         for record in connections(for: user) {
-            let mode = record.open == true ? "none" : record.usesToken ? "token" : record.clientCredentials != nil ? "client"
-                : record.awsIdentityCenter != nil ? "aws" : "oauth"
             result.append(HubToolSummary(id: record.id, name: record.name, person: user.name, personID: user.id,
-                endpoint: record.endpoint, authentication: mode, credentialsStored: await store.service.hasCredentials(record),
+                endpoint: record.endpoint, authentication: record.authentication.rawValue, credentialsStored: await store.service.hasCredentials(record),
                 botIDs: link(for: user).first { $0.id == record.id }?.botIDs ?? [], tokenHeader: record.tokenHeader,
                 tokenParameter: record.tokenParameter, tokenScheme: record.tokenScheme, tokenEndpoint: record.clientCredentials?.tokenEndpoint,
                 scope: record.clientCredentials?.scope, preset: record.catalogueID, fields: record.settings, problem: store.problems[record.id]))
@@ -262,10 +269,9 @@ extension HubConnections {
                   settings.tokenScheme == nil, settings.tokenEndpoint == nil, settings.scope == nil, settings.parameters == nil else {
                 throw LinkError("Change a preset's connection details with --field.")
             }
-            // Existing browser sign-ins remain editable from paired clients; the CLI only creates direct-input presets.
-            let presets = settings.preset == nil && previous?.catalogueID == presetID ? ToolCatalog.entries : Self.directInputPresets
-            let matches = presets.filter { $0.id == presetID || NameMatching.same($0.name, presetID) }
-            guard matches.count == 1, let preset = matches.first else { throw LinkError("Choose a direct-input MCP preset from tool catalog.") }
+            // Preparing an instance for its owner does not require credentials or a loaded adapter.
+            let matches = ToolCatalog.entries.filter { $0.id == presetID || NameMatching.same($0.name, presetID) }
+            guard matches.count == 1, let preset = matches.first else { throw LinkError("Choose a tool preset from tool catalog.") }
             let fields = (previous?.settings ?? [:]).merging(settings.fields ?? [:]) { _, new in new }
             fresh = try preset.makeConnection(id: id, name: name, values: fields)
         } else {

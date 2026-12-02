@@ -48,6 +48,120 @@ import XCTest
         return try XCTUnwrap((rows.first?["id"] as? String).flatMap(UUID.init(uuidString:)))
     }
 
+    func testCatalogIncludesTheStandardHubPresetsRegardlessOfSignIn() async throws {
+        let answer = try await perform("catalog", [:])
+        let rows = try XCTUnwrap(answer["toolPresets"] as? [[String: Any]])
+        XCTAssertEqual(Set(rows.compactMap { $0["id"] as? String }), Set(ToolCatalog.entries.map(\.id)))
+        let notion = try XCTUnwrap(rows.first { $0["name"] as? String == "Notion" })
+        XCTAssertEqual(notion["authentication"] as? String, "oauth")
+        XCTAssertEqual(notion["kind"] as? String, "MCP")
+        XCTAssertEqual(notion["runtimeAvailable"] as? Bool, true)
+    }
+
+    func testAnAdminCanCreateAndAssignABrowserPresetBeforeTheOwnerSignsIn() async throws {
+        let answer = try await perform("create", ["person": "Ada", "settings": ["name": "Ada's notes", "preset": "Notion"]])
+        let record = try XCTUnwrap(connections.connections(for: ada).first)
+        XCTAssertEqual(record.catalogueID, ToolCatalog.entries.first { $0.name == "Notion" }?.id)
+        XCTAssertEqual(access.owner(ofConnection: record.id), ada.id)
+        XCTAssertFalse(connections.store.ready.contains(record.id))
+        XCTAssertNil(record.open)
+        let rows = try XCTUnwrap(answer["tools"] as? [[String: Any]])
+        XCTAssertEqual(rows.first?["credentialsStored"] as? Bool, false)
+        let bot = UUID()
+        access.setOwner(ada, ofBot: bot)
+        try connections.assign([record.id], to: bot, for: ada)
+        XCTAssertEqual(connections.assigned(to: bot, for: ada), [record.id])
+        XCTAssertFalse(try XCTUnwrap(connections.link(for: ada).first).signedIn)
+    }
+
+    func testSetupFieldsAreSavedWithoutAuthenticating() async throws {
+        let saved = ToolCatalog.entries
+        defer { ToolCatalog.use(saved) }
+        let preset = ToolDefinition(id: "browser-setup-fixture", name: "Browser setup fixture", summary: "Fixture", defaultInstructions: "", iconName: "",
+            configuration: .connection(.init(endpointTemplate: "https://{domain}/mcp", fields: [
+                .init(key: "domain", title: "Domain", placeholder: "fixture.invalid", kind: .host),
+                .init(key: "clientID", title: "Client ID", placeholder: "client", kind: .text),
+            ])))
+        ToolCatalog.use(saved + [preset])
+        _ = try await perform("create", ["person": "Ada", "settings": ["name": "Prepared", "preset": preset.id,
+            "fields": ["domain": "fixture.invalid", "clientID": "owner-client"]]])
+        let record = try XCTUnwrap(connections.connections(for: ada).first)
+        XCTAssertEqual(record.endpoint.absoluteString, "https://fixture.invalid/mcp")
+        XCTAssertEqual(record.settings?["clientID"], "owner-client")
+        XCTAssertFalse(connections.store.ready.contains(record.id))
+        let stored = await service.hasCredentials(record)
+        XCTAssertFalse(stored)
+    }
+
+    private func adapterPreset() -> ToolDefinition {
+        .init(id: "adapter-fixture", name: "Adapter fixture", summary: "Fixture", defaultInstructions: "", iconName: "",
+              configuration: .connection(.init(endpoint: URL(string: "https://fixture.invalid/api")!, tokenHeader: "Authorization", adapter: "fixture")))
+    }
+
+    func testAnUnloadedAdapterCanBeConfiguredWithoutPretendingItsRuntimeIsAvailable() async throws {
+        let saved = ToolCatalog.entries, preset = adapterPreset()
+        defer { ToolCatalog.use(saved) }
+        ToolCatalog.use(saved + [preset])
+        let answer = try await perform("catalog", [:])
+        let rows = try XCTUnwrap(answer["toolPresets"] as? [[String: Any]])
+        let row = try XCTUnwrap(rows.first { $0["id"] as? String == preset.id })
+        XCTAssertEqual(row["kind"] as? String, "API")
+        XCTAssertEqual(row["runtimeAvailable"] as? Bool, false)
+        _ = try await perform("create", ["person": "Ada", "settings": ["name": "Prepared API", "preset": preset.id]])
+        let record = try XCTUnwrap(connections.connections(for: ada).first)
+        XCTAssertEqual(record.adapter, "fixture")
+        XCTAssertFalse(connections.store.ready.contains(record.id))
+    }
+
+    func testRegisteredAdaptersUseTheSharedCredentialAndToolDispatch() async throws {
+        let saved = ToolCatalog.entries, preset = adapterPreset()
+        defer { ToolCatalog.use(saved) }
+        ToolCatalog.use(saved + [preset])
+        await service.useAdapters(["fixture": CatalogFixtureAdapter()])
+        _ = try await perform("create", ["person": "Ada", "settings": ["name": "Configured API", "preset": preset.id]])
+        let record = try XCTUnwrap(connections.connections(for: ada).first)
+        _ = try await perform("credentials", ["person": "Ada", "tool": record.id.uuidString, "secret": ["token": ["_0": "fixture-token"]]])
+        let answer = try await perform("check", ["person": "Ada", "tool": record.id.uuidString])
+        let tools = try XCTUnwrap(answer["functions"] as? [[String: Any]])
+        XCTAssertEqual(tools.first?["name"] as? String, "fixture_tool")
+        let catalogue = try await perform("catalog", [:])
+        let rows = try XCTUnwrap(catalogue["toolPresets"] as? [[String: Any]])
+        XCTAssertEqual(rows.first { $0["id"] as? String == preset.id }?["runtimeAvailable"] as? Bool, true)
+    }
+
+    func testAnAdapterWithoutCredentialsCannotBeCheckedAsAuthenticated() async throws {
+        let saved = ToolCatalog.entries, preset = adapterPreset()
+        defer { ToolCatalog.use(saved) }
+        ToolCatalog.use(saved + [preset])
+        await service.useAdapters(["fixture": CatalogFixtureAdapter()])
+        _ = try await perform("create", ["person": "Ada", "settings": ["name": "Unauthenticated API", "preset": preset.id]])
+        let record = try XCTUnwrap(connections.connections(for: ada).first)
+        do {
+            _ = try await perform("check", ["person": "Ada", "tool": record.id.uuidString])
+            XCTFail("An adapter requiring credentials was checked without them")
+        } catch {}
+        XCTAssertFalse(connections.store.ready.contains(record.id))
+        XCTAssertFalse(try XCTUnwrap(connections.link(for: ada).first).signedIn)
+    }
+
+    func testOAuthAdapterDoesNotBecomeReadyJustBecauseItsInstanceExists() async throws {
+        let saved = ToolCatalog.entries
+        defer { ToolCatalog.use(saved) }
+        let endpoint = URL(string: "https://fixture.invalid/api")!
+        let oauth = MCPOAuthConfiguration(issuer: URL(string: "https://fixture.invalid")!,
+            authorizationEndpoint: URL(string: "https://fixture.invalid/authorize")!,
+            tokenEndpoint: URL(string: "https://fixture.invalid/token")!, clients: [], scopes: ["read"])
+        let preset = ToolDefinition(id: "oauth-adapter-fixture", name: "OAuth API", summary: "Fixture", defaultInstructions: "", iconName: "",
+            configuration: .connection(.init(endpoint: endpoint, oauth: oauth, adapter: "oauth-fixture")))
+        ToolCatalog.use(saved + [preset])
+        let record = try preset.makeConnection(name: "Prepared OAuth API")
+        _ = try connections.add(record, for: ada)
+        XCTAssertTrue(ToolConnectionService.signsInThroughBrowser(record))
+        await connections.store.readSignIns()
+        XCTAssertFalse(connections.store.ready.contains(record.id))
+        XCTAssertFalse(try XCTUnwrap(connections.link(for: ada).first).signedIn)
+    }
+
     func testListsAndCreatesSeparateConnectionsForEachPerson() async throws {
         let first = try await create(), second = try await create(person: "Bob")
         XCTAssertNotEqual(first, second)
@@ -205,6 +319,15 @@ import XCTest
         let functions = try await hub.check(record.id, for: ada)
         XCTAssertEqual(functions.map(\.name), ["fixture_tool"])
         XCTAssertTrue(hub.store.ready.contains(record.id))
+    }
+}
+
+private struct CatalogFixtureAdapter: ToolConnectionAdapter {
+    func tools(for connection: ToolConnection) async throws -> Data {
+        Data(#"{"tools":[{"name":"fixture_tool","description":"Fixture","inputSchema":{"type":"object"}}]}"#.utf8)
+    }
+    func call(_ tool: String, arguments: Data, connection: ToolConnection, access: ToolConnectionAccess) async throws -> Data {
+        Data(#"{"content":[{"type":"text","text":"fixture"}]}"#.utf8)
     }
 }
 

@@ -3,8 +3,8 @@ import HubWire
 import NoodleCore
 import NoodleToolConnections
 
-/// Direct-input authentication. Browser and device sign-in remain with the existing Noodle clients.
-public enum HubToolAuthentication: String, Codable, Sendable { case none, token, client }
+/// Custom MCP authentication choices; configuring them never starts browser or device sign-in.
+public enum HubToolAuthentication: String, Codable, Sendable { case none, token, client, oauth }
 
 /// Only public configuration goes into a connection record. Secrets travel in a separate command and reply with no values.
 public struct HubToolSettings: Codable, Equatable, Sendable {
@@ -71,6 +71,11 @@ public struct HubToolPreset: Codable, Equatable, Sendable {
     public var id: String
     public var name: String
     public var fields: [String]
+    /// Optional for older administrative replies. Availability says nothing about the owner's sign-in.
+    public var kind: String?
+    public var authentication: String?
+    public var adapter: String?
+    public var runtimeAvailable: Bool?
 }
 
 extension HubAdministration {
@@ -78,12 +83,7 @@ extension HubAdministration {
         try checkHub("Only the Hub itself manages people's tool connections.")
         guard let connections = link?.connections else { throw LinkError("This Hub keeps no tool connections.") }
         if case .catalog = command {
-            return HubAdminAnswer(toolPresets: HubConnections.directInputPresets.map {
-                switch $0.configuration {
-                case .connection(let configuration):
-                    return HubToolPreset(id: $0.id, name: $0.name, fields: configuration.fields.map(\.key))
-                }
-            })
+            return HubAdminAnswer(toolPresets: await connections.administrativeCatalog())
         }
         if case .list(let typed) = command {
             var summaries: [HubToolSummary] = []
