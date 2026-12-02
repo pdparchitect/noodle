@@ -50,7 +50,7 @@ public struct DepartedAuthorAvatar: View {
     let name: String?
     let size: CGFloat
 
-    public init(name: String?, size: CGFloat) {
+    public init(name: String? = nil, size: CGFloat) {
         self.name = name
         self.size = size
     }
