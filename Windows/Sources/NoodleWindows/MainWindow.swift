@@ -29,6 +29,8 @@ import WinUI
     private var foundMessages: [HubSource.MessageResult] = []
     private var searching: Task<Void, Never>?
     private var card: ProfileCard?
+    private var work: WorkViews?
+    private var awayItem: NavigationViewItem?
     /// A conversation to open once the Hub lists it, such as a bot just made.
     private var pending: String?
 
@@ -66,9 +68,14 @@ import WinUI
         notifier.opened = { [weak self] chat in self?.open(chat) }
         if let hubs = source as? HubSource {
             // Making and changing bots and groups, and searching them, are a Hub's.
-            let card = ProfileCard(hubs: hubs, root: root) { [window] in await Self.pickPicture(for: window) }
+            let work = WorkViews(hubs: hubs, root: root)
+            work.opened = { [weak self] chat in self?.open(chat) }
+            self.work = work
+            let card = ProfileCard(hubs: hubs, root: root, work: work) { [window] in await Self.pickPicture(for: window) }
             card.opened = { [weak self] chat in self?.open(chat) }
             self.card = card
+            for name in ["Tasks", "Tools", "Away"] { (Xaml.find(root, name) as NavigationViewItem).visibility = .visible }
+            awayItem = Xaml.find(root, "Away")
             conversation.showProfile = { [card] id, target in card.show(id, at: target) }
             (Xaml.find(root, "NewBot") as NavigationViewItem).visibility = .visible
             (Xaml.find(root, "NewGroup") as NavigationViewItem).visibility = .visible
@@ -80,6 +87,9 @@ import WinUI
                     switch (args?.invokedItemContainer as? FrameworkElement)?.name {
                     case "NewBot": card.newBot()
                     case "NewGroup": card.newGroup()
+                    case "Tasks": Task { @MainActor in await work.showTasks() }
+                    case "Tools": Task { @MainActor in await work.showTools() }
+                    case "Away": Task { @MainActor in if hubs.ownerAway == nil { await work.setAway() } else { await work.back() } }
                     default: break
                     }
                 }
@@ -170,6 +180,11 @@ import WinUI
             self.archived = archived
             fillPane()
         }
+        if let hubs = source as? HubSource, let awayItem {
+            let away = hubs.ownerAway
+            awayItem.content = away == nil ? "Set Away…" : "I’m Back"
+            try? ToolTipService.setToolTip(awayItem, away.map { "Away until \($0.until.formatted(date: .omitted, time: .shortened))" })
+        }
         let unread = source.unreadCount
         if unread != badgeCount {
             badgeCount = unread
@@ -214,9 +229,21 @@ import WinUI
         }
     }
 
+    private static func opensOnItsOwn(_ id: String) -> Bool { id.hasPrefix("approval/") || id.hasPrefix("task/") }
+
     private func select(_ id: String) {
         // A message found opens its conversation.
         if let found = foundMessages.first(where: { $0.row.id == id }) { return select(found.chat) }
+        // A held call or a task opens on its own, and the conversation on screen stays.
+        if let hubs = source as? HubSource, let work, Self.opensOnItsOwn(id) {
+            let held = hubs.held(id), task = hubs.task(id)
+            sections = []
+            refresh()
+            Task { @MainActor in
+                if let held { await work.showApproval(held) } else if let task { await work.showTask(task) }
+            }
+            return
+        }
         guard id != selection else { return }
         selection = id
         source.show(id)
@@ -240,7 +267,8 @@ import WinUI
             items.append(heading)
             for row in section.rows {
                 let item = item(for: row)
-                first = first ?? (row.id, item)
+                // The first conversation, not a held call or a task, which open on their own.
+                if !Self.opensOnItsOwn(row.id) { first = first ?? (row.id, item) }
                 if row.id == selection { selected = item }
                 items.append(item)
             }
@@ -353,6 +381,15 @@ import WinUI
           </NavigationViewItem>
           <NavigationViewItem x:Name="NewGroup" Content="New Group" SelectsOnInvoked="False" Visibility="Collapsed">
             <NavigationViewItem.Icon><FontIcon Glyph="&#xE902;"/></NavigationViewItem.Icon>
+          </NavigationViewItem>
+          <NavigationViewItem x:Name="Tasks" Content="Tasks" SelectsOnInvoked="False" Visibility="Collapsed">
+            <NavigationViewItem.Icon><FontIcon Glyph="&#xE9D5;"/></NavigationViewItem.Icon>
+          </NavigationViewItem>
+          <NavigationViewItem x:Name="Tools" Content="Tools" SelectsOnInvoked="False" Visibility="Collapsed">
+            <NavigationViewItem.Icon><FontIcon Glyph="&#xE90F;"/></NavigationViewItem.Icon>
+          </NavigationViewItem>
+          <NavigationViewItem x:Name="Away" Content="Set Away…" SelectsOnInvoked="False" Visibility="Collapsed">
+            <NavigationViewItem.Icon><FontIcon Glyph="&#xE708;"/></NavigationViewItem.Icon>
           </NavigationViewItem>
         </NavigationView.FooterMenuItems>
       </NavigationView>

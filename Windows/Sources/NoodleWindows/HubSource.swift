@@ -2,6 +2,7 @@ import Foundation
 import HubClient
 import HubLink
 import Observation
+import ProductIdentity
 
 /// The Hubs this PC joined, through the shared HubClient: their bots, groups and conversations as the Hub has them,
 /// followed live. Nothing is kept here but each Hub's pairing and the files opened from it.
@@ -12,6 +13,8 @@ import Observation
     private var running: Task<Void, Never>?
     private var changeScheduled = false
     private var downloads: [UUID: Task<URL, Error>] = [:]
+
+    private static let log = ProductLog(.app, .link)
 
     /// What files opened here are marked as downloaded by.
     static let appName = "Noodle for Windows"
@@ -57,6 +60,7 @@ import Observation
         withObservationTracking {
             _ = sections
             _ = archived
+            _ = ownerAway
             _ = hubs.chats.map { ($0.isLoaded, $0.isConnected, $0.error) }
             if let shown { _ = chat(shown) }
         } onChange: { [weak self] in
@@ -132,13 +136,60 @@ import Observation
         }
     }
 
-    /// Pinned first, then bots and groups, each newest first, across every Hub.
+    /// The calls bots hold for approval and the tasks waiting on the person, then pinned, bots and groups, each newest
+    /// first, across every Hub.
     var sections: [ChatSection] {
         let rows = hubs.rows
         let pinned = rows.filter { $0.thread.pinnedAt != nil }, rest = rows.filter { $0.thread.pinnedAt == nil }
-        return [("Pinned", pinned), ("Bots", rest.filter { $0.thread.bot != nil }), ("Groups", rest.filter { $0.thread.group != nil })]
+        return [ChatSection(title: "Approvals", rows: approvalRows), ChatSection(title: "Waiting on You", rows: taskRows)]
+            .filter { !$0.rows.isEmpty }
+            + [("Pinned", pinned), ("Bots", rest.filter { $0.thread.bot != nil }), ("Groups", rest.filter { $0.thread.group != nil })]
             .filter { !$0.1.isEmpty }
             .map { ChatSection(title: $0.0, rows: $0.1.map(chatRow)) }
+    }
+
+    // MARK: What bots work with
+
+    /// A call a bot holds, with its Hub.
+    struct Held {
+        let chats: HubChats
+        let bot: LinkBot
+        let approval: LinkApproval
+    }
+
+    private var allHeld: [Held] {
+        hubs.chats.flatMap { chats in chats.approvals.map { Held(chats: chats, bot: $0.bot, approval: $0.approval) } }
+    }
+
+    private var approvalRows: [ChatRow] {
+        allHeld.map { item in
+            ChatRow(id: "approval/\(item.approval.id)", title: item.approval.action, lastActivity: item.approval.createdAt,
+                    picture: picture(of: item.bot), isUnread: true, isWorking: false, isPinned: false, isArchived: false,
+                    isOwned: true, tip: "\(item.bot.draft.name) · \(item.approval.providerTitle)")
+        }
+    }
+
+    /// The approval a sidebar row stands for, if it is one.
+    func held(_ id: String) -> Held? { allHeld.first { "approval/\($0.approval.id)" == id } }
+
+    /// Tasks waiting on the person, the five most recent; the Tasks page lists every one.
+    private var taskRows: [ChatRow] {
+        hubs.tasks(.waitingOnMe).prefix(5).map { item in
+            ChatRow(id: "task/\(item.task.id)", title: item.task.title, lastActivity: item.task.updatedAt,
+                    picture: picture(of: item.row.thread), isUnread: false, isWorking: false, isPinned: false, isArchived: false,
+                    isOwned: true, tip: item.row.thread.name)
+        }
+    }
+
+    /// The task a sidebar row stands for, if it is one.
+    func task(_ id: String) -> HubList.TaskRow? { hubs.tasks(.allOpen).first { "task/\($0.task.id)" == id } }
+
+    /// Whether the person said they are away, on any Hub.
+    var ownerAway: LinkOwnerAway? { hubs.chats.compactMap(\.ownerAway).first }
+
+    /// Away, or back with nil, on every Hub, as it is the person who is away.
+    func setOwnerAway(_ away: LinkOwnerAway?) async throws {
+        for chats in hubs.chats { try await chats.setOwnerAway(away) }
     }
 
     private func chatRow(_ row: HubList.Row) -> ChatRow {
@@ -302,6 +353,18 @@ import Observation
 
     /// Each Hub reports the replies arriving live; those that should notify go on to `onReply`.
     private func announceReplies() {
+        for chats in hubs.chats where chats.onSignInPage == nil {
+            // The page of a sign-in this PC started opens in the person's browser.
+            chats.onSignInPage = { _, url in
+                Self.log.debug("Opening a sign-in page on \(url.host ?? "", privacy: .public)")
+                Browser.open(url)
+            }
+            Task { @MainActor in
+                // Whether the person is away, once the Hub answers; a Hub from before Set Away does not know it.
+                for _ in 0..<12 where !chats.isLoaded { try? await Task.sleep(for: .seconds(5)) }
+                try? await chats.loadOwnerAway()
+            }
+        }
         for chats in hubs.chats where chats.onArrival == nil {
             chats.onArrival = { [weak self, weak chats] message in
                 guard let self, let chats,

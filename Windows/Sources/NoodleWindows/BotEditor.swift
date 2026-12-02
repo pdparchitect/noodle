@@ -44,7 +44,14 @@ import WinUI
         symbol = Xaml.find(dialog, "Symbol")
         colour = Xaml.find(dialog, "Colour")
         preview = Xaml.find(dialog, "Preview")
-        removePicture = Xaml.find(dialog, "RemovePicture")
+        // Made here: a click on a button found in a dialog's markup does not always arrive.
+        let choosePicture = Button()
+        choosePicture.content = "Choose Picture…"
+        removePicture = Button()
+        removePicture.content = "Remove Picture"
+        let pictureButtons: StackPanel = Xaml.find(dialog, "PictureButtons")
+        pictureButtons.children.append(choosePicture)
+        pictureButtons.children.append(removePicture)
         problem = Xaml.find(dialog, "Problem")
         name.text = draft.name
         about.text = draft.publicDescription
@@ -56,7 +63,7 @@ import WinUI
         effort.selectionChanged.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.effortChosen() } }
         symbol.selectionChanged.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.iconChosen() } }
         colour.selectionChanged.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.iconChosen() } }
-        (Xaml.find(dialog, "ChoosePicture") as Button).click.addHandler { [weak self] _, _ in
+        choosePicture.click.addHandler { [weak self] _, _ in
             MainActor.assumeIsolated { self?.choosePicture() }
         }
         removePicture.click.addHandler { [weak self] _, _ in
@@ -230,10 +237,7 @@ import WinUI
                     <ComboBox x:Name="Symbol" Header="Symbol" MinWidth="80"/>
                     <ComboBox x:Name="Colour" Header="Colour" MinWidth="80"/>
                   </StackPanel>
-                  <StackPanel Orientation="Horizontal" Spacing="8">
-                    <Button x:Name="ChoosePicture" Content="Choose Picture…"/>
-                    <Button x:Name="RemovePicture" Content="Remove Picture" Visibility="Collapsed"/>
-                  </StackPanel>
+                  <StackPanel x:Name="PictureButtons" Orientation="Horizontal" Spacing="8"/>
                 </StackPanel>
               </StackPanel>
               <TextBox x:Name="Name" Header="Name"/>

@@ -1,0 +1,455 @@
+import Foundation
+import HubClient
+import HubLink
+import WindowsFoundation
+import WinUI
+
+/// What bots work with, each in a dialog over the window: a call held for approval, a task and the Tasks list, the
+/// person's tool connections and their sign-in, which tools a bot may use, whom a bot is shared with, and Set Away.
+@MainActor final class WorkViews {
+    private let hubs: HubSource
+    private let root: UIElement
+    /// Opens a conversation, by its sidebar ID.
+    var opened: ((String) -> Void)?
+
+    init(hubs: HubSource, root: UIElement) {
+        self.hubs = hubs
+        self.root = root
+    }
+
+    private func dialog(_ title: String, primary: String? = nil, secondary: String? = nil, close: String, content: String) -> ContentDialog {
+        let primaryText = primary.map { #" PrimaryButtonText="\#(MessageText.escaped($0))" DefaultButton="Primary""# } ?? ""
+        let secondaryText = secondary.map { #" SecondaryButtonText="\#(MessageText.escaped($0))""# } ?? ""
+        return Dialog.load("""
+        <ContentDialog xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                       Style="{StaticResource DefaultContentDialogStyle}" Title="\(MessageText.escaped(title))"\(primaryText)\(secondaryText)
+                       CloseButtonText="\(MessageText.escaped(close))">
+          <ScrollViewer MaxHeight="520">
+            <StackPanel x:Name="Body" Spacing="10" MinWidth="380">\(content)
+              <TextBlock x:Name="Problem" TextWrapping="Wrap" Visibility="Collapsed"
+                         Foreground="{ThemeResource SystemFillColorCriticalBrush}"/>
+            </StackPanel>
+          </ScrollViewer>
+        </ContentDialog>
+        """, over: root)
+    }
+
+    private func text(_ words: String, style: String = "BodyTextBlockStyle", secondary: Bool = false, code: Bool = false) -> TextBlock {
+        let block = Xaml.load("""
+        <TextBlock xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" TextWrapping="Wrap" IsTextSelectionEnabled="True"
+                   Style="{StaticResource \(style)}"\(secondary ? #" Foreground="{ThemeResource TextFillColorSecondaryBrush}""# : "")\(
+                   code ? #" FontFamily="Cascadia Mono, Consolas""# : "")/>
+        """) as! TextBlock
+        block.text = words
+        return block
+    }
+
+    /// A button made here rather than found in a dialog's markup, whose clicks do not always arrive.
+    private func button(_ title: String, _ action: @escaping @MainActor () -> Void) -> Button {
+        let button = Button()
+        button.content = title
+        button.click.addHandler { _, _ in MainActor.assumeIsolated { action() } }
+        return button
+    }
+
+    private func fail(_ dialog: ContentDialog, _ error: Swift.Error) {
+        let problem: TextBlock = Xaml.find(dialog, "Problem")
+        problem.text = error.localizedDescription
+        problem.visibility = .visible
+    }
+
+    // MARK: Approvals
+
+    /// A held call in full: exactly what will run and the bot's reason, marked as its own words.
+    func showApproval(_ held: HubSource.Held) async {
+        let dialog = dialog(held.approval.tool, primary: "Approve", secondary: "Decline", close: "Cancel", content: "")
+        let body: StackPanel = Xaml.find(dialog, "Body")
+        var index: UInt32 = 0
+        func add(_ element: UIElement) {
+            body.children.insertAt(index, element)
+            index += 1
+        }
+        add(text(held.approval.providerTitle, style: "BodyStrongTextBlockStyle"))
+        if !held.approval.toolDescription.isEmpty { add(text(held.approval.toolDescription, secondary: true)) }
+        for line in held.approval.inputLines {
+            add(text(line.name, style: "CaptionTextBlockStyle", secondary: true))
+            add(text(line.value, code: true))
+        }
+        add(text("\(held.bot.draft.name) says", style: "BodyStrongTextBlockStyle"))
+        add(text(held.approval.reason))
+        while true {
+            let answer = await Dialog.show(dialog)
+            guard answer != .none else { return }
+            do {
+                try await held.chats.decide(held.approval, of: held.bot, approve: answer == .primary)
+                return
+            } catch {
+                fail(dialog, error)
+            }
+        }
+    }
+
+    // MARK: Tasks
+
+    private static func state(of task: LinkTask, among chats: HubChats) -> String {
+        switch (task.state, task.waitingOn) {
+        case (.open, _): "Open"
+        case (.waiting, .you?): "Waiting on you"
+        case (.waiting, .bot(let id)?): "Waiting on \(chats.bots.first { $0.id == id }?.draft.name ?? "a bot")"
+        case (.waiting, nil): "Waiting"
+        }
+    }
+
+    /// A task, with what the bot noted, and a field to write to the bot about it.
+    func showTask(_ item: HubList.TaskRow) async {
+        let bot = item.row.thread.name
+        let dialog = dialog(item.task.title, primary: "Send", secondary: "Open Conversation", close: "Cancel", content: """
+
+              <TextBox x:Name="Message" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="72"/>
+        """)
+        let body: StackPanel = Xaml.find(dialog, "Body")
+        body.children.insertAt(0, text("\(bot) · \(Self.state(of: item.task, among: item.row.chats)) · updated "
+            + item.task.updatedAt.formatted(.relative(presentation: .named)), style: "CaptionTextBlockStyle", secondary: true))
+        if let note = item.task.note, !note.isEmpty { body.children.insertAt(1, text(note)) }
+        let message: TextBox = Xaml.find(dialog, "Message")
+        message.placeholderText = "Write to \(bot) about this task"
+        dialog.isPrimaryButtonEnabled = false
+        message.textChanged.addHandler { [weak dialog, weak message] _, _ in
+            dialog?.isPrimaryButtonEnabled = !(message?.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        }
+        while true {
+            switch await Dialog.show(dialog) {
+            case .primary:
+                do {
+                    try await item.row.chats.send(message.text, to: item.row.thread, about: item.task.id)
+                    return
+                } catch {
+                    fail(dialog, error)
+                }
+            case .secondary:
+                opened?(HubSource.id(item.row.id))
+                return
+            default:
+                return
+            }
+        }
+    }
+
+    /// Every bot's open tasks, those waiting on the person first, filtered by state and words; one opens on its own.
+    func showTasks() async {
+        let dialog = dialog("Tasks", close: "Close", content: """
+
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <ComboBox x:Name="Filter" MinWidth="160"/>
+                <TextBox x:Name="Search" PlaceholderText="Search" MinWidth="200"/>
+              </StackPanel>
+              <StackPanel x:Name="List" Spacing="6"/>
+              <TextBlock x:Name="None" Text="No tasks" Visibility="Collapsed" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+        """)
+        let filter: ComboBox = Xaml.find(dialog, "Filter"), search: TextBox = Xaml.find(dialog, "Search")
+        let list: StackPanel = Xaml.find(dialog, "List"), none: TextBlock = Xaml.find(dialog, "None")
+        let filters: [TaskListFilter] = [.allOpen, .waitingOnMe]
+        for choice in filters { filter.items.append(choice.name) }
+        filter.selectedIndex = 0
+        var chosen: HubList.TaskRow?
+        let fill = { [hubs] in
+            list.children.clear()
+            let words = search.text.trimmingCharacters(in: .whitespaces)
+            let shown = hubs.hubs.tasks(filters[max(0, Int(filter.selectedIndex))]).filter { item in
+                words.isEmpty || item.task.title.localizedCaseInsensitiveContains(words)
+                    || (item.task.note ?? "").localizedCaseInsensitiveContains(words) || item.row.thread.name.localizedCaseInsensitiveContains(words)
+            }
+            none.visibility = shown.isEmpty ? .visible : .collapsed
+            for item in shown {
+                let button = Xaml.load("""
+                <Button xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" HorizontalAlignment="Stretch"
+                        HorizontalContentAlignment="Left">
+                  <StackPanel Spacing="2">
+                    <TextBlock Text="\(MessageText.escaped(item.task.title))" TextWrapping="Wrap"/>
+                    <TextBlock Text="\(MessageText.escaped("\(item.row.thread.name) · \(Self.state(of: item.task, among: item.row.chats))"))"
+                               Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                  </StackPanel>
+                </Button>
+                """) as! Button
+                button.click.addHandler { [weak dialog] _, _ in
+                    chosen = item
+                    try? dialog?.hide()
+                }
+                list.children.append(button)
+            }
+        }
+        filter.selectionChanged.addHandler { _, _ in MainActor.assumeIsolated { fill() } }
+        search.textChanged.addHandler { _, _ in MainActor.assumeIsolated { fill() } }
+        fill()
+        _ = await Dialog.show(dialog)
+        if let chosen { await showTask(chosen) }
+    }
+
+    // MARK: Tool connections
+
+    private enum ToolStep {
+        case signIn(LinkConnection), edit(LinkConnection?), delete(LinkConnection), catalog
+    }
+
+    /// The person's connections on the Hub, how each stands, and adding, editing, signing in and deleting them.
+    func showTools() async {
+        guard let chats = hubs.chatsForNew else { return }
+        try? await chats.loadConnections()
+        while true {
+            var step: ToolStep?
+            let dialog = dialog("Tools", close: "Done", content: """
+
+                  <StackPanel x:Name="List" Spacing="8"/>
+                  <TextBlock x:Name="None" Text="No tools yet" Visibility="Collapsed"
+                             Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                  <StackPanel x:Name="Adding" Orientation="Horizontal" Spacing="8"/>
+            """)
+            let list: StackPanel = Xaml.find(dialog, "List")
+            (Xaml.find(dialog, "None") as TextBlock).visibility = chats.connections.isEmpty ? .visible : .collapsed
+            func choose(_ chosen: ToolStep) {
+                step = chosen
+                try? dialog.hide()
+            }
+            for connection in chats.connections {
+                let row = Xaml.load("""
+                <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" ColumnSpacing="6">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
+                  </Grid.ColumnDefinitions>
+                  <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="\(MessageText.escaped(connection.draft.name))" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock Text="\(MessageText.escaped(connection.problem ?? (connection.signedIn ? "Signed in" : "Not signed in")))"
+                               Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                               TextWrapping="Wrap"/>
+                  </StackPanel>
+                </Grid>
+                """) as! Grid
+                for (column, title, chosen) in [(1, "Sign In", ToolStep.signIn(connection)), (2, "Edit…", .edit(connection)),
+                                                (3, "Delete", .delete(connection))] {
+                    let action = button(title) { choose(chosen) }
+                    action.verticalAlignment = .center
+                    try? Grid.setColumn(action, Int32(column))
+                    row.children.append(action)
+                }
+                list.children.append(row)
+            }
+            let adding: StackPanel = Xaml.find(dialog, "Adding")
+            adding.children.append(button("Add from Catalog…") { choose(.catalog) })
+            adding.children.append(button("Add Custom…") { choose(.edit(nil)) })
+            _ = await Dialog.show(dialog)
+            switch step {
+            case nil: return
+            case .catalog?: await addFromCatalog(on: chats)
+            case .edit(let connection)?: await editConnection(connection, on: chats)
+            case .delete(let connection)?: await deleteConnection(connection, on: chats)
+            case .signIn(let connection)?: await signIn(connection, on: chats)
+            }
+        }
+    }
+
+    private func addFromCatalog(on chats: HubChats) async {
+        let presets: [LinkToolPreset]
+        do { presets = try await chats.toolCatalog() } catch { return await Dialog.tell("That didn't work", error.localizedDescription, over: root) }
+        let dialog = dialog("Add from Catalog", close: "Cancel", content: """
+
+              <StackPanel x:Name="List" Spacing="6"/>
+        """)
+        let list: StackPanel = Xaml.find(dialog, "List")
+        var chosen: LinkToolPreset?
+        for preset in presets {
+            let name = preset.badge.map { "\(preset.name) (\($0))" } ?? preset.name
+            let button = Xaml.load("""
+            <Button xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left">
+              <StackPanel Spacing="2">
+                <TextBlock Text="\(MessageText.escaped(name))"/>
+                <TextBlock Text="\(MessageText.escaped(preset.summary))" TextWrapping="Wrap" Style="{StaticResource CaptionTextBlockStyle}"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+              </StackPanel>
+            </Button>
+            """) as! Button
+            button.click.addHandler { [weak dialog] _, _ in
+                chosen = preset
+                try? dialog?.hide()
+            }
+            list.children.append(button)
+        }
+        _ = await Dialog.show(dialog)
+        guard let chosen else { return }
+        do { try await chats.saveConnection(LinkConnectionDraft(preset: chosen)) } catch {
+            await Dialog.tell("That didn't work", error.localizedDescription, over: root)
+        }
+    }
+
+    /// A connection's name, address, description and instructions, new or changed.
+    private func editConnection(_ connection: LinkConnection?, on chats: HubChats) async {
+        let dialog = dialog(connection == nil ? "Add Custom Tool" : "Edit Tool", primary: connection == nil ? "Add" : "Save",
+                            close: "Cancel", content: """
+
+              <TextBox x:Name="Name" Header="Name"/>
+              <TextBox x:Name="Address" Header="Address" PlaceholderText="https://example.com/mcp"/>
+              <TextBox x:Name="About" Header="Description"/>
+              <TextBox x:Name="Instructions" Header="Instructions" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="72"
+                       PlaceholderText="How bots should use it"/>
+        """)
+        let name: TextBox = Xaml.find(dialog, "Name"), address: TextBox = Xaml.find(dialog, "Address")
+        let about: TextBox = Xaml.find(dialog, "About"), instructions: TextBox = Xaml.find(dialog, "Instructions")
+        name.text = connection?.draft.name ?? ""
+        address.text = connection?.draft.endpoint.absoluteString ?? ""
+        about.text = connection?.draft.description ?? ""
+        instructions.text = connection?.draft.instructions ?? ""
+        func endpoint() -> URL? {
+            guard let url = URL(string: address.text.trimmingCharacters(in: .whitespaces)),
+                  ["http", "https"].contains(url.scheme?.lowercased() ?? ""), url.host != nil else { return nil }
+            return url
+        }
+        let check = { [weak dialog] in
+            dialog?.isPrimaryButtonEnabled = !name.text.trimmingCharacters(in: .whitespaces).isEmpty && endpoint() != nil
+        }
+        name.textChanged.addHandler { _, _ in MainActor.assumeIsolated { check() } }
+        address.textChanged.addHandler { _, _ in MainActor.assumeIsolated { check() } }
+        check()
+        while await Dialog.show(dialog) == .primary, let url = endpoint() {
+            var draft = connection?.draft ?? LinkConnectionDraft(name: "", endpoint: url)
+            draft.name = name.text.trimmingCharacters(in: .whitespaces)
+            draft.endpoint = url
+            draft.description = about.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            draft.instructions = instructions.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            do {
+                try await chats.saveConnection(draft)
+                return
+            } catch {
+                fail(dialog, error)
+            }
+        }
+    }
+
+    private func deleteConnection(_ connection: LinkConnection, on chats: HubChats) async {
+        let bots = connection.botIDs.compactMap { id in chats.bots.first { $0.id == id }?.draft.name }
+        let losing = bots.isEmpty ? "" : " \(bots.joined(separator: ", ")) can no longer use it."
+        guard await Dialog.ask("Delete \(connection.draft.name)?", "Its sign-in is deleted too.\(losing)", confirm: "Delete",
+                               over: root) == .primary else { return }
+        do { try await chats.deleteConnection(connection) } catch {
+            await Dialog.tell("That didn't work", error.localizedDescription, over: root)
+        }
+    }
+
+    /// Signs a connection in through the person's browser, which comes back to this PC's loopback when done. Cancel
+    /// stops waiting for it.
+    private func signIn(_ connection: LinkConnection, on chats: HubChats) async {
+        let redirect: LoopbackRedirect
+        do { redirect = try LoopbackRedirect() } catch { return await Dialog.tell("Not signed in", error.localizedDescription, over: root) }
+        let waiting = dialog("Signing In to \(connection.draft.name)", close: "Cancel", content: """
+
+              <TextBlock Text="Finish signing in in your browser." TextWrapping="Wrap"/>
+        """)
+        var finished = false
+        let finishing = Task { @MainActor () -> Swift.Error? in
+            defer {
+                finished = true
+                try? waiting.hide()
+            }
+            do {
+                try await chats.startSignIn(connection.id, redirect: redirect.url)
+                let callback = try await redirect.wait()
+                try await chats.finishSignIn(connection.id, callback: callback)
+                try? await chats.loadConnections()
+                return nil
+            } catch {
+                return error
+            }
+        }
+        _ = await Dialog.show(waiting)
+        let cancelled = !finished
+        if cancelled { redirect.cancel() }
+        if let error = await finishing.value, !cancelled { await Dialog.tell("Not signed in", error.localizedDescription, over: root) }
+    }
+
+    // MARK: A bot's tools and sharing
+
+    /// Which tools, and computers and browsers where the Hub lends any, the bot may use.
+    func showBotTools(_ bot: LinkBot, on chats: HubChats) async {
+        try? await chats.loadConnections()
+        let dialog = dialog("Tools for \(bot.draft.name)", close: "Done", content: "")
+        let body: StackPanel = Xaml.find(dialog, "Body")
+        var index: UInt32 = 0
+        for (kind, title) in [(HubChats.Tool.connection, "Tools"), (.computer, "Computers"), (.browser, "Browsers")] {
+            let tools = chats.tools(kind, for: bot)
+            guard !tools.isEmpty || kind == .connection else { continue }
+            body.children.insertAt(index, text(title, style: "BodyStrongTextBlockStyle"))
+            index += 1
+            if tools.isEmpty {
+                body.children.insertAt(index, text("No tools yet: add them from Tools", secondary: true))
+                index += 1
+            }
+            for tool in tools {
+                let box = CheckBox()
+                box.content = tool.detail.map { "\(tool.name) (\($0))" } ?? tool.name
+                box.isChecked = tool.assigned
+                let set = { [weak dialog] (assigned: Bool) in
+                    Task { @MainActor in
+                        do { try await chats.setAssigned(assigned, kind, tool.id, for: bot) } catch { if let dialog { self.fail(dialog, error) } }
+                    }
+                }
+                box.checked.addHandler { _, _ in MainActor.assumeIsolated { set(true) } }
+                box.unchecked.addHandler { _, _ in MainActor.assumeIsolated { set(false) } }
+                body.children.insertAt(index, box)
+                index += 1
+            }
+        }
+        _ = await Dialog.show(dialog)
+    }
+
+    /// The other people on the Hub, each to share the bot with or stop sharing it.
+    func showSharing(_ bot: LinkBot, on chats: HubChats) async {
+        let people: [LinkPerson]
+        do { people = try await chats.people() } catch { return await Dialog.tell("That didn't work", error.localizedDescription, over: root) }
+        let dialog = dialog("Share \(bot.draft.name)", close: "Done", content: "")
+        let body: StackPanel = Xaml.find(dialog, "Body")
+        if people.isEmpty { body.children.insertAt(0, text("Nobody else is on this Hub yet.", secondary: true)) }
+        for (index, person) in people.enumerated() {
+            let box = CheckBox()
+            box.content = person.name
+            box.isChecked = bot.sharedWith.contains(person.id)
+            let set = { [weak dialog] (shared: Bool) in
+                Task { @MainActor in
+                    do { try await chats.setShared(shared, bot, with: person.id) } catch { if let dialog { self.fail(dialog, error) } }
+                }
+            }
+            box.checked.addHandler { _, _ in MainActor.assumeIsolated { set(true) } }
+            box.unchecked.addHandler { _, _ in MainActor.assumeIsolated { set(false) } }
+            body.children.insertAt(UInt32(index), box)
+        }
+        _ = await Dialog.show(dialog)
+    }
+
+    // MARK: Away
+
+    /// Tells the person's bots when they will be back, with a note.
+    func setAway() async {
+        let dialog = dialog("Set Away", primary: "Set Away", close: "Cancel", content: """
+
+              <ComboBox x:Name="Duration" Header="Duration" MinWidth="160"/>
+              <TextBox x:Name="Note" Header="Note" PlaceholderText="Note for your bots" AcceptsReturn="True" TextWrapping="Wrap"
+                       MinHeight="72"/>
+        """)
+        let duration: ComboBox = Xaml.find(dialog, "Duration"), note: TextBox = Xaml.find(dialog, "Note")
+        for hours in LinkOwnerAway.hours { duration.items.append(hours == 1 ? "1 hour" : "\(hours) hours") }
+        duration.selectedIndex = 0
+        while await Dialog.show(dialog) == .primary {
+            let hours = LinkOwnerAway.hours[max(0, Int(duration.selectedIndex))]
+            do {
+                try await hubs.setOwnerAway(LinkOwnerAway(until: Date().addingTimeInterval(TimeInterval(hours * 3600)),
+                                                          note: note.text.trimmingCharacters(in: .whitespacesAndNewlines)))
+                return
+            } catch {
+                fail(dialog, error)
+            }
+        }
+    }
+
+    func back() async {
+        do { try await hubs.setOwnerAway(nil) } catch { await Dialog.tell("That didn't work", error.localizedDescription, over: root) }
+    }
+}

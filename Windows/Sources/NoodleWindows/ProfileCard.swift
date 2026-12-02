@@ -10,12 +10,14 @@ import WinUI
     private let hubs: HubSource
     private let root: UIElement
     private let pickPicture: () async -> URL?
+    private let work: WorkViews
     /// Called with a bot or group just made, to open its conversation.
     var opened: ((String) -> Void)?
 
-    init(hubs: HubSource, root: UIElement, pickPicture: @escaping () async -> URL?) {
+    init(hubs: HubSource, root: UIElement, work: WorkViews, pickPicture: @escaping () async -> URL?) {
         self.hubs = hubs
         self.root = root
+        self.work = work
         self.pickPicture = pickPicture
     }
 
@@ -84,6 +86,8 @@ import WinUI
             // A bot someone shared is only talked with.
             guard bot.owner == nil else { break }
             action("Edit…") { [self] in _ = await BotEditor.run(bot, on: chats, over: root, pickPicture: pickPicture) }
+            action("Tools…") { [self] in await work.showBotTools(bot, on: chats) }
+            if chats.canShareBots { action("Share…") { [self] in await work.showSharing(bot, on: chats) } }
             if bot.phase == .failed || bot.pause?.kickable == true { action("Kick") { [self] in await kick(bot, on: chats) } }
             action("New Session") { [self] in await newSession(bot, on: chats) }
             if bot.phase == .ready { action("Organize") { [self] in await perform { try await chats.organize(bot) } } }
