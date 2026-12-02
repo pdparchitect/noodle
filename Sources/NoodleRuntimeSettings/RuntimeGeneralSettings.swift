@@ -4,19 +4,22 @@ import NoodleCore
 import NoodleRuntime
 import SwiftUI
 
-/// Settings › General: how new bots are named, how groups notify, whether the Mac stays awake while they
-/// work, and the organisation's policies when there are any.
+/// Settings › General: how new bots are named, how groups notify and which have a level of their own, whether the Mac
+/// stays awake while they work, and the organisation's policies when there are any.
 public struct RuntimeGeneralSettings: View {
     let member: String
     let groupNotifications: Binding<LinkNotifications>
+    let groupLevels: AnyView?
     let runtime: AgentRuntimeCoordinator
     @AppStorage private var nameStyle: String
 
-    /// `member` names what the app calls a bot; the name style is kept under `nameStyleKey`.
+    /// `member` names what the app calls a bot; the name style is kept under `nameStyleKey`. `groupLevels` is a section
+    /// with the groups that have a Notifications level of their own, shown below the default.
     public init(member: String, nameStyleKey: String, defaultNameStyle: BotNameStyle,
-                groupNotifications: Binding<LinkNotifications>, runtime: AgentRuntimeCoordinator) {
+                groupNotifications: Binding<LinkNotifications>, groupLevels: AnyView? = nil, runtime: AgentRuntimeCoordinator) {
         self.member = member
         self.groupNotifications = groupNotifications
+        self.groupLevels = groupLevels
         self.runtime = runtime
         _nameStyle = AppStorage(wrappedValue: defaultNameStyle.rawValue, nameStyleKey)
     }
@@ -38,6 +41,7 @@ public struct RuntimeGeneralSettings: View {
                 }
                 .help("Your name is your full name, or your first name alone. One-to-one chats always notify, and a group can have its own setting in its menu in the sidebar.")
             }
+            if let groupLevels { groupLevels }
             Section {
                 Toggle("Keep Mac awake while agents work", isOn: Binding(
                     get: { runtime.preventIdleSleepWhileWorking },

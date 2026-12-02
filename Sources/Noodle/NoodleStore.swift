@@ -911,6 +911,28 @@ final class NoodleStore {
         saveGroupNotifications(updated)
     }
 
+    /// Every group with a Notifications level of its own, by name, for Settings.
+    var groupsWithOwnNotifications: [GroupNotificationsChoice] {
+        conversations.filter { $0.kind == .group }.compactMap { group in
+            guard let level = chosenNotifications(of: group.id) else { return nil }
+            let hub = hubMirror(forConversation: group.id).map { $0.pairing.hub?.name ?? "Noodle Hub" }
+            return GroupNotificationsChoice(id: group.id, name: group.displayName, place: hub ?? "This Mac", level: level)
+        }
+        .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    /// Puts every group back on the default: this Mac's own here, and each joined Hub's on that Hub, for all the
+    /// person's devices.
+    func resetGroupNotifications() {
+        for group in groupsWithOwnNotifications where hubMirror(forConversation: group.id) != nil {
+            setNotifications(.default, conversationID: group.id)
+        }
+        guard !groupNotificationSettings.levels.isEmpty else { return }
+        var updated = groupNotificationSettings
+        updated.levels = [:]
+        saveGroupNotifications(updated)
+    }
+
     /// How this Mac's own groups that keep the default notify: every reply, or only those naming the person.
     /// Choosing it here also chooses it on each joined Hub that knows Mentions only.
     var groupNotifications: LinkNotifications {
@@ -951,10 +973,10 @@ final class NoodleStore {
     }
 
     /// The owner changed how groups notify on another of their devices, through This Mac as a Hub.
+    /// Levels of groups not loaded here yet stay, and a file that cannot be read now changes nothing, so that the next
+    /// change saved here keeps them.
     private func reloadMutes() {
-        let known = Set(conversations.map(\.id))
-        var stored = (try? repository.loadGroupNotifications()) ?? GroupNotificationSettings()
-        stored.levels = stored.levels.filter { known.contains($0.key) }
+        guard let stored = try? repository.loadGroupNotifications() else { return }
         applyGroupNotifications(stored)
     }
 
@@ -1039,8 +1061,8 @@ final class NoodleStore {
             try? transcriptPositions.retainConversations(knownConversationIDs)
             try? patchReviewState.retainConversations(knownConversationIDs)
             conversationWindows.retainConversations(knownConversationIDs)
-            let kept = try repository.keptConversationSettings(of: knownConversationIDs)
-            pinnedConversationIDs = kept.pins
+            let kept = try repository.keptConversationSettings()
+            pinnedConversationIDs = kept.pins.filter(knownConversationIDs.contains)
             if kept.pinsChanged { thisMac.hub?.pinsChanged() }
             groupNotificationSettings = kept.notifications
             if kept.notificationsChanged { thisMac.hub?.notificationsChanged() }
@@ -3103,6 +3125,14 @@ final class NoodleStore {
         connectionsController.stopWatching()
         runtime.stopAll()
     }
+}
+
+/// A group with a Notifications level of its own, as Settings lists it, with where it is kept: This Mac or its Hub.
+struct GroupNotificationsChoice: Identifiable, Equatable {
+    let id: UUID
+    let name: String
+    let place: String
+    let level: LinkNotifications
 }
 
 /// A button the error alert adds for one message, such as the steps that fix it.

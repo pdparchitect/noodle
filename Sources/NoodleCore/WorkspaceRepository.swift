@@ -207,15 +207,19 @@ public struct WorkspaceRepository: Sendable {
         rootURL.appendingPathComponent("agent-locations.json")
     }
 
-    /// The pins and groups' own notification levels of the conversations in `known`. Those of conversations
-    /// gone are dropped and saved; `pinsChanged` and `notificationsChanged` say which, for whoever mirrors them.
-    public func keptConversationSettings(of known: Set<UUID>) throws -> KeptConversationSettings {
+    /// The pins and groups' own notification levels, without those of conversations deleted, which are dropped and
+    /// saved. A conversation still here keeps its own, archived or not, and whether or not whoever asks has loaded it
+    /// yet. `pinsChanged` and `notificationsChanged` say what was dropped, for whoever mirrors them.
+    public func keptConversationSettings(of known: Set<UUID>? = nil) throws -> KeptConversationSettings {
+        let exists = { (id: UUID) in
+            known?.contains(id) ?? FileManager.default.fileExists(atPath: self.conversationDirectory(id: id).path)
+        }
         let storedPins = try loadPinnedConversationIDs()
-        let pins = storedPins.filter(known.contains)
+        let pins = storedPins.filter(exists)
         if pins != storedPins { try savePinnedConversationIDs(pins) }
         let storedNotifications = try loadGroupNotifications()
         var notifications = storedNotifications
-        notifications.levels = storedNotifications.levels.filter { known.contains($0.key) }
+        notifications.levels = storedNotifications.levels.filter { exists($0.key) }
         if notifications != storedNotifications { try saveGroupNotifications(notifications) }
         return KeptConversationSettings(pins: pins, notifications: notifications,
                                         pinsChanged: pins != storedPins, notificationsChanged: notifications != storedNotifications)
