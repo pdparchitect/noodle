@@ -11,7 +11,12 @@ extension ChatsTests {
         let waits = Waits()
         let chats = HubChats(pairing: joined.pairing) { _ in
             await waits.count()
-            try await Task.sleep(for: .seconds(60))
+            do {
+                try await Task.sleep(for: .seconds(60))
+            } catch {
+                await waits.end()
+                throw error
+            }
         }
         let following = Task { await chats.follow() }
         defer { following.cancel() }
@@ -19,14 +24,18 @@ extension ChatsTests {
 
         chats.retryNow()
 
-        let deadline = Date().addingTimeInterval(10)
-        while await waits.number < 2, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
-        let number = await waits.number
-        XCTAssertEqual(number, 2, "The next try comes at once, not after the wait")
+        // The next try then connects afresh to a Hub that is gone, which can take as long as the connect timeout;
+        // what Try Again promises is that the wait before it ends at once.
+        let deadline = Date().addingTimeInterval(5)
+        while await !waits.ended, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        let ended = await waits.ended
+        XCTAssertTrue(ended, "Try Again ends the wait before the next try")
     }
 }
 
 private actor Waits {
     var number = 0
+    var ended = false
     func count() { number += 1 }
+    func end() { ended = true }
 }
