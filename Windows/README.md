@@ -18,11 +18,11 @@ It runs on Windows 10 and 11, on arm64 or x86_64.
    Settings › System › About shows which one your PC is, under **System type**.
 2. Unpack it where you keep your apps, for example in `%LOCALAPPDATA%\Programs`. Keep its files
    together.
-3. Open **Noodle** in the `Noodle` folder. Noodle is not signed yet, so Windows SmartScreen asks
+3. Open `NoodleWindows.exe` in the `Noodle` folder. Noodle is not signed yet, so Windows SmartScreen asks
    first: choose **More info**, then **Run anyway**.
 
 Noodle needs Microsoft's Windows App Runtime 1.8. If your PC doesn't have it, Noodle says so and
-opens Microsoft's download for you. Install it and open Noodle again.
+opens Microsoft's download for you. Install it and open `NoodleWindows.exe` again.
 
 To remove Noodle, delete its folder. Your bots and conversations stay in
 `%LOCALAPPDATA%\Noodle Server` until you delete that too.

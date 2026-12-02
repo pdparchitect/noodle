@@ -76,7 +76,7 @@ Each agent keeps its own workspace, backstory and history, and runs on the
 - **Noodle Hub Installer:** an always-on Mac with Noodle Hub and the apps its bots use.
 - **Suite Installer:** everything, with any part you untick left out.
 - **DMG:** drag the app to **Applications**. The Suite DMG has every app, and the `noodle` command for Terminal to copy to a folder on your command search path.
-- **ZIP:** every Mac app is on the [releases page](https://github.com/pdparchitect/noodle/releases). On Windows, unpack Noodle's ZIP and open **Noodle**; see [Noodle for Windows](Windows/README.md).
+- **ZIP:** every Mac app is on the [releases page](https://github.com/pdparchitect/noodle/releases). On Windows, unpack Noodle's ZIP and open `NoodleWindows.exe` in the `Noodle` folder. See [Noodle for Windows](Windows/README.md).
 - **To remove:** drag the app to the Bin, and delete `noodle` from `/usr/local/bin`.
 
 Every companion is optional and also works on its own. Each app's README shows how to set it up.
