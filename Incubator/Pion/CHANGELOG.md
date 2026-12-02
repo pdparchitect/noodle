@@ -4,6 +4,8 @@
 
 ### Added
 
+- Adapter failures are recorded in the system log, with the operation and failure category. Google Workspace audit watch failures also identify the affected feed.
+
 - Right-click a tool in the Mac sidebar to edit or remove its connection.
 
 - Devin is a harness, off until turned on in **Settings › Harness**, leaving out the plugins and MCP servers added to the Devin account, with its self-updates turned off.

@@ -1,6 +1,7 @@
 import XCTest
 import Foundation
 import NoodleCore
+import ProductIdentity
 @testable import NoodleToolConnections
 
 /// A service that answers from a list, in turn, a little later than asked, and counts how many requests it held at once.
@@ -41,6 +42,13 @@ private final class Pauses: @unchecked Sendable {
     private var values: [Double] = []
     var waited: [Double] { lock.withLock { values } }
     func record(_ seconds: Double) { lock.withLock { values.append(seconds) } }
+}
+
+private final class DiagnosticEntries: @unchecked Sendable {
+    private let lock = NSLock()
+    private var entries: [String] = []
+    var lines: [String] { lock.withLock { entries } }
+    func append(_ line: String) { lock.withLock { entries.append(line) } }
 }
 
 /// No sign-ins: the connections here have none.
@@ -96,6 +104,33 @@ final class AdapterRequestPacingTests: XCTestCase {
         return try await access().data(for: request).1.statusCode
     }
     private static let quota = #"{"error":{"code":403,"message":"Request rate higher than configured.","errors":[{"message":"Request rate higher than configured.","domain":"usageLimits","reason":"quotaExceeded"}]}}"#
+
+    func testFailedRequestLogsFeedAndStatusWithoutPrivateRequestOrResponseData() async throws {
+        let connection = UUID()
+        let context = ToolAdapterDiagnostics.Context(connection: connection, adapter: "test-adapter", operation: "watch")
+        let logged = DiagnosticEntries()
+        let oldSink = ProductLog.sink
+        ProductLog.sink = { entry in
+            if entry.line.contains(connection.uuidString) { logged.append(entry.line) }
+        }
+        defer { ProductLog.sink = oldSink }
+
+        let requestID = "126aa281-5d6c-42f2-8fcf-ae843ee8d340"
+        PacedService.reset([.init(status: 403, headers: ["x-request-id": requestID], body: #"{"error":{"message":"private-response"}}"#)])
+        var request = URLRequest(url: URL(string: "https://service.example/v1/private-path?token=private-query")!)
+        request.setValue("Bearer private-token", forHTTPHeaderField: "Authorization")
+
+        let status = try await ToolAdapterDiagnostics.$context.withValue(context) {
+            try await ToolAdapterDiagnostics.$feed.withValue("login/test-event") {
+                try await access().data(for: request).1.statusCode
+            }
+        }
+
+        XCTAssertEqual(status, 403)
+        XCTAssertEqual(logged.lines, [
+            "event=adapter-failure adapter=test-adapter connection=\(connection.uuidString) operation=watch feed=login/test-event kind=permission code=403 request=\(requestID)"
+        ])
+    }
 
     func testARequestTheServiceThrottledIsTriedAgainAfterAPause() async throws {
         // As Google does, a quota can come back as 403 rather than 429.

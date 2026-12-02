@@ -773,7 +773,9 @@ public actor ToolConnectionService {
     /// own sign-in; nothing for one whose adapter has no feed.
     public func alerts(since: Date, connection: ToolConnection) async throws -> [ServiceAlert] {
         guard let adapter = connection.adapter.flatMap({ adapters[$0] }), adapter.watchedTool != nil else { return [] }
-        return try await adapter.alerts(since: since, connection: connection, access: try await access(for: connection))
+        return try await diagnoseAdapter(connection, operation: "watch") {
+            try await adapter.alerts(since: since, connection: connection, access: try await access(for: connection))
+        }
     }
 
     /// A connection the app's adapter answers: its tools and calls come from the adapter, which reaches the
@@ -812,10 +814,26 @@ public actor ToolConnectionService {
         }
     }
 
+    private func diagnoseAdapter<Value>(_ connection: ToolConnection, operation: String,
+                                        run: () async throws -> Value) async throws -> Value {
+        let context = ToolAdapterDiagnostics.Context(connection: connection.id, adapter: connection.adapter ?? "-", operation: operation)
+        return try await ToolAdapterDiagnostics.$context.withValue(context) {
+            do { return try await run() }
+            catch {
+                ToolAdapterDiagnostics.failure(error)
+                throw error
+            }
+        }
+    }
+
     private func execute(_ request: MCPBridgeRequest, connection: ToolConnection, epoch: Int, deadline: Date,
                          authorized: @escaping @Sendable () async -> Bool) async throws -> Data {
         if let name = connection.adapter {
-            return try await adapt(request, adapter: name, connection: connection, epoch: epoch, deadline: deadline, authorized: authorized)
+            // Only known adapter operation names are logged. Unknown names came from a caller.
+            let operation = request.action == .call ? "call" : request.action.rawValue
+            return try await diagnoseAdapter(connection, operation: operation) {
+                try await adapt(request, adapter: name, connection: connection, epoch: epoch, deadline: deadline, authorized: authorized)
+            }
         }
         // An open server is sent no authorization at all.
         let authorization = connection.open == true ? nil : try await authorization(for: connection, epoch: epoch, deadline: deadline)

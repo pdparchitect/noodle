@@ -6,6 +6,7 @@ import FoundationNetworking
 import FoundationXML
 #endif
 import NoodleCore
+import ProductIdentity
 
 /// Answers for the connections an app serves itself rather than through an MCP server: the app's own code
 /// calling a service's API. Results are shaped as MCP's, so bots use them as they use any other connection.
@@ -32,6 +33,63 @@ public extension ToolConnectionAdapter {
     var simultaneousRequests: Int? { nil }
     var alertLookBack: TimeInterval { AlertWatch.overlap }
     func alerts(since: Date, connection: ToolConnection, access: ToolConnectionAccess) async throws -> [ServiceAlert] { [] }
+}
+
+/// Metadata for the product's system log. Bearer tokens, URLs, arguments, response bodies and raw errors are excluded.
+public enum ToolAdapterDiagnostics {
+    struct Context: Sendable {
+        let connection: UUID
+        let adapter: String
+        let operation: String
+    }
+
+    @TaskLocal static var context: Context?
+    /// A provider-defined feed name, never a request argument or customer-supplied identifier.
+    @TaskLocal public static var feed: String?
+    private static let logger = ProductLog(.current, .tools)
+
+    public enum Failure: String, Sendable {
+        case authentication, permission, rateLimit, providerRefusal, invalidInput, notFound, unreadable
+        case http, network, timeout, responseTooLarge, lifecycle, other
+    }
+
+    public static func failure(_ kind: Failure, code: Int = 0) {
+        failure(kind, code: code, requestID: nil)
+    }
+
+    fileprivate static func failure(_ kind: Failure, code: Int, requestID: String?) {
+        guard let context else { return }
+        let request = requestID.flatMap { value -> String? in
+            guard value.utf8.count <= 128, value.utf8.allSatisfy({
+                (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95
+            }) else { return nil }
+            return DiagnosticScrubber.identifier(value) ?? DiagnosticScrubber.text(value)
+        } ?? "-"
+        logger.warning("event=adapter-failure adapter=\(context.adapter, privacy: .public) connection=\(context.connection.uuidString, privacy: .public) operation=\(context.operation, privacy: .public) feed=\(feed ?? "-", privacy: .public) kind=\(kind.rawValue, privacy: .public) code=\(code) request=\(request, privacy: .public)")
+    }
+
+    /// Use only the registered name of an adapter operation.
+    public static func withOperation<Value>(_ operation: String, run: () async throws -> Value) async rethrows -> Value {
+        let named = context.map { Context(connection: $0.connection, adapter: $0.adapter, operation: operation) }
+        return try await $context.withValue(named, operation: run)
+    }
+
+    static func failure(_ error: any Error) {
+        switch error {
+        case is CancellationError: break
+        case let error as URLError where error.code == .cancelled: break
+        case let error as URLError:
+            failure(error.code == .timedOut ? .timeout : .network, code: error.errorCode)
+        case ToolConnectionServiceError.network(let status): failure(.http, code: status)
+        case ToolConnectionServiceError.timedOut: failure(.timeout)
+        case ToolConnectionServiceError.responseTooLarge: failure(.responseTooLarge)
+        case ToolConnectionServiceError.signInRequired, ToolConnectionServiceError.authorizationRefused:
+            failure(.authentication)
+        case ToolConnectionServiceError.notAllowed: failure(.permission)
+        case ToolConnectionServiceError.revoked: failure(.lifecycle)
+        default: failure(.other)
+        }
+    }
 }
 
 /// How an adapter reaches its service: only the connection's own host, over its own scheme (HTTPS, or HTTP for a
@@ -68,13 +126,14 @@ public struct ToolConnectionAccess: Sendable {
     /// For an AWS connection signed in through IAM Identity Center: every account its sign-in covers.
     public func awsAccounts() async throws -> [AWSAccount] {
         guard case .awsOrganisation(let organisation)? = authorization else { throw Self.notIdentityCenter }
-        return try await organisation.accounts()
+        return try await Self.awsIdentityCenter("account-list") { try await organisation.accounts() }
     }
 
     /// The same access, signing as the connection's role in one of the accounts its sign-in covers.
     public func awsAccount(_ id: String) async throws -> ToolConnectionAccess {
         guard case .awsOrganisation(let organisation)? = authorization else { throw Self.notIdentityCenter }
-        return ToolConnectionAccess(endpoint: endpoint, authorization: .aws(try await organisation.keys(id), defaultRegion: organisation.region),
+        let keys = try await Self.awsIdentityCenter("account-role-credentials") { try await organisation.keys(id) }
+        return ToolConnectionAccess(endpoint: endpoint, authorization: .aws(keys, defaultRegion: organisation.region),
                                     gate: gate, pause: pause, configuration: configuration)
     }
 
@@ -82,7 +141,17 @@ public struct ToolConnectionAccess: Sendable {
     /// accounts, the connection's own and any other, as Identity Center would give keys for each.
     public func awsRoles(_ account: String) async throws -> [String] {
         guard case .awsOrganisation(let organisation)? = authorization else { throw Self.notIdentityCenter }
-        return try await organisation.roles(account)
+        return try await Self.awsIdentityCenter("account-role-list") { try await organisation.roles(account) }
+    }
+
+    private static func awsIdentityCenter<Value>(_ feed: String, run: () async throws -> Value) async throws -> Value {
+        try await ToolAdapterDiagnostics.$feed.withValue(feed) {
+            do { return try await run() }
+            catch {
+                ToolAdapterDiagnostics.failure(error)
+                throw error
+            }
+        }
     }
 
     private static let notIdentityCenter = ToolConnectionError.message("This connection does not sign in through AWS IAM Identity Center.")
@@ -101,10 +170,33 @@ public struct ToolConnectionAccess: Sendable {
         // A service that turned the request away for now gets it again after a pause, as long as a bot would wait.
         var attempt = 1, waited = 0.0
         while true {
-            let (data, response) = try await send(request)
+            let (data, response): (Data, HTTPURLResponse)
+            do { (data, response) = try await send(request) }
+            catch {
+                ToolAdapterDiagnostics.failure(error)
+                throw error
+            }
             guard attempt < Self.attempts, let pause = Self.pause(after: response, data, method: request.httpMethod, attempt: attempt,
                                                                   signedForAWS: authorization?.signsForAWS == true),
-                  waited + pause <= Self.patience else { return (data, response) }
+                  waited + pause <= Self.patience else {
+                let status = response.statusCode
+                // A resource lookup can use a 404 to confirm absence. A failed operation logs it separately.
+                if !(200..<300).contains(status), status != 404 {
+                    let throttled = status == 429 || Self.isQuotaRefusal(status, data)
+                        || (authorization?.signsForAWS == true && Self.isAWSThrottle(status, data))
+                    let kind: ToolAdapterDiagnostics.Failure = switch status {
+                    case _ where throttled: .rateLimit
+                    case 401: .authentication
+                    case 403: .permission
+                    default: .http
+                    }
+                    let requestID = response.value(forHTTPHeaderField: "x-request-id")
+                        ?? response.value(forHTTPHeaderField: "x-amzn-requestid")
+                        ?? response.value(forHTTPHeaderField: "x-ms-request-id")
+                    ToolAdapterDiagnostics.failure(kind, code: status, requestID: requestID)
+                }
+                return (data, response)
+            }
             attempt += 1
             waited += pause
             try await self.pause(pause)

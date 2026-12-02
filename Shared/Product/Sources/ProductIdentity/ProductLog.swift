@@ -50,7 +50,7 @@ public struct ProductLog: Sendable {
         case bots
         /// What bots' processes run and reach.
         case audit
-        case notifications, calls, noodlets
+        case notifications, calls, noodlets, tools
         /// Windows, screens and what draws them.
         case display
     }
@@ -162,6 +162,12 @@ public struct ProductLog: Sendable {
 
             public mutating func appendInterpolation(_ value: Bool, privacy: Privacy = .public) {
                 append(String(describing: value), privacy)
+            }
+
+            /// Emits only the structurally scrubbed JSON. Use this for bounded diagnostic payloads.
+            public mutating func appendInterpolation(scrubbedJSON value: Data) {
+                let clean = DiagnosticScrubber.json(value).map { String(decoding: $0, as: UTF8.self) }
+                append(clean ?? "[redacted]", .public)
             }
 
             private mutating func append(_ text: String, _ privacy: Privacy) {

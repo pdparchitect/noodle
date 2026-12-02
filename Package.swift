@@ -229,7 +229,8 @@ let package = Package(
         ),
         .testTarget(
             name: "NoodleToolConnectionsTests",
-            dependencies: ["NoodleToolConnections", "NoodleCore", .product(name: "MCP", package: "swift-sdk")]
+            dependencies: ["NoodleToolConnections", "NoodleCore", .product(name: "MCP", package: "swift-sdk"),
+                           .product(name: "ProductIdentity", package: "Product")]
         )
     ],
     swiftLanguageModes: [.v5]

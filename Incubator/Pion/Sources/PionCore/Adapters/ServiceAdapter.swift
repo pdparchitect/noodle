@@ -404,9 +404,10 @@ public struct ServiceClient: Sendable {
                                            as answer: Answer.Type = Answer.self) async throws -> Answer {
         let response = try await post(path, body: GraphQLRequest(query: query, variables: variables), as: GraphQLResponse<Answer>.self)
         if let errors = response.errors, !errors.isEmpty {
+            ToolAdapterDiagnostics.failure(.providerRefusal)
             throw ServiceError.refused(errors.compactMap(\.message).prefix(3).joined(separator: "; "))
         }
-        guard let data = response.data else { throw ServiceError.unreadable }
+        guard let data = response.data else { throw Self.unreadableResponse() }
         return data
     }
 
@@ -446,7 +447,7 @@ public struct ServiceClient: Sendable {
     /// The body of an answer in XML, as older AWS APIs give it. It is asked for as XML: IAM and STS answer in JSON to
     /// a request that accepts it.
     public func xml(_ path: [String], query: [String: String?] = [:]) async throws -> XMLNode {
-        guard let node = XMLNode.parse(try await data(path, query: query, headers: ["Accept": "text/xml"])) else { throw ServiceError.unreadable }
+        guard let node = XMLNode.parse(try await data(path, query: query, headers: ["Accept": "text/xml"])) else { throw Self.unreadableResponse() }
         return node
     }
 
@@ -458,7 +459,7 @@ public struct ServiceClient: Sendable {
             "\(name.addingPercentEncoding(withAllowedCharacters: allowed) ?? name)=\(value.addingPercentEncoding(withAllowedCharacters: allowed) ?? "")"
         }.joined(separator: "&")
         guard let node = XMLNode.parse(try await data(path, method: "POST", body: Data(body.utf8), contentType: "application/x-www-form-urlencoded; charset=utf-8",
-                                                      headers: ["Accept": "text/xml"])) else { throw ServiceError.unreadable }
+                                                      headers: ["Accept": "text/xml"])) else { throw Self.unreadableResponse() }
         return node
     }
 
@@ -487,7 +488,12 @@ public struct ServiceClient: Sendable {
     }
 
     private func decode<Answer: Decodable>(_ type: Answer.Type, _ data: Data) throws -> Answer {
-        do { return try JSONDecoder().decode(Answer.self, from: data) } catch { throw ServiceError.unreadable }
+        do { return try JSONDecoder().decode(Answer.self, from: data) } catch { throw Self.unreadableResponse() }
+    }
+
+    private static func unreadableResponse() -> ServiceError {
+        ToolAdapterDiagnostics.failure(.unreadable)
+        return .unreadable
     }
 
     public func data(_ path: [String], query: [String: String?] = [:], method: String = "GET", body: Data? = nil,
@@ -597,7 +603,10 @@ public struct OperationAdapter: ToolConnectionAdapter {
         return (Operation.name, Entry(tool: tool) { arguments, client in
             let input: Operation.Input
             do { input = try JSONDecoder().decode(Operation.Input.self, from: arguments) }
-            catch { throw ServiceError.input(Self.reason(error)) }
+            catch {
+                ToolAdapterDiagnostics.failure(.invalidInput)
+                throw ServiceError.input(Self.reason(error))
+            }
             return try await operation.run(input, on: client)
         })
     }
@@ -616,15 +625,27 @@ public struct OperationAdapter: ToolConnectionAdapter {
         guard let entry = entries.first(where: { $0.name == tool })?.entry else {
             throw ToolConnectionError.message("This connection does not offer \(tool).")
         }
-        do {
-            let result = try await entry.run(arguments, ServiceClient(base: connection.endpoint, access: access, settings: connection.settings ?? [:],
-                                                                      account: connection.id))
-            var object: [String: Any] = ["content": [["type": "text", "text": result.text]], "isError": false]
-            if let structured = result.structured { object["structuredContent"] = try JSONSerialization.jsonObject(with: structured) }
-            return try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
-        } catch let error as ServiceError {
-            return try JSONSerialization.data(withJSONObject: ["content": [["type": "text", "text": error.localizedDescription]],
-                                                               "isError": true], options: [.sortedKeys])
+        return try await ToolAdapterDiagnostics.withOperation(tool) {
+            do {
+                let result = try await entry.run(arguments, ServiceClient(base: connection.endpoint, access: access, settings: connection.settings ?? [:],
+                                                                          account: connection.id))
+                var object: [String: Any] = ["content": [["type": "text", "text": result.text]], "isError": false]
+                if let structured = result.structured { object["structuredContent"] = try JSONSerialization.jsonObject(with: structured) }
+                return try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+            } catch let error as ServiceError {
+                switch error {
+                case .input: ToolAdapterDiagnostics.failure(.other)
+                case .unreadable: ToolAdapterDiagnostics.failure(.unreadable)
+                case .refused: ToolAdapterDiagnostics.failure(.providerRefusal)
+                case .rejected: ToolAdapterDiagnostics.failure(.authentication)
+                case .forbidden: ToolAdapterDiagnostics.failure(.permission)
+                case .notFound: ToolAdapterDiagnostics.failure(.notFound)
+                case .rateLimited: ToolAdapterDiagnostics.failure(.rateLimit)
+                case .status(let code, _): ToolAdapterDiagnostics.failure(.http, code: code)
+                }
+                return try JSONSerialization.data(withJSONObject: ["content": [["type": "text", "text": error.localizedDescription]],
+                                                                   "isError": true], options: [.sortedKeys])
+            }
         }
     }
 
