@@ -21,4 +21,8 @@ its own: [`Incubator/Pion/RELEASING.md`](../../../Incubator/Pion/RELEASING.md).
 3. Use that changelog entry as the release description.
 4. Run the affected tests and review the changes.
 
+Noodle for Windows (`Windows/`) is part of Noodle: it has Noodle's `VERSION`, its notes go in
+`CHANGELOG.md`, and every Noodle release ships `Noodle-windows-arm64.zip` and
+`Noodle-windows-x86_64.zip` with the Mac app. A Noodle release waits for both to build.
+
 Do not create tags manually or reuse published versions.

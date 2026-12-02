@@ -104,6 +104,23 @@ def disk_image_assets(directory, product, required=False):
     return [str(directory / name), str(directory / manifest)]
 
 
+# Noodle for Windows ships in Noodle's release, a ZIP for each processor.
+WINDOWS_ARCHIVES = ['Noodle-windows-arm64.zip', 'Noodle-windows-x86_64.zip']
+
+
+def windows_assets(directory, required=False):
+    # Runs prepared before Noodle for Windows was released have no Windows archives; a partial set must still fail.
+    present = [name for name in WINDOWS_ARCHIVES
+               if (directory / name).exists() or (directory / (name + '.sha256')).exists()]
+    if not required and not present:
+        return []
+    assets = []
+    for name in WINDOWS_ARCHIVES:
+        checksum(directory, name + '.sha256', expected_archive=name)
+        assets += [str(directory / name), str(directory / (name + '.sha256'))]
+    return assets
+
+
 def main():
     run_id = sys.argv[1]
     if not run_id.isdigit():
@@ -116,6 +133,8 @@ def main():
     command('git', 'fetch', 'origin', sha, '--tags')
     command('git', 'checkout', '--detach', sha)
     requires_dmg = (ROOT / 'scripts/package-dmg.sh').exists()
+    # The source prepared Noodle for Windows with Noodle once it had the workflow that builds it.
+    requires_windows = (ROOT / '.github/workflows/windows-release.yml').exists()
     spec = importlib.util.spec_from_file_location('versions', ROOT / 'scripts/release-versions.py')
     versions = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(versions)
@@ -176,9 +195,18 @@ def main():
             version, tag = versions.version('noodle')
             directory = downloads['noodle']
             archive = release_archive(directory, 'noodle', version)
+            if requires_windows:
+                # One artifact for each processor, each downloaded into its own folder.
+                windows = Path(temporary) / 'windows'
+                command('gh', 'run', 'download', run_id, '--repo', REPO,
+                        '--pattern', 'windows-release-*', '--dir', str(windows))
+                for file in windows.rglob('Noodle-windows-*'):
+                    if file.is_file():
+                        shutil.move(str(file), str(directory / file.name))
             command('gh', 'release', 'create', tag, str(directory / archive),
                     str(directory / (archive + '.sha256')), str(directory / 'appcast.xml'),
                     *disk_image_assets(directory, 'noodle', required=requires_dmg),
+                    *windows_assets(directory, required=requires_windows),
                     '--repo', REPO, '--draft', '--verify-tag', '--title', f'Noodle {version}',
                     '--notes-file', str(directory / 'release-notes.md'))
             command('gh', 'release', 'edit', tag, '--repo', REPO, '--draft=false', '--latest')

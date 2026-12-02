@@ -36,6 +36,29 @@ class RecoveryTests(unittest.TestCase):
                 with self.assertRaises(FileNotFoundError):
                     recovery.disk_image_assets(root, product)
 
+    def test_windows_archives_are_verified_and_older_runs_can_omit_them(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.assertEqual(recovery.windows_assets(root), [])
+            with self.assertRaises(FileNotFoundError):
+                recovery.windows_assets(root, required=True)
+            expected = []
+            for name in ['Noodle-windows-arm64.zip', 'Noodle-windows-x86_64.zip']:
+                (root / name).write_bytes(name.encode())
+                digest = hashlib.sha256(name.encode()).hexdigest()
+                (root / (name + '.sha256')).write_text(f'{digest}  {name}\n')
+                expected += [str(root / name), str(root / (name + '.sha256'))]
+            self.assertEqual(recovery.windows_assets(root), expected)
+            self.assertEqual(recovery.windows_assets(root, required=True), expected)
+            (root / 'Noodle-windows-x86_64.zip').write_bytes(b'corrupted')
+            with self.assertRaisesRegex(ValueError, 'checksum mismatch'):
+                recovery.windows_assets(root)
+            # One processor's archive alone is never published.
+            (root / 'Noodle-windows-x86_64.zip').unlink()
+            (root / 'Noodle-windows-x86_64.zip.sha256').unlink()
+            with self.assertRaises(FileNotFoundError):
+                recovery.windows_assets(root)
+
     def test_requires_completed_main_gates_and_prepared_artifacts(self):
         run = {'status': 'completed', 'head_branch': 'main', 'head_sha': 'a' * 40,
                'path': '.github/workflows/release.yml'}

@@ -80,7 +80,12 @@ def release_notes(product):
         return (f'[Download ZIP for Apple silicon]({mac}) · '
                 f'Linux on [arm64]({base}-linux-arm64.tar.gz) · [x86_64]({base}-linux-x86_64.tar.gz) · '
                 f'Windows on [arm64]({base}-windows-arm64.zip) · [x86_64]({base}-windows-x86_64.zip)\n\n' + body)
-    links = f'[Download DMG for Apple silicon]({download}.dmg) · [ZIP]({download}.zip)\n\n'
+    links = f'[Download DMG for Apple silicon]({download}.dmg) · [ZIP]({download}.zip)'
+    if product == 'noodle':
+        # Noodle for Windows has Noodle's version and ships in its release, a ZIP for each processor.
+        windows = f'https://github.com/pdparchitect/noodle/releases/download/{tag}/Noodle-windows'
+        links += f' · Windows on [arm64]({windows}-arm64.zip) · [x86_64]({windows}-x86_64.zip)'
+    links += '\n\n'
     if product == 'noodle':
         links += ('[Download Suite (macOS 26+)](https://github.com/pdparchitect/noodle/releases/download/'
                   'suite-latest/Noodle-Suite-arm64.dmg)\n\n')
