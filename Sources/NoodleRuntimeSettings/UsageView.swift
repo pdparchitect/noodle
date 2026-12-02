@@ -151,6 +151,9 @@ struct StorageReport {
 /// Token use and cost per bot, harness and model, for Noodle and Noodle Hub, and per user on a Hub.
 public struct UsageView: View {
     public static let windowID = "usage"
+    /// Wide enough for every control in its toolbar, the Period and Measure segments included, so none hides in the
+    /// toolbar's overflow menu; each app's Usage window opens at this size.
+    public static let defaultSize = CGSize(width: 1100, height: 680)
 
     let history: UsageHistory
     let agents: [AgentRecord]
@@ -194,7 +197,7 @@ public struct UsageView: View {
                 ledger()
             }
         }
-        .frame(minWidth: 840, minHeight: 560)
+        .frame(minWidth: 980, minHeight: 560)
         .background(WindowVisibilityObserver { visible = $0 })
         // Each time the Disk measure comes on screen, measure again behind the last result.
         .task(id: visible && metric == .disk) {

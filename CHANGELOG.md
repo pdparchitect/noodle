@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Fixed
+
+- The Usage window opens wide enough to show all of its toolbar: Period, Bot, Group By and Measure, Disk included.
+
 ## [0.102.0] - 2026-12-02
 
 ### Added

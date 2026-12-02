@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- The Usage window opens wide enough to show all of its toolbar: Period, Bot, User, Group By and Measure, Disk included.
+
 ## [0.65.0] - 2026-12-02
 
 ### Added
