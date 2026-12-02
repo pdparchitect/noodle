@@ -215,10 +215,12 @@ struct GroupMemberChooser: View {
                         .accessibilityLabel("Add \(agent.displayName) to \(words.group)")
                         .accessibilityValue([place(agent), description(for: agent)].compactMap { $0 }.joined(separator: ", "))
                     }
-                    if available.isEmpty {
-                        Text(selected.count == agents.count ? "All \(words.bots) added" : "No matching \(words.bots)")
-                            .foregroundStyle(.secondary).padding()
-                    }
+                }
+            }
+            .overlay {
+                if available.isEmpty {
+                    Text(agents.isEmpty ? "No \(words.bots) available" : selected.count == agents.count ? "All \(words.bots) added" : "No matching \(words.bots)")
+                        .foregroundStyle(.secondary).multilineTextAlignment(.center).padding()
                 }
             }
         }
