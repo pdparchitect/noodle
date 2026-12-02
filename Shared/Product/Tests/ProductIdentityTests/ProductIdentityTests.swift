@@ -1,5 +1,8 @@
 import ProductIdentity
 import XCTest
+#if os(Linux)
+import Glibc
+#endif
 
 final class ProductIdentityTests: XCTestCase {
     func testEveryNoodleAppAndHelperIsNoodle() {
@@ -29,4 +32,25 @@ final class ProductIdentityTests: XCTestCase {
         XCTAssertEqual(ProductIdentity.identify("com.apple.dt.xctest.tool"), .noodle)
         XCTAssertEqual(ProductIdentity.noodle.identifier("runtime"), "com.pdparchitect.noodle.runtime")
     }
+
+    #if os(Linux)
+    func testLoggingSurvivesClosedStandardError() throws {
+        let childMarker = "NOODLE_TEST_CLOSED_STDERR"
+        if ProcessInfo.processInfo.environment[childMarker] == "1" {
+            XCTAssertEqual(close(STDERR_FILENO), 0)
+            ProductLog(.hub, .lifecycle).notice("Logging without stderr")
+            return
+        }
+
+        // Close the descriptor in a child so the test runner keeps its standard error.
+        let child = Process()
+        child.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
+        child.arguments = ["ProductIdentityTests.ProductIdentityTests/testLoggingSurvivesClosedStandardError"]
+        child.environment = ProcessInfo.processInfo.environment.merging([childMarker: "1"]) { _, child in child }
+        try child.run()
+        child.waitUntilExit()
+        XCTAssertEqual(child.terminationReason, .exit)
+        XCTAssertEqual(child.terminationStatus, 0)
+    }
+    #endif
 }

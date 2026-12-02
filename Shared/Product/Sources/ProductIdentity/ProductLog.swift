@@ -129,12 +129,7 @@ public struct ProductLog: Sendable {
         case .error: logger.error("\(message.shown, privacy: .public)")
         }
         #else
-        #if os(Windows)
-        // A Windows GUI process can start without a usable standard error handle.
         try? FileHandle.standardError.write(contentsOf: Data("[\(subsystem) \(category.rawValue)] \(level.rawValue): \(message.line)\n".utf8))
-        #else
-        FileHandle.standardError.write(Data("[\(subsystem) \(category.rawValue)] \(level.rawValue): \(message.line)\n".utf8))
-        #endif
         #endif
     }
 
