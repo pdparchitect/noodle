@@ -2,7 +2,7 @@ import XCTest
 @testable import NoodleCore
 
 final class ToolCatalogueListingTests: XCTestCase {
-    private let me = UUID(), friend = UUID(), stranger = UUID()
+    private let me = UUID(), friend = UUID(uuidString: "00000000-0000-4000-8000-000000000ADA")!, stranger = UUID()
     private var bots: [UUID: String] { [me: "Marco", friend: "Fern", stranger: "Stranger Bot"] }
 
     private func entry(_ name: String) -> ToolDefinition {
@@ -106,7 +106,11 @@ final class ToolCatalogueListingTests: XCTestCase {
         XCTAssertEqual(decoded.count, 1)
         XCTAssertEqual(Set(decoded[0].keys), ["name", "summary", "status", "assignedTo", "alsoAssignedElsewhere"])
         XCTAssertEqual(Set(try XCTUnwrap((decoded[0]["assignedTo"] as? [[String: Any]])?.first).keys), ["name", "agentID"])
-        for leak in ["Ada", "Second", "zeta.example.com", "acme", connection.id.uuidString, second.id.uuidString, zeta.id] {
+        let assigned = try XCTUnwrap((decoded[0]["assignedTo"] as? [[String: Any]])?.first)
+        XCTAssertEqual((assigned["agentID"] as? String).flatMap(UUID.init(uuidString:)), friend)
+        let outputWithoutAllowedID = output.replacingOccurrences(of: friend.uuidString, with: "", options: .caseInsensitive)
+        XCTAssertFalse(outputWithoutAllowedID.localizedCaseInsensitiveContains("Ada"))
+        for leak in ["Second", "zeta.example.com", "acme", connection.id.uuidString, second.id.uuidString, zeta.id] {
             XCTAssertFalse(output.localizedCaseInsensitiveContains(leak), leak)
         }
         XCTAssertEqual(Set(try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(MessengerCommandResult.json(
