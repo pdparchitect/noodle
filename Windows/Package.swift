@@ -14,6 +14,7 @@ let package = Package(
         // Named, so it does not matter what the checkout folder is called.
         .package(name: "Noodle", path: ".."),
         .package(path: "../Shared/HubLink"),
+        .package(path: "../Shared/Product"),
     ],
     targets: [
         .target(name: "CWinRT", path: "\(bindings)/CWinRT"),
@@ -32,6 +33,7 @@ let package = Package(
                 .product(name: "NoodleRuntime", package: "Noodle"),
                 .product(name: "HubLink", package: "HubLink"),
                 .product(name: "HubClient", package: "HubLink"),
+                .product(name: "ProductIdentity", package: "Product"),
             ],
             swiftSettings: [.swiftLanguageMode(.v5)],
             // A window app, without a console, in release builds; debug builds keep the console for print.
