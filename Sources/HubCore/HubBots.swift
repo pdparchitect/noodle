@@ -2585,6 +2585,14 @@ extension HubBots {
         return summary(saved)
     }
 
+    /// What a bot has been doing since the Hub started, as Show Activity shows it on the Mac.
+    public func activity(of agent: AgentRecord, folded: Bool) -> [HubActivityLine] {
+        let entries = runtime.activity.log(for: agent.id).entries
+        return (folded ? ActivityEntry.collapsingRepeats(entries) : entries).map {
+            HubActivityLine(id: $0.id, date: $0.date, title: $0.title, detail: $0.detail)
+        }
+    }
+
     /// Deletes a bot, as its owner would: its workspace and conversations go.
     public func adminDelete(_ agent: AgentRecord) throws {
         guard let owner = access.owner(ofBot: agent.id), let user = access.users.first(where: { $0.id == owner }) else {

@@ -13,9 +13,10 @@ public enum AdminCommandLine {
     static func run(socket: URL, say: (String) -> Void, complain: (String) -> Void,
                     parse: () throws -> HubAdminCommand, render: (HubAdminAnswer) -> String?) -> Int32 {
         let command: HubAdminCommand
-        do { command = try parse() } catch let usage as AdminWords.Usage {
-            return fail(usage.message, code: usage.code == 64 ? .invalid : .refused, complain: complain)
-        } catch { return fail(error.localizedDescription, code: .invalid, complain: complain) }
+        switch parsed(parse, complain: complain) {
+        case .success(let parsed): command = parsed
+        case .failure(let failure): return failure.status
+        }
         do {
             let answer = try ServerControl.admin(command, socket: socket)
             if json { say(try CommandOutput.document(answer)) } else if let text = render(answer) ?? answer.message { say(text) }
@@ -23,6 +24,15 @@ public enum AdminCommandLine {
         } catch {
             return fail(error, complain: complain)
         }
+    }
+
+    struct Failed: Error { let status: Int32 }
+
+    /// What `parse` makes of the words, or the status after saying how they were wrong.
+    static func parsed(_ parse: () throws -> HubAdminCommand, complain: (String) -> Void) -> Result<HubAdminCommand, Failed> {
+        do { return .success(try parse()) } catch let usage as AdminWords.Usage {
+            return .failure(Failed(status: fail(usage.message, code: usage.code == 64 ? .invalid : .refused, complain: complain)))
+        } catch { return .failure(Failed(status: fail(error.localizedDescription, code: .invalid, complain: complain))) }
     }
 
     /// Says an answer: `value` as the document with `--json`, else `text`.

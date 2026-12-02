@@ -185,6 +185,61 @@ import WinSDK
         XCTAssertEqual(result.code, 64)
     }
 
+    /// noodlectl bot log shows what a bot has been doing, as Show Activity does on the Mac: each line with its time,
+    /// and its output under it, a line repeated with nothing under it folded into one.
+    func testTheAdminReadsABotsActivityThroughTheServer() async throws {
+        let socket = root.appendingPathComponent("noodled.sock")
+        func run(_ words: [String]) async -> (code: Int32, said: String) {
+            await Task.detached {
+                var said: [String] = []
+                let code = ServerBotCommand.run(words, socket: socket, confirm: { _ in false },
+                                                say: { said.append($0) }, complain: { said.append($0) })
+                return (code, said.joined(separator: "\n"))
+            }.value
+        }
+        let ada = try XCTUnwrap(hub.access.users.first { $0.name == "Ada" })
+        let alfred = try hub.repository.createAgent(named: "Alfred", harnessIdentifier: "codex").agent
+        hub.access.setOwner(ada, ofBot: alfred.id)
+
+        var result = await run(["log", "Alfred"])
+        XCTAssertEqual(result.code, 0, result.said)
+        XCTAssertEqual(result.said, "Alfred has done nothing since the server started.")
+
+        let log = hub.runtime.activity.log(for: alfred.id)
+        log.record(ActivityEvent(title: "Ran swift test", detail: "Executed 12 tests\nAll passed"))
+        for _ in 0..<3 { log.record(ActivityEvent(title: "Checked the inbox")) }
+        result = await run(["log", "alfred", "--person", "Ada"])
+        XCTAssertEqual(result.code, 0, result.said)
+        XCTAssertTrue(result.said.contains("] Ran swift test\nExecuted 12 tests\nAll passed"), result.said)
+        XCTAssertTrue(result.said.contains("] Checked the inbox (3 times since "), result.said)
+        XCTAssertEqual(result.said.components(separatedBy: "Checked the inbox").count, 2, "Repeats fold into one line")
+
+        result = await run(["log", "Nobody"])
+        XCTAssertEqual(result.said, "There is no bot called Nobody.")
+        AdminCommandLine.json = true
+        defer { AdminCommandLine.json = false }
+        result = await run(["log", "Alfred", "--follow"])
+        XCTAssertEqual(result.code, 64, "Following says lines as they come, not JSON: \(result.said)")
+    }
+
+    /// Following a log says each new line once, and only what a line gained since, as a harness's output streams in.
+    func testFollowingALogSaysOnlyWhatIsNew() {
+        let start = Date(timeIntervalSince1970: 0)
+        func line(_ id: Int, _ title: String, _ detail: String = "") -> HubActivityLine {
+            HubActivityLine(id: UUID(uuidString: "00000000-0000-0000-0000-\(String(format: "%012d", id))")!, date: start,
+                            title: title, detail: detail)
+        }
+        var follower = ServerBotCommand.Follower(time: { _ in "12:00:00" })
+        XCTAssertEqual(follower.next([line(1, "Started")]), "[12:00:00] Started\n")
+        XCTAssertEqual(follower.next([line(1, "Started")]), "", "Nothing new, nothing said")
+        XCTAssertEqual(follower.next([line(1, "Started"), line(2, "Output", "Compiling")]), "[12:00:00] Output\nCompiling")
+        XCTAssertEqual(follower.next([line(1, "Started"), line(2, "Output", "Building…\nDone")]), "\n[12:00:00] Output\nBuilding…\nDone",
+                       "A line that changed other than by growing is said again")
+        XCTAssertEqual(follower.next([line(2, "Output", "Building…\nDone\nLinked")]), "\nLinked", "It grew: only the new part")
+        XCTAssertEqual(follower.next([line(2, "Output", "Building…\nDone\nLinked"), line(3, "Ready")]), "\n[12:00:00] Ready\n",
+                       "A new line starts on a line of its own")
+    }
+
     /// noodlectl bot manages anyone's bot as its owner would in the apps: listed with whose it is, its heartbeat
     /// turned off, archived and brought back, and deleted; extended access only where the Hub allows it.
     func testTheAdminManagesPeoplesBotsThroughTheServer() async throws {

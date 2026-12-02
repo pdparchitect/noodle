@@ -5,6 +5,7 @@
 ### Added
 
 - `noodlectl bot create` makes a bot for someone on a login and model their plan lends, written as in `noodled.yaml`, such as `--harness codex/Work`, and `noodlectl bot edit` changes a bot's name, harness, model, effort or description, as its owner can in Noodle. Each is in the activity log, and the owner's devices see the new bot or the change.
+- `noodlectl bot log` shows what a bot has been doing since the server started, as Show Activity does in Noodle on a Mac: what it ran and when, with any output under it. `--follow` keeps showing it as it happens.
 - `noodlectl bot transfer` gives a bot to someone else, with its workspace and its owner's conversations with it. It leaves its old owner's groups and shares and the connections and computers they let it use, and runs on a login the new owner's plan lends, which `--harness`, `--model` and `--effort` can choose.
 
 ## [0.8.0] - 2026-12-01
