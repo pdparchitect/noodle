@@ -650,7 +650,8 @@ final class HubHarnessChoiceTests: XCTestCase {
         let studio = Hub(root: root.appendingPathComponent("Studio"), messenger: nil)
         try studio.repository.prepare()
         let link = HubLinkService(hubName: "Studio", directory: root.appendingPathComponent("Studio/Link"),
-                                  access: studio.access, profiles: studio.harnessProfiles, bots: studio.bots, port: 0,
+                                  access: studio.access, profiles: studio.harnessProfiles, bots: studio.bots,
+                                  connections: studio.connections, port: 0,
                                   localEndpoints: { [LinkEndpoint(host: "::1", port: $0)] })
         await link.start()
         addTeardownBlock { await MainActor.run { link.stop() } }
