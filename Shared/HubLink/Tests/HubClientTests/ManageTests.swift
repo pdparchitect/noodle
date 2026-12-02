@@ -239,6 +239,25 @@ extension ChatsTests {
                                       in: thread))
     }
 
+    func testAnAdminsNoticeArrivingLiveIsAnnouncedAndNotifiesEvenInAMutedConversation() async throws {
+        let chats = try await joinedChats()
+        var arrived: [String] = []
+        chats.onArrival = { arrived.append($0.body) }
+        try await chats.reload()
+
+        hub.messages.append(LinkMessage(id: UUID(), conversationID: hub.conversationID, author: .system,
+                                        body: "From this Hub's admin: Maintenance at noon", createdAt: Date(), delivered: true))
+        try await chats.apply(.conversationChanged(conversationID: hub.conversationID, count: hub.messages.count))
+
+        XCTAssertEqual(arrived, ["From this Hub's admin: Maintenance at noon"])
+        let thread = try XCTUnwrap(chats.listedThreads.first)
+        let notice = try XCTUnwrap(chats.messages(of: thread).last)
+        XCTAssertTrue(chats.notifies(notice, in: thread))
+        let mutedGroup = HubThread.group(LinkGroup(id: UUID(), draft: LinkGroupDraft(name: "Team", botIDs: []), createdAt: Date(),
+                                                   notifications: .muted))
+        XCTAssertTrue(chats.notifies(notice, in: mutedGroup), "A notice is addressed to the person")
+    }
+
     func testASuspendedBotSaysUntilWhen() {
         var bot = LinkBot(id: UUID(), conversationID: UUID(), draft: LinkBotDraft(name: "Blake", provider: "codex"), createdAt: Date(),
                           phase: .working, status: "Reading")

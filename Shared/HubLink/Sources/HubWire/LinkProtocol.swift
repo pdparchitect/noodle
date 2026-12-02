@@ -1986,6 +1986,14 @@ public struct LinkMessage: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+extension LinkMessage {
+    /// How the Hub's own line for a notice from its admin starts, as `noodlectl notify` sends it.
+    public static let adminNoticePrefix = "From this Hub's admin: "
+
+    /// A notice from the Hub's admin, addressed to the person whatever the conversation.
+    public var isAdminNotice: Bool { author == .system && body.hasPrefix(Self.adminNoticePrefix) }
+}
+
 /// A file in a conversation.
 public struct LinkAttachment: Codable, Equatable, Identifiable, Sendable {
     public var id: UUID

@@ -98,8 +98,8 @@ public enum HubThread: Equatable, Sendable {
     /// Your messages the Hub does not have yet, with why the last try failed, if it did.
     public internal(set) var unsent: [UUID: String?] = [:]
     public private(set) var sending: Set<UUID> = []
-    /// Called with each bot's message as it arrives live: not those already here when a conversation first loads,
-    /// nor earlier pages, nor what was read on another device.
+    /// Called with each bot's message, and each notice from the Hub's admin, as it arrives live: not those already
+    /// here when a conversation first loads, nor earlier pages, nor what was read on another device.
     @ObservationIgnored public var onArrival: ((LinkMessage) -> Void)?
     /// The conversation on screen, which loads first when everything syncs.
     @ObservationIgnored public var shownConversation: UUID?
@@ -364,7 +364,7 @@ public enum HubThread: Equatable, Sendable {
         guard let known, let onArrival else { return }
         let read = readUpTo[conversationID] ?? .distantPast
         for message in pages.flatMap(\.messages) where !known.contains(message.id) && message.createdAt > read {
-            if case .bot = message.author { onArrival(message) }
+            if case .bot = message.author { onArrival(message) } else if message.isAdminNotice { onArrival(message) }
         }
     }
 

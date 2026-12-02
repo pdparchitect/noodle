@@ -36,9 +36,10 @@ extension HubChats {
     /// The reactions a person picks from, in the order offered.
     public static let reactions = ["👍", "❤️", "😂", "🎉", "👀", "❓"]
 
-    /// Whether a bot's message should notify the person: always in a bot's own conversation; in a group as it is
-    /// set to, Mentions Only when the message names them.
+    /// Whether a message should notify the person: a notice from the Hub's admin always, as it is addressed to them;
+    /// a bot's message always in its own conversation, in a group as it is set to, Mentions Only when it names them.
     public func notifies(_ message: LinkMessage, in thread: HubThread) -> Bool {
+        if message.isAdminNotice { return true }
         guard case .bot = message.author else { return false }
         switch notifications(of: thread) {
         case .muted: return false
