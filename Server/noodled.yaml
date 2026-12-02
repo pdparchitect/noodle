@@ -15,7 +15,7 @@ name: Home Server
 # port: 38415
 
 # Who reaches the server: network, for devices on this network and, with address below, beyond it; or
-# local, for Noodle on this computer alone, which keeps the server off the network so no firewall asks
+# local, for Noodle on this computer alone, which accepts connections addressed to loopback only
 # about it. To pair another device, change it to network and restart the server.
 # listen: network
 

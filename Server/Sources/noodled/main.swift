@@ -98,7 +98,7 @@ case "run":
         print("noodled holds bots to limits only on Linux, so the file's limits are not kept here.")
         #endif
     }
-    // listen: local keeps it on loopback, so nothing on the network reaches it and no firewall asks.
+    // listen: local admits connections addressed to loopback only.
     let onlyLoopback = configuration.listen == .local
     #if os(Linux) || os(Windows)
     let listen = QUICListener.listen(certificates: configuration.data.appendingPathComponent("Link/Certificates", isDirectory: true),

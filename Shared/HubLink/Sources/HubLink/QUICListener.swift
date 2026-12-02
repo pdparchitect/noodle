@@ -7,8 +7,8 @@ import HubWire
 /// handshake and again on every stream, and hands each request to `handler` with the sender's key.
 /// It serves devices exactly as Noodle Hub's listener on a Mac does.
 public final class QUICListener: LinkListening, @unchecked Sendable {
-    /// Listens with the link's certificate and key written to `folder`, readable only by the server: on every
-    /// address, or with `onlyLoopback` on 127.0.0.1 alone, for a server only its own computer uses.
+    /// Listens with the link's certificate and key written to `folder`, readable only by the server.
+    /// With `onlyLoopback`, MsQuic accepts connections addressed to 127.0.0.1 only.
     public static func listen(certificates folder: URL, onlyLoopback: Bool = false) -> LinkListen {
         { identity, port, admits, handler in
             try QUICListener(identity: identity, port: port, onlyLoopback: onlyLoopback, folder: folder, admits: admits, handler: handler)

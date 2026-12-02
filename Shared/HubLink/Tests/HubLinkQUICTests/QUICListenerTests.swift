@@ -116,7 +116,8 @@ final class QUICListenerTests: XCTestCase {
         }
         return nil
         #else
-        return nil
+        // Set this to the test computer's LAN IPv4 address when running this suite on Windows.
+        return ProcessInfo.processInfo.environment["NOODLE_TEST_LAN_IPV4"]
         #endif
     }
 

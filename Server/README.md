@@ -208,8 +208,8 @@ to send. On a Mac, Ada chooses **Join** under Noodle Hubs in **Settings → Hub*
 Devices on the server's network find it by themselves. For devices away from it, forward UDP
 port 38415 to the server and set `address` in the file to the name or address they can reach.
 
-A server only Noodle on the same computer uses can listen there alone with `listen: local` in the file: nothing on
-the network reaches it, so no firewall asks about it, and its invitations work on that computer only. To pair
+With `listen: local`, Noodle Server accepts connections addressed to loopback, and its invitations work on
+that computer only. To pair
 another device, change it to `listen: network` and restart the server.
 
 ## Managing people's bots
@@ -379,8 +379,8 @@ cd "$env:LOCALAPPDATA\Programs\Noodle Server"
 .\noodled run
 ```
 
-Devices reach the server on UDP port 38415. With `listen: local` only this PC does, and Windows
-Firewall has nothing to ask. To let other devices through Windows Firewall, run this once in
+Devices reach the server on UDP port 38415. With `listen: local` the Server accepts only loopback
+connections. To let other devices through Windows Firewall in network mode, run this once in
 PowerShell opened as administrator:
 
 ```
