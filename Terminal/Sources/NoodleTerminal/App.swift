@@ -1,4 +1,5 @@
 import Foundation
+import HubClient
 import HubLink
 import Observation
 import TerminalCore
@@ -110,8 +111,8 @@ struct Command {
 /// the lines that change are drawn again.
 @MainActor final class App {
     let console = Console()
-    let hubs = TerminalHubs(directory: App.directory, deviceName: TerminalHubs.standardDeviceName)
-    var current: TerminalHubs.Row.Key?
+    let hubs = HubList(directory: App.directory, deviceName: HubList.terminalDeviceName)
+    var current: HubList.Row.Key?
     var input: [Character] = []
     var cursor = 0
     /// How many lines the transcript is scrolled up from its end.
@@ -128,7 +129,7 @@ struct Command {
         }
     }
     /// The messages the last search found, once the Hubs answer.
-    var found: [TerminalHubs.MessageMatch]?
+    var found: [HubList.MessageMatch]?
     /// Each Hub's users, kept while the app runs so a user's choices and the list agree.
     var users: [ObjectIdentifier: HubUsers] = [:]
     lazy var commands: [Command] = makeCommands()
@@ -139,7 +140,7 @@ struct Command {
     private var cursorAt = (row: 1, column: 1)
     private var redrawScheduled = false
     private var bodies: [UUID: (width: Int, body: String, lines: [String])] = [:]
-    private var lastTranscript: (key: TerminalHubs.Row.Key?, count: Int) = (nil, 0)
+    private var lastTranscript: (key: HubList.Row.Key?, count: Int) = (nil, 0)
     private var clearing: Task<Void, Never>?
     private var flushing: Task<Void, Never>?
     private var signals: [any DispatchSourceSignal] = []
@@ -150,7 +151,7 @@ struct Command {
         #if NOODLE_DEV_HOOKS
         if let folder = ProcessInfo.processInfo.environment["NOODLE_TERMINAL_HUBS"] { return URL(fileURLWithPath: folder, isDirectory: true) }
         #endif
-        return TerminalHubs.standardDirectory
+        return HubList.terminalDirectory
     }
 
     func run() async {
@@ -218,15 +219,15 @@ struct Command {
 
     // MARK: Model
 
-    var rows: [TerminalHubs.Row] { hubs.rows }
+    var rows: [HubList.Row] { hubs.rows }
 
     /// The bot or group on screen.
-    var row: TerminalHubs.Row? {
+    var row: HubList.Row? {
         guard let current else { return nil }
         return rows.first { $0.id == current }
     }
 
-    func open(_ row: TerminalHubs.Row) {
+    func open(_ row: HubList.Row) {
         current = row.id
         scroll = 0
         selected = nil
@@ -235,7 +236,7 @@ struct Command {
     }
 
     /// The bot or group a name means: the same name, then one starting with it, then one holding it.
-    func bestMatch(_ name: String) -> TerminalHubs.Row? {
+    func bestMatch(_ name: String) -> HubList.Row? {
         let query = name.trimmingCharacters(in: .whitespaces)
         guard !query.isEmpty else { return nil }
         let rows = rows
@@ -418,7 +419,7 @@ struct Command {
     }()
 
     /// The conversation's lines, with where each message's lines are.
-    private func transcript(_ row: TerminalHubs.Row?) -> ([String], [UUID: Range<Int>]) {
+    private func transcript(_ row: HubList.Row?) -> ([String], [UUID: Range<Int>]) {
         guard let row else { return ([], [:]) }
         let chats = row.chats, thread = row.thread, width = width
         var lines: [String] = [], spans: [UUID: Range<Int>] = [:]
@@ -469,7 +470,7 @@ struct Command {
     }
 
     /// The list under the message field: an open list, or suggestions for what is typed.
-    private func listLines(_ listed: [TerminalHubs.Row]) -> [String] {
+    private func listLines(_ listed: [HubList.Row]) -> [String] {
         if let picker {
             var lines = picker.message.flatMap { wrapped($0, width: width - 4).map { "   " + $0 } }
             let items = picker.shown()
@@ -515,7 +516,7 @@ struct Command {
     private static let promptMark = " ❯ ".styled(.accent)
 
     /// The message field, wrapped, at most five lines, showing the part around the cursor.
-    private func fieldLines(_ row: TerminalHubs.Row?) -> [String] {
+    private func fieldLines(_ row: HubList.Row?) -> [String] {
         let fieldWidth = max(1, width - promptWidth - 1)
         if let picker {
             // While a list is open, what is typed narrows it.
@@ -549,7 +550,7 @@ struct Command {
         return lines[first..<min(lines.count, first + 5)]
     }
 
-    private func cursorPosition(_ row: TerminalHubs.Row?, fieldTop: Int) -> (row: Int, column: Int) {
+    private func cursorPosition(_ row: HubList.Row?, fieldTop: Int) -> (row: Int, column: Int) {
         if let picker { return (fieldTop, promptWidth + 1 + min(columns(of: printable(picker.query)), width - promptWidth - 1)) }
         let fieldWidth = max(1, width - promptWidth - 1)
         guard !input.isEmpty else { return (fieldTop, promptWidth + 1) }
@@ -573,7 +574,7 @@ struct Command {
 
     /// The bot or group on screen, its Hub and what its bot is doing, then the others waiting to be read; or the
     /// form being filled in; or a notice for a while.
-    private func statusLine(_ listed: [TerminalHubs.Row], _ row: TerminalHubs.Row?) -> String {
+    private func statusLine(_ listed: [HubList.Row], _ row: HubList.Row?) -> String {
         if let notice { return (" " + fitted(notice, to: width - 1)).styled(.accent) }
         if let prompt {
             let title = " " + fitted(prompt.title, to: width / 2)
@@ -613,7 +614,7 @@ struct Command {
 
     /// What the message field offers while a command is typed: commands and bots and groups by name, or what may
     /// follow a command's name.
-    func suggestions(_ listed: [TerminalHubs.Row]) -> [Suggestion] {
+    func suggestions(_ listed: [HubList.Row]) -> [Suggestion] {
         guard picker == nil, prompt == nil, input.first == "/", !input.contains("\n") else { return [] }
         let body = String(input.dropFirst())
         if let space = body.firstIndex(of: " ") {
@@ -636,7 +637,7 @@ struct Command {
     }
 
     /// "bot" or "group", with its Hub when there are several.
-    static func kind(of row: TerminalHubs.Row, among hubs: TerminalHubs) -> String {
+    static func kind(of row: HubList.Row, among hubs: HubList) -> String {
         (row.thread.group != nil ? "group" : "bot") + (hubs.chats.count > 1 ? " · " + row.chats.hubName : "")
     }
 

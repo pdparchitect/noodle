@@ -1,9 +1,9 @@
 import Foundation
 import HubLink
-@testable import TerminalCore
+@testable import HubClient
 import XCTest
 
-/// A Hub on this computer's loopback that keeps one bot's conversation and answers what the terminal asks.
+/// A Hub on this computer's loopback that keeps one bot's conversation and answers what the device asks.
 final class FakeHub: @unchecked Sendable {
     let identity = LinkIdentity()
     let botID = UUID(), conversationID = UUID()
@@ -19,7 +19,7 @@ final class FakeHub: @unchecked Sendable {
     private var answers: (@Sendable (LinkRequest) -> LinkResponse?)?
     private var uploaded: [UUID: (attachment: LinkAttachment, data: Data)] = [:]
 
-    /// Every request the terminal sent, in order.
+    /// Every request the device sent, in order.
     var requests: [LinkRequest] { lock.withLock { received } }
     /// Answers a test gives before the Hub's own; nil leaves a request to the Hub.
     var answering: (@Sendable (LinkRequest) -> LinkResponse?)? {
@@ -148,8 +148,8 @@ final class FakeHub: @unchecked Sendable {
         try? FileManager.default.removeItem(at: directory)
     }
 
-    func joined() async throws -> TerminalHubs {
-        let hubs = TerminalHubs(directory: directory, deviceName: "Test Terminal")
+    func joined() async throws -> HubList {
+        let hubs = HubList(directory: directory, deviceName: "Test Terminal")
         await hubs.join(hub.invitation.url().absoluteString)
         XCTAssertNil(hubs.memberships.joinError)
         XCTAssertEqual(hubs.chats.count, 1)
@@ -171,8 +171,8 @@ final class FakeHub: @unchecked Sendable {
         let thread = try XCTUnwrap(hubs.rows.first?.thread)
         XCTAssertEqual(chats.messages(of: thread).map(\.body), ["Morning", "Ready when you are"])
         XCTAssertFalse(chats.hasEarlier(thread))
-        // Kept between launches: a new terminal finds the Hub without joining again.
-        XCTAssertEqual(TerminalHubs(directory: directory, deviceName: "Test Terminal").chats.count, 1)
+        // Kept between launches: a new launch finds the Hub without joining again.
+        XCTAssertEqual(HubList(directory: directory, deviceName: "Test Terminal").chats.count, 1)
     }
 
     func testAReplyAfterWhatWasReadIsUnreadUntilReadHere() async throws {
@@ -263,14 +263,14 @@ final class FakeHub: @unchecked Sendable {
 
     func testPinnedComeFirstThenTheNewestConversation() {
         let chats = HubChats(pairing: HubPairing(directory: directory, deviceName: "Test Terminal"))
-        func row(_ name: String, created: TimeInterval, pinned: TimeInterval? = nil) -> TerminalHubs.Row {
-            TerminalHubs.Row(chats: chats, thread: .bot(LinkBot(id: UUID(), conversationID: UUID(), draft: LinkBotDraft(name: name, provider: "codex"),
+        func row(_ name: String, created: TimeInterval, pinned: TimeInterval? = nil) -> HubList.Row {
+            HubList.Row(chats: chats, thread: .bot(LinkBot(id: UUID(), conversationID: UUID(), draft: LinkBotDraft(name: name, provider: "codex"),
                 createdAt: Date(timeIntervalSince1970: created), pinnedAt: pinned.map(Date.init(timeIntervalSince1970:)))))
         }
         let rows = [row("Old", created: 1), row("New", created: 3), row("Pinned second", created: 0, pinned: 20),
                     row("Pinned first", created: 0, pinned: 10)]
 
-        XCTAssertEqual(rows.sorted(by: TerminalHubs.isOrderedBefore).map(\.thread.name), ["Pinned first", "Pinned second", "New", "Old"])
+        XCTAssertEqual(rows.sorted(by: HubList.isOrderedBefore).map(\.thread.name), ["Pinned first", "Pinned second", "New", "Old"])
     }
 
     func testSearchFindsBotsByNameAndTheMessagesThatSayTheTerm() async throws {

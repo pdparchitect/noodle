@@ -2,8 +2,8 @@ import Foundation
 import HubLink
 import Observation
 
-/// Every Hub this terminal joined, and the bots and groups of them all in one list, as the phone's All shows them.
-@MainActor @Observable public final class TerminalHubs {
+/// Every Hub this device joined, and the bots and groups of them all in one list, as the phone's All shows them.
+@MainActor @Observable public final class HubList {
     /// A bot or group of one Hub, as a row of the list.
     public struct Row: Identifiable, Equatable {
         public let chats: HubChats
@@ -42,37 +42,10 @@ import Observation
     public var space: Space = .all
     @ObservationIgnored private var following: [ObjectIdentifier: Task<Void, Never>] = [:]
 
+    /// `directory` holds each Hub's folder and key; `deviceName` is what the Hub lists this device as.
     public init(directory: URL, deviceName: String) {
         memberships = HubMemberships(directory: directory, deviceName: deviceName)
         syncChats()
-    }
-
-    /// Where this terminal keeps each Hub's folder and key, readable only by this user.
-    public static var standardDirectory: URL {
-        #if os(macOS)
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/Noodle Terminal/Hubs", isDirectory: true)
-        #elseif os(Windows)
-        // Where Windows keeps an app's own data for this computer, under the person's profile.
-        (ProcessInfo.processInfo.environment["LOCALAPPDATA"].map { URL(fileURLWithPath: $0, isDirectory: true) }
-            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("AppData/Local", isDirectory: true))
-            .appendingPathComponent("Noodle Terminal/Hubs", isDirectory: true)
-        #else
-        // Where Linux keeps an app's own data.
-        (ProcessInfo.processInfo.environment["XDG_DATA_HOME"].map { URL(fileURLWithPath: $0, isDirectory: true) }
-            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/share", isDirectory: true))
-            .appendingPathComponent("noodle-terminal/Hubs", isDirectory: true)
-        #endif
-    }
-
-    /// What the Hub lists this terminal as among the person's devices.
-    public static var standardDeviceName: String {
-        #if os(macOS)
-        let computer = Host.current().localizedName ?? "Mac"
-        #else
-        let computer = ProcessInfo.processInfo.hostName
-        #endif
-        return "\(computer) Terminal"
     }
 
     /// Joins the Hub an invitation link or code names, and starts following it.

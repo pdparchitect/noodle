@@ -1,4 +1,5 @@
 import Foundation
+import HubClient
 import HubLink
 import TerminalCore
 import TerminalScreen
@@ -55,7 +56,7 @@ extension App {
         guard await chooseHarness(&draft, in: chats, keeping: nil), await chooseModel(&draft, in: chats, required: false) else { return }
         do {
             let bot = try await chats.create(draft)
-            if let made = hubs.row(TerminalHubs.Row(chats: chats, thread: .bot(bot)).id) { open(made) }
+            if let made = hubs.row(HubList.Row(chats: chats, thread: .bot(bot)).id) { open(made) }
             tell("\(name) is made.")
         } catch {
             tell(error.localizedDescription)
@@ -241,7 +242,7 @@ extension App {
         draft.botIDs = members
         do {
             let group = try await chats.createGroup(draft)
-            if let made = hubs.row(TerminalHubs.Row(chats: chats, thread: .group(group)).id) { open(made) }
+            if let made = hubs.row(HubList.Row(chats: chats, thread: .group(group)).id) { open(made) }
             tell("\(name) is made.")
         } catch {
             tell(error.localizedDescription)

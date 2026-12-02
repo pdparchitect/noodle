@@ -9,12 +9,14 @@ let package = Package(name: "NoodleTerminal", platforms: [.macOS("26.0")],
     products: [.executable(name: "noodle", targets: ["NoodleTerminal"])],
     dependencies: [.package(path: "../Shared/HubLink")],
     targets: [
-        .target(name: "TerminalCore", dependencies: [.product(name: "HubLink", package: "HubLink")]),
+        .target(name: "TerminalCore", dependencies: [.product(name: "HubClient", package: "HubLink"), .product(name: "HubLink", package: "HubLink")]),
         // What the screen is drawn from that needs no terminal: keys, widths and wrapping, markdown, lists and
         // commands, apart from the app so tests reach them on every system.
         .target(name: "TerminalScreen", dependencies: [.product(name: "HubLink", package: "HubLink")]),
-        .executableTarget(name: "NoodleTerminal", dependencies: ["TerminalCore", "TerminalScreen", .product(name: "HubLink", package: "HubLink")],
+        .executableTarget(name: "NoodleTerminal", dependencies: ["TerminalCore", "TerminalScreen", .product(name: "HubClient", package: "HubLink"),
+                                                                .product(name: "HubLink", package: "HubLink")],
             swiftSettings: hooks),
-        .testTarget(name: "TerminalCoreTests", dependencies: ["TerminalCore", .product(name: "HubLink", package: "HubLink")]),
+        .testTarget(name: "TerminalCoreTests", dependencies: ["TerminalCore", .product(name: "HubClient", package: "HubLink"),
+                                                             .product(name: "HubLink", package: "HubLink")]),
         .testTarget(name: "TerminalScreenTests", dependencies: ["TerminalScreen"])
     ], swiftLanguageModes: [.v6])

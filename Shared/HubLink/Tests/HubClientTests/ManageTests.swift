@@ -1,7 +1,7 @@
 import Foundation
 import HubLink
 import Synchronization
-@testable import TerminalCore
+@testable import HubClient
 import XCTest
 
 /// What a person does with their bots, groups, files and Hubs, against the same loopback Hub.
@@ -144,7 +144,7 @@ extension ChatsTests {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try Data().write(to: folder.appendingPathComponent("report.pdf"))
 
-        let saved = try await chats.download(attachment, of: message, into: folder)
+        let saved = try await chats.download(attachment, of: message, into: folder, by: "Noodle Terminal")
 
         XCTAssertEqual(saved.lastPathComponent, "report 2.pdf")
         XCTAssertEqual(try String(contentsOf: saved, encoding: .utf8), "hello")

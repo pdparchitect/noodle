@@ -6,7 +6,9 @@ let package = Package(
     platforms: [.macOS("26.0"), .iOS("26.0")],
     products: [.library(name: "HubLink", targets: ["HubLink"]),
                // The messages alone, which need no Apple framework.
-               .library(name: "HubWire", targets: ["HubWire"])],
+               .library(name: "HubWire", targets: ["HubWire"]),
+               // A client's model of the Hubs it joined, their bots, groups and conversations, with no UI.
+               .library(name: "HubClient", targets: ["HubClient"])],
     dependencies: [
         .package(url: "https://github.com/apple/swift-certificates", from: "1.10.0"),
         .package(path: "../Surface"),
@@ -31,10 +33,14 @@ let package = Package(
                                                 .product(name: "PushWire", package: "Wire"),
                                                 .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux, .windows])),
                                                 .target(name: "CNoodleQUIC", condition: .when(platforms: [.linux, .windows]))]),
+        // Written for the Swift 6 language mode, as the apps that show it are.
+        .target(name: "HubClient", dependencies: ["HubLink"], swiftSettings: [.swiftLanguageMode(.v6)]),
         .testTarget(name: "HubLinkTests", dependencies: ["HubLink", "HubWire", .product(name: "X509", package: "swift-certificates")]),
         // The link on Linux and Windows, over msquic, and what all platforms share of it.
         .testTarget(name: "HubLinkQUICTests", dependencies: ["HubLink", "HubWire", .product(name: "X509", package: "swift-certificates"),
                                                              .target(name: "CNoodleQUIC", condition: .when(platforms: [.linux, .windows]))]),
+        // Against a Hub on this computer's loopback, over the link each system uses.
+        .testTarget(name: "HubClientTests", dependencies: ["HubClient", "HubLink"], swiftSettings: [.swiftLanguageMode(.v6)]),
         // The wire alone, which also runs where HubLink cannot.
         .testTarget(name: "HubWireTests", dependencies: ["HubWire", .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux, .windows]))],
                     exclude: ["Fixtures"]),
