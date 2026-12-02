@@ -1,19 +1,24 @@
 import Foundation
-import NoodleCore
 import WinUI
 
 /// A bot's picture as the Mac draws it: its own image when it has one, otherwise its symbol on one of six gradients
 /// picked by its colour, and a person's initials for anyone else. Built from markup, so it needs no more projections.
 enum BotAvatar {
-    static func element(for agent: AgentRecord?, name: String, size: Double) -> FrameworkElement {
-        guard let agent else { return initials(name, size: size) }
-        if let data = agent.avatarImageData, let file = imageFile(data, for: agent) {
-            return Xaml.load("""
-            <PersonPicture xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-                           Width="\(size)" Height="\(size)" DisplayName="\(escaped(name))" ProfilePicture="\(escaped(file.absoluteString))"/>
-            """) as! FrameworkElement
+    static func element(_ picture: Picture, name: String, size: Double) -> FrameworkElement {
+        switch picture {
+        case .bot(let id, let symbol, let colour, let image):
+            if let image, let file = imageFile(image, for: id) {
+                return Xaml.load("""
+                <PersonPicture xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                               Width="\(size)" Height="\(size)" DisplayName="\(escaped(name))" ProfilePicture="\(escaped(file.absoluteString))"/>
+                """) as! FrameworkElement
+            }
+            return badge(glyph: glyph(symbol), colour: colour, size: size)
+        case .group(let id):
+            return group(id, size: size)
+        case .person(let name):
+            return initials(name, size: size)
         }
-        return badge(glyph: glyph(agent.avatarSymbolName), colour: agent.avatarColorIndex ?? agent.accentSeed, size: size)
     }
 
     /// A group: Segoe Fluent's People on a gradient that stays the same for the group from launch to launch.
@@ -74,11 +79,11 @@ enum BotAvatar {
     }
 
     /// XAML loads a picture from a file, so each bot's image is written once to a cache named after its contents.
-    private static func imageFile(_ data: Data, for agent: AgentRecord) -> URL? {
+    private static func imageFile(_ data: Data, for id: UUID) -> URL? {
         var hash: UInt64 = 0xcbf2_9ce4_8422_2325
         for byte in data { hash = (hash ^ UInt64(byte)) &* 0x100_0000_01b3 }
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("NoodleAvatars", isDirectory: true)
-        let file = folder.appendingPathComponent("\(agent.id.uuidString)-\(String(hash, radix: 16)).jpg")
+        let file = folder.appendingPathComponent("\(id.uuidString)-\(String(hash, radix: 16)).jpg")
         if FileManager.default.fileExists(atPath: file.path) { return file }
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

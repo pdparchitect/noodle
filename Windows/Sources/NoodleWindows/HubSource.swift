@@ -1,0 +1,221 @@
+import Foundation
+import HubClient
+import HubLink
+import Observation
+
+/// The Hubs this PC joined, through the shared HubClient: their bots, groups and conversations as the Hub has them,
+/// followed live. Nothing is kept here but each Hub's pairing and the files opened from it.
+@MainActor final class HubSource: ChatSource {
+    let hubs = HubList(directory: HubSource.directory, deviceName: HubSource.deviceName)
+    var changed: (() -> Void)?
+    private var shown: String?
+    private var running: Task<Void, Never>?
+    private var changeScheduled = false
+    private var downloads: [UUID: Task<URL, Error>] = [:]
+
+    /// What files opened here are marked as downloaded by.
+    static let appName = "Noodle for Windows"
+
+    /// Where Windows keeps an app's own data for this computer, under the person's profile.
+    static var folder: URL {
+        (ProcessInfo.processInfo.environment["LOCALAPPDATA"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("AppData/Local", isDirectory: true))
+            .appendingPathComponent("Noodle", isDirectory: true)
+    }
+
+    /// Each Hub's folder and this PC's key for it, readable only under the person's profile.
+    static var directory: URL { folder.appendingPathComponent("Hubs", isDirectory: true) }
+
+    /// What the Hub lists this PC as among the person's devices.
+    static var deviceName: String {
+        ProcessInfo.processInfo.environment["COMPUTERNAME"].flatMap { $0.isEmpty ? nil : $0 } ?? ProcessInfo.processInfo.hostName
+    }
+
+    var hasHubs: Bool { !hubs.chats.isEmpty }
+
+    /// Checks in with every Hub and follows each one's changes for as long as the app runs.
+    func start() {
+        guard running == nil else { return }
+        let hubs = hubs
+        running = Task { await hubs.run() }
+        track()
+    }
+
+    /// Joins the Hub an invitation names. A Hub on this PC is reached over loopback too, which works whatever network
+    /// the PC is on. Why it failed, if it did.
+    func join(_ invitation: String) async -> String? {
+        let loopback = (try? LinkInvitation(text: invitation)).map { [$0.loopbackEndpoint] }
+        await hubs.join(invitation, deviceEndpoints: loopback)
+        if let error = hubs.memberships.joinError { return error }
+        return hasHubs ? nil : "Noodle could not join this Hub."
+    }
+
+    // MARK: Following
+
+    /// Reads what the window draws, and tells it once any of that changes. Changes that come together are drawn once.
+    private func track() {
+        withObservationTracking {
+            _ = sections
+            _ = hubs.chats.map { ($0.isLoaded, $0.isConnected, $0.error) }
+            if let shown { _ = chat(shown) }
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.scheduleChange() }
+        }
+    }
+
+    private func scheduleChange() {
+        guard !changeScheduled else { return }
+        changeScheduled = true
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(30))
+            changeScheduled = false
+            track()
+            changed?()
+            markShownRead()
+        }
+    }
+
+    private func markShownRead() {
+        guard let row = shown.flatMap(row), row.chats.isUnread(row.thread) else { return }
+        row.chats.markRead(row.thread)
+    }
+
+    // MARK: What the window shows
+
+    static func id(_ key: HubList.Row.Key) -> String { "\(UInt(bitPattern: key.hub.hashValue))/\(key.thread)" }
+
+    private func row(_ id: String) -> HubList.Row? { hubs.rows.first { Self.id($0.id) == id } }
+
+    /// Pinned first, then bots and groups, each newest first, across every Hub.
+    var sections: [ChatSection] {
+        let rows = hubs.rows
+        let pinned = rows.filter { $0.thread.pinnedAt != nil }, rest = rows.filter { $0.thread.pinnedAt == nil }
+        return [("Pinned", pinned), ("Bots", rest.filter { $0.thread.bot != nil }), ("Groups", rest.filter { $0.thread.group != nil })]
+            .filter { !$0.1.isEmpty }
+            .map { ChatSection(title: $0.0, rows: $0.1.map(chatRow)) }
+    }
+
+    private func chatRow(_ row: HubList.Row) -> ChatRow {
+        let tip = [row.thread.about, row.thread.bot?.activity].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
+        return ChatRow(id: Self.id(row.id), title: row.thread.name, lastActivity: row.chats.recency(of: row.thread),
+                       picture: picture(of: row.thread), isUnread: row.chats.countsAsUnread(row.thread), tip: tip)
+    }
+
+    private func picture(of thread: HubThread) -> Picture {
+        switch thread {
+        case .bot(let bot): picture(of: bot)
+        case .group(let group): .group(group.id)
+        }
+    }
+
+    private func picture(of bot: LinkBot) -> Picture {
+        .bot(id: bot.id, symbol: bot.draft.avatarSymbolName, colour: bot.draft.avatarColorIndex, image: bot.draft.avatarImageData)
+    }
+
+    /// While nothing is listed: whether the Hubs are still being reached, cannot be, or have no bots yet.
+    var emptyState: (title: String, detail: String) {
+        if let chats = hubs.chats.first(where: { !$0.isLoaded }) {
+            if let error = chats.error, !chats.isConnected { return ("Can't reach \(chats.hubName)", error) }
+            return ("Connecting to \(chats.hubName)…", "Your bots and groups will appear here.")
+        }
+        return ("No Bots Yet", "Bots made for you on your Hub appear here.")
+    }
+
+    func chat(_ id: String) -> ShownChat? {
+        guard let row = row(id) else { return nil }
+        let chats = row.chats, thread = row.thread
+        let detail: String
+        var status: ShownChat.Status?
+        switch thread {
+        case .bot(let bot):
+            detail = [bot.owner.map { "\($0)'s bot" }, bot.draft.publicDescription].compactMap { $0 }.filter { !$0.isEmpty }
+                .joined(separator: " · ")
+            status = bot.activity.map { ShownChat.Status(line: $0, isStale: bot.phase == .offline) }
+        case .group(let group):
+            detail = chats.members(of: group).map(\.draft.name).joined(separator: ", ")
+        }
+        if !chats.isConnected, chats.isLoaded {
+            status = ShownChat.Status(line: "Reconnecting to \(chats.hubName)…", isStale: true)
+        }
+        let messages = chats.messages(of: thread).map { message(for: $0, in: row) }
+        return ShownChat(id: id, title: thread.name, detail: detail, status: status,
+                         unavailable: chats.composerUnavailableReason(for: thread), messages: messages,
+                         hasEarlier: chats.hasEarlier(thread))
+    }
+
+    private func message(for message: LinkMessage, in row: HubList.Row) -> ShownMessage {
+        let chats = row.chats
+        let author = chats.authorName(of: message, in: row.thread)
+        let picture: Picture
+        if case .bot(let id) = message.author, let bot = chats.bots.first(where: { $0.id == id }) {
+            picture = self.picture(of: bot)
+        } else {
+            picture = .person(author)
+        }
+        var emojis: [String] = []
+        for reaction in message.reactions where !emojis.contains(reaction.emoji) { emojis.append(reaction.emoji) }
+        let reactions = emojis.map { emoji in
+            let chosen = message.reactions.filter { $0.emoji == emoji }
+            return ShownReaction(emoji: emoji, count: chosen.count, isMine: chosen.contains { $0.author == .you },
+                                 names: chosen.map { name(of: $0.author, in: chats) }.joined(separator: ", "))
+        }
+        let attachments = message.attachments.map {
+            ShownAttachment(id: $0.id, message: message.id, filename: $0.filename, mediaType: $0.mediaType, byteCount: $0.byteCount,
+                            url: $0.url, title: $0.card?.title)
+        }
+        return ShownMessage(id: message.id, author: author, picture: picture, createdAt: message.createdAt, body: message.body,
+                            isNotice: message.author == .system, isMine: message.author == .you, attachments: attachments,
+                            reactions: reactions, delivery: chats.delivery(of: message),
+                            canReact: message.author != .system && chats.unsent[message.id] == nil)
+    }
+
+    private func name(of author: LinkMessage.Author, in chats: HubChats) -> String {
+        switch author {
+        case .you: "You"
+        case .bot(let id): chats.bots.first { $0.id == id }?.draft.name ?? "Bot"
+        case .system: "Noodle"
+        }
+    }
+
+    // MARK: Acting
+
+    func show(_ id: String?) {
+        shown = id
+        if let row = id.flatMap(row) { row.chats.shownConversation = row.thread.conversationID }
+        markShownRead()
+        track()
+    }
+
+    func loadEarlier(_ id: String) async throws {
+        guard let row = row(id) else { return }
+        try await row.chats.loadEarlier(row.thread)
+    }
+
+    func send(_ text: String, to id: String) async throws {
+        guard let row = row(id) else { return }
+        try await row.chats.send(text, to: row.thread)
+    }
+
+    var reactions: [String] { HubChats.reactions }
+
+    func toggleReaction(_ emoji: String, on messageID: UUID, in id: String) async throws {
+        guard let row = row(id), let message = row.chats.messages(of: row.thread).first(where: { $0.id == messageID }) else { return }
+        try await row.chats.toggleReaction(emoji, on: message)
+    }
+
+    /// Fetched once into the app's own folder, one folder per file, and opened from there after.
+    func file(of shown: ShownAttachment, in id: String) async throws -> URL {
+        let folder = Self.folder.appendingPathComponent("Attachments/\(shown.id.uuidString)", isDirectory: true)
+        if let running = downloads[shown.id] { return try await running.value }
+        if let kept = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).first { return kept }
+        guard let row = row(id), let message = row.chats.messages(of: row.thread).first(where: { $0.id == shown.message }),
+              let attachment = message.attachments.first(where: { $0.id == shown.id }) else {
+            throw LinkError("This file is no longer in the conversation.")
+        }
+        let chats = row.chats
+        let task = Task { try await chats.download(attachment, of: message, into: folder, by: Self.appName) }
+        downloads[shown.id] = task
+        defer { downloads[shown.id] = nil }
+        return try await task.value
+    }
+}

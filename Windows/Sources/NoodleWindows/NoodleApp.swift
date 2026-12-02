@@ -33,8 +33,19 @@ public final class NoodleApp: Application, IXamlMetadataProvider {
     override public func onLaunched(_ args: WinUI.LaunchActivatedEventArgs?) {
         provideMetadata()
         resources.mergedDictionaries.append(XamlControlsResources())
-        window = MainWindow()
-        window?.activate()
+        MainActor.assumeIsolated {
+            // A store folder only when NOODLE_DATA names one, for development and scenarios; otherwise the Hubs joined.
+            let source: ChatSource
+            if let folder = StoreSource.folder {
+                source = StoreSource(folder: folder)
+            } else {
+                let hubs = HubSource()
+                hubs.start()
+                source = hubs
+            }
+            window = MainWindow(source: source)
+            window?.activate()
+        }
     }
 
     /// XAML should ask the application for this metadata through IXamlMetadataProvider, but on Windows App SDK 1.8
@@ -52,8 +63,11 @@ public final class NoodleApp: Application, IXamlMetadataProvider {
     public func getXamlType(_ fullName: String) throws -> AnyIXamlType! { try controlsMetadata.getXamlType(fullName) }
     public func getXmlnsDefinitions() throws -> [XmlnsDefinition] { try controlsMetadata.getXmlnsDefinitions() }
 
-    /// Windows messages first, then Foundation's timers and the main queue, then sleep until either has work.
+    /// Windows messages first, then Foundation's timers and the main queue, then sleep until any has work. Work for
+    /// the main queue, such as a task resuming on the main actor, sets the event libdispatch keeps for a run loop,
+    /// which the wait wakes for.
     private static func runMessageLoop() {
+        var handles: [HANDLE?] = MainQueue.event.map { [$0] } ?? []
         typealias PreTranslate = @convention(c) (UnsafePointer<MSG>?) -> Bool
         // WinUI's own keyboard handling, such as accelerators and focus keys, sees each message first.
         let preTranslate = GetProcAddress(LoadLibraryW("Microsoft.UI.Windowing.Core.dll".wide), "ContentPreTranslateMessage")
@@ -67,12 +81,29 @@ public final class NoodleApp: Application, IXamlMetadataProvider {
                     DispatchMessageW(&message)
                 }
             }
+            // Drained after every wake: the wait itself may have taken the event's signal. Reset first, so work that
+            // comes during the drain sets it again.
+            if let event = MainQueue.event {
+                ResetEvent(event)
+                MainQueue.drain?(nil)
+            }
             var next = RunLoop.main.limitDate(forMode: .default)
             while let date = next, date.timeIntervalSinceNow <= 0 { next = RunLoop.main.limitDate(forMode: .default) }
             let wait = next.map { DWORD(min(max($0.timeIntervalSinceNow * 1000, 0), Double(UInt32.max - 1))) } ?? INFINITE
-            _ = MsgWaitForMultipleObjects(0, nil, false, wait, QS_ALLINPUT)
+            _ = MsgWaitForMultipleObjects(DWORD(handles.count), &handles, false, wait, QS_ALLINPUT)
         }
     }
+}
+
+/// The main queue's event and its drain, which libdispatch exports for Foundation's run loop on Windows.
+private enum MainQueue {
+    private static let dispatch = LoadLibraryW("dispatch.dll".wide)
+
+    static let event: HANDLE? = GetProcAddress(dispatch, "_dispatch_get_main_queue_handle_4CF")
+        .flatMap { unsafeBitCast($0, to: (@convention(c) () -> HANDLE?).self)() }
+
+    static let drain = GetProcAddress(dispatch, "_dispatch_main_queue_callback_4CF")
+        .map { unsafeBitCast($0, to: (@convention(c) (UnsafeMutableRawPointer?) -> Void).self) }
 }
 
 /// A string as Windows APIs take it: UTF-16, ending in a zero.

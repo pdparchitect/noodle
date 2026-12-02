@@ -1,37 +1,56 @@
 import Foundation
 import HubWire
-import NoodleCore
 import WinSDK
 import WinUI
 
 /// A message's attachments under its words: pictures shown, web links that open in the browser, and other files as a
 /// chip with their name and size that opens them. A file that could run is shown in its folder instead, as Noodle
 /// Terminal does, since a bot or another device may have sent it.
-enum AttachmentView {
-    static func element(_ attachment: ConversationAttachment, file: URL) -> FrameworkElement {
+@MainActor enum AttachmentView {
+    /// `file` gives the attachment's local copy, fetching it first if need be.
+    static func element(_ attachment: ShownAttachment, file: @escaping () async throws -> URL) -> FrameworkElement {
         if let url = attachment.url {
-            return link(url, title: attachment.card?.title)
+            return link(url, title: attachment.title)
         }
+        let name = MessageText.escaped(attachment.filename)
         if attachment.mediaType.hasPrefix("image/") {
-            return Xaml.load("""
+            // Its name until the picture is here, then the picture.
+            let holder = Xaml.load("""
             <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" HorizontalAlignment="Left">
-              <Image Source="\(MessageText.escaped(file.absoluteString))" MaxHeight="240" MaxWidth="360" Stretch="Uniform"
-                     AutomationProperties.Name="\(MessageText.escaped(attachment.originalFilename))"/>
+              <TextBlock Text="\(name)" Style="{StaticResource CaptionTextBlockStyle}"
+                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
             </Grid>
-            """) as! FrameworkElement
+            """) as! Grid
+            Task { @MainActor in
+                guard let url = try? await file() else { return }
+                holder.children.clear()
+                holder.children.append(Xaml.load("""
+                <Image xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                       Source="\(MessageText.escaped(url.absoluteString))" MaxHeight="240" MaxWidth="360" Stretch="Uniform"
+                       AutomationProperties.Name="\(name)"/>
+                """) as! UIElement)
+            }
+            return holder
         }
         let chip = Xaml.load("""
         <Button xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" HorizontalAlignment="Left"
-                AutomationProperties.Name="\(MessageText.escaped(attachment.originalFilename))">
+                AutomationProperties.Name="\(name)">
           <StackPanel Orientation="Horizontal" Spacing="8">
             <FontIcon Glyph="&#xE8A5;" FontSize="16"/>
-            <TextBlock Text="\(MessageText.escaped(attachment.originalFilename))" TextTrimming="CharacterEllipsis" MaxWidth="320"/>
-            <TextBlock Text="\(ByteCountFormatter.string(fromByteCount: attachment.byteCount, countStyle: .file))"
+            <TextBlock Text="\(name)" TextTrimming="CharacterEllipsis" MaxWidth="320"/>
+            <TextBlock Text="\(ByteCountFormatter.string(fromByteCount: Int64(attachment.byteCount), countStyle: .file))"
                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
           </StackPanel>
         </Button>
         """) as! Button
-        chip.click.addHandler { _, _ in open(file) }
+        chip.click.addHandler { [weak chip] _, _ in
+            guard let chip else { return }
+            chip.isEnabled = false
+            Task { @MainActor in
+                defer { chip.isEnabled = true }
+                if let url = try? await file() { open(url) }
+            }
+        }
         return chip
     }
 

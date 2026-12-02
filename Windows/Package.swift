@@ -1,7 +1,7 @@
 // swift-tools-version: 6.0
 import PackageDescription
 
-// Noodle for Windows: a WinUI 3 app over the same store as the Mac app, through NoodleCore.
+// Noodle for Windows: a WinUI 3 app over a Noodle Hub, through HubClient (or a store folder, through NoodleCore).
 // The WinRT projections under Bindings/Generated come from generate-bindings.ps1; run it before building.
 let bindings = "Bindings/Generated"
 // The generated projections are written for the Swift 5 language mode.
@@ -31,6 +31,7 @@ let package = Package(
                 .product(name: "NoodleCore", package: "Noodle"),
                 .product(name: "NoodleRuntime", package: "Noodle"),
                 .product(name: "HubLink", package: "HubLink"),
+                .product(name: "HubClient", package: "HubLink"),
             ],
             swiftSettings: [.swiftLanguageMode(.v5)],
             // A window app, without a console, in release builds; debug builds keep the console for print.

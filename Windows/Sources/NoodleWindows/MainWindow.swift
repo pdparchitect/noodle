@@ -7,20 +7,25 @@ import WindowsFoundation
 import WinUI
 
 /// The one window: WinUI's title bar drawn into the window over Mica, the bots and groups in a NavigationView's
-/// pane, and the selected conversation beside it. The theme follows Windows' light or dark mode.
-final class MainWindow {
+/// pane, and the selected conversation beside it; or, before this PC joined a Hub, the page that joins one. The theme
+/// follows Windows' light or dark mode.
+@MainActor final class MainWindow {
     private let window = Window()
+    private let source: ChatSource
+    private let titleBar: TitleBar
     private let navigation: NavigationView
     private let conversation: ConversationPane
-    private var store: Store?
+    private var joinPage: JoinPage?
+    private var sections: [ChatSection] = []
+    private var selection: String?
 
-    init() {
+    init(source: ChatSource) {
+        self.source = source
         let root = Xaml.load(Self.shell) as! Grid
         navigation = Xaml.find(root, "Navigation")
-        let titleBar: TitleBar = Xaml.find(root, "TitleBar")
-        conversation = ConversationPane()
+        titleBar = Xaml.find(root, "TitleBar")
+        conversation = ConversationPane(source: source)
         navigation.content = conversation.root
-        conversation.onSent = { [weak self] id in self?.load(selecting: id) }
 
         window.title = "Noodle"
         window.systemBackdrop = MicaBackdrop()
@@ -30,71 +35,94 @@ final class MainWindow {
         titleBar.paneToggleRequested.addHandler { [navigation] _, _ in navigation.isPaneOpen.toggle() }
         navigation.selectionChanged.addHandler { [weak self] _, args in
             guard let item = args?.selectedItem as? ConversationItem else { return }
-            self?.show(item.conversationID)
+            MainActor.assumeIsolated { self?.select(item.conversationID) }
         }
-        load()
+        source.changed = { [weak self] in self?.refresh() }
+        if let hubs = source as? HubSource, !hubs.hasHubs {
+            let page = JoinPage(hubs: hubs) { [weak self] in self?.joined() }
+            joinPage = page
+            (Xaml.find(root, "JoinHost") as Grid).children.append(page.root)
+            navigation.visibility = .collapsed
+            titleBar.isPaneToggleButtonVisible = false
+        }
+        refresh()
     }
 
     func activate() { try? window.activate() }
 
-    /// Reads the store again, as after a message is sent, which can move its conversation up the list.
-    private func load(selecting selection: UUID? = nil) {
-        do {
-            let store = try Store()
-            self.store = store
-            fillPane(with: store, selecting: selection)
-        } catch {
-            conversation.showProblem("Noodle could not read its store at \(Store.defaultFolder.path).", detail: "\(error)")
+    /// Off the join page, onto the Hub's bots and groups.
+    private func joined() {
+        joinPage?.root.visibility = .collapsed
+        joinPage = nil
+        navigation.visibility = .visible
+        titleBar.isPaneToggleButtonVisible = true
+        refresh()
+    }
+
+    /// Draws what changed: the sidebar when its rows did, and the conversation on screen.
+    private func refresh() {
+        guard joinPage == nil else { return }
+        let sections = source.sections
+        if sections != self.sections {
+            self.sections = sections
+            fillPane()
+        }
+        if let selection, let chat = source.chat(selection) {
+            conversation.show(chat)
+        } else if sections.isEmpty {
+            selection = nil
+            source.show(nil)
+            let empty = source.emptyState
+            conversation.showProblem(empty.title, detail: empty.detail)
         }
     }
 
-    private func fillPane(with store: Store, selecting selection: UUID?) {
+    private func select(_ id: String) {
+        guard id != selection else { return }
+        selection = id
+        source.show(id)
+        if let chat = source.chat(id) { conversation.show(chat) }
+    }
+
+    /// The sidebar again, keeping the conversation on screen selected, or the first when it is gone.
+    private func fillPane() {
         let items = navigation.menuItems!
         items.clear()
-        var first: NavigationViewItem?, selected: NavigationViewItem?
-        for (header, conversations) in [("Pinned", store.pinned), ("Bots", store.bots), ("Groups", store.groups)]
-        where !conversations.isEmpty {
+        var first: (String, NavigationViewItem)?, selected: NavigationViewItem?
+        for section in sections {
             let heading = NavigationViewItemHeader()
-            heading.content = header
+            heading.content = section.title
             items.append(heading)
-            for conversation in conversations {
-                let item = item(for: conversation, in: store)
-                first = first ?? item
-                if conversation.id == selection { selected = item }
+            for row in section.rows {
+                let item = item(for: row)
+                first = first ?? (row.id, item)
+                if row.id == selection { selected = item }
                 items.append(item)
             }
         }
-        if let item = selected ?? first {
-            navigation.selectedItem = item
-        } else {
-            conversation.showProblem("No Bots", detail: "Your bots and their conversations will appear here.")
+        if let selected {
+            navigation.selectedItem = selected
+        } else if let first {
+            selection = nil
+            navigation.selectedItem = first.1
+            select(first.0)
         }
     }
 
-    private func item(for conversation: BotConversation, in store: Store) -> NavigationViewItem {
-        let item = ConversationItem(conversationID: conversation.id)
-        let title = conversation.title(among: store.agents)
+    private func item(for chat: ChatRow) -> NavigationViewItem {
+        let item = ConversationItem(conversationID: chat.id)
         // The picture, the name, and on its right when anything was last said there.
         let row = Xaml.load(Self.row) as! Grid
-        (Xaml.find(row, "Title") as TextBlock).text = title
-        (Xaml.find(row, "Time") as TextBlock).text = SidebarTimestamp.text(for: store.lastMessageDate(of: conversation))
+        (Xaml.find(row, "Title") as TextBlock).text = chat.title
+        (Xaml.find(row, "Time") as TextBlock).text = SidebarTimestamp.text(for: chat.lastActivity)
         item.content = row
         // Screen readers say the name alone, as they did when it was the row's only content.
-        try? AutomationProperties.setName(item, title)
+        try? AutomationProperties.setName(item, chat.title)
         // The bot's picture, or for a group the People glyph on a gradient, before the name.
-        let picture: Grid = Xaml.find(row, "Picture")
-        picture.children.append(conversation.kind == .direct
-            ? BotAvatar.element(for: conversation.participants(among: store.agents).first, name: title, size: 24)
-            : BotAvatar.group(conversation.id, size: 24))
-        if store.unread.contains(conversation.id) { item.infoBadge = InfoBadge() }
-        let tip = [store.about(conversation), store.statusLine(of: conversation)?.line].compactMap { $0 }.joined(separator: "\n")
-        if !tip.isEmpty { try? ToolTipService.setToolTip(item, tip) }
+        (Xaml.find(row, "Picture") as Grid).children.append(BotAvatar.element(chat.picture, name: chat.title, size: 24))
+        if chat.isUnread { item.infoBadge = InfoBadge() }
+        if !chat.tip.isEmpty { try? ToolTipService.setToolTip(item, chat.tip) }
         return item
-    }
-
-    private func show(_ id: UUID) {
-        guard let store, let conversation = store.conversation(withID: id) else { return }
-        self.conversation.show(conversation, in: store)
     }
 
     private static let row = """
@@ -122,15 +150,16 @@ final class MainWindow {
       <TitleBar x:Name="TitleBar" Title="Noodle" IsBackButtonVisible="False" IsPaneToggleButtonVisible="True"/>
       <NavigationView x:Name="Navigation" Grid.Row="1" PaneDisplayMode="Left" OpenPaneLength="280"
                       IsSettingsVisible="False" IsBackButtonVisible="Collapsed" IsPaneToggleButtonVisible="False"/>
+      <Grid x:Name="JoinHost" Grid.Row="1"/>
     </Grid>
     """
 }
 
 /// A sidebar row that knows its conversation, so a selection finds it without boxing an ID into Tag.
 private final class ConversationItem: NavigationViewItem {
-    let conversationID: UUID
+    let conversationID: String
 
-    init(conversationID: UUID) {
+    init(conversationID: String) {
         self.conversationID = conversationID
         super.init()
     }

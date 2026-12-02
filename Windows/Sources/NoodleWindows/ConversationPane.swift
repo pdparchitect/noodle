@@ -6,28 +6,27 @@ import WinAppSDK
 import WindowsFoundation
 import WinUI
 
-/// A conversation: its name, its newest page of messages in a ListView with the pages before a click away, and a
-/// composer that keeps each conversation's unsent words and saves what is sent to the store.
-final class ConversationPane {
+/// A conversation: its name, its messages in a ListView with earlier ones a click away, and a composer that keeps
+/// each conversation's unsent words. Drawn again whenever its source says something changed.
+@MainActor final class ConversationPane {
     let root: Grid
-    /// After a message is saved, with its conversation, so the list can move it up.
-    var onSent: ((UUID) -> Void)?
+    private let source: ChatSource
     private let title: TextBlock
     private let detail: TextBlock
-    /// What the bot says it is doing, with when it said so.
+    /// What the bot says it is doing.
     private let status: TextBlock
     private let messages: ListView
     /// The composer and Send, hidden while no conversation is shown.
     private let composerBar: Grid
     private let composer: TextBox
     private let send: Button
-    private var store: Store?
-    private var conversation: BotConversation?
-    private var drafts = ConversationDrafts()
-    /// The oldest message shown, once Show Earlier Messages was clicked.
-    private var firstShownID: UUID?
+    private var shown: ShownChat?
+    private var drafts: [String: ConversationDrafts.Draft] = [:]
+    /// Why the last send or reaction failed, until the next conversation is shown.
+    private var problem: String?
 
-    init() {
+    init(source: ChatSource) {
+        self.source = source
         root = Xaml.load(Self.layout) as! Grid
         title = Xaml.find(root, "Title")
         detail = Xaml.find(root, "Detail")
@@ -36,30 +35,37 @@ final class ConversationPane {
         composerBar = Xaml.find(root, "ComposerBar")
         composer = Xaml.find(root, "Composer")
         send = Xaml.find(root, "Send")
-        composer.textChanged.addHandler { [weak self] _, _ in self?.draftChanged() }
+        composer.textChanged.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.draftChanged() } }
         send.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.sendDraft() } }
     }
 
-    func show(_ conversation: BotConversation, in store: Store) {
-        if let shown = self.conversation { drafts[shown.id].text = composer.text }
-        if conversation.id != self.conversation?.id { firstShownID = nil }
-        self.store = store
-        self.conversation = conversation
-        let name = conversation.title(among: store.agents)
-        title.text = name
-        detail.text = store.detail(of: conversation) ?? ""
+    /// Shows the conversation, or draws it again after a change: only what changed, and down to the newest message
+    /// when one arrived or the conversation is new here.
+    func show(_ chat: ShownChat) {
+        let before = shown
+        if before?.id != chat.id { problem = nil }
+        shown = chat
+        title.text = chat.title
+        detail.text = problem ?? chat.detail
         composerBar.visibility = .visible
-        showStatus(of: conversation, in: store)
-        let unavailable = store.composerUnavailableReason(for: conversation)
-        composer.isEnabled = unavailable == nil
-        composer.placeholderText = unavailable ?? "Message \(name)"
-        if composer.text != drafts[conversation.id].text { composer.text = drafts[conversation.id].text }
+        if let line = chat.status {
+            status.text = line.line
+            status.opacity = line.isStale ? 0.6 : 1
+            status.visibility = .visible
+        } else {
+            status.visibility = .collapsed
+        }
+        composer.isEnabled = chat.unavailable == nil
+        composer.placeholderText = chat.unavailable ?? "Message \(chat.title)"
+        let draft = drafts[chat.id]?.text ?? ""
+        if before?.id != chat.id, composer.text != draft { composer.text = draft }
         draftChanged()
-        showMessages(scrollingToEnd: true)
+        guard before?.id != chat.id || before?.messages != chat.messages || before?.hasEarlier != chat.hasEarlier else { return }
+        showMessages(scrollingToEnd: before?.id != chat.id || before?.messages.last?.id != chat.messages.last?.id)
     }
 
     func showProblem(_ problem: String, detail: String) {
-        conversation = nil
+        shown = nil
         title.text = problem
         self.detail.text = detail
         status.visibility = .collapsed
@@ -69,99 +75,103 @@ final class ConversationPane {
         composerBar.visibility = .collapsed
     }
 
-    /// A bot's own status, faded once older than a heartbeat as on the Mac, since it may no longer hold.
-    private func showStatus(of conversation: BotConversation, in store: Store) {
-        guard let text = store.statusLine(of: conversation) else {
-            status.visibility = .collapsed
-            return
-        }
-        status.text = text.line
-        status.opacity = text.isStale ? 0.6 : 1
-        status.visibility = .visible
-    }
-
     private func showMessages(scrollingToEnd: Bool) {
-        guard let store, let conversation else { return }
-        let all = store.messages(in: conversation)
-        let first = TranscriptPaging.firstShown(in: all, firstShownID: firstShownID, reading: nil)
+        guard let chat = shown else { return }
         let items = messages.items!
         items.clear()
-        if first > 0 { items.append(earlierMessages(before: first, in: all)) }
-        for index in all.indices.dropFirst(first) {
-            let message = all[index]
-            // The message before the first shown one counts, loaded or not.
-            if let caption = TranscriptTimestamp.caption(for: message.createdAt, after: index > 0 ? all[index - 1].createdAt : nil) {
+        if chat.hasEarlier { items.append(earlierMessages(in: chat.id)) }
+        for (index, message) in chat.messages.enumerated() {
+            if let caption = TranscriptTimestamp.caption(for: message.createdAt, after: index > 0 ? chat.messages[index - 1].createdAt : nil) {
                 items.append(notice(caption))
             }
-            items.append(message.author == .system ? notice(message.body) : row(for: message, in: store))
+            items.append(message.isNotice ? notice(message.body) : row(for: message, in: chat.id))
         }
         if scrollingToEnd, items.size > 0 { try? messages.scrollIntoView(items.getAt(items.size - 1)) }
     }
 
-    private func earlierMessages(before first: Int, in all: [ChatMessage]) -> UIElement {
+    private func earlierMessages(in id: String) -> UIElement {
         let button = Xaml.load(Self.earlierRow) as! Button
-        button.click.addHandler { [weak self] _, _ in
-            self?.firstShownID = TranscriptPaging.pageBefore(first, in: all)
-            self?.showMessages(scrollingToEnd: false)
+        button.click.addHandler { [weak self, weak button] _, _ in
+            MainActor.assumeIsolated {
+                button?.isEnabled = false
+                self?.perform { [source = self?.source] in try await source?.loadEarlier(id) }
+            }
         }
         return button
     }
 
     private func draftChanged() {
-        guard let conversation else { return }
-        drafts[conversation.id].text = composer.text
-        send.isEnabled = composer.isEnabled && drafts[conversation.id].canSend
+        guard let chat = shown else { return }
+        drafts[chat.id, default: .init()].text = composer.text
+        send.isEnabled = composer.isEnabled && drafts[chat.id]?.canSend == true
     }
 
-    @MainActor private func sendDraft() {
-        guard let store, let conversation, drafts[conversation.id].canSend else { return }
-        do {
-            _ = try store.send(drafts[conversation.id].text, to: conversation)
-            drafts.clear(conversation.id)
-            composer.text = ""
-            onSent?(conversation.id)
-        } catch {
-            detail.text = "Noodle could not send this message. \(error.localizedDescription)"
+    /// The message shows at once; the Hub's answer, or a failure to deliver it, shows under it.
+    private func sendDraft() {
+        guard let chat = shown, let draft = drafts[chat.id], draft.canSend else { return }
+        drafts[chat.id] = nil
+        composer.text = ""
+        perform { [source] in try await source.send(draft.text, to: chat.id) }
+    }
+
+    /// Runs what the person asked for, saying under the conversation's name why it failed, if it did.
+    private func perform(_ work: @escaping @MainActor () async throws -> Void) {
+        Task { @MainActor in
+            do {
+                try await work()
+            } catch {
+                problem = error.localizedDescription
+                detail.text = error.localizedDescription
+            }
         }
     }
 
-    private func row(for message: ChatMessage, in store: Store) -> UIElement {
+    private func row(for message: ShownMessage, in id: String) -> UIElement {
         let row = Xaml.load(Self.messageRow) as! Grid
-        let author = store.authorName(message.author)
         let picture: Grid = Xaml.find(row, "Picture")
-        if case .agent(let id) = message.author {
-            picture.children.append(BotAvatar.element(for: store.agent(id), name: author, size: 32))
-        } else {
-            picture.children.append(BotAvatar.element(for: nil, name: author, size: 32))
-        }
-        let name: TextBlock = Xaml.find(row, "Author")
-        name.text = author
-        let time: TextBlock = Xaml.find(row, "Time")
-        time.text = message.createdAt.formatted(date: .omitted, time: .shortened)
+        picture.children.append(BotAvatar.element(message.picture, name: message.author, size: 32))
+        (Xaml.find(row, "Author") as TextBlock).text = message.author
+        (Xaml.find(row, "Time") as TextBlock).text = message.createdAt.formatted(date: .omitted, time: .shortened)
         let body: Grid = Xaml.find(row, "Body")
         body.children.append(MessageText.element(message.body))
-        let attachments = store.attachments(of: message)
-        if !attachments.isEmpty {
+        if !message.attachments.isEmpty {
             let list: StackPanel = Xaml.find(row, "Attachments")
-            for attachment in attachments { list.children.append(AttachmentView.element(attachment, file: store.file(of: attachment))) }
-            list.visibility = .visible
-        }
-        let reactions = message.reactionGroups
-        if !reactions.isEmpty {
-            let list: StackPanel = Xaml.find(row, "Reactions")
-            for group in reactions {
-                let names = group.reactions.map { store.authorName($0.author) }.joined(separator: ", ")
-                list.children.append(ReactionView.element(group, names: names))
+            for attachment in message.attachments {
+                list.children.append(AttachmentView.element(attachment) { [source] in try await source.file(of: attachment, in: id) })
             }
             list.visibility = .visible
         }
-        // Under the person's own message: whether it reached the conversation, and whether a bot got it.
-        if message.author == .user {
-            let delivery: TextBlock = Xaml.find(row, "Delivery")
-            delivery.text = message.delivery.title
-            delivery.visibility = .visible
+        let canReact = message.canReact && !source.reactions.isEmpty
+        if !message.reactions.isEmpty {
+            let list: StackPanel = Xaml.find(row, "Reactions")
+            for reaction in message.reactions {
+                let toggle: (() -> Void)? = canReact ? { [weak self] in self?.react(reaction.emoji, on: message.id, in: id) } : nil
+                list.children.append(ReactionView.element(reaction, toggle: toggle))
+            }
+            list.visibility = .visible
+        }
+        // Right-click, or Shift+F10, offers the reactions.
+        if canReact {
+            let menu = MenuFlyout()
+            for emoji in source.reactions {
+                let item = MenuFlyoutItem()
+                let mine = message.reactions.contains { $0.emoji == emoji && $0.isMine }
+                item.text = mine ? "\(emoji)  Take Back" : "\(emoji)  React"
+                item.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.react(emoji, on: message.id, in: id) } }
+                menu.items.append(item)
+            }
+            row.contextFlyout = menu
+        }
+        if let delivery = message.delivery {
+            let label: TextBlock = Xaml.find(row, "Delivery")
+            label.text = delivery
+            label.visibility = .visible
         }
         return row
+    }
+
+    private func react(_ emoji: String, on message: UUID, in id: String) {
+        perform { [source] in try await source.toggleReaction(emoji, on: message, in: id) }
     }
 
     private func notice(_ text: String) -> UIElement {
