@@ -8,14 +8,16 @@ import HubWire
 /// It serves devices exactly as Noodle Hub's listener on a Mac does.
 public final class QUICListener: LinkListening, @unchecked Sendable {
     /// Listens with the link's certificate and key written to `folder`, readable only by the server.
-    public static func listen(certificates folder: URL) -> LinkListen {
+    /// With `onlyLoopback`, MsQuic accepts connections addressed to 127.0.0.1 only.
+    public static func listen(certificates folder: URL, onlyLoopback: Bool = false) -> LinkListen {
         { identity, port, admits, handler in
-            try QUICListener(identity: identity, port: port, folder: folder, admits: admits, handler: handler)
+            try QUICListener(identity: identity, port: port, onlyLoopback: onlyLoopback, folder: folder, admits: admits, handler: handler)
         }
     }
 
     private let identityFiles: (certificate: URL, key: URL)
     private let requestedPort: UInt16
+    private let onlyLoopback: Bool
     private let admits: @Sendable (LinkPublicKey) -> Bool
     private let handler: @Sendable (LinkPublicKey, Data) async -> LinkReply
     private let lock = NSLock()
@@ -23,7 +25,7 @@ public final class QUICListener: LinkListening, @unchecked Sendable {
     private var keys: [OpaquePointer: LinkPublicKey] = [:]
     private var incoming: [OpaquePointer: Incoming] = [:]
 
-    init(identity: LinkIdentity, port: UInt16, folder: URL, admits: @escaping @Sendable (LinkPublicKey) -> Bool,
+    init(identity: LinkIdentity, port: UInt16, onlyLoopback: Bool = false, folder: URL, admits: @escaping @Sendable (LinkPublicKey) -> Bool,
          handler: @escaping @Sendable (LinkPublicKey, Data) async -> LinkReply) throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let pem = try LinkCertificate.pem(for: identity)
@@ -31,6 +33,7 @@ public final class QUICListener: LinkListening, @unchecked Sendable {
         try Data(pem.certificate.utf8).write(to: identityFiles.certificate, options: .atomic)
         FileManager.default.createFile(atPath: identityFiles.key.path, contents: Data(pem.key.utf8), attributes: [.posixPermissions: 0o600])
         requestedPort = port
+        self.onlyLoopback = onlyLoopback
         self.admits = admits
         self.handler = handler
     }
@@ -50,7 +53,7 @@ public final class QUICListener: LinkListening, @unchecked Sendable {
         callbacks.stream_closed = { context, stream in QUICListener.from(context).closed(stream!) }
         callbacks.connection_closed = { context, connection in QUICListener.from(context).forget(connection!) }
         var error = [CChar](repeating: 0, count: 256)
-        guard let opened = nq_listen(identityFiles.certificate.path, identityFiles.key.path, requestedPort,
+        guard let opened = nq_listen(identityFiles.certificate.path, identityFiles.key.path, requestedPort, onlyLoopback ? 1 : 0,
                                      UInt16(LinkLimits.idleTimeout), callbacks, &error, error.count) else {
             throw LinkError(String(cString: error))
         }

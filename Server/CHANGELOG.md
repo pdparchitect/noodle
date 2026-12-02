@@ -5,6 +5,8 @@
 ### Added
 
 - Noodle Server on Linux can securely keep tool connection sign-ins when its encryption key is supplied through systemd. Without a key, signed-in tools are refused with a clear error while tools needing no sign-in remain available.
+- `listen: local` in `noodled.yaml` keeps the server on this computer alone, for Noodle running beside it: it accepts loopback connections, and its invitations name only this computer. `listen: network`, the default, serves devices as before.
+- `noodlectl stop` stops the running server, as Control-C or the service manager would, and returns once it has, so it can be started again on the same port. On Windows nothing else stops a server running without a window.
 
 ### Fixed
 

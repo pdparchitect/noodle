@@ -235,6 +235,11 @@ public final class LinkServer: LinkListening, @unchecked Sendable {
     /// A QUIC listener, as the Hub opens one on a Mac.
     public static let listen: LinkListen = { try LinkServer(identity: $0, port: $1, admits: $2, handler: $3) }
 
+    /// One that only this Mac reaches, over loopback, for a server nothing else uses.
+    public static let listenOnlyOnLoopback: LinkListen = {
+        try LinkServer(identity: $0, port: $1, onlyLoopback: true, admits: $2, handler: $3)
+    }
+
     public typealias Handler = @Sendable (LinkPublicKey, Data) async -> LinkReply
 
     private let listener: NWListener
@@ -244,10 +249,12 @@ public final class LinkServer: LinkListening, @unchecked Sendable {
     private var streams: [ObjectIdentifier: NWConnection] = [:]
     private var pushed: [ObjectIdentifier: LinkStream] = [:]
 
-    public init(identity: LinkIdentity, port: UInt16, admits: @escaping @Sendable (LinkPublicKey) -> Bool,
+    public init(identity: LinkIdentity, port: UInt16, onlyLoopback: Bool = false, admits: @escaping @Sendable (LinkPublicKey) -> Bool,
                 handler: @escaping Handler) throws {
         guard let port = NWEndpoint.Port(rawValue: port) else { throw LinkError("The port is not valid.") }
-        listener = try NWListener(using: try LinkQUIC.parameters(identity: identity, verify: admits), on: port)
+        let parameters = try LinkQUIC.parameters(identity: identity, verify: admits)
+        if onlyLoopback { parameters.requiredInterfaceType = .loopback }
+        listener = try NWListener(using: parameters, on: port)
         self.admits = admits
         self.handler = handler
     }

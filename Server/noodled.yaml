@@ -14,6 +14,11 @@ name: Home Server
 # The port devices connect to.
 # port: 38415
 
+# Who reaches the server: network, for devices on this network and, with address below, beyond it; or
+# local, for Noodle on this computer alone, which accepts connections addressed to loopback only
+# about it. To pair another device, change it to network and restart the server.
+# listen: network
+
 # How many minutes a bot doing nothing waits before it is woken to check on its work, from 1 to 1440,
 # or off.
 # heartbeat: 30

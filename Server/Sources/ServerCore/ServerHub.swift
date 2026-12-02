@@ -143,7 +143,8 @@ import NoodleRuntime
         link = HubLinkService(hubName: configuration.name, directory: root.appendingPathComponent("Link", isDirectory: true),
                               access: access, profiles: HarnessProfilesController(store: repository.harnessProfiles),
                               bots: bots, connections: connections, computers: computers, port: configuration.port, listen: listen, network: nil,
-                              localEndpoints: { ServerAddresses.local(port: $0) })
+                              localEndpoints: configuration.listen == .local ? { [LinkEndpoint(host: "127.0.0.1", port: $0)] }
+                                  : { ServerAddresses.local(port: $0) })
         link.manualAddress = configuration.address ?? ""
     }
 

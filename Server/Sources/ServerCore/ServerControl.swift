@@ -24,6 +24,8 @@ import NoodleCore
         var harnesses: Bool?
         /// Says someone just signed in to this login, written as in the file.
         var signedIn: String?
+        /// Asks the server to stop, as `noodlectl stop` does.
+        var stop: Bool?
     }
     private struct ComputersRequest: Codable {
         enum Action: String, Codable { case list, lend, `return` }
@@ -51,6 +53,8 @@ import NoodleCore
 
     private let hub: ServerHub
     private let path: String
+    /// Stops the server, as Ctrl+C or the service manager does, once `noodlectl stop` has its answer.
+    public var stops: (@MainActor () -> Void)?
     #if os(Windows)
     private var listening: Thread?
     private nonisolated(unsafe) var stopped = false
@@ -93,6 +97,10 @@ import NoodleCore
     #endif
 
     private func answer(_ request: Request) async -> Reply {
+        if request.stop == true {
+            guard stops != nil else { return Reply(error: "This noodled cannot be stopped from noodlectl.") }
+            return Reply(message: "noodled is stopping.")
+        }
         if let command = request.admin {
             // The server's admin acts as the Hub itself, and the activity log and journal say so.
             let previous = hub.access.actor
@@ -216,7 +224,12 @@ import NoodleCore
             let request = (try? handle.readToEnd()).flatMap { try? JSONDecoder().decode(Request.self, from: $0) }
             Task { @MainActor in
                 let reply = if let request { await answer(request) } else { Reply(error: "noodled did not understand the request.") }
-                DispatchQueue.global().async { try? handle.write(contentsOf: JSONEncoder().encode(reply)) }
+                let stopAfterReply = request?.stop == true && reply.error == nil ? stops : nil
+                DispatchQueue.global().async {
+                    let sent = (try? handle.write(contentsOf: JSONEncoder().encode(reply))) != nil
+                    try? handle.close()
+                    if sent, let stopAfterReply { Task { @MainActor in stopAfterReply() } }
+                }
             }
         }
     }
@@ -322,11 +335,13 @@ import NoodleCore
             let request = Self.readMessage(pipe).flatMap { try? JSONDecoder().decode(Request.self, from: $0) }
             Task { @MainActor in
                 let reply = if let request { await answer(request) } else { Reply(error: "noodled did not understand the request.") }
+                let stopAfterReply = request?.stop == true && reply.error == nil ? stops : nil
                 DispatchQueue.global().async {
-                    if let data = try? JSONEncoder().encode(reply) { Self.writeMessage(pipe, data) }
-                    FlushFileBuffers(pipe)
+                    let sent = (try? JSONEncoder().encode(reply)).map { Self.writeMessage(pipe, $0) } ?? false
+                    if sent { FlushFileBuffers(pipe) }
                     DisconnectNamedPipe(pipe)
                     CloseHandle(pipe)
+                    if sent, let stopAfterReply { Task { @MainActor in stopAfterReply() } }
                 }
             }
         }
@@ -434,6 +449,23 @@ import NoodleCore
     /// Takes `computer` back from whoever has it; what the server says it did.
     public nonisolated static func takeBack(_ computer: String, socket: URL) throws -> String {
         try said(ask(Request(computers: ComputersRequest(action: .return, computer: computer)), socket: socket))
+    }
+
+    /// Asks the server answering at `socket` to stop; what it says. It stops just after answering.
+    public nonisolated static func stopServer(socket: URL) throws -> String {
+        try said(ask(Request(stop: true), socket: socket))
+    }
+
+    /// Whether a server answers at `socket`, as one that is stopping soon does not.
+    public nonisolated static func answers(at socket: URL) -> Bool {
+        do {
+            _ = try ask(Request(), socket: socket)
+            return true
+        } catch let error as ServerControlError {
+            return !error.notRunning
+        } catch {
+            return true
+        }
     }
 
     private nonisolated static func said(_ reply: Reply) throws -> String {

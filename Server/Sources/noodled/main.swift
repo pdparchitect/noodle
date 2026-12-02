@@ -98,10 +98,13 @@ case "run":
         print("noodled holds bots to limits only on Linux, so the file's limits are not kept here.")
         #endif
     }
+    // listen: local admits connections addressed to loopback only.
+    let onlyLoopback = configuration.listen == .local
     #if os(Linux) || os(Windows)
-    let listen = QUICListener.listen(certificates: configuration.data.appendingPathComponent("Link/Certificates", isDirectory: true))
+    let listen = QUICListener.listen(certificates: configuration.data.appendingPathComponent("Link/Certificates", isDirectory: true),
+                                     onlyLoopback: onlyLoopback)
     #else
-    let listen = LinkServer.listen
+    let listen = onlyLoopback ? LinkServer.listenOnlyOnLoopback : LinkServer.listen
     #endif
     Task { @MainActor in
         do {
@@ -112,10 +115,17 @@ case "run":
                 exit(1)
             }
             let asked = ServerControl(hub: hub, socket: configuration.socket)
+            // noodlectl stop: the port closes before the control socket, so once noodlectl no longer reaches the
+            // server, another can start on the same port.
+            asked.stops = {
+                hub.stop()
+                asked.stop()
+                exit(0)
+            }
             try asked.start()
             control = asked
             let people = hub.access.users.count
-            print("noodled serves \(configuration.name) on port \(port), for \(people) \(people == 1 ? "person" : "people").")
+            print("noodled serves \(configuration.name) on port \(port)\(onlyLoopback ? " on this computer only" : ""), for \(people) \(people == 1 ? "person" : "people").")
             #if os(Windows)
             // Ctrl+C, Ctrl+Break and the console closing.
             stopping = {

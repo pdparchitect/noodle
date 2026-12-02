@@ -57,6 +57,49 @@ import WinSDK
         XCTAssertTrue(invitation.endpoints.contains(LinkEndpoint(host: "hub.example.com", port: 38_415)), "\(invitation.endpoints)")
     }
 
+    /// `noodlectl stop` asks the server to stop as Ctrl+C or the service manager would, which is the one way on
+    /// Windows, where nothing sends noodled a signal; it answers first, so noodlectl knows it was heard.
+    func testStopAsksTheServerToStop() async throws {
+        var stopped = 0
+        let control = ServerControl(hub: hub, socket: root.appendingPathComponent("other.sock"))
+        control.stops = { stopped += 1 }
+        try control.start()
+        defer { control.stop() }
+        let socket = root.appendingPathComponent("other.sock")
+
+        let said = try await Task.detached { try ServerControl.stopServer(socket: socket) }.value
+
+        XCTAssertEqual(said, "noodled is stopping.")
+        for _ in 0..<100 where stopped == 0 { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(stopped, 1)
+    }
+
+    func testStoppingAServerThatIsNotRunningSaysSo() async throws {
+        let socket = root.appendingPathComponent("nobody.sock")
+        do {
+            _ = try await Task.detached { try ServerControl.stopServer(socket: socket) }.value
+            XCTFail("Nothing answers there")
+        } catch let error as ServerControlError {
+            XCTAssertTrue(error.notRunning)
+        }
+    }
+
+    /// Invitations from a server that listens only on its own computer name only that computer.
+    func testALocalServersInvitationNamesOnlyThisComputer() async throws {
+        let local = URL(fileURLWithPath: "/tmp/nd-\(Foundation.UUID().uuidString.prefix(8))")
+        defer { try? FileManager.default.removeItem(at: local) }
+        let configuration = try ServerConfiguration(yaml: "name: Desk\ndata: \(local.path)\nlisten: local\n")
+        let hub = try ServerHub(configuration: configuration, listen: { _, _, _, _ in throw LinkError("not listening") })
+        try hub.add("Ada")
+        let control = ServerControl(hub: hub, socket: local.appendingPathComponent("noodled.sock"))
+        try control.start()
+        defer { control.stop() }
+
+        let invitation = try LinkInvitation(text: try await invite("Ada", socket: local.appendingPathComponent("noodled.sock")))
+
+        XCTAssertEqual(invitation.endpoints, [LinkEndpoint(host: "127.0.0.1", port: 38_415)])
+    }
+
     func testOnlyTheServersOwnAccountCanAsk() throws {
         #if os(Windows)
         // A named pipe there, which only this account, SYSTEM and Administrators may open.
