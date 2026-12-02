@@ -11,6 +11,7 @@ public final class LinkListenerSet: LinkListening, @unchecked Sendable {
     private var children: [any LinkListening] = []
     private var active: [LinkNetwork.Resolved] = []
     private var generation = 0
+    private var starting = false
     public var bindings: [LinkNetwork.Resolved] { lock.withLock { active } }
     public var port: UInt16? { bindings.first?.binding.port }
 
@@ -20,7 +21,14 @@ public final class LinkListenerSet: LinkListening, @unchecked Sendable {
         self.identity = identity; requested = bindings; self.listen = listen; self.admits = admits; self.handler = handler
     }
     public func start() async throws {
-        let ticket = lock.withLock { generation += 1; return generation }
+        let startup: Int? = try lock.withLock {
+            guard !starting else { throw LinkError("Network listeners are already starting.") }
+            guard children.isEmpty else { return nil }
+            starting = true
+            generation += 1
+            return generation
+        }
+        guard let ticket = startup else { return }
         var started: [any LinkListening] = [], resolved: [LinkNetwork.Resolved] = []
         do {
             for var binding in requested {
@@ -40,18 +48,28 @@ public final class LinkListenerSet: LinkListening, @unchecked Sendable {
             }
             let published = lock.withLock { () -> Bool in
                 guard generation == ticket else { return false }
-                active = resolved; return true
+                active = resolved
+                starting = false
+                return true
             }
             guard published else { throw CancellationError() }
         } catch {
             started.forEach { $0.stop() }
-            lock.withLock { if generation == ticket { children = []; active = [] } }
+            lock.withLock {
+                guard generation == ticket else { return }
+                children = []
+                active = []
+                starting = false
+            }
             throw error
         }
     }
     public func stop() {
         let stopped = lock.withLock { () -> [any LinkListening] in
-            generation += 1; defer { children = []; active = [] }; return children
+            generation += 1
+            starting = false
+            defer { children = []; active = [] }
+            return children
         }
         stopped.forEach { $0.stop() }
     }

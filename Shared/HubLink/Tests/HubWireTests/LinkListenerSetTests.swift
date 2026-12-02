@@ -29,6 +29,23 @@ final class LinkListenerSetTests: XCTestCase {
         XCTAssertTrue(group.bindings.isEmpty, "A partial start must advertise nothing")
     }
 
+    func testStartingAnActiveListenerSetDoesNotReplaceItsListeners() async throws {
+        let network = LinkNetwork(bindings: [.init(interface: "127.0.0.1", port: 38415)])
+        let bindings = try network.resolve(interfaces: [.init(interface: "lo", address: "127.0.0.1")])
+        let factory = Factory()
+        let group = LinkListenerSet(identity: LinkIdentity(), bindings: bindings, listen: { _, _, _, _ in factory.make() },
+                                    admits: { _ in false }, handler: { _, _ in .response(Data()) })
+        defer { group.stop() }
+
+        try await group.start()
+        try await group.start()
+
+        XCTAssertEqual(factory.listeners.count, 1)
+        XCTAssertEqual(group.bindings, bindings)
+        group.stop()
+        XCTAssertTrue(factory.listeners.allSatisfy(\.stopped))
+    }
+
     func testTheDefaultProtocolImplementationRefusesRestrictedBindings() {
         final class OldListener: LinkListening, @unchecked Sendable {
             var port: UInt16? { 38415 }
