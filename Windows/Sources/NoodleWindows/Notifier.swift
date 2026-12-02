@@ -44,7 +44,7 @@ import WinSDK
         data.uID = 1
         data.uFlags = UINT(NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP)
         data.uCallbackMessage = Self.callbackMessage
-        data.hIcon = LoadIconW(nil, UnsafePointer<WCHAR>(bitPattern: 32512))
+        data.hIcon = Self.appIcon(small: true)
         Self.copy("Noodle", into: &data.szTip)
         guard Shell_NotifyIconW(DWORD(NIM_ADD), &data) else {
             Self.log.warning("Windows did not show the notification area icon")
@@ -55,13 +55,22 @@ import WinSDK
         isShown = true
     }
 
+    /// The app's own icon, from its resources (generate-resources.ps1), or Windows' generic one in a build without.
+    static func appIcon(small: Bool) -> HICON? {
+        let side = GetSystemMetrics(small ? SM_CXSMICON : SM_CXICON)
+        let icon = LoadImageW(GetModuleHandleW(nil), UnsafePointer<WCHAR>(bitPattern: 1), UINT(IMAGE_ICON), side, side, 0)
+        return icon.map { HICON(OpaquePointer($0)) } ?? LoadIconW(nil, UnsafePointer<WCHAR>(bitPattern: 32512))
+    }
+
     func post(_ reply: Reply) {
         guard isShown else { return }
         latest = reply.chat
         data.uFlags = UINT(NIF_INFO)
         Self.copy(reply.author == reply.title ? reply.title : "\(reply.author) in \(reply.title)", into: &data.szInfoTitle)
         Self.copy(String(reply.body.prefix(250)), into: &data.szInfo)
-        data.dwInfoFlags = DWORD(NIIF_INFO | NIIF_RESPECT_QUIET_TIME)
+        // The app's own icon beside the words.
+        data.hBalloonIcon = Self.appIcon(small: false)
+        data.dwInfoFlags = DWORD(NIIF_USER | NIIF_LARGE_ICON | NIIF_RESPECT_QUIET_TIME)
         if !Shell_NotifyIconW(DWORD(NIM_MODIFY), &data) { Self.log.warning("Windows did not show a reply's notification") }
     }
 

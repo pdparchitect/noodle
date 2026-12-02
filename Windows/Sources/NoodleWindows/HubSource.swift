@@ -128,7 +128,7 @@ import Observation
             return MessageResult(chat: chat, row: ChatRow(
                 id: "match/\(found.match.messageID)", title: found.match.snippet, lastActivity: found.match.createdAt,
                 picture: picture(of: found.row.thread), isUnread: false, isWorking: false, isPinned: false, isArchived: false,
-                tip: found.row.thread.name))
+                isOwned: true, tip: found.row.thread.name))
         }
     }
 
@@ -146,7 +146,7 @@ import Observation
         return ChatRow(id: Self.id(row.id), title: row.thread.name, lastActivity: row.chats.recency(of: row.thread),
                        picture: picture(of: row.thread), isUnread: row.chats.countsAsUnread(row.thread),
                        isWorking: row.thread.bot?.isWorking == true, isPinned: row.thread.pinnedAt != nil,
-                       isArchived: row.thread.isArchived, tip: tip)
+                       isArchived: row.thread.isArchived, isOwned: row.thread.bot?.owner == nil, tip: tip)
     }
 
     private func picture(of thread: HubThread) -> Picture {
@@ -288,13 +288,25 @@ import Observation
 
     var onReply: ((Reply) -> Void)?
 
+    /// The admin's notices notified lately, by what they say: a notice to everyone lands in each conversation, and
+    /// is told once.
+    private var toldNotices: [String: Date] = [:]
+
+    private func isFirstTelling(_ message: LinkMessage, now: Date = Date()) -> Bool {
+        guard message.isAdminNotice else { return true }
+        toldNotices = toldNotices.filter { now.timeIntervalSince($0.value) < 120 }
+        guard toldNotices[message.body] == nil else { return false }
+        toldNotices[message.body] = now
+        return true
+    }
+
     /// Each Hub reports the replies arriving live; those that should notify go on to `onReply`.
     private func announceReplies() {
         for chats in hubs.chats where chats.onArrival == nil {
             chats.onArrival = { [weak self, weak chats] message in
                 guard let self, let chats,
                       let thread = chats.threads.first(where: { $0.conversationID == message.conversationID }),
-                      chats.notifies(message, in: thread) else { return }
+                      chats.notifies(message, in: thread), self.isFirstTelling(message) else { return }
                 self.onReply?(Reply(chat: Self.id(HubList.Row(chats: chats, thread: thread).id), title: thread.name,
                                author: chats.authorName(of: message, in: thread), body: MarkdownPlainText.convert(message.body)))
             }

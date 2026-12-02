@@ -71,6 +71,8 @@ struct ChatRow: Equatable {
     let isWorking: Bool
     let isPinned: Bool
     let isArchived: Bool
+    /// The person's own, rather than a bot someone shared with them, which they only talk with.
+    let isOwned: Bool
     /// What it is for and what it is doing, for its tooltip.
     let tip: String
 }

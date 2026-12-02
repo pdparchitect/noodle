@@ -1,6 +1,7 @@
 # Generates the Swift projections of WinUI 3, the Windows App SDK and the Windows SDK that the app uses, into
-# Bindings\ (ignored by git: the C headers alone are some 50 MB), and puts msquic.dll where the app is built. Run it
-# once before `swift build`, and again after changing $Include or a version below.
+# Bindings\ (ignored by git: the C headers alone are some 50 MB), puts msquic.dll where the app is built and builds
+# the app's icon and version (generate-resources.ps1). Run it once before `swift build`, and again after changing
+# $Include or a version below.
 #
 #   .\generate-bindings.ps1                        # swiftwinrt.exe from nuget.org
 #   .\generate-bindings.ps1 -SwiftWinRT <path>     # a newer swiftwinrt.exe, such as one built from swift-winrt's main
@@ -97,4 +98,5 @@ foreach ($configuration in "debug", "release") {
     New-Item -ItemType Directory -Force $bin | Out-Null
     & (Join-Path $PSScriptRoot "..\scripts\fetch-msquic-windows.ps1") -Destination $bin -Architecture $Architecture
 }
+& (Join-Path $PSScriptRoot "generate-resources.ps1")
 "Bindings generated in $Output"

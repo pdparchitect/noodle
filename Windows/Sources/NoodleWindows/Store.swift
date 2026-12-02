@@ -41,7 +41,7 @@ import NoodleRuntime
                 let title = conversation.title(among: store.agents)
                 return ChatRow(id: conversation.id.uuidString, title: title, lastActivity: store.lastMessageDate(of: conversation),
                                picture: store.picture(of: conversation), isUnread: store.unread.contains(conversation.id),
-                               isWorking: false, isPinned: store.pinned.contains { $0.id == conversation.id }, isArchived: false,
+                               isWorking: false, isPinned: store.pinned.contains { $0.id == conversation.id }, isArchived: false, isOwned: true,
                                tip: [store.about(conversation), store.statusLine(of: conversation)?.line].compactMap { $0 }.joined(separator: "\n"))
             })
         }

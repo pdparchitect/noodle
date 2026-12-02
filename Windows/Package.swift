@@ -1,4 +1,5 @@
 // swift-tools-version: 6.0
+import Foundation
 import PackageDescription
 
 // Noodle for Windows: a WinUI 3 app over a Noodle Hub, through HubClient (or a store folder, through NoodleCore).
@@ -6,6 +7,8 @@ import PackageDescription
 let bindings = "Bindings/Generated"
 // The generated projections are written for the Swift 5 language mode.
 let generated: [SwiftSetting] = [.swiftLanguageMode(.v5)]
+// The app's icon and version as Windows resources, from generate-resources.ps1.
+let resources = Context.packageDirectory + "/Bindings/Noodle.res"
 
 let package = Package(
     name: "Windows",
@@ -36,9 +39,11 @@ let package = Package(
                 .product(name: "ProductIdentity", package: "Product"),
             ],
             swiftSettings: [.swiftLanguageMode(.v5)],
-            // A window app, without a console, in release builds; debug builds keep the console for print.
+            // A window app, without a console, in release builds; debug builds keep the console for print. Its icon and
+            // version, from generate-resources.ps1, once built.
             linkerSettings: [.unsafeFlags(["-Xlinker", "/SUBSYSTEM:WINDOWS", "-Xlinker", "/ENTRY:mainCRTStartup"],
                                           .when(configuration: .release))]
+                + (FileManager.default.fileExists(atPath: resources) ? [.unsafeFlags(["-Xlinker", resources])] : [])
         ),
     ]
 )

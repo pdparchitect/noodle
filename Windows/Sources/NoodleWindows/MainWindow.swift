@@ -86,6 +86,14 @@ import WinUI
             }
         }
         window.closed.addHandler { [notifier] _, _ in MainActor.assumeIsolated { notifier.remove() } }
+        // The app's icon on its title bar, taskbar button and Alt+Tab.
+        if let handle {
+            for (kind, small) in [(ICON_BIG, false), (ICON_SMALL, true)] {
+                if let icon = Notifier.appIcon(small: small) {
+                    SendMessageW(handle, UINT(WM_SETICON), WPARAM(kind), LPARAM(Int(bitPattern: UnsafeRawPointer(icon))))
+                }
+            }
+        }
         if let hubs = source as? HubSource, !hubs.hasHubs {
             let page = JoinPage(hubs: hubs) { [weak self] in self?.joined() }
             joinPage = page
@@ -299,7 +307,10 @@ import WinUI
         if !chat.isArchived {
             add(chat.isPinned ? "Unpin" : "Pin") { [source] in try await source.setPinned(!chat.isPinned, id) }
         }
-        add(chat.isArchived ? "Unarchive" : "Archive") { [source] in try await source.setArchived(!chat.isArchived, id) }
+        // A bot someone shared is theirs to archive.
+        if chat.isOwned {
+            add(chat.isArchived ? "Unarchive" : "Archive") { [source] in try await source.setArchived(!chat.isArchived, id) }
+        }
         return menu
     }
 
