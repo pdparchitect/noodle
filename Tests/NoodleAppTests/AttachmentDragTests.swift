@@ -122,6 +122,27 @@ final class AttachmentDragTests: XCTestCase {
         XCTAssertThrowsError(try AttachmentDrag.save(fileURL: root, to: root.appendingPathComponent("Folder")))
     }
 
+    @MainActor
+    func testReadOnlyAttachmentExportsWithQuarantineAndOriginalPermissions() async throws {
+        let root = try directory()
+        let source = root.appendingPathComponent("stored-file")
+        let bytes = Data("sample patch".utf8)
+        try bytes.write(to: source)
+        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: source.path)
+
+        let exported = try AttachmentDrag.exportedFile(for: attachment("sample.patch"), fileURL: source,
+                                                       temporaryDirectory: root)
+        let saved = root.appendingPathComponent("Saved.patch")
+        try AttachmentDrag.save(fileURL: source, to: saved)
+
+        for copy in [exported, saved] {
+            XCTAssertEqual(try Data(contentsOf: copy), bytes)
+            let permissions = try FileManager.default.attributesOfItem(atPath: copy.path)[.posixPermissions] as? NSNumber
+            XCTAssertEqual(permissions?.intValue, 0o444)
+            XCTAssertGreaterThan(getxattr(copy.path, "com.apple.quarantine", nil, 0, 0, XATTR_NOFOLLOW), 0)
+        }
+    }
+
     /// Copy on a shader in a conversation: its file, named as it was sent and apart from conversation storage,
     /// with its source under the Metal type, so it pastes into the Background sheet, Finder or another conversation.
     @MainActor func testShaderCopiesAsItsFileWithTheMetalType() throws {

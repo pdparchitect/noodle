@@ -6,8 +6,14 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Added
+
+- **Settings › General** lists every group with a Notifications choice of its own, with where it is kept (This Mac or the Hub's name), and lets you change each one there. **Reset All to Default** puts them all back on the default, on this Mac and on the Hubs you joined. With none, it says "Every group uses the default."
+
 ### Fixed
 
+- A group's own Notifications choice (All Messages, Mentions Only or Muted) is no longer lost when Noodle quits and opens again. A choice now goes only when its group is deleted.
+- Dragging or saving a read-only attachment now marks the exported copy as downloaded before restoring its read-only permissions.
 - Bots on Noodle Server can restart or switch harnesses after a lost connection without getting stuck reporting that the bot is already running.
 
 - A bot's profile shows **Unsuspend** in full instead of cutting it short.

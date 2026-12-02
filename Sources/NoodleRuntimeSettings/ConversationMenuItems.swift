@@ -3,24 +3,35 @@ import NoodleCore
 import NoodleRuntime
 import SwiftUI
 
-/// A group's Notifications choice in its menu, in every app: the default, named after what it is now, or all
-/// messages, mentions only, or muted.
-public struct NotificationsPicker: View {
+/// A group's Notifications choice in its menu, in every app, and in Settings beside its name: the default, named after
+/// what it is now, or all messages, mentions only, or muted.
+public struct NotificationsPicker<Label: View>: View {
     let chosen: Binding<LinkNotifications>
     let defaultIsMentions: Bool
+    let label: Label
 
-    public init(chosen: Binding<LinkNotifications>, defaultIsMentions: Bool) {
+    public init(chosen: Binding<LinkNotifications>, defaultIsMentions: Bool, @ViewBuilder label: () -> Label) {
         self.chosen = chosen
         self.defaultIsMentions = defaultIsMentions
+        self.label = label()
     }
 
     public var body: some View {
-        Picker("Notifications", selection: chosen) {
+        Picker(selection: chosen) {
             Text(defaultIsMentions ? "Default (Mentions Only)" : "Default (All Messages)").tag(LinkNotifications.default)
             Text("All Messages").tag(LinkNotifications.all)
             Text("Mentions Only").tag(LinkNotifications.mentions)
             Text("Muted").tag(LinkNotifications.muted)
+        } label: {
+            label
         }
+    }
+}
+
+public extension NotificationsPicker where Label == Text {
+    /// As a conversation's menu shows it, under Notifications.
+    init(chosen: Binding<LinkNotifications>, defaultIsMentions: Bool) {
+        self.init(chosen: chosen, defaultIsMentions: defaultIsMentions) { Text("Notifications") }
     }
 }
 
