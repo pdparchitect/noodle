@@ -41,6 +41,7 @@ import NoodleRuntime
                 let title = conversation.title(among: store.agents)
                 return ChatRow(id: conversation.id.uuidString, title: title, lastActivity: store.lastMessageDate(of: conversation),
                                picture: store.picture(of: conversation), isUnread: store.unread.contains(conversation.id),
+                               isWorking: false, isPinned: store.pinned.contains { $0.id == conversation.id }, isArchived: false,
                                tip: [store.about(conversation), store.statusLine(of: conversation)?.line].compactMap { $0 }.joined(separator: "\n"))
             })
         }
@@ -68,14 +69,17 @@ import NoodleRuntime
                              ShownReaction(emoji: group.emoji, count: group.reactions.count, isMine: group.isMine,
                                            names: group.reactions.map { store.authorName($0.author) }.joined(separator: ", "))
                          },
-                         delivery: message.author == .user ? message.delivery.title : nil, canReact: false)
+                         delivery: message.author == .user ? message.delivery.title : nil, canReact: false,
+                         canTryAgain: false, canDiscard: false)
         }
         return ShownChat(id: id, title: conversation.title(among: store.agents), detail: store.detail(of: conversation) ?? "",
                          status: store.statusLine(of: conversation).map { ShownChat.Status(line: $0.line, isStale: $0.isStale) },
-                         unavailable: store.composerUnavailableReason(for: conversation), messages: Array(messages), hasEarlier: first > 0)
+                         unavailable: store.composerUnavailableReason(for: conversation), messages: Array(messages), hasEarlier: first > 0,
+                         isWorking: false, canStop: false)
     }
 
     func show(_ id: String?) {}
+    var isOnScreen = true
 
     func loadEarlier(_ id: String) async throws {
         guard let store, let conversation = UUID(uuidString: id).flatMap(store.conversation(withID:)) else { return }
@@ -86,14 +90,26 @@ import NoodleRuntime
     }
 
     /// Saves the message, then reads the store again, which can move its conversation up the list.
-    func send(_ text: String, to id: String) async throws {
+    func send(_ text: String, files: [URL], to id: String, interrupt: Bool) async throws {
         guard let store, let conversation = UUID(uuidString: id).flatMap(store.conversation(withID:)) else { return }
+        guard files.isEmpty else { throw CocoaError(.featureUnsupported) }
         _ = try store.send(text, to: conversation)
         load()
         changed?()
     }
 
     var reactions: [String] { [] }
+
+    // What a store read directly does not do: nothing goes undelivered, no bot runs, and the store is not reorganized.
+    func tryAgain(_ message: UUID, in id: String) async {}
+    func discard(_ message: UUID, in id: String) {}
+    func stop(_ id: String) async throws {}
+    var archived: [ChatRow] { [] }
+    var canOrganize: Bool { false }
+    func setPinned(_ pinned: Bool, _ id: String) async throws {}
+    func setArchived(_ archived: Bool, _ id: String) async throws {}
+    var unreadCount: Int { store?.unread.count ?? 0 }
+    var onReply: ((Reply) -> Void)?
 
     func toggleReaction(_ emoji: String, on message: UUID, in id: String) async throws {}
 

@@ -24,10 +24,12 @@ import WinUI
             Task { @MainActor in
                 guard let url = try? await file() else { return }
                 holder.children.clear()
+                // Inside a Grid, as Image has no Swift projection.
                 holder.children.append(Xaml.load("""
-                <Image xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-                       Source="\(MessageText.escaped(url.absoluteString))" MaxHeight="240" MaxWidth="360" Stretch="Uniform"
-                       AutomationProperties.Name="\(name)"/>
+                <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
+                  <Image Source="\(MessageText.escaped(url.absoluteString))" MaxHeight="240" MaxWidth="360" Stretch="Uniform"
+                         AutomationProperties.Name="\(name)"/>
+                </Grid>
                 """) as! UIElement)
             }
             return holder

@@ -17,7 +17,11 @@ import WinUI
     private let conversation: ConversationPane
     private var joinPage: JoinPage?
     private var sections: [ChatSection] = []
+    private var archived: [ChatRow] = []
     private var selection: String?
+    private var archivedItem: NavigationViewItem?
+    private let notifier = Notifier()
+    private var badgeCount = 0
 
     init(source: ChatSource) {
         self.source = source
@@ -38,6 +42,18 @@ import WinUI
             MainActor.assumeIsolated { self?.select(item.conversationID) }
         }
         source.changed = { [weak self] in self?.refresh() }
+        window.activated.addHandler { [weak self] _, args in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.source.isOnScreen = args?.windowActivationState != .deactivated
+            }
+        }
+        conversation.pickFiles = { [window] in await Self.pickFiles(for: window) }
+        source.onReply = { [weak self] reply in
+            guard let self, !(Keyboard.isAppInFront && reply.chat == self.selection) else { return }
+            self.notifier.post(reply)
+        }
+        notifier.opened = { [weak self] chat in self?.open(chat) }
         if let hubs = source as? HubSource, !hubs.hasHubs {
             let page = JoinPage(hubs: hubs) { [weak self] in self?.joined() }
             joinPage = page
@@ -49,6 +65,24 @@ import WinUI
     }
 
     func activate() { try? window.activate() }
+
+    /// Brings the window forward on the conversation a notification was about.
+    private func open(_ chat: String) {
+        try? window.activate()
+        guard chat != selection else { return }
+        selection = nil
+        select(chat)
+        fillPane()
+    }
+
+    /// Windows App SDK's own picker, which an app without a package can use given its window.
+    private static func pickFiles(for window: Window) async -> [URL] {
+        guard let id = window.appWindow?.id else { return [] }
+        let picker = FileOpenPicker(id)
+        picker.fileTypeFilter.append("*")
+        guard let picked = try? await picker.pickMultipleFilesAsync().get() else { return [] }
+        return (0..<picked.size).compactMap { picked.getAt($0)?.path }.map { URL(fileURLWithPath: $0) }
+    }
 
     /// Off the join page, onto the Hub's bots and groups.
     private func joined() {
@@ -62,14 +96,22 @@ import WinUI
     /// Draws what changed: the sidebar when its rows did, and the conversation on screen.
     private func refresh() {
         guard joinPage == nil else { return }
-        let sections = source.sections
-        if sections != self.sections {
+        // Windows does not always say when the window goes to the background, such as when it is minimized.
+        source.isOnScreen = Keyboard.isAppInFront
+        let sections = source.sections, archived = source.archived
+        if sections != self.sections || archived != self.archived {
             self.sections = sections
+            self.archived = archived
             fillPane()
+        }
+        let unread = source.unreadCount
+        if unread != badgeCount {
+            badgeCount = unread
+            notifier.setBadge(unread)
         }
         if let selection, let chat = source.chat(selection) {
             conversation.show(chat)
-        } else if sections.isEmpty {
+        } else if sections.isEmpty && archived.isEmpty {
             selection = nil
             source.show(nil)
             let empty = source.emptyState
@@ -87,6 +129,7 @@ import WinUI
     /// The sidebar again, keeping the conversation on screen selected, or the first when it is gone.
     private func fillPane() {
         let items = navigation.menuItems!
+        let archivedWasOpen = archivedItem?.isExpanded == true
         items.clear()
         var first: (String, NavigationViewItem)?, selected: NavigationViewItem?
         for section in sections {
@@ -99,6 +142,24 @@ import WinUI
                 if row.id == selection { selected = item }
                 items.append(item)
             }
+        }
+        // Archived bots and groups last, folded away until opened.
+        if !archived.isEmpty {
+            let parent = NavigationViewItem()
+            parent.content = "Archived"
+            parent.selectsOnInvoked = false
+            parent.icon = Xaml.load(#"<FontIcon xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Glyph="&#xE7B8;"/>"#) as? IconElement
+            for row in archived {
+                let item = item(for: row)
+                if row.id == selection { selected = item }
+                parent.menuItems.append(item)
+            }
+            archivedItem = parent
+            items.append(parent)
+            // Open while it was, or while it holds the conversation on screen; set once it is in the list.
+            parent.isExpanded = archivedWasOpen || archived.contains { $0.id == selection }
+        } else {
+            archivedItem = nil
         }
         if let selected {
             navigation.selectedItem = selected
@@ -121,8 +182,31 @@ import WinUI
         // The bot's picture, or for a group the People glyph on a gradient, before the name.
         (Xaml.find(row, "Picture") as Grid).children.append(BotAvatar.element(chat.picture, name: chat.title, size: 24))
         if chat.isUnread { item.infoBadge = InfoBadge() }
+        (Xaml.find(row, "Working") as Grid).visibility = chat.isWorking ? .visible : .collapsed
+        if source.canOrganize { item.contextFlyout = menu(for: chat) }
         if !chat.tip.isEmpty { try? ToolTipService.setToolTip(item, chat.tip) }
         return item
+    }
+
+    /// Pin or Unpin, then Archive or Unarchive, as the Mac's sidebar offers them.
+    private func menu(for chat: ChatRow) -> MenuFlyout {
+        let menu = MenuFlyout()
+        func add(_ title: String, _ work: @escaping @MainActor () async throws -> Void) {
+            let item = MenuFlyoutItem()
+            item.text = title
+            item.click.addHandler { [weak self] _, _ in
+                Task { @MainActor in
+                    do { try await work() } catch { self?.conversation.showFailure(error.localizedDescription) }
+                }
+            }
+            menu.items.append(item)
+        }
+        let id = chat.id
+        if !chat.isArchived {
+            add(chat.isPinned ? "Unpin" : "Pin") { [source] in try await source.setPinned(!chat.isPinned, id) }
+        }
+        add(chat.isArchived ? "Unarchive" : "Archive") { [source] in try await source.setArchived(!chat.isArchived, id) }
+        return menu
     }
 
     private static let row = """
@@ -132,10 +216,14 @@ import WinUI
         <ColumnDefinition Width="Auto"/>
         <ColumnDefinition Width="*"/>
         <ColumnDefinition Width="Auto"/>
+        <ColumnDefinition Width="Auto"/>
       </Grid.ColumnDefinitions>
       <Grid x:Name="Picture" Width="24" Height="24" VerticalAlignment="Center"/>
       <TextBlock x:Name="Title" Grid.Column="1" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-      <TextBlock x:Name="Time" Grid.Column="2" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center"
+      <Grid x:Name="Working" Grid.Column="2" VerticalAlignment="Center" Visibility="Collapsed">
+        <ProgressRing IsActive="True" Width="14" Height="14" AutomationProperties.Name="Working"/>
+      </Grid>
+      <TextBlock x:Name="Time" Grid.Column="3" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center"
                  Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
     </Grid>
     """

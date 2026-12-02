@@ -6,24 +6,52 @@ import WinAppSDK
 import WindowsFoundation
 import WinUI
 
-/// A conversation: its name, its messages in a ListView with earlier ones a click away, and a composer that keeps
-/// each conversation's unsent words. Drawn again whenever its source says something changed.
+/// A conversation: its name and what its bot is doing, its messages in a ListView with earlier ones a click away,
+/// and a composer that keeps each conversation's unsent words and files. Changes update only the rows they touch,
+/// and the list follows new messages only while it is scrolled to the end.
 @MainActor final class ConversationPane {
     let root: Grid
+    /// Asks the person for files to attach, with the window's own picker.
+    var pickFiles: (() async -> [URL])?
     private let source: ChatSource
     private let title: TextBlock
     private let detail: TextBlock
     /// What the bot says it is doing.
     private let status: TextBlock
+    private let working: Grid
+    private let stopButton: Button
     private let messages: ListView
-    /// The composer and Send, hidden while no conversation is shown.
+    /// The composer and its buttons, hidden while no conversation is shown.
     private let composerBar: Grid
     private let composer: TextBox
+    private let pendingFiles: StackPanel
+    private let attach: Button
+    private let sendNow: Button
     private let send: Button
     private var shown: ShownChat?
+    /// What the list shows, row for row.
+    private var rows: [Row] = []
     private var drafts: [String: ConversationDrafts.Draft] = [:]
-    /// Why the last send or reaction failed, until the next conversation is shown.
+    private var files: [String: [URL]] = [:]
+    /// Why the last action failed, until the next conversation is shown.
     private var problem: String?
+    /// Set when the person sent something, so the list goes to it whatever was on screen.
+    private var followsNext = false
+
+    /// A row of the list: the button for earlier messages, a time caption, or a message.
+    private enum Row: Equatable {
+        case earlier(UUID?)
+        case caption(UUID, String)
+        case message(ShownMessage)
+
+        var key: String {
+            switch self {
+            case .earlier: "earlier"
+            case .caption(let id, _): "caption-\(id)"
+            case .message(let message): "message-\(message.id)"
+            }
+        }
+    }
 
     init(source: ChatSource) {
         self.source = source
@@ -31,19 +59,68 @@ import WinUI
         title = Xaml.find(root, "Title")
         detail = Xaml.find(root, "Detail")
         status = Xaml.find(root, "Status")
+        working = Xaml.find(root, "Working")
+        stopButton = Xaml.find(root, "Stop")
         messages = Xaml.find(root, "Messages")
         composerBar = Xaml.find(root, "ComposerBar")
         composer = Xaml.find(root, "Composer")
+        pendingFiles = Xaml.find(root, "PendingFiles")
+        attach = Xaml.find(root, "Attach")
+        sendNow = Xaml.find(root, "SendNow")
         send = Xaml.find(root, "Send")
         composer.textChanged.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.draftChanged() } }
-        send.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.sendDraft() } }
+        send.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.sendDraft(interrupt: false) } }
+        sendNow.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.sendDraft(interrupt: true) } }
+        attach.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.chooseFiles() } }
+        stopButton.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.stopBot() } }
+        // Ctrl+. stops the bot, as Command-period does on the Mac. Seen before the composer takes the key; a
+        // KeyboardAccelerator cannot name the period key.
+        root.previewKeyDown.addHandler { [weak self] _, args in
+            MainActor.assumeIsolated {
+                guard let self, let args, args.key.rawValue == 190, Keyboard.isControlDown,
+                      self.stopButton.visibility == .visible else { return }
+                args.handled = true
+                self.stopBot()
+            }
+        }
+        // Pasting files attaches them; text pastes as text.
+        composer.paste.addHandler { [weak self] _, args in
+            MainActor.assumeIsolated {
+                guard let self, self.shown != nil, let pasted = Clipboard.files(), !pasted.isEmpty else { return }
+                args?.handled = true
+                self.attachFiles(pasted)
+            }
+        }
+        // Files dropped anywhere on the conversation are attached.
+        root.allowDrop = true
+        root.dragOver.addHandler { [weak self] _, args in
+            MainActor.assumeIsolated {
+                guard let args, self?.composer.isEnabled == true else { return }
+                args.acceptedOperation = .copy
+            }
+        }
+        root.drop.addHandler { [weak self] _, args in
+            MainActor.assumeIsolated {
+                guard let args, let view = args.dataView else { return }
+                let deferral = try? args.getDeferral()
+                Task { @MainActor in
+                    defer { try? deferral?.complete() }
+                    guard let items = try? await view.getStorageItemsAsync().get() else { return }
+                    var dropped: [URL] = []
+                    for index in 0..<items.size {
+                        if let path = items.getAt(index)?.path, !path.isEmpty { dropped.append(URL(fileURLWithPath: path)) }
+                    }
+                    self?.attachFiles(dropped)
+                }
+            }
+        }
     }
 
-    /// Shows the conversation, or draws it again after a change: only what changed, and down to the newest message
-    /// when one arrived or the conversation is new here.
+    /// Shows the conversation, or draws it again after a change: only what changed.
     func show(_ chat: ShownChat) {
         let before = shown
-        if before?.id != chat.id { problem = nil }
+        let isNew = before?.id != chat.id
+        if isNew { problem = nil }
         shown = chat
         title.text = chat.title
         detail.text = problem ?? chat.detail
@@ -55,38 +132,110 @@ import WinUI
         } else {
             status.visibility = .collapsed
         }
+        working.visibility = chat.isWorking ? .visible : .collapsed
+        stopButton.visibility = chat.canStop ? .visible : .collapsed
         composer.isEnabled = chat.unavailable == nil
+        attach.isEnabled = composer.isEnabled
         composer.placeholderText = chat.unavailable ?? "Message \(chat.title)"
         let draft = drafts[chat.id]?.text ?? ""
-        if before?.id != chat.id, composer.text != draft { composer.text = draft }
+        if isNew, composer.text != draft { composer.text = draft }
+        if isNew { showFiles() }
         draftChanged()
-        guard before?.id != chat.id || before?.messages != chat.messages || before?.hasEarlier != chat.hasEarlier else { return }
-        showMessages(scrollingToEnd: before?.id != chat.id || before?.messages.last?.id != chat.messages.last?.id)
+        guard isNew || before?.messages != chat.messages || before?.hasEarlier != chat.hasEarlier else { return }
+        let follows = isNew || followsNext || isAtEnd
+        followsNext = false
+        if isNew {
+            rows = []
+            messages.items.clear()
+        }
+        update(to: Self.rows(of: chat))
+        if follows { scrollToEnd() }
     }
 
     func showProblem(_ problem: String, detail: String) {
         shown = nil
+        rows = []
         title.text = problem
         self.detail.text = detail
         status.visibility = .collapsed
+        working.visibility = .collapsed
+        stopButton.visibility = .collapsed
         messages.items.clear()
         composer.isEnabled = false
         send.isEnabled = false
         composerBar.visibility = .collapsed
     }
 
-    private func showMessages(scrollingToEnd: Bool) {
-        guard let chat = shown else { return }
-        let items = messages.items!
-        items.clear()
-        if chat.hasEarlier { items.append(earlierMessages(in: chat.id)) }
+    // MARK: The list
+
+    private static func rows(of chat: ShownChat) -> [Row] {
+        var rows: [Row] = chat.hasEarlier ? [.earlier(chat.messages.first?.id)] : []
         for (index, message) in chat.messages.enumerated() {
             if let caption = TranscriptTimestamp.caption(for: message.createdAt, after: index > 0 ? chat.messages[index - 1].createdAt : nil) {
-                items.append(notice(caption))
+                rows.append(.caption(message.id, caption))
             }
-            items.append(message.isNotice ? notice(message.body) : row(for: message, in: chat.id))
+            rows.append(.message(message))
         }
-        if scrollingToEnd, items.size > 0 { try? messages.scrollIntoView(items.getAt(items.size - 1)) }
+        return rows
+    }
+
+    /// Brings the list to `new` by inserting, replacing and removing rows, so the rest keep their place on screen.
+    private func update(to new: [Row]) {
+        guard let chat = shown, let list = messages.items else { return }
+        var index = 0
+        for row in new {
+            if index < rows.count, rows[index].key == row.key {
+                if rows[index] != row { list.setAt(UInt32(index), element(for: row, in: chat.id)) }
+            } else if let found = rows[index...].firstIndex(where: { $0.key == row.key }) {
+                // Rows before it went away.
+                for _ in index..<found { list.removeAt(UInt32(index)) }
+                rows.removeSubrange(index..<found)
+                if rows[index] != row { list.setAt(UInt32(index), element(for: row, in: chat.id)) }
+            } else {
+                list.insertAt(UInt32(index), element(for: row, in: chat.id))
+                rows.insert(row, at: index)
+            }
+            rows[index] = row
+            index += 1
+        }
+        while rows.count > new.count {
+            list.removeAt(UInt32(new.count))
+            rows.removeLast()
+        }
+    }
+
+    private func element(for row: Row, in id: String) -> UIElement {
+        switch row {
+        case .earlier: earlierMessages(in: id)
+        case .caption(_, let text): notice(text)
+        case .message(let message): message.isNotice ? notice(message.body) : self.row(for: message, in: id)
+        }
+    }
+
+    /// The ListView's own scroller, from its template.
+    private var scroller: ScrollViewer? { Self.scroller(in: messages) }
+
+    private static func scroller(in element: DependencyObject) -> ScrollViewer? {
+        if let scroller = element as? ScrollViewer { return scroller }
+        let count = (try? VisualTreeHelper.getChildrenCount(element)) ?? 0
+        for index in 0..<max(0, count) {
+            if let child = try? VisualTreeHelper.getChild(element, index), let found = scroller(in: child) { return found }
+        }
+        return nil
+    }
+
+    /// Scrolled to the newest message, or near enough.
+    private var isAtEnd: Bool {
+        guard let scroller else { return true }
+        return scroller.verticalOffset >= scroller.scrollableHeight - 48
+    }
+
+    /// To the very end, once the rows just changed are measured, so a row that grew is shown whole.
+    private func scrollToEnd() {
+        guard let list = messages.items, list.size > 0 else { return }
+        try? messages.scrollIntoView(list.getAt(list.size - 1))
+        try? messages.updateLayout()
+        if let scroller { _ = try? scroller.changeView(nil, scroller.scrollableHeight, nil) }
     }
 
     private func earlierMessages(in id: String) -> UIElement {
@@ -100,18 +249,85 @@ import WinUI
         return button
     }
 
+    // MARK: Composing
+
     private func draftChanged() {
         guard let chat = shown else { return }
         drafts[chat.id, default: .init()].text = composer.text
-        send.isEnabled = composer.isEnabled && drafts[chat.id]?.canSend == true
+        let canSend = composer.isEnabled && (drafts[chat.id]?.canSend == true || files[chat.id]?.isEmpty == false)
+        send.isEnabled = canSend
+        sendNow.visibility = chat.isWorking ? .visible : .collapsed
+        sendNow.isEnabled = canSend
     }
 
-    /// The message shows at once; the Hub's answer, or a failure to deliver it, shows under it.
-    private func sendDraft() {
-        guard let chat = shown, let draft = drafts[chat.id], draft.canSend else { return }
+    private func chooseFiles() {
+        Task { @MainActor in
+            guard let picked = await pickFiles?(), !picked.isEmpty else { return }
+            attachFiles(picked)
+        }
+    }
+
+    private func attachFiles(_ urls: [URL]) {
+        guard let chat = shown, composer.isEnabled else { return }
+        // Folders cannot be sent; only files.
+        let picked = urls.filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) != true }
+        files[chat.id, default: []].append(contentsOf: picked.filter { !(files[chat.id] ?? []).contains($0) })
+        showFiles()
+        draftChanged()
+    }
+
+    /// The files waiting to go with the next message, each with a button that takes it out.
+    private func showFiles() {
+        pendingFiles.children.clear()
+        let waiting = shown.flatMap { files[$0.id] } ?? []
+        pendingFiles.visibility = waiting.isEmpty ? .collapsed : .visible
+        for file in waiting {
+            let name = MessageText.escaped(file.lastPathComponent)
+            let chip = Xaml.load("""
+            <Button xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Padding="8,4"
+                    ToolTipService.ToolTip="Remove \(name)" AutomationProperties.Name="Remove \(name)">
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <FontIcon Glyph="&#xE8A5;" FontSize="14"/>
+                <TextBlock Text="\(name)" MaxWidth="220" TextTrimming="CharacterEllipsis"/>
+                <FontIcon Glyph="&#xE711;" FontSize="10" VerticalAlignment="Center"/>
+              </StackPanel>
+            </Button>
+            """) as! Button
+            chip.click.addHandler { [weak self] _, _ in
+                MainActor.assumeIsolated {
+                    guard let self, let chat = self.shown else { return }
+                    self.files[chat.id]?.removeAll { $0 == file }
+                    self.showFiles()
+                    self.draftChanged()
+                }
+            }
+            pendingFiles.children.append(chip)
+        }
+    }
+
+    /// The message shows at once; the Hub's answer, or a failure to deliver it, shows under it. Send Immediately
+    /// ends the bot's turn so it reads the message now.
+    private func sendDraft(interrupt: Bool) {
+        guard let chat = shown else { return }
+        let text = drafts[chat.id]?.text ?? "", attached = files[chat.id] ?? []
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attached.isEmpty else { return }
         drafts[chat.id] = nil
+        files[chat.id] = nil
         composer.text = ""
-        perform { [source] in try await source.send(draft.text, to: chat.id) }
+        showFiles()
+        followsNext = true
+        perform { [source] in try await source.send(text, files: attached, to: chat.id, interrupt: interrupt) }
+    }
+
+    private func stopBot() {
+        guard let chat = shown, chat.canStop else { return }
+        perform { [source] in try await source.stop(chat.id) }
+    }
+
+    /// Says under the conversation's name why something the person asked for failed.
+    func showFailure(_ text: String) {
+        problem = text
+        detail.text = text
     }
 
     /// Runs what the person asked for, saying under the conversation's name why it failed, if it did.
@@ -120,11 +336,12 @@ import WinUI
             do {
                 try await work()
             } catch {
-                problem = error.localizedDescription
-                detail.text = error.localizedDescription
+                showFailure(error.localizedDescription)
             }
         }
     }
+
+    // MARK: Messages
 
     private func row(for message: ShownMessage, in id: String) -> UIElement {
         let row = Xaml.load(Self.messageRow) as! Grid
@@ -150,9 +367,14 @@ import WinUI
             }
             list.visibility = .visible
         }
-        // Right-click, or Shift+F10, offers the reactions.
+        // Right-click, or Shift+F10: Copy, then the reactions.
+        let menu = MenuFlyout()
+        let copy = MenuFlyoutItem()
+        copy.text = "Copy"
+        copy.click.addHandler { _, _ in Clipboard.copy(message.body) }
+        menu.items.append(copy)
         if canReact {
-            let menu = MenuFlyout()
+            menu.items.append(MenuFlyoutSeparator())
             for emoji in source.reactions {
                 let item = MenuFlyoutItem()
                 let mine = message.reactions.contains { $0.emoji == emoji && $0.isMine }
@@ -160,12 +382,22 @@ import WinUI
                 item.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.react(emoji, on: message.id, in: id) } }
                 menu.items.append(item)
             }
-            row.contextFlyout = menu
         }
+        row.contextFlyout = menu
         if let delivery = message.delivery {
             let label: TextBlock = Xaml.find(row, "Delivery")
             label.text = delivery
             label.visibility = .visible
+        }
+        if message.canTryAgain || message.canDiscard {
+            (Xaml.find(row, "Unsent") as StackPanel).visibility = .visible
+            let tryAgain: Button = Xaml.find(row, "TryAgain"), discard: Button = Xaml.find(row, "Discard")
+            tryAgain.visibility = message.canTryAgain ? .visible : .collapsed
+            discard.visibility = message.canDiscard ? .visible : .collapsed
+            tryAgain.click.addHandler { [weak self] _, _ in
+                MainActor.assumeIsolated { self?.perform { [source = self?.source] in await source?.tryAgain(message.id, in: id) } }
+            }
+            discard.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.source.discard(message.id, in: id) } }
         }
         return row
     }
@@ -188,22 +420,55 @@ import WinUI
         <RowDefinition Height="*"/>
         <RowDefinition Height="Auto"/>
       </Grid.RowDefinitions>
-      <StackPanel Padding="24,16,24,8" Spacing="2">
-        <TextBlock x:Name="Title" Style="{StaticResource SubtitleTextBlockStyle}" TextTrimming="CharacterEllipsis"/>
-        <TextBlock x:Name="Detail" Style="{StaticResource CaptionTextBlockStyle}"
-                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
-        <TextBlock x:Name="Status" Style="{StaticResource CaptionTextBlockStyle}" Visibility="Collapsed"
-                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
-      </StackPanel>
-      <ListView x:Name="Messages" Grid.Row="1" SelectionMode="None" Padding="8,0,8,8"/>
-      <Grid x:Name="ComposerBar" Grid.Row="2" Padding="24,8,24,20" ColumnSpacing="8" Visibility="Collapsed">
+      <Grid Padding="24,16,24,8" ColumnSpacing="12">
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="*"/>
           <ColumnDefinition Width="Auto"/>
+          <ColumnDefinition Width="Auto"/>
         </Grid.ColumnDefinitions>
-        <TextBox x:Name="Composer" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="160"/>
-        <Button x:Name="Send" Grid.Column="1" Style="{StaticResource AccentButtonStyle}" VerticalAlignment="Bottom" IsEnabled="False"
-                ToolTipService.ToolTip="Send" AutomationProperties.Name="Send">
+        <StackPanel Spacing="2">
+          <TextBlock x:Name="Title" Style="{StaticResource SubtitleTextBlockStyle}" TextTrimming="CharacterEllipsis"/>
+          <TextBlock x:Name="Detail" Style="{StaticResource CaptionTextBlockStyle}"
+                     Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
+          <TextBlock x:Name="Status" Style="{StaticResource CaptionTextBlockStyle}" Visibility="Collapsed"
+                     Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
+        </StackPanel>
+        <Grid x:Name="Working" Grid.Column="1" VerticalAlignment="Center" Visibility="Collapsed">
+          <ProgressRing IsActive="True" Width="20" Height="20" AutomationProperties.Name="Working"/>
+        </Grid>
+        <Button x:Name="Stop" Grid.Column="2" VerticalAlignment="Center" Visibility="Collapsed"
+                ToolTipService.ToolTip="Stop (Ctrl+.)" AutomationProperties.Name="Stop">
+          <StackPanel Orientation="Horizontal" Spacing="6">
+            <FontIcon Glyph="&#xE71A;" FontSize="14"/>
+            <TextBlock Text="Stop"/>
+          </StackPanel>
+        </Button>
+      </Grid>
+      <ListView x:Name="Messages" Grid.Row="1" SelectionMode="None" Padding="8,0,8,8"/>
+      <Grid x:Name="ComposerBar" Grid.Row="2" Padding="24,8,24,20" ColumnSpacing="8" RowSpacing="8" Visibility="Collapsed">
+        <Grid.RowDefinitions>
+          <RowDefinition Height="Auto"/>
+          <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto"/>
+          <ColumnDefinition Width="*"/>
+          <ColumnDefinition Width="Auto"/>
+          <ColumnDefinition Width="Auto"/>
+        </Grid.ColumnDefinitions>
+        <StackPanel x:Name="PendingFiles" Grid.ColumnSpan="4" Orientation="Horizontal" Spacing="6" Visibility="Collapsed"/>
+        <Button x:Name="Attach" Grid.Row="1" VerticalAlignment="Bottom" ToolTipService.ToolTip="Attach Files…"
+                AutomationProperties.Name="Attach Files">
+          <FontIcon Glyph="&#xE723;" FontSize="16"/>
+        </Button>
+        <TextBox x:Name="Composer" Grid.Row="1" Grid.Column="1" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="160"/>
+        <Button x:Name="SendNow" Grid.Row="1" Grid.Column="2" VerticalAlignment="Bottom" Visibility="Collapsed" IsEnabled="False"
+                ToolTipService.ToolTip="Send Immediately: the bot stops what it is doing and reads this now"
+                AutomationProperties.Name="Send Immediately">
+          <FontIcon Glyph="&#xE945;" FontSize="16"/>
+        </Button>
+        <Button x:Name="Send" Grid.Row="1" Grid.Column="3" Style="{StaticResource AccentButtonStyle}" VerticalAlignment="Bottom"
+                IsEnabled="False" ToolTipService.ToolTip="Send" AutomationProperties.Name="Send">
           <FontIcon Glyph="&#xE724;" FontSize="16"/>
         </Button>
       </Grid>
@@ -212,7 +477,7 @@ import WinUI
 
     private static let messageRow = """
     <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-          xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" ColumnSpacing="12" Padding="0,8">
+          xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" ColumnSpacing="12" Padding="0,8" Background="Transparent">
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="Auto"/>
         <ColumnDefinition Width="*"/>
@@ -229,6 +494,10 @@ import WinUI
         <StackPanel x:Name="Reactions" Orientation="Horizontal" Spacing="4" Margin="0,6,0,0" Visibility="Collapsed"/>
         <TextBlock x:Name="Delivery" Style="{StaticResource CaptionTextBlockStyle}" Visibility="Collapsed"
                    Foreground="{ThemeResource TextFillColorTertiaryBrush}"/>
+        <StackPanel x:Name="Unsent" Orientation="Horizontal" Spacing="8" Margin="0,4,0,0" Visibility="Collapsed">
+          <Button x:Name="TryAgain" Content="Try Again" Padding="10,2"/>
+          <Button x:Name="Discard" Content="Discard" Padding="10,2"/>
+        </StackPanel>
       </StackPanel>
     </Grid>
     """

@@ -11,16 +11,42 @@ import Foundation
     func chat(_ id: String) -> ShownChat?
     /// What the window says while there is no bot or group to show.
     var emptyState: (title: String, detail: String) { get }
-    /// The conversation on screen, which loads first and is marked read as it comes.
+    /// The conversation on screen, which loads first and is marked read as it comes while `isOnScreen`.
     func show(_ id: String?)
+    /// Whether the window is in the foreground, so what it shows is being read.
+    var isOnScreen: Bool { get set }
     func loadEarlier(_ id: String) async throws
-    func send(_ text: String, to id: String) async throws
+    /// Sends words and files; `interrupt` ends the bot's turn so it reads them at once.
+    func send(_ text: String, files: [URL], to id: String, interrupt: Bool) async throws
+    /// Tries a message that was not delivered again, or takes it back.
+    func tryAgain(_ message: UUID, in id: String) async
+    func discard(_ message: UUID, in id: String)
+    /// Ends the turn the conversation's bot is working on.
+    func stop(_ id: String) async throws
     /// The reactions offered on a message; none where they cannot be changed.
     var reactions: [String] { get }
     /// Adds the person's reaction, or takes it back.
     func toggleReaction(_ emoji: String, on message: UUID, in id: String) async throws
     /// A local copy of the attachment, fetched first if need be.
     func file(of attachment: ShownAttachment, in id: String) async throws -> URL
+    /// Archived bots and groups, listed apart.
+    var archived: [ChatRow] { get }
+    /// Whether bots and groups can be pinned and archived here.
+    var canOrganize: Bool { get }
+    func setPinned(_ pinned: Bool, _ id: String) async throws
+    func setArchived(_ archived: Bool, _ id: String) async throws
+    /// How many bots and groups have unread replies.
+    var unreadCount: Int { get }
+    /// Called with each reply that should notify the person, as it arrives.
+    var onReply: ((Reply) -> Void)? { get set }
+}
+
+/// A reply to tell the person about: where it is, who wrote it and what it says.
+struct Reply {
+    let chat: String
+    let title: String
+    let author: String
+    let body: String
 }
 
 /// A picture beside a name: a bot's own image or symbol, a group's, or a person's initials.
@@ -42,6 +68,9 @@ struct ChatRow: Equatable {
     let lastActivity: Date
     let picture: Picture
     let isUnread: Bool
+    let isWorking: Bool
+    let isPinned: Bool
+    let isArchived: Bool
     /// What it is for and what it is doing, for its tooltip.
     let tip: String
 }
@@ -63,6 +92,9 @@ struct ShownChat: Equatable {
     let messages: [ShownMessage]
     /// Whether earlier messages wait to be loaded.
     let hasEarlier: Bool
+    /// The bot is working on a turn; `canStop` when the Hub can end it.
+    let isWorking: Bool
+    let canStop: Bool
 }
 
 struct ShownMessage: Equatable {
@@ -79,6 +111,9 @@ struct ShownMessage: Equatable {
     /// How far the person's own message got, if there is anything to say.
     let delivery: String?
     let canReact: Bool
+    /// Not delivered: it can be tried again while it is the newest, and taken back.
+    let canTryAgain: Bool
+    let canDiscard: Bool
 }
 
 struct ShownAttachment: Equatable {

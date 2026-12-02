@@ -38,6 +38,7 @@ import Observation
         guard running == nil else { return }
         let hubs = hubs
         running = Task { await hubs.run() }
+        announceReplies()
         track()
     }
 
@@ -55,6 +56,7 @@ import Observation
     private func track() {
         withObservationTracking {
             _ = sections
+            _ = archived
             _ = hubs.chats.map { ($0.isLoaded, $0.isConnected, $0.error) }
             if let shown { _ = chat(shown) }
         } onChange: { [weak self] in
@@ -69,13 +71,19 @@ import Observation
             try? await Task.sleep(for: .milliseconds(30))
             changeScheduled = false
             track()
+            announceReplies()
             changed?()
             markShownRead()
         }
     }
 
+    /// While the window is in the background, the conversation on screen is not read; it is once the window is back.
+    var isOnScreen = true {
+        didSet { if isOnScreen && !oldValue { markShownRead() } }
+    }
+
     private func markShownRead() {
-        guard let row = shown.flatMap(row), row.chats.isUnread(row.thread) else { return }
+        guard isOnScreen, let row = shown.flatMap(row), row.chats.isUnread(row.thread) else { return }
         row.chats.markRead(row.thread)
     }
 
@@ -83,7 +91,15 @@ import Observation
 
     static func id(_ key: HubList.Row.Key) -> String { "\(UInt(bitPattern: key.hub.hashValue))/\(key.thread)" }
 
-    private func row(_ id: String) -> HubList.Row? { hubs.rows.first { Self.id($0.id) == id } }
+    /// A bot or group listed or archived.
+    private func row(_ id: String) -> HubList.Row? {
+        for chats in hubs.chats {
+            for thread in chats.threads where Self.id(HubList.Row(chats: chats, thread: thread).id) == id {
+                return HubList.Row(chats: chats, thread: thread)
+            }
+        }
+        return nil
+    }
 
     /// Pinned first, then bots and groups, each newest first, across every Hub.
     var sections: [ChatSection] {
@@ -97,7 +113,9 @@ import Observation
     private func chatRow(_ row: HubList.Row) -> ChatRow {
         let tip = [row.thread.about, row.thread.bot?.activity].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
         return ChatRow(id: Self.id(row.id), title: row.thread.name, lastActivity: row.chats.recency(of: row.thread),
-                       picture: picture(of: row.thread), isUnread: row.chats.countsAsUnread(row.thread), tip: tip)
+                       picture: picture(of: row.thread), isUnread: row.chats.countsAsUnread(row.thread),
+                       isWorking: row.thread.bot?.isWorking == true, isPinned: row.thread.pinnedAt != nil,
+                       isArchived: row.thread.isArchived, tip: tip)
     }
 
     private func picture(of thread: HubThread) -> Picture {
@@ -137,9 +155,10 @@ import Observation
             status = ShownChat.Status(line: "Reconnecting to \(chats.hubName)…", isStale: true)
         }
         let messages = chats.messages(of: thread).map { message(for: $0, in: row) }
+        let working = thread.bot?.isWorking == true
         return ShownChat(id: id, title: thread.name, detail: detail, status: status,
                          unavailable: chats.composerUnavailableReason(for: thread), messages: messages,
-                         hasEarlier: chats.hasEarlier(thread))
+                         hasEarlier: chats.hasEarlier(thread), isWorking: working, canStop: working && chats.stopsBots)
     }
 
     private func message(for message: LinkMessage, in row: HubList.Row) -> ShownMessage {
@@ -165,7 +184,9 @@ import Observation
         return ShownMessage(id: message.id, author: author, picture: picture, createdAt: message.createdAt, body: message.body,
                             isNotice: message.author == .system, isMine: message.author == .you, attachments: attachments,
                             reactions: reactions, delivery: chats.delivery(of: message),
-                            canReact: message.author != .system && chats.unsent[message.id] == nil)
+                            canReact: message.author != .system && chats.unsent[message.id] == nil,
+                            canTryAgain: chats.canTryAgain(message),
+                            canDiscard: chats.unsent[message.id] != nil && !chats.sending.contains(message.id))
     }
 
     private func name(of author: LinkMessage.Author, in chats: HubChats) -> String {
@@ -190,9 +211,63 @@ import Observation
         try await row.chats.loadEarlier(row.thread)
     }
 
-    func send(_ text: String, to id: String) async throws {
+    func send(_ text: String, files: [URL], to id: String, interrupt: Bool) async throws {
         guard let row = row(id) else { return }
-        try await row.chats.send(text, to: row.thread)
+        try await row.chats.send(text, files: files, to: row.thread, interrupt: interrupt)
+    }
+
+    private func message(_ id: UUID, in chat: String) -> (HubList.Row, LinkMessage)? {
+        guard let row = row(chat), let message = row.chats.messages(of: row.thread).first(where: { $0.id == id }) else { return nil }
+        return (row, message)
+    }
+
+    func tryAgain(_ message: UUID, in id: String) async {
+        guard let (row, message) = self.message(message, in: id) else { return }
+        await row.chats.tryAgain(message)
+    }
+
+    func discard(_ message: UUID, in id: String) {
+        guard let (row, message) = self.message(message, in: id) else { return }
+        row.chats.deleteUnsent(message)
+    }
+
+    func stop(_ id: String) async throws {
+        guard let row = row(id), let bot = row.thread.bot else { return }
+        try await row.chats.stop(bot)
+    }
+
+    var archived: [ChatRow] {
+        hubs.chats.flatMap { chats in chats.archivedThreads.map { chatRow(HubList.Row(chats: chats, thread: $0)) } }
+            .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+    }
+
+    var canOrganize: Bool { true }
+
+    func setPinned(_ pinned: Bool, _ id: String) async throws {
+        guard let row = row(id) else { return }
+        try await row.chats.setPinned(pinned, row.thread)
+    }
+
+    func setArchived(_ archived: Bool, _ id: String) async throws {
+        guard let row = row(id) else { return }
+        try await row.chats.setArchived(archived, row.thread)
+    }
+
+    var unreadCount: Int { hubs.unreadCount }
+
+    var onReply: ((Reply) -> Void)?
+
+    /// Each Hub reports the replies arriving live; those that should notify go on to `onReply`.
+    private func announceReplies() {
+        for chats in hubs.chats where chats.onArrival == nil {
+            chats.onArrival = { [weak self, weak chats] message in
+                guard let self, let chats,
+                      let thread = chats.threads.first(where: { $0.conversationID == message.conversationID }),
+                      chats.notifies(message, in: thread) else { return }
+                self.onReply?(Reply(chat: Self.id(HubList.Row(chats: chats, thread: thread).id), title: thread.name,
+                               author: chats.authorName(of: message, in: thread), body: MarkdownPlainText.convert(message.body)))
+            }
+        }
     }
 
     var reactions: [String] { HubChats.reactions }
