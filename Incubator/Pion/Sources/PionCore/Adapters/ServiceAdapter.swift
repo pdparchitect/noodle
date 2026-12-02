@@ -559,16 +559,15 @@ public struct OperationAdapter: ToolConnectionAdapter {
     private let trigger: (any ServiceTrigger)?
     public let simultaneousRequests: Int?
 
-    /// `simultaneousRequests` is for a service known to turn away a burst beyond that many requests from one connection.
-    public init(operations: [any ServiceOperation], trigger: (any ServiceTrigger)? = nil, simultaneousRequests: Int? = nil) {
-        entries = operations.map { Self.entry($0) }
+    /// Native adapters default to Detection. Containment must opt in to its own operations.
+    public init(operations: [any ServiceOperation], job: ToolJob = .detection, trigger: (any ServiceTrigger)? = nil,
+                simultaneousRequests: Int? = nil) {
+        entries = operations.filter { operation in
+            let type = type(of: operation)
+            return job.offers(type.jobs) && (job == .containment || type.readOnly)
+        }.map { Self.entry($0) }
         self.trigger = trigger
         self.simultaneousRequests = simultaneousRequests
-    }
-
-    /// The tool for one job of a service, offering those of the service's `operations` that serve it.
-    public init(operations: [any ServiceOperation], job: ToolJob, trigger: (any ServiceTrigger)? = nil, simultaneousRequests: Int? = nil) {
-        self.init(operations: operations.filter { job.offers(type(of: $0).jobs) }, trigger: trigger, simultaneousRequests: simultaneousRequests)
     }
 
     /// The operation that reads what its trigger finds, if its service has a feed of new and serious things to watch;
