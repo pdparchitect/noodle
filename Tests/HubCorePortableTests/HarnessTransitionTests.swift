@@ -1,0 +1,385 @@
+import Foundation
+import NoodleCore
+@testable import NoodleRuntime
+import XCTest
+
+/// Harness transitions run on controlled processes and clocks, with no harness, account or network.
+@MainActor final class HarnessTransitionTests: XCTestCase {
+    @MainActor final class Clock {
+        var date = Date(timeIntervalSince1970: 1_800_000_000)
+        var waits: [(Duration, CheckedContinuation<Void, Error>)] = []
+        var onSleep: ((Duration) -> Void)?
+        func sleep(_ duration: Duration) async throws {
+            try Task.checkCancellation()
+            try await withCheckedThrowingContinuation {
+                waits.append((duration, $0))
+                onSleep?(duration)
+            }
+        }
+        func resume(_ duration: Duration) throws {
+            let index = try XCTUnwrap(waits.firstIndex { $0.0 == duration })
+            waits.remove(at: index).1.resume()
+        }
+        func release() { let pending = waits; waits = []; pending.forEach { $0.1.resume(throwing: CancellationError()) } }
+    }
+    @MainActor final class Process: AgentRuntimeProcess {
+        let launch: AgentRuntimeLaunch
+        var configuration: AgentRecord { launch.agent }
+        var snapshot: AgentRuntimeSnapshot
+        var isAlive = false
+        var hasInterruptedWork = false
+        var canReceiveHeartbeat = false
+        var delaysStop = false
+        var hasExited = false
+        var stops = 0
+        var stopReplies: [(Bool) -> Void] = []
+        init(_ launch: AgentRuntimeLaunch) {
+            self.launch = launch
+            snapshot = .init(agentID: launch.agent.id, phase: .offline, detail: "Fixture")
+        }
+        func start() { isAlive = true; snapshot.phase = .ready; launch.onSnapshot(snapshot) }
+        func fail(_ failure: AgentRuntimeFailure, reset: Date? = nil) {
+            snapshot.phase = .failed; snapshot.failure = failure; snapshot.usageResetsAt = reset
+            launch.onSnapshot(snapshot)
+        }
+        func stop(completion: @escaping (Bool) -> Void) {
+            stops += 1
+            stopReplies.append(completion)
+            if !delaysStop { finishStop(true) }
+        }
+        func finishStop(_ success: Bool) {
+            if success { isAlive = false; hasExited = true }
+            let replies = stopReplies; stopReplies = []; replies.forEach { $0(success) }
+        }
+        func notify(immediately: Bool) -> UUID { UUID() }
+        func promoteNotification(_ id: UUID) {}
+        func heartbeat() {}
+        func wake() {}
+        func organize() {}
+    }
+    @MainActor final class Factory {
+        var processes: [Process] = []
+        var onLaunch: (() -> Void)?
+        func make(_ launch: AgentRuntimeLaunch) -> any AgentRuntimeProcess {
+            let process = Process(launch); processes.append(process); onLaunch?(); return process
+        }
+    }
+    @MainActor final class Fixture {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let clock = Clock(), factory = Factory()
+        let defaults: UserDefaults
+        let suite = "Noodle.HarnessTransitionTests.\(UUID())"
+        let runtime: AgentRuntimeCoordinator
+        let repository: WorkspaceRepository
+        let agent: AgentRecord
+        init(allowExtended: Bool = false) throws {
+            defaults = UserDefaults(suiteName: suite)!
+            defaults.set(allowExtended, forKey: AgentAccessConfiguration.unrestrictedAccessKey)
+            repository = WorkspaceRepository(rootURL: root)
+            try repository.prepare()
+            agent = try repository.createAgent(named: "James", harnessIdentifier: HarnessProvider.codex.rawValue).agent
+            let selection = HarnessSelection()
+            selection.setFallbacks([.claudeCode]); selection.setFallback(on: true)
+            let factory = factory, clock = clock
+            runtime = AgentRuntimeCoordinator(discovery: HarnessDiscovery(fixed: [.codex: CommandLine.arguments[0], .claudeCode: CommandLine.arguments[0], .openCode: CommandLine.arguments[0]]),
+                defaults: defaults, harnesses: selection, makeProcess: { factory.make($0) },
+                inspectHost: { _ in throw CancellationError() }, sleep: { try await clock.sleep($0) }, now: { clock.date })
+        }
+        func start() throws -> Process {
+            runtime.start(agent: agent, repository: repository)
+            return try XCTUnwrap(factory.processes.last)
+        }
+        func cleanUp() {
+            runtime.stopAll(); clock.release(); factory.processes.forEach { $0.finishStop(true) }
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: root)
+        }
+    }
+    private func fixture(allowExtended: Bool = false) throws -> Fixture {
+        let f = try Fixture(allowExtended: allowExtended)
+        addTeardownBlock { @MainActor in f.cleanUp() }
+        return f
+    }
+
+    func testPausedFallbackRetriesAfterItsOwnQuotaResets() throws {
+        let f = try fixture(), start = f.clock.date
+        try f.start().fail(.usageLimit, reset: start.addingTimeInterval(3 * 3600))
+        let fallback = try XCTUnwrap(f.factory.processes.last)
+        fallback.fail(.usageLimit, reset: start.addingTimeInterval(10 * 60))
+        XCTAssertEqual(f.factory.processes.count, 2)
+        f.clock.date = start.addingTimeInterval(11 * 60)
+        f.runtime.reconcile(agents: [f.agent], repository: f.repository)
+        XCTAssertEqual(f.factory.processes.count, 3, "The fallback has usage again; the bot must not wait three hours for the primary")
+        XCTAssertEqual(f.factory.processes.last?.launch.provider, .claudeCode)
+    }
+
+    func testPrimaryReturnDoesNotOverrideAPausedSafetyStop() throws {
+        let f = try fixture(), start = f.clock.date
+        try f.start().fail(.usageLimit, reset: start.addingTimeInterval(60))
+        try XCTUnwrap(f.factory.processes.last).fail(.safetyStop)
+        f.clock.date = start.addingTimeInterval(31 * 60)
+        f.runtime.reconcile(agents: [f.agent], repository: f.repository)
+        XCTAssertEqual(f.factory.processes.count, 2, "A safety stop must still wait for the person when primary usage returns")
+        XCTAssertEqual(f.runtime.snapshot(for: f.agent.id).failure, .safetyStop)
+    }
+
+    func testNewSessionDoesNotDeleteStateUntilTheOldHarnessHasStopped() throws {
+        let f = try fixture(), old = try f.start()
+        let state = f.repository.storage(for: f.agent.id).sessionState(provider: .codex, extendedAccess: false)
+        try Data("saved session".utf8).write(to: state)
+        try Data("unfinished work".utf8).write(to: state.appendingPathExtension("unfinished"))
+        old.delaysStop = true
+        f.runtime.startNewSession(agent: f.agent, repository: f.repository)
+        old.finishStop(false)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: state.path), "A failed stop must preserve the session of the still-running harness")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: state.appendingPathExtension("unfinished").path))
+    }
+
+    func testTheLatestEditWinsWhileTheOldHarnessIsStopping() throws {
+        let f = try fixture(), old = try f.start()
+        old.delaysStop = true
+        var first = f.agent; first.modelIdentifier = "first-choice"
+        f.runtime.restart(agent: first, repository: f.repository)
+        var latest = f.agent; latest.modelIdentifier = "latest-choice"
+        f.runtime.restart(agent: latest, repository: f.repository)
+        old.finishStop(true)
+        XCTAssertEqual(f.factory.processes.last?.configuration.modelIdentifier, "latest-choice")
+    }
+
+    func testLostConnectionWaitsForThePreviousProcessToExit() async throws {
+        let f = try fixture(), old = try f.start()
+        // The transport is gone; the child itself has not exited and stop is still pending.
+        old.isAlive = false; old.delaysStop = true
+        let replacement = expectation(description: "replacement constructed")
+        f.factory.onLaunch = {
+            XCTAssertTrue(old.hasExited, "A replacement was started before the old process confirmed exit")
+            replacement.fulfill()
+        }
+        f.runtime.reconcile(agents: [f.agent], repository: f.repository, immediately: true)
+        XCTAssertTrue(f.runtime.changingAccess.contains(f.agent.id), "Keep the bot in transition until shutdown is confirmed")
+        f.runtime.start(agent: f.agent, repository: f.repository)
+        XCTAssertEqual(f.factory.processes.count, 1)
+        old.finishStop(true)
+        await fulfillment(of: [replacement], timeout: 3)
+        XCTAssertEqual(f.factory.processes.count, 2)
+    }
+    func testPrimaryReturnPreservesMissingSessionAndRecoveryPauses() throws {
+        for failure in [AgentRuntimeFailure.missingSession("missing"), .recoveryFailed] {
+            let f = try fixture(), start = f.clock.date
+            try f.start().fail(.usageLimit, reset: start.addingTimeInterval(60))
+            try XCTUnwrap(f.factory.processes.last).fail(failure)
+            f.clock.date = start.addingTimeInterval(31 * 60)
+            f.runtime.reconcile(agents: [f.agent], repository: f.repository)
+            XCTAssertEqual(f.factory.processes.count, 2)
+            XCTAssertEqual(f.runtime.snapshot(for: f.agent.id).failure, failure)
+        }
+    }
+
+    func testFailedConnectionStopBlocksDirectAndSupervisedRestartsUntilKick() throws {
+        let f = try fixture(), old = try f.start()
+        old.isAlive = false; old.delaysStop = true
+        old.hasInterruptedWork = true
+        f.runtime.reconcile(agents: [f.agent], repository: f.repository, immediately: true)
+        f.runtime.reconcile(agents: [f.agent], repository: f.repository, immediately: true)
+        XCTAssertEqual(old.stops, 1)
+        old.finishStop(false)
+        f.runtime.start(agent: f.agent, repository: f.repository)
+        f.runtime.reconcile(agents: [f.agent], repository: f.repository, immediately: true)
+        XCTAssertEqual(f.factory.processes.count, 1)
+        XCTAssertEqual(f.runtime.snapshot(for: f.agent.id).phase, .failed)
+        XCTAssertNil(f.runtime.kick(agent: f.agent, repository: f.repository))
+        XCTAssertEqual(old.stops, 2)
+        old.finishStop(true)
+        XCTAssertEqual(f.factory.processes.count, 2)
+        XCTAssertTrue(try XCTUnwrap(f.factory.processes.last).launch.recoverInterruptedWork)
+    }
+
+    func testLostConnectionsKeepIncreasingTheirRestartDelay() async throws {
+        let f = try fixture()
+        var process = try f.start()
+        for seconds in [1, 2, 4] {
+            let waiting = expectation(description: "backoff \(seconds)")
+            f.clock.onSleep = { if $0 == .seconds(seconds) { waiting.fulfill() } }
+            process.isAlive = false
+            f.runtime.reconcile(agents: [f.agent], repository: f.repository)
+            await fulfillment(of: [waiting], timeout: 3)
+            let launched = expectation(description: "replacement after backoff")
+            f.factory.onLaunch = { launched.fulfill() }
+            try f.clock.resume(.seconds(seconds))
+            await fulfillment(of: [launched], timeout: 3)
+            f.factory.onLaunch = nil
+            process = try XCTUnwrap(f.factory.processes.last)
+        }
+    }
+
+    func testSuccessfulNewSessionClearsOnlyTheSelectedSessionAfterStop() throws {
+        let f = try fixture(), old = try f.start()
+        let storage = f.repository.storage(for: f.agent.id)
+        let state = storage.sessionState(provider: .codex, extendedAccess: false)
+        let other = storage.sessionState(provider: .codex, extendedAccess: true)
+        for url in [state, state.appendingPathExtension("unfinished"), other] {
+            try Data("saved state".utf8).write(to: url)
+        }
+        old.delaysStop = true
+        f.runtime.startNewSession(agent: f.agent, repository: f.repository)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: state.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: state.appendingPathExtension("unfinished").path))
+        old.finishStop(true)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: state.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: state.appendingPathExtension("unfinished").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: other.path))
+        XCTAssertEqual(f.factory.processes.count, 2)
+    }
+
+    func testQueuedEditsKeepTheNewSessionRequest() throws {
+        let f = try fixture(), old = try f.start()
+        let state = f.repository.storage(for: f.agent.id).sessionState(provider: .codex, extendedAccess: false)
+        try Data("saved state".utf8).write(to: state)
+        old.delaysStop = true
+        f.runtime.restart(agent: f.agent, repository: f.repository)
+        var updated = f.agent; updated.modelIdentifier = "new-model"
+        f.runtime.restart(agent: updated, repository: f.repository, resetThread: true)
+        updated.modelIdentifier = "latest-model"
+        f.runtime.restart(agent: updated, repository: f.repository)
+        old.finishStop(true)
+        XCTAssertEqual(f.factory.processes.count, 2)
+        XCTAssertEqual(f.factory.processes.last?.configuration.modelIdentifier, "latest-model")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: state.path))
+    }
+
+    func testAnEditDuringAccessChangeStartsWithTheLatestConfiguration() throws {
+        let f = try fixture(allowExtended: true), old = try f.start()
+        old.delaysStop = true
+        f.runtime.setExtendedAccess(true, agent: f.agent, repository: f.repository)
+        var latest = f.agent; latest.modelIdentifier = "latest-model"
+        f.runtime.restart(agent: latest, repository: f.repository)
+        old.finishStop(true)
+        XCTAssertEqual(f.factory.processes.count, 2)
+        let replacement = try XCTUnwrap(f.factory.processes.last)
+        XCTAssertEqual(replacement.configuration.modelIdentifier, "latest-model")
+        XCTAssertTrue(replacement.launch.extendedAccess)
+        XCTAssertEqual(old.stops, 1)
+    }
+
+    func testStoppingOrRemovingTheBotCancelsQueuedEdits() throws {
+        for action in ["stop", "shutdown", "remove"] {
+            let f = try fixture(), old = try f.start()
+            old.delaysStop = true
+            f.runtime.restart(agent: f.agent, repository: f.repository)
+            var latest = f.agent; latest.modelIdentifier = "do-not-start"
+            f.runtime.restart(agent: latest, repository: f.repository)
+            switch action {
+            case "stop": f.runtime.stop(agentID: f.agent.id)
+            case "shutdown": f.runtime.stopAll()
+            default: f.runtime.refresh(agents: [], repository: f.repository)
+            }
+            old.finishStop(true)
+            XCTAssertEqual(f.factory.processes.count, 1, action)
+            XCTAssertFalse(f.runtime.changingAccess.contains(f.agent.id))
+        }
+    }
+
+    func testQuotaRecoveryUsesTheFallbackProfilesOwnUsage() throws {
+        for provider in [HarnessProvider.codex, .claudeCode] {
+            let f = try fixture(), start = f.clock.date
+            let profile = try f.repository.harnessProfiles.create(provider: provider, named: "Spare")
+            f.runtime.harnesses.setFallbackTargets([HarnessFallbackTarget(provider: provider, profile: profile.id)])
+            f.runtime.subscriptionUsage.record(SubscriptionUsage(windows: [SubscriptionUsageWindow(id: "limit", minutes: 300,
+                usedPercent: 100, resetsAt: start.addingTimeInterval(3 * 3600))], updatedAt: start), provider: .codex, profile: nil)
+            try f.start().fail(.usageLimit, reset: start.addingTimeInterval(3 * 3600))
+            let fallback = try XCTUnwrap(f.factory.processes.last)
+            XCTAssertEqual(fallback.launch.profileOverride, profile.id)
+            fallback.fail(.usageLimit, reset: start.addingTimeInterval(10 * 60))
+            f.clock.date = start.addingTimeInterval(11 * 60)
+            f.runtime.reconcile(agents: [f.agent], repository: f.repository)
+            XCTAssertEqual(f.factory.processes.count, 3)
+            XCTAssertEqual(f.factory.processes.last?.launch.profileOverride, profile.id)
+        }
+    }
+
+    func testWhenBothQuotasRecoverTheBotReturnsDirectlyToThePrimary() throws {
+        let f = try fixture(), start = f.clock.date
+        try f.start().fail(.usageLimit, reset: start.addingTimeInterval(60))
+        try XCTUnwrap(f.factory.processes.last).fail(.usageLimit, reset: start.addingTimeInterval(10 * 60))
+        f.clock.date = start.addingTimeInterval(31 * 60)
+        f.runtime.reconcile(agents: [f.agent], repository: f.repository)
+        XCTAssertEqual(f.factory.processes.count, 3)
+        XCTAssertEqual(f.factory.processes.last?.launch.provider, .codex)
+        XCTAssertNil(f.runtime.runningHarness(for: f.agent.id))
+    }
+
+    func testAnEditDuringConfirmedSessionRecoveryKeepsRecoveryForTheSameHarness() throws {
+        let f = try fixture()
+        var agent = f.agent; agent.harnessIdentifier = HarnessProvider.openCode.rawValue
+        f.runtime.start(agent: agent, repository: f.repository)
+        let old = try XCTUnwrap(f.factory.processes.last)
+        let state = f.repository.storage(for: agent.id).sessionState(provider: .openCode, extendedAccess: false)
+        try ACPSessionState(sessionID: "missing-session").save(to: state)
+        old.fail(.missingSession("missing-session"))
+        old.delaysStop = true
+        f.runtime.confirmKick(try XCTUnwrap(f.runtime.kick(agent: agent, repository: f.repository)), repository: f.repository)
+        agent.modelIdentifier = "latest-model"
+        f.runtime.restart(agent: agent, repository: f.repository)
+        old.finishStop(true)
+        let recovered = try JSONDecoder().decode(ACPSessionState.self, from: Data(contentsOf: state))
+        XCTAssertNil(recovered.sessionID)
+        XCTAssertTrue(recovered.needsHistoryRecovery)
+        XCTAssertEqual(f.factory.processes.last?.configuration.modelIdentifier, "latest-model")
+    }
+
+    func testChangingHarnessDuringSessionRecoveryDoesNotApplyRecoveryToTheNewHarness() throws {
+        let f = try fixture()
+        var agent = f.agent; agent.harnessIdentifier = HarnessProvider.openCode.rawValue
+        f.runtime.start(agent: agent, repository: f.repository)
+        let old = try XCTUnwrap(f.factory.processes.last)
+        let state = f.repository.storage(for: agent.id).sessionState(provider: .openCode, extendedAccess: false)
+        try ACPSessionState(sessionID: "missing-session").save(to: state)
+        old.fail(.missingSession("missing-session"))
+        old.delaysStop = true
+        f.runtime.confirmKick(try XCTUnwrap(f.runtime.kick(agent: agent, repository: f.repository)), repository: f.repository)
+        f.runtime.restart(agent: f.agent, repository: f.repository)
+        old.finishStop(true)
+        XCTAssertEqual(f.factory.processes.count, 2)
+        XCTAssertEqual(f.factory.processes.last?.launch.provider, .codex)
+        XCTAssertEqual(f.runtime.snapshot(for: agent.id).phase, .ready)
+    }
+
+    func testAnExplicitEditCanReplaceThePendingReconnectPause() throws {
+        let f = try fixture()
+        _ = try f.start()
+        // Two automatic recoveries are allowed; the third stops and waits for Kick.
+        for _ in 0..<2 {
+            let process = try XCTUnwrap(f.factory.processes.last)
+            process.snapshot.phase = .working
+            process.snapshot.reconnectingSince = f.clock.date.addingTimeInterval(-601)
+            f.runtime.reconcile(agents: [f.agent], repository: f.repository)
+        }
+        let old = try XCTUnwrap(f.factory.processes.last)
+        old.snapshot.phase = .working
+        old.snapshot.reconnectingSince = f.clock.date.addingTimeInterval(-601)
+        old.delaysStop = true
+        f.runtime.reconcile(agents: [f.agent], repository: f.repository)
+        var latest = f.agent; latest.modelIdentifier = "chosen-by-person"
+        f.runtime.restart(agent: latest, repository: f.repository)
+        old.finishStop(true)
+        XCTAssertEqual(f.factory.processes.count, 4)
+        XCTAssertEqual(f.factory.processes.last?.configuration.modelIdentifier, "chosen-by-person")
+    }
+
+    func testQueuedNewSessionReplacesPendingSessionRecovery() throws {
+        let f = try fixture()
+        var agent = f.agent; agent.harnessIdentifier = HarnessProvider.openCode.rawValue
+        f.runtime.start(agent: agent, repository: f.repository)
+        let old = try XCTUnwrap(f.factory.processes.last)
+        let state = f.repository.storage(for: agent.id).sessionState(provider: .openCode, extendedAccess: false)
+        try ACPSessionState(sessionID: "missing-session").save(to: state)
+        old.fail(.missingSession("missing-session"))
+        old.delaysStop = true
+        f.runtime.confirmKick(try XCTUnwrap(f.runtime.kick(agent: agent, repository: f.repository)), repository: f.repository)
+        f.runtime.startNewSession(agent: agent, repository: f.repository)
+        old.finishStop(true)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: state.path))
+        XCTAssertEqual(f.runtime.snapshot(for: agent.id).phase, .ready)
+    }
+
+}

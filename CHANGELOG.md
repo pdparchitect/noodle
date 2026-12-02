@@ -13,6 +13,9 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- Harness restarts wait for the previous runtime to stop. New Session preserves the saved session if shutdown fails, and edits made during a switch apply to the next start.
+- A paused fallback retries when its own usage returns. Returning to the primary harness preserves safety stops and pauses that need session recovery.
+
 - Bots on Noodle Server can restart or switch harnesses after a lost connection without getting stuck reporting that the bot is already running.
 
 - A bot's profile shows **Unsuspend** in full instead of cutting it short.

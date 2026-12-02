@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- Harness restarts wait for the previous runtime to stop. New Session preserves the saved session if shutdown fails, and edits made during a switch apply to the next start.
+- A paused fallback retries when its own usage returns. Returning to the primary harness preserves safety stops and pauses that need session recovery.
+
 - The Usage window opens wide enough to show all of its toolbar: Period, Bot, User, Group By and Measure, Disk included.
 - **Usage › Disk** shows None for Harnesses when the Hub has installed none of its own instead of Zero kB.
 
