@@ -146,6 +146,12 @@ struct StorageReport {
     func share(of row: Row) -> Double? {
         total > 0 ? Double(row.bytes) / Double(total) : nil
     }
+
+    /// A figure over the pie: None for a kind with nothing on disk, such as Harnesses while every harness is the
+    /// person's own, rather than Zero kB, which reads as a measurement that failed.
+    static func summaryText(_ bytes: Int64) -> String {
+        bytes > 0 ? bytes.formatted(.byteCount(style: .file)) : "None"
+    }
 }
 
 /// Token use and cost per bot, harness and model, for Noodle and Noodle Hub, and per user on a Hub.
@@ -338,10 +344,10 @@ public struct UsageView: View {
 
     private func diskSummary(_ snapshot: StorageSnapshot, storage: StorageUsage) -> some View {
         HStack(spacing: 0) {
-            UsageStyle.stat("Total", UsageStyle.byteText(snapshot.total))
+            UsageStyle.stat("Total", StorageReport.summaryText(snapshot.total))
             ForEach([StorageSnapshot.Kind.bots, .conversations, .harnesses, .caches], id: \.self) { kind in
                 Divider().frame(height: 36)
-                UsageStyle.stat(kind.rawValue, UsageStyle.byteText(snapshot.kinds[kind] ?? 0))
+                UsageStyle.stat(kind.rawValue, StorageReport.summaryText(snapshot.kinds[kind] ?? 0))
             }
             if let cleanUpSessions {
                 Divider().frame(height: 36)

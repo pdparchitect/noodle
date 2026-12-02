@@ -39,6 +39,26 @@ final class StorageUsageTests: XCTestCase {
         XCTAssertEqual(StorageSnapshot.Kind.logins.rawValue, "Logins")
     }
 
+    func testMeasureCountsInstalledHarnesses() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let data = root.appendingPathComponent("Library/Application Support/Noodle")
+        let executable = data.appendingPathComponent("Harnesses/codex/0.130.0/bin/codex")
+        try FileManager.default.createDirectory(at: executable.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(repeating: 1, count: 200_000).write(to: executable)
+
+        let snapshot = StorageSnapshot.measure(dataRoot: data, applicationSupport: data.deletingLastPathComponent(),
+                                               library: root.appendingPathComponent("Library"))
+
+        XCTAssertGreaterThanOrEqual(snapshot.kinds[.harnesses] ?? 0, 200_000)
+    }
+
+    /// A kind with nothing on disk, such as Harnesses while every harness is the person's own, says so in words.
+    func testSummarySaysNoneForAKindWithNothingOnDisk() {
+        XCTAssertEqual(StorageReport.summaryText(0), "None")
+        XCTAssertEqual(StorageReport.summaryText(2_500_000), Int64(2_500_000).formatted(.byteCount(style: .file)))
+    }
+
     @MainActor func testRefreshKeepsTheLastSnapshotUntilTheNewOneLands() async throws {
         let gate = DispatchSemaphore(value: 0)
         let count = Counter()

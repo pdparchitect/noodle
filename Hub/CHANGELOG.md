@@ -5,6 +5,7 @@
 ### Fixed
 
 - The Usage window opens wide enough to show all of its toolbar: Period, Bot, User, Group By and Measure, Disk included.
+- **Usage › Disk** shows None for Harnesses when the Hub has installed none of its own instead of Zero kB.
 
 ## [0.65.0] - 2026-12-02
 
