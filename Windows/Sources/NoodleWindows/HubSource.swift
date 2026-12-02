@@ -92,13 +92,44 @@ import Observation
     static func id(_ key: HubList.Row.Key) -> String { "\(UInt(bitPattern: key.hub.hashValue))/\(key.thread)" }
 
     /// A bot or group listed or archived.
-    private func row(_ id: String) -> HubList.Row? {
+    func row(_ id: String) -> HubList.Row? {
         for chats in hubs.chats {
             for thread in chats.threads where Self.id(HubList.Row(chats: chats, thread: thread).id) == id {
                 return HubList.Row(chats: chats, thread: thread)
             }
         }
         return nil
+    }
+
+    /// The Hub new bots and groups go to: the one on screen's, else the first joined.
+    var chatsForNew: HubChats? { shown.flatMap(row)?.chats ?? hubs.chats.first }
+
+    /// The bots and groups whose name, description or members say what was typed, bots first.
+    func sections(matching text: String) -> [ChatSection] {
+        guard let search = ConversationSearch(text) else { return sections }
+        let found = hubs.rows(matching: search)
+        return [("Bots", found.filter { $0.thread.bot != nil }), ("Groups", found.filter { $0.thread.group != nil })]
+            .filter { !$0.1.isEmpty }
+            .map { ChatSection(title: $0.0, rows: $0.1.map(chatRow)) }
+    }
+
+    /// A message search finds: where, and what it says around the words.
+    struct MessageResult {
+        let chat: String
+        let row: ChatRow
+    }
+
+    /// The messages on every Hub that say what was typed, newest first, each as a row under its bot's or group's
+    /// picture. The Hubs search, so they find what this PC has not fetched.
+    func messages(matching text: String) async -> [MessageResult] {
+        guard let search = ConversationSearch(text) else { return [] }
+        return await hubs.messages(matching: search).map { found in
+            let chat = Self.id(found.row.id)
+            return MessageResult(chat: chat, row: ChatRow(
+                id: "match/\(found.match.messageID)", title: found.match.snippet, lastActivity: found.match.createdAt,
+                picture: picture(of: found.row.thread), isUnread: false, isWorking: false, isPinned: false, isArchived: false,
+                tip: found.row.thread.name))
+        }
     }
 
     /// Pinned first, then bots and groups, each newest first, across every Hub.
@@ -158,7 +189,7 @@ import Observation
         let working = thread.bot?.isWorking == true
         return ShownChat(id: id, title: thread.name, detail: detail, status: status,
                          unavailable: chats.composerUnavailableReason(for: thread), messages: messages,
-                         hasEarlier: chats.hasEarlier(thread), isWorking: working, canStop: working && chats.stopsBots)
+                         hasEarlier: chats.hasEarlier(thread), isWorking: working, canStop: thread.bot.map(chats.canStop) ?? false)
     }
 
     private func message(for message: LinkMessage, in row: HubList.Row) -> ShownMessage {

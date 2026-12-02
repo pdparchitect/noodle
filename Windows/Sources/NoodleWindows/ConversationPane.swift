@@ -13,6 +13,9 @@ import WinUI
     let root: Grid
     /// Asks the person for files to attach, with the window's own picker.
     var pickFiles: (() async -> [URL])?
+    /// Shows the profile of the conversation's bot or group, from its name.
+    var showProfile: ((String, FrameworkElement) -> Void)?
+    private let titleButton: Button
     private let source: ChatSource
     private let title: TextBlock
     private let detail: TextBlock
@@ -57,6 +60,7 @@ import WinUI
         self.source = source
         root = Xaml.load(Self.layout) as! Grid
         title = Xaml.find(root, "Title")
+        titleButton = Xaml.find(root, "TitleButton")
         detail = Xaml.find(root, "Detail")
         status = Xaml.find(root, "Status")
         working = Xaml.find(root, "Working")
@@ -73,6 +77,12 @@ import WinUI
         sendNow.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.sendDraft(interrupt: true) } }
         attach.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.chooseFiles() } }
         stopButton.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.stopBot() } }
+        titleButton.click.addHandler { [weak self] _, _ in
+            MainActor.assumeIsolated {
+                guard let self, let chat = self.shown else { return }
+                self.showProfile?(chat.id, self.titleButton)
+            }
+        }
         // Ctrl+. stops the bot, as Command-period does on the Mac. Seen before the composer takes the key; a
         // KeyboardAccelerator cannot name the period key.
         root.previewKeyDown.addHandler { [weak self] _, args in
@@ -123,6 +133,7 @@ import WinUI
         if isNew { problem = nil }
         shown = chat
         title.text = chat.title
+        titleButton.isEnabled = showProfile != nil
         detail.text = problem ?? chat.detail
         composerBar.visibility = .visible
         if let line = chat.status {
@@ -155,6 +166,7 @@ import WinUI
     func showProblem(_ problem: String, detail: String) {
         shown = nil
         rows = []
+        titleButton.isEnabled = false
         title.text = problem
         self.detail.text = detail
         status.visibility = .collapsed
@@ -444,7 +456,10 @@ import WinUI
           <ColumnDefinition Width="Auto"/>
         </Grid.ColumnDefinitions>
         <StackPanel Spacing="2">
-          <TextBlock x:Name="Title" Style="{StaticResource SubtitleTextBlockStyle}" TextTrimming="CharacterEllipsis"/>
+          <Button x:Name="TitleButton" Padding="4,0" Margin="-4,0,0,0" Background="Transparent" BorderThickness="0"
+                  ToolTipService.ToolTip="Show Profile" IsEnabled="False">
+            <TextBlock x:Name="Title" Style="{StaticResource SubtitleTextBlockStyle}" TextTrimming="CharacterEllipsis"/>
+          </Button>
           <TextBlock x:Name="Detail" Style="{StaticResource CaptionTextBlockStyle}"
                      Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
           <TextBlock x:Name="Status" Style="{StaticResource CaptionTextBlockStyle}" Visibility="Collapsed"

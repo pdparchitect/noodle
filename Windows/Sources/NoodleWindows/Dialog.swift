@@ -1,0 +1,50 @@
+import Foundation
+import ProductIdentity
+import WindowsFoundation
+import WinUI
+
+/// WinUI's ContentDialog over the window, from markup: questions such as "Delete Ada?", and the forms that edit bots
+/// and groups.
+@MainActor enum Dialog {
+    /// A dialog from `markup`, a ContentDialog in WinUI's default dialog style, placed over `root`'s window.
+    static func load(_ markup: String, over root: UIElement) -> ContentDialog {
+        let dialog = Xaml.load(markup) as! ContentDialog
+        dialog.xamlRoot = root.xamlRoot
+        return dialog
+    }
+
+    /// Shows the dialog and says which button closed it.
+    static func show(_ dialog: ContentDialog) async -> ContentDialogResult {
+        do {
+            return try await dialog.showAsync().get()
+        } catch {
+            NoodleApp.log.error("A dialog did not show: \(String(describing: error), privacy: .public)")
+            return .none
+        }
+    }
+
+    /// Asks a question, with `confirm` as the button that agrees and Cancel beside it; `other` is a third choice.
+    static func ask(_ title: String, _ message: String, confirm: String, other: String? = nil, over root: UIElement)
+        async -> ContentDialogResult {
+        let secondary = other.map { #" SecondaryButtonText="\#(MessageText.escaped($0))""# } ?? ""
+        let dialog = load("""
+        <ContentDialog xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                       Style="{StaticResource DefaultContentDialogStyle}" Title="\(MessageText.escaped(title))"
+                       PrimaryButtonText="\(MessageText.escaped(confirm))"\(secondary) CloseButtonText="Cancel" DefaultButton="Close">
+          <TextBlock TextWrapping="Wrap" Text="\(MessageText.escaped(message))"/>
+        </ContentDialog>
+        """, over: root)
+        return await show(dialog)
+    }
+
+    /// Says what went wrong, with OK.
+    static func tell(_ title: String, _ message: String, over root: UIElement) async {
+        let dialog = load("""
+        <ContentDialog xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                       Style="{StaticResource DefaultContentDialogStyle}" Title="\(MessageText.escaped(title))" CloseButtonText="OK">
+          <TextBlock TextWrapping="Wrap" IsTextSelectionEnabled="True" Text="\(MessageText.escaped(message))"/>
+        </ContentDialog>
+        """, over: root)
+        _ = await show(dialog)
+    }
+}

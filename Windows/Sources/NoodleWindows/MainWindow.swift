@@ -23,6 +23,14 @@ import WinUI
     private var archivedItem: NavigationViewItem?
     private let notifier = Notifier()
     private var badgeCount = 0
+    private let search: TextBox
+    /// What the search box says, and the messages the Hubs found for it.
+    private var searchText = ""
+    private var foundMessages: [HubSource.MessageResult] = []
+    private var searching: Task<Void, Never>?
+    private var card: ProfileCard?
+    /// A conversation to open once the Hub lists it, such as a bot just made.
+    private var pending: String?
 
     init(source: ChatSource) {
         self.source = source
@@ -31,6 +39,7 @@ import WinUI
         titleBar = Xaml.find(root, "TitleBar")
         conversation = ConversationPane(source: source)
         navigation.content = conversation.root
+        search = Xaml.find(root, "Search")
 
         window.title = "Noodle"
         window.systemBackdrop = MicaBackdrop()
@@ -55,6 +64,27 @@ import WinUI
             self.notifier.post(reply)
         }
         notifier.opened = { [weak self] chat in self?.open(chat) }
+        if let hubs = source as? HubSource {
+            // Making and changing bots and groups, and searching them, are a Hub's.
+            let card = ProfileCard(hubs: hubs, root: root) { [window] in await Self.pickPicture(for: window) }
+            card.opened = { [weak self] chat in self?.open(chat) }
+            self.card = card
+            conversation.showProfile = { [card] id, target in card.show(id, at: target) }
+            (Xaml.find(root, "NewBot") as NavigationViewItem).visibility = .visible
+            (Xaml.find(root, "NewGroup") as NavigationViewItem).visibility = .visible
+            search.visibility = .visible
+            search.textChanged.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.searchChanged() } }
+            navigation.itemInvoked.addHandler { [card] _, args in
+                MainActor.assumeIsolated {
+                    // The footer's items, by their names in the markup.
+                    switch (args?.invokedItemContainer as? FrameworkElement)?.name {
+                    case "NewBot": card.newBot()
+                    case "NewGroup": card.newGroup()
+                    default: break
+                    }
+                }
+            }
+        }
         window.closed.addHandler { [notifier] _, _ in MainActor.assumeIsolated { notifier.remove() } }
         if let hubs = source as? HubSource, !hubs.hasHubs {
             let page = JoinPage(hubs: hubs) { [weak self] in self?.joined() }
@@ -80,9 +110,22 @@ import WinUI
         }
         try? window.activate()
         guard let chat, chat != selection else { return }
+        guard source.chat(chat) != nil else {
+            pending = chat
+            return
+        }
         selection = nil
         select(chat)
         fillPane()
+    }
+
+    /// A picture for a bot's icon, from Windows App SDK's picker.
+    private static func pickPicture(for window: Window) async -> URL? {
+        guard let id = window.appWindow?.id else { return nil }
+        let picker = FileOpenPicker(id)
+        for type in [".png", ".jpg", ".jpeg", ".gif", ".heic", ".webp"] { picker.fileTypeFilter.append(type) }
+        guard let picked = try? await picker.pickSingleFileAsync().get() else { return nil }
+        return picked.path.isEmpty ? nil : URL(fileURLWithPath: picked.path)
     }
 
     /// Windows App SDK's own picker, which an app without a package can use given its window.
@@ -108,7 +151,12 @@ import WinUI
         guard joinPage == nil else { return }
         // Windows does not always say when the window goes to the background, such as when it is minimized.
         source.isOnScreen = Keyboard.isAppInFront
-        let sections = source.sections, archived = source.archived
+        let sections = shownSections, archived = isSearching ? [] : source.archived
+        // A conversation deleted, here or elsewhere, gives way to the first.
+        if let selection, source.chat(selection) == nil, pending == nil {
+            self.selection = nil
+            self.sections = []
+        }
         if sections != self.sections || archived != self.archived {
             self.sections = sections
             self.archived = archived
@@ -129,7 +177,38 @@ import WinUI
         }
     }
 
+    // MARK: Search
+
+    private var isSearching: Bool { ConversationSearch(searchText) != nil }
+
+    /// The sidebar: every bot and group, or while searching those found, then the messages found.
+    private var shownSections: [ChatSection] {
+        guard isSearching, let hubs = source as? HubSource else { return source.sections }
+        let found = hubs.sections(matching: searchText)
+        return foundMessages.isEmpty ? found : found + [ChatSection(title: "Messages", rows: foundMessages.map(\.row))]
+    }
+
+    /// Bots and groups filter as the words are typed; the Hubs are asked for messages once typing pauses.
+    private func searchChanged() {
+        searchText = search.text
+        foundMessages = []
+        searching?.cancel()
+        refresh()
+        guard isSearching, let hubs = source as? HubSource else { return }
+        let text = searchText
+        searching = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled else { return }
+            let found = await hubs.messages(matching: text)
+            guard !Task.isCancelled, text == searchText else { return }
+            foundMessages = found
+            refresh()
+        }
+    }
+
     private func select(_ id: String) {
+        // A message found opens its conversation.
+        if let found = foundMessages.first(where: { $0.row.id == id }) { return select(found.chat) }
         guard id != selection else { return }
         selection = id
         source.show(id)
@@ -142,6 +221,11 @@ import WinUI
         let archivedWasOpen = archivedItem?.isExpanded == true
         items.clear()
         var first: (String, NavigationViewItem)?, selected: NavigationViewItem?
+        if let pending, (sections.flatMap(\.rows) + archived).contains(where: { $0.id == pending }) {
+            selection = pending
+            self.pending = nil
+            source.show(pending)
+        }
         for section in sections {
             let heading = NavigationViewItemHeader()
             heading.content = section.title
@@ -173,7 +257,7 @@ import WinUI
         }
         if let selected {
             navigation.selectedItem = selected
-        } else if let first {
+        } else if let first, !isSearching || selection == nil {
             selection = nil
             navigation.selectedItem = first.1
             select(first.0)
@@ -247,7 +331,20 @@ import WinUI
       </Grid.RowDefinitions>
       <TitleBar x:Name="TitleBar" Title="Noodle" IsBackButtonVisible="False" IsPaneToggleButtonVisible="True"/>
       <NavigationView x:Name="Navigation" Grid.Row="1" PaneDisplayMode="Left" OpenPaneLength="280"
-                      IsSettingsVisible="False" IsBackButtonVisible="Collapsed" IsPaneToggleButtonVisible="False"/>
+                      IsSettingsVisible="False" IsBackButtonVisible="Collapsed" IsPaneToggleButtonVisible="False">
+        <NavigationView.PaneCustomContent>
+          <TextBox x:Name="Search" PlaceholderText="Search" Margin="12,4,12,8" Visibility="Collapsed"
+                   AutomationProperties.Name="Search"/>
+        </NavigationView.PaneCustomContent>
+        <NavigationView.FooterMenuItems>
+          <NavigationViewItem x:Name="NewBot" Content="New Bot" SelectsOnInvoked="False" Visibility="Collapsed">
+            <NavigationViewItem.Icon><FontIcon Glyph="&#xE710;"/></NavigationViewItem.Icon>
+          </NavigationViewItem>
+          <NavigationViewItem x:Name="NewGroup" Content="New Group" SelectsOnInvoked="False" Visibility="Collapsed">
+            <NavigationViewItem.Icon><FontIcon Glyph="&#xE902;"/></NavigationViewItem.Icon>
+          </NavigationViewItem>
+        </NavigationView.FooterMenuItems>
+      </NavigationView>
       <Grid x:Name="JoinHost" Grid.Row="1"/>
     </Grid>
     """
