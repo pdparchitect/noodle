@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Tasks of a bot suspended until you unsuspend it no longer show in the chat list, as for an archived bot. They come back when you unsuspend the bot. A bot suspended until a set time keeps its tasks listed.
+
+### What to Test
+
+- In Settings, set **Tasks** to **All Open**, then suspend a bot that has open tasks with **Until Unsuspended**. Its tasks leave the list and come back when you unsuspend it. Suspended **For 1 Hour**, its tasks stay.
+
 ## [0.63.0] - 2026-12-01
 
 ### Changed
