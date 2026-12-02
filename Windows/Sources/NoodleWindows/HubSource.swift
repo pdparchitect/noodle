@@ -41,11 +41,10 @@ import Observation
         track()
     }
 
-    /// Joins the Hub an invitation names. A Hub on this PC is reached over loopback too, which works whatever network
-    /// the PC is on. Why it failed, if it did.
+    /// Joins the Hub an invitation names, over loopback when it runs on this PC, which works whatever network the PC
+    /// is on. Why it failed, if it did.
     func join(_ invitation: String) async -> String? {
-        let loopback = (try? LinkInvitation(text: invitation)).map { [$0.loopbackEndpoint] }
-        await hubs.join(invitation, deviceEndpoints: loopback)
+        await hubs.joinTryingLoopback(invitation)
         if let error = hubs.memberships.joinError { return error }
         return hasHubs ? nil : "Noodle could not join this Hub."
     }
