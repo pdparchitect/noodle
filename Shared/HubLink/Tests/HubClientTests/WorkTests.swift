@@ -144,3 +144,24 @@ extension ChatsTests {
         XCTAssertTrue(hub.requests.contains(.usage(LinkUsageQuery(from: from, to: to, by: .bot))))
     }
 }
+
+extension ChatsTests {
+    func testAnUnexpectedAnswerToDeletingOrFinishingASignInIsAnError() async throws {
+        hub.answering = { request in
+            switch request {
+            case .deleteConnection, .finishSignIn: .connections([])
+            default: nil
+            }
+        }
+        let chats = try await joinedChats()
+        let connection = LinkConnection(draft: LinkConnectionDraft(name: "Mail", endpoint: URL(string: "https://mail.example.com")!))
+        do {
+            try await chats.deleteConnection(connection)
+            XCTFail("The Hub did not say it was done")
+        } catch {}
+        do {
+            try await chats.finishSignIn(connection.id, callback: URL(string: "http://127.0.0.1:1/callback")!)
+            XCTFail("The Hub did not say it was done")
+        } catch {}
+    }
+}

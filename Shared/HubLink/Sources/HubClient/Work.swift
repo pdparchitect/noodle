@@ -41,7 +41,9 @@ extension HubChats {
 
     /// Deletes a connection and its sign-in; the bots it was assigned to lose it.
     public func deleteConnection(_ connection: LinkConnection) async throws {
-        _ = try await pairing.request(.deleteConnection(id: connection.id))
+        guard case .done = try await pairing.request(.deleteConnection(id: connection.id)) else {
+            throw LinkError("The Hub sent an unexpected answer.")
+        }
         try await loadConnections()
     }
 
@@ -53,7 +55,9 @@ extension HubChats {
 
     /// Hands the Hub the address the browser came back to, which carries the sign-in's answer.
     public func finishSignIn(_ connectionID: UUID, callback: URL) async throws {
-        _ = try await pairing.request(.finishSignIn(connectionID: connectionID, callback: callback))
+        guard case .done = try await pairing.request(.finishSignIn(connectionID: connectionID, callback: callback)) else {
+            throw LinkError("The Hub sent an unexpected answer.")
+        }
     }
 
     // MARK: Usage
