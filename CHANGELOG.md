@@ -15,6 +15,7 @@ All notable changes to Noodle are documented here, following
 ### Changed
 
 - Noodle for Windows groups Settings into General, Conversation, Harness, Keybindings, and Hub pages.
+- The **More** menu in Noodle for Windows is now in the sidebar, above **Settings**.
 
 ### Fixed
 

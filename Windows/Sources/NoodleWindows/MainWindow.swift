@@ -30,7 +30,7 @@ import WinUI
     private var searching: Task<Void, Never>?
     private var card: ProfileCard?
     private var work: WorkViews?
-    /// The title bar's menu, filled again when being away changes, so it offers Set Away or I'm Back.
+    /// The sidebar's More menu, filled again when being away changes, so it offers Set Away or I'm Back.
     private var moreMenu: MenuFlyout?
     private var menuAway: Bool?
     /// Conversations open in windows of their own, by their sidebar ID.
@@ -93,7 +93,10 @@ import WinUI
             settings.leftEveryHub = { [weak self] in self?.showJoinPage() }
             self.settings = settings
             usage = UsagePage(hubs: hubs)
-            titleBar.rightHeader = menuButton()
+            let menu = MenuFlyout()
+            fill(menu)
+            moreMenu = menu
+            (Xaml.find(root, "More") as NavigationViewItem).visibility = .visible
             // Shortcuts, seen before the focused control takes the key.
             root.previewKeyDown.addHandler { [weak self] _, args in
                 MainActor.assumeIsolated {
@@ -120,10 +123,12 @@ import WinUI
                         return
                     }
                     // The footer's items, by their names in the markup.
-                    switch (args?.invokedItemContainer as? FrameworkElement)?.name {
+                    guard let item = args?.invokedItemContainer as? FrameworkElement else { return }
+                    switch item.name {
                     case "NewBot": card.newBot()
                     case "NewGroup": card.newGroup()
                     case "Tasks": Task { @MainActor in await work.showTasks() }
+                    case "More": try? self?.moreMenu?.showAt(item)
                     default: break
                     }
                 }
@@ -145,7 +150,6 @@ import WinUI
         host.children.append(page.root)
         navigation.visibility = .collapsed
         titleBar.isPaneToggleButtonVisible = false
-        titleBar.rightHeader = nil
     }
 
     // MARK: Menu, shortcuts and pages
@@ -162,19 +166,6 @@ import WinUI
         case .stopBot: conversation.stopBot()
         default: break
         }
-    }
-
-    /// The menu at the right of the title bar: what the sidebar's foot does not show, with each shortcut.
-    private func menuButton() -> Button {
-        let button = Button()
-        button.content = Xaml.load(#"<FontIcon xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Glyph="&#xE712;" FontSize="16"/>"#)
-        try? ToolTipService.setToolTip(button, "More")
-        try? AutomationProperties.setName(button, "More")
-        let menu = MenuFlyout()
-        fill(menu)
-        moreMenu = menu
-        button.flyout = menu
-        return button
     }
 
     private func fill(_ menu: MenuFlyout) {
@@ -329,7 +320,6 @@ import WinUI
         joinPage = nil
         navigation.visibility = .visible
         titleBar.isPaneToggleButtonVisible = true
-        if source is HubSource { titleBar.rightHeader = menuButton() }
         refresh()
     }
 
@@ -575,6 +565,9 @@ import WinUI
           </NavigationViewItem>
           <NavigationViewItem x:Name="Tasks" Content="Tasks" SelectsOnInvoked="False" Visibility="Collapsed">
             <NavigationViewItem.Icon><FontIcon Glyph="&#xE9D5;"/></NavigationViewItem.Icon>
+          </NavigationViewItem>
+          <NavigationViewItem x:Name="More" Content="More" SelectsOnInvoked="False" Visibility="Collapsed">
+            <NavigationViewItem.Icon><FontIcon Glyph="&#xE712;"/></NavigationViewItem.Icon>
           </NavigationViewItem>
         </NavigationView.FooterMenuItems>
       </NavigationView>
