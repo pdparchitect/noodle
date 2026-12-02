@@ -1,5 +1,6 @@
 import Foundation
 import NoodleCore
+import NoodleHarnessExecution
 
 /// What noodlectl does for the server's admin with its file alone, running or not: reading it, and signing its
 /// logins in. Each returns the exit code.

@@ -5,6 +5,7 @@ import HubCompanions
 import HubCore
 import HubWire
 import NoodleCore
+import NoodleHarnessExecution
 import NoodleToolConnections
 import NoodleRuntime
 

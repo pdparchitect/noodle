@@ -1,4 +1,5 @@
 import Foundation
+import NoodleCore
 import ProductIdentity
 import UWP
 import WinSDK
@@ -10,17 +11,19 @@ import WinAppSDK
 /// XAML compiler has to do itself: without it WinUI's styles fail to load, as do the names in our markup.
 public final class NoodleApp: Application, IXamlMetadataProvider {
     private var window: MainWindow?
+    private var hubsWindow: MainWindow?
     private lazy var controlsMetadata = XamlControlsXamlMetaDataProvider()
     private var metadataProvider: AnyObject?
+    /// The app running in this process, for a later launch to hand over to.
+    nonisolated(unsafe) private static weak var running: NoodleApp?
 
     /// Starts XAML on this thread the way The Browser Company's SwiftApplication does, rather than through
     /// Application.Start, and then runs a message loop that also serves Foundation's RunLoop and the main queue.
     static func main() {
-        // From sign-in: start the server this app set up, and nothing else.
-        if CommandLine.arguments.contains("--start-server") {
-            if LocalServer.isSetUp { try? LocalServer.start() }
-            Foundation.exit(0)
-        }
+        // Older previews registered this command at Windows sign-in.
+        if CommandLine.arguments.contains("--start-server") { Foundation.exit(0) }
+        // Held until the process ends, so this process alone writes the local workspace and runs its bots.
+        let owner = MainActor.assumeIsolated { StoreSource.folder } == nil ? ownLocalWorkspace() : nil
         do {
             // XAML runs on a single-threaded apartment.
             guard RoInitialize(RO_INIT_SINGLETHREADED) >= 0 else { fatalError("Windows Runtime did not start") }
@@ -34,7 +37,11 @@ public final class NoodleApp: Application, IXamlMetadataProvider {
             let application = NoodleApp()
             let xaml = try WindowsXamlManager.initializeForCurrentThread()
             application.dispatcherShutdownMode = .onLastWindowClose
-            withExtendedLifetime([dispatcher, application, xaml] as [AnyObject]) { runMessageLoop() }
+            running = application
+            withExtendedLifetime([dispatcher, application, xaml] as [AnyObject]) {
+                runMessageLoop(show: owner?.show) { MainActor.assumeIsolated { running?.showLocal() } }
+            }
+            withExtendedLifetime(owner?.lock) {}
         } catch {
             fatalError("Noodle could not start: \(error)")
         }
@@ -50,20 +57,85 @@ public final class NoodleApp: Application, IXamlMetadataProvider {
             Self.log.error("XAML failed: \(args.message, privacy: .public)")
         }
         MainActor.assumeIsolated {
-            // A store folder only when NOODLE_DATA names one, for development and scenarios; otherwise the Hubs joined.
-            let source: ChatSource
             if let folder = StoreSource.folder {
-                source = StoreSource(folder: folder)
-            } else {
-                let hubs = HubSource()
-                hubs.start()
-                source = hubs
+                window = MainWindow(source: StoreSource(folder: folder))
+                window?.activate()
+                return
             }
-            window = MainWindow(source: source)
-            window?.activate()
-            // The server this app set up runs whenever the app does.
-            if LocalServer.isSetUp { Task { @MainActor in try? await LocalServer.ensureRunning() } }
+            showLocal()
         }
+    }
+
+    /// Brings this PC's window forward, opening it and starting its bots again if it was closed.
+    @MainActor private func showLocal() {
+        if let window {
+            window.activate()
+            return
+        }
+        do {
+            let root = LocalRuntime.defaultRoot
+            let messenger = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
+                .appendingPathComponent("NoodleWindowsMessenger.exe")
+            guard FileManager.default.isExecutableFile(atPath: messenger.path) else {
+                throw CocoaError(.fileNoSuchFile, userInfo: [NSFilePathErrorKey: messenger.path])
+            }
+            let runtime = try LocalRuntime(root: root, messenger: messenger)
+            try runtime.start()
+            let local = MainWindow(source: StoreSource(folder: root, runtime: runtime)) { [weak self] in
+                self?.showHubs()
+            }
+            // Closing it stops this PC's bots; Joined Hubs can stay open, and a launch opens it again.
+            local.onClosed = { [weak self] in self?.window = nil }
+            window = local
+            local.activate()
+        } catch {
+            Self.log.error("Local runtime failed: \(error.localizedDescription, privacy: .public)")
+            let message = "Noodle could not open its local workspace. \(error.localizedDescription)"
+            _ = MessageBoxW(nil, message.wide, "Noodle".wide, UINT(MB_OK | MB_ICONERROR))
+            // Joined Hubs, if open, keep running without it.
+            if hubsWindow == nil { Foundation.exit(1) }
+        }
+    }
+
+    /// Owns this PC's workspace, or hands this launch over to the Noodle that does and ends it.
+    ///
+    /// The named event lets a later launch ask the owner to show its window, as Windows apps that run once do.
+    /// Windows lets the launch that has the foreground pass it on, so the owner's window can come forward.
+    private static func ownLocalWorkspace() -> (lock: WorkspaceOwnerLock, show: HANDLE)? {
+        let root = MainActor.assumeIsolated { LocalRuntime.defaultRoot }
+        // Made before the lock is tried, so a launch that loses the race still finds the owner's event.
+        let name = "Local\\Noodle-show-" + Self.fingerprint(root.standardizedFileURL.path.lowercased())
+        guard let show = CreateEventW(nil, true, false, name.wide) else { return nil }
+        do {
+            return (try WorkspaceOwnerLock(root: root), show)
+        } catch let held as WorkspaceOwnerLock.Held {
+            if let owner = held.owner { AllowSetForegroundWindow(DWORD(owner)) }
+            SetEvent(show)
+            CloseHandle(show)
+            Foundation.exit(0)
+        } catch {
+            let message = "Noodle could not open its local workspace. \(error.localizedDescription)"
+            _ = MessageBoxW(nil, message.wide, "Noodle".wide, UINT(MB_OK | MB_ICONERROR))
+            Foundation.exit(1)
+        }
+    }
+
+    /// A path as a kernel object name may hold it: FNV-1a, since a name may not contain the path's separators.
+    private static func fingerprint(_ text: String) -> String {
+        var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+        for byte in text.utf8 { hash = (hash ^ UInt64(byte)) &* 0x100_0000_01b3 }
+        return String(hash, radix: 16)
+    }
+
+    @MainActor private func showHubs() {
+        if hubsWindow == nil {
+            let hubs = HubSource()
+            hubs.start()
+            let remote = MainWindow(source: hubs)
+            remote.onClosed = { [weak self] in self?.hubsWindow = nil }
+            hubsWindow = remote
+        }
+        hubsWindow?.activate()
     }
 
     /// XAML should ask the application for this metadata through IXamlMetadataProvider, but on Windows App SDK 1.8
@@ -92,8 +164,8 @@ public final class NoodleApp: Application, IXamlMetadataProvider {
     /// queued from another thread would sit until a window message happened along. So the loop does what CFRunLoop
     /// does: it waits on the event from `_dispatch_get_main_queue_handle_4CF` beside the window messages, and drains
     /// the queue after every wake. Both functions are libdispatch's exports for CoreFoundation, private but stable.
-    private static func runMessageLoop() {
-        var handles: [HANDLE?] = MainQueue.event.map { [$0] } ?? []
+    private static func runMessageLoop(show: HANDLE?, onShow: () -> Void) {
+        var handles: [HANDLE?] = (MainQueue.event.map { [$0] } ?? []) + (show.map { [$0] } ?? [])
         typealias PreTranslate = @convention(c) (UnsafePointer<MSG>?) -> Bool
         // WinUI's own keyboard handling, such as accelerators and focus keys, sees each message first.
         let preTranslate = GetProcAddress(LoadLibraryW("Microsoft.UI.Windowing.Core.dll".wide), "ContentPreTranslateMessage")
@@ -112,6 +184,10 @@ public final class NoodleApp: Application, IXamlMetadataProvider {
             if let event = MainQueue.event {
                 ResetEvent(event)
                 MainQueue.drain?(nil)
+            }
+            if let show, WaitForSingleObject(show, 0) == WAIT_OBJECT_0 {
+                ResetEvent(show)
+                onShow()
             }
             var next = RunLoop.main.limitDate(forMode: .default)
             while let date = next, date.timeIntervalSinceNow <= 0 { next = RunLoop.main.limitDate(forMode: .default) }

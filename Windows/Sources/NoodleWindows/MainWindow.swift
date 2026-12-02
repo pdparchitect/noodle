@@ -12,6 +12,7 @@ import WinUI
 /// follows Windows' light or dark mode.
 @MainActor final class MainWindow {
     private let window = Window()
+    var onClosed: (() -> Void)?
     private let source: ChatSource
     private let titleBar: TitleBar
     private let navigation: NavigationView
@@ -43,7 +44,7 @@ import WinUI
     /// A conversation to open once the Hub lists it, such as a bot just made.
     private var pending: String?
 
-    init(source: ChatSource) {
+    init(source: ChatSource, showHubs: (() -> Void)? = nil) {
         self.source = source
         let root = Xaml.load(Self.shell) as! Grid
         self.root = root
@@ -129,7 +130,50 @@ import WinUI
                 }
             }
         }
-        window.closed.addHandler { [notifier] _, _ in MainActor.assumeIsolated { notifier.remove() } }
+        if let runtime = (source as? StoreSource)?.runtime {
+            if let showHubs {
+                let hubs = Button()
+                hubs.content = "Hubs"
+                hubs.click.addHandler { _, _ in MainActor.assumeIsolated { showHubs() } }
+                titleBar.rightHeader = hubs
+            }
+            (Xaml.find(root, "NewBot") as NavigationViewItem).visibility = .visible
+            (Xaml.find(root, "NewGroup") as NavigationViewItem).visibility = .visible
+            navigation.isSettingsVisible = true
+            navigation.itemInvoked.addHandler { [weak self] _, args in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    if args?.isSettingsInvoked == true {
+                        Task { @MainActor in await LocalHarnessSettings.show(for: runtime, over: root) }
+                        return
+                    }
+                    switch (args?.invokedItemContainer as? FrameworkElement)?.name {
+                    case "NewBot":
+                        Task { @MainActor in
+                            if let bot = await BotEditor.run(nil, on: runtime, over: root, pickPicture: {
+                                await Self.pickPicture(for: self.window)
+                            }) {
+                                self.open(bot.conversationID.uuidString)
+                            }
+                        }
+                    case "NewGroup":
+                        Task { @MainActor in
+                            if let group = await GroupEditor.run(nil, on: runtime, over: root) {
+                                self.open(group.id.uuidString)
+                            }
+                        }
+                    default: break
+                    }
+                }
+            }
+            window.closed.addHandler { _, _ in MainActor.assumeIsolated { runtime.stop() } }
+        }
+        window.closed.addHandler { [weak self, notifier] _, _ in
+            MainActor.assumeIsolated {
+                notifier.remove()
+                self?.onClosed?()
+            }
+        }
         Self.setIcon(of: window)
         if let hubs = source as? HubSource, !hubs.hasHubs { showJoinPage() }
         refresh()

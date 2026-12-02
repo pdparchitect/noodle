@@ -8,7 +8,11 @@ import NoodleCore
 /// folders shared with it for writing, but reads what the server's account can, and bots are not kept from each other.
 /// The network is shared, as with bubblewrap.
 public struct RestrictedTokenSandbox: Sendable {
-    public init() {}
+    private let messenger: URL?
+
+    public init(messenger: URL? = HarnessSandbox.messenger) {
+        self.messenger = messenger
+    }
 
     /// The bot's name in its plan, after its package.
     static func botName(workspace: URL) -> String {
@@ -56,14 +60,14 @@ public struct RestrictedTokenSandbox: Sendable {
     }
 
     /// What a Windows program needs to find Windows, with `home` standing in for the account's own folders.
-    static func environment(home: URL, temporary: URL) -> [String: String] {
+    public static func environment(home: URL, temporary: URL, messenger: URL? = HarnessSandbox.messenger) -> [String: String] {
         [
             "HOME": native(home), "USERPROFILE": native(home),
             "APPDATA": native(home.appendingPathComponent("AppData/Roaming", isDirectory: true)),
             "LOCALAPPDATA": native(home.appendingPathComponent("AppData/Local", isDirectory: true)),
             "TEMP": native(temporary), "TMP": native(temporary), "TMPDIR": native(temporary),
             "SystemRoot": system, "windir": system, "ComSpec": system + #"\System32\cmd.exe"#,
-            "PATHEXT": ".COM;.EXE;.BAT;.CMD", "PATH": searchPath,
+            "PATHEXT": ".COM;.EXE;.BAT;.CMD", "PATH": searchPath(messenger: messenger),
         ]
     }
 
@@ -75,21 +79,21 @@ public struct RestrictedTokenSandbox: Sendable {
     /// Windows's own programs, PowerShell and Git, which Claude Code runs its commands with, then the server's own
     /// folder and the Swift runtime it loads: the messenger linked into the workspace finds the runtime there, beside
     /// noodled in a release and in Swift's installation otherwise.
-    static var searchPath: String {
+    static func searchPath(messenger: URL?) -> String {
         let programs = ProcessInfo.processInfo.environment["ProgramFiles"] ?? #"C:\Program Files"#
         return ([system + #"\System32"#, system, system + #"\System32\WindowsPowerShell\v1.0"#,
-                 programs + #"\Git\cmd"#, programs + #"\Git\usr\bin"#] + runtimeFolders.map(native)).joined(separator: ";")
+                 programs + #"\Git\cmd"#, programs + #"\Git\usr\bin"#] + runtimeFolders(messenger: messenger).map(native)).joined(separator: ";")
     }
 
-    /// Where noodled, which bots run as their messenger, and the Swift runtime it needs are: the server's folder, and
-    /// the first folder on the server's own search path holding the runtime, when that is elsewhere.
-    static var runtimeFolders: [URL] {
-        guard let server = HarnessSandbox.messenger?.deletingLastPathComponent() else { return [] }
-        if FileManager.default.fileExists(atPath: server.appendingPathComponent("swiftCore.dll").path) { return [server] }
+    /// The messenger's install folder and the first folder on the host's search path holding the Swift runtime,
+    /// when it is installed separately.
+    static func runtimeFolders(messenger: URL?) -> [URL] {
+        guard let folder = messenger?.deletingLastPathComponent() else { return [] }
+        if FileManager.default.fileExists(atPath: folder.appendingPathComponent("swiftCore.dll").path) { return [folder] }
         let runtime = (ProcessInfo.processInfo.environment["Path"] ?? ProcessInfo.processInfo.environment["PATH"] ?? "")
             .split(separator: ";").map { URL(fileURLWithPath: String($0), isDirectory: true) }
             .first { FileManager.default.fileExists(atPath: $0.appendingPathComponent("swiftCore.dll").path) }
-        return [server] + (runtime.map { [$0] } ?? [])
+        return [folder] + (runtime.map { [$0] } ?? [])
     }
 }
 
@@ -103,7 +107,7 @@ extension RestrictedTokenSandbox: HarnessIsolation {
         do {
             try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
             let program = URL(fileURLWithPath: Self.system).appendingPathComponent("System32/cmd.exe")
-            let plan = try launch(policy: HarnessSandbox.policy(workspace: workspace, program: program), program: program,
+            let plan = try launch(policy: HarnessSandbox.policy(workspace: workspace, program: program, messenger: messenger), program: program,
                                   command: ["/c", "exit 7"], environment: try environment(provider: .claudeCode, workspace: workspace))
             let status = try Self.run(plan)
             guard status == 7 else { return "Windows ran the check in a bot's sandbox, but it ended with status \(status)." }
@@ -134,7 +138,7 @@ extension RestrictedTokenSandbox: HarnessIsolation {
         for folder in [temporary, home.appendingPathComponent("AppData/Roaming"), home.appendingPathComponent("AppData/Local")] {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         }
-        return Self.environment(home: home, temporary: temporary)
+        return Self.environment(home: home, temporary: temporary, messenger: messenger)
     }
 
     /// Runs a plan to its end and returns its status, for the check.

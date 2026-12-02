@@ -12,7 +12,10 @@ let resources = Context.packageDirectory + "/Bindings/Noodle.res"
 
 let package = Package(
     name: "Windows",
-    products: [.executable(name: "NoodleWindows", targets: ["NoodleWindows"])],
+    products: [
+        .executable(name: "NoodleWindows", targets: ["NoodleWindows"]),
+        .executable(name: "NoodleWindowsMessenger", targets: ["NoodleWindowsMessenger"]),
+    ],
     dependencies: [
         // Named, so it does not matter what the checkout folder is called.
         .package(name: "Noodle", path: ".."),
@@ -21,6 +24,7 @@ let package = Package(
         .package(path: "../Shared/Wallpaper"),
     ],
     targets: [
+        .executableTarget(name: "NoodleWindowsMessenger", dependencies: [.product(name: "NoodleCore", package: "Noodle")]),
         .target(name: "CWinRT", path: "\(bindings)/CWinRT"),
         .target(name: "WindowsFoundation", dependencies: ["CWinRT"], path: "\(bindings)/WindowsFoundation",
                 swiftSettings: generated),
@@ -35,6 +39,9 @@ let package = Package(
                 "WinUI", "WinAppSDK", "UWP", "WindowsFoundation",
                 .product(name: "NoodleCore", package: "Noodle"),
                 .product(name: "NoodleRuntime", package: "Noodle"),
+                .product(name: "NoodleHarnessExecution", package: "Noodle"),
+                .product(name: "HubCore", package: "Noodle"),
+                .product(name: "NoodleToolConnections", package: "Noodle"),
                 .product(name: "HubLink", package: "HubLink"),
                 .product(name: "HubClient", package: "HubLink"),
                 .product(name: "ProductIdentity", package: "Product"),
