@@ -223,7 +223,7 @@ public struct UsageView: View {
     private func ledger() -> some View {
         let shown = reports.kept(choice, revision: history.revision) ?? reports.shown
         // Equatable, so the window does not draw the same report again while the next is made.
-        UsageLedger(shown: shown, waiting: reports.waiting, agents: agentsByID, profileButton: profileButton)
+        UsageLedger(shown: shown, loading: shown == nil && reports.waiting, agents: agentsByID, profileButton: profileButton)
             .equatable()
             .task(id: LedgerQuery(revision: history.revision, choice: choice, visible: visible)) {
                 guard visible else { return }
@@ -255,7 +255,7 @@ public struct UsageView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .navigationSubtitle(cleaningUp ? "Cleaning Up" : storage.isMeasuring ? "Measuring"
+        .navigationSubtitle(cleaningUp ? "Cleaning Up"
             : storage.snapshot.map { "Measured \($0.date.formatted(date: .omitted, time: .shortened))" } ?? "")
     }
 
@@ -403,13 +403,13 @@ public struct UsageView: View {
 /// A report as the Usage window draws it, with the choice it was made for.
 private struct UsageLedger: View, Equatable {
     let shown: UsageReports.Shown?
-    let waiting: Bool
+    let loading: Bool
     let agents: [UUID: AgentRecord]
     let profileButton: (@MainActor (AgentRecord) -> AnyView)?
     @State private var selectedBucket: Date?
 
     nonisolated static func == (lhs: UsageLedger, rhs: UsageLedger) -> Bool {
-        lhs.shown == rhs.shown && lhs.waiting == rhs.waiting && lhs.agents == rhs.agents
+        lhs.shown == rhs.shown && lhs.loading == rhs.loading && lhs.agents == rhs.agents
     }
 
     var body: some View {
@@ -432,9 +432,8 @@ private struct UsageLedger: View, Equatable {
                 Color.clear
             }
         }
-        .opacity(waiting && shown != nil ? 0.5 : 1)
         .overlay {
-            if waiting {
+            if loading {
                 ProgressView()
                     .progressViewStyle(.linear)
                     .frame(width: 200)
