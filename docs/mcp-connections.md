@@ -35,13 +35,18 @@ before trying again.
 Custom connections sign you in through your browser, send an API key or token
 you paste, or exchange a client ID and secret for access tokens. Noodle keeps keys
 and secrets in Keychain on a Mac. Services that run as a program on your Mac are not
-supported. Keys and secrets are not available for tools kept on a Noodle Hub or Server.
+supported. The Hub's tool picker offers browser sign-in; a Server's administrator can also
+add tokens and client credentials with
+[`noodlectl tool`](../Server/README.md#managing-tool-connections), check a connection,
+and assign it to one person's bots.
 Providers may restrict accounts or plans.
 
 Noodle Server on Linux supports browser sign-ins once its administrator enables
 [tool sign-in](../Server/README.md#signing-in-to-tools-on-linux). It keeps those sign-ins
-encrypted on the server. Without the server's key, sign-in is refused; connections
-requiring no sign-in still work.
+encrypted on the server, including tokens and client credentials entered by its
+administrator. Without the server's key, sign-in and credential storage are refused;
+connections requiring no sign-in still work. Browser sign-in uses a connected Noodle app;
+it is not offered through `noodlectl` yet.
 
 Some connections, such as Pipedream, give access to several services at once.
 Assigning one to a bot grants access to all of them; check the intended service
