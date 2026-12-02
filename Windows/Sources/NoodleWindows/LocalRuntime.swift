@@ -5,12 +5,22 @@ import NoodleCore
 import NoodleHarnessExecution
 import NoodleRuntime
 import NoodleToolConnections
+import WinSDK
 
 /// Runs this PC's bots in the app using the shared runtime and workspace store.
 @MainActor final class LocalRuntime {
+    static var defaultRoot: URL {
+        if let path = ProcessInfo.processInfo.environment["NOODLE_LOCAL_DATA"], !path.isEmpty {
+            return URL(fileURLWithPath: path, isDirectory: true)
+        }
+        return HubSource.folder.appendingPathComponent("Workspace", isDirectory: true)
+    }
+
     let repository: WorkspaceRepository
     let hub: HubBots
     let owner: HubUser
+    private let coordinator: AgentRuntimeCoordinator
+    private let installations: [HarnessProvider: String]
 
     init(root: URL, messenger: URL) throws {
         let repository = WorkspaceRepository(rootURL: root, launcherExecutableURL: messenger)
@@ -20,8 +30,9 @@ import NoodleToolConnections
             guard let provider = HarnessProvider(rawValue: harness.provider), let path = harness.path else { return nil }
             return (provider, path)
         })
+        self.installations = installations
         let sandbox = RestrictedTokenSandbox(messenger: messenger)
-        func connection(_ workspace: URL, profile: UUID?) -> SandboxedHarnessConnection {
+        func connection(_ workspace: URL, profile: Foundation.UUID?) -> SandboxedHarnessConnection {
             SandboxedHarnessConnection(workspace: workspace, profiles: profiles, profileOverride: profile,
                                        messenger: messenger, isolation: sandbox, loginEnvironment: { login in
                 let home = profiles.loginHome(login)
@@ -42,6 +53,7 @@ import NoodleToolConnections
             connection(workspace, profile: nil)
         })
         runtime.harnessProfiles = profiles
+        coordinator = runtime
         let access = HubAccess(url: root.appendingPathComponent("access.json"), personal: true)
         guard let owner = access.users.first else { throw CocoaError(.fileReadCorruptFile) }
         let connections = HubConnections(root: root, access: access,
@@ -59,6 +71,36 @@ import NoodleToolConnections
 
     func start() throws { try hub.start() }
     func stop() { hub.stop() }
+
+    var installedHarnesses: [HarnessProvider] {
+        [.claudeCode, .codex].filter { installations[$0] != nil }
+    }
+
+    func signIn(_ provider: HarnessProvider) throws {
+        guard let program = installations[provider] else { throw CocoaError(.fileNoSuchFile) }
+        let profiles = repository.harnessProfiles
+        let profile = try profiles.defaultProfile(provider)
+        let account = profiles.accountHome(profile)
+        let arguments = try HarnessProfileSignIn.arguments(for: provider, account: account)
+        func literal(_ value: String) -> String { "'" + value.replacingOccurrences(of: "'", with: "''") + "'" }
+        let variable = provider == .codex ? "CODEX_HOME" : "CLAUDE_CONFIG_DIR"
+        let invoke = ([program] + arguments).map(literal).joined(separator: " ")
+        let script = "$env:\(variable) = \(literal(account.path))\n& \(invoke)"
+        let encoded = Data(script.utf16.flatMap { [UInt8(truncatingIfNeeded: $0), UInt8(truncatingIfNeeded: $0 >> 8)] })
+            .base64EncodedString()
+        let parameters = "-NoLogo -NoProfile -NoExit -EncodedCommand " + encoded
+        let result = ShellExecuteW(nil, "open".wide, "powershell.exe".wide, parameters.wide, nil, SW_SHOWNORMAL)
+        guard Int(bitPattern: UnsafeRawPointer(result)) > 32 else {
+            throw HarnessSetupError("Noodle could not open PowerShell for \(provider.displayName) sign-in.")
+        }
+    }
+
+    func retryAfterSignIn() throws {
+        let agents = try repository.loadAgents()
+        for provider in installedHarnesses {
+            coordinator.retryAfterSignIn(provider: provider, profile: nil, agents: agents, repository: repository)
+        }
+    }
 }
 
 extension LocalRuntime: ConversationEditing {

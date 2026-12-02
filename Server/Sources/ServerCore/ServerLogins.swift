@@ -129,22 +129,10 @@ public struct ServerLogins: Sendable {
     /// The harness's own sign-in for `login`, kept to the login's folder, so nothing lands in the home of
     /// the account running it.
     public func signIn(_ provider: HarnessProvider, login: HarnessProfile) throws -> (arguments: [String], environment: [String: String]) {
-        let account = profiles.accountHome(login)
-        try FileManager.default.createDirectory(at: account, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        let environment = environment(login)
-        switch provider {
-        case .claudeCode:
-            return (["auth", "login", "--claudeai"], environment)
-        case .codex:
-            // A server has no keyring for Codex to keep the login in.
-            let settings = account.appendingPathComponent("config.toml")
-            let current = (try? String(contentsOf: settings, encoding: .utf8)) ?? ""
-            if !current.contains("cli_auth_credentials_store") {
-                try Data(("cli_auth_credentials_store = \"file\"\n" + current).utf8).write(to: settings)
-            }
-            return (["login", "--device-auth"], environment)
-        default:
+        guard [.claudeCode, .codex].contains(provider) else {
             throw HarnessSetupError("noodled signs in only to Claude Code and Codex.")
         }
+        let arguments = try HarnessProfileSignIn.arguments(for: provider, account: profiles.accountHome(login))
+        return (arguments, environment(login))
     }
 }
