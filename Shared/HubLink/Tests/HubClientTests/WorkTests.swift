@@ -126,3 +126,21 @@ extension ChatsTests {
         XCTAssertEqual(bare.action, "list")
     }
 }
+
+/// Usage, as Noodle for Windows shows it.
+extension ChatsTests {
+    func testUsageIsAskedOfTheHubForThePeriodAndGrouping() async throws {
+        let from = Date(timeIntervalSince1970: 0), to = Date(timeIntervalSince1970: 86_400)
+        let summary = LinkUsageSummary(from: from, to: to, by: .bot,
+                                       tokens: .init(input: 1, output: 2, cacheRead: 0, cacheWrite: 0, total: 3), cost: 0.5,
+                                       rows: [.init(name: "Blake", tokens: .init(input: 1, output: 2, cacheRead: 0, cacheWrite: 0, total: 3),
+                                                    cost: 0.5, share: 1)], limits: [])
+        hub.answering = { request in if case .usage = request { .usage(summary) } else { nil } }
+        let chats = try await joinedChats()
+
+        let usage = try await chats.usage(from: from, to: to, by: .bot)
+
+        XCTAssertEqual(usage, summary)
+        XCTAssertTrue(hub.requests.contains(.usage(LinkUsageQuery(from: from, to: to, by: .bot))))
+    }
+}

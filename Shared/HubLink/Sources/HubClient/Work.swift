@@ -56,6 +56,17 @@ extension HubChats {
         _ = try await pairing.request(.finishSignIn(connectionID: connectionID, callback: callback))
     }
 
+    // MARK: Usage
+
+    /// Tokens and cost between two moments, grouped as asked, with the plan limits that hold; an admin may ask for one
+    /// person's or, leaving `person` out, everyone's.
+    public func usage(from: Date, to: Date, by grouping: LinkUsageQuery.Grouping, person: String? = nil) async throws -> LinkUsageSummary {
+        guard case .usage(let summary) = try await pairing.request(.usage(LinkUsageQuery(from: from, to: to, by: grouping, person: person))) else {
+            throw LinkError("The Hub sent an unexpected answer.")
+        }
+        return summary
+    }
+
     // MARK: Away
 
     public func loadOwnerAway() async throws {
