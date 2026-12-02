@@ -222,8 +222,12 @@ struct ProfileActionLabel: View {
             Image(systemName: systemImage)
                 .font(.system(size: 18))
                 .frame(height: 20)
+            // Its whole title, such as Unsuspend: the actions share a row equally, and a longer title takes room
+            // from the others rather than being cut short.
             Text(title)
                 .font(.caption)
+                .lineLimit(1)
+                .fixedSize()
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 6)

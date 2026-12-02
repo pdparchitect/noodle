@@ -240,7 +240,7 @@ struct NoodleApp: App {
             NoodleUsageView()
                 .environment(store)
         }
-        .defaultSize(width: 860, height: 680)
+        .defaultSize(UsageView.defaultSize)
         .windowResizability(.contentMinSize)
         // Opened from the app menu, next to Settings.
         .commandsRemoved()

@@ -58,7 +58,7 @@ struct NoodleHubApp: App {
                 AnyView(HubBotProfileButton(host: settings, agent: agent, size: 16))
             }
         }
-        .defaultSize(width: 860, height: 680)
+        .defaultSize(UsageView.defaultSize)
         .windowResizability(.contentMinSize)
         Window("Export Bots", id: HubExportBotsWindow.windowID) {
             HubExportBotsWindow(host: delegate.settings)

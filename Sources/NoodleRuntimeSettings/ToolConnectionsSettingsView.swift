@@ -271,7 +271,8 @@ public struct ToolConnectionEditor: View {
                     // A catalogue or adapter connection proves itself one way, so only its values change here.
                     if existing?.choosesSignIn ?? true {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("Sign-in").font(.caption.weight(.semibold))
+                            // On one line however narrow it is laid out: it could otherwise break at its hyphen.
+                            Text("Sign-in").font(.caption.weight(.semibold)).lineLimit(1).fixedSize()
                             Picker("Sign-in", selection: $signIn) {
                                 Text("Browser").tag(SignIn.browser)
                                 Text("Token").tag(SignIn.token)
