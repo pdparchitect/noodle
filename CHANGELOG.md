@@ -12,10 +12,16 @@ All notable changes to Noodle are documented here, following
 - Noodle Server on Linux can securely keep tool connection sign-ins when its encryption key is supplied through systemd. Without a key, signed-in tools are refused with a clear error while tools needing no sign-in remain available.
 - **Noodle for Windows**, for Windows 10 and 11 on arm64 and x86_64. **Set Up Noodle on This PC** runs Noodle Server on the PC and connects to it, so your bots run there, or **Join a Hub** connects to someone else's. Chat with bots and groups, with attachments, reactions, tables and @names. Make, edit, suspend and share bots and groups, answer approvals, follow tasks, add tools, see usage, and get notified of replies from the notification area, with the unread count on the taskbar. It is not signed yet and doesn't update itself.
 
+### Changed
+
+- Noodle for Windows groups Settings into General, Conversation, Harness, Keybindings, and Hub pages.
+
 ### Fixed
 
 - A group's own Notifications choice (All Messages, Mentions Only or Muted) is no longer lost when Noodle quits and opens again. A choice now goes only when its group is deleted.
 - Dragging or saving a read-only attachment now marks the exported copy as downloaded before restoring its read-only permissions.
+- Harness sign-in on Windows can use the `noodlectl` included with the app. Checking for harnesses leaves Noodle Server running if its configuration is unchanged.
+
 - Bots on Noodle Server can restart or switch harnesses after a lost connection without getting stuck reporting that the bot is already running.
 
 - A bot's profile shows **Unsuspend** in full instead of cutting it short.

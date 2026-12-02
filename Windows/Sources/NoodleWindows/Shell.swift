@@ -113,8 +113,9 @@ struct LoopbackError: LocalizedError {
         return host == "127.0.0.1" || host == "::1" || host == "localhost"
     }
 
-    /// Where Noodle Server's README installs noodlectl, or one on the PATH.
+    /// The noodlectl shipped with Noodle, installed separately, or available on PATH.
     static var noodlectl: URL? {
+        if let programs = LocalServer.programs { return programs.noodlectl }
         let environment = ProcessInfo.processInfo.environment
         var candidates: [URL] = []
         if let local = environment["LOCALAPPDATA"] {

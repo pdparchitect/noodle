@@ -77,7 +77,8 @@ enum LocalServer {
     }
 
     /// The configuration the app writes: this PC's name, the harnesses found, and the Default plan lending them.
-    static func writeConfiguration() throws {
+    @discardableResult
+    static func writeConfiguration() throws -> Bool {
         let found = harnesses.filter { $0.path != nil }
         let name = (ProcessInfo.processInfo.environment["COMPUTERNAME"] ?? "This PC").replacingOccurrences(of: "\"", with: "")
         var lines = [marker, "# Noodle sets it up and finds harnesses again from Settings; to manage it yourself, delete this line.",
@@ -88,7 +89,10 @@ enum LocalServer {
             lines += ["plans:", "  Default:", "    harnesses: [\(found.map(\.provider).joined(separator: ", "))]"]
         }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try (lines.joined(separator: "\r\n") + "\r\n").write(to: configuration, atomically: true, encoding: .utf8)
+        let updated = lines.joined(separator: "\r\n") + "\r\n"
+        if (try? String(contentsOf: configuration, encoding: .utf8)) == updated { return false }
+        try updated.write(to: configuration, atomically: true, encoding: .utf8)
+        return true
     }
 
     /// Whether the configuration is the app's own, which Find Harnesses may write again.
