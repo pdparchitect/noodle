@@ -71,6 +71,13 @@ public struct AgentRecord: Identifiable, Codable, Hashable, Sendable {
     /// Whether it is suspended at `now`; a suspension that ran out no longer counts.
     public func isSuspended(at now: Date = Date()) -> Bool { suspendedUntil.map { $0 > now } ?? false }
 
+    /// Whether it waits for someone to unsuspend it, rather than for a time.
+    public var isSuspendedIndefinitely: Bool { suspendedUntil.map { $0 >= Self.indefinitely } ?? false }
+
+    /// Whether task lists show its tasks: not while it is archived or suspended until someone unsuspends it, and
+    /// again once it is back. A bot suspended until a time keeps showing them.
+    public var showsTasks: Bool { archivedAt == nil && !isSuspendedIndefinitely }
+
     /// What a suspended bot shows: "Suspended until 14:20", "Suspended until 5 Nov at 09:00" or "Suspended".
     public static func suspension(until: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
         guard until < Date(timeIntervalSinceNow: 50 * 365 * 86_400) else { return "Suspended" }

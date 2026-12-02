@@ -211,6 +211,9 @@ public enum HubAdminCommand: Codable, Equatable, Sendable {
     case transferBot(bot: String, person: String?, to: String, HubBotSettings)
     /// Takes a bot packed on another machine, at `path` where the Hub reads it, for the person named.
     case importBot(path: String, person: String, HubBotSettings)
+    /// What a bot has been doing since the server started, as Show Activity shows it; `folded` folds a line repeated
+    /// with nothing under it into one.
+    case botLog(bot: String, person: String?, folded: Bool)
     case notify(HubNotice)
     /// Usage over a period: everyone's, or one person's.
     case usage(LinkUsageQuery)
@@ -233,6 +236,18 @@ public struct HubBotSettings: Codable, Equatable, Sendable {
     public var isEmpty: Bool { self == HubBotSettings() }
 }
 
+/// One line of a bot's activity: what happened, and any output under it, which grows while a harness streams it.
+public struct HubActivityLine: Codable, Equatable, Sendable {
+    public var id: UUID
+    public var date: Date
+    public var title: String
+    public var detail: String
+
+    public init(id: UUID, date: Date, title: String, detail: String) {
+        self.id = id; self.date = date; self.title = title; self.detail = detail
+    }
+}
+
 /// What an admin action did: a sentence for people, and the records it listed or changed.
 public struct HubAdminAnswer: Codable, Equatable, Sendable {
     public var message: String?
@@ -242,10 +257,12 @@ public struct HubAdminAnswer: Codable, Equatable, Sendable {
     public var link: String?
     public var bots: [HubBotSummary]?
     public var usage: LinkUsageSummary?
+    public var activity: [HubActivityLine]?
 
     public init(message: String? = nil, people: [HubPerson]? = nil, person: HubPerson? = nil, link: String? = nil,
-                bots: [HubBotSummary]? = nil, usage: LinkUsageSummary? = nil) {
+                bots: [HubBotSummary]? = nil, usage: LinkUsageSummary? = nil, activity: [HubActivityLine]? = nil) {
         self.message = message; self.people = people; self.person = person; self.link = link; self.bots = bots; self.usage = usage
+        self.activity = activity
     }
 }
 
@@ -341,6 +358,11 @@ extension HubAdministration {
             }
             return HubAdminAnswer(message: "Imported \(bot.name) for \(owner.name)\(harness.map { ", on \(Self.login($0))" } ?? "").",
                                   bots: [bot])
+        case .botLog(let typed, let whose, let folded):
+            let (bots, agent) = try namedBot(typed, of: whose)
+            let activity = bots.activity(of: agent, folded: folded)
+            return HubAdminAnswer(message: activity.isEmpty ? "\(agent.displayName) has done nothing since the server started." : nil,
+                                  activity: activity)
         case .usage(let query):
             guard query.from < query.to else { throw LinkError("The period ends before it starts.") }
             return HubAdminAnswer(usage: try await hubBots().usage(query, only: try query.person.map(person)))

@@ -25,6 +25,9 @@ public enum ServerBotCommand {
       bot import <bundle> --person <name>   Takes a bot packed on a Mac (a .noodlebot) for them, under its own ID.
                                             --harness <login>, --model, --effort  As for create, where their
                                             plan does not lend what it runs on.
+      bot log <bot> [--follow]              What it has been doing since the server started, as Show Activity
+                                            shows it: each line with its time, and its output under it.
+                                            --follow  Keeps saying what it does, until Control-C.
       bot heartbeat <bot> on|off            Wakes the bot to check on its work while idle, or not.
       bot access <bot> restricted|extended  Runs it in its sandbox, or with extended access where allowed. It
                                             starts again with the change.
@@ -37,8 +40,67 @@ public enum ServerBotCommand {
     /// Runs `arguments`, the words after `bot`; returns the exit code.
     public static func run(_ arguments: [String], socket: URL, confirm: (String) -> Bool = AdminCommandLine.ask,
                            say: (String) -> Void = { print($0) }, complain: (String) -> Void = AdminCommandLine.complain) -> Int32 {
-        AdminCommandLine.run(socket: socket, say: say, complain: complain, parse: { try parse(arguments, confirm: confirm) },
-                             render: { $0.message == nil ? $0.bots.map(table) : nil })
+        if arguments.first == "log", arguments.contains("--follow") { return follow(arguments, socket: socket, complain: complain) }
+        return AdminCommandLine.run(socket: socket, say: say, complain: complain, parse: { try parse(arguments, confirm: confirm) },
+                                    render: render)
+    }
+
+    private static func render(_ answer: HubAdminAnswer) -> String? {
+        if let activity = answer.activity, !activity.isEmpty {
+            var follower = Follower()
+            return follower.next(activity).trimmingCharacters(in: .newlines)
+        }
+        return answer.message == nil ? answer.bots.map(table) : nil
+    }
+
+    /// Asks for the bot's activity every second and says what is new, until stopped.
+    static func follow(_ arguments: [String], socket: URL, complain: (String) -> Void,
+                       pause: () -> Bool = { Thread.sleep(forTimeInterval: 1); return true },
+                       write: (String) -> Void = { FileHandle.standardOutput.write(Data($0.utf8)) }) -> Int32 {
+        let command: HubAdminCommand
+        switch AdminCommandLine.parsed({ try parse(arguments, confirm: { _ in false }) }, complain: complain) {
+        case .success(let parsed): command = parsed
+        case .failure(let failure): return failure.status
+        }
+        var follower = Follower()
+        repeat {
+            do { write(follower.next(try ServerControl.admin(command, socket: socket).activity ?? [])) } catch {
+                return AdminCommandLine.fail(error, complain: complain)
+            }
+        } while pause()
+        return 0
+    }
+
+    /// What is new in a bot's activity since the last look: a line not said yet, and what a line said already gained
+    /// as its output streamed in. A line that changed otherwise is said again.
+    struct Follower {
+        private let time: (Date) -> String
+        private var said: [UUID: String] = [:]
+        private var atLineStart = true
+
+        init(time: @escaping (Date) -> String = { $0.formatted(.dateTime.hour().minute().second()) }) { self.time = time }
+
+        mutating func next(_ lines: [HubActivityLine]) -> String {
+            var text = ""
+            func add(_ part: String) {
+                guard !part.isEmpty else { return }
+                text += part
+                atLineStart = part.hasSuffix("\n")
+            }
+            for line in lines where said[line.id] != line.detail {
+                if let before = said[line.id], line.detail.hasPrefix(before) {
+                    add(String(line.detail.dropFirst(before.count)))
+                } else {
+                    if !atLineStart { add("\n") }
+                    add("[\(time(line.date))] \(line.title)\n" + line.detail)
+                }
+                said[line.id] = line.detail
+            }
+            // The log keeps only its latest lines.
+            let kept = Set(lines.map(\.id))
+            said = said.filter { kept.contains($0.key) }
+            return text
+        }
     }
 
     static func parse(_ arguments: [String], confirm: (String) -> Bool) throws -> HubAdminCommand {
@@ -83,6 +145,13 @@ public enum ServerBotCommand {
             }
             // noodled reads the bundle; it may run from another folder.
             return .importBot(path: URL(fileURLWithPath: path).standardizedFileURL.path, person: person, settings)
+        case "log":
+            let follow = words.flag("--follow")
+            let bot = try words.exactly(1, "log <bot> [--follow]")[0]
+            if follow, AdminCommandLine.json {
+                throw AdminWords.Usage("noodlectl bot log --follow says lines as they come; leave out --json.")
+            }
+            return .botLog(bot: bot, person: person, folded: !follow)
         case "heartbeat":
             let shape = "heartbeat <bot> on|off"
             let given = try words.exactly(2, shape)

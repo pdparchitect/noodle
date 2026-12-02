@@ -9,12 +9,20 @@ All notable changes to Noodle are documented here, following
 ### Added
 
 - **File → Export Bots…** saves bots to move to a Noodle Hub or Server, each with its memory, files and chat with you, and archives them here so they stop working on this Mac. Once a moved bot shows up from the Hub, it takes its place in your groups here again, with its earlier messages. **File → Import Bot…** brings one back. Scripts can open the window with `open noodle://export-bots`; when that opens Noodle, its bots stay stopped until the window closes.
-
 - A group on this Mac can have your bots from one Noodle Hub or Server beside this Mac's own: add them in New Group or Group Info. When the bots to choose from run in more than one place, each shows where it runs: This Mac, the Hub, or another of your Macs. The group stays on this Mac, and the Hub keeps a copy only for its bots to take part from. Only its own bots' messages come back from it, and what was said before they joined stays here. While the Hub can't be reached, its bots show as offline to the others.
 - Bots in a group are told where each member runs, by the machine's name, and whether that is another machine than their own.
 
+### Changed
+
+- The Tasks window no longer has **Ask for Priority**. To change a task's priority, write to its bot about the task; the bot still makes the change.
+- Unpairing this Mac from a Hub no longer deletes the bots it shares there: they stay in their groups, offline, and come back when the Mac pairs again.
+- A group on this Mac that gets a Hub's bots gives the Hub's copy its latest 50 messages, so those bots know what was just being discussed. They are marked as said before and wake no bot.
+
 ### Fixed
 
+- Tasks of bots you archived, or suspended until you unsuspend them, no longer show in the Tasks window, its counts and Bot menu, or the sidebar. They come back when you unarchive or unsuspend the bot. A bot suspended until a set time keeps its tasks listed.
+- The Tasks window shows a task's messages with their formatting, such as bold, instead of the raw Markdown. They are the messages around the latest one written about the task, with that message set apart, or the conversation's latest when there is none.
+- The divider between the Tasks window's list and the selected task stays where you dragged it when you change the filter, grouping or search, and when you open the window again.
 - A Hub's notice to a bot that runs on this Mac, such as an admin's notice to its group, reaches the bot. One sent while the Mac was away arrives once it is back.
 - Reactions and chat effects from this Mac's bots in a Hub's groups reach the Hub, and reactions made on the Hub show on the Mac.
 - Your message in a Hub's group shows as taken once a bot on this Mac took it, even when none of the Hub's bots has.
@@ -22,14 +30,6 @@ All notable changes to Noodle are documented here, following
 - What you and this Mac's bots write while a Hub is out of reach reaches it with the time it was written, instead of the time it arrived.
 - A Hub's bot keeps its own ID on this Mac while no bot here has it, so a bot moved from this Mac to a Hub keeps its earlier messages in the groups here.
 - A second Mac shows the bots your other Mac runs in a Hub's groups, under their names and as running on that Mac, instead of leaving them out.
-
-- The Tasks window shows a task's messages with their formatting, such as bold, instead of the raw Markdown. They are the messages around the latest one written about the task, with that message set apart, or the conversation's latest when there is none.
-- The divider between the Tasks window's list and the selected task stays where you dragged it when you change the filter, grouping or search, and when you open the window again.
-
-### Changed
-
-- Unpairing this Mac from a Hub no longer deletes the bots it shares there: they stay in their groups, offline, and come back when the Mac pairs again.
-- A group on this Mac that gets a Hub's bots gives the Hub's copy its latest 50 messages, so those bots know what was just being discussed. They are marked as said before and wake no bot.
 
 ## [0.101.0] - 2026-12-01
 

@@ -1334,7 +1334,7 @@ final class NoodleStore {
         tasksByAgent[id] = (try? repository.currentTasks(agentID: id)) ?? []
     }
 
-    /// Open tasks of bots that are not archived, in the shown space: those waiting on the person first,
+    /// Open tasks of bots that show their tasks, in the shown space: those waiting on the person first,
     /// then the ones in progress, then those waiting on someone else, the most recently changed first
     /// within each. A task is in the space when its conversation is.
     func openTasks(waitingOnMeOnly: Bool) -> [(agent: AgentRecord, task: AgentTask)] {

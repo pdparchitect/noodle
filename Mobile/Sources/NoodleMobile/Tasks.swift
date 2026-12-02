@@ -11,14 +11,15 @@ struct TaskEntry: Identifiable {
 
     /// The open tasks of the owner's bots whose conversations are among `threads`, as the Mac lists them:
     /// those waiting on the person first, then the ones in progress, then those waiting on someone else,
-    /// the most recently changed first within each.
+    /// the most recently changed first within each. A bot that doesn't show its tasks, archived or suspended
+    /// until someone unsuspends it, is left out.
     @MainActor static func listed(in threads: [(chats: HubChats, thread: HubThread)], filter: TaskListFilter) -> [TaskEntry] {
         guard filter != .hidden else { return [] }
         func rank(_ task: LinkTask) -> Int { task.waitingOn == .you ? 0 : task.state == .open ? 1 : 2 }
         var seen = Set<ObjectIdentifier>()
         let hubs = threads.map(\.chats).filter { seen.insert(ObjectIdentifier($0)).inserted }
         return hubs.flatMap { chats in
-            chats.agents.filter { $0.owner == nil && $0.archivedAt == nil }.flatMap { bot in
+            chats.agents.filter { $0.owner == nil && $0.showsTasks }.flatMap { bot in
                 bot.tasks.compactMap { task -> TaskEntry? in
                     guard filter == .allOpen || task.waitingOn == .you,
                           let thread = threads.first(where: { $0.chats === chats && $0.thread.conversationID == task.conversationID })?.thread

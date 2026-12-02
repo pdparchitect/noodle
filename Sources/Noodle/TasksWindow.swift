@@ -16,10 +16,13 @@ struct TasksMenuButton: View {
 }
 
 extension NoodleStore {
-    /// Every task of the bots that are not archived, in every space, as the Tasks window lists them. A Hub's
-    /// bots are here as their copies on this Mac, with the tasks the Hub last listed.
+    /// The bots whose tasks the Tasks window lists and offers to filter by.
+    var taskBoardAgents: [AgentRecord] { agents.filter(\.showsTasks) }
+
+    /// Every task of those bots, in every space, as the Tasks window lists them. A Hub's bots are here as their
+    /// copies on this Mac, with the tasks the Hub last listed.
     var taskBoardEntries: [TaskBoardEntry] {
-        agents.filter { $0.archivedAt == nil }.flatMap { agent -> [TaskBoardEntry] in
+        taskBoardAgents.flatMap { agent -> [TaskBoardEntry] in
             let place = hubMirror(forAgent: agent.id).map { mirror in
                 TaskPlace.hub(id: mirror.pairing.directory.path, name: mirror.pairing.hub?.name ?? "Noodle Hub")
             } ?? .thisMac
@@ -228,7 +231,7 @@ struct TasksView: View {
             Picker("Bot", selection: $agentFilter) {
                 Text("All Bots").tag("")
                 Divider()
-                ForEach(store.agents.filter { $0.archivedAt == nil }) { agent in
+                ForEach(store.taskBoardAgents) { agent in
                     Label {
                         Text(agent.displayName)
                     } icon: {
@@ -334,12 +337,9 @@ private struct TaskBoardDetail: View {
                 messages
                 Divider()
                 TaskComposer(store: store, agent: entry.agent, task: task) {
-                    HStack(spacing: 12) {
-                        Button("Open Conversation") { store.showConversation(for: entry) }
-                            .buttonStyle(.accentLink)
-                            .disabled(entry.conversationID == nil)
-                        priorityMenu(task)
-                    }
+                    Button("Open Conversation") { store.showConversation(for: entry) }
+                        .buttonStyle(.accentLink)
+                        .disabled(entry.conversationID == nil)
                 }
             }
             .padding(20)
@@ -433,27 +433,6 @@ private struct TaskBoardDetail: View {
         case .user: "You"
         case .agent(let id): store.agents.first { $0.id == id }?.displayName ?? "A bot"
         case .system: ""
-        }
-    }
-
-    /// Asking the bot to change the priority, in a message about the task, since only the bot changes its tasks.
-    /// A Hub does not pass priorities on yet, so its bots' tasks offer none.
-    @ViewBuilder
-    private func priorityMenu(_ task: AgentTask) -> some View {
-        if entry.place == .thisMac, entry.conversationID != nil, !task.state.isFinished {
-            Menu("Ask for Priority") {
-                ForEach(AgentTask.Priority.allCases.filter { $0 != task.rank }, id: \.self) { priority in
-                    Button(priority.rawValue.capitalized) {
-                        do {
-                            try store.sendFeedback("Please make this task \(priority.rawValue) priority.", on: task, of: entry.agent.id)
-                        } catch {
-                            store.reportTaskError(error.localizedDescription)
-                        }
-                    }
-                }
-            }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
         }
     }
 }
