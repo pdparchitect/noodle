@@ -65,3 +65,17 @@ public struct LinkUsageSummary: Codable, Equatable, Sendable {
         self.from = from; self.to = to; self.by = by; self.tokens = tokens; self.cost = cost; self.rows = rows; self.limits = limits
     }
 }
+
+extension LinkUsageSummary {
+    /// A token count as noodlectl and the apps write it: 950, 12k, 4.5M.
+    public static func shown(tokens count: Int) -> String {
+        switch count {
+        case 1_000_000...: String(format: "%.1fM", Double(count) / 1_000_000)
+        case 10_000...: "\(count / 1000)k"
+        default: "\(count)"
+        }
+    }
+
+    /// A cost in dollars, to the cent.
+    public static func shown(cost dollars: Double) -> String { String(format: "$%.2f", dollars) }
+}

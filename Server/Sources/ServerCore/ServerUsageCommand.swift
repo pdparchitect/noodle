@@ -78,15 +78,9 @@ public enum ServerUsageCommand {
         return lines.joined(separator: "\n")
     }
 
-    static func tokens(_ count: Int) -> String {
-        switch count {
-        case 1_000_000...: String(format: "%.1fM", Double(count) / 1_000_000)
-        case 10_000...: "\(count / 1000)k"
-        default: "\(count)"
-        }
-    }
+    static func tokens(_ count: Int) -> String { LinkUsageSummary.shown(tokens: count) }
 
-    private static func cost(_ dollars: Double) -> String { String(format: "$%.2f", dollars) }
+    private static func cost(_ dollars: Double) -> String { LinkUsageSummary.shown(cost: dollars) }
 
     private static func day(_ date: Date, _ calendar: Calendar) -> String {
         let formatter = DateFormatter()
