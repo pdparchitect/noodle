@@ -57,16 +57,28 @@ static BOOL CALLBACK make_desktop(PINIT_ONCE once, PVOID parameter, PVOID *conte
     HWINSTA own = GetProcessWindowStation();
     // Windows only lets administrators supply a name. Use the logon session's generated name.
     HWINSTA station = own ? CreateWindowStationW(NULL, 0, WINSTA_ALL_ACCESS, &attributes) : NULL;
+    wchar_t station_name[128];
+    wchar_t desktop_name[32];
+    USEROBJECTFLAGS station_flags;
+    DWORD bytes_needed;
     DWORD error = ERROR_SUCCESS;
-    if (!station || !GetUserObjectInformationW(station, UOI_NAME, bots_desktop_path,
-            sizeof(bots_desktop_path) - sizeof(L"\\Bots"), NULL) ||
-        !SetProcessWindowStation(station)) {
+    if (!station ||
+        !GetUserObjectInformationW(station, UOI_NAME, station_name, sizeof(station_name), &bytes_needed) ||
+        !GetUserObjectInformationW(station, UOI_FLAGS, &station_flags, sizeof(station_flags), &bytes_needed)) {
         error = GetLastError();
+    } else if (station_flags.dwFlags & WSF_VISIBLE) {
+        error = ERROR_ACCESS_DENIED;
     } else {
-        wcscat(bots_desktop_path, L"\\Bots");
-        bots_desktop = CreateDesktopW(L"Bots", NULL, NULL, 0, GENERIC_ALL, &attributes);
-        if (!bots_desktop) error = GetLastError();
-        if (!SetProcessWindowStation(own) && error == ERROR_SUCCESS) error = GetLastError();
+        // Windows can reuse the logon session's station. Isolate each server's bots on its own desktop.
+        swprintf(desktop_name, ARRAYSIZE(desktop_name), L"Bots-%lu", GetCurrentProcessId());
+        swprintf(bots_desktop_path, ARRAYSIZE(bots_desktop_path), L"%ls\\%ls", station_name, desktop_name);
+        if (!SetProcessWindowStation(station)) {
+            error = GetLastError();
+        } else {
+            bots_desktop = CreateDesktopW(desktop_name, NULL, NULL, 0, GENERIC_ALL, &attributes);
+            if (!bots_desktop) error = GetLastError();
+            if (!SetProcessWindowStation(own) && error == ERROR_SUCCESS) error = GetLastError();
+        }
     }
     LocalFree(descriptor);
     if (!station || !bots_desktop || error != ERROR_SUCCESS) {
