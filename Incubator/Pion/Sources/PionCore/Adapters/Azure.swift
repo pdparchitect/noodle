@@ -88,7 +88,7 @@ public enum Azure {
         SetAlertStatus(), CloseAlert(), OperationStatus(), ContainmentCheckAccess(),
     ]
 
-    public static let adapter = OperationAdapter(operations: operations, job: .detection, trigger: NewSecurityEvents())
+    public static let adapter = OperationAdapter(operations: operations, job: .detection, trigger: NewSecurityEvents(), simultaneousRequests: 4)
 
     // MARK: Versions and limits
 

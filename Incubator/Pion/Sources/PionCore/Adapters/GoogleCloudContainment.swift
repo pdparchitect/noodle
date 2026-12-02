@@ -91,7 +91,7 @@ extension GoogleCloud {
         "compute.zoneOperations.get", "compute.regionOperations.get", "compute.globalOperations.get",
     ]
 
-    public static let containmentAdapter = OperationAdapter(operations: operations, job: .containment)
+    public static let containmentAdapter = OperationAdapter(operations: operations, job: .containment, simultaneousRequests: 2)
 
     // MARK: Hosts
 

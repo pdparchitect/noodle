@@ -249,8 +249,8 @@ Detection's own user, and ask an agent to run **check-access**.
 
 ## The alert watch
 
-Every five minutes the watch reads, in the default region of up to ten
-accounts, the lowest account IDs first, six hours back from the newest it has
+Every five minutes the watch reads, in the default region of every account the
+sign-in covers, six hours back from the newest it has
 seen or from the last check that read a feed whole:
 
 - **Security Hub's active critical and high findings** that are NEW or
@@ -300,8 +300,8 @@ reads the same window again.
 in us-east-1, which Security Hub's cross-region aggregation covers for its
 findings; medium and low findings; data events and reads, including root's;
 failed calls; roles assumed from outside the organisation, which
-`cloudtrail-events` finds with `eventName` AssumeRole; and accounts past the
-first ten, or not covered by the sign-in.
+`cloudtrail-events` finds with `eventName` AssumeRole; and accounts outside
+the sign-in.
 
 **When it cannot read a feed**, it says so rather than going quiet: a feed
 refused, the role missing in an account, the sign-in failing, more than one

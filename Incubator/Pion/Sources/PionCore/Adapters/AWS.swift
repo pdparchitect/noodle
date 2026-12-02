@@ -60,7 +60,7 @@ public enum AWS {
         "In the **IAM Identity Center** console, open **Permission sets** and create one from the AWS managed policy **SecurityAudit**, AWS's read-only policy for security reviews, named such as `SecurityAudit`. Set its session duration to an hour or so.",
         "On that permission set, add this inline policy, for reads SecurityAudit may leave out: Logs Insights queries, IAM's policy simulator, so iam-access and check-access can tell what a role could do, AWS Config's history, S3's bucket settings, IAM Identity Center's assignments, and Inspector's and Macie's findings. It allows no change: `\(compact(auditPolicy))`",
         "Under **Users**, add an Identity Center user for AWS Detection alone, such as `pion-detection`, with MFA, and in no group that holds a permission set. Identity Center gives a sign-in keys for every permission set its user holds, so a user that also holds AWS Containment's, or any other, would let AWS Detection change things.",
-        "Under **AWS accounts**, assign that user this permission set and no other, in every account to investigate; select them all to cover the organisation. The alert watch reads up to \(watchAccounts) of them, the lowest account IDs first, so put your security tooling and log archive accounts among them.",
+        "Under **AWS accounts**, assign that user this permission set and no other, in every account to investigate; select them all to cover the organisation. The alert watch reads every account covered by the sign-in.",
         "For the watch, turn on **GuardDuty** and **Security Hub** in the default region of every account, ideally with a delegated administrator and Security Hub's cross-region aggregation in that region, and keep a CloudTrail trail logging. check-access says what is off.",
         "Enter the **AWS access portal URL** from the Identity Center dashboard, and the permission set's name as the role. For the default region, choose the one most activity is in; agents can name any other, and any account.",
         "Choose **Add & Connect**. Your organisation's sign-in page opens with a code: check it matches the one Pion shows, and approve it signed in as AWS Detection's own user. Pion stays signed in for as long as your organisation lets a session last, then asks again. Then ask an agent to run check-access, which warns when the sign-in may take any role besides this one.",
@@ -90,7 +90,7 @@ public enum AWS {
         CloseFindings(), ContainmentCheckAccess(),
     ]
 
-    public static let adapter = OperationAdapter(operations: operations, job: .detection, trigger: NewSecurityEvents())
+    public static let adapter = OperationAdapter(operations: operations, job: .detection, trigger: NewSecurityEvents(), simultaneousRequests: 8)
 
     typealias JSON = GoogleCloud.JSON
 
