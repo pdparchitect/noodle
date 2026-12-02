@@ -19,6 +19,9 @@ Each product has its own version and changelog:
 | Noodle for Omarchy | `Omarchy/VERSION` | `Omarchy/CHANGELOG.md` | `omarchy-vX.Y.Z` |
 | Images | `Computer/Images/VERSION` | `Computer/Images/CHANGELOG.md` | `computer-images-vX.Y.Z` |
 
+Noodle for Windows is part of Noodle: it takes `VERSION`, its notes go in `CHANGELOG.md`, and each Noodle
+release ships it.
+
 1. Set the product's version to an unused, higher `X.Y.Z`.
 2. Move its relevant Unreleased notes into `## [X.Y.Z] - YYYY-MM-DD`. Leave unrelated work under Unreleased. These notes become the release description.
 3. Run the affected tests and review the changes.
@@ -51,6 +54,8 @@ Each app also ships a signed, notarized disk image with the same basename and
 `.dmg` extension, plus a `.dmg.sha256` checksum. Open the DMG and drag the app to
 Applications. The installer uses a 660 × 400 Finder window, 160-point icons,
 16-point labels, and a Retina background with a chevron between the icons.
+Each Noodle release also ships Noodle for Windows as `Noodle-windows-arm64.zip` and
+`Noodle-windows-x86_64.zip`, each with a `.zip.sha256` file.
 Versions remain in app metadata, release titles and tags. Signed update feeds
 use immutable tag URLs, such as `releases/download/vX.Y.Z/Noodle-arm64.zip`;
 the website uses `releases/latest/download/Noodle-arm64.dmg`. Generated app release
@@ -83,7 +88,8 @@ other suites.
 App preparation includes signing, notarization, stapling, Gatekeeper, and Sparkle
 verification. Image preparation builds and tests both ARM64 images. Tests are
 scoped by product; Computer, Applet, Browser, and Hub releases also run Noodle integration coverage. Hub preparation
-also waits for Noodle's tests, because the Hub ships Noodle's runtime.
+also waits for Noodle's tests, because the Hub ships Noodle's runtime. A Noodle release also builds and
+packs Noodle for Windows on Windows on Arm and x64, and is not tagged unless both succeed.
 
 CI tags the checked commit and publishes the exact prepared artifacts. When
 released together, images publish first, then Computer, then Noodle. Applet, Browser, and Hub publish independently of images, and Applet and Browser before Noodle. App releases

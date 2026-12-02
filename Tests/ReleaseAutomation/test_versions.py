@@ -181,8 +181,12 @@ class VersionTests(unittest.TestCase):
                 base = f'https://github.com/pdparchitect/noodle/releases/download/{tag_prefix}1.2.3/{prefix}-arm64'
                 suite_link = ('[Download Suite (macOS 26+)](https://github.com/pdparchitect/noodle/releases/download/'
                               'suite-latest/Noodle-Suite-arm64.dmg)\n\n') if product == 'noodle' else ''
+                # Noodle for Windows ships in Noodle's release, a ZIP for each processor.
+                windows = (' · Windows on [arm64](https://github.com/pdparchitect/noodle/releases/download/v1.2.3/Noodle-windows-arm64.zip)'
+                           ' · [x86_64](https://github.com/pdparchitect/noodle/releases/download/v1.2.3/Noodle-windows-x86_64.zip)'
+                           ) if product == 'noodle' else ''
                 self.assertEqual(result.stdout,
-                    f'[Download DMG for Apple silicon]({base}.dmg) · [ZIP]({base}.zip)\n\n' + suite_link +
+                    f'[Download DMG for Apple silicon]({base}.dmg) · [ZIP]({base}.zip){windows}\n\n' + suite_link +
                     '### Fixed\n\n- A release change.\n')
                 self.assertEqual(self.module.notes(product), '### Fixed\n\n- A release change.\n')
         # The terminal app is one command-line binary: a ZIP for the Mac, and an archive for each Linux and Windows processor.
