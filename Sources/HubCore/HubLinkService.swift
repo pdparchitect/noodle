@@ -177,6 +177,7 @@ import ProductIdentity
             guard let self, let device = self.access.devices.first(where: { $0.id == device }) else { return false }
             return self.isFollowing(device)
         }
+        connections?.onChanged = { [weak self] user in self?.push(.connectionsChanged, to: user) }
         connections?.onSignInEnded = { [weak self] user in self?.push(.connectionsChanged, to: user) }
         // A computer the admin lent or took back, through noodlectl rather than a device, reaches its person's devices too.
         computers?.onChanged = { [weak self] user in self?.push(.computersChanged, to: user) }
@@ -870,26 +871,17 @@ import ProductIdentity
             }
         case .saveConnection(let draft):
             let user = try user(key)
-            var record = try ToolConnection(id: draft.id, name: draft.name, endpoint: draft.endpoint,
-                                                 description: draft.description, instructions: draft.instructions)
-            // A server found open stays so while it is at the same address.
-            if let saved = try hubConnections().connections(for: user).first(where: { $0.id == draft.id }), saved.endpoint == record.endpoint {
-                record.open = saved.open
-            }
-            try hubConnections().add(record, for: user)
-            push(.connectionsChanged, to: user.id)
+            _ = try await hubConnections().saveMetadata(draft, for: user)
             return .connection(try hubConnections().link(for: user).first { $0.id == draft.id } ?? {
                 throw LinkError("The connection was saved but could not be read back.")
             }())
         case .deleteConnection(let id):
             let user = try user(key)
             try hubConnections().remove(id, for: user)
-            push(.connectionsChanged, to: user.id)
             return .done
         case .assignConnections(let botID, let connectionIDs):
             let user = try user(key)
             try hubConnections().assign(Set(connectionIDs), to: botID, for: user)
-            push(.connectionsChanged, to: user.id)
             return .done
         case .signIn(let connectionID, let redirect):
             try hubConnections().signIn(connectionID, redirect: redirect, for: try user(key)) { [weak self] url in

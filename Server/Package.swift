@@ -63,6 +63,7 @@ let package = Package(
         .executableTarget(name: "noodlectl", dependencies: ["ServerCore", .product(name: "CommandOutput", package: "CommandOutput")]),
         .testTarget(name: "ServerCoreTests", dependencies: [
             "ServerCore",
+            .product(name: "NoodleToolConnections", package: "Noodle"),
             .product(name: "TrustedFiles", package: "TrustedFiles"),
             .product(name: "ComputerBridge", package: "Bridge", condition: .when(platforms: [.linux])),
             .target(name: "CLinuxSandbox", condition: .when(platforms: [.linux])),

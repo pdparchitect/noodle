@@ -9,6 +9,7 @@
 ### Changed
 
 - Without a `network` section, the server listens only on localhost. Replace former top-level `port` and `address` settings with `network.bindings` and `network.addresses`; old settings produce a configuration error. Missing interfaces and overlapping bindings fail without opening other interfaces.
+- `noodlectl tool` lists, creates, edits, inspects, checks and deletes each person's MCP connections, assigns them to bots and manages tokens, credential pairs and client secrets through hidden prompts or input. Browser sign-in stays in the connected apps.
 - Noodle Server on Linux can securely keep tool connection sign-ins when its encryption key is supplied through systemd. Without a key, signed-in tools are refused with a clear error while tools needing no sign-in remain available.
 
 ### Fixed
@@ -17,6 +18,7 @@
 - Harness restarts wait for the previous runtime to stop. New Session preserves the saved session if shutdown fails, and edits made during a switch apply to the next start.
 - A paused fallback retries when its own usage returns. Returning to the primary harness preserves safety stops and pauses that need session recovery.
 
+- Editing a tool connection from a connected app preserves its token or client authentication settings and saved credentials when the service address is unchanged.
 - Noodle Server starts and can launch sandboxed bots when run without administrator privileges on Windows.
 - Bots on Noodle Server can restart or switch harnesses after a lost connection without getting stuck reporting that the bot is already running.
 
