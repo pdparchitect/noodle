@@ -115,3 +115,14 @@ extension ChatsTests {
         XCTAssertEqual(LinkOwnerAway.hours, [1, 4, 8, 12])
     }
 }
+
+extension ChatsTests {
+    func testAnApprovalIsListedByItsToolAndFirstValue() {
+        let approval = LinkApproval(id: UUID(), conversationID: UUID(), providerTitle: "Mail", tool: "send",
+                                    input: #"{"to":"grace@example.com"}"#, reason: "", createdAt: Date())
+        XCTAssertEqual(approval.action, "send grace@example.com")
+        let bare = LinkApproval(id: UUID(), conversationID: UUID(), providerTitle: "Mail", tool: "list", input: "{}", reason: "",
+                                createdAt: Date())
+        XCTAssertEqual(bare.action, "list")
+    }
+}

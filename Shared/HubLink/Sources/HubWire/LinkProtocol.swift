@@ -1575,6 +1575,12 @@ public struct LinkApproval: Codable, Equatable, Identifiable, Sendable {
         self.toolDescription = toolDescription; self.input = input; self.reason = reason; self.createdAt = createdAt
     }
 
+    /// What the call does in a few words, as a list shows it: the tool and its first value.
+    public var action: String {
+        guard let first = inputLines.first?.value, !first.isEmpty else { return tool }
+        return "\(tool) \(first)"
+    }
+
     /// The input as one line per value, for the person to read before deciding.
     public var inputLines: [(name: String, value: String)] {
         guard let object = try? JSONSerialization.jsonObject(with: Data(input.utf8)) as? [String: Any] else { return [] }
