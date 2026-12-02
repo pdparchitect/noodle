@@ -97,6 +97,13 @@ struct ShownChat: Equatable {
     /// The bot is working on a turn; `canStop` when the Hub can end it.
     let isWorking: Bool
     let canStop: Bool
+    /// Why the conversation's Hub cannot be reached, with what to try, while it cannot.
+    var unreachable: Unreachable? = nil
+
+    struct Unreachable: Equatable {
+        let title: String
+        let advice: [String]
+    }
 }
 
 struct ShownMessage: Equatable {

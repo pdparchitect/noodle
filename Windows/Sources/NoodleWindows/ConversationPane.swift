@@ -24,6 +24,8 @@ import WinUI
     private let working: Grid
     private let stopButton: Button
     private let messages: ListView
+    /// Why the Hub cannot be reached, over the messages, while it cannot.
+    private let banner: Grid
     /// The composer and its buttons, hidden while no conversation is shown.
     private let composerBar: Grid
     private let composer: TextBox
@@ -66,6 +68,7 @@ import WinUI
         working = Xaml.find(root, "Working")
         stopButton = Xaml.find(root, "Stop")
         messages = Xaml.find(root, "Messages")
+        banner = Xaml.find(root, "Banner")
         composerBar = Xaml.find(root, "ComposerBar")
         composer = Xaml.find(root, "Composer")
         pendingFiles = Xaml.find(root, "PendingFiles")
@@ -81,16 +84,6 @@ import WinUI
             MainActor.assumeIsolated {
                 guard let self, let chat = self.shown else { return }
                 self.showProfile?(chat.id, self.titleButton)
-            }
-        }
-        // Ctrl+. stops the bot, as Command-period does on the Mac. Seen before the composer takes the key; a
-        // KeyboardAccelerator cannot name the period key.
-        root.previewKeyDown.addHandler { [weak self] _, args in
-            MainActor.assumeIsolated {
-                guard let self, let args, args.key.rawValue == 190, Keyboard.isControlDown,
-                      self.stopButton.visibility == .visible else { return }
-                args.handled = true
-                self.stopBot()
             }
         }
         // Pasting files attaches them; text pastes as text.
@@ -144,6 +137,13 @@ import WinUI
             status.visibility = .collapsed
         }
         working.visibility = chat.isWorking ? .visible : .collapsed
+        if let unreachable = chat.unreachable {
+            (Xaml.find(root, "BannerTitle") as TextBlock).text = unreachable.title
+            (Xaml.find(root, "BannerAdvice") as TextBlock).text = unreachable.advice.map { "• " + $0 }.joined(separator: "\n")
+            banner.visibility = .visible
+        } else {
+            banner.visibility = .collapsed
+        }
         stopButton.visibility = chat.canStop ? .visible : .collapsed
         composer.isEnabled = chat.unavailable == nil
         attach.isEnabled = composer.isEnabled
@@ -172,6 +172,7 @@ import WinUI
         status.visibility = .collapsed
         working.visibility = .collapsed
         stopButton.visibility = .collapsed
+        banner.visibility = .collapsed
         messages.items.clear()
         composer.isEnabled = false
         send.isEnabled = false
@@ -350,7 +351,8 @@ import WinUI
         draftChanged()
     }
 
-    private func stopBot() {
+    /// Stops the bot on screen, from Stop or its shortcut; nothing while it is not working.
+    func stopBot() {
         guard let chat = shown, chat.canStop else { return }
         perform { [source] in try await source.stop(chat.id) }
     }
@@ -478,7 +480,20 @@ import WinUI
           </StackPanel>
         </Button>
       </Grid>
-      <ListView x:Name="Messages" Grid.Row="1" SelectionMode="None" Padding="8,0,8,8"/>
+      <Grid Grid.Row="1">
+        <Grid.RowDefinitions>
+          <RowDefinition Height="Auto"/>
+          <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+        <Grid x:Name="Banner" Margin="24,0,24,8" Padding="12" CornerRadius="6" Visibility="Collapsed"
+              Background="{ThemeResource SystemFillColorCautionBackgroundBrush}">
+          <StackPanel Spacing="4">
+            <TextBlock x:Name="BannerTitle" Style="{StaticResource BodyStrongTextBlockStyle}"/>
+            <TextBlock x:Name="BannerAdvice" TextWrapping="Wrap"/>
+          </StackPanel>
+        </Grid>
+        <ListView x:Name="Messages" Grid.Row="1" SelectionMode="None" Padding="8,0,8,8"/>
+      </Grid>
       <Grid x:Name="ComposerBar" Grid.Row="2" Padding="24,8,24,20" ColumnSpacing="8" RowSpacing="8" Visibility="Collapsed">
         <Grid.RowDefinitions>
           <RowDefinition Height="Auto"/>

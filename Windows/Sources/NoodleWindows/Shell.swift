@@ -1,4 +1,5 @@
 import Foundation
+import HubLink
 import ProductIdentity
 import WinSDK
 
@@ -101,4 +102,42 @@ struct LoopbackError: LocalizedError {
     let message: String
     init(_ message: String) { self.message = message }
     var errorDescription: String? { message }
+}
+
+/// Signing a harness in on a Hub that runs on this PC, with Noodle Server's own `noodlectl harness login`, in a
+/// console of its own, as it asks its questions there. noodlectl answers only the account the server runs as.
+@MainActor enum HarnessLogin {
+    /// Whether this PC reaches the Hub over loopback, so it runs here.
+    static func isLocal(_ pairing: HubPairing) -> Bool {
+        guard let host = pairing.endpoint?.host else { return false }
+        return host == "127.0.0.1" || host == "::1" || host == "localhost"
+    }
+
+    /// Where Noodle Server's README installs noodlectl, or one on the PATH.
+    static var noodlectl: URL? {
+        let environment = ProcessInfo.processInfo.environment
+        var candidates: [URL] = []
+        if let local = environment["LOCALAPPDATA"] {
+            candidates.append(URL(fileURLWithPath: local).appendingPathComponent("Programs/Noodle Server/noodlectl.exe"))
+        }
+        for folder in (environment["PATH"] ?? environment["Path"] ?? "").split(separator: ";") where !folder.isEmpty {
+            candidates.append(URL(fileURLWithPath: String(folder)).appendingPathComponent("noodlectl.exe"))
+        }
+        return candidates.first { FileManager.default.isExecutableFile(atPath: $0.path) }
+    }
+
+    static func run(_ noodlectl: URL, login: String) {
+        let path = noodlectl.withUnsafeFileSystemRepresentation { $0.map { String(cString: $0) } } ?? noodlectl.path
+        // A login is a harness's name and profile, such as codex/Work: no quotes to escape.
+        let safe = login.filter { $0.isLetter || $0.isNumber || "-_/. ".contains($0) }
+        _ = ShellExecuteW(nil, "open".wide, "cmd.exe".wide, "/k \"\"\(path)\" harness login \"\(safe)\"\"".wide, nil, SW_SHOWNORMAL)
+    }
+}
+
+/// Windows' own sounds.
+enum Sound {
+    /// The sound Windows plays for a new instant message, as the person set it in Sound settings.
+    static func reply() {
+        _ = PlaySoundW("Notification.IM".wide, nil, DWORD(SND_ALIAS | SND_ASYNC | SND_NODEFAULT))
+    }
 }

@@ -30,13 +30,21 @@ import WinUI
     private var searching: Task<Void, Never>?
     private var card: ProfileCard?
     private var work: WorkViews?
-    private var awayItem: NavigationViewItem?
+    /// The title bar's menu, filled again when being away changes, so it offers Set Away or I'm Back.
+    private var moreMenu: MenuFlyout?
+    private var menuAway: Bool?
+    private var settings: SettingsPage?
+    private var usage: UsagePage?
+    /// The page beside the sidebar instead of the conversation, such as Settings, while one is.
+    private var page: UIElement?
+    private let root: Grid
     /// A conversation to open once the Hub lists it, such as a bot just made.
     private var pending: String?
 
     init(source: ChatSource) {
         self.source = source
         let root = Xaml.load(Self.shell) as! Grid
+        self.root = root
         navigation = Xaml.find(root, "Navigation")
         titleBar = Xaml.find(root, "TitleBar")
         conversation = ConversationPane(source: source)
@@ -64,6 +72,7 @@ import WinUI
         source.onReply = { [weak self] reply in
             guard let self, !(Keyboard.isAppInFront && reply.chat == self.selection) else { return }
             self.notifier.post(reply)
+            if SettingsPage.playsReplySound { Sound.reply() }
         }
         notifier.opened = { [weak self] chat in self?.open(chat) }
         if let hubs = source as? HubSource {
@@ -74,22 +83,43 @@ import WinUI
             let card = ProfileCard(hubs: hubs, root: root, work: work) { [window] in await Self.pickPicture(for: window) }
             card.opened = { [weak self] chat in self?.open(chat) }
             self.card = card
-            for name in ["Tasks", "Tools", "Away"] { (Xaml.find(root, name) as NavigationViewItem).visibility = .visible }
-            awayItem = Xaml.find(root, "Away")
+            (Xaml.find(root, "Tasks") as NavigationViewItem).visibility = .visible
+            navigation.isSettingsVisible = true
+            let settings = SettingsPage(hubs: hubs, over: root) { [window] in await Self.pickPicture(for: window) }
+            settings.leftEveryHub = { [weak self] in self?.showJoinPage() }
+            self.settings = settings
+            usage = UsagePage(hubs: hubs)
+            titleBar.rightHeader = menuButton()
+            // Shortcuts, seen before the focused control takes the key.
+            root.previewKeyDown.addHandler { [weak self] _, args in
+                MainActor.assumeIsolated {
+                    guard let self, let args, self.joinPage == nil else { return }
+                    let key = Shortcuts.pressed(args.key.rawValue)
+                    if key == Shortcuts.settings {
+                        args.handled = true
+                        return self.showSettings()
+                    }
+                    guard let shortcut = Shortcuts.shortcut(for: key) else { return }
+                    args.handled = true
+                    self.perform(shortcut)
+                }
+            }
             conversation.showProfile = { [card] id, target in card.show(id, at: target) }
             (Xaml.find(root, "NewBot") as NavigationViewItem).visibility = .visible
             (Xaml.find(root, "NewGroup") as NavigationViewItem).visibility = .visible
             search.visibility = .visible
             search.textChanged.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.searchChanged() } }
-            navigation.itemInvoked.addHandler { [card] _, args in
+            navigation.itemInvoked.addHandler { [weak self, card] _, args in
                 MainActor.assumeIsolated {
+                    if args?.isSettingsInvoked == true {
+                        self?.showSettings()
+                        return
+                    }
                     // The footer's items, by their names in the markup.
                     switch (args?.invokedItemContainer as? FrameworkElement)?.name {
                     case "NewBot": card.newBot()
                     case "NewGroup": card.newGroup()
                     case "Tasks": Task { @MainActor in await work.showTasks() }
-                    case "Tools": Task { @MainActor in await work.showTools() }
-                    case "Away": Task { @MainActor in if hubs.ownerAway == nil { await work.setAway() } else { await work.back() } }
                     default: break
                     }
                 }
@@ -104,14 +134,95 @@ import WinUI
                 }
             }
         }
-        if let hubs = source as? HubSource, !hubs.hasHubs {
-            let page = JoinPage(hubs: hubs) { [weak self] in self?.joined() }
-            joinPage = page
-            (Xaml.find(root, "JoinHost") as Grid).children.append(page.root)
-            navigation.visibility = .collapsed
-            titleBar.isPaneToggleButtonVisible = false
-        }
+        if let hubs = source as? HubSource, !hubs.hasHubs { showJoinPage() }
         refresh()
+    }
+
+    /// The first page, before this PC joined a Hub, or after it left the last.
+    private func showJoinPage() {
+        guard let hubs = source as? HubSource, joinPage == nil else { return }
+        let page = JoinPage(hubs: hubs) { [weak self] in self?.joined() }
+        joinPage = page
+        let host: Grid = Xaml.find(root, "JoinHost")
+        host.children.clear()
+        host.children.append(page.root)
+        navigation.visibility = .collapsed
+        titleBar.isPaneToggleButtonVisible = false
+        titleBar.rightHeader = nil
+    }
+
+    // MARK: Menu, shortcuts and pages
+
+    private func perform(_ shortcut: NoodleShortcut) {
+        switch shortcut {
+        case .newBot: card?.newBot()
+        case .newGroup: card?.newGroup()
+        case .searchConversations:
+            navigation.isPaneOpen = true
+            _ = try? search.focus(.keyboard)
+        case .showTasks: if let work { Task { @MainActor in await work.showTasks() } }
+        case .showUsage: showUsage()
+        case .stopBot: conversation.stopBot()
+        default: break
+        }
+    }
+
+    /// The menu at the right of the title bar: what the sidebar's foot does not show, with each shortcut.
+    private func menuButton() -> Button {
+        let button = Button()
+        button.content = Xaml.load(#"<FontIcon xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Glyph="&#xE712;" FontSize="16"/>"#)
+        try? ToolTipService.setToolTip(button, "More")
+        try? AutomationProperties.setName(button, "More")
+        let menu = MenuFlyout()
+        fill(menu)
+        moreMenu = menu
+        button.flyout = menu
+        return button
+    }
+
+    private func fill(_ menu: MenuFlyout) {
+        menuAway = (source as? HubSource)?.ownerAway != nil
+        menu.items.clear()
+        func add(_ title: String, _ key: String? = nil, _ action: @escaping @MainActor () -> Void) {
+            let item = MenuFlyoutItem()
+            item.text = title
+            if let key { item.keyboardAcceleratorTextOverride = key }
+            item.click.addHandler { _, _ in MainActor.assumeIsolated { action() } }
+            menu.items.append(item)
+        }
+        for shortcut in Shortcuts.offered where shortcut != .stopBot {
+            add(shortcut.title, Shortcuts.text(shortcut)) { [weak self] in self?.perform(shortcut) }
+        }
+        menu.items.append(MenuFlyoutSeparator())
+        if let work, let hubs = source as? HubSource {
+            add("Tools") { Task { @MainActor in await work.showTools() } }
+            if hubs.ownerAway != nil {
+                add("I’m Back") { Task { @MainActor in await work.back() } }
+            } else {
+                add("Set Away…") { Task { @MainActor in await work.setAway() } }
+            }
+        }
+        menu.items.append(MenuFlyoutSeparator())
+        add("Settings", Shortcuts.text(Shortcuts.settings)) { [weak self] in self?.showSettings() }
+    }
+
+    /// A page instead of the conversation; choosing a conversation goes back to it.
+    private func showPage(_ element: UIElement, selecting settingsItem: Bool = false) {
+        page = element
+        navigation.content = element
+        if !settingsItem { navigation.selectedItem = nil }
+    }
+
+    private func showSettings() {
+        guard let settings else { return }
+        settings.show()
+        showPage(settings.root, selecting: true)
+    }
+
+    private func showUsage() {
+        guard let usage else { return }
+        usage.show()
+        showPage(usage.root)
     }
 
     func activate() { try? window.activate() }
@@ -161,6 +272,7 @@ import WinUI
         joinPage = nil
         navigation.visibility = .visible
         titleBar.isPaneToggleButtonVisible = true
+        if source is HubSource { titleBar.rightHeader = menuButton() }
         refresh()
     }
 
@@ -180,11 +292,7 @@ import WinUI
             self.archived = archived
             fillPane()
         }
-        if let hubs = source as? HubSource, let awayItem {
-            let away = hubs.ownerAway
-            awayItem.content = away == nil ? "Set Away…" : "I’m Back"
-            try? ToolTipService.setToolTip(awayItem, away.map { "Away until \($0.until.formatted(date: .omitted, time: .shortened))" })
-        }
+        if let moreMenu, menuAway != ((source as? HubSource)?.ownerAway != nil) { fill(moreMenu) }
         let unread = source.unreadCount
         if unread != badgeCount {
             badgeCount = unread
@@ -232,6 +340,11 @@ import WinUI
     private static func opensOnItsOwn(_ id: String) -> Bool { id.hasPrefix("approval/") || id.hasPrefix("task/") }
 
     private func select(_ id: String) {
+        // Back from Settings or Usage to the conversations.
+        if page != nil {
+            page = nil
+            navigation.content = conversation.root
+        }
         // A message found opens its conversation.
         if let found = foundMessages.first(where: { $0.row.id == id }) { return select(found.chat) }
         // A held call or a task opens on its own, and the conversation on screen stays.
@@ -291,6 +404,8 @@ import WinUI
         } else {
             archivedItem = nil
         }
+        // Settings or Usage stays on screen while the sidebar changes.
+        if page != nil { return }
         if let selected {
             navigation.selectedItem = selected
         } else if let first, !isSearching || selection == nil {
@@ -384,12 +499,6 @@ import WinUI
           </NavigationViewItem>
           <NavigationViewItem x:Name="Tasks" Content="Tasks" SelectsOnInvoked="False" Visibility="Collapsed">
             <NavigationViewItem.Icon><FontIcon Glyph="&#xE9D5;"/></NavigationViewItem.Icon>
-          </NavigationViewItem>
-          <NavigationViewItem x:Name="Tools" Content="Tools" SelectsOnInvoked="False" Visibility="Collapsed">
-            <NavigationViewItem.Icon><FontIcon Glyph="&#xE90F;"/></NavigationViewItem.Icon>
-          </NavigationViewItem>
-          <NavigationViewItem x:Name="Away" Content="Set Away…" SelectsOnInvoked="False" Visibility="Collapsed">
-            <NavigationViewItem.Icon><FontIcon Glyph="&#xE708;"/></NavigationViewItem.Icon>
           </NavigationViewItem>
         </NavigationView.FooterMenuItems>
       </NavigationView>

@@ -44,8 +44,8 @@ let package = Package(
             linkerSettings: [.unsafeFlags(["-Xlinker", "/SUBSYSTEM:WINDOWS", "-Xlinker", "/ENTRY:mainCRTStartup"],
                                           .when(configuration: .release))]
                 + (FileManager.default.fileExists(atPath: resources) ? [.unsafeFlags(["-Xlinker", resources])] : [])
-                // Windows sockets, for the loopback a tool connection's sign-in comes back to.
-                + [.linkedLibrary("ws2_32")]
+                // Windows sockets, for the loopback a tool connection's sign-in comes back to, and its sounds.
+                + [.linkedLibrary("ws2_32"), .linkedLibrary("winmm")]
         ),
     ]
 )
