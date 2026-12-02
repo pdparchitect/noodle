@@ -277,11 +277,13 @@ public enum HubThread: Equatable, Sendable {
     public func reload() async throws {
         guard case .bots(let listed) = try await pairing.request(.bots) else { throw LinkError("The Hub sent an unexpected answer.") }
         setBots(pairing.keptPictures(listed))
+        // How far each was read, here or elsewhere, before what came meanwhile loads: a reply read on another device
+        // while this one was away is not new to anyone.
+        for bot in listed { if let upTo = bot.readUpTo { noteRead(bot.conversationID, upTo: upTo) } }
         // A Hub from before groups does not know the request; it has none to show.
         let listedGroups = (try? await listGroups()) ?? []
         let failure = await loadConversations(listed.map(\.conversationID) + listedGroups.map(\.id))
         try Task.checkCancellation()
-        for thread in threads { if let upTo = thread.readUpTo { noteRead(thread.conversationID, upTo: upTo) } }
         let kept = Set(threads.map(\.conversationID))
         for gone in conversations.keys where !kept.contains(gone) {
             conversations[gone] = nil

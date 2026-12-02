@@ -258,6 +258,21 @@ extension ChatsTests {
         XCTAssertTrue(chats.notifies(notice, in: mutedGroup), "A notice is addressed to the person")
     }
 
+    func testAReplyReadOnAnotherDeviceWhileAwayIsNotAnnouncedOnReconnecting() async throws {
+        let chats = try await joinedChats()
+        var arrived: [String] = []
+        chats.onArrival = { arrived.append($0.body) }
+        try await chats.reload()
+
+        // While this device slept, a reply came and was read on the phone.
+        let reply = hub.reply("Done", at: Date())
+        hub.messages.append(reply)
+        hub.readUpTo = reply.createdAt
+        try await chats.reload()
+
+        XCTAssertEqual(arrived, [])
+    }
+
     func testASuspendedBotSaysUntilWhen() {
         var bot = LinkBot(id: UUID(), conversationID: UUID(), draft: LinkBotDraft(name: "Blake", provider: "codex"), createdAt: Date(),
                           phase: .working, status: "Reading")
