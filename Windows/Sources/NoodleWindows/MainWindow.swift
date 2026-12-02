@@ -4,6 +4,7 @@ import NoodleCore
 import UWP
 import WinAppSDK
 import WindowsFoundation
+import WinSDK
 import WinUI
 
 /// The one window: WinUI's title bar drawn into the window over Mica, the bots and groups in a NavigationView's
@@ -54,6 +55,7 @@ import WinUI
             self.notifier.post(reply)
         }
         notifier.opened = { [weak self] chat in self?.open(chat) }
+        window.closed.addHandler { [notifier] _, _ in MainActor.assumeIsolated { notifier.remove() } }
         if let hubs = source as? HubSource, !hubs.hasHubs {
             let page = JoinPage(hubs: hubs) { [weak self] in self?.joined() }
             joinPage = page
@@ -66,10 +68,18 @@ import WinUI
 
     func activate() { try? window.activate() }
 
-    /// Brings the window forward on the conversation a notification was about.
-    private func open(_ chat: String) {
+    /// The window's own handle, for what only Win32 offers, such as the taskbar badge. Windows App SDK's window
+    /// IDs are their handles.
+    private var handle: HWND? { window.appWindow.flatMap { HWND(bitPattern: UInt($0.id.value)) } }
+
+    /// Brings the window forward, back from the taskbar if need be, on the conversation a notification was about.
+    private func open(_ chat: String?) {
+        if let handle {
+            if IsIconic(handle) { ShowWindow(handle, SW_RESTORE) }
+            SetForegroundWindow(handle)
+        }
         try? window.activate()
-        guard chat != selection else { return }
+        guard let chat, chat != selection else { return }
         selection = nil
         select(chat)
         fillPane()
@@ -107,7 +117,7 @@ import WinUI
         let unread = source.unreadCount
         if unread != badgeCount {
             badgeCount = unread
-            notifier.setBadge(unread)
+            if let handle { notifier.setBadge(unread, on: handle) }
         }
         if let selection, let chat = source.chat(selection) {
             conversation.show(chat)
