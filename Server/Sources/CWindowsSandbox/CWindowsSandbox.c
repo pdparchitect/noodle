@@ -4,6 +4,7 @@
 #include <aclapi.h>
 #include <sddl.h>
 #include <stdlib.h>
+#include <wchar.h>
 #include "CWindowsSandbox.h"
 
 static BOOL has_low_label(PACL sacl) {
@@ -44,6 +45,7 @@ uint32_t sandbox_writable(const wchar_t *path) {
 static INIT_ONCE desktop_once = INIT_ONCE_STATIC_INIT;
 static HWINSTA bots_station;
 static HDESK bots_desktop;
+static wchar_t bots_desktop_path[256];
 
 static BOOL CALLBACK make_desktop(PINIT_ONCE once, PVOID parameter, PVOID *context) {
     (void)once; (void)parameter; (void)context;
@@ -52,14 +54,42 @@ static BOOL CALLBACK make_desktop(PINIT_ONCE once, PVOID parameter, PVOID *conte
         return FALSE;
     }
     SECURITY_ATTRIBUTES attributes = { sizeof(attributes), descriptor, FALSE };
-    bots_station = CreateWindowStationW(L"NoodledBots", 0, WINSTA_ALL_ACCESS, &attributes);
     HWINSTA own = GetProcessWindowStation();
-    if (bots_station && SetProcessWindowStation(bots_station)) {
-        bots_desktop = CreateDesktopW(L"Bots", NULL, NULL, 0, GENERIC_ALL, &attributes);
-        SetProcessWindowStation(own);
+    // Windows only lets administrators supply a name. Use the logon session's generated name.
+    HWINSTA station = own ? CreateWindowStationW(NULL, 0, WINSTA_ALL_ACCESS, &attributes) : NULL;
+    wchar_t station_name[128];
+    wchar_t desktop_name[32];
+    USEROBJECTFLAGS station_flags;
+    DWORD bytes_needed;
+    DWORD error = ERROR_SUCCESS;
+    if (!station ||
+        !GetUserObjectInformationW(station, UOI_NAME, station_name, sizeof(station_name), &bytes_needed) ||
+        !GetUserObjectInformationW(station, UOI_FLAGS, &station_flags, sizeof(station_flags), &bytes_needed)) {
+        error = GetLastError();
+    } else if (station_flags.dwFlags & WSF_VISIBLE) {
+        error = ERROR_ACCESS_DENIED;
+    } else {
+        // Windows can reuse the logon session's station. Isolate each server's bots on its own desktop.
+        swprintf(desktop_name, ARRAYSIZE(desktop_name), L"Bots-%lu", GetCurrentProcessId());
+        swprintf(bots_desktop_path, ARRAYSIZE(bots_desktop_path), L"%ls\\%ls", station_name, desktop_name);
+        if (!SetProcessWindowStation(station)) {
+            error = GetLastError();
+        } else {
+            bots_desktop = CreateDesktopW(desktop_name, NULL, NULL, 0, GENERIC_ALL, &attributes);
+            if (!bots_desktop) error = GetLastError();
+            if (!SetProcessWindowStation(own) && error == ERROR_SUCCESS) error = GetLastError();
+        }
     }
     LocalFree(descriptor);
-    return bots_station && bots_desktop;
+    if (!station || !bots_desktop || error != ERROR_SUCCESS) {
+        if (bots_desktop) CloseDesktop(bots_desktop);
+        bots_desktop = NULL;
+        if (station) CloseWindowStation(station);
+        SetLastError(error ? error : ERROR_GEN_FAILURE);
+        return FALSE;
+    }
+    bots_station = station;
+    return TRUE;
 }
 
 // The server's token, restricted for a bot: Administrators for denying only, no privileges but passing through
@@ -173,7 +203,7 @@ uint32_t sandbox_spawn(const wchar_t *application, wchar_t *commandLine, wchar_t
     if (!InitOnceExecuteOnce(&desktop_once, make_desktop, NULL, NULL)) { error = GetLastError(); goto done; }
     STARTUPINFOEXW startup = { 0 };
     startup.StartupInfo.cb = sizeof(startup);
-    startup.StartupInfo.lpDesktop = L"NoodledBots\\Bots";
+    startup.StartupInfo.lpDesktop = bots_desktop_path;
     startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
     startup.StartupInfo.hStdInput = childInput;
     startup.StartupInfo.hStdOutput = childOutput;
