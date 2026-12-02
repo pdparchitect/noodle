@@ -277,17 +277,27 @@ import Observation
         try await row.chats.toggleReaction(emoji, on: message)
     }
 
-    /// Fetched once into the app's own folder, one folder per file, and opened from there after.
+    /// Fetched once into the app's own folder, one folder per file, and opened from there after. A file comes down
+    /// beside it first and moves in once whole, so one cut short, as by quitting, is fetched again.
     func file(of shown: ShownAttachment, in id: String) async throws -> URL {
         let folder = Self.folder.appendingPathComponent("Attachments/\(shown.id.uuidString)", isDirectory: true)
         if let running = downloads[shown.id] { return try await running.value }
-        if let kept = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).first { return kept }
+        let kept = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
+        if let whole = kept.first(where: { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) != true }) { return whole }
         guard let row = row(id), let message = row.chats.messages(of: row.thread).first(where: { $0.id == shown.message }),
               let attachment = message.attachments.first(where: { $0.id == shown.id }) else {
             throw LinkError("This file is no longer in the conversation.")
         }
         let chats = row.chats
-        let task = Task { try await chats.download(attachment, of: message, into: folder, by: Self.appName) }
+        let task = Task { () throws -> URL in
+            let partial = folder.appendingPathComponent("Downloading", isDirectory: true)
+            try? FileManager.default.removeItem(at: partial)
+            let downloaded = try await chats.download(attachment, of: message, into: partial, by: Self.appName)
+            let whole = folder.appendingPathComponent(downloaded.lastPathComponent)
+            try FileManager.default.moveItem(at: downloaded, to: whole)
+            try? FileManager.default.removeItem(at: partial)
+            return whole
+        }
         downloads[shown.id] = task
         defer { downloads[shown.id] = nil }
         return try await task.value
