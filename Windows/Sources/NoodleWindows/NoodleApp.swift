@@ -16,10 +16,20 @@ public final class NoodleApp: Application, IXamlMetadataProvider {
     /// Starts XAML on this thread the way The Browser Company's SwiftApplication does, rather than through
     /// Application.Start, and then runs a message loop that also serves Foundation's RunLoop and the main queue.
     static func main() {
+        // From sign-in: start the server this app set up, and nothing else.
+        if CommandLine.arguments.contains("--start-server") {
+            if LocalServer.isSetUp { try? LocalServer.start() }
+            Foundation.exit(0)
+        }
         do {
             // XAML runs on a single-threaded apartment.
             guard RoInitialize(RO_INIT_SINGLETHREADED) >= 0 else { fatalError("Windows Runtime did not start") }
-            try WindowsAppRuntime.start()
+            do {
+                try WindowsAppRuntime.start()
+            } catch {
+                WindowsAppRuntime.offerInstall()
+                Foundation.exit(1)
+            }
             let dispatcher = try DispatcherQueueController.createOnCurrentThread()
             let application = NoodleApp()
             let xaml = try WindowsXamlManager.initializeForCurrentThread()
@@ -51,6 +61,8 @@ public final class NoodleApp: Application, IXamlMetadataProvider {
             }
             window = MainWindow(source: source)
             window?.activate()
+            // The server this app set up runs whenever the app does.
+            if LocalServer.isSetUp { Task { @MainActor in try? await LocalServer.ensureRunning() } }
         }
     }
 

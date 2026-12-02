@@ -24,6 +24,18 @@ enum WindowsAppRuntime {
         }
     }
 
+    /// Says the app needs Microsoft's Windows App Runtime, and opens its download for this PC's processor on OK.
+    static func offerInstall() {
+        #if arch(arm64)
+        let installer = "https://aka.ms/windowsappsdk/1.8/latest/windowsappruntimeinstall-arm64.exe"
+        #else
+        let installer = "https://aka.ms/windowsappsdk/1.8/latest/windowsappruntimeinstall-x64.exe"
+        #endif
+        let answer = MessageBoxW(nil, "Noodle needs Microsoft's Windows App Runtime 1.8. Choose OK to download it, run it, then open Noodle again.".wide,
+                                 "Noodle".wide, UINT(MB_OKCANCEL | MB_ICONINFORMATION))
+        if answer == IDOK { _ = ShellExecuteW(nil, "open".wide, installer.wide, nil, nil, SW_SHOWNORMAL) }
+    }
+
     /// Beside the app once it is shipped; in Bindings while it runs from .build.
     private static func bootstrapDLL() -> URL {
         let name = "Microsoft.WindowsAppRuntime.Bootstrap.dll"

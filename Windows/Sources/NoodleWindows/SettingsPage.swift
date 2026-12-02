@@ -19,7 +19,10 @@ import WinUI
     /// Whether a new reply plays the Windows sound for an instant message.
     static var playsReplySound: Bool {
         get { UserDefaults.standard.object(forKey: "PlaysReplySound") as? Bool ?? true }
-        set { UserDefaults.standard.set(newValue, forKey: "PlaysReplySound") }
+        set {
+            UserDefaults.standard.set(newValue, forKey: "PlaysReplySound")
+            UserDefaults.standard.synchronize()
+        }
     }
 
     init(hubs: HubSource, over: UIElement, pickPicture: @escaping () async -> URL?) {
@@ -42,6 +45,7 @@ import WinUI
         chat()
         general()
         shortcuts()
+        thisPC()
         hubSections()
     }
 
@@ -122,6 +126,48 @@ import WinUI
             line("\(shortcut.title): \(Shortcuts.text(shortcut) ?? "None")")
         }
         line("Settings: \(Shortcuts.text(Shortcuts.settings))")
+    }
+
+    // MARK: Noodle Server on this PC
+
+    /// The server the app set up here: whether it runs, starting it at sign-in, the harnesses it found, and finding
+    /// them again after one is installed.
+    private func thisPC() {
+        guard LocalServer.isSetUp else { return }
+        heading("Noodle Server on This PC")
+        let status = Xaml.load("""
+        <TextBlock xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Text="Checking…"
+                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+        """) as! TextBlock
+        content.children.append(status)
+        Task { @MainActor in status.text = await LocalServer.isRunning() ? "Running" : "Not running" }
+        let signIn = CheckBox()
+        signIn.content = "Start when you sign in to Windows"
+        signIn.isChecked = LocalServer.startsAtSignIn
+        signIn.checked.addHandler { _, _ in LocalServer.setStartsAtSignIn(true) }
+        signIn.unchecked.addHandler { _, _ in LocalServer.setStartsAtSignIn(false) }
+        content.children.append(signIn)
+        for harness in LocalServer.harnesses {
+            if harness.path != nil {
+                line("\(harness.name): installed")
+            } else if harness.provider == "claude-code" {
+                line("Claude Code: not installed. To install it, run in PowerShell: irm https://claude.ai/install.ps1 | iex", secondary: true)
+            } else {
+                line("\(harness.name): not installed. Install it with its own installer, then choose Find Harnesses.", secondary: true)
+            }
+        }
+        var actions = [button("Start") { [self] in await perform { try await LocalServer.ensureRunning() } }]
+        if LocalServer.isAppsConfiguration {
+            actions.append(button("Find Harnesses") { [self] in
+                await perform {
+                    try LocalServer.writeConfiguration()
+                    LocalServer.stop()
+                    try await Task.sleep(for: .seconds(1))
+                    try await LocalServer.ensureRunning()
+                }
+            })
+        }
+        buttons(actions)
     }
 
     // MARK: Hubs
