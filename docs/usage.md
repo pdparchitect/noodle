@@ -153,10 +153,13 @@ and press Return to open a task's conversation.
 
 The side of the window shows the selected task: its bot and group, its note,
 who it waits on, when it was created and last changed, and the latest
-messages in its conversation. Only the bot changes its tasks: write to it
-about one in the field below, or choose **Ask for Priority** to ask it to
-change the task's priority. Bots on a Noodle Hub show their open and waiting
-tasks, without priorities.
+messages in its conversation. Only the bot changes its tasks, including their
+priority: write to it about one in the field below. Bots on a Noodle Hub show
+their open and waiting tasks, without priorities.
+
+The tasks of a bot you archive, or suspend until you unsuspend it, leave the
+Tasks window and the sidebar. They come back when you unarchive or unsuspend
+the bot. A bot suspended until a set time keeps its tasks listed.
 
 ## Messages and files
 

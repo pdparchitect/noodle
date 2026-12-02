@@ -98,6 +98,43 @@ final class TaskBoardTests: XCTestCase {
                        TaskBoard.Summary(open: 1, waitingOnMe: 1, waitingOnOthers: 0, doneThisWeek: 0))
     }
 
+    // MARK: Bots that are away
+
+    /// A bot archived or suspended until someone unsuspends it keeps its tasks, but no list shows them until it is
+    /// back; a bot suspended until a time keeps showing them.
+    @MainActor
+    func testTasksOfArchivedAndIndefinitelySuspendedBotsStayOutUntilTheyAreBack() throws {
+        let f = try StoreFixture()
+        defer { f.cleanUp() }
+        UserDefaults.standard.removeObject(forKey: NoodleStore.spaceKey)
+        addTeardownBlock { UserDefaults.standard.removeObject(forKey: NoodleStore.spaceKey) }
+        let linus = try f.runtime.agent("Linus")
+        _ = try f.repository.addTask(agentID: f.a.id, title: "Ada's task", conversationID: f.directA.id)
+        _ = try f.repository.addTask(agentID: f.b.id, title: "Grace's task", conversationID: f.directB.id)
+        _ = try f.repository.addTask(agentID: linus.id, title: "Linus's task")
+        let store = NoodleStore(repository: f.repository, runtime: f.runtime.runtime, connectsServices: false)
+        defer { store.stopMonitoring() }
+
+        func assertShown(_ titles: Set<String>, bots: Set<String>, line: UInt = #line) {
+            XCTAssertEqual(Set(store.taskBoardEntries.map(\.task.title)), titles, "Tasks window", line: line)
+            XCTAssertEqual(TaskBoard().summary(of: store.taskBoardEntries).open, titles.count, "Open count", line: line)
+            XCTAssertEqual(Set(store.taskBoardAgents.map(\.displayName)).intersection(["Ada", "Grace", "Linus"]), bots,
+                           "Bot menu", line: line)
+            XCTAssertEqual(Set(store.openTasks(waitingOnMeOnly: false).map(\.task.title)), titles, "Sidebar", line: line)
+        }
+
+        assertShown(["Ada's task", "Grace's task", "Linus's task"], bots: ["Ada", "Grace", "Linus"])
+
+        XCTAssertTrue(store.setArchived(true, agentID: f.a.id))
+        store.setSuspended(until: AgentRecord.indefinitely, agentID: f.b.id)
+        store.setSuspended(until: Date().addingTimeInterval(3600), agentID: linus.id)
+        assertShown(["Linus's task"], bots: ["Linus"])
+
+        XCTAssertTrue(store.setArchived(false, agentID: f.a.id))
+        store.setSuspended(until: nil, agentID: f.b.id)
+        assertShown(["Ada's task", "Grace's task", "Linus's task"], bots: ["Ada", "Grace", "Linus"])
+    }
+
     // MARK: Messages beside a task
 
     private func messages(_ count: Int, about task: AgentTask, at indices: Set<Int> = [], in conversation: UUID) -> [ChatMessage] {
