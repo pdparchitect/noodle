@@ -11,6 +11,7 @@ All notable changes to Noodle are documented here, following
 - A bot's profile shows **Unsuspend** in full instead of cutting it short.
 - The Usage window opens wide enough to show all of its toolbar: Period, Bot, Group By and Measure, Disk included.
 - **Usage › Disk** shows None for Harnesses when Noodle has installed none of its own, as when every bot uses a harness you installed, instead of Zero kB.
+- The **Sign-in** heading when you add or edit a custom MCP server in Settings › Tools stays on one line.
 
 ## [0.102.0] - 2026-12-02
 
