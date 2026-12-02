@@ -67,9 +67,7 @@ import WinUI
         case .conversation: chat()
         case .harness: harnessSettings()
         case .keybindings: shortcuts()
-        case .hub:
-            thisPC()
-            hubSections()
+        case .hub: hubSections()
         }
     }
 
@@ -161,44 +159,8 @@ import WinUI
         line("Settings: \(Shortcuts.text(Shortcuts.settings))")
     }
 
-    // MARK: Noodle Server on this PC
-
-    /// The server the app set up here and its Windows startup setting.
-    private func thisPC() {
-        guard LocalServer.isSetUp else { return }
-        heading("Noodle Server on This PC")
-        let status = Xaml.load("""
-        <TextBlock xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Text="Checking…"
-                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-        """) as! TextBlock
-        content.children.append(status)
-        Task { @MainActor in status.text = await LocalServer.isRunning() ? "Running" : "Not running" }
-        let signIn = ToggleSwitch()
-        signIn.header = "Start when you sign in to Windows"
-        signIn.isOn = LocalServer.startsAtSignIn
-        signIn.toggled.addHandler { [weak signIn] _, _ in
-            if let signIn { LocalServer.setStartsAtSignIn(signIn.isOn) }
-        }
-        content.children.append(signIn)
-        buttons([button("Start") { [self] in await perform { try await LocalServer.ensureRunning() } }])
-    }
-
     private func harnessSettings() {
-        if LocalServer.isSetUp { localHarnesses() }
         for chats in hubs.hubs.chats { harnesses(chats) }
-    }
-
-    private func localHarnesses() {
-        heading("On This PC")
-        for harness in LocalServer.harnesses {
-            heading(harness.name, style: "BodyStrongTextBlockStyle")
-            line(harness.path == nil ? "Installation not found" : "Installed", secondary: true)
-        }
-        buttons([button("Installation Guide") {
-            if let guide = URL(string: "https://github.com/pdparchitect/noodle/blob/main/Windows/README.md#get-started") {
-                Browser.open(guide)
-            }
-        }])
     }
 
     // MARK: Hubs
@@ -288,7 +250,7 @@ import WinUI
 
     // MARK: Harnesses
 
-    /// What the Hub lends the person, and how to sign one in: here, on the PC that runs the Hub, or there.
+    /// What the Hub lends the person, and how to sign one in on the computer that runs it.
     private func harnesses(_ chats: HubChats) {
         let lent = chats.pairing.status?.harnesses ?? []
         heading(chats.hubName)
@@ -296,17 +258,12 @@ import WinUI
             line(chats.isConnected ? "No harnesses available for your plan." : "Hub disconnected.", secondary: true)
             return
         }
-        let local = HarnessLogin.isLocal(chats.pairing)
         for harness in lent {
             let login = harness.profileName.map { "\(harness.provider)/\($0)" } ?? harness.provider
             let name = harness.profileName.map { "\(harness.providerName) (\($0))" } ?? harness.providerName
             heading(name, style: "BodyStrongTextBlockStyle")
             line(harness.models.count == 1 ? "1 model" : "\(harness.models.count) models", secondary: true)
-            if local, let noodlectl = HarnessLogin.noodlectl {
-                buttons([button("Sign In…") { HarnessLogin.run(noodlectl, login: login) }])
-            } else {
-                line("To sign in, run on the computer your Hub runs on: noodlectl harness login \(login)", secondary: true)
-            }
+            line("To sign in, run on the computer your Hub runs on: noodlectl harness login \(login)", secondary: true)
         }
     }
 

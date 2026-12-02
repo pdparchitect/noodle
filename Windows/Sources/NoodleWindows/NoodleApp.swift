@@ -20,8 +20,6 @@ public final class NoodleApp: Application, IXamlMetadataProvider {
     /// Starts XAML on this thread the way The Browser Company's SwiftApplication does, rather than through
     /// Application.Start, and then runs a message loop that also serves Foundation's RunLoop and the main queue.
     static func main() {
-        // Older previews registered this command at Windows sign-in.
-        if CommandLine.arguments.contains("--start-server") { Foundation.exit(0) }
         // Held until the process ends, so this process alone writes the local workspace and runs its bots.
         let owner = MainActor.assumeIsolated { StoreSource.folder } == nil ? ownLocalWorkspace() : nil
         do {
