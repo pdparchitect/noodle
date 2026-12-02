@@ -88,7 +88,7 @@ extension AWS {
     {"Sid":"RevokeSessions","Effect":"Allow","Resource":"arn:aws:iam::*:role/*","Action":["iam:PutRolePolicy","iam:DeleteRolePolicy"]}
     """
 
-    public static let containmentAdapter = OperationAdapter(operations: operations, job: .containment)
+    public static let containmentAdapter = OperationAdapter(operations: operations, job: .containment, simultaneousRequests: 2)
 
     // MARK: Marks
 

@@ -227,6 +227,14 @@ enum AttachmentDrag {
     }
 
     private static func markDownloaded(_ file: URL) throws {
+        let manager = FileManager.default
+        let attributes = try manager.attributesOfItem(atPath: file.path)
+        let permissions = (attributes[.posixPermissions] as? NSNumber)?.intValue
+        let restorePermissions = permissions.flatMap { $0 & 0o200 == 0 ? $0 : nil }
+        if let restorePermissions {
+            try manager.setAttributes([.posixPermissions: restorePermissions | 0o200], ofItemAtPath: file.path)
+        }
+
         let timestamp = String(Int(Date().timeIntervalSince1970), radix: 16)
         let value = Array("0001;\(timestamp);Noodle;".utf8)
         let result = file.path.withCString { path in
@@ -234,7 +242,11 @@ enum AttachmentDrag {
                 setxattr(path, "com.apple.quarantine", bytes.baseAddress, bytes.count, 0, XATTR_NOFOLLOW | XATTR_CREATE)
             }
         }
-        if result != 0, errno != EEXIST {
+        let failure = result == 0 ? 0 : errno
+        if let restorePermissions {
+            try manager.setAttributes([.posixPermissions: restorePermissions], ofItemAtPath: file.path)
+        }
+        if failure != 0, failure != EEXIST {
             throw CocoaError(.fileWriteUnknown, userInfo: [NSURLErrorKey: file])
         }
     }

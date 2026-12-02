@@ -637,3 +637,81 @@ final class HubHarnessChoiceTests: XCTestCase {
         XCTAssertNil(try studio.repository.takePendingEffect(conversationID: remote.id), "Taken on the Hub, for every device")
     }
 }
+
+/// A group's own Notifications level stays when Noodle quits and opens again, wherever the group is kept: on this Mac,
+/// on this Mac with a joined Hub's bot in it, on the Hub, and on the Hub with a bot of this Mac's in it. Settings lists
+/// each with where it is kept, and Reset All puts every one back on the default, here and on the Hub (#524).
+@MainActor final class GroupNotificationsStoreTests: XCTestCase {
+    func testAGroupsOwnLevelSurvivesARelaunchAndResetsFromSettings() async throws {
+        let f = try StoreFixture()
+        defer { f.cleanUp() }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("noodle-group-levels-\(UUID())")
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let studio = Hub(root: root.appendingPathComponent("Studio"), messenger: nil)
+        try studio.repository.prepare()
+        let link = HubLinkService(hubName: "Studio", directory: root.appendingPathComponent("Studio/Link"),
+                                  access: studio.access, profiles: studio.harnessProfiles, bots: studio.bots,
+                                  connections: studio.connections, computers: studio.computers, browsers: studio.browsers, port: 0,
+                                  localEndpoints: { [LinkEndpoint(host: "::1", port: $0)] })
+        await link.start()
+        addTeardownBlock { await MainActor.run { link.stop() } }
+        guard case .listening = link.state else { throw XCTSkip("Could not listen: \(link.state)") }
+        let plan = try studio.access.addPlan(named: "Family")
+        studio.access.set(HubHarness(provider: .claudeCode, profile: nil), included: true, in: plan)
+        let ada = try studio.access.addUser(named: "Ada")
+        studio.access.move(ada, to: plan)
+        await f.store.joinHub(link.invite(ada).url().absoluteString)
+        let mirror = try XCTUnwrap(f.store.hubMirrors.first)
+        await mirror.sync()
+        let jeeves = try await mirror.createBot(LinkBotDraft(name: "Jeeves", provider: "claude-code"))
+        let alfred = try await mirror.createBot(LinkBotDraft(name: "Alfred", provider: "claude-code"))
+        let onHub = try await mirror.createGroup(named: "Noodle Dev", publicDescription: "", agentIDs: [jeeves.id, alfred.id])
+        let withThisMacsBot = try await mirror.createGroup(named: "CBK Dev", publicDescription: "", agentIDs: [jeeves.id, f.a.id])
+        XCTAssertNil(mirror.error)
+        f.store.reload()
+        let here = try f.group([f.a.id, f.b.id], name: "Security Incident")
+        let keptHere = try f.group([f.b.id, alfred.id], name: "Release")
+        for _ in 0..<50 where !mirror.relays(conversation: keptHere.id) { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertTrue(mirror.relays(conversation: keptHere.id))
+        XCTAssertFalse(mirror.owns(conversation: keptHere.id))
+
+        let levels: [UUID: LinkNotifications] = [onHub.id: .mentions, withThisMacsBot.id: .muted, here.id: .all, keptHere.id: .mentions]
+        for (id, level) in levels { f.store.setNotifications(level, conversationID: id) }
+        func onStudio() throws -> [LinkNotifications] { try studio.bots.groups(for: ada).compactMap(\.notifications) }
+        for _ in 0..<50 where try onStudio().count < 2 { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertEqual(Set(try onStudio()), [.mentions, .muted])
+        for (id, level) in levels { XCTAssertEqual(f.store.chosenNotifications(of: id), level) }
+
+        // Noodle quits and opens again: each level shows at once, and stays once the Hub has been asked.
+        f.store.stopMonitoring()
+        let relaunched = NoodleStore(repository: f.repository, runtime: f.runtime.runtime, connectsServices: false)
+        defer { relaunched.stopMonitoring() }
+        for (id, level) in levels { XCTAssertEqual(relaunched.chosenNotifications(of: id), level, "Before the Hub answers") }
+        let again = try XCTUnwrap(relaunched.hubMirrors.first)
+        await again.sync()
+        await again.reconcileLocalGroups()
+        XCTAssertNil(again.error)
+        relaunched.reload()
+        for (id, level) in levels { XCTAssertEqual(relaunched.chosenNotifications(of: id), level, "After the Hub answers") }
+
+        // The Hub keeps its levels when it starts again too.
+        let restarted = Hub(root: root.appendingPathComponent("Studio"), messenger: nil)
+        XCTAssertEqual(Set(try restarted.bots.groups(for: ada).compactMap(\.notifications)), [.mentions, .muted])
+
+        // Settings lists them by name, with where each is kept, and changes one from there.
+        let listed = relaunched.groupsWithOwnNotifications
+        XCTAssertEqual(listed.map(\.name), ["CBK Dev", "Noodle Dev", "Release", "Security Incident"])
+        XCTAssertEqual(listed.map(\.place), ["Studio", "Studio", "This Mac", "This Mac"])
+        XCTAssertEqual(listed.map(\.level), [.muted, .mentions, .mentions, .all])
+        relaunched.setNotifications(.muted, conversationID: here.id)
+        XCTAssertEqual(relaunched.groupsWithOwnNotifications.last?.level, .muted)
+
+        // Reset All puts every group on the default, here and on the Hub.
+        relaunched.resetGroupNotifications()
+        for _ in 0..<50 where try !onStudio().isEmpty { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertEqual(try onStudio(), [])
+        XCTAssertEqual(relaunched.groupsWithOwnNotifications, [])
+        XCTAssertEqual(try f.repository.loadGroupNotifications().levels, [:])
+        for id in levels.keys { XCTAssertNil(relaunched.chosenNotifications(of: id)) }
+    }
+}

@@ -12,8 +12,8 @@ extension AWS {
 
     // MARK: Limits
 
-    /// The most accounts the watch reads, the lowest account IDs first; security-events reads any one named.
-    static let watchAccounts = 10
+    /// Accounts read concurrently, with each account’s feeds read in order.
+    static let concurrentAccounts = 4
     /// The most pages of each feed one check of the watch reads, and one call of security-events: CloudTrail's event
     /// history answers two requests a second for an account and region, so the watch leaves most for investigations.
     static let watchPages = 4, eventsPages = 10
@@ -62,7 +62,7 @@ extension AWS {
     }
 
     /// What one read of one feed found, and how far it got.
-    struct FeedRead {
+    struct FeedRead: Sendable {
         var events: [WatchedEvent] = []
         /// Read whole: every page, nothing refused.
         var complete = false
@@ -391,7 +391,7 @@ extension AWS {
     // MARK: Every feed
 
     /// What one read of every feed found, and what it could not read.
-    struct WatchRead {
+    struct WatchRead: Sendable {
         var reads: [(feed: Feed, read: FeedRead)] = []
         /// By account, why its trails say nothing is being kept, or nil when one is logging; only those read.
         var trails: [String: String?] = [:]
@@ -410,42 +410,66 @@ extension AWS {
     /// `trailAccounts`; each is kept when another cannot be read, the same for the watch and security-events, so what
     /// woke the agents reads back the same.
     static func watchRead(_ service: ServiceClient, accounts: [AWSAccount], covered: [AWSAccount], region: String, until: Date, pages: Int,
-                          trailAccounts: Set<String>, continuations: [String: Continuation] = [:], start: (Feed) -> Date) async -> WatchRead {
+                          trailAccounts: Set<String>, continuations: [String: Continuation] = [:], start: @escaping @Sendable (Feed) -> Date) async -> WatchRead {
         var read = WatchRead()
         let known = Set(covered.map(\.id))
-        for account in accounts {
-            let signed: ServiceClient
-            do {
-                signed = try await AWS.signed(account, on: service)
-            } catch {
-                for feed in feeds(account, region: region) { read.reads.append((feed, FeedRead(error: error))) }
-                continue
-            }
-            let base = Target(client: signed, account: account, region: region, service: .sts)
-            for feed in feeds(account, region: region) {
-                let from = start(feed)
-                let result: FeedRead
-                do {
-                    let target = try base.at(feed.kind.service, region: feed.region)
-                    switch feed.kind {
-                    case .securityhub: result = await readSecurityHub(target, since: from, until: until, pages: pages, from: continuations[feed.label])
-                    case .guardduty: result = await readGuardDuty(target, since: from, until: until, pages: pages)
-                    case .cloudtrail: result = await readCloudTrail(target, since: from, until: until, pages: pages, covered: known)
+        for offset in stride(from: 0, to: accounts.count, by: concurrentAccounts) {
+            let batch = accounts[offset..<min(offset + concurrentAccounts, accounts.count)]
+            let results = await withTaskGroup(of: (Int, WatchRead).self) { group in
+                for (index, account) in batch.enumerated() {
+                    group.addTask {
+                        let result = await readAccount(account, on: service, known: known, region: region, until: until, pages: pages,
+                                                       readTrails: trailAccounts.contains(account.id), continuations: continuations, start: start)
+                        return (index, result)
                     }
-                } catch {
-                    result = FeedRead(error: error)
                 }
-                read.reads.append((feed, result))
+                var ordered = Array(repeating: WatchRead(), count: batch.count)
+                for await (index, result) in group { ordered[index] = result }
+                return ordered
             }
-            if trailAccounts.contains(account.id) {
-                do {
-                    let trails = try await AWS.trails(try base.at(.cloudtrail))
-                    let said: String? = trails.contains { $0.logging == true } ? nil
-                        : "no CloudTrail trail is logging in \(base.named), so nothing is kept past event history's 90 days or sent elsewhere: start an organisation trail for every region."
-                    read.trails.updateValue(said, forKey: account.id)
-                } catch {
-                    read.trailErrors[account.id] = error
+            for result in results {
+                read.reads += result.reads
+                read.trails.merge(result.trails) { _, latest in latest }
+                read.trailErrors.merge(result.trailErrors) { _, latest in latest }
+            }
+        }
+        return read
+    }
+
+    private static func readAccount(_ account: AWSAccount, on service: ServiceClient, known: Set<String>, region: String, until: Date,
+                                    pages: Int, readTrails: Bool, continuations: [String: Continuation], start: (Feed) -> Date) async -> WatchRead {
+        var read = WatchRead()
+        let signed: ServiceClient
+        do {
+            signed = try await AWS.signed(account, on: service)
+        } catch {
+            for feed in feeds(account, region: region) { read.reads.append((feed, FeedRead(error: error))) }
+            return read
+        }
+        let base = Target(client: signed, account: account, region: region, service: .sts)
+        for feed in feeds(account, region: region) {
+            let from = start(feed)
+            let result: FeedRead
+            do {
+                let target = try base.at(feed.kind.service, region: feed.region)
+                switch feed.kind {
+                case .securityhub: result = await readSecurityHub(target, since: from, until: until, pages: pages, from: continuations[feed.label])
+                case .guardduty: result = await readGuardDuty(target, since: from, until: until, pages: pages)
+                case .cloudtrail: result = await readCloudTrail(target, since: from, until: until, pages: pages, covered: known)
                 }
+            } catch {
+                result = FeedRead(error: error)
+            }
+            read.reads.append((feed, result))
+        }
+        if readTrails {
+            do {
+                let trails = try await AWS.trails(try base.at(.cloudtrail))
+                let said: String? = trails.contains { $0.logging == true } ? nil
+                    : "no CloudTrail trail is logging in \(base.named), so nothing is kept past event history's 90 days or sent elsewhere: start an organisation trail for every region."
+                read.trails.updateValue(said, forKey: account.id)
+            } catch {
+                read.trailErrors[account.id] = error
             }
         }
         return read
@@ -453,10 +477,6 @@ extension AWS {
 
     /// What security-events and the watch say they do not cover.
     static let unwatched = "Not watched: regions other than the connection's default region, except CloudTrail in us-east-1 (Security Hub's cross-region aggregation into the default region brings its findings from the rest); medium and low findings; CloudTrail data events, such as objects read from S3, and reads, including root's; failed calls; STS role sessions, such as roles assumed from outside the organisation, which cloudtrail-events finds with eventName AssumeRole; and accounts the sign-in does not cover. Within an account, CloudTrail is read from its event history, which keeps 90 days."
-
-    static func uncovered(_ accounts: [AWSAccount]) -> String {
-        "Not watched: \(accounts.count) more account\(accounts.count == 1 ? "" : "s") the sign-in covers, past the first \(watchAccounts) by ID: \(listing(accounts)); read one with security-events and its account."
-    }
 
     struct SecurityEvents: ServiceOperation {
         struct Input: Decodable, Sendable { let since: String?, until: String?, account: String? }
@@ -473,7 +493,7 @@ extension AWS {
             let window = try AWS.window(input.since, input.until, days: 1, keeps: AWS.cloudTrailDays)
             let covered = try await service.access.awsAccounts().sorted { $0.id < $1.id }
             let region = try service.setting("region")
-            let accounts = input.account?.isEmpty == false ? [try await AWS.account(input.account, on: service).0] : Array(covered.prefix(AWS.watchAccounts))
+            let accounts = input.account?.isEmpty == false ? [try await AWS.account(input.account, on: service).0] : covered
             guard !accounts.isEmpty else { throw ServiceError.input("The sign-in covers no AWS accounts.") }
             let read = await AWS.watchRead(service, accounts: accounts, covered: covered, region: region, until: window.until, pages: AWS.eventsPages,
                                            trailAccounts: Set(accounts.map(\.id))) { _ in window.since }
@@ -521,7 +541,6 @@ extension AWS {
                     lines.append("Whether a CloudTrail trail is logging in \(account.name) (\(account.id)) could not be read: \(AWS.fix(for: error, needs: ["cloudtrail:DescribeTrails", "cloudtrail:GetTrailStatus"]) ?? error.localizedDescription)")
                 }
             }
-            if input.account?.isEmpty != false, covered.count > accounts.count { lines.append(AWS.uncovered(Array(covered.dropFirst(accounts.count)))) }
             lines.append(AWS.unwatched)
             struct Kept: Encodable { let events: [WatchedEvent]; let couldNotRead: [String: String]; let off: [String: String]; let cutShort: [String]; let accounts: [String] }
             return try ServiceResult(text: lines.joined(separator: "\n"), structured: Kept(events: events.sorted { $0.date > $1.date }, couldNotRead: unread, off: off,
@@ -621,11 +640,10 @@ extension AWS {
                 notices = [("accounts", "unreadable/accounts")]
                 return tell(notices, since: since, account: account)
             }
-            let watched = Array(covered.prefix(AWS.watchAccounts))
             let lookBack = lookBack
             // Each feed reads from what it owes, everything before having been returned or read whole; otherwise from
             // six hours before its last whole read, or from where the watch is.
-            let start = { (feed: Feed) -> Date in
+            let start: @Sendable (Feed) -> Date = { feed in
                 if let query = state.continuations[feed.label] { return query.since }
                 var from = since
                 if let owed = state.owedFrom[feed.label] { from = owed }
@@ -635,8 +653,8 @@ extension AWS {
                 if feed.kind == .cloudtrail { from = max(from, now.addingTimeInterval(-89 * 86_400)) }
                 return from
             }
-            let due = Set(watched.map(\.id).filter { state.trailsRead[$0].map { now.timeIntervalSince($0) >= Self.retrails } ?? true })
-            let read = await AWS.watchRead(service, accounts: watched, covered: covered, region: region, until: now, pages: AWS.watchPages,
+            let due = Set(covered.map(\.id).filter { state.trailsRead[$0].map { now.timeIntervalSince($0) >= Self.retrails } ?? true })
+            let read = await AWS.watchRead(service, accounts: covered, covered: covered, region: region, until: now, pages: AWS.watchPages,
                                            trailAccounts: due, continuations: state.continuations, start: start)
             let failed = read.reads.filter { $0.read.error != nil }
             let passing = Set(failed.filter { GoogleWorkspace.isPassing($0.read.error!) }.map(\.feed.label))
@@ -662,19 +680,24 @@ extension AWS {
                 }
                 else if result.cut { notices.append(("more/\(feed.label)", "unchecked/\(feed.label)")) }
             }
-            var trailNotice: [String: String?] = state.trailNotice.filter { id, _ in watched.contains { $0.id == id } }.mapValues { Optional($0) }
+            var trailNotice: [String: String?] = state.trailNotice.filter { id, _ in covered.contains { $0.id == id } }.mapValues { Optional($0) }
             for (id, said) in read.trails { trailNotice.updateValue(said, forKey: id) }
             for id in trailNotice.filter({ $0.value != nil }).keys.sorted() { notices.append(("off/trails/\(AWS.accountTag(id))", "unreadable/trails/\(AWS.accountTag(id))")) }
-            if covered.count > watched.count { notices.append(("more/accounts", "unchecked/accounts")) }
-            if backlog || pending.count > ServiceAlert.most - notices.count { notices.append(("more/backlog", "unchecked/backlog")) }
             let feeds = read.reads.map(\.feed)
             let complete = Dictionary(read.reads.map { ($0.feed.label, $0.read.complete && $0.read.error == nil) }, uniquingKeysWith: { $0 && $1 })
             let results = Dictionary(read.reads.map { ($0.feed.label, $0.read) }, uniquingKeysWith: { first, _ in first })
             let starts = Dictionary(feeds.map { ($0.label, start($0)) }, uniquingKeysWith: min)
-            let current = Set(notices.map(\.label))
             let update = { (watched: inout Kept) -> (told: [ServiceAlert], chosen: [WatchedEvent]) in
+                var current = Set(notices.map(\.label))
+                var untold = notices.filter { watched.told[$0.label] == nil }
+                let room = max(0, ServiceAlert.most - untold.count)
+                if backlog || pending.count > room {
+                    current.insert("more/backlog")
+                    if watched.told["more/backlog"] == nil { untold.append(("more/backlog", "unchecked/backlog")) }
+                }
                 watched.told = watched.told.filter { current.contains($0.key) }
-                let new = notices.filter { watched.told[$0.label] == nil }.map { ($0.label, "\($0.id)/\(UUID().uuidString)") }
+                let new = untold.prefix(ServiceAlert.most)
+                    .map { ($0.label, "\($0.id)/\(UUID().uuidString)") }
                 for (label, id) in new { watched.told[label] = id }
                 // Dated at the window's start, which is never after the newest seen, so it moves nothing on.
                 let told = new.map { ServiceAlert(id: $0.1, time: since) }

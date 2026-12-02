@@ -55,7 +55,7 @@ extension Azure {
         "Microsoft.Security/locations/alerts/*",
     ]
 
-    public static let containmentAdapter = OperationAdapter(operations: operations, job: .containment)
+    public static let containmentAdapter = OperationAdapter(operations: operations, job: .containment, simultaneousRequests: 2)
 
     static let computeVersion = "2024-07-01", diskVersion = "2024-03-02", networkVersion = "2024-05-01", storageVersion = "2023-05-01", lockVersion = "2020-05-01"
     static let isolationPriority = 100

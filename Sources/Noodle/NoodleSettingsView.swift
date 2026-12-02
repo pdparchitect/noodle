@@ -99,7 +99,49 @@ struct GeneralSettingsView: View {
     var body: some View {
         @Bindable var store = store
         RuntimeGeneralSettings(member: "bot", nameStyleKey: BotNameStyle.defaultsKey, defaultNameStyle: .real,
-                               groupNotifications: $store.groupNotifications, runtime: store.runtime)
+                               groupNotifications: $store.groupNotifications,
+                               groupLevels: AnyView(GroupNotificationLevelsSection().environment(store)), runtime: store.runtime)
+    }
+}
+
+/// The groups with a Notifications level of their own, each with where it is kept and its level, and a way to put
+/// them all back on the default, here and on each joined Hub.
+private struct GroupNotificationLevelsSection: View {
+    @Environment(NoodleStore.self) private var store
+    @State private var confirmingReset = false
+
+    var body: some View {
+        let groups = store.groupsWithOwnNotifications
+        Section("Groups with Their Own Notifications") {
+            if groups.isEmpty {
+                Text("Every group uses the default.")
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(groups) { group in
+                    NotificationsPicker(chosen: Binding(get: { group.level },
+                                                        set: { store.setNotifications($0, conversationID: group.id) }),
+                                        defaultIsMentions: store.defaultNotifications(of: group.id) == .mentions) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(group.name)
+                            Text(group.place)
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                HStack {
+                    Spacer()
+                    Button("Reset All to Default") { confirmingReset = true }
+                        .buttonStyle(.accentLink)
+                }
+            }
+        }
+        .alert("Reset All Groups to Default?", isPresented: $confirmingReset) {
+            Button("Reset", role: .destructive) { store.resetGroupNotifications() }
+            Button("Cancel", role: .cancel) {}
+                .keyboardShortcut(.defaultAction)
+        } message: {
+            Text("Each group then notifies as “In groups, notify me for” says, on this Mac and on the Hubs you joined.")
+        }
     }
 }
 

@@ -110,7 +110,7 @@ public enum GoogleCloud {
         ContainmentCheckAccess(),
     ]
 
-    public static let adapter = OperationAdapter(operations: operations, job: .detection, trigger: NewSecurityEvents())
+    public static let adapter = OperationAdapter(operations: operations, job: .detection, trigger: NewSecurityEvents(), simultaneousRequests: 8)
 
     /// The account's scope, such as organizations/123456789012.
     static func scope(_ service: ServiceClient) throws -> (level: String, id: String) {

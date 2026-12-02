@@ -264,17 +264,40 @@ final class AWSWatchTests: XCTestCase {
         let late = try await AWS.adapter.alerts(since: since, connection: held, access: busy)
         XCTAssertEqual(Set(late.map { $0.id.split(separator: "/").first! }), ["unreadable"])
 
-        // Accounts past the most the watch reads are told, and the sign-in failing is told, never silent.
-        let many = TimedAWS(accounts: (0..<(AWS.watchAccounts + 2)).map { AWSAccount(id: String(format: "%012d", $0 + 1), name: "A\($0)", email: nil) })
+        // The watch reads every covered account and reports a sign-in failure.
+        let many = TimedAWS(accounts: (0..<50).map { AWSAccount(id: String(format: "%012d", $0 + 1), name: "A\($0)", email: nil) })
+        let lastAccount = try XCTUnwrap(many.accounts.last)
+        let lastFinding = "arn:last-account"
+        many.findings[lastAccount.id] = [.init(id: lastFinding, created: since.addingTimeInterval(30), severity: "HIGH")]
         let crowd = try await AWS.adapter.alerts(since: since, connection: try makeConnection(), access: many)
-        XCTAssertEqual(crowd.filter { $0.id.hasPrefix("unchecked/accounts/") }.count, 1)
-        XCTAssertEqual(Set(many.lock.withLock { many.requests.map(\.account) }).count, AWS.watchAccounts)
+        XCTAssertFalse(crowd.contains { $0.id.hasPrefix("unchecked/accounts/") })
+        XCTAssertEqual(Set(many.lock.withLock { many.requests.map(\.account) }).count, 50)
+        XCTAssertTrue(crowd.contains { $0.id == AWS.findingID(lastFinding) })
         many.signInFails = true
         let signedOut = try makeConnection()
         let failing = try await AWS.adapter.alerts(since: since, connection: signedOut, access: many)
         XCTAssertEqual(failing.map { $0.id.split(separator: "/").prefix(2).joined(separator: "/") }, ["unreadable/accounts"])
         let quiet = try await AWS.adapter.alerts(since: since, connection: signedOut, access: many)
         XCTAssertTrue(quiet.isEmpty)
+    }
+
+    func testPersistentFeedNoticesDoNotCreateFindingBacklog() async throws {
+        let failed = (0..<126).map { AWSAccount(id: String(format: "%012d", $0 + 1), name: "A\($0)", email: nil) }
+        let service = TimedAWS(accounts: failed + [production])
+        service.missingRole = Set(failed.map(\.id))
+        let connection = try makeConnection()
+        let since = Date().addingTimeInterval(-60)
+
+        let first = try await AWS.adapter.alerts(since: since, connection: connection, access: service)
+        let second = try await AWS.adapter.alerts(since: since, connection: connection, access: service)
+        XCTAssertEqual(first.count, ServiceAlert.most)
+        XCTAssertEqual(second.count, 4)
+        XCTAssertTrue((first + second).allSatisfy { $0.id.hasPrefix("unreadable/") })
+
+        let id = "arn:after-notices"
+        service.findings[production.id] = [.init(id: id, created: since.addingTimeInterval(30), severity: "HIGH")]
+        let third = try await AWS.adapter.alerts(since: since, connection: connection, access: service)
+        XCTAssertEqual(third.map(\.id), [AWS.findingID(id)])
     }
 
     // MARK: Delivering everything exactly once
