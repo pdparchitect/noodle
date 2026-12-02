@@ -339,11 +339,13 @@ import WinUI
         }
     }
 
+    /// The refused words go back before anything typed since, so neither is lost.
     private func restoreDraft(_ text: String, files attached: [URL], in id: String) {
-        if drafts[id]?.text.isEmpty != false { drafts[id, default: .init()].text = text }
+        let typed = drafts[id]?.text ?? ""
+        drafts[id, default: .init()].text = typed.isEmpty ? text : text + "\n" + typed
         files[id] = attached + (files[id] ?? []).filter { !attached.contains($0) }
         guard shown?.id == id else { return }
-        if composer.text.isEmpty { composer.text = drafts[id]?.text ?? "" }
+        composer.text = drafts[id]?.text ?? ""
         showFiles()
         draftChanged()
     }
