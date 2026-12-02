@@ -26,10 +26,7 @@ import WinSDK
         let repository = WorkspaceRepository(rootURL: root, launcherExecutableURL: messenger)
         try repository.prepare()
         let profiles = repository.harnessProfiles
-        let installations = Dictionary(uniqueKeysWithValues: LocalServer.harnesses.compactMap { harness -> (HarnessProvider, String)? in
-            guard let provider = HarnessProvider(rawValue: harness.provider), let path = harness.path else { return nil }
-            return (provider, path)
-        })
+        let installations = Self.findHarnesses()
         self.installations = installations
         let sandbox = RestrictedTokenSandbox(messenger: messenger)
         func connection(_ workspace: URL, profile: Foundation.UUID?) -> SandboxedHarnessConnection {
@@ -67,6 +64,19 @@ import WinSDK
                        notifications: root.appendingPathComponent("notifications.json"))
         self.repository = repository
         self.owner = owner
+    }
+
+    /// Claude Code and Codex, each where its own installer puts it or on the PATH.
+    private static func findHarnesses() -> [HarnessProvider: String] {
+        let environment = ProcessInfo.processInfo.environment
+        let local = environment["USERPROFILE"].map { [URL(fileURLWithPath: $0, isDirectory: true).appendingPathComponent(".local/bin", isDirectory: true)] } ?? []
+        let path = (environment["PATH"] ?? environment["Path"] ?? "").split(separator: ";").map { URL(fileURLWithPath: String($0)) }
+        var found: [HarnessProvider: String] = [:]
+        for (provider, program) in [(HarnessProvider.claudeCode, "claude.exe"), (.codex, "codex.exe")] {
+            found[provider] = (local + path).map { $0.appendingPathComponent(program) }
+                .first { FileManager.default.isExecutableFile(atPath: $0.path) }?.path
+        }
+        return found
     }
 
     func start() throws { try hub.start() }

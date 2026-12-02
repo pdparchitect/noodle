@@ -49,16 +49,19 @@ import WinUI
     private static let layout = """
     <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
           xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Padding="24">
-      <StackPanel MaxWidth="460" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12">
-        <TextBlock Text="Join a Hub" Style="{StaticResource TitleTextBlockStyle}"/>
-        <TextBlock TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                   Text="To use a Hub someone else runs, paste the invitation link they sent you."/>
-        <TextBox x:Name="Invitation" PlaceholderText="Invitation link" TextWrapping="Wrap" MaxHeight="120"
-                 AutomationProperties.Name="Invitation link"/>
-        <Button x:Name="Join" Content="Join" IsEnabled="False" MinWidth="96"/>
-        <TextBlock x:Name="Problem" TextWrapping="Wrap" Visibility="Collapsed" IsTextSelectionEnabled="True"
-                   Foreground="{ThemeResource SystemFillColorCriticalBrush}"/>
-      </StackPanel>
+      <ScrollViewer HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
+                    VerticalContentAlignment="Center">
+        <StackPanel MaxWidth="460" HorizontalAlignment="Center" Spacing="12">
+          <TextBlock Text="Join a Hub" Style="{StaticResource TitleTextBlockStyle}"/>
+          <TextBlock TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                     Text="To use a Hub someone else runs, paste the invitation link they sent you."/>
+          <TextBox x:Name="Invitation" PlaceholderText="Invitation link" TextWrapping="Wrap" MaxHeight="120"
+                   AutomationProperties.Name="Invitation link"/>
+          <Button x:Name="Join" Content="Join" IsEnabled="False" MinWidth="96"/>
+          <TextBlock x:Name="Problem" TextWrapping="Wrap" Visibility="Collapsed" IsTextSelectionEnabled="True"
+                     Foreground="{ThemeResource SystemFillColorCriticalBrush}"/>
+        </StackPanel>
+      </ScrollViewer>
     </Grid>
     """
 }

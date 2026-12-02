@@ -248,10 +248,6 @@ import ProductIdentity
     /// While a Hub that answered before does not, what HubTroubleshooting suggests, in words for a PC.
     private func unreachable(_ chats: HubChats) -> ShownChat.Unreachable? {
         guard !chats.isConnected, chats.error != nil, let hub = chats.pairing.hub else { return nil }
-        // A Hub on this PC is reached over loopback, whatever the network: only its running matters.
-        if hub.deviceEndpoints.contains(where: { ["127.0.0.1", "::1", "localhost"].contains($0.host) }) {
-            return ShownChat.Unreachable(title: "Can't reach \(chats.hubName)", advice: ["Make sure Noodle Server is running on this PC."])
-        }
         // A PC is taken to be online: Windows tells an app little about its networks without asking it more.
         let device = HubTroubleshooting.Device(isOnline: true, isOnWiFi: false, isOnTailnet: false, isLocalNetworkDenied: false)
         let advice = HubTroubleshooting.advice(for: hub.endpoints + hub.deviceEndpoints, on: device).map { advice -> String in

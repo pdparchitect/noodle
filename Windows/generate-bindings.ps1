@@ -53,6 +53,7 @@ $Include = @(
     "Microsoft.UI.Xaml.Controls.ContentDialog"
     "Microsoft.UI.Xaml.Controls.ComboBox"
     "Microsoft.UI.Xaml.Controls.CheckBox"
+    "Microsoft.UI.Xaml.Controls.ToggleSwitch"
     "Microsoft.UI.Xaml.Controls.Flyout"
     "Microsoft.UI.Xaml.Controls.MenuFlyoutSubItem"
     "Microsoft.UI.Xaml.Automation.AutomationProperties"

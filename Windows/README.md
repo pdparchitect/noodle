@@ -22,8 +22,7 @@ Noodle needs Microsoft's Windows App Runtime 1.8. If your PC doesn't have it, No
 opens Microsoft's download for you. Install it and open `NoodleWindows.exe` again.
 
 To remove Noodle, delete its app folder. The app keeps local bots and conversations in
-`%LOCALAPPDATA%\Noodle\Workspace`. Earlier previews stored their Server data in
-`%LOCALAPPDATA%\Noodle Server`.
+`%LOCALAPPDATA%\Noodle\Workspace`.
 
 ## Get started
 
