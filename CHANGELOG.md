@@ -16,6 +16,9 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- Harness restarts wait for the previous runtime to stop. New Session preserves the saved session if shutdown fails, and edits made during a switch apply to the next start.
+- A paused fallback retries when its own usage returns. Returning to the primary harness preserves safety stops and pauses that need session recovery.
+
 - A group's own Notifications choice (All Messages, Mentions Only or Muted) is no longer lost when Noodle quits and opens again. A choice now goes only when its group is deleted.
 - Dragging or saving a read-only attachment now marks the exported copy as downloaded before restoring its read-only permissions.
 - Bots on Noodle Server can restart or switch harnesses after a lost connection without getting stuck reporting that the bot is already running.
