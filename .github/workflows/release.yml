@@ -498,6 +498,26 @@ jobs:
         shell: pwsh
         run: ./scripts/test-server-windows.ps1
 
+  # Noodle for Windows, built and packed as its release is; on x86_64 only, as a release builds arm64 too.
+  test-windows:
+    needs: [versions]
+    if: contains(fromJSON(needs.versions.outputs.suites), 'windows')
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      # Only the app's icon, which its Windows resources are built from, not every LFS asset.
+      - name: Fetch the app icon from Git LFS
+        run: git lfs pull --include "Support/Assets.xcassets/AppIcon.appiconset/*"
+      - name: Install Swift
+        shell: pwsh
+        run: ./scripts/install-swift-windows.ps1
+      - name: Build and pack Noodle for Windows
+        shell: pwsh
+        run: ./scripts/package-windows-release.ps1
+
   test-omarchy:
     needs: [versions]
     if: contains(fromJSON(needs.versions.outputs.suites), 'omarchy')
@@ -515,7 +535,7 @@ jobs:
   # One check for main's ruleset to require: every test job passed or was skipped.
   ci-passed:
     name: CI passed
-    needs: [workflow-lint, versions, checks, test-noodle, test-shared, test-noodle-macos27, test-computer, test-applet, test-bridge, test-browser, test-hub, test-mobile, test-terminal, test-terminal-linux, test-terminal-windows, test-server, test-server-linux, test-server-windows, test-omarchy]
+    needs: [workflow-lint, versions, checks, test-noodle, test-shared, test-noodle-macos27, test-computer, test-applet, test-bridge, test-browser, test-hub, test-mobile, test-terminal, test-terminal-linux, test-terminal-windows, test-server, test-server-linux, test-server-windows, test-windows, test-omarchy]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -530,6 +550,12 @@ jobs:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.versions.outputs.noodle == 'true'
     uses: ./.github/workflows/prepare-noodle-release.yml
     secrets: inherit
+
+  # Noodle for Windows ships with each Noodle release, with Noodle's version.
+  prepare-windows:
+    needs: [versions, checks]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.versions.outputs.noodle == 'true'
+    uses: ./.github/workflows/windows-release.yml
 
   prepare-computer:
     needs: [versions, checks]
@@ -584,7 +610,7 @@ jobs:
     uses: ./.github/workflows/omarchy-release.yml
 
   tag:
-    needs: [versions, workflow-lint, checks, test-noodle, test-shared, test-noodle-macos27, test-computer, test-applet, test-applet-rendering, test-browser, test-hub, test-mobile, test-bridge, test-terminal, test-terminal-linux, test-terminal-windows, test-server, test-server-linux, test-server-windows, test-omarchy, prepare-noodle, prepare-computer, prepare-applet, prepare-browser, prepare-hub, prepare-mobile, prepare-terminal, prepare-server, prepare-omarchy, prepare-images]
+    needs: [versions, workflow-lint, checks, test-noodle, test-shared, test-noodle-macos27, test-computer, test-applet, test-applet-rendering, test-browser, test-hub, test-mobile, test-bridge, test-terminal, test-terminal-linux, test-terminal-windows, test-server, test-server-linux, test-server-windows, test-windows, test-omarchy, prepare-noodle, prepare-windows, prepare-computer, prepare-applet, prepare-browser, prepare-hub, prepare-mobile, prepare-terminal, prepare-server, prepare-omarchy, prepare-images]
     # Explicitly accept unselected/skipped products, never a failed/cancelled build.
     if: >-
       always() && !cancelled() && github.event_name != 'pull_request' &&
@@ -604,6 +630,7 @@ jobs:
       (needs.versions.outputs.server != 'true' || (needs.test-server.result == 'success' && needs.test-server-linux.result == 'success' && needs.test-server-windows.result == 'success')) &&
       (needs.versions.outputs.noodle != 'true' || needs.test-noodle-macos27.result == 'success') &&
       (needs.versions.outputs.noodle != 'true' || needs.prepare-noodle.result == 'success') &&
+      (needs.versions.outputs.noodle != 'true' || (needs.test-windows.result == 'success' && needs.prepare-windows.result == 'success')) &&
       (needs.versions.outputs.computer != 'true' || needs.prepare-computer.result == 'success') &&
       (needs.versions.outputs.applet != 'true' || needs.prepare-applet.result == 'success') &&
       (needs.versions.outputs.browser != 'true' || needs.prepare-browser.result == 'success') &&
@@ -906,6 +933,11 @@ jobs:
         with:
           name: noodle-release-assets
           path: dist
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: windows-release-*
+          path: dist
+          merge-multiple: true
       - name: Publish the verified Noodle archive and update channel
         env:
           GH_TOKEN: ${{ github.token }}
@@ -916,6 +948,8 @@ jobs:
           cd dist
           sha256sum -c Noodle-arm64.zip.sha256
           sha256sum -c Noodle-arm64.dmg.sha256
+          sha256sum -c Noodle-windows-arm64.zip.sha256
+          sha256sum -c Noodle-windows-x86_64.zip.sha256
           cd ..
           # Existing releases (including drafts) require recovery, never replacement.
           if gh release view "$tag" >/dev/null 2>&1; then
@@ -925,6 +959,8 @@ jobs:
           gh release create "$tag" dist/Noodle-arm64.zip \
             dist/Noodle-arm64.zip.sha256 dist/appcast.xml \
             dist/Noodle-arm64.dmg dist/Noodle-arm64.dmg.sha256 \
+            dist/Noodle-windows-arm64.zip dist/Noodle-windows-arm64.zip.sha256 \
+            dist/Noodle-windows-x86_64.zip dist/Noodle-windows-x86_64.zip.sha256 \
             --draft --verify-tag --notes-file dist/release-notes.md --title "Noodle $version"
           gh release edit "$tag" --draft=false --latest
 

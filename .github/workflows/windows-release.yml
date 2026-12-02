@@ -1,0 +1,43 @@
+name: Prepare Noodle for Windows release
+
+on:
+  workflow_call:
+  # To build the ZIPs on a branch, as artifacts only, before a release depends on them.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # Noodle for Windows, one ZIP for each processor, with Noodle's version. It is unsigned.
+  build:
+    strategy:
+      matrix:
+        runner: [windows-11-arm, windows-2025]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      # Only the app's icon, which its Windows resources are built from, not every LFS asset.
+      - name: Fetch the app icon from Git LFS
+        run: git lfs pull --include "Support/Assets.xcassets/AppIcon.appiconset/*"
+
+      - name: Install Swift
+        shell: pwsh
+        run: ./scripts/install-swift-windows.ps1
+
+      - name: Build and pack
+        shell: pwsh
+        run: |
+          ./scripts/package-windows-release.ps1
+          Add-Content $env:GITHUB_ENV "NOODLE_VERSION=$((Get-Content -Raw VERSION).Trim())"
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: windows-release-${{ matrix.runner }}
+          path: dist/windows-${{ env.NOODLE_VERSION }}/
+          if-no-files-found: error
+          retention-days: 7

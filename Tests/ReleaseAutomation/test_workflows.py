@@ -107,9 +107,10 @@ class WorkflowTests(unittest.TestCase):
             'needs.versions.outputs.any': 'true', 'needs.checks.result': 'success',
             'needs.workflow-lint.result': 'success',
             'needs.test-noodle-macos27.result': 'success',
-            **{f'needs.test-{p}.result': 'success' for p in ['noodle', 'shared', 'computer', 'applet', 'applet-rendering', 'browser', 'hub', 'mobile', 'bridge', 'terminal', 'terminal-linux', 'terminal-windows', 'server', 'server-linux', 'server-windows', 'omarchy']},
+            **{f'needs.test-{p}.result': 'success' for p in ['noodle', 'shared', 'computer', 'applet', 'applet-rendering', 'browser', 'hub', 'mobile', 'bridge', 'terminal', 'terminal-linux', 'terminal-windows', 'server', 'server-linux', 'server-windows', 'windows', 'omarchy']},
             **{f'needs.versions.outputs.{p}': 'true' for p in ['noodle', 'computer', 'applet', 'browser', 'hub', 'mobile', 'terminal', 'server', 'omarchy', 'images']},
             **{f'needs.prepare-{p}.result': 'success' for p in ['noodle', 'computer', 'applet', 'browser', 'hub', 'mobile', 'terminal', 'server', 'omarchy', 'images']},
+            'needs.prepare-windows.result': 'success',
         }
 
     def test_tag_gate_blocks_failed_cancelled_or_skipped_selected_products(self):
@@ -129,6 +130,35 @@ class WorkflowTests(unittest.TestCase):
         for result in ['failure', 'cancelled', 'skipped']:
             self.assertFalse(condition(gate, {**self.base(), 'needs.checks.result': result}))
             self.assertFalse(condition(gate, {**self.base(), 'needs.workflow-lint.result': result}))
+
+    def test_noodle_releases_only_with_noodle_for_windows(self):
+        # Noodle for Windows has Noodle's version and ships in its release: its build gates Noodle's tag, and no other's.
+        prepare = self.jobs['prepare-windows']
+        self.assertEqual(prepare['uses'], './.github/workflows/windows-release.yml')
+        self.assertEqual(prepare['needs'], ['versions', 'checks'])
+        self.assertEqual(prepare['if'], self.jobs['prepare-noodle']['if'])
+        gate = self.jobs['tag']['if']
+        for job in ['prepare-windows', 'test-windows']:
+            for result in ['failure', 'cancelled', 'skipped']:
+                self.assertFalse(condition(gate, {**self.base(), f'needs.{job}.result': result}), job)
+        others = {**self.base(), 'needs.versions.outputs.noodle': 'false', 'needs.prepare-noodle.result': 'skipped',
+                  'needs.prepare-windows.result': 'skipped'}
+        self.assertTrue(condition(gate, others))
+        self.assertTrue(condition(gate, {**others, 'needs.test-windows.result': 'failure'}))
+        # One ZIP for each processor, named as package-windows-release.ps1 names them, for publish-noodle to attach.
+        build = workflow('windows-release.yml')['jobs']['build']
+        self.assertEqual(build['strategy']['matrix']['runner'], ['windows-11-arm', 'windows-2025'])
+        rendered = json.dumps(build['steps'])
+        self.assertIn('./scripts/install-swift-windows.ps1', rendered)
+        self.assertIn('./scripts/package-windows-release.ps1', rendered)
+        upload = next(step for step in build['steps'] if step.get('uses') == 'actions/upload-artifact@v6')
+        self.assertEqual(upload['with']['name'], 'windows-release-${{ matrix.runner }}')
+        download = [step for step in self.jobs['publish-noodle']['steps'] if step.get('uses') == 'actions/download-artifact@v7']
+        self.assertIn({'pattern': 'windows-release-*', 'path': 'dist', 'merge-multiple': True}, [step['with'] for step in download])
+        script = (ROOT / 'scripts/package-windows-release.ps1').read_text()
+        self.assertIn('$archive = "Noodle-windows-$arch.zip"', script)
+        self.assertIn('$out = "$root/dist/windows-$version"', script)
+        self.assertEqual(upload['with']['path'], 'dist/windows-${{ env.NOODLE_VERSION }}/')
 
     def test_preparation_and_tests_start_without_waiting_for_each_other(self):
         # Signing runs alongside the tests; only the tag gate below needs them.
@@ -388,7 +418,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(self.jobs['prepare-server'].get('secrets'), 'inherit')
 
     def test_preparation_is_read_only_and_publication_uses_artifacts(self):
-        for name in ['prepare-noodle-release.yml', 'computer-release.yml', 'applet-release.yml', 'browser-release.yml', 'hub-release.yml', 'mobile-release.yml', 'terminal-release.yml', 'server-release.yml', 'omarchy-release.yml', 'computer-images.yml']:
+        for name in ['prepare-noodle-release.yml', 'windows-release.yml', 'computer-release.yml', 'applet-release.yml', 'browser-release.yml', 'hub-release.yml', 'mobile-release.yml', 'terminal-release.yml', 'server-release.yml', 'omarchy-release.yml', 'computer-images.yml']:
             prepare = workflow(name)
             self.assertEqual(prepare['permissions'], {'contents': 'read'})
             rendered = json.dumps(prepare)
@@ -402,7 +432,7 @@ class WorkflowTests(unittest.TestCase):
     def test_noodle_publishes_fixed_name_assets_only_after_checksum_verification(self):
         publish = next(step['run'] for step in self.jobs['publish-noodle']['steps']
                        if 'gh release create' in step.get('run', ''))
-        for scenario in ['valid', 'corrupt', 'corrupt-dmg', 'missing-dmg', 'existing']:
+        for scenario in ['valid', 'corrupt', 'corrupt-dmg', 'missing-dmg', 'corrupt-windows', 'missing-windows', 'existing']:
             with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 (root / 'dist').mkdir()
@@ -417,6 +447,13 @@ class WorkflowTests(unittest.TestCase):
                 (root / 'dist' / (disk_image + '.sha256')).write_text(f'{digest}  {disk_image}\n')
                 for name in ['appcast.xml', 'release-notes.md']:
                     (root / 'dist' / name).write_text('fixture')
+                for name in ['Noodle-windows-arm64.zip', 'Noodle-windows-x86_64.zip']:
+                    (root / 'dist' / name).write_bytes(b'prepared archive')
+                    (root / 'dist' / (name + '.sha256')).write_text(f'{digest}  {name}\n')
+                if scenario == 'corrupt-windows':
+                    (root / 'dist' / 'Noodle-windows-x86_64.zip').write_bytes(b'modified archive')
+                if scenario == 'missing-windows':
+                    (root / 'dist' / 'Noodle-windows-arm64.zip').unlink()
                 if scenario == 'corrupt':
                     (root / 'dist' / archive).write_bytes(b'modified archive')
                 if scenario == 'corrupt-dmg':
@@ -438,6 +475,8 @@ class WorkflowTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertIn('release create v1.2.3 dist/Noodle-arm64.zip dist/Noodle-arm64.zip.sha256 dist/appcast.xml', commands)
                     self.assertIn('dist/Noodle-arm64.dmg dist/Noodle-arm64.dmg.sha256', commands)
+                    self.assertIn('dist/Noodle-windows-arm64.zip dist/Noodle-windows-arm64.zip.sha256 '
+                                  'dist/Noodle-windows-x86_64.zip dist/Noodle-windows-x86_64.zip.sha256', commands)
                     self.assertIn('--draft --verify-tag', commands)
                     self.assertIn('release edit v1.2.3 --draft=false --latest', commands)
                     self.assertNotIn('--clobber', commands)
@@ -463,12 +502,12 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(triggers['push']['branches'], ['main'])
         self.assertNotIn('tags', triggers['push'])
         self.assertIn('workflow_dispatch', triggers)
-        for name in ['prepare-noodle-release.yml', 'computer-release.yml', 'applet-release.yml', 'browser-release.yml', 'hub-release.yml', 'mobile-release.yml', 'terminal-release.yml', 'server-release.yml', 'omarchy-release.yml', 'computer-images.yml']:
+        for name in ['prepare-noodle-release.yml', 'windows-release.yml', 'computer-release.yml', 'applet-release.yml', 'browser-release.yml', 'hub-release.yml', 'mobile-release.yml', 'terminal-release.yml', 'server-release.yml', 'omarchy-release.yml', 'computer-images.yml']:
             child = workflow(name)
             self.assertNotIn('push', child.get('on', child.get('true')))
         self.assertEqual(self.jobs['tag']['needs'], [
-            'versions', 'workflow-lint', 'checks', 'test-noodle', 'test-shared', 'test-noodle-macos27', 'test-computer', 'test-applet', 'test-applet-rendering', 'test-browser', 'test-hub', 'test-mobile', 'test-bridge', 'test-terminal', 'test-terminal-linux', 'test-terminal-windows', 'test-server', 'test-server-linux', 'test-server-windows', 'test-omarchy',
-            'prepare-noodle', 'prepare-computer', 'prepare-applet', 'prepare-browser', 'prepare-hub', 'prepare-mobile', 'prepare-terminal', 'prepare-server', 'prepare-omarchy', 'prepare-images'])
+            'versions', 'workflow-lint', 'checks', 'test-noodle', 'test-shared', 'test-noodle-macos27', 'test-computer', 'test-applet', 'test-applet-rendering', 'test-browser', 'test-hub', 'test-mobile', 'test-bridge', 'test-terminal', 'test-terminal-linux', 'test-terminal-windows', 'test-server', 'test-server-linux', 'test-server-windows', 'test-windows', 'test-omarchy',
+            'prepare-noodle', 'prepare-windows', 'prepare-computer', 'prepare-applet', 'prepare-browser', 'prepare-hub', 'prepare-mobile', 'prepare-terminal', 'prepare-server', 'prepare-omarchy', 'prepare-images'])
 
     def test_documentation_only_changes_skip_app_ci_but_release_inputs_do_not(self):
         triggers = self.flow.get('on', self.flow.get('true'))
@@ -911,7 +950,8 @@ class PathScopeTests(unittest.TestCase):
             self.assertEqual(triggers[event]['paths'], ['**'] + ['!' + pattern for pattern in self.scope.IGNORED])
 
     def test_changes_run_every_suite_that_depends_on_them(self):
-        root = ['checks', 'noodle', 'noodle-macos27', 'hub', 'server', 'server-linux', 'server-windows']
+        # Noodle for Windows builds on the root package, as Noodle Server does.
+        root = ['checks', 'noodle', 'noodle-macos27', 'hub', 'server', 'server-linux', 'server-windows', 'windows']
         applet = ['applet', 'applet-rendering']
         cases = [
             (['Mobile/Sources/NoodleMobile/HubChats.swift'], ['checks', 'mobile']),
@@ -934,22 +974,27 @@ class PathScopeTests(unittest.TestCase):
             (['Enterprise/Sources/NoodleEnterprise/ManagedPolicy.swift', 'Enterprise/Profiles/Noodle.mobileconfig'], root),
             (['Package.swift', 'Package.resolved', 'VERSION'], root),
             # Mobile bundles the voice previews from the root's Support folder.
-            (['Support/VoicePreviews/ava.m4a'], ['checks', 'noodle', 'noodle-macos27', 'hub', 'mobile', 'server', 'server-linux', 'server-windows']),
+            (['Support/VoicePreviews/ava.m4a'], ['checks', 'noodle', 'noodle-macos27', 'hub', 'mobile', 'server', 'server-linux', 'server-windows', 'windows']),
             # The Bridge's ncomputer client opens files with it, so everything built on the Bridge follows.
             (['Shared/ExternalTools/Sources/NoodleExternalTools/Access.swift'],
-             ['checks', 'noodle', 'shared', 'noodle-macos27', 'computer', 'bridge', 'browser', 'hub', 'server', 'server-linux', 'server-windows']),
-            (['Shared/HubLink/Sources/HubLink/Pairing.swift'], ['checks', 'noodle', 'shared', 'noodle-macos27', 'hub', 'mobile', 'terminal', 'terminal-linux', 'terminal-windows', 'server', 'server-linux', 'server-windows']),
+             ['checks', 'noodle', 'shared', 'noodle-macos27', 'computer', 'bridge', 'browser', 'hub', 'server', 'server-linux', 'server-windows', 'windows']),
+            (['Shared/HubLink/Sources/HubLink/Pairing.swift'], ['checks', 'noodle', 'shared', 'noodle-macos27', 'hub', 'mobile', 'terminal', 'terminal-linux', 'terminal-windows', 'server', 'server-linux', 'server-windows', 'windows']),
             (['Terminal/Sources/NoodleTerminal/App.swift', 'Terminal/Package.swift'], ['checks', 'terminal', 'terminal-linux', 'terminal-windows']),
+            # Noodle for Windows, and what its release packs beside it.
+            (['Windows/Sources/NoodleWindows/MainWindow.swift', 'Windows/generate-bindings.ps1'], ['checks', 'windows']),
+            (['scripts/package-windows-release.ps1'], ['checks', 'windows']),
+            (['Server/Sources/NoodleServer/Server.swift'], ['checks', 'server', 'server-linux', 'server-windows', 'windows']),
+            (['scripts/windows-common.ps1'], ['checks', 'terminal-windows', 'server-windows', 'windows']),
             # The Omarchy plugin is QML and JavaScript that no Swift package builds; its own suite tests it.
             (['Omarchy/noodle/Panel.qml', 'Omarchy/Tests/model.test.mjs', 'Omarchy/VERSION'], ['checks', 'omarchy']),
             (['scripts/package-omarchy-release.sh'], ['checks', 'omarchy']),
-            (['Shared/Patch/Sources/NoodlePatch/Patch.swift'], ['checks', 'noodle', 'shared', 'noodle-macos27', 'hub', 'mobile', 'server', 'server-linux', 'server-windows']),
+            (['Shared/Patch/Sources/NoodlePatch/Patch.swift'], ['checks', 'noodle', 'shared', 'noodle-macos27', 'hub', 'mobile', 'server', 'server-linux', 'server-windows', 'windows']),
             (['Computer/Bridge/Sources/ComputerBridge/Bridge.swift'],
-             ['checks', 'noodle', 'noodle-macos27', 'computer', 'bridge', 'hub', 'server', 'server-linux', 'server-windows']),
+             ['checks', 'noodle', 'noodle-macos27', 'computer', 'bridge', 'hub', 'server', 'server-linux', 'server-windows', 'windows']),
             (['Applet/Protocol/Sources/AppletBridge/Request.swift'],
-             ['checks', 'noodle', 'noodle-macos27', *applet, 'hub', 'mobile', 'server', 'server-linux', 'server-windows']),
+             ['checks', 'noodle', 'noodle-macos27', *applet, 'hub', 'mobile', 'server', 'server-linux', 'server-windows', 'windows']),
             (['Browser/BrowserProtocol/Sources/BrowserBridge/Bridge.swift'],
-             ['checks', 'noodle', 'noodle-macos27', 'browser', 'hub', 'server', 'server-linux', 'server-windows']),
+             ['checks', 'noodle', 'noodle-macos27', 'browser', 'hub', 'server', 'server-linux', 'server-windows', 'windows']),
             (['Shared/SettingsUI/Sources/NoodleSettingsUI/Window.swift'],
              [suite for suite in self.everything if suite not in ['mobile', 'terminal', 'terminal-linux', 'terminal-windows', 'omarchy']]),
             # Every protocol is built on the live views; only the Omarchy plugin, no Swift, is apart.
@@ -1000,7 +1045,7 @@ class PathScopeHistoryTests(ScopeHistoryTests):
         self.assertEqual(self.pull_request_run('Mobile/Sources/Chat.swift', 'Browser/Sources/Tabs.swift', release='false'),
                          ['checks', 'browser', 'mobile'])
         self.assertEqual(self.pull_request_run('Sources/Core.swift', release='false'),
-                         ['checks', 'noodle', 'noodle-macos27', 'hub', 'server', 'server-linux', 'server-windows'])
+                         ['checks', 'noodle', 'noodle-macos27', 'hub', 'server', 'server-linux', 'server-windows', 'windows'])
         self.assertEqual(self.pull_request_run('Browser/Sources/Tabs.swift', release='true'), self.scope.EVERYTHING)
         # Release pull requests run nothing; a version change alongside code runs that code's suites.
         self.assertEqual(self.pull_request_run('VERSION', 'Mobile/VERSION', 'Mobile/CHANGELOG.md'), [])

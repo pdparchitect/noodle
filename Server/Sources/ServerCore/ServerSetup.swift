@@ -83,6 +83,8 @@ public enum ServerService {
     RuntimeDirectory=noodled
     RuntimeDirectoryMode=0700
     UMask=0077
+    # Optional: supplied from systemd’s credential store; absent keys disable tool sign-in.
+    LoadCredential=noodle-tool-key
     NoNewPrivileges=yes
     # Lets noodled hold its bots to the limits in its file, in groups of their own.
     Delegate=memory pids

@@ -101,7 +101,12 @@ import NoodleRuntime
         access.onTokenLimitsChange = { [tokenLimits] in tokenLimits.check() }
         // One broker serves every tool a bot is given here, whichever kind it is.
         let tools = ToolProviderRegistry(), assignments = ToolAssignmentStore()
-        let connections = HubConnections(root: root, access: access, service: ToolConnectionService(namespace: "noodled"),
+        #if os(Linux)
+        let toolService = ToolConnectionService(namespace: "noodled", credentialDirectory: root.appendingPathComponent("Credentials"))
+        #else
+        let toolService = ToolConnectionService(namespace: "noodled")
+        #endif
+        let connections = HubConnections(root: root, access: access, service: toolService,
                                          tools: tools, assignments: assignments)
         #if os(Linux)
         var computers: HubComputers?

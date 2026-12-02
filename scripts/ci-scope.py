@@ -46,6 +46,9 @@ SUITES = {
     "server-windows": (["", "Shared/HubLink", "Shared/Surface", "Shared/WindowsPOSIX", "Server"],
                        ["scripts/test-server-windows.ps1", "scripts/install-swift-windows.ps1", "scripts/fetch-msquic-windows.ps1",
                         "scripts/windows-common.ps1"]),
+    # Noodle for Windows, built and packed as its release is: the app, and the Noodle Server it sets up beside it.
+    "windows": (["Windows", "Server"], ["scripts/package-windows-release.ps1", "scripts/install-swift-windows.ps1",
+                                        "scripts/fetch-msquic-windows.ps1", "scripts/windows-common.ps1"]),
     # The Omarchy plugin: QML and JavaScript no Swift package builds, tested and packed by its own job.
     "omarchy": ([], ["scripts/package-omarchy-release.sh"]),
 }
@@ -54,9 +57,9 @@ EVERYTHING = ["checks", *SUITES]
 IGNORED = ["**.md", "docs/**", "website/**", "Scenarios/**", ".github/workflows/website.yml"]
 # The workflows, their own tests and the release scripts can break any suite or the release itself.
 EVERYWHERE = [".github/", "Tests/ReleaseAutomation/", "Tests/CoverageReporting/", "scripts/"]
-# Folders no suite builds: their own workflows test them (embed.yml for the Embed Worker), or nothing yet (the
-# Windows app, built by hand on Windows until it has a job), so here they need only the checks.
-SEPARATE = ["Embed/", "Windows/"]
+# Folders no suite builds, as their own workflows test them (embed.yml for the Embed Worker), so here they need
+# only the checks.
+SEPARATE = ["Embed/"]
 # Folders outside every package that one suite owns whole.
 FOLDERS = {"Omarchy/": "omarchy"}
 # What the root package owns outside the other packages. Anything else at the top runs every suite.

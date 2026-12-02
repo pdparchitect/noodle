@@ -129,7 +129,7 @@ public struct ProductLog: Sendable {
         case .error: logger.error("\(message.shown, privacy: .public)")
         }
         #else
-        FileHandle.standardError.write(Data("[\(subsystem) \(category.rawValue)] \(level.rawValue): \(message.line)\n".utf8))
+        try? FileHandle.standardError.write(contentsOf: Data("[\(subsystem) \(category.rawValue)] \(level.rawValue): \(message.line)\n".utf8))
         #endif
     }
 

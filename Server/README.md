@@ -10,8 +10,10 @@ and Codex you install, with your sign-ins kept on the server. Each bot works in 
 own, and sees nothing of the server, of you or of anyone else's bots.
 
 The people you invite chat with their bots from Noodle on a Mac, Noodle Mobile and Noodle
-Terminal, the same way as with Noodle Hub in the menu bar. Computers, browsers, noodlets and
-calls stay with Noodle Hub on a Mac. Devices away from home are not told about new replies yet.
+Terminal, the same way as with Noodle Hub in the menu bar. They can connect tools for their
+bots; Linux also lends computers when Noodle Computer runs alongside it. Browsers, noodlets,
+image generation and calls stay with Noodle Hub on a Mac. Devices away from home are not told
+about new replies yet.
 
 ## Quick setup
 
@@ -152,6 +154,33 @@ journalctl -u noodled -f
 ```
 
 After changing the file, run `noodlectl check`, then `sudo systemctl restart noodled`.
+
+## Signing in to tools on Linux
+
+People add tool connections and assign them to their bots from Noodle, as with the Mac Hub.
+To enable tool sign-in, give the server a key once:
+
+```sh
+sudo install -d -m 700 /etc/credstore
+sudo sh -c 'umask 077; test -e /etc/credstore/noodle-tool-key || openssl rand -out /etc/credstore/noodle-tool-key 32'
+sudo systemctl restart noodled
+```
+
+The supplied service already requests this key. For an older service, run
+`sudo systemctl edit noodled` and add:
+
+```ini
+[Service]
+LoadCredential=noodle-tool-key
+```
+
+Then restart the service. For a user service, keep the key in
+`~/.config/credstore/noodle-tool-key` and use `systemctl --user` instead.
+
+The server keeps tool sign-ins encrypted in its data folder.
+Keep the same key: replacing it makes existing saved sign-ins unreadable. Without a key,
+the server logs why tool sign-in is unavailable and refuses sign-in; tools needing none
+still work.
 
 ## Adding and inviting people
 

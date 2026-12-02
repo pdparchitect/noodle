@@ -172,8 +172,10 @@ the **Apps** switch says; those are for your own ChatGPT and Claude sessions.
 ## Connected tools
 
 Assigning a [tool](mcp-connections.md) lets the bot use the permissions you
-granted during sign-in, without asking you again for each use. Tool sign-ins
-stay in the macOS Keychain and are never written to the bot's files.
+granted during sign-in, without asking you again for each use. On a Mac, tool sign-ins
+stay in Keychain. Noodle Server on Linux keeps tool sign-ins encrypted on the server,
+once its administrator enables [tool sign-in](../Server/README.md#signing-in-to-tools-on-linux).
+Tool sign-ins are never written to the bot's files.
 
 A connected tool is a remote service. It receives only workspace files the bot
 chooses to send, and it cannot open workspace files or post into a conversation
@@ -282,6 +284,8 @@ Windows: everything above about a Hub applies to it too. It runs its bots in a s
 - **Run the server under an account of its own.** Should a bot ever get out of its sandbox, it would
   have whatever the account running the server has. Setup, and the steps in the server's README, make
   a `noodled` account for this. Run the server as yourself only on a machine nobody else uses.
+- **Tool sign-ins on Linux require the server's key.** Without it, the server refuses sign-in and
+  logs why; tools needing no sign-in still work. Replacing the key makes saved tool sign-ins unreadable.
 - **The server's log shows who did what.** It keeps who paired, connected and left, what it refused
   and why, devices that are not paired being turned away, and why a bot cannot run. On Linux, read
   it with `journalctl -u noodled`.

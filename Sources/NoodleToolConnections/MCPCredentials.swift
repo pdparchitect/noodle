@@ -163,22 +163,23 @@ extension ConnectionKeychainStore: MCPCredentialStorage where Value == MCPCreden
 extension ConnectionKeychainStore: ConnectionTokenStorage where Value == ConnectionToken {}
 extension ConnectionKeychainStore: ConnectionClientSecretStorage where Value == ConnectionClientSecret {}
 extension ConnectionKeychainStore: ConnectionAWSSessionStorage where Value == ConnectionAWSSession {}
-#else
-/// Where there is no keychain there is nowhere yet to keep a sign-in: none is found, and none is kept.
+#endif
+/// A host with no usable credential backend finds no sign-ins and refuses to keep new ones.
 struct NoConnectionCredentials: MCPCredentialStorage, ConnectionTokenStorage, ConnectionClientSecretStorage, ConnectionAWSSessionStorage {
+    var failure: ToolConnectionServiceError = .credentialStorage
     func load(_ id: UUID) throws -> ConnectionAWSSession? { nil }
-    func save(_ session: ConnectionAWSSession, id: UUID) throws { throw ToolConnectionServiceError.credentialStorage }
+    func save(_ session: ConnectionAWSSession, id: UUID) throws { throw failure }
     func load(_ id: UUID) throws -> ConnectionClientSecret? { nil }
-    func save(_ secret: ConnectionClientSecret, id: UUID) throws { throw ToolConnectionServiceError.credentialStorage }
+    func save(_ secret: ConnectionClientSecret, id: UUID) throws { throw failure }
     func load(_ id: UUID) throws -> MCPCredentials? { nil }
-    func save(_ credentials: MCPCredentials, id: UUID) throws { throw ToolConnectionServiceError.credentialStorage }
+    func save(_ credentials: MCPCredentials, id: UUID) throws { throw failure }
     func load(_ id: UUID) throws -> ConnectionToken? { nil }
-    func save(_ token: ConnectionToken, id: UUID) throws { throw ToolConnectionServiceError.credentialStorage }
+    func save(_ token: ConnectionToken, id: UUID) throws { throw failure }
     func remove(_ id: UUID) throws {}
 }
-#endif
 
 public enum ToolConnectionServiceError: LocalizedError, Sendable {
+    case credentialKeyMissing, credentialKeyInvalid, encryptedCredentialStorage
     case credentialStorage, signInRequired, registrationUnsupported, invalidMetadata, invalidCallback
     case network(Int), timedOut, revoked, responseTooLarge
     /// The organisation managing this Mac doesn't allow the connection.
@@ -188,6 +189,9 @@ public enum ToolConnectionServiceError: LocalizedError, Sendable {
     case keychain(Int32)
     public var errorDescription: String? {
         switch self {
+        case .credentialKeyMissing: return "Tool sign-in is unavailable. Configure the systemd credential noodle-tool-key for this server."
+        case .credentialKeyInvalid: return "Tool sign-in is unavailable. The systemd credential noodle-tool-key must be a readable, regular file containing exactly 32 bytes."
+        case .encryptedCredentialStorage: return "Could not securely save or read this tool connection. Check the server’s credential storage and encryption key."
         case .credentialStorage: return "Could not securely save or read this connection in Keychain."
         case .keychain(let code): return "Keychain could not save or read this connection (OSStatus \(code))."
         case .signInRequired: return "Reconnect this connection in Settings → Tools."
