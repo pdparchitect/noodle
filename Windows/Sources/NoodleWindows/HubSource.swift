@@ -1,0 +1,484 @@
+import Foundation
+import HubClient
+import HubLink
+import Observation
+import ProductIdentity
+
+/// The Hubs this PC joined, through the shared HubClient: their bots, groups and conversations as the Hub has them,
+/// followed live. Nothing is kept here but each Hub's pairing and the files opened from it.
+@MainActor final class HubSource: ChatSource {
+    let hubs = HubList(directory: HubSource.directory, deviceName: HubSource.deviceName)
+    var changed: (() -> Void)?
+    private var shown: String?
+    private var running: Task<Void, Never>?
+    private var changeScheduled = false
+    private var downloads: [UUID: Task<URL, Error>] = [:]
+
+    private static let log = ProductLog(.app, .link)
+
+    /// What files opened here are marked as downloaded by.
+    static let appName = "Noodle for Windows"
+
+    /// Where Windows keeps an app's own data for this computer, under the person's profile.
+    static var folder: URL {
+        (ProcessInfo.processInfo.environment["LOCALAPPDATA"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("AppData/Local", isDirectory: true))
+            .appendingPathComponent("Noodle", isDirectory: true)
+    }
+
+    /// Each Hub's folder and this PC's key for it, readable only under the person's profile.
+    static var directory: URL { folder.appendingPathComponent("Hubs", isDirectory: true) }
+
+    /// What the Hub lists this PC as among the person's devices.
+    static var deviceName: String {
+        ProcessInfo.processInfo.environment["COMPUTERNAME"].flatMap { $0.isEmpty ? nil : $0 } ?? ProcessInfo.processInfo.hostName
+    }
+
+    var hasHubs: Bool { !hubs.chats.isEmpty }
+
+    /// Checks in with every Hub and follows each one's changes for as long as the app runs.
+    func start() {
+        guard running == nil else { return }
+        let hubs = hubs
+        running = Task { await hubs.run() }
+        announceReplies()
+        track()
+    }
+
+    /// Joins the Hub an invitation names, over loopback when it runs on this PC, which works whatever network the PC
+    /// is on. Why it failed, if it did.
+    func join(_ invitation: String) async -> String? {
+        await hubs.joinTryingLoopback(invitation)
+        if let error = hubs.memberships.joinError { return error }
+        return hasHubs ? nil : "Noodle could not join this Hub."
+    }
+
+    // MARK: Following
+
+    /// Reads what the window draws, and tells it once any of that changes. Changes that come together are drawn once.
+    private func track() {
+        withObservationTracking {
+            _ = sections
+            _ = archived
+            _ = ownerAway
+            _ = hubs.chats.map { ($0.isLoaded, $0.isConnected, $0.error) }
+            if let shown { _ = chat(shown) }
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.scheduleChange() }
+        }
+    }
+
+    private func scheduleChange() {
+        guard !changeScheduled else { return }
+        changeScheduled = true
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(30))
+            changeScheduled = false
+            track()
+            announceReplies()
+            changed?()
+            markShownRead()
+        }
+    }
+
+    /// While the window is in the background, the conversation on screen is not read; it is once the window is back.
+    var isOnScreen = true {
+        didSet { if isOnScreen && !oldValue { markShownRead() } }
+    }
+
+    private func markShownRead() {
+        guard isOnScreen, let row = shown.flatMap(row), row.chats.isUnread(row.thread) else { return }
+        row.chats.markRead(row.thread)
+    }
+
+    // MARK: What the window shows
+
+    static func id(_ key: HubList.Row.Key) -> String { "\(UInt(bitPattern: key.hub.hashValue))/\(key.thread)" }
+
+    /// A bot or group listed or archived.
+    func row(_ id: String) -> HubList.Row? {
+        for chats in hubs.chats {
+            for thread in chats.threads where Self.id(HubList.Row(chats: chats, thread: thread).id) == id {
+                return HubList.Row(chats: chats, thread: thread)
+            }
+        }
+        return nil
+    }
+
+    /// The Hub new bots and groups go to: the one on screen's, else the first joined.
+    var chatsForNew: HubChats? { shown.flatMap(row)?.chats ?? hubs.chats.first }
+
+    /// The bots and groups whose name, description or members say what was typed, bots first.
+    func sections(matching text: String) -> [ChatSection] {
+        guard let search = ConversationSearch(text) else { return sections }
+        let found = hubs.rows(matching: search)
+        return [("Bots", found.filter { $0.thread.bot != nil }), ("Groups", found.filter { $0.thread.group != nil })]
+            .filter { !$0.1.isEmpty }
+            .map { ChatSection(title: $0.0, rows: $0.1.map(chatRow)) }
+    }
+
+    /// A message search finds: where, and what it says around the words.
+    struct MessageResult {
+        let chat: String
+        let row: ChatRow
+    }
+
+    /// The messages on every Hub that say what was typed, newest first, each as a row under its bot's or group's
+    /// picture. The Hubs search, so they find what this PC has not fetched.
+    func messages(matching text: String) async -> [MessageResult] {
+        guard let search = ConversationSearch(text) else { return [] }
+        return await hubs.messages(matching: search).map { found in
+            let chat = Self.id(found.row.id)
+            return MessageResult(chat: chat, row: ChatRow(
+                id: "match/\(found.match.messageID)", title: found.match.snippet, lastActivity: found.match.createdAt,
+                picture: picture(of: found.row.thread), isUnread: false, isWorking: false, isPinned: false, isArchived: false,
+                isOwned: true, tip: found.row.thread.name))
+        }
+    }
+
+    /// The calls bots hold for approval and the tasks waiting on the person, then pinned, bots and groups, each newest
+    /// first, across every Hub.
+    var sections: [ChatSection] {
+        let rows = hubs.rows
+        let pinned = rows.filter { $0.thread.pinnedAt != nil }, rest = rows.filter { $0.thread.pinnedAt == nil }
+        return [ChatSection(title: "Approvals", rows: approvalRows), ChatSection(title: "Waiting on You", rows: taskRows)]
+            .filter { !$0.rows.isEmpty }
+            + [("Pinned", pinned), ("Bots", rest.filter { $0.thread.bot != nil }), ("Groups", rest.filter { $0.thread.group != nil })]
+            .filter { !$0.1.isEmpty }
+            .map { ChatSection(title: $0.0, rows: $0.1.map(chatRow)) }
+    }
+
+    // MARK: What bots work with
+
+    /// A call a bot holds, with its Hub.
+    struct Held {
+        let chats: HubChats
+        let bot: LinkBot
+        let approval: LinkApproval
+    }
+
+    private var allHeld: [Held] {
+        hubs.chats.flatMap { chats in chats.approvals.map { Held(chats: chats, bot: $0.bot, approval: $0.approval) } }
+    }
+
+    private var approvalRows: [ChatRow] {
+        allHeld.map { item in
+            ChatRow(id: "approval/\(item.approval.id)", title: item.approval.action, lastActivity: item.approval.createdAt,
+                    picture: picture(of: item.bot), isUnread: true, isWorking: false, isPinned: false, isArchived: false,
+                    isOwned: true, tip: "\(item.bot.draft.name) · \(item.approval.providerTitle)")
+        }
+    }
+
+    /// The approval a sidebar row stands for, if it is one.
+    func held(_ id: String) -> Held? { allHeld.first { "approval/\($0.approval.id)" == id } }
+
+    /// Tasks waiting on the person, the five most recent; the Tasks page lists every one.
+    private var taskRows: [ChatRow] {
+        hubs.tasks(.waitingOnMe).prefix(5).map { item in
+            ChatRow(id: "task/\(item.task.id)", title: item.task.title, lastActivity: item.task.updatedAt,
+                    picture: picture(of: item.row.thread), isUnread: false, isWorking: false, isPinned: false, isArchived: false,
+                    isOwned: true, tip: item.row.thread.name)
+        }
+    }
+
+    /// The task a sidebar row stands for, if it is one.
+    func task(_ id: String) -> HubList.TaskRow? { hubs.tasks(.allOpen).first { "task/\($0.task.id)" == id } }
+
+    /// Whether the person said they are away, on any Hub.
+    var ownerAway: LinkOwnerAway? { hubs.chats.compactMap(\.ownerAway).first }
+
+    /// Away, or back with nil, on every Hub, as it is the person who is away.
+    func setOwnerAway(_ away: LinkOwnerAway?) async throws {
+        for chats in hubs.chats { try await chats.setOwnerAway(away) }
+    }
+
+    private func chatRow(_ row: HubList.Row) -> ChatRow {
+        let tip = [row.thread.about, row.thread.bot?.activity].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
+        return ChatRow(id: Self.id(row.id), title: row.thread.name, lastActivity: row.chats.recency(of: row.thread),
+                       picture: picture(of: row.thread), isUnread: row.chats.countsAsUnread(row.thread),
+                       isWorking: row.thread.bot?.isWorking == true, isPinned: row.thread.pinnedAt != nil,
+                       isArchived: row.thread.isArchived, isOwned: row.thread.bot?.owner == nil, tip: tip)
+    }
+
+    private func picture(of thread: HubThread) -> Picture {
+        switch thread {
+        case .bot(let bot): picture(of: bot)
+        case .group(let group): .group(group.id)
+        }
+    }
+
+    private func picture(of bot: LinkBot) -> Picture {
+        .bot(id: bot.id, symbol: bot.draft.avatarSymbolName, colour: bot.draft.avatarColorIndex, image: bot.draft.avatarImageData)
+    }
+
+    /// While nothing is listed: whether the Hubs are still being reached, cannot be, or have no bots yet.
+    var emptyState: (title: String, detail: String) {
+        if let chats = hubs.chats.first(where: { !$0.isLoaded }) {
+            if let error = chats.error, !chats.isConnected { return ("Can't reach \(chats.hubName)", error) }
+            return ("Connecting to \(chats.hubName)…", "Your bots and groups will appear here.")
+        }
+        return ("No Bots Yet", "Bots made for you on your Hub appear here.")
+    }
+
+    func chat(_ id: String) -> ShownChat? {
+        guard let row = row(id) else { return nil }
+        let chats = row.chats, thread = row.thread
+        let detail: String
+        var status: ShownChat.Status?
+        switch thread {
+        case .bot(let bot):
+            detail = [bot.owner.map { "\($0)'s bot" }, bot.draft.publicDescription].compactMap { $0 }.filter { !$0.isEmpty }
+                .joined(separator: " · ")
+            status = bot.activity.map { ShownChat.Status(line: $0, isStale: bot.phase == .offline) }
+        case .group(let group):
+            detail = chats.members(of: group).map(\.draft.name).joined(separator: ", ")
+        }
+        if !chats.isConnected, chats.isLoaded {
+            status = ShownChat.Status(line: "Reconnecting to \(chats.hubName)…", isStale: true)
+        }
+        let messages = chats.messages(of: thread).map { message(for: $0, in: row) }
+        let working = thread.bot?.isWorking == true
+        return ShownChat(id: id, title: thread.name, detail: detail, status: status,
+                         unavailable: chats.composerUnavailableReason(for: thread), messages: messages,
+                         hasEarlier: chats.hasEarlier(thread), isWorking: working, canStop: thread.bot.map(chats.canStop) ?? false,
+                         unreachable: unreachable(chats), background: thread.background?.preset,
+                         isOwnBot: thread.bot.map { $0.owner == nil } ?? false)
+    }
+
+    /// While a Hub that answered before does not, what HubTroubleshooting suggests, in words for a PC.
+    private func unreachable(_ chats: HubChats) -> ShownChat.Unreachable? {
+        guard !chats.isConnected, chats.error != nil, let hub = chats.pairing.hub else { return nil }
+        // A Hub on this PC is reached over loopback, whatever the network: only its running matters.
+        if hub.deviceEndpoints.contains(where: { ["127.0.0.1", "::1", "localhost"].contains($0.host) }) {
+            return ShownChat.Unreachable(title: "Can't reach \(chats.hubName)", advice: ["Make sure Noodle Server is running on this PC."])
+        }
+        // A PC is taken to be online: Windows tells an app little about its networks without asking it more.
+        let device = HubTroubleshooting.Device(isOnline: true, isOnWiFi: false, isOnTailnet: false, isLocalNetworkDenied: false)
+        let advice = HubTroubleshooting.advice(for: hub.endpoints + hub.deviceEndpoints, on: device).map { advice -> String in
+            switch advice {
+            case .goOnline: "This PC is offline. Connect it to a network."
+            case .allowLocalNetwork: "Let Noodle through Windows Firewall on this network."
+            case .joinSameWiFi: "Make sure this PC is on the same network as the computer your Hub runs on."
+            case .connectTailscale: "Away from that network? Connect Tailscale."
+            case .wakeHubMac: "Make sure the computer your Hub runs on is awake and its Hub is running."
+            case .tryAgain: "Your Hub answers now. Try again."
+            }
+        }
+        return ShownChat.Unreachable(title: "Can't reach \(chats.hubName)", advice: advice)
+    }
+
+    private func message(for message: LinkMessage, in row: HubList.Row) -> ShownMessage {
+        let chats = row.chats
+        let author = chats.authorName(of: message, in: row.thread)
+        let picture: Picture
+        if case .bot(let id) = message.author, let bot = chats.bots.first(where: { $0.id == id }) {
+            picture = self.picture(of: bot)
+        } else {
+            picture = .person(author)
+        }
+        var emojis: [String] = []
+        for reaction in message.reactions where !emojis.contains(reaction.emoji) { emojis.append(reaction.emoji) }
+        let reactions = emojis.map { emoji in
+            let chosen = message.reactions.filter { $0.emoji == emoji }
+            return ShownReaction(emoji: emoji, count: chosen.count, isMine: chosen.contains { $0.author == .you },
+                                 names: chosen.map { name(of: $0.author, in: chats) }.joined(separator: ", "))
+        }
+        let attachments = message.attachments.map {
+            ShownAttachment(id: $0.id, message: message.id, filename: $0.filename, mediaType: $0.mediaType, byteCount: $0.byteCount,
+                            url: $0.url, title: $0.card?.title, detail: $0.card?.detail, image: $0.card?.image,
+                            annotation: $0.annotation.map { .init(source: $0.sourceFilename, quote: $0.quote, comment: $0.comment) })
+        }
+        return ShownMessage(id: message.id, author: author, picture: picture, createdAt: message.createdAt, body: message.body,
+                            isNotice: message.author == .system, isMine: message.author == .you, attachments: attachments,
+                            reactions: reactions, delivery: chats.delivery(of: message),
+                            canReact: message.author != .system && chats.unsent[message.id] == nil,
+                            canTryAgain: chats.canTryAgain(message),
+                            canDiscard: chats.unsent[message.id] != nil && !chats.sending.contains(message.id),
+                            task: message.task?.title)
+    }
+
+    private func name(of author: LinkMessage.Author, in chats: HubChats) -> String {
+        switch author {
+        case .you: "You"
+        case .bot(let id): chats.bots.first { $0.id == id }?.draft.name ?? "Bot"
+        case .system: "Noodle"
+        }
+    }
+
+    // MARK: Acting
+
+    func show(_ id: String?) {
+        shown = id
+        if let row = id.flatMap(row) { row.chats.shownConversation = row.thread.conversationID }
+        markShownRead()
+        track()
+    }
+
+    func loadEarlier(_ id: String) async throws {
+        guard let row = row(id) else { return }
+        try await row.chats.loadEarlier(row.thread)
+    }
+
+    func send(_ text: String, files: [URL], to id: String, interrupt: Bool) async throws {
+        guard let row = row(id) else { return }
+        try await row.chats.send(text, files: files, to: row.thread, interrupt: interrupt)
+    }
+
+    private func message(_ id: UUID, in chat: String) -> (HubList.Row, LinkMessage)? {
+        guard let row = row(chat), let message = row.chats.messages(of: row.thread).first(where: { $0.id == id }) else { return nil }
+        return (row, message)
+    }
+
+    func tryAgain(_ message: UUID, in id: String) async {
+        guard let (row, message) = self.message(message, in: id) else { return }
+        await row.chats.tryAgain(message)
+    }
+
+    func discard(_ message: UUID, in id: String) {
+        guard let (row, message) = self.message(message, in: id) else { return }
+        row.chats.deleteUnsent(message)
+    }
+
+    func stop(_ id: String) async throws {
+        guard let row = row(id), let bot = row.thread.bot else { return }
+        try await row.chats.stop(bot)
+    }
+
+    var archived: [ChatRow] {
+        hubs.chats.flatMap { chats in chats.archivedThreads.map { chatRow(HubList.Row(chats: chats, thread: $0)) } }
+            .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+    }
+
+    var canOrganize: Bool { true }
+
+    func setPinned(_ pinned: Bool, _ id: String) async throws {
+        guard let row = row(id) else { return }
+        try await row.chats.setPinned(pinned, row.thread)
+    }
+
+    func setArchived(_ archived: Bool, _ id: String) async throws {
+        guard let row = row(id) else { return }
+        try await row.chats.setArchived(archived, row.thread)
+    }
+
+    var unreadCount: Int { hubs.unreadCount }
+
+    var onReply: ((Reply) -> Void)?
+
+    func retry(_ id: String) { row(id)?.chats.retryNow() }
+
+    func markRead(_ id: String) {
+        guard let row = row(id), row.chats.isUnread(row.thread) else { return }
+        row.chats.markRead(row.thread)
+    }
+
+    // MARK: Files and backgrounds
+
+    private func message(of attachment: ShownAttachment, in id: String) -> (HubList.Row, LinkMessage, LinkAttachment)? {
+        guard let row = row(id), let message = row.chats.messages(of: row.thread).first(where: { $0.id == attachment.message }),
+              let file = message.attachments.first(where: { $0.id == attachment.id }) else { return nil }
+        return (row, message, file)
+    }
+
+    /// Where a file can be forwarded: every bot and group that takes messages now, but its own conversation.
+    func forwardTargets(leaving id: String) -> [ChatRow] {
+        sections.filter { !["Approvals", "Waiting on You"].contains($0.title) }.flatMap(\.rows).filter { row in
+            row.id != id && self.row(row.id).map { $0.chats.composerUnavailableReason(for: $0.thread) == nil } == true
+        }
+    }
+
+    func forward(_ attachment: ShownAttachment, in id: String, saying words: String, to target: String) async throws {
+        guard let (row, message, file) = message(of: attachment, in: id), let to = self.row(target) else { return }
+        try await row.chats.forward(file, of: message, saying: words, to: to.thread, in: to.chats)
+    }
+
+    /// A picture as the background of its own conversation, where the Hub keeps pictures.
+    func useAsBackground(_ attachment: ShownAttachment, in id: String) async throws {
+        guard let row = row(id) else { return }
+        try await row.chats.setBackground(file: try await file(of: attachment, in: id), for: row.thread)
+    }
+
+    /// A picture as the icon of the bot whose conversation it is in.
+    func useAsIcon(_ attachment: ShownAttachment, in id: String) async throws {
+        guard let row = row(id), let bot = row.thread.bot else { return }
+        let data = try Data(contentsOf: try await file(of: attachment, in: id))
+        guard data.count <= BotEditor.pictureLimit else { throw LinkError("Choose a picture under 1 MB.") }
+        var draft = bot.draft
+        draft.avatarImageData = data
+        draft.avatarImageDigest = nil
+        try await row.chats.update(bot, to: draft)
+    }
+
+    func setBackground(preset: String?, in id: String) async throws {
+        guard let row = row(id) else { return }
+        try await row.chats.setBackground(preset: preset, for: row.thread)
+    }
+
+    func mentionNames(in id: String) -> (preferred: [String], others: [String]) {
+        guard let row = row(id) else { return ([], []) }
+        let own: [LinkBot] = switch row.thread {
+        case .bot(let bot): [bot]
+        case .group(let group): row.chats.members(of: group)
+        }
+        let others = row.chats.bots.filter { bot in bot.archivedAt == nil && !own.contains { $0.id == bot.id } }
+        return (own.map(\.draft.name), others.map(\.draft.name))
+    }
+
+    /// Each Hub reports the replies arriving live; those that should notify go on to `onReply`.
+    private func announceReplies() {
+        for chats in hubs.chats where chats.onSignInPage == nil {
+            // The page of a sign-in this PC started opens in the person's browser.
+            chats.onSignInPage = { _, url in
+                Self.log.debug("Opening a sign-in page on \(url.host ?? "", privacy: .public)")
+                Browser.open(url)
+            }
+            Task { @MainActor in
+                // Whether the person is away, once the Hub answers; a Hub from before Set Away does not know it.
+                for _ in 0..<12 where !chats.isLoaded { try? await Task.sleep(for: .seconds(5)) }
+                try? await chats.loadOwnerAway()
+            }
+        }
+        for chats in hubs.chats where chats.onArrival == nil {
+            chats.onArrival = { [weak self, weak chats] message in
+                guard let self, let chats,
+                      let thread = chats.threads.first(where: { $0.conversationID == message.conversationID }),
+                      chats.notifies(message, in: thread) else { return }
+                self.onReply?(Reply(chat: Self.id(HubList.Row(chats: chats, thread: thread).id), title: thread.name,
+                               author: chats.authorName(of: message, in: thread), body: MarkdownPlainText.convert(message.body)))
+            }
+        }
+    }
+
+    var reactions: [String] { HubChats.reactions }
+
+    func toggleReaction(_ emoji: String, on messageID: UUID, in id: String) async throws {
+        guard let row = row(id), let message = row.chats.messages(of: row.thread).first(where: { $0.id == messageID }) else { return }
+        try await row.chats.toggleReaction(emoji, on: message)
+    }
+
+    /// Fetched once into the app's own folder, one folder per file, and opened from there after. A file comes down
+    /// beside it first and moves in once whole, so one cut short, as by quitting, is fetched again.
+    func file(of shown: ShownAttachment, in id: String) async throws -> URL {
+        let folder = Self.folder.appendingPathComponent("Attachments/\(shown.id.uuidString)", isDirectory: true)
+        if let running = downloads[shown.id] { return try await running.value }
+        let kept = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
+        if let whole = kept.first(where: { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) != true }) { return whole }
+        guard let row = row(id), let message = row.chats.messages(of: row.thread).first(where: { $0.id == shown.message }),
+              let attachment = message.attachments.first(where: { $0.id == shown.id }) else {
+            throw LinkError("This file is no longer in the conversation.")
+        }
+        let chats = row.chats
+        let task = Task { () throws -> URL in
+            let partial = folder.appendingPathComponent("Downloading", isDirectory: true)
+            try? FileManager.default.removeItem(at: partial)
+            let downloaded = try await chats.download(attachment, of: message, into: partial, by: Self.appName)
+            let whole = folder.appendingPathComponent(downloaded.lastPathComponent)
+            try FileManager.default.moveItem(at: downloaded, to: whole)
+            try? FileManager.default.removeItem(at: partial)
+            return whole
+        }
+        downloads[shown.id] = task
+        defer { downloads[shown.id] = nil }
+        return try await task.value
+    }
+}

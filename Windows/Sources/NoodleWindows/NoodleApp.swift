@@ -1,4 +1,5 @@
 import Foundation
+import ProductIdentity
 import UWP
 import WinSDK
 import WinAppSDK
@@ -15,10 +16,20 @@ public final class NoodleApp: Application, IXamlMetadataProvider {
     /// Starts XAML on this thread the way The Browser Company's SwiftApplication does, rather than through
     /// Application.Start, and then runs a message loop that also serves Foundation's RunLoop and the main queue.
     static func main() {
+        // From sign-in: start the server this app set up, and nothing else.
+        if CommandLine.arguments.contains("--start-server") {
+            if LocalServer.isSetUp { try? LocalServer.start() }
+            Foundation.exit(0)
+        }
         do {
             // XAML runs on a single-threaded apartment.
             guard RoInitialize(RO_INIT_SINGLETHREADED) >= 0 else { fatalError("Windows Runtime did not start") }
-            try WindowsAppRuntime.start()
+            do {
+                try WindowsAppRuntime.start()
+            } catch {
+                WindowsAppRuntime.offerInstall()
+                Foundation.exit(1)
+            }
             let dispatcher = try DispatcherQueueController.createOnCurrentThread()
             let application = NoodleApp()
             let xaml = try WindowsXamlManager.initializeForCurrentThread()
@@ -33,8 +44,26 @@ public final class NoodleApp: Application, IXamlMetadataProvider {
     override public func onLaunched(_ args: WinUI.LaunchActivatedEventArgs?) {
         provideMetadata()
         resources.mergedDictionaries.append(XamlControlsResources())
-        window = MainWindow()
-        window?.activate()
+        // What XAML could not do, such as markup it could not read, is logged rather than ending the app unexplained.
+        unhandledException.addHandler { _, args in
+            guard let args else { return }
+            Self.log.error("XAML failed: \(args.message, privacy: .public)")
+        }
+        MainActor.assumeIsolated {
+            // A store folder only when NOODLE_DATA names one, for development and scenarios; otherwise the Hubs joined.
+            let source: ChatSource
+            if let folder = StoreSource.folder {
+                source = StoreSource(folder: folder)
+            } else {
+                let hubs = HubSource()
+                hubs.start()
+                source = hubs
+            }
+            window = MainWindow(source: source)
+            window?.activate()
+            // The server this app set up runs whenever the app does.
+            if LocalServer.isSetUp { Task { @MainActor in try? await LocalServer.ensureRunning() } }
+        }
     }
 
     /// XAML should ask the application for this metadata through IXamlMetadataProvider, but on Windows App SDK 1.8
@@ -52,8 +81,19 @@ public final class NoodleApp: Application, IXamlMetadataProvider {
     public func getXamlType(_ fullName: String) throws -> AnyIXamlType! { try controlsMetadata.getXamlType(fullName) }
     public func getXmlnsDefinitions() throws -> [XmlnsDefinition] { try controlsMetadata.getXmlnsDefinitions() }
 
-    /// Windows messages first, then Foundation's timers and the main queue, then sleep until either has work.
+    static let log = ProductLog(.app, .lifecycle)
+
+    /// Windows messages first, then the main queue and Foundation's timers, then sleep until any has work.
+    ///
+    /// Swift runs main-actor work, such as a task resuming after the network answered, on libdispatch's main queue.
+    /// Only a run loop drains that queue: on Apple platforms CFRunLoop waits on the queue's port and calls
+    /// `_dispatch_main_queue_callback_4CF`. On Windows the queue signals an event instead, and this loop, not
+    /// CFRunLoop, does the waiting: `RunLoop.limitDate` never waits, so it never sees the event, and without it work
+    /// queued from another thread would sit until a window message happened along. So the loop does what CFRunLoop
+    /// does: it waits on the event from `_dispatch_get_main_queue_handle_4CF` beside the window messages, and drains
+    /// the queue after every wake. Both functions are libdispatch's exports for CoreFoundation, private but stable.
     private static func runMessageLoop() {
+        var handles: [HANDLE?] = MainQueue.event.map { [$0] } ?? []
         typealias PreTranslate = @convention(c) (UnsafePointer<MSG>?) -> Bool
         // WinUI's own keyboard handling, such as accelerators and focus keys, sees each message first.
         let preTranslate = GetProcAddress(LoadLibraryW("Microsoft.UI.Windowing.Core.dll".wide), "ContentPreTranslateMessage")
@@ -67,12 +107,38 @@ public final class NoodleApp: Application, IXamlMetadataProvider {
                     DispatchMessageW(&message)
                 }
             }
+            // Drained after every wake, whatever woke it: the event resets itself when a wait sees it, so the wait
+            // may already have taken its signal. Reset first, so work that comes during the drain sets it again.
+            if let event = MainQueue.event {
+                ResetEvent(event)
+                MainQueue.drain?(nil)
+            }
             var next = RunLoop.main.limitDate(forMode: .default)
             while let date = next, date.timeIntervalSinceNow <= 0 { next = RunLoop.main.limitDate(forMode: .default) }
             let wait = next.map { DWORD(min(max($0.timeIntervalSinceNow * 1000, 0), Double(UInt32.max - 1))) } ?? INFINITE
-            _ = MsgWaitForMultipleObjects(0, nil, false, wait, QS_ALLINPUT)
+            _ = MsgWaitForMultipleObjects(DWORD(handles.count), &handles, false, wait, QS_ALLINPUT)
         }
     }
+}
+
+/// The main queue's event and its drain, which libdispatch exports for CoreFoundation's run loop; see
+/// `runMessageLoop`. Without them the app still runs, but main-actor work waits for the next window message.
+private enum MainQueue {
+    private static let dispatch = LoadLibraryW("dispatch.dll".wide)
+
+    static let event: HANDLE? = {
+        let event = GetProcAddress(dispatch, "_dispatch_get_main_queue_handle_4CF")
+            .flatMap { unsafeBitCast($0, to: (@convention(c) () -> HANDLE?).self)() }
+        if event == nil { NoodleApp.log.error("libdispatch has no main queue event, so main-actor work waits for window messages") }
+        return event
+    }()
+
+    static let drain: (@convention(c) (UnsafeMutableRawPointer?) -> Void)? = {
+        let drain = GetProcAddress(dispatch, "_dispatch_main_queue_callback_4CF")
+            .map { unsafeBitCast($0, to: (@convention(c) (UnsafeMutableRawPointer?) -> Void).self) }
+        if drain == nil { NoodleApp.log.error("libdispatch has no main queue drain, so main-actor work waits for window messages") }
+        return drain
+    }()
 }
 
 /// A string as Windows APIs take it: UTF-16, ending in a zero.

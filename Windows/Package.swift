@@ -1,11 +1,14 @@
 // swift-tools-version: 6.0
+import Foundation
 import PackageDescription
 
-// Noodle for Windows: a WinUI 3 app over the same store as the Mac app, through NoodleCore.
+// Noodle for Windows: a WinUI 3 app over a Noodle Hub, through HubClient (or a store folder, through NoodleCore).
 // The WinRT projections under Bindings/Generated come from generate-bindings.ps1; run it before building.
 let bindings = "Bindings/Generated"
 // The generated projections are written for the Swift 5 language mode.
 let generated: [SwiftSetting] = [.swiftLanguageMode(.v5)]
+// The app's icon and version as Windows resources, from generate-resources.ps1.
+let resources = Context.packageDirectory + "/Bindings/Noodle.res"
 
 let package = Package(
     name: "Windows",
@@ -14,6 +17,8 @@ let package = Package(
         // Named, so it does not matter what the checkout folder is called.
         .package(name: "Noodle", path: ".."),
         .package(path: "../Shared/HubLink"),
+        .package(path: "../Shared/Product"),
+        .package(path: "../Shared/Wallpaper"),
     ],
     targets: [
         .target(name: "CWinRT", path: "\(bindings)/CWinRT"),
@@ -31,11 +36,18 @@ let package = Package(
                 .product(name: "NoodleCore", package: "Noodle"),
                 .product(name: "NoodleRuntime", package: "Noodle"),
                 .product(name: "HubLink", package: "HubLink"),
+                .product(name: "HubClient", package: "HubLink"),
+                .product(name: "ProductIdentity", package: "Product"),
+                .product(name: "NoodleWallpaperCore", package: "Wallpaper"),
             ],
             swiftSettings: [.swiftLanguageMode(.v5)],
-            // A window app, without a console, in release builds; debug builds keep the console for print.
+            // A window app, without a console, in release builds; debug builds keep the console for print. Its icon and
+            // version, from generate-resources.ps1, once built.
             linkerSettings: [.unsafeFlags(["-Xlinker", "/SUBSYSTEM:WINDOWS", "-Xlinker", "/ENTRY:mainCRTStartup"],
                                           .when(configuration: .release))]
+                + (FileManager.default.fileExists(atPath: resources) ? [.unsafeFlags(["-Xlinker", resources])] : [])
+                // Windows sockets, for the loopback a tool connection's sign-in comes back to, and its sounds.
+                + [.linkedLibrary("ws2_32"), .linkedLibrary("winmm")]
         ),
     ]
 )

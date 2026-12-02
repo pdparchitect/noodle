@@ -1,6 +1,7 @@
 # Generates the Swift projections of WinUI 3, the Windows App SDK and the Windows SDK that the app uses, into
-# Bindings\ (ignored by git: the C headers alone are some 50 MB). Run it once before `swift build`, and again
-# after changing $Include or a version below.
+# Bindings\ (ignored by git: the C headers alone are some 50 MB), puts msquic.dll where the app is built and builds
+# the app's icon and version (generate-resources.ps1). Run it once before `swift build`, and again after changing
+# $Include or a version below.
 #
 #   .\generate-bindings.ps1                        # swiftwinrt.exe from nuget.org
 #   .\generate-bindings.ps1 -SwiftWinRT <path>     # a newer swiftwinrt.exe, such as one built from swift-winrt's main
@@ -42,6 +43,18 @@ $Include = @(
     "Microsoft.UI.Xaml.Controls.PersonPicture"
     "Microsoft.UI.Xaml.Controls.TitleBar"
     "Microsoft.UI.Xaml.Controls.ToolTipService"
+    "Microsoft.UI.Xaml.Controls.MenuFlyout"
+    "Microsoft.UI.Xaml.Controls.MenuFlyoutItem"
+    "Microsoft.UI.Xaml.Controls.MenuFlyoutSeparator"
+    "Microsoft.UI.Xaml.Controls.ScrollViewer"
+    "Microsoft.UI.Xaml.Media.VisualTreeHelper"
+    "Microsoft.Windows.Storage.Pickers.FileOpenPicker"
+    "Microsoft.Windows.Storage.Pickers.FileSavePicker"
+    "Microsoft.UI.Xaml.Controls.ContentDialog"
+    "Microsoft.UI.Xaml.Controls.ComboBox"
+    "Microsoft.UI.Xaml.Controls.CheckBox"
+    "Microsoft.UI.Xaml.Controls.Flyout"
+    "Microsoft.UI.Xaml.Controls.MenuFlyoutSubItem"
     "Microsoft.UI.Xaml.Automation.AutomationProperties"
     "Microsoft.UI.Xaml.Media.MicaBackdrop"
     "Microsoft.UI.Xaml.Markup.XamlReader"
@@ -78,4 +91,13 @@ Remove-Item (Join-Path $Output "Sources")
 if (!$Architecture) { . (Join-Path $PSScriptRoot "..\scripts\windows-common.ps1"); $Architecture = Get-SwiftTargetArchitecture }
 $Runtime = @{ arm64 = "arm64"; x86_64 = "x64" }[$Architecture]
 Copy-Item (Join-Path $Packages "Microsoft.WindowsAppSDK.Foundation.$($Nuget['Microsoft.WindowsAppSDK.Foundation'])\runtimes\win-$Runtime\native\Microsoft.WindowsAppRuntime.Bootstrap.dll") $Bindings
+
+# The Hub link loads the OpenSSL build of msquic.dll from beside the app, so it goes where swift build puts the app.
+. (Join-Path $PSScriptRoot "..\scripts\windows-common.ps1")
+foreach ($configuration in "debug", "release") {
+    $bin = Invoke-Swift build --package-path $PSScriptRoot -c $configuration @SwiftWindowsFlags --show-bin-path | Select-Object -Last 1
+    New-Item -ItemType Directory -Force $bin | Out-Null
+    & (Join-Path $PSScriptRoot "..\scripts\fetch-msquic-windows.ps1") -Destination $bin -Architecture $Architecture
+}
+& (Join-Path $PSScriptRoot "generate-resources.ps1")
 "Bindings generated in $Output"

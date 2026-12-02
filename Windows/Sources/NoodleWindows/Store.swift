@@ -3,10 +3,127 @@ import HubLink
 import NoodleCore
 import NoodleRuntime
 
-/// What the window shows of Noodle's store, read through NoodleCore. The person's messages are saved to it; no bot
-/// runs here, so nothing is woken by them yet.
-struct Store {
+/// A Noodle store folder read directly through NoodleCore, for development and scenarios: used only when NOODLE_DATA
+/// names one. The person's messages are saved to it; no bot runs here, so nothing is woken by them.
+@MainActor final class StoreSource: ChatSource {
     let folder: URL
+    var changed: (() -> Void)?
+    private var store: Store?
+    private var problem: String?
+    /// Each conversation's oldest message shown, once earlier ones were asked for.
+    private var firstShown: [UUID: UUID] = [:]
+
+    /// The folder NOODLE_DATA names, if it names one.
+    static var folder: URL? {
+        guard let data = ProcessInfo.processInfo.environment["NOODLE_DATA"], !data.isEmpty else { return nil }
+        return URL(fileURLWithPath: data, isDirectory: true)
+    }
+
+    init(folder: URL) {
+        self.folder = folder
+        load()
+    }
+
+    private func load() {
+        do {
+            store = try Store(folder: folder)
+            problem = nil
+        } catch {
+            store = nil
+            problem = "\(error)"
+        }
+    }
+
+    var sections: [ChatSection] {
+        guard let store else { return [] }
+        return [("Pinned", store.pinned), ("Bots", store.bots), ("Groups", store.groups)].filter { !$0.1.isEmpty }.map { title, list in
+            ChatSection(title: title, rows: list.map { conversation in
+                let title = conversation.title(among: store.agents)
+                return ChatRow(id: conversation.id.uuidString, title: title, lastActivity: store.lastMessageDate(of: conversation),
+                               picture: store.picture(of: conversation), isUnread: store.unread.contains(conversation.id),
+                               isWorking: false, isPinned: store.pinned.contains { $0.id == conversation.id }, isArchived: false, isOwned: true,
+                               tip: [store.about(conversation), store.statusLine(of: conversation)?.line].compactMap { $0 }.joined(separator: "\n"))
+            })
+        }
+    }
+
+    var emptyState: (title: String, detail: String) {
+        if let problem { return ("Noodle could not read its store at \(folder.path).", problem) }
+        return ("No Bots", "The bots of the store at \(folder.path) appear here.")
+    }
+
+    func chat(_ id: String) -> ShownChat? {
+        guard let store, let conversation = UUID(uuidString: id).flatMap(store.conversation(withID:)) else { return nil }
+        let all = store.messages(in: conversation)
+        let first = TranscriptPaging.firstShown(in: all, firstShownID: firstShown[conversation.id], reading: nil)
+        let messages = all.dropFirst(first).map { message in
+            ShownMessage(id: message.id, author: store.authorName(message.author), picture: store.picture(of: message.author),
+                         createdAt: message.createdAt, body: message.body, isNotice: message.author == .system,
+                         isMine: message.author == .user,
+                         attachments: store.attachments(of: message).map { attachment in
+                             ShownAttachment(id: attachment.id, message: message.id, filename: attachment.originalFilename,
+                                             mediaType: attachment.mediaType, byteCount: Int(attachment.byteCount), url: attachment.url,
+                                             title: attachment.card?.title)
+                         },
+                         reactions: message.reactionGroups.map { group in
+                             ShownReaction(emoji: group.emoji, count: group.reactions.count, isMine: group.isMine,
+                                           names: group.reactions.map { store.authorName($0.author) }.joined(separator: ", "))
+                         },
+                         delivery: message.author == .user ? message.delivery.title : nil, canReact: false,
+                         canTryAgain: false, canDiscard: false)
+        }
+        return ShownChat(id: id, title: conversation.title(among: store.agents), detail: store.detail(of: conversation) ?? "",
+                         status: store.statusLine(of: conversation).map { ShownChat.Status(line: $0.line, isStale: $0.isStale) },
+                         unavailable: store.composerUnavailableReason(for: conversation), messages: Array(messages), hasEarlier: first > 0,
+                         isWorking: false, canStop: false)
+    }
+
+    func show(_ id: String?) {}
+    var isOnScreen = true
+
+    func loadEarlier(_ id: String) async throws {
+        guard let store, let conversation = UUID(uuidString: id).flatMap(store.conversation(withID:)) else { return }
+        let all = store.messages(in: conversation)
+        let first = TranscriptPaging.firstShown(in: all, firstShownID: firstShown[conversation.id], reading: nil)
+        firstShown[conversation.id] = TranscriptPaging.pageBefore(first, in: all)
+        changed?()
+    }
+
+    /// Saves the message, then reads the store again, which can move its conversation up the list.
+    func send(_ text: String, files: [URL], to id: String, interrupt: Bool) async throws {
+        guard let store, let conversation = UUID(uuidString: id).flatMap(store.conversation(withID:)) else { return }
+        guard files.isEmpty else { throw CocoaError(.featureUnsupported) }
+        _ = try store.send(text, to: conversation)
+        load()
+        changed?()
+    }
+
+    var reactions: [String] { [] }
+
+    // What a store read directly does not do: nothing goes undelivered, no bot runs, and the store is not reorganized.
+    func tryAgain(_ message: UUID, in id: String) async {}
+    func discard(_ message: UUID, in id: String) {}
+    func stop(_ id: String) async throws {}
+    var archived: [ChatRow] { [] }
+    var canOrganize: Bool { false }
+    func setPinned(_ pinned: Bool, _ id: String) async throws {}
+    func setArchived(_ archived: Bool, _ id: String) async throws {}
+    var unreadCount: Int { store?.unread.count ?? 0 }
+    var onReply: ((Reply) -> Void)?
+    func mentionNames(in id: String) -> (preferred: [String], others: [String]) { ([], []) }
+    func retry(_ id: String) {}
+    func markRead(_ id: String) {}
+
+    func toggleReaction(_ emoji: String, on message: UUID, in id: String) async throws {}
+
+    func file(of attachment: ShownAttachment, in id: String) async throws -> URL {
+        guard let store, let file = store.file(ofAttachment: attachment.id) else { throw CocoaError(.fileNoSuchFile) }
+        return file
+    }
+}
+
+/// What a store folder holds, read once through NoodleCore.
+struct Store {
     let repository: WorkspaceRepository
     let agents: [AgentRecord]
     /// The sidebar's sections, ordered as the Mac app orders them by default.
@@ -15,17 +132,7 @@ struct Store {
     private let messagesByConversation: [UUID: [ChatMessage]]
     private let attachmentsByID: [UUID: ConversationAttachment]
 
-    /// NOODLE_DATA when set, else %LOCALAPPDATA%\Noodle.
-    static var defaultFolder: URL {
-        let environment = ProcessInfo.processInfo.environment
-        if let data = environment["NOODLE_DATA"], !data.isEmpty { return URL(fileURLWithPath: data, isDirectory: true) }
-        let local = environment["LOCALAPPDATA"].map { URL(fileURLWithPath: $0, isDirectory: true) }
-            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("AppData/Local", isDirectory: true)
-        return local.appendingPathComponent("Noodle", isDirectory: true)
-    }
-
-    init(folder: URL = Store.defaultFolder) throws {
-        self.folder = folder
+    init(folder: URL) throws {
         let repository = WorkspaceRepository(rootURL: folder)
         self.repository = repository
         let agents = try repository.loadAgents()
@@ -56,11 +163,25 @@ struct Store {
     /// A message's attachments still in the store, in the order it lists them.
     func attachments(of message: ChatMessage) -> [ConversationAttachment] { message.attachments.compactMap { attachmentsByID[$0] } }
 
-    func file(of attachment: ConversationAttachment) -> URL { repository.attachmentFileURL(attachment) }
+    func file(ofAttachment id: UUID) -> URL? { attachmentsByID[id].map(repository.attachmentFileURL) }
 
     func lastMessageDate(of conversation: BotConversation) -> Date { conversation.lastMessageDate(in: messages(in: conversation)) }
 
-    /// A direct conversation's bot status and when it was set, stale once older than the heartbeat bots run on.
+    func picture(of conversation: BotConversation) -> Picture {
+        guard conversation.kind == .direct else { return .group(conversation.id) }
+        return conversation.participants(among: agents).first.map { picture($0) } ?? .person(conversation.title(among: agents))
+    }
+
+    func picture(of author: MessageAuthor) -> Picture {
+        if case .agent(let id) = author, let agent = agent(id) { return picture(agent) }
+        return .person(authorName(author))
+    }
+
+    private func picture(_ agent: AgentRecord) -> Picture {
+        .bot(id: agent.id, symbol: agent.avatarSymbolName, colour: agent.avatarColorIndex ?? agent.accentSeed, image: agent.avatarImageData)
+    }
+
+    /// A direct conversation's bot status and when it was set, stale once older than the bot's heartbeat.
     func statusLine(of conversation: BotConversation, now: Date = Date()) -> (line: String, isStale: Bool)? {
         guard conversation.kind == .direct, let bot = conversation.participants(among: agents).first,
               let status = bot.status, !status.isEmpty else { return nil }
