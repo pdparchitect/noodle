@@ -373,8 +373,19 @@ public enum HubThread: Equatable, Sendable {
         guard let known, let onArrival else { return }
         let read = readUpTo[conversationID] ?? .distantPast
         for message in pages.flatMap(\.messages) where !known.contains(message.id) && message.createdAt > read {
-            if case .bot = message.author { onArrival(message) } else if message.isAdminNotice { onArrival(message) }
+            if case .bot = message.author { onArrival(message) } else if message.isAdminNotice, isFirstTelling(message) { onArrival(message) }
         }
+    }
+
+    /// The admin's notices announced lately, by what they say: one to everyone lands in each conversation as a message
+    /// of its own, and is announced once. The Hub gives them no ID of their own.
+    @ObservationIgnored private var toldNotices: [String: Date] = [:]
+
+    private func isFirstTelling(_ notice: LinkMessage, now: Date = Date()) -> Bool {
+        toldNotices = toldNotices.filter { now.timeIntervalSince($0.value) < 120 }
+        guard toldNotices[notice.body] == nil else { return false }
+        toldNotices[notice.body] = now
+        return true
     }
 
     private func applyPages(_ pages: [LinkMessages], to conversationID: UUID) {
