@@ -14,6 +14,29 @@ import Virtualization
 extension View {
   /// The computers' errors as an alert, with the way to fix one when there is a way. Every app that runs them shows these.
   func computerErrorAlert(store: ComputerStore) -> some View { modifier(ComputerErrorAlert(store: store)) }
+
+  @MainActor func computerDeletionConfirmation(
+    store: ComputerStore, session: ComputerSession, isPresented: Binding<Bool>, onDelete: @escaping () -> Void = {}
+  ) -> some View {
+    alert(ComputerDeletion.title(session.computer), isPresented: isPresented) {
+      Button("Cancel", role: .cancel) {}
+      Button(ComputerDeletion.action(session.computer), role: .destructive) {
+        store.remove(session)
+        onDelete()
+      }
+    } message: { Text(ComputerDeletion.message(session.computer)) }
+  }
+}
+
+extension ComputerPhase {
+  var statusIndicatorColor: Color {
+    switch self {
+    case .running: .green
+    case .starting, .stopping, .updating, .setupRequired: .orange
+    case .failed: .red
+    case .stopped: .gray
+    }
+  }
 }
 
 private struct ComputerErrorAlert: ViewModifier {
@@ -395,15 +418,7 @@ struct EditComputerView: View {
       disk = session.computer.diskGiB
       network = session.computer.networkEnabled
     }
-    .alert(ComputerDeletion.title(session.computer), isPresented: $deleting) {
-      Button("Cancel", role: .cancel) {}
-      Button(ComputerDeletion.action(session.computer), role: .destructive) {
-        store.remove(session)
-        dismiss()
-      }
-    } message: {
-      Text(ComputerDeletion.message(session.computer))
-    }
+    .computerDeletionConfirmation(store: store, session: session, isPresented: $deleting) { dismiss() }
     .computerStopConfirmation(isPresented: $forceStopping, name: session.computer.name, actionTitle: stopLabel) {
       guard !session.phase.busy, session.runtime != nil else { return }
       Task { await store.stop(session, force: true) }

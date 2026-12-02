@@ -584,7 +584,7 @@ struct ComputerRow: View {
     HStack(spacing: 10) {
       ZStack(alignment: .bottomTrailing) {
         ComputerIcon(appearance: session.computer.appearance ?? .init(), symbol: session.computer.displaySymbol, size: 42)
-        Circle().fill(statusColor).frame(width: 10, height: 10)
+        Circle().fill(session.phase.statusIndicatorColor).frame(width: 10, height: 10)
           .overlay(Circle().stroke(Color(nsColor: .windowBackgroundColor), lineWidth: 2))
           .help(session.phase.label)
       }
@@ -629,22 +629,10 @@ struct ComputerRow: View {
         set: { store.rename(session, name: session.computer.name, appearance: $0) }),
         directory: store.library.directory(for: session.id))
     }
-    .alert(ComputerDeletion.title(session.computer), isPresented: $deleting) {
-      Button("Cancel", role: .cancel) {}
-      Button(ComputerDeletion.action(session.computer), role: .destructive) { store.remove(session) }
-    } message: { Text(ComputerDeletion.message(session.computer)) }
+    .computerDeletionConfirmation(store: store, session: session, isPresented: $deleting)
     .computerStopConfirmation(isPresented: $stopping, name: session.computer.name) {
       guard session.phase == .running else { return }
       Task { await store.stop(session) }
-    }
-  }
-
-  private var statusColor: Color {
-    switch session.phase {
-    case .running: .green
-    case .starting, .stopping, .updating, .setupRequired: .orange
-    case .failed: .red
-    case .stopped: .gray
     }
   }
 }

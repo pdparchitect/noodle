@@ -458,10 +458,7 @@ private struct ComputerSidebarItem: View {
         }
         .computerImageUpdateConfirmation(store: store, session: session, isPresented: $upgrading)
         .sheet(isPresented: $editing) { EditComputerView(store: store, session: session) }
-        .alert(ComputerDeletion.title(session.computer), isPresented: $deleting) {
-            Button("Cancel", role: .cancel) {}
-            Button(ComputerDeletion.action(session.computer), role: .destructive) { store.remove(session) }
-        } message: { Text(ComputerDeletion.message(session.computer)) }
+        .computerDeletionConfirmation(store: store, session: session, isPresented: $deleting)
     }
 }
 
@@ -473,19 +470,10 @@ struct ComputerMark: View {
     var body: some View {
         ComputerIcon(appearance: session.computer.appearance ?? .init(), symbol: session.computer.displaySymbol, size: size)
             .overlay(alignment: .bottomTrailing) {
-                Circle().fill(status).frame(width: max(6, size / 4), height: max(6, size / 4))
+                Circle().fill(session.phase.statusIndicatorColor).frame(width: max(6, size / 4), height: max(6, size / 4))
                     .overlay(Circle().stroke(Color(nsColor: .windowBackgroundColor), lineWidth: 1.5))
             }
             .help(session.phase.label)
-    }
-
-    private var status: Color {
-        switch session.phase {
-        case .running: .green
-        case .starting, .stopping, .updating, .setupRequired: .orange
-        case .failed: .red
-        case .stopped: .gray
-        }
     }
 }
 
