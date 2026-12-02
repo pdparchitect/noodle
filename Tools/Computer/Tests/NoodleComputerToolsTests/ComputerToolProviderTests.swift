@@ -30,10 +30,15 @@ final class ComputerToolProviderTests: XCTestCase {
         root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
         try FileManager.default.createDirectory(at: root.appendingPathComponent("workspace"), withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: root.appendingPathComponent("group"), withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        try installProvider(access: .full)
+    }
+
+    private func installProvider(access: ComputerToolProvider.Access) throws {
+        registry.unregister("computer")
         let transport = Transport(), group = root.appendingPathComponent("group")
         self.transport = transport
         assigned = ["computer": [mine.uuidString]]
-        provider = ComputerToolProvider(stagingRoot: { group }) { request in
+        provider = ComputerToolProvider(access: access, stagingRoot: { group }) { request in
             // Every action is preceded by a capability handshake that never repeats a mutation.
             if request.operation == .list, request.capabilitiesOnly == true {
                 var response = ComputerResponse(); response.capabilities = transport.capabilities; return response
@@ -84,6 +89,48 @@ final class ComputerToolProviderTests: XCTestCase {
         XCTAssertEqual(tools.first { $0.name == "upload" }?.fileParameters, [ToolFileParameter(name: "source", access: .read)])
         XCTAssertEqual(tools.first { $0.name == "download" }?.fileParameters, [ToolFileParameter(name: "destination", access: .write)])
         XCTAssertEqual(tools.first { $0.name == "present" }?.conversationParameter, "conversation")
+    }
+
+    func testEvidenceAccessListsAndDispatchesOnlyEvidenceOperations() async throws {
+        try installProvider(access: .evidence)
+        let context = ToolCallContext(agentID: agent, workspace: workspace)
+        let listing = try await provider.tools(context: context)
+        XCTAssertEqual(try ToolDescriptor.list(mcp: listing).map(\.name), ["list", "download"])
+        XCTAssertFalse(provider.manifest.instructions.contains("terminalID"))
+        for operation in ComputerOperation.agentCases where operation != .list && operation != .fileDownload {
+            let data = try await provider.call(operation.command, arguments: Data("{}".utf8), files: [], context: context)
+            XCTAssertEqual((try JSONSerialization.jsonObject(with: data) as? [String: Any])?["isError"] as? Bool, true)
+        }
+        XCTAssertTrue(transport.requests.isEmpty)
+        transport.respond = { [mine, secret] _, _ in
+            ComputerResponse(computers: [RemoteComputer(id: mine, name: "Assigned", kind: "Desktop", state: "Running", symbol: "desktopcomputer"),
+                                         RemoteComputer(id: secret, name: "Unassigned", kind: "Desktop", state: "Running", symbol: "desktopcomputer")])
+        }
+        let filtered = try await call("list", [:])
+        XCTAssertFalse(String(describing: filtered).contains(secret.uuidString))
+        XCTAssertTrue(String(describing: filtered).contains(mine.uuidString))
+    }
+
+    func testEvidenceDownloadRespectsAssignmentAndRevocation() async throws {
+        try installProvider(access: .evidence)
+        var args = ["computer": mine.uuidString, "source": "/evidence/report", "destination": "report"]
+        transport.respond = { _, payload in
+            try Data("result".utf8).write(to: try XCTUnwrap(payload))
+            var response = ComputerResponse()
+            response.byteCount = 6
+            return response
+        }
+        let result = try await call("download", args)
+        XCTAssertEqual(result["isError"] as? Bool, false)
+        XCTAssertEqual(try Data(contentsOf: workspace.appendingPathComponent("report")), Data("result".utf8))
+        args["computer"] = secret.uuidString
+        args["destination"] = "unassigned"
+        do { _ = try await call("download", args); XCTFail("Expected an unassigned computer to be refused.") } catch {}
+        XCTAssertEqual(transport.requests.count, 1)
+        args["computer"] = mine.uuidString
+        args["destination"] = "revoked"
+        do { _ = try await call("download", args, during: {}); XCTFail("Expected the revoked download to be withheld.") } catch {}
+        XCTAssertFalse(FileManager.default.fileExists(atPath: workspace.appendingPathComponent("revoked").path))
     }
 
     func testListCarriesTheDescriptionAndPresentedCardsDoNot() async throws {

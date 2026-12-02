@@ -8,6 +8,8 @@ All notable changes to Noodle are documented here, following
 
 ### Added
 
+- Pion agents can list their assigned computers and download evidence files for analysis.
+
 - The member picker shows each agent’s public description below its name, with its location beside the name when available.
 
 - Noodle Server has explicit network bindings by interface name or IP, multiple ports, additional advertised addresses and optional router port forwarding per binding. Without network settings it accepts only localhost connections.
