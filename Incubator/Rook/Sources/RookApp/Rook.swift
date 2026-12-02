@@ -71,6 +71,7 @@ struct RookApp: App {
         .restorationBehavior(.disabled)
         .windowResizability(.contentMinSize)
         .windowToolbarStyle(.unified(showsTitle: false))
+        TasksWindowScene(store: delegate.model, openConversation: delegate.showConversation)
         Window("Usage", id: UsageView.windowID) {
             // Editing stays in the main window and Settings, where its sheet is.
             UsageView(history: delegate.model.usage, agents: delegate.model.everyAgent, storage: delegate.storage,
@@ -352,6 +353,10 @@ struct RookCommands: Commands {
             Button("New Agent") { activeWindow.sheet = .newAgent }
                 .appShortcut(RookShortcuts.newAgent)
         }
+        CommandGroup(after: .windowArrangement) {
+            Divider()
+            TasksMenuButton()
+        }
         CommandGroup(after: .sidebar) {
             Button(activeWindow.showsInspector ? "Hide Inspector" : "Show Inspector") { activeWindow.showsInspector.toggle() }
                 .appShortcut(RookShortcuts.showInspector)
@@ -362,9 +367,15 @@ struct RookCommands: Commands {
             FullScreenCommand()
         }
         CommandMenu("Conversation") {
-            Button("Search Conversations") { context?.search?() }
+            Button(TasksWindowTracker.isKey ? "Search Tasks" : "Search Conversations") {
+                if TasksWindowTracker.isKey {
+                    NotificationCenter.default.post(name: .focusTaskSearch, object: nil)
+                } else {
+                    context?.search?()
+                }
+            }
                 .appShortcut(RookShortcuts.searchConversations)
-                .disabled(context?.search == nil)
+                .disabled(context?.search == nil && !TasksWindowTracker.isKey)
             Divider()
             Button("Open in New Window") { if let conversationID { RookWindows.dock(conversationID) } }
             .disabled(conversationID == nil)

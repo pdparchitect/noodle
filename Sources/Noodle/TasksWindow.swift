@@ -15,29 +15,50 @@ struct TasksMenuButton: View {
     }
 }
 
-extension NoodleStore {
-    /// The bots whose tasks the Tasks window lists and offers to filter by.
+@MainActor protocol TaskBoardHost: AgentTaskHost {
+    var agents: [AgentRecord] { get }
+    var conversations: [BotConversation] { get }
+    var tasksByAgent: [UUID: [AgentTask]] { get }
+    func conversationID(for task: AgentTask, of agentID: UUID) -> UUID?
+    func taskPlace(for agent: AgentRecord) -> TaskPlace
+    func taskTitle(for conversation: BotConversation) -> String
+    func messages(for conversation: BotConversation) -> [ChatMessage]
+    func taskConversationAvatar(_ conversation: BotConversation) -> AnyView
+    func taskMenuImage(_ agent: AgentRecord) -> NSImage?
+}
+
+extension TaskBoardHost {
     var taskBoardAgents: [AgentRecord] { agents.filter(\.showsTasks) }
 
-    /// Every task of those bots, in every space, as the Tasks window lists them. A Hub's bots are here as their
-    /// copies on this Mac, with the tasks the Hub last listed.
     var taskBoardEntries: [TaskBoardEntry] {
         taskBoardAgents.flatMap { agent -> [TaskBoardEntry] in
-            let place = hubMirror(forAgent: agent.id).map { mirror in
-                TaskPlace.hub(id: mirror.pairing.directory.path, name: mirror.pairing.hub?.name ?? "Noodle Hub")
-            } ?? .thisMac
+            let place = taskPlace(for: agent)
             return (tasksByAgent[agent.id] ?? []).map { task in
                 let conversation = conversationID(for: task, of: agent.id).flatMap { id in conversations.first { $0.id == id } }
                 return TaskBoardEntry(agent: agent, task: task, conversationID: conversation?.id,
-                                      conversationTitle: conversation.map(title(for:)) ?? agent.displayName, place: place)
+                                      conversationTitle: conversation.map(taskTitle(for:)) ?? agent.displayName, place: place)
             }
         }
     }
 
-    /// Opens a task's conversation where it shows, bringing its window forward.
-    func showConversation(for entry: TaskBoardEntry) {
-        guard let id = entry.conversationID else { return }
-        openNotification(conversationID: id, messageID: nil)
+    func taskPlace(for agent: AgentRecord) -> TaskPlace { .thisMac }
+
+    func taskMenuImage(_ agent: AgentRecord) -> NSImage? {
+        ImageRenderer(content: taskAvatar(agent)).nsImage
+    }
+}
+
+struct TasksWindowScene: Scene {
+    let store: any TaskBoardHost
+    let openConversation: (UUID) -> Void
+
+    var body: some Scene {
+        Window("Tasks", id: TasksView.windowID) {
+            TasksView(store: store, openConversation: openConversation)
+        }
+        .defaultSize(width: 980, height: 680)
+        .windowResizability(.contentMinSize)
+        .commandsRemoved()
     }
 }
 
@@ -58,7 +79,8 @@ struct TasksView: View {
     static let windowID = "tasks"
     private static let agentKey = "tasksWindowBot"
 
-    @Environment(NoodleStore.self) private var store
+    let store: any TaskBoardHost
+    let openConversation: (UUID) -> Void
     @AppStorage(TaskGrouping.key) private var grouping = TaskGrouping.conversation
     @AppStorage(TaskStateFilter.key) private var state = TaskStateFilter.allOpen
     @AppStorage(Self.agentKey) private var agentFilter = ""
@@ -178,7 +200,7 @@ struct TasksView: View {
                 ForEach(sections) { section in
                     Section(section.title) {
                         ForEach(section.entries) { entry in
-                            TaskBoardRow(entry: entry, stateLine: TaskState.line(for: entry.task, store: store))
+                            TaskBoardRow(avatar: store.taskAvatar(entry.agent), entry: entry, stateLine: TaskState.line(for: entry.task, store: store))
                                 .tag(entry.id)
                         }
                     }
@@ -187,7 +209,7 @@ struct TasksView: View {
             // Return and a double click open the conversation, as they open a file in Finder.
             .contextMenu(forSelectionType: UUID.self) { ids in
                 if let entry = ids.first.flatMap({ id in store.taskBoardEntries.first { $0.id == id } }) {
-                    Button("Open Conversation") { store.showConversation(for: entry) }
+                    Button("Open Conversation") { if let id = entry.conversationID { openConversation(id) } }
                         .disabled(entry.conversationID == nil)
                     Button("Copy Title") {
                         NSPasteboard.general.clearContents()
@@ -196,7 +218,7 @@ struct TasksView: View {
                 }
             } primaryAction: { ids in
                 if let entry = ids.first.flatMap({ id in store.taskBoardEntries.first { $0.id == id } }) {
-                    store.showConversation(for: entry)
+                    if let id = entry.conversationID { openConversation(id) }
                 }
             }
         }
@@ -205,7 +227,7 @@ struct TasksView: View {
     @ViewBuilder
     private func detail(_ entry: TaskBoardEntry?) -> some View {
         if let entry {
-            TaskBoardDetail(entry: entry)
+            TaskBoardDetail(store: store, openConversation: openConversation, entry: entry)
                 .id(entry.id)
         } else {
             ContentUnavailableView("No Task Selected", systemImage: "checklist")
@@ -235,7 +257,7 @@ struct TasksView: View {
                     Label {
                         Text(agent.displayName)
                     } icon: {
-                        if let image = BotAvatar.menuImage(for: agent) { Image(nsImage: image) }
+                        if let image = store.taskMenuImage(agent) { Image(nsImage: image) }
                     }
                     .tag(agent.id.uuidString)
                 }
@@ -260,12 +282,13 @@ struct TasksView: View {
 
 /// A task in the list: its bot's picture, its title with its priority, and where it stands.
 private struct TaskBoardRow: View {
+    let avatar: AnyView
     let entry: TaskBoardEntry
     let stateLine: String
 
     var body: some View {
         HStack(spacing: 8) {
-            BotAvatar(agent: entry.agent, size: 22)
+            avatar
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 4) {
                     TaskPriorityMark(priority: entry.task.rank)
@@ -306,7 +329,8 @@ private struct TaskPriorityMark: View {
 /// The selected task: what it is, whose, where and since when, the messages around the latest one about it, and a
 /// field for writing to its bot about it.
 private struct TaskBoardDetail: View {
-    @Environment(NoodleStore.self) private var store
+    let store: any TaskBoardHost
+    let openConversation: (UUID) -> Void
     let entry: TaskBoardEntry
 
     private var conversation: BotConversation? {
@@ -337,7 +361,7 @@ private struct TaskBoardDetail: View {
                 messages
                 Divider()
                 TaskComposer(store: store, agent: entry.agent, task: task) {
-                    Button("Open Conversation") { store.showConversation(for: entry) }
+                    Button("Open Conversation") { if let id = entry.conversationID { openConversation(id) } }
                         .buttonStyle(.accentLink)
                         .disabled(entry.conversationID == nil)
                 }
@@ -352,7 +376,7 @@ private struct TaskBoardDetail: View {
             GridRow {
                 label("Bot")
                 HStack(spacing: 6) {
-                    BotAvatar(agent: entry.agent, size: 18)
+                    store.taskAvatar(entry.agent).scaleEffect(18.0 / 22).frame(width: 18, height: 18)
                     Text(entry.agent.displayName)
                 }
             }
@@ -360,8 +384,7 @@ private struct TaskBoardDetail: View {
                 label(conversation?.kind == .group ? "Group" : "Conversation")
                 HStack(spacing: 6) {
                     if let conversation {
-                        ConversationAvatar(participants: store.shownParticipants(for: conversation),
-                                           isGroup: conversation.kind == .group, size: 18)
+                        store.taskConversationAvatar(conversation)
                     }
                     Text(entry.conversationTitle)
                 }

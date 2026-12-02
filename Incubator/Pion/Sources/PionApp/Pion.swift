@@ -63,6 +63,7 @@ struct PionApp: App {
         .restorationBehavior(.disabled)
         .windowResizability(.contentMinSize)
         .windowToolbarStyle(.unified(showsTitle: false))
+        TasksWindowScene(store: delegate.model, openConversation: delegate.showConversation)
         Window("Usage", id: UsageView.windowID) {
             // Editing stays in the main window and Settings, where its sheet is.
             UsageView(history: delegate.model.usage, agents: delegate.model.everyAgent, storage: delegate.storage,
@@ -328,6 +329,10 @@ struct PionCommands: Commands {
             Button("New Agent") { activeWindow.sheet = .newAgent }
                 .appShortcut(PionShortcuts.newAgent)
         }
+        CommandGroup(after: .windowArrangement) {
+            Divider()
+            TasksMenuButton()
+        }
         CommandGroup(after: .sidebar) {
             Button(activeWindow.showsInspector ? "Hide Inspector" : "Show Inspector") { activeWindow.showsInspector.toggle() }
                 .appShortcut(PionShortcuts.showInspector)
@@ -338,9 +343,15 @@ struct PionCommands: Commands {
             FullScreenCommand()
         }
         CommandMenu("Conversation") {
-            Button("Search Conversations") { context?.search?() }
+            Button(TasksWindowTracker.isKey ? "Search Tasks" : "Search Conversations") {
+                if TasksWindowTracker.isKey {
+                    NotificationCenter.default.post(name: .focusTaskSearch, object: nil)
+                } else {
+                    context?.search?()
+                }
+            }
                 .appShortcut(PionShortcuts.searchConversations)
-                .disabled(context?.search == nil)
+                .disabled(context?.search == nil && !TasksWindowTracker.isKey)
             Divider()
             Button("Open in New Window") { if let conversationID { PionWindows.dock(conversationID) } }
             .disabled(conversationID == nil)

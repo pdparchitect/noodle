@@ -181,6 +181,8 @@ let project = Project(
                 "../../Sources/Noodle/MessageContextMenu.swift",
                 "../../Sources/Noodle/SidebarItemLayout.swift",
                 "../../Sources/Noodle/SidebarTasks.swift",
+                "../../Sources/Noodle/TaskBoard.swift",
+                "../../Sources/Noodle/TasksWindow.swift",
                 "../../Sources/Noodle/AgentApprovalDesk.swift",
                 "../../Sources/Noodle/SidebarApprovals.swift",
                 "../../Sources/Noodle/AgentNotifications.swift",

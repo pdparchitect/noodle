@@ -102,6 +102,7 @@ struct RookSettingsView: View {
                                                                      RookShortcuts.searchConversations,
                                                                      RookShortcuts.capture, RookShortcuts.recordVoice, RookShortcuts.call, RookShortcuts.stop]),
                 KeybindingsSection(title: "Missions", actions: [RookShortcuts.showInspector, RookShortcuts.closeMission]),
+                KeybindingsSection(title: "Windows", actions: [RookShortcuts.usage, .showTasks]),
                 KeybindingsSection(title: "Annotations", actions: [RookShortcuts.annotateSelection, RookShortcuts.annotateRegion,
                                                                    RookShortcuts.saveAnnotation],
                                    footer: "Select conversation text to add an annotation, or annotate a region of the Rook window. The same shortcuts work in attachment previews. Escape cancels an annotation."),

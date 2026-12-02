@@ -257,14 +257,7 @@ struct NoodleApp: App {
         .windowResizability(.contentMinSize)
         .commandsRemoved()
 
-        Window("Tasks", id: TasksView.windowID) {
-            TasksView()
-                .environment(store)
-        }
-        .defaultSize(width: 980, height: 680)
-        .windowResizability(.contentMinSize)
-        // Opened from the Window menu, with its own shortcut.
-        .commandsRemoved()
+        TasksWindowScene(store: store) { store.openNotification(conversationID: $0, messageID: nil) }
 
         Settings {
             NoodleSettingsView()
@@ -793,3 +786,16 @@ enum DevelopmentHook {
     static let rehearse = "b7fc62f920a65a10598dc42ced62403ec5a4ddaea3b2f75aaee52d07b713629a"  // --rehearse
 }
 #endif
+
+extension NoodleStore: TaskBoardHost {
+    func taskTitle(for conversation: BotConversation) -> String { title(for: conversation) }
+    func taskPlace(for agent: AgentRecord) -> TaskPlace {
+        hubMirror(forAgent: agent.id).map { mirror in
+            .hub(id: mirror.pairing.directory.path, name: mirror.pairing.hub?.name ?? "Noodle Hub")
+        } ?? .thisMac
+    }
+    func taskMenuImage(_ agent: AgentRecord) -> NSImage? { BotAvatar.menuImage(for: agent) }
+    func taskConversationAvatar(_ conversation: BotConversation) -> AnyView {
+        AnyView(ConversationAvatar(participants: shownParticipants(for: conversation), isGroup: conversation.kind == .group, size: 18))
+    }
+}

@@ -98,6 +98,7 @@ struct PionSettingsView: View {
                                                                      PionShortcuts.searchConversations,
                                                                      PionShortcuts.capture, PionShortcuts.recordVoice, PionShortcuts.call, PionShortcuts.stop]),
                 KeybindingsSection(title: "Investigations", actions: [PionShortcuts.showInspector, PionShortcuts.closeInvestigation]),
+                KeybindingsSection(title: "Windows", actions: [PionShortcuts.usage, .showTasks]),
                 KeybindingsSection(title: "Annotations", actions: [PionShortcuts.annotateSelection, PionShortcuts.annotateRegion,
                                                                    PionShortcuts.saveAnnotation],
                                    footer: "Select conversation text to add an annotation, or annotate a region of the Pion window. The same shortcuts work in attachment previews. Escape cancels an annotation."),

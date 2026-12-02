@@ -514,7 +514,16 @@ extension RookModel: AttachmentOpeningHost {}
 /// Noodle's patch review and document windows, one per attachment, kept for the whole app.
 @MainActor let attachmentWindows = AttachmentWindows()
 
-extension RookModel: AgentTaskHost {
+extension RookModel: TaskBoardHost {
+    func taskTitle(for conversation: BotConversation) -> String { title(of: conversation) }
+    func messages(for conversation: BotConversation) -> [ChatMessage] { messages(in: conversation.id) }
+    func taskConversationAvatar(_ conversation: BotConversation) -> AnyView {
+        let participants = members(of: conversation)
+        if conversation.kind == .direct, let agent = participants.first {
+            return AnyView(AgentMark(agent: agent, size: 18))
+        }
+        return AnyView(GroupSigil(members: participants.map(\.id), size: 18))
+    }
     func taskAgentName(_ id: UUID) -> String? { agent(id)?.displayName }
     func taskAvatar(_ agent: AgentRecord) -> AnyView { AnyView(AgentMark(agent: agent, size: 22)) }
     func openConversation(for task: AgentTask, of agentID: UUID) { selection = conversationID(for: task, of: agentID) }

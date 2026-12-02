@@ -4,6 +4,8 @@
 
 ### Added
 
+- Open **Window › Tasks** to browse, search and follow up on your agents’ tasks.
+
 - The member picker shows each agent’s public description below its name, with its location beside the name when available.
 
 - Right-click a tool in the Mac sidebar to edit or remove its connection.

@@ -4,6 +4,8 @@
 
 ### Added
 
+- Open **Window › Tasks** to browse, search and follow up on your agents’ tasks.
+
 - The member picker shows each agent’s public description below its name, with its location beside the name when available.
 
 - Adapter failures are recorded in the system log, with the operation and failure category. Google Workspace audit watch failures also identify the affected feed.
