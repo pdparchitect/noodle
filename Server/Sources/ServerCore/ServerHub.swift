@@ -37,7 +37,8 @@ import NoodleRuntime
     #endif
 
     /// `groups` are where bots are held to the file's limits, made ready before anything starts; nil without any.
-    public init(configuration: ServerConfiguration, listen: @escaping LinkListen, groups: BotGroups? = nil) throws {
+    public init(configuration: ServerConfiguration, listen: @escaping LinkListen, groups: BotGroups? = nil,
+                toolConnectionService: ToolConnectionService? = nil) throws {
         let root = configuration.data
         self.configuration = configuration
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -102,9 +103,9 @@ import NoodleRuntime
         // One broker serves every tool a bot is given here, whichever kind it is.
         let tools = ToolProviderRegistry(), assignments = ToolAssignmentStore()
         #if os(Linux)
-        let toolService = ToolConnectionService(namespace: "noodled", credentialDirectory: root.appendingPathComponent("Credentials"))
+        let toolService = toolConnectionService ?? ToolConnectionService(namespace: "noodled", credentialDirectory: root.appendingPathComponent("Credentials"))
         #else
-        let toolService = ToolConnectionService(namespace: "noodled")
+        let toolService = toolConnectionService ?? ToolConnectionService(namespace: "noodled")
         #endif
         let connections = HubConnections(root: root, access: access, service: toolService,
                                          tools: tools, assignments: assignments)

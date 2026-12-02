@@ -1,4 +1,5 @@
 import Foundation
+import ComputerBridge
 import HubWire
 #if canImport(ImageIO)
 import ImageIO
@@ -9,8 +10,8 @@ import NoodleRuntime
 
 /// The tool connections people keep on the Hub, kept in the shared `ToolConnections` that Noodle keeps its own in too.
 /// What is only the Hub's is here: each connection belongs to one user, reaches a bot only when that user assigns it,
-/// and signs in through the browser of the device that asked. Its sign-in stays in the Hub's Keychain, where bots
-/// never see it.
+/// and can sign in through a connected device's browser or accept credentials from its administrator. Credentials
+/// stay in the host's secure store, where bots never see them.
 @MainActor public final class HubConnections {
     /// The providers the Hub's tool broker serves bots from.
     public let tools: ToolProviderRegistry
@@ -24,6 +25,8 @@ import NoodleRuntime
     public var onAssignmentsChange: (() -> Void)?
     /// Called with the owner when a sign-in ends, whether it worked or not.
     public var onSignInEnded: ((UUID) -> Void)?
+    /// Changes made locally also reach the owner’s connected devices.
+    public var onChanged: ((UUID) -> Void)?
     /// Signs a connection in through `browser`, or finds it needs no sign-in, and checks it answers. Returns its icon, and
     /// whether it is open.
     public var signInFlow: (ToolConnection, URL, @escaping @Sendable (URL) async throws -> URL) async throws -> (icon: Data?, open: Bool)
@@ -126,6 +129,7 @@ import NoodleRuntime
         if registry.connections.contains(where: { $0.id == record.id }) { _ = try owned(record.id, by: user) }
         try store.save(record)
         access.setOwner(user, ofConnection: record.id)
+        onChanged?(user.id)
         return registry.connections.first { $0.id == record.id }!
     }
 
@@ -141,6 +145,7 @@ import NoodleRuntime
         guard access.owner(ofBot: bot) == user.id else { throw LinkError("That bot is not yours.") }
         for id in ids { _ = try owned(id, by: user) }
         try store.assign(ids, to: bot)
+        onChanged?(user.id)
     }
 
     public func assigned(to bot: UUID, for user: HubUser) -> Set<UUID> {
@@ -163,23 +168,25 @@ import NoodleRuntime
     public func forget(bot: UUID) { store.forget(bot: bot) }
 
     private func remove(_ ids: Set<UUID>) throws {
+        let owners = Set(ids.compactMap { access.owner(ofConnection: $0) })
         try store.remove(ids)
         activity.retain(Set(registry.connections.map(\.id)))
         ids.forEach { access.setOwner(nil, ofConnection: $0) }
+        owners.forEach { onChanged?($0) }
     }
 
     private func owned(_ id: UUID, by user: HubUser) throws -> ToolConnection {
         guard access.owner(ofConnection: id) == user.id, let record = registry.connections.first(where: { $0.id == id }) else {
             throw LinkError("That connection is not yours or no longer exists.")
         }
+        try store.validate([id])
         return record
     }
 }
 
 extension HubConnections {
     /// The catalogue's services as devices show them, icons as PNG from the app's `ToolIcons`.
-    /// Only services that sign in through the browser to an MCP server: a Hub cannot yet keep an API key or a
-    /// form's details, and has no app adapters.
+    /// The paired app's picker offers browser sign-in; direct-input presets are administered separately.
     public static let catalogue: [LinkToolPreset] = ToolCatalog.matching("").compactMap { tool in
         guard case .connection(let configuration) = tool.configuration, !tool.staysOnThisMac else { return nil }
         return LinkToolPreset(id: tool.id, name: tool.name, summary: tool.summary, instructions: tool.defaultInstructions,
@@ -204,5 +211,150 @@ extension HubConnections {
         #else
         return nil
         #endif
+    }
+}
+
+extension HubConnections {
+    /// MCP presets whose configuration can be entered directly. App adapters are supplied by their product.
+    static var directInputPresets: [ToolDefinition] {
+        ToolCatalog.entries.filter {
+            guard case .connection(let configuration) = $0.configuration else { return false }
+            return configuration.adapter == nil && (configuration.open || configuration.usesToken || configuration.clientCredentials != nil)
+        }
+    }
+
+    func named(_ typed: String, for user: HubUser) throws -> ToolConnection {
+        let matches = NameMatching.matches(connections(for: user), named: typed, id: \.id, name: \.name)
+        guard let found = matches.first else { throw LinkError("That tool connection is not yours or no longer exists.") }
+        guard matches.count == 1 else { throw LinkError("Several tool connections have that name; use its ID.") }
+        return found
+    }
+
+    func summaries(for user: HubUser) async -> [HubToolSummary] {
+        var result: [HubToolSummary] = []
+        for record in connections(for: user) {
+            let mode = record.open == true ? "none" : record.usesToken ? "token" : record.clientCredentials != nil ? "client"
+                : record.awsIdentityCenter != nil ? "aws" : "oauth"
+            result.append(HubToolSummary(id: record.id, name: record.name, person: user.name, personID: user.id,
+                endpoint: record.endpoint, authentication: mode, credentialsStored: await store.service.hasCredentials(record),
+                botIDs: link(for: user).first { $0.id == record.id }?.botIDs ?? [], tokenHeader: record.tokenHeader,
+                tokenParameter: record.tokenParameter, tokenScheme: record.tokenScheme, tokenEndpoint: record.clientCredentials?.tokenEndpoint,
+                scope: record.clientCredentials?.scope, preset: record.catalogueID, fields: record.settings, problem: store.problems[record.id]))
+        }
+        return result
+    }
+
+    /// A device editing public text preserves authentication configured by the owner or local administrator.
+    func saveMetadata(_ draft: LinkConnectionDraft, for user: HubUser) async throws -> ToolConnection {
+        var settings = HubToolSettings(name: draft.name, endpoint: draft.endpoint)
+        settings.description = draft.description; settings.instructions = draft.instructions
+        return try await configure(settings, id: draft.id, for: user)
+    }
+
+    func configure(_ settings: HubToolSettings, id: UUID, for user: HubUser) async throws -> ToolConnection {
+        let previous = registry.connections.contains { $0.id == id } ? try owned(id, by: user) : nil
+        let name = settings.name ?? previous?.name ?? ""
+        let presetID = settings.preset ?? previous?.catalogueID
+        let fresh: ToolConnection
+        if let presetID {
+            guard settings.endpoint == nil || settings.endpoint == previous?.endpoint,
+                  settings.authentication == nil, settings.tokenHeader == nil, settings.tokenParameter == nil,
+                  settings.tokenScheme == nil, settings.tokenEndpoint == nil, settings.scope == nil, settings.parameters == nil else {
+                throw LinkError("Change a preset's connection details with --field.")
+            }
+            // Existing browser sign-ins remain editable from paired clients; the CLI only creates direct-input presets.
+            let presets = settings.preset == nil && previous?.catalogueID == presetID ? ToolCatalog.entries : Self.directInputPresets
+            let matches = presets.filter { $0.id == presetID || NameMatching.same($0.name, presetID) }
+            guard matches.count == 1, let preset = matches.first else { throw LinkError("Choose a direct-input MCP preset from tool catalog.") }
+            let fields = (previous?.settings ?? [:]).merging(settings.fields ?? [:]) { _, new in new }
+            fresh = try preset.makeConnection(id: id, name: name, values: fields)
+        } else {
+            guard settings.fields == nil else { throw LinkError("--field needs a preset.") }
+            guard let endpoint = settings.endpoint ?? previous?.endpoint else { throw LinkError("A new tool connection needs --url or --preset.") }
+            guard settings.tokenHeader == nil || settings.tokenParameter == nil else {
+                throw LinkError("Choose a token header or query parameter, not both.")
+            }
+            let mode = settings.authentication
+            let token = mode == .token || mode == nil && previous?.usesToken == true
+            let client = mode == .client || mode == nil && previous?.clientCredentials != nil
+            guard token || (settings.tokenHeader == nil && settings.tokenParameter == nil && settings.tokenScheme == nil) else {
+                throw LinkError("Header, parameter and scheme options need token authentication.")
+            }
+            guard client || (settings.tokenEndpoint == nil && settings.scope == nil && settings.parameters == nil) else {
+                throw LinkError("Token URL, scope and token fields need client authentication.")
+            }
+            let exchange: ConnectionClientCredentials?
+            if client {
+                guard let tokenEndpoint = settings.tokenEndpoint ?? previous?.clientCredentials?.tokenEndpoint else {
+                    throw LinkError("Client authentication needs --token-url.")
+                }
+                exchange = ConnectionClientCredentials(tokenEndpoint: tokenEndpoint, scope: settings.scope ?? previous?.clientCredentials?.scope,
+                    parameters: settings.parameters ?? previous?.clientCredentials?.parameters)
+            } else { exchange = nil }
+            let parameter = token ? settings.tokenParameter ?? (settings.tokenHeader == nil ? previous?.tokenParameter : nil) : nil
+            let header = token && parameter == nil ? settings.tokenHeader ?? previous?.tokenHeader ?? "Authorization" : nil
+            var custom = try ToolConnection(id: id, name: name, endpoint: endpoint,
+                tokenHeader: header, tokenScheme: token ? settings.tokenScheme ?? previous?.tokenScheme : nil,
+                tokenParameter: parameter, clientCredentials: exchange,
+                awsIdentityCenter: mode == nil ? previous?.awsIdentityCenter : nil, adapter: previous?.adapter)
+            custom.open = mode == HubToolAuthentication.none ? true : mode == nil ? previous?.open : nil
+            fresh = custom
+        }
+        var record = previous?.remade(as: fresh) ?? fresh
+        if let name = settings.name { record.name = name }
+        if let description = settings.description { record.description = description }
+        if let instructions = settings.instructions { record.instructions = instructions }
+        let changedLogin = previous.map {
+            $0.endpoint != record.endpoint || $0.tokenHeader != record.tokenHeader || $0.tokenParameter != record.tokenParameter
+                || $0.tokenScheme != record.tokenScheme || $0.clientCredentials != record.clientCredentials
+                || $0.awsIdentityCenter != record.awsIdentityCenter || $0.open != record.open
+        } ?? false
+        _ = try add(record, for: user)
+        if changedLogin { try await store.service.disconnect(id) }
+        await store.readSignIns()
+        onChanged?(user.id)
+        return record
+    }
+
+    func saveCredentials(_ secret: HubToolCredential, for id: UUID, user: HubUser) async throws {
+        let record = try owned(id, by: user)
+        guard !signingIn.contains(id) else { throw LinkError("This connection is already signing in.") }
+        do {
+            switch secret {
+            case .token(let token): try await store.service.saveToken(token, for: record)
+            case .client(let clientID, let value): try await store.service.saveClientCredentials(clientID: clientID, secret: value, for: record)
+            case .pair(let first, let second):
+                guard case .connection(let configuration)? = ToolCatalog.definition(for: record)?.configuration,
+                      let composed = configuration.composedToken else { throw LinkError("This connection does not use a credential pair.") }
+                try await store.service.saveToken(composed.compose(first, second), for: record)
+            }
+        } catch let error as LinkError { throw error }
+        catch { throw LinkError(ToolConnectionProviders.safeError(error)) }
+        await store.readSignIns()
+        activity.log(for: id).record(ActivityEvent(title: "Credentials saved"))
+        onChanged?(user.id)
+    }
+
+    func forgetCredentials(for id: UUID, user: HubUser) async throws {
+        let record = try owned(id, by: user)
+        try await store.service.disconnect(record.id)
+        await store.readSignIns()
+        activity.log(for: id).record(ActivityEvent(title: "Credentials removed"))
+        onChanged?(user.id)
+    }
+
+    func check(_ id: UUID, for user: HubUser) async throws -> [HubToolFunction] {
+        let record = try owned(id, by: user)
+        do {
+            let data = try await store.service.perform(MCPBridgeRequest(session: "", connectionID: id, action: .tools, tool: nil, arguments: nil), connection: record)
+            struct Tools: Decodable { var tools: [HubToolFunction] }
+            let result = try JSONDecoder().decode(Tools.self, from: data)
+            try store.signedIn(record, icon: nil)
+            onChanged?(user.id)
+            return result.tools
+        } catch {
+            store.signInFailed(record, error)
+            throw LinkError(ToolConnectionProviders.safeError(error))
+        }
     }
 }

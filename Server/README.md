@@ -182,6 +182,65 @@ Keep the same key: replacing it makes existing saved sign-ins unreadable. Withou
 the server logs why tool sign-in is unavailable and refuses sign-in; tools needing none
 still work.
 
+## Managing tool connections
+
+Use `noodlectl tool` to list connections, or add `--person Ada` to see only Ada's.
+Run these commands as the server's account, as with the commands for people and bots.
+Each connection belongs to one person and starts with no bots assigned.
+
+To add an MCP service with an API key or token:
+
+```sh
+sudo -u noodled noodlectl tool create Work --person Ada --url https://tools.example.com/mcp --auth token --header Authorization --scheme Bearer
+sudo -u noodled noodlectl tool credentials Work --person Ada
+sudo -u noodled noodlectl tool check Work --person Ada
+sudo -u noodled noodlectl tool assign Work --person Ada --bot Alfred
+```
+
+The credentials command asks for the token with typing hidden. Use the header and scheme
+your provider specifies; for a query parameter instead, use `--parameter api_key` in place
+of `--header`. For a service needing no sign-in, create it with `--auth none` and skip
+the credentials command. `check` contacts the service and lists the tools it offers.
+
+For a client ID and secret:
+
+```sh
+sudo -u noodled noodlectl tool create Work --person Ada --url https://tools.example.com/mcp --auth client --token-url https://tools.example.com/token --scope read
+sudo -u noodled noodlectl tool credentials Work --person Ada --client-id my-client
+```
+
+It asks for the secret with typing hidden. On Linux, storing either kind of credential
+requires the server key described above. Saved credentials stay encrypted on the server;
+listing and inspecting a connection never reveals them.
+
+`noodlectl tool catalog` lists presets accepting direct input and the fields they need.
+Choose one with `--preset <id>` instead of `--url`, filling its fields with repeated
+`--field key=value` options. For a preset taking two credential values, use
+`tool credentials <tool> --person Ada --pair`.
+
+```sh
+sudo -u noodled noodlectl tool inspect Work --person Ada
+sudo -u noodled noodlectl tool edit Work --person Ada --name Accounts
+sudo -u noodled noodlectl tool unassign Accounts --person Ada --bot Alfred
+sudo -u noodled noodlectl tool logout Accounts --person Ada
+sudo -u noodled noodlectl tool delete Accounts --person Ada
+```
+
+Names or connection IDs work in these commands. Edits keep settings you do not specify;
+changing the service address or authentication details clears its saved credentials.
+`logout` forgets credentials on the server. Deleting asks first and removes the connection,
+its credentials and its bot assignments; `--yes` skips the question for scripts.
+
+For scripts, `credentials --token-stdin` reads a token from standard input, or
+`--client-id <id> --secret-stdin` reads a client secret. `--input <file>` or `--input -`
+accepts credentials together; `noodlectl help` shows the accepted fields. Keep secrets out
+of command arguments. These commands also take `--json`; in that mode supply credential
+input explicitly, and use `--yes` when deleting.
+
+Browser OAuth, device-code and AWS sign-in are not offered through `noodlectl` yet.
+Use a connected Noodle app for browser sign-in. These commands manage web MCP services;
+they do not add tools that run as a local program.
+
 ## Adding and inviting people
 
 People aren't in the file: you add them to the running server, and setup adds you as its admin.
