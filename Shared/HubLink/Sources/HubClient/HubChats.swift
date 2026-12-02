@@ -190,9 +190,19 @@ public enum HubThread: Equatable, Sendable {
             if await listen() { backoff.reset() }
             guard !Task.isCancelled else { return }
             pairing.reconnect()
-            try? await pause(backoff.next())
+            let pause = pause, delay = backoff.next()
+            let waiting = Task { _ = try? await pause(delay) }
+            retryWait = waiting
+            await waiting.value
+            retryWait = nil
         }
     }
+
+    /// The wait before the next try to reach the Hub, which Try Again ends.
+    @ObservationIgnored private var retryWait: Task<Void, Never>?
+
+    /// Tries reaching the Hub now, rather than after the wait between tries.
+    public func retryNow() { retryWait?.cancel() }
 
     private func listen() async -> Bool {
         var opened = false
