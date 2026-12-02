@@ -519,7 +519,8 @@ private struct UsageLedger: View, Equatable {
         return Table(report.rows) {
             TableColumn(shown.choice.grouping.rawValue) { row in
                 UsageStyle.groupLabel(row.group, color: UsageStyle.color(for: row.group, in: report.groups),
-                                      agent: row.agentID.flatMap { agents[$0] }, profileButton: profileButton)
+                                      agent: row.agentID.flatMap { agents[$0] },
+                                      showsDepartedAvatar: row.agentID != nil, profileButton: profileButton)
             }
             .width(min: 140, ideal: 200)
             TableColumn("Tokens") { row in Text(UsageStyle.tokenText(row.tokens.total)) }
@@ -554,12 +555,18 @@ private struct UsageLedger: View, Equatable {
 
 /// What the Usage window's ledger and disk views draw alike.
 private enum UsageStyle {
-    /// A breakdown row's group: its chart colour, the bot's picture when it is a bot that still exists, and its name.
+    /// A breakdown row's chart colour, bot avatar and name.
     @MainActor @ViewBuilder
-    static func groupLabel(_ group: String, color: Color, agent: AgentRecord?, profileButton: (@MainActor (AgentRecord) -> AnyView)?) -> some View {
+    static func groupLabel(_ group: String, color: Color, agent: AgentRecord?,
+                           showsDepartedAvatar: Bool = false, profileButton: (@MainActor (AgentRecord) -> AnyView)?) -> some View {
         HStack(spacing: 6) {
             Circle().fill(color).frame(width: 8, height: 8)
-            if let agent, let profileButton { profileButton(agent) }
+            if let agent {
+                if let profileButton { profileButton(agent) }
+                else { BotAvatar(agent: agent, size: 16, showsShadow: false) }
+            } else if showsDepartedAvatar {
+                DepartedAuthorAvatar(name: group, size: 16).accessibilityHidden(true)
+            }
             Text(group).lineLimit(1)
         }
     }

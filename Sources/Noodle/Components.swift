@@ -259,18 +259,6 @@ enum MessageAuthorPicture: Equatable {
     }
 }
 
-/// A bot gone from this Mac, beside what it wrote: its initials when its name is known, or else a person, on gray.
-struct DepartedAuthorAvatar: View {
-    var name: String?
-    let size: CGFloat
-
-    var body: some View {
-        IconBadge(appearance: IconAppearance(), symbol: "person.fill", size: size,
-                  initials: name.map(LinkAvatar.initials(of:)).flatMap { $0.isEmpty ? nil : $0 })
-            .grayscale(1)
-    }
-}
-
 struct MessageBubble: View {
     @Environment(NoodleStore.self) private var store
     @Environment(\.forwardAttachment) private var forwardAttachment
