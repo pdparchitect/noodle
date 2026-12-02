@@ -778,7 +778,7 @@ final class RepositoryTests: XCTestCase {
 
     func testSendUserMessagePersistsCommandAndUpdatesConversation() throws {
         let created = try repository.createAgent(named: "Build Bot")
-        let sentAt = Date(timeIntervalSince1970: 1_780_000_000)
+        let sentAt = Date(timeIntervalSince1970: (created.conversation.updatedAt.timeIntervalSince1970 + 60).rounded(.up))
 
         let message = try repository.sendUserMessage(
             conversationID: created.conversation.id,
