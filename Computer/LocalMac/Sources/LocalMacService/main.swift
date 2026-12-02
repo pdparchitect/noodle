@@ -326,7 +326,7 @@ private final class Service: NSObject, NSXPCListenerDelegate {
         configdRestart.ran(at: Date())
         // launchctl refuses to signal Apple's daemons under SIP; a root kill(2) is allowed.
         let pid = NLMProcessIDForExecutable("/usr/libexec/configd")
-        if pid > 1, kill(pid, SIGTERM) == 0 {
+        if pid > 1, kill(pid, LocalMacConfigdRestart.signal) == 0 {
             log.notice("Restarted configd so the on-console user replaces background console user \(published).")
         } else {
             log.error("Cannot restart configd (pid \(pid), errno \(errno)) to replace background console user \(published).")

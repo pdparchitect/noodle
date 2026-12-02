@@ -25,10 +25,15 @@ public enum LocalMacConsoleUser {
     }
 }
 
-/// Spaces out configd restarts. Each one briefly interrupts networking, and the
-/// service checks the console user repeatedly while a login settles.
+/// Spaces out configd restarts. Each one interrupts networking for a few seconds while
+/// configd rebuilds its state, and the service checks the console user repeatedly
+/// while a login settles.
 public struct LocalMacConfigdRestart: Sendable {
     public static let interval: TimeInterval = 15
+    /// SIGTERM runs configd's orderly shutdown, which takes seconds and disconnects every
+    /// VPN (Tailscale included) and leaves the background account as console user meanwhile.
+    /// Killed, it is back at once and loginwindow republishes the owner within moments.
+    public static let signal = SIGKILL
     private var last: Date?
     public init() {}
 

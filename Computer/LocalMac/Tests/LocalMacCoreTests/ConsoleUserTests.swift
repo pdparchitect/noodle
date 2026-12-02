@@ -40,6 +40,9 @@ final class ConsoleUserTests: XCTestCase {
         XCTAssertGreaterThan(NLMProcessIDForExecutable("/usr/libexec/configd"), 1)
         XCTAssertEqual(NLMProcessIDForExecutable("/usr/libexec/no-such-daemon"), 0)
     }
+    func testConfigdIsKilledSoItsShutdownCannotStopTheOwnersVPN() {
+        XCTAssertEqual(LocalMacConfigdRestart.signal, SIGKILL)
+    }
     func testFirstConfigdRestartRunsAtOnce() {
         XCTAssertEqual(LocalMacConfigdRestart().wait(now: Date(timeIntervalSince1970: 100)), 0)
     }
