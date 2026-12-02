@@ -8,6 +8,7 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- A bot's profile shows **Unsuspend** in full instead of cutting it short.
 - The Usage window opens wide enough to show all of its toolbar: Period, Bot, Group By and Measure, Disk included.
 
 ## [0.102.0] - 2026-12-02
