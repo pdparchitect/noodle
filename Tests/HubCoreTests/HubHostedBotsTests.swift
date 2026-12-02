@@ -391,18 +391,18 @@ import XCTest
         } catch {}
     }
 
-    /// A bot goes from the Hub with the Mac that hosts it, and with its owner.
-    func testAHostedBotGoesWithItsMac() async throws {
+    /// Unpairing the Mac that hosts a bot leaves the bot on the Hub, with the conversation someone it is shared with
+    /// has with it, offline until a Mac of its owner's pairs again.
+    func testAHostedBotStaysWhenItsMacIsUnpaired() async throws {
         let f = try await fixture()
         let id = try await host(f)
+        let before = try f.hub.repository.loadConversations().map(\.id)
         let mac = try XCTUnwrap(f.hub.access.devices.first { $0.user == f.ada.id })
         f.hub.access.remove(mac)
-        for _ in 0..<50 where try f.hub.repository.loadAgents().contains(where: { $0.id == id }) {
-            try await Task.sleep(for: .milliseconds(100))
-        }
-        XCTAssertFalse(try f.hub.repository.loadAgents().contains { $0.id == id })
-        XCTAssertTrue(try f.hub.repository.loadConversations().isEmpty)
-        let gone = try await bots(of: f.gracesPhone)
-        XCTAssertEqual(gone, [])
+        f.hub.bots.devicesChanged()
+        XCTAssertTrue(try f.hub.repository.loadAgents().contains { $0.id == id })
+        XCTAssertEqual(try f.hub.repository.loadConversations().map(\.id), before)
+        let shared = try await bots(of: f.gracesPhone)
+        XCTAssertEqual(shared.map(\.id), [id], "Grace still has it")
     }
 }

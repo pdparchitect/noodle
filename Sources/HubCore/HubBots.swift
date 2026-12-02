@@ -639,6 +639,39 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         throw LinkError("\(conversation.displayName) is kept on \(name); change it there.")
     }
 
+    /// Gives the copy of a group `device` keeps the group's latest messages from before the copy began, once.
+    /// They come marked as imported, under the person or bots of theirs in the group, at most as many as a copy starts
+    /// with, and wake nobody.
+    public func importToKeptGroup(_ id: UUID, messages: [LinkImportedMessage], for user: HubUser, on device: HubDevice) throws {
+        var conversation = try ownedGroup(id, by: user)
+        guard var kept = conversation.keptOn, kept.device == device.id else {
+            throw LinkError("Only the device that keeps a group gives its copy earlier messages.")
+        }
+        guard kept.filled != true else { throw LinkError("This group's copy has its earlier messages already.") }
+        guard messages.count <= LinkImportedMessage.limit else {
+            throw LinkError("A copy starts with at most \(LinkImportedMessage.limit) earlier messages.")
+        }
+        let members = Set(conversation.participantIDs), files = try attachments(in: id), now = Date()
+        let copied = try messages.map { message -> ChatMessage in
+            let author: MessageAuthor
+            switch message.author {
+            case .you: author = .user
+            case .bot(let bot) where members.contains(bot) && access.owner(ofBot: bot) == user.id: author = .agent(bot)
+            default: throw LinkError("An earlier message names someone who is not in the group.")
+            }
+            guard message.attachmentIDs.allSatisfy({ files[$0] != nil }) else { throw LinkError("An attachment has not reached the Hub yet.") }
+            return ChatMessage(id: message.id, conversationID: id, author: author, body: message.body,
+                               createdAt: min(message.createdAt, now), delivery: .delivered,
+                               attachmentIDs: message.attachmentIDs)
+        }
+        try repository.importMessages(copied, into: id)
+        kept.filled = true
+        conversation = try repository.loadConversations().first { $0.id == id } ?? conversation
+        conversation.keptOn = kept
+        try repository.updateConversation(conversation)
+        checkForChanges()
+    }
+
     /// Whether the conversation is the copy of a group one of its person's devices keeps.
     public func isKept(_ conversationID: UUID) -> Bool {
         ((try? repository.loadConversations()) ?? []).contains { $0.id == conversationID && $0.keptOn != nil }
@@ -1175,7 +1208,11 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         guard !access.isPersonal else { throw LinkError("This Mac is only yours; nobody else can talk to your bots on it.") }
         let agents = try repository.loadAgents()
         if let agent = agents.first(where: { $0.id == id }) {
-            guard access.host(ofBot: id) == device.id, access.owner(ofBot: id) == user.id else { throw LinkError("There is no such bot.") }
+            // A device of its owner's, paired again, takes back a bot whose device is no longer paired.
+            guard access.owner(ofBot: id) == user.id, access.host(ofBot: id) == device.id || lostHost(of: id) else {
+                throw LinkError("There is no such bot.")
+            }
+            if access.host(ofBot: id) != device.id { access.setHost(device, ofBot: id) }
             _ = try repository.updateAgent(
                 agent, displayName: draft.name, harnessIdentifier: nil, modelIdentifier: nil, reasoningEffort: nil,
                 publicDescription: draft.publicDescription, avatarSymbolName: draft.avatarSymbolName,
@@ -1261,6 +1298,9 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     /// Why a bot a device runs cannot answer now, as the bots here are told; nil while it can.
     private func unavailability(of agent: UUID) -> String? {
         guard let host = access.host(ofBot: agent), !isHostConnected(host) else { return nil }
+        if lostHost(of: agent) {
+            return "Offline: the device that runs it is no longer paired with the Hub, so it will not answer until it pairs again. Carry on without it."
+        }
         let mac = access.devices.first { $0.id == host }.map { "its Mac (\($0.name))" } ?? "its Mac"
         return "Offline: \(mac) is not connected to the Hub, so it will not answer until that Mac is back. Carry on without it."
     }
@@ -1353,15 +1393,16 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         checkForChanges()
     }
 
-    /// Deletes the bots of devices no longer paired, which nothing can run any more.
-    public func removeBotsOfUnpairedHosts() {
-        let devices = Set(access.devices.map(\.id))
-        for agent in (try? repository.loadAgents()) ?? [] {
-            guard let host = access.host(ofBot: agent.id), !devices.contains(host) else { continue }
-            let owner = access.owner(ofBot: agent.id)
-            _ = try? remove(agent)
-            if let owner { onChange?(owner, .botsChanged) }
-        }
+    /// A device was unpaired: the bots it runs stay here, in their groups and with their conversations, offline until
+    /// one of their owner's devices pairs and takes them back, or until someone deletes them.
+    public func devicesChanged() {
+        hostsChanged()
+    }
+
+    /// Whether a bot a device runs has lost that device: it is no longer paired here.
+    private func lostHost(of bot: UUID) -> Bool {
+        guard let host = access.host(ofBot: bot) else { return false }
+        return !access.devices.contains { $0.id == host }
     }
 
     // MARK: Voice calls
@@ -1728,7 +1769,8 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
             // As in Noodle: a bot's message in a group wakes its other bots, whether the Hub runs it or a device does.
             if let known, conversation.kind == .group, conversation.guest == nil, messages.count > known.count {
                 for message in messages[known.count...] {
-                    guard case .agent(let author) = message.author else { continue }
+                    // What a copy started with was said before; it wakes nobody.
+                    guard message.imported != true, case .agent(let author) = message.author else { continue }
                     for member in conversation.participantIDs where member != author { woken.insert(member) }
                 }
             }

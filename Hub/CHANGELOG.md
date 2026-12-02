@@ -15,6 +15,11 @@
 - Reactions and chat effects from a device's bots in groups here are kept under the bot that made them.
 - A message a device wrote while it could not reach the Hub keeps the time it was written, never later than when it arrives nor before its conversation began.
 
+### Changed
+
+- The copy of a group a device keeps starts with the group's latest 50 messages, marked as said before. They wake no bot, and the bots can read back through them.
+- Unpairing a device no longer deletes the bots it runs here: they stay in their groups and conversations, offline, and come back when one of their owner's devices pairs again. Delete one to remove it.
+
 ## [0.64.0] - 2026-12-01
 
 ### Changed

@@ -130,6 +130,9 @@ public enum LinkRequest: Codable, Equatable, Sendable {
     case updateGroup(id: UUID, LinkGroupDraft)
     /// Deletes a group and its messages. Its bots stay.
     case deleteGroup(id: UUID)
+    /// Gives the Hub's copy of a group this device keeps the group's latest messages from before the copy began, once,
+    /// marked as imported. Answers `done`.
+    case importToKeptGroup(id: UUID, messages: [LinkImportedMessage])
     /// Archives or brings back one of this user's bots or groups. Answers `done`.
     case archive(LinkArchiveChange)
     /// Suspends one of this user's bots for a while, or unsuspends it. Answers `done`. Only for a Hub
@@ -2164,6 +2167,27 @@ public struct LinkOutgoingMessage: Codable, Equatable, Sendable {
         taskID = try c.decodeIfPresent(UUID.self, forKey: .taskID)
         interrupt = try c.decodeIfPresent(Bool.self, forKey: .interrupt)
         writtenAt = try c.decodeIfPresent(Date.self, forKey: .writtenAt)
+    }
+}
+
+/// A message of a group a device keeps, written there before the Hub's copy of it began, for the copy to start with.
+public struct LinkImportedMessage: Codable, Equatable, Sendable {
+    public var id: UUID
+    public var author: LinkMessage.Author
+    public var body: String
+    public var createdAt: Date
+    /// Its files, uploaded to the copy first.
+    public var attachmentIDs: [UUID]
+
+    /// How many a copy takes at most; a device sends its latest that many.
+    public static let limit = 50
+
+    public init(id: UUID, author: LinkMessage.Author, body: String, createdAt: Date, attachmentIDs: [UUID] = []) {
+        self.id = id
+        self.author = author
+        self.body = body
+        self.createdAt = createdAt
+        self.attachmentIDs = attachmentIDs
     }
 }
 

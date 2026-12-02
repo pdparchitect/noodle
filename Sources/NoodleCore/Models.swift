@@ -92,6 +92,8 @@ public struct AgentRecord: Identifiable, Codable, Hashable, Sendable {
 public struct KeptGroup: Codable, Hashable, Sendable {
     public var device: UUID
     public var conversation: UUID
+    /// True once the device gave the copy the group's latest messages from before it began.
+    public var filled: Bool?
 
     public init(device: UUID, conversation: UUID) {
         self.device = device
@@ -272,6 +274,9 @@ public struct ChatMessage: Identifiable, Codable, Hashable, Sendable {
     /// The task a person's message is about, when they wrote from the task.
     public var task: TaskReference?
     public var interrupt: Bool?
+    /// True for a message written before the conversation was here, brought along with it, such as a group's latest
+    /// messages given to a Hub's copy of a group kept on a Mac. It woke nobody here.
+    public var imported: Bool?
 
     public init(
         id: UUID = UUID(),

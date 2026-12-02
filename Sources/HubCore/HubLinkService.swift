@@ -431,7 +431,7 @@ import ProductIdentity
         withObservationTracking { _ = access.devices } onChange: { [weak self] in
             Task { @MainActor in
                 self?.updateGate()
-                self?.bots?.removeBotsOfUnpairedHosts()
+                self?.bots?.devicesChanged()
                 self?.watchDevices()
             }
         }
@@ -729,6 +729,9 @@ import ProductIdentity
             return .group(try hubBots().createGroup(draft, for: try user(key), on: try paired(key)))
         case .updateGroup(let id, let draft):
             return .group(try hubBots().updateGroup(id, with: draft, for: try user(key), on: try paired(key)))
+        case .importToKeptGroup(let id, let messages):
+            try hubBots().importToKeptGroup(id, messages: messages, for: try user(key), on: try paired(key))
+            return .done
         case .deleteGroup(let id):
             try hubBots().deleteGroup(id, for: try user(key), on: try paired(key))
             return .done

@@ -153,6 +153,10 @@ import Observation
 
     public var localAgentIDs: Set<UUID> { Set(entries.map(\.agent)) }
 
+    /// How many of a group's latest messages a Hub's copy of a group kept here starts with: as many as the Hub takes.
+    /// One number for now; it may become a setting.
+    public static let keptHistoryCount = LinkImportedMessage.limit
+
     /// The bots here that run elsewhere and never here: this Hub's stand-ins, and those another device runs in its groups.
     public var remoteAgentIDs: Set<UUID> { localAgentIDs.union(elsewhere.keys) }
 
@@ -229,8 +233,9 @@ import Observation
                 throw LinkError("The Hub sent an unexpected answer.")
             }
             if entry == nil {
-                // What was said before the Hub's bots joined stays here.
+                // What was said before the Hub's bots joined stays here; the copy starts with only the latest of it.
                 let messages = try repository.loadMessages(conversationID: conversation.id)
+                do { try await fill(group.id, with: messages) } catch { self.error = error.localizedDescription }
                 groups.append(GroupEntry(remote: group.id, conversation: conversation.id, synced: 0,
                                          reactionsSent: messages.flatMap { $0.reactionChanges ?? [] }.map(\.sequence).max(),
                                          effectsSentUpTo: Date(), keptHere: true, sentDraft: draft, keptFrom: messages.count))
@@ -303,6 +308,38 @@ import Observation
         }
         try? FileManager.default.createDirectory(at: elsewhereURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? JSONEncoder().encode(elsewhere).write(to: elsewhereURL, options: .atomic)
+    }
+
+    /// Gives the Hub's new copy of a group kept here the group's latest messages, under who wrote them, with their files.
+    private func fill(_ remote: UUID, with messages: [ChatMessage]) async throws {
+        let standIns = Dictionary(entries.map { ($0.agent, $0.remote) }) { first, _ in first }
+        let own = Set(try ownAgents().map(\.id))
+        let latest = messages.filter { $0.author != .system }.suffix(Self.keptHistoryCount).compactMap { message -> (ChatMessage, LinkMessage.Author)? in
+            switch message.author {
+            case .user: return (message, .you)
+            case .agent(let id):
+                if let remote = standIns[id] { return (message, .bot(remote)) }
+                return own.contains(id) || elsewhere[id] != nil ? (message, .bot(id)) : nil
+            case .system: return nil
+            }
+        }
+        guard !latest.isEmpty else { return }
+        let local = latest[latest.startIndex].0.conversationID
+        let files = Dictionary(try repository.loadAttachments(conversationID: local).map { ($0.id, $0) }) { first, _ in first }
+        var imported: [LinkImportedMessage] = []
+        for (message, author) in latest {
+            var sent: [UUID] = []
+            for id in message.attachmentIDs ?? [] {
+                guard let file = files[id], file.url == nil,
+                      FileManager.default.fileExists(atPath: repository.attachmentFileURL(file).path) else { continue }
+                try await pairing.upload(repository.attachmentFileURL(file), as: LinkAttachment(
+                    id: file.id, filename: file.originalFilename, mediaType: file.mediaType, byteCount: Int(file.byteCount)), to: remote)
+                sent.append(id)
+            }
+            imported.append(LinkImportedMessage(id: message.id, author: author, body: message.body, createdAt: message.createdAt,
+                                                attachmentIDs: sent))
+        }
+        _ = try await pairing.request(.importToKeptGroup(id: remote, messages: imported))
     }
 
     /// Takes away the Hub's copy of a group kept here. The group here stays.

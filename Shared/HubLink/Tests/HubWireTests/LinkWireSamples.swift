@@ -279,6 +279,9 @@ enum LinkWireSamples {
             S.request("updateGroup", .updateGroup(id: id(0x60), minimalGroup.draft)),
             S.request("deleteGroup", .deleteGroup(id: id(0x60))),
             S.request("createGroup.kept", .createGroup(LinkGroupDraft(name: "Release", botIDs: [id(0x01), id(0x05)], keptAs: id(0x61)))),
+            S.request("importToKeptGroup", .importToKeptGroup(id: id(0x60), messages: [
+                LinkImportedMessage(id: id(0x8E), author: .you, body: "Before", createdAt: date(10)),
+                LinkImportedMessage(id: id(0x8F), author: .bot(id(0x01)), body: "Done", createdAt: date(20), attachmentIDs: [id(0x70)])])),
             S.request("archive", .archive(LinkArchiveChange(id: id(0x01), archived: true))),
             S.request("suspend", .suspend(LinkSuspension(id: id(0x01), until: date(3600)))),
             S.request("suspend.lift", .suspend(LinkSuspension(id: id(0x01), until: nil))),

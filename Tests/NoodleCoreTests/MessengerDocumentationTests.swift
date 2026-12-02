@@ -134,6 +134,7 @@ final class MessengerDocumentationTests: XCTestCase {
         message.call = VoiceCallRecord(agentID: botID, endedAt: Date(), lines: [.init(.person, "Hello")])
         message.task = TaskReference(id: UUID(), agentID: botID, title: "Find a venue")
         message.interrupt = true
+        message.imported = true
         var delivery = MessengerDelivery(me: me, conversation: conversation, participants: [me],
             sender: .init(handle: .user, displayName: "User"), message: message, attachments: [])
         delivery.reactions = [.init(emoji: "✅", sender: me)]

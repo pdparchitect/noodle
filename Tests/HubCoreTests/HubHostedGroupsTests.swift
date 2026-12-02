@@ -507,8 +507,8 @@ import XCTest
         func copy() throws -> BotConversation? { try f.hub.repository.loadConversations().first { $0.keptOn?.conversation == group.id } }
         let remote = try XCTUnwrap(copy())
         XCTAssertEqual(Set(remote.participantIDs), [f.jeeves, theo.id, alone.id])
-        XCTAssertFalse(try f.hub.repository.loadMessages(conversationID: remote.id).contains { $0.id == before.id },
-                       "What was said before stays here")
+        XCTAssertEqual(try f.hub.repository.loadMessages(conversationID: remote.id).first { $0.id == before.id }?.imported, true,
+                       "What was said before comes along only as imported")
 
         // Ada and Theo here reach the Hub; Jeeves there comes back, and only Jeeves.
         let asked = try local.sendUserMessage(conversationID: group.id, body: "@Jeeves, the notes?")
@@ -733,5 +733,91 @@ import XCTest
         await mirror.sync()
         XCTAssertNotEqual(mirror.localAgentID(remote: diego.id), diego.id, "The one here keeps its ID")
         XCTAssertFalse(mirror.remoteAgentIDs.contains(diego.id))
+    }
+
+    /// Unpairing Ada's Mac leaves Theo, whom it runs, in her group as offline, with the reason, and its messages there.
+    /// Her Mac pairing again keeps Theo on the Hub under the same ID, and Theo answers again.
+    func testAnUnpairedMacsBotStaysOfflineUntilItPairsAgain() async throws {
+        let f = try await fixture()
+        let theo = try await publishTheo(f)
+        let made = try await group(LinkGroupDraft(name: "House", botIDs: [f.alfred, theo]), from: f.mac)
+        let reply = LinkHostedReply(conversationID: made.id, id: UUID(), body: "Shipping now.", botID: theo)
+        _ = try await f.mac.request(.host(.reply(reply)))
+        let paired = try XCTUnwrap(f.hub.access.devices.first { $0.name == "Mac" })
+
+        f.hub.access.remove(paired)
+        f.hub.bots.devicesChanged()
+        f.hub.bots.checkForChanges()
+        let kept = try XCTUnwrap(f.hub.repository.loadConversations().first { $0.id == made.id })
+        XCTAssertEqual(Set(kept.participantIDs), [f.alfred, theo], "Theo stays in the group")
+        XCTAssertTrue(try f.hub.repository.loadMessages(conversationID: made.id).contains { $0.id == reply.id })
+        let listed = try f.hub.repository.participantRoster(for: f.alfred, conversationID: made.id).participants
+            .first { $0.participant.agentID == theo }
+        XCTAssertEqual(listed?.available, false)
+        XCTAssertEqual(listed?.unavailableReason?.contains("no longer paired"), true, listed?.unavailableReason ?? "")
+
+        // Paired again, Ada's Mac keeps Theo on the Hub as before.
+        let again = try await device("Mac", of: f.ada, root: f.root, link: f.link)
+        guard case .hostedBot = try await again.request(.host(.publish(id: theo, LinkBotDraft(name: "Theo", provider: "")))) else {
+            return XCTFail("Theo was not taken back")
+        }
+        let newDevice = try XCTUnwrap(f.hub.access.devices.first { $0.name == "Mac" })
+        XCTAssertEqual(f.hub.access.host(ofBot: theo), newDevice.id)
+        _ = try await again.request(.host(.reply(LinkHostedReply(conversationID: made.id, id: UUID(), body: "Back.", botID: theo))))
+        XCTAssertEqual(try f.hub.repository.loadMessages(conversationID: made.id).last?.body, "Back.")
+
+        // Someone else's device never takes it.
+        let grace = try f.hub.access.addUser(named: "Grace")
+        let gracesMac = try await device("Grace's Mac", of: grace, root: f.root, link: f.link)
+        f.hub.access.remove(newDevice)
+        do {
+            _ = try await gracesMac.request(.host(.publish(id: theo, LinkBotDraft(name: "Theo", provider: ""))))
+            XCTFail("Grace's Mac took Ada's bot")
+        } catch {}
+    }
+
+    /// When the Hub's copy of a group kept on the Mac begins, the Mac gives it the group's latest messages, marked as
+    /// imported, with their authors and times. The Hub's bots are not woken by them and read on from after them; the
+    /// copy takes them once, and only from the Mac that keeps it.
+    func testTheHubsCopyOfAGroupKeptOnTheMacStartsWithItsLatestMessages() async throws {
+        let f = try await fixture()
+        let local = WorkspaceRepository(rootURL: f.root.appendingPathComponent("Noodle"))
+        try local.prepare()
+        let theo = try local.createAgent(named: "Theo", harnessIdentifier: "codex").agent
+        let mirror = HubMirror(pairing: f.mac, repository: local, directory: f.mac.directory)
+        await mirror.sync()
+        let jeeves = try XCTUnwrap(mirror.localAgentID(remote: f.jeeves))
+        let group = try local.createGroup(named: "Release", participantIDs: [theo.id], existingAgents: local.loadAgents())
+        var said: [ChatMessage] = []
+        for index in 0..<(HubMirror.keptHistoryCount + 10) {
+            said.append(index.isMultiple(of: 2) ? try local.sendUserMessage(conversationID: group.id, body: "Ada \(index)")
+                                                : try local.sendAgentMessage(agentID: theo.id, conversationID: group.id, body: "Theo \(index)"))
+        }
+        _ = try local.updateGroup(conversationID: group.id, named: "Release", publicDescription: nil,
+                                  participantIDs: [theo.id, jeeves], existingAgents: local.loadAgents())
+        let wakesBefore = wakes(f, of: f.jeeves)
+        await mirror.reconcileLocalGroups()
+        XCTAssertNil(mirror.error)
+        let copy = try XCTUnwrap(f.hub.repository.loadConversations().first { $0.keptOn?.conversation == group.id })
+        let imported = try f.hub.repository.loadMessages(conversationID: copy.id).filter { $0.imported == true }
+        XCTAssertEqual(imported.map(\.id), said.suffix(HubMirror.keptHistoryCount).map(\.id), "The latest, in order")
+        XCTAssertEqual(imported.first { $0.body.hasPrefix("Theo") }?.author, .agent(theo.id))
+        XCTAssertEqual(imported.first { $0.body.hasPrefix("Ada") }?.author, .user)
+        XCTAssertEqual(imported.last?.createdAt.timeIntervalSince1970 ?? 0, said.last!.createdAt.timeIntervalSince1970, accuracy: 1)
+        f.hub.bots.checkForChanges()
+        XCTAssertEqual(wakes(f, of: f.jeeves), wakesBefore, "Nobody is woken by what was said before")
+        XCTAssertTrue(try f.hub.repository.latestMessages(for: f.jeeves, in: copy.id).filter { $0.message.imported == true }.isEmpty,
+                      "Jeeves reads on from after them")
+
+        // Once only, and never from another device.
+        await mirror.reconcileLocalGroups()
+        XCTAssertEqual(try f.hub.repository.loadMessages(conversationID: copy.id).filter { $0.imported == true }.count,
+                       HubMirror.keptHistoryCount)
+        let phone = try await device("iPhone", of: f.ada, root: f.root, link: f.link)
+        do {
+            _ = try await phone.request(.importToKeptGroup(id: copy.id, messages: [
+                LinkImportedMessage(id: UUID(), author: .you, body: "From the phone", createdAt: Date())]))
+            XCTFail("The phone filled a group the Mac keeps")
+        } catch {}
     }
 }

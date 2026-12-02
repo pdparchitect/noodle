@@ -1617,6 +1617,32 @@ public struct WorkspaceRepository: Sendable {
         return message
     }
 
+    /// Adds messages written before the conversation was here, marked as imported, and moves each of its bots' reading
+    /// on past them, so none is woken by them; each can still read back through them.
+    public func importMessages(_ messages: [ChatMessage], into conversationID: UUID, now: Date = Date()) throws {
+        guard var conversation = try loadConversations().first(where: { $0.id == conversationID }) else {
+            throw WorkspaceError.missingConversation(conversationID)
+        }
+        for var message in messages {
+            message.imported = true
+            try append(message)
+        }
+        let count = try loadMessages(conversationID: conversationID).count
+        let key = conversationID.uuidString.lowercased()
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        for agentID in conversation.participantIDs {
+            var inbox = try loadInbox(for: agentID)
+            inbox.conversationOffsets[key] = max(inbox.conversationOffsets[key] ?? 0, count)
+            let file = inboxURL(for: agentID)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try encoder.encode(inbox).write(to: file, options: .atomic)
+        }
+        conversation.updatedAt = max(conversation.updatedAt, messages.map(\.createdAt).max() ?? conversation.updatedAt)
+        try updateConversation(conversation)
+    }
+
     private func inboxURL(for agentID: UUID) -> URL {
         // Mutable messaging state is not skill/configuration data. Codex keeps
         // .agents read-only even within a writable workspace.

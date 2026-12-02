@@ -1181,6 +1181,44 @@
     "version" : 1,
     "waitsWhilePacking" : true
   },
+  "request.importToKeptGroup" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "importToKeptGroup" : {
+        "id" : "00000000-0000-0000-0000-000000000060",
+        "messages" : [
+          {
+            "attachmentIDs" : [
+
+            ],
+            "author" : {
+              "you" : {
+
+              }
+            },
+            "body" : "Before",
+            "createdAt" : 1700000010,
+            "id" : "00000000-0000-0000-0000-00000000008E"
+          },
+          {
+            "attachmentIDs" : [
+              "00000000-0000-0000-0000-000000000070"
+            ],
+            "author" : {
+              "bot" : {
+                "_0" : "00000000-0000-0000-0000-000000000001"
+              }
+            },
+            "body" : "Done",
+            "createdAt" : 1700000020,
+            "id" : "00000000-0000-0000-0000-00000000008F"
+          }
+        ]
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
   "request.introduce" : {
     "fetchesPictures" : true,
     "request" : {
