@@ -35,7 +35,7 @@ public enum LinkReply: Sendable {
 
 /// Where the Hub takes devices' requests, admitting only the keys `admits` lets in.
 public protocol LinkListening: AnyObject, Sendable {
-    /// Set before start. Nil requests all addresses; a literal IP restricts the listener to that address.
+    /// Set before start. Nil accepts all addresses; a literal IP restricts accepted connections to that address.
     func bind(to host: String?) throws
     /// Returns once the port is open.
     func start() async throws

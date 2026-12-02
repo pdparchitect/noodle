@@ -380,6 +380,9 @@ nq_listener *nq_listen_at(const char *certificate, const char *key, const char *
         return NULL;
     }
     QUIC_STATUS status = api->ListenerOpen(registration, listener_callback, listener, &listener->handle);
+    // MsQuic owns wildcard UDP sockets and filters connections by this address in its listener routing.
+    // This restricts accepted connections, not kernel packet delivery; OS packet isolation requires a firewall.
+    // https://microsoft.github.io/msquic/msquicdocs/docs/api/ListenerStart.html
     if (QUIC_SUCCEEDED(status)) status = api->ListenerStart(listener->handle, &alpn, 1, &address);
     if (QUIC_FAILED(status)) {
 #ifdef _WIN32

@@ -168,6 +168,10 @@ it uses the default router. The server keeps the forwarding renewed and asks the
 to remove it when it stops. A refusal is logged and retried while local connections
 remain available. Firewall rules on the machine remain under your control.
 
+On Linux and Windows, address selection restricts which addresses accept Hub connections.
+Network utilities can still show wildcard UDP sockets. Use the machine's firewall to
+block packets on other interfaces before they reach the process.
+
 An unavailable interface, an unassigned IP or overlapping bindings prevents the server
 from listening; it never falls back to `all`. Restart after changing bindings or the
 addresses assigned to a selected interface. Use `noodlectl check` before restarting.
