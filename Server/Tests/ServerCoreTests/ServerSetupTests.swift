@@ -212,6 +212,10 @@ final class ServerSetupTests: XCTestCase {
         XCTAssertTrue(fresh.ran.contains { $0.joined(separator: " ").contains("user add Ada --plan Everyone --admin") }, "\(fresh.ran)")
     }
 
+    func testServiceRequestsTheOptionalToolEncryptionKey() {
+        XCTAssertTrue(ServerService.unit.contains("LoadCredential=noodle-tool-key\n"))
+    }
+
     /// The service setup installs is the one the download carries.
     func testTheInstalledServiceIsTheShippedOne() throws {
         let shipped = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()

@@ -7,6 +7,7 @@ import NoodleCore
 import ProductIdentity
 
 public actor ToolConnectionService {
+    private let credentialStorageFailure: ToolConnectionServiceError?
     private let credentials: any MCPCredentialStorage
     private let tokens: any ConnectionTokenStorage
     private let clients: any ConnectionClientSecretStorage
@@ -28,20 +29,50 @@ public actor ToolConnectionService {
     private var awsRoleKeys: [UUID: [String: ConnectionAWSKey]] = [:]
     /// The app whose sign-ins these are, which a sign-in through an organisation's own client returns to.
     private let bundleIdentifier: String?
-    public init(namespace: String) {
-        #if canImport(Security)
-        credentials = ConnectionKeychainStore<MCPCredentials>(service: namespace + ".mcp.oauth",
-                                                       label: "\(ProductIdentity.current.name) tool sign-in")
-        tokens = ConnectionKeychainStore<ConnectionToken>(service: namespace + ".mcp.token", label: "\(ProductIdentity.current.name) tool token")
-        clients = ConnectionKeychainStore<ConnectionClientSecret>(service: namespace + ".mcp.client",
-                                                    label: "\(ProductIdentity.current.name) tool client secret")
-        awsSessions = ConnectionKeychainStore<ConnectionAWSSession>(service: namespace + ".mcp.aws-sso", label: "\(ProductIdentity.current.name) AWS sign-in")
-        #else
-        credentials = NoConnectionCredentials()
-        tokens = NoConnectionCredentials()
-        clients = NoConnectionCredentials()
-        awsSessions = NoConnectionCredentials()
-        #endif
+    /// With a credential directory, use the server’s encrypted store and systemd key; otherwise use platform storage.
+    public init(namespace: String, credentialDirectory: URL? = nil,
+                credentialEnvironment: [String: String] = ProcessInfo.processInfo.environment) {
+        if let credentialDirectory {
+            do {
+                let storage = try ConnectionFileStorage(directory: credentialDirectory, environment: credentialEnvironment)
+                credentials = storage.store(namespace: namespace, kind: "oauth")
+                tokens = storage.store(namespace: namespace, kind: "token")
+                clients = storage.store(namespace: namespace, kind: "client")
+                awsSessions = storage.store(namespace: namespace, kind: "aws")
+                credentialStorageFailure = nil
+                ProductLog(.hub, .access).notice("Tool credential storage ready.")
+            } catch {
+                let failure = (error as? ToolConnectionServiceError) ?? .encryptedCredentialStorage
+                if let directory = ConnectionFileStorage.existingDirectory(credentialDirectory) {
+                    // Keep deletion available while locked, without creating a store or accepting new sign-ins.
+                    credentials = EncryptedConnectionStore(directory: directory, key: nil, namespace: namespace, kind: "oauth")
+                    tokens = EncryptedConnectionStore(directory: directory, key: nil, namespace: namespace, kind: "token")
+                    clients = EncryptedConnectionStore(directory: directory, key: nil, namespace: namespace, kind: "client")
+                    awsSessions = EncryptedConnectionStore(directory: directory, key: nil, namespace: namespace, kind: "aws")
+                } else {
+                    let unavailable = NoConnectionCredentials(failure: failure)
+                    credentials = unavailable; tokens = unavailable; clients = unavailable; awsSessions = unavailable
+                }
+                credentialStorageFailure = failure
+                ProductLog(.hub, .access).warning("Tool credential storage unavailable: \(failure.localizedDescription, privacy: .public)")
+            }
+        } else {
+            #if canImport(Security)
+            credentialStorageFailure = nil
+            credentials = ConnectionKeychainStore<MCPCredentials>(service: namespace + ".mcp.oauth",
+                                                           label: "\(ProductIdentity.current.name) tool sign-in")
+            tokens = ConnectionKeychainStore<ConnectionToken>(service: namespace + ".mcp.token", label: "\(ProductIdentity.current.name) tool token")
+            clients = ConnectionKeychainStore<ConnectionClientSecret>(service: namespace + ".mcp.client",
+                                                        label: "\(ProductIdentity.current.name) tool client secret")
+            awsSessions = ConnectionKeychainStore<ConnectionAWSSession>(service: namespace + ".mcp.aws-sso", label: "\(ProductIdentity.current.name) AWS sign-in")
+            #else
+            credentialStorageFailure = .credentialStorage
+            credentials = NoConnectionCredentials()
+            tokens = NoConnectionCredentials()
+            clients = NoConnectionCredentials()
+            awsSessions = NoConnectionCredentials()
+            #endif
+        }
         oauth = MCPOAuth()
         httpConfiguration = Self.guardedConfiguration
         bundleIdentifier = Bundle.main.bundleIdentifier
@@ -57,7 +88,9 @@ public actor ToolConnectionService {
          clients: any ConnectionClientSecretStorage = MemoryConnectionClientSecrets(),
          awsSessions: any ConnectionAWSSessionStorage = MemoryConnectionAWSSessions(),
          oauth: MCPOAuth, httpConfiguration: @escaping @Sendable () -> URLSessionConfiguration,
-         bundleIdentifier: String? = Bundle.main.bundleIdentifier) {
+         bundleIdentifier: String? = Bundle.main.bundleIdentifier,
+         credentialStorageFailure: ToolConnectionServiceError? = nil) {
+        self.credentialStorageFailure = credentialStorageFailure
         self.bundleIdentifier = bundleIdentifier
         self.credentials = credentials; self.tokens = tokens; self.clients = clients; self.awsSessions = awsSessions
         self.oauth = oauth; self.httpConfiguration = httpConfiguration
@@ -184,6 +217,7 @@ public actor ToolConnectionService {
     public func signInWithAWS(_ connection: ToolConnection, progress: @Sendable (String) async -> Void = { _ in },
                               approve: @Sendable (_ code: String, _ page: URL) async -> Void) async throws {
         guard Organisation.allows(Organisation.action(for: connection)) else { throw ToolConnectionServiceError.notAllowed }
+        if let credentialStorageFailure { throw credentialStorageFailure }
         guard let center = connection.awsIdentityCenter else {
             throw ToolConnectionError.message("This connection does not sign in through AWS IAM Identity Center.")
         }
@@ -238,6 +272,7 @@ public actor ToolConnectionService {
     public func signInWithCode(_ connection: ToolConnection, progress: @Sendable (String) async -> Void = { _ in },
                                approve: @Sendable (_ code: String, _ page: URL) async -> Void) async throws {
         guard Organisation.allows(Organisation.action(for: connection)) else { throw ToolConnectionServiceError.notAllowed }
+        if let credentialStorageFailure { throw credentialStorageFailure }
         guard let configuration = Self.oauthConfiguration(for: connection), let start = configuration.deviceAuthorizationEndpoint else {
             throw ToolConnectionError.message("This connection does not sign in with a code.")
         }
@@ -347,6 +382,7 @@ public actor ToolConnectionService {
     /// A new pair starts afresh: no token got with the old one is used again.
     public func saveClientCredentials(clientID: String, secret: String, for connection: ToolConnection) throws {
         guard Organisation.allows(Organisation.action(for: connection)) else { throw ToolConnectionServiceError.notAllowed }
+        if let credentialStorageFailure { throw credentialStorageFailure }
         guard let exchange = connection.clientCredentials else {
             throw ToolConnectionError.message("This connection does not use a client ID and secret.")
         }
@@ -366,6 +402,7 @@ public actor ToolConnectionService {
     /// dropped; a token is one line, since it goes in a request header.
     public func saveToken(_ token: String, for connection: ToolConnection) throws {
         guard Organisation.allows(Organisation.action(for: connection)) else { throw ToolConnectionServiceError.notAllowed }
+        if let credentialStorageFailure { throw credentialStorageFailure }
         guard connection.usesToken else {
             throw ToolConnectionError.message("This connection signs in through the browser, not with a token.")
         }
@@ -491,6 +528,17 @@ public actor ToolConnectionService {
         authenticating.insert(connection.id)
         defer { authenticating.remove(connection.id) }
         let epoch = epochs[connection.id, default: 0]
+        if let credentialStorageFailure {
+            // An open MCP server needs no storage. Probe it without authorization before refusing sign-in;
+            // never register an OAuth client or send the person to a browser without somewhere to save it.
+            do {
+                try await checkOpen(connection, epoch: epoch)
+                return .open
+            } catch {
+                try checkActive(connection.id, epoch: epoch)
+                throw credentialStorageFailure
+            }
+        }
         do {
             // Finish any refresh using the old grant before authorizing a replacement.
             if let previous = queues[connection.id] {

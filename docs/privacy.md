@@ -66,8 +66,9 @@ gives them to their own services.
 
 - In a group, every bot sends the conversation to its own provider. Adding a
   bot on another provider shares the group's messages with that provider too.
-- On a Noodle Hub, conversations, bot files, memory and tool sign-ins are kept
-  on the Hub's Mac, within reach of whoever runs it.
+- On a Noodle Hub or Server, conversations, bot files, memory and tool sign-ins are kept
+  on the computer hosting it, within reach of whoever runs it. On Linux, tool sign-ins are
+  saved encrypted once the server's key is configured.
 - Hub bots use the sign-ins the Hub lends, so the lender's account and its
   privacy settings apply, not yours.
 - A bot shared with other people can tell them what it remembers from your
