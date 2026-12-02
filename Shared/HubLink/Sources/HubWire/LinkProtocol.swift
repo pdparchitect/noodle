@@ -1423,6 +1423,12 @@ public struct LinkBotDraft: Codable, Equatable, Sendable {
         }
     }
 
+    /// The symbols a bot's icon is offered with, in the order the Mac's bot editor shows them.
+    public static let symbols = [
+        "sparkles", "bolt.fill", "brain.head.profile", "hammer.fill", "terminal.fill", "magnifyingglass",
+        "shippingbox.fill", "paintbrush.fill", "checkmark.seal.fill", "ladybug.fill", "wand.and.stars", "gearshape.2.fill",
+    ]
+
     /// Whether the bot shows a picture, fetched yet or not.
     public var hasPicture: Bool { avatarImageData != nil || avatarImageDigest != nil }
 

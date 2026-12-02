@@ -330,3 +330,38 @@ extension ChatsTests {
         XCTAssertNil(LinkBot(id: UUID(), conversationID: UUID(), draft: LinkBotDraft(name: "Blake", provider: "codex"), createdAt: Date()).activity)
     }
 }
+
+/// A bot's run, as Noodle for Windows manages it.
+extension ChatsTests {
+    func testSuspendingABotShowsUntilWhenAndUnsuspendingClearsIt() async throws {
+        let chats = try await joinedChats()
+        try await chats.reload()
+        let bot = try XCTUnwrap(chats.listedThreads.first?.bot)
+        let until = Date(timeIntervalSinceNow: 3600)
+
+        try await chats.setSuspended(until: until, bot)
+        XCTAssertEqual(chats.bots.first?.suspendedUntil, until)
+        XCTAssertTrue(hub.requests.contains(.suspend(LinkSuspension(id: bot.id, until: until))))
+
+        try await chats.setSuspended(until: nil, bot)
+        XCTAssertNil(chats.bots.first?.suspendedUntil)
+    }
+
+    func testOnlyYourOwnWorkingBotCanBeStoppedOnAHubThatStopsBots() async throws {
+        hub.answering = { request in
+            guard case .status = request else { return nil }
+            return .status(LinkStatus(hubName: "Studio", userName: "Ada", planName: "Default", harnesses: [], endpoints: [],
+                                      stopsBots: true))
+        }
+        let chats = try await joinedChats()
+        await chats.pairing.refresh()
+        var bot = LinkBot(id: UUID(), conversationID: UUID(), draft: LinkBotDraft(name: "Blake", provider: "codex"), createdAt: Date(),
+                          phase: .working)
+        XCTAssertTrue(chats.canStop(bot))
+        bot.owner = "Grace"
+        XCTAssertFalse(chats.canStop(bot), "A bot shared with you is its owner's to stop")
+        bot.owner = nil
+        bot.phase = .ready
+        XCTAssertFalse(chats.canStop(bot))
+    }
+}
