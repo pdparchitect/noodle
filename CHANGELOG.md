@@ -30,6 +30,7 @@ All notable changes to Noodle are documented here, following
 - What you and this Mac's bots write while a Hub is out of reach reaches it with the time it was written, instead of the time it arrived.
 - A Hub's bot keeps its own ID on this Mac while no bot here has it, so a bot moved from this Mac to a Hub keeps its earlier messages in the groups here.
 - A second Mac shows the bots your other Mac runs in a Hub's groups, under their names and as running on that Mac, instead of leaving them out.
+- A harness that is signed in, such as Codex while it is out of usage, no longer shows "Sign-in required" and Sign In in Settings › Harnesses because one of its bots moved to another login that refused it. That login's row, or its profile, now asks you to sign in, and signing in there brings the bot back.
 
 ## [0.101.0] - 2026-12-01
 

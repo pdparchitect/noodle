@@ -217,6 +217,24 @@ import XCTest
         XCTAssertEqual(f.runtime.snapshot(for: agent.id).failure, .usageLimit)
     }
 
+    /// A bot whose fallback refused it, with nothing left, waits for sign-in on that fallback:
+    /// signing in there retries it, signing in to its own login, still out of usage, does not.
+    func testOnlySigningInToTheFallbackThatRefusedItRetriesTheBot() throws {
+        let f = try fixture(), agent = try codexBot(f)
+        try f.start(agent).transition(.failed, failure: .usageLimit)
+        try XCTUnwrap(f.factory.processes.last).transition(.failed, failure: .authenticationRequired)
+        XCTAssertEqual(f.factory.processes.count, 2)
+        XCTAssertEqual(f.runtime.snapshot(for: agent.id).failure, .authenticationRequired)
+        XCTAssertEqual(f.runtime.runningHarness(for: agent.id), .claudeCode)
+
+        f.runtime.retryAfterSignIn(provider: .codex, profile: nil, agents: [agent], repository: f.repository)
+        XCTAssertEqual(f.factory.processes.count, 2, "Its own login is still out of usage")
+        f.runtime.retryAfterSignIn(provider: .claudeCode, profile: nil, agents: [agent], repository: f.repository)
+        XCTAssertEqual(f.factory.processes.count, 3)
+        XCTAssertEqual(f.factory.processes.last?.launch.provider, .claudeCode)
+        XCTAssertEqual(f.runtime.snapshot(for: agent.id).phase, .ready)
+    }
+
     func testReturnsAtAnIdlePointOnceTheResetAndTheCooldownHavePassed() throws {
         let f = try fixture(), agent = try codexBot(f)
         var lines: [String] = []

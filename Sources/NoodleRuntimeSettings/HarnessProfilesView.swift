@@ -24,15 +24,15 @@ public struct HarnessProfilesView: View {
     private var controller: HarnessProfilesController { store.harnessProfiles }
     private var profiles: [HarnessProfile] { controller.profiles(for: installation.provider) }
 
-    /// Profiles a bot on them waits to sign in to again. The sign-in check only reads the
-    /// saved login, so it still says signed in after the vendor refused that login. Only
-    /// bots waiting for sign-in have their profile read.
+    /// Profiles a bot running on them waits to sign in to again: its own, or the one it moved
+    /// to on a fallback. The sign-in check only reads the saved login, so it still says signed
+    /// in after the vendor refused that login. Only bots waiting for sign-in have their profile read.
     private var profilesWaitingForSignIn: Set<UUID> {
         Set(store.agents.compactMap { agent in
-            guard agent.harnessIdentifier == installation.provider.rawValue,
-                  store.runtime.snapshot(for: agent.id).failure == .authenticationRequired,
-                  store.runtime.runningHarness(for: agent.id) == nil else { return nil }
-            return try? store.repository.loadAgentHarnessProfile(agent)
+            guard store.runtime.snapshot(for: agent.id).failure == .authenticationRequired,
+                  (store.runtime.runningHarness(for: agent.id) ?? HarnessProvider(rawValue: agent.harnessIdentifier ?? ""))
+                    == installation.provider else { return nil }
+            return store.runtime.runningProfile(for: agent, repository: store.repository)
         })
     }
 
