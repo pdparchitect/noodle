@@ -1514,6 +1514,15 @@ public struct LinkBot: Codable, Equatable, Identifiable, Sendable {
         tasks = try c.decode(.tasks, or: [])
         approvals = try c.decode(.approvals, or: [])
     }
+
+    /// Whether it waits for someone to unsuspend it, rather than for a time: suspended until
+    /// `LinkSuspensionChoice.indefinitely`, the distant future. As `AgentRecord.isSuspendedIndefinitely` in NoodleCore,
+    /// which this module cannot use.
+    public var isSuspendedIndefinitely: Bool { suspendedUntil.map { $0 >= .distantFuture } ?? false }
+
+    /// Whether task lists show its tasks: not while it is archived or suspended until someone unsuspends it, and
+    /// again once it is back. A bot suspended until a time keeps showing them. As `AgentRecord.showsTasks`.
+    public var showsTasks: Bool { archivedAt == nil && !isSuspendedIndefinitely }
 }
 
 /// A call a bot holds for its owner's approval, as their devices show it: exactly what will run, from the call

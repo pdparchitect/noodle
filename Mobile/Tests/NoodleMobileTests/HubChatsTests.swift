@@ -82,6 +82,9 @@ private actor FakeHub {
     func setPicture(_ data: Data) { bot.draft.avatarImageData = data }
 
     func setStatus(_ status: String?) { bot.status = status }
+    func give(_ task: LinkTask) { bot.tasks.append(task) }
+    func suspend(until date: Date?) { bot.suspendedUntil = date }
+    func setArchived(_ archived: Bool) { bot.archivedAt = archived ? Date() : nil }
     func takesCalls() { bot.canCall = true }
 
     /// The small copies of background files the phone asks for, by media name.
@@ -777,6 +780,30 @@ private actor RecordedSubscriptions: PushSubscriptions {
 
         #expect(chats.agents.map(\.draft.name) == ["Scout"])
         #expect(chats.latestMessage(of: try #require(chats.agents.first))?.body == "Hello")
+    }
+
+    /// A bot's tasks leave the list while it is archived or suspended until someone unsuspends it, as on the Mac,
+    /// and come back with it. A bot suspended for a while keeps its tasks listed.
+    @Test func tasksOfArchivedAndIndefinitelySuspendedBotsAreNotListed() async throws {
+        let hub = FakeHub()
+        let (chats, server) = try await paired(to: hub)
+        defer { server.stop() }
+        let conversationID = await hub.bot.conversationID
+        await hub.give(LinkTask(id: UUID(), title: "Ship it", state: .open, conversationID: conversationID, updatedAt: Date()))
+        func listed() async throws -> [String] {
+            try await chats.reload()
+            return TaskEntry.listed(in: chats.threads.map { (chats: chats, thread: $0) }, filter: .allOpen).map(\.task.title)
+        }
+
+        #expect(try await listed() == ["Ship it"])
+        await hub.suspend(until: Date().addingTimeInterval(3600))
+        #expect(try await listed() == ["Ship it"], "A bot suspended for a while keeps its tasks listed")
+        await hub.suspend(until: LinkSuspensionChoice.indefinitely.until())
+        #expect(try await listed().isEmpty)
+        await hub.suspend(until: nil)
+        #expect(try await listed() == ["Ship it"])
+        await hub.setArchived(true)
+        #expect(try await listed().isEmpty)
     }
 
     @Test func sendingShowsMyMessageAndTheReply() async throws {
