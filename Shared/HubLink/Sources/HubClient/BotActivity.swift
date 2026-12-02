@@ -17,13 +17,40 @@ extension LinkBotPhase {
 extension LinkBot {
     /// What the bot is doing, as the apps show it beside its name: why it is paused, or else its phase and the line
     /// it set itself. Nil when the Hub says nothing of either.
-    public var activity: String? {
-        let parts = pause.map { [$0.shown()] } ?? [phase?.name, status].compactMap { $0 }.filter { !$0.isEmpty }
+    public var activity: String? { activity() }
+
+    /// The same at `now`: a suspension that has not ended comes first, with when it ends.
+    public func activity(now: Date = Date()) -> String? {
+        if let until = suspendedUntil, until > now {
+            return until == .distantFuture ? "Suspended" : "Suspended until \(until.formatted(date: .abbreviated, time: .shortened))"
+        }
+        let parts = pause.map { [$0.shown(now: now)] } ?? [phase?.name, status].compactMap { $0 }.filter { !$0.isEmpty }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
+
+    /// Whether it is working on a turn, which a person can stop.
+    public var isWorking: Bool { phase == .working && pause == nil }
 }
 
 extension HubChats {
     /// The reactions a person picks from, in the order offered.
     public static let reactions = ["👍", "❤️", "😂", "🎉", "👀", "❓"]
+
+    /// Whether a bot's message should notify the person: always in a bot's own conversation; in a group as it is
+    /// set to, Mentions Only when the message names them.
+    public func notifies(_ message: LinkMessage, in thread: HubThread) -> Bool {
+        guard case .bot = message.author else { return false }
+        switch notifications(of: thread) {
+        case .muted: return false
+        case .mentions:
+            let name = pairing.status?.userName ?? pairing.hub?.userName ?? ""
+            return !name.isEmpty && LinkMention.mentions(message.body, name: name)
+        default: return true
+        }
+    }
+}
+
+extension HubList {
+    /// How many bots and groups have replies not read yet, as a badge counts them.
+    public var unreadCount: Int { chats.reduce(0) { count, chats in count + chats.listedThreads.filter(chats.countsAsUnread).count } }
 }

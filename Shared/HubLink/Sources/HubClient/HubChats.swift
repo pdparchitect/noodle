@@ -98,6 +98,9 @@ public enum HubThread: Equatable, Sendable {
     /// Your messages the Hub does not have yet, with why the last try failed, if it did.
     public internal(set) var unsent: [UUID: String?] = [:]
     public private(set) var sending: Set<UUID> = []
+    /// Called with each bot's message as it arrives live: not those already here when a conversation first loads,
+    /// nor earlier pages, nor what was read on another device.
+    @ObservationIgnored public var onArrival: ((LinkMessage) -> Void)?
     /// The conversation on screen, which loads first when everything syncs.
     @ObservationIgnored public var shownConversation: UUID?
     /// Where the next page of each conversation starts: it stops at a message the bot has not taken yet, so that
@@ -353,7 +356,19 @@ public enum HubThread: Equatable, Sendable {
         }
     }
 
+    /// Merges what a load brought, and tells `onArrival` of each reply new to a conversation this device had loaded
+    /// before and not read past.
     private func apply(_ pages: [LinkMessages], to conversationID: UUID) {
+        let known = conversations[conversationID].map { Set($0.map(\.id)) }
+        applyPages(pages, to: conversationID)
+        guard let known, let onArrival else { return }
+        let read = readUpTo[conversationID] ?? .distantPast
+        for message in pages.flatMap(\.messages) where !known.contains(message.id) && message.createdAt > read {
+            if case .bot = message.author { onArrival(message) }
+        }
+    }
+
+    private func applyPages(_ pages: [LinkMessages], to conversationID: UUID) {
         for page in pages {
             settle(page.messages)
             merge(page.messages, into: conversationID)
@@ -458,7 +473,8 @@ public enum HubThread: Equatable, Sendable {
 
     /// Shows the message at once and sends it, files first, trying again after short pauses while nothing newer has
     /// come. A message of files alone says how many, as on the Mac and phone.
-    public func send(_ text: String, files: [URL] = [], to thread: HubThread) async throws {
+    /// `interrupt` ends the turn a bot is working on, so it reads the message at once, as Send Immediately does.
+    public func send(_ text: String, files: [URL] = [], to thread: HubThread, interrupt: Bool = false) async throws {
         let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !typed.isEmpty || !files.isEmpty else { return }
         let attached = try files.map { url in
@@ -469,7 +485,7 @@ public enum HubThread: Equatable, Sendable {
         }
         let body = !typed.isEmpty ? typed : "Sent \(files.count) attachment\(files.count == 1 ? "" : "s")"
         let message = LinkOutgoingMessage(conversationID: thread.conversationID, id: UUID(), body: body,
-                                          attachmentIDs: attached.map(\.attachment.id))
+                                          attachmentIDs: attached.map(\.attachment.id), interrupt: interrupt ? true : nil)
         outgoing[message.id] = Outgoing(message: message, files: attached)
         unsent[message.id] = .some(nil)
         merge([LinkMessage(id: message.id, conversationID: message.conversationID, author: .you, body: body,

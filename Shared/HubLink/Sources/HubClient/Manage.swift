@@ -96,6 +96,14 @@ extension HubChats {
         }
     }
 
+    /// Whether the Hub can end the turn a bot is working on; an older one cannot.
+    public var stopsBots: Bool { pairing.status?.stopsBots == true }
+
+    /// Ends the turn the bot is working on, keeping its session; its unread messages wait for its next turn.
+    public func stop(_ bot: LinkBot) async throws {
+        try expect(try await pairing.request(.stop(botID: bot.id))) { if case .done = $0 { true } else { false } }
+    }
+
     /// A fresh context for the bot; its workspace, memory and messages are kept.
     public func startNewSession(_ bot: LinkBot) async throws {
         try expect(try await pairing.request(.newSession(botID: bot.id))) { if case .done = $0 { true } else { false } }

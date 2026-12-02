@@ -196,3 +196,55 @@ extension ChatsTests {
         XCTAssertEqual(hubs.rows.count, 0)
     }
 }
+
+/// What Noodle for Windows takes from HubClient to stop bots, send at once and notify.
+extension ChatsTests {
+    func testStoppingABotAsksTheHub() async throws {
+        let chats = try await joinedChats()
+        try await chats.reload()
+        let bot = try XCTUnwrap(chats.listedThreads.first?.bot)
+
+        try await chats.stop(bot)
+
+        XCTAssertTrue(hub.requests.contains(.stop(botID: bot.id)))
+    }
+
+    func testSendImmediatelyAsksTheHubToInterrupt() async throws {
+        let chats = try await joinedChats()
+        try await chats.reload()
+        let thread = try XCTUnwrap(chats.listedThreads.first)
+
+        try await chats.send("Now", to: thread, interrupt: true)
+        try await chats.send("Later", to: thread)
+
+        let sent = hub.requests.compactMap { request -> LinkOutgoingMessage? in if case .send(let message) = request { message } else { nil } }
+        XCTAssertEqual(sent.map(\.interrupt), [true, nil])
+    }
+
+    func testOnlyRepliesArrivingLiveAreAnnounced() async throws {
+        hub.messages = [hub.reply("Before", at: Date(timeIntervalSince1970: 10))]
+        let chats = try await joinedChats()
+        var arrived: [String] = []
+        chats.onArrival = { arrived.append($0.body) }
+        try await chats.reload()
+        XCTAssertEqual(arrived, [], "What was there before is not new")
+
+        hub.messages.append(hub.reply("Hello", at: Date()))
+        try await chats.apply(.conversationChanged(conversationID: hub.conversationID, count: hub.messages.count))
+
+        XCTAssertEqual(arrived, ["Hello"])
+        let thread = try XCTUnwrap(chats.listedThreads.first)
+        XCTAssertTrue(chats.notifies(try XCTUnwrap(chats.messages(of: thread).last), in: thread))
+        XCTAssertFalse(chats.notifies(try XCTUnwrap(chats.messages(of: thread).first.map { var mine = $0; mine.author = .you; return mine }),
+                                      in: thread))
+    }
+
+    func testASuspendedBotSaysUntilWhen() {
+        var bot = LinkBot(id: UUID(), conversationID: UUID(), draft: LinkBotDraft(name: "Blake", provider: "codex"), createdAt: Date(),
+                          phase: .working, status: "Reading")
+        XCTAssertEqual(bot.activity, "working… · Reading")
+        XCTAssertTrue(bot.isWorking)
+        bot.suspendedUntil = .distantFuture
+        XCTAssertEqual(bot.activity, "Suspended")
+    }
+}
