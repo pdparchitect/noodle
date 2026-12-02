@@ -96,4 +96,29 @@ import NoodleRuntime
         bot.transition(.ready)
         try await wait { !self.hasControl("Sign-in required", in: sheet) }
     }
+
+    /// A bot out of usage on its own profile that moved to another harness's profile, which
+    /// refused it, waits for sign-in there, so that profile says so and its own does not.
+    func testAProfileThatRefusedABotOnAFallbackSaysSignInIsRequired() async throws {
+        let f = try fixture()
+        let work = try f.store.harnessProfiles.create(provider: .claudeCode, named: "Work")
+        let spare = try f.store.harnessProfiles.create(provider: .codex, named: "Spare")
+        try f.repository.updateAgentHarnessProfile(f.a, profile: spare.id)
+        f.store.runtime.harnesses.setFallbackTargets([.init(provider: .claudeCode, profile: work.id)])
+        f.store.runtime.harnesses.setFallback(on: true)
+        try f.runtime.start(f.a).transition(.failed, failure: .usageLimit)
+        let fallback = try XCTUnwrap(f.runtime.factory.processes.last)
+        XCTAssertEqual(fallback.launch.profileOverride, work.id)
+        fallback.transition(.failed, failure: .authenticationRequired)
+        XCTAssertEqual(f.store.runtime.snapshot(for: f.a.id).failure, .authenticationRequired)
+
+        let claude = host(HarnessProfilesView(store: f.store, installation: HarnessInstallation(provider: .claudeCode, executablePath: nil))
+            .environment(f.store))
+        _ = try await control("Work", in: claude)
+        _ = try await control("Sign-in required", in: claude)
+        let codex = host(HarnessProfilesView(store: f.store, installation: HarnessInstallation(provider: .codex, executablePath: nil))
+            .environment(f.store))
+        _ = try await control("Spare", in: codex)
+        XCTAssertFalse(hasControl("Sign-in required", in: codex))
+    }
 }

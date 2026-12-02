@@ -134,6 +134,37 @@ import NoodleCore
         _ = try await control("Signed in", in: view)
     }
 
+    /// A bot out of usage on its own harness that moved to a login which refused it waits for
+    /// sign-in on that login. Only that login's row asks for it; its own harness stays signed in.
+    func testABotWaitingForSignInOnAFallbackShowsOnTheLoginThatRefusedItNotOnItsOwnHarness() async throws {
+        let f = try fixture()
+        f.store.runtime.harnesses.setFallbacks([.codex, .claudeCode])
+        f.store.runtime.harnesses.setFallback(on: true)
+        let codex = HarnessInstallation(provider: .codex, executablePath: "/fixtures/codex")
+        let claude = HarnessInstallation(provider: .claudeCode, executablePath: "/fixtures/claude")
+        HarnessPresentationCache.save([.codex: .init(installation: codex, authentication: .authenticated),
+            .claudeCode: .init(installation: claude, authentication: .authenticated)], to: f.runtime.defaults)
+        let setup = HarnessSetupController(providers: [:], defaults: f.runtime.defaults)
+        let row = { (installation: HarnessInstallation) in
+            self.host(HarnessInstallationRow(store: f.store, installation: installation, liveInstallation: installation,
+                isRefreshing: false, setup: setup, install: {}).environment(f.store))
+        }
+        let codexRow = row(codex), claudeRow = row(claude)
+
+        try f.runtime.start(f.a).transition(.failed, failure: .usageLimit)
+        let fallback = try XCTUnwrap(f.runtime.factory.processes.last)
+        XCTAssertEqual(fallback.launch.provider, .claudeCode)
+        fallback.transition(.failed, failure: .authenticationRequired)
+        XCTAssertEqual(f.store.runtime.snapshot(for: f.a.id).failure, .authenticationRequired)
+
+        _ = try await control("Sign-in required", in: claudeRow)
+        _ = try await control("Sign In", in: claudeRow)
+        _ = try await control("Signed in", in: codexRow)
+        for status in ["Sign-in required", "Sign In", "Needs attention"] {
+            XCTAssertFalse(hasControl(status, in: codexRow), status)
+        }
+    }
+
     func testReconnectingAgentsShowElapsedTimeAndKickWithFailureTakingHeaderPriority() async throws {
         let f = try fixture(), first = try f.runtime.start(f.a), second = try f.runtime.start(f.b)
         let installed = HarnessInstallation(provider: .codex, executablePath: "/fixtures/codex")

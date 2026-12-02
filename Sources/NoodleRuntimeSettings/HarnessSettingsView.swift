@@ -118,9 +118,12 @@ public struct HarnessInstallationRow: View {
 
     private var id: HarnessProvider { installation.provider }
 
+    /// Bots in trouble on the harness they run on: a bot on a fallback counts where it moved
+    /// to, not on its own harness, whose login may be fine.
     private var affectedAgents: [AgentRecord] {
         store.agents.filter {
-            $0.harnessIdentifier == id.rawValue && store.runtime.snapshot(for: $0.id).canKick
+            (store.runtime.runningHarness(for: $0.id) ?? HarnessProvider(rawValue: $0.harnessIdentifier ?? "")) == id
+                && store.runtime.snapshot(for: $0.id).canKick
         }
     }
 
@@ -129,11 +132,11 @@ public struct HarnessInstallationRow: View {
     }
 
     /// The account check only reads the saved login, so a login the vendor refused still
-    /// checks as signed in. Bots on a profile sign in there instead.
+    /// checks as signed in. Bots running on a profile sign in there instead.
     private var hasAgentsWaitingForSignIn: Bool {
         affectedAgents.contains {
             store.runtime.snapshot(for: $0.id).failure == .authenticationRequired
-                && (try? store.repository.loadAgentHarnessProfile($0)) == nil
+                && store.runtime.runningProfile(for: $0, repository: store.repository) == nil
         }
     }
 
