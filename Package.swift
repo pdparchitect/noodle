@@ -145,7 +145,7 @@ let package = Package(
             .linkedLibrary("user32", .when(platforms: [.windows])),
         ]),
         .target(name: "NoodleHarnessExecution", dependencies: [
-            "NoodleCore",
+            "NoodleCore", "NoodleRuntime",
             .target(name: "CLinuxSandbox", condition: .when(platforms: [.linux])),
             .target(name: "CWindowsSandbox", condition: .when(platforms: [.windows])),
             .product(name: "WindowsPOSIX", package: "WindowsPOSIX", condition: .when(platforms: [.windows])),

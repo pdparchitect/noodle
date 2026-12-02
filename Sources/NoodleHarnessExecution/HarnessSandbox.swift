@@ -32,7 +32,7 @@ public struct HarnessSandbox: Sendable {
     /// What a bot's harness may reach on the server: its workspace, its package, the harness's installation and
     /// the server's own folder, for its messenger. The person's shared folders and the silo's egress are for later;
     /// every backend renders them already.
-    public static func policy(workspace: URL, program: URL) -> HarnessSandboxPolicy {
+    public static func policy(workspace: URL, program: URL, messenger: URL? = HarnessSandbox.messenger) -> HarnessSandboxPolicy {
         HarnessSandboxPolicy(workspace: workspace,
                              readable: [AgentStorageLayout(workspace: workspace).package.path, installation(of: program).path]
                                 + (messenger.map { [$0.deletingLastPathComponent().path] } ?? []),
@@ -160,7 +160,7 @@ public struct HarnessSandbox: Sendable {
         #if os(macOS)
         RestrictedAgentSandbox.searchPath(home: home)
         #elseif os(Windows)
-        RestrictedTokenSandbox.searchPath
+        RestrictedTokenSandbox.searchPath(messenger: messenger)
         #else
         "/usr/local/bin:/usr/bin:/bin"
         #endif
