@@ -19,6 +19,7 @@ import WinUI
     private let content: StackPanel
     private var page: Page?
     private var isSettingUp = false
+    private var isCheckingHarnesses = false
     private let hubs: HubSource
     private let over: UIElement
     private let pickPicture: () async -> URL?
@@ -199,15 +200,17 @@ import WinUI
         }]
         if LocalServer.isAppsConfiguration {
             line("Noodle Server restarts if the available harnesses change.", secondary: true)
-            actions.append(button("Check for Harnesses") { [self] in
+            let check = button("Check for Harnesses") { [self] in
+                guard !isCheckingHarnesses else { return }
+                isCheckingHarnesses = true
+                show()
                 await perform {
-                    if try LocalServer.writeConfiguration() {
-                        LocalServer.stop()
-                        try await Task.sleep(for: .seconds(1))
-                    }
-                    try await LocalServer.ensureRunning()
+                    defer { self.isCheckingHarnesses = false }
+                    try await LocalServer.refreshHarnesses()
                 }
-            })
+            }
+            check.isEnabled = !isCheckingHarnesses
+            actions.append(check)
         }
         buttons(actions)
     }

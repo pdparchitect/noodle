@@ -109,8 +109,7 @@ enum LocalServer {
     }
 
     /// The configuration the app writes: this PC's name, the harnesses found, and the Default plan lending them.
-    @discardableResult
-    static func writeConfiguration() throws -> Bool {
+    private static func generatedConfiguration() -> String {
         let found = harnesses.filter { $0.path != nil }
         let name = (ProcessInfo.processInfo.environment["COMPUTERNAME"] ?? "This PC").replacingOccurrences(of: "\"", with: "")
         var lines = [marker, "# Noodle sets it up and finds harnesses again from Settings; to manage it yourself, delete this line.",
@@ -120,11 +119,30 @@ enum LocalServer {
             for harness in found { lines.append("  \(harness.provider): '\(harness.path!.replacingOccurrences(of: "'", with: "''"))'") }
             lines += ["plans:", "  Default:", "    harnesses: [\(found.map(\.provider).joined(separator: ", "))]"]
         }
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let updated = lines.joined(separator: "\r\n") + "\r\n"
-        if (try? String(contentsOf: configuration, encoding: .utf8)) == updated { return false }
-        try updated.write(to: configuration, atomically: true, encoding: .utf8)
-        return true
+        return lines.joined(separator: "\r\n") + "\r\n"
+    }
+
+    static func refreshHarnesses() async throws {
+        guard let programs else { throw ServerError("Noodle Server is not beside Noodle. Download Noodle again.") }
+        let previous = try String(contentsOf: configuration, encoding: .utf8)
+        guard previous.hasPrefix(marker) else { throw ServerError("This Server's configuration is managed outside Noodle.") }
+        let updated = generatedConfiguration()
+        if previous != updated {
+            let stopped = await run(programs.noodlectl, ["--config", configuration.path, "stop", "--json"])
+            guard stopped.status == 0 || stopped.status == 69 else {
+                throw ServerError(problem(stopped.output) ?? "Noodle could not stop its local Server.")
+            }
+            do {
+                guard try String(contentsOf: configuration, encoding: .utf8) == previous else {
+                    throw ServerError("The Server configuration changed while Noodle was checking for harnesses.")
+                }
+                try updated.write(to: configuration, atomically: true, encoding: .utf8)
+            } catch {
+                try? await ensureRunning()
+                throw error
+            }
+        }
+        try await ensureRunning()
     }
 
     /// Whether the configuration is the app's own, which Find Harnesses may write again.
@@ -150,24 +168,6 @@ enum LocalServer {
         log.notice("Started Noodle Server on this PC")
     }
 
-    /// Ends noodled, to start it again with a new configuration. It has no command of its own to stop.
-    static func stop() {
-        let snapshot = CreateToolhelp32Snapshot(DWORD(TH32CS_SNAPPROCESS), 0)
-        guard snapshot != INVALID_HANDLE_VALUE else { return }
-        defer { CloseHandle(snapshot) }
-        var entry = PROCESSENTRY32W()
-        entry.dwSize = DWORD(MemoryLayout<PROCESSENTRY32W>.size)
-        var more = Process32FirstW(snapshot, &entry)
-        while more {
-            let name = withUnsafeBytes(of: entry.szExeFile) { String(decoding: $0.bindMemory(to: UInt16.self).prefix { $0 != 0 }, as: UTF16.self) }
-            if name.lowercased() == "noodled.exe", let process = OpenProcess(DWORD(PROCESS_TERMINATE), false, entry.th32ProcessID) {
-                TerminateProcess(process, 0)
-                CloseHandle(process)
-            }
-            more = Process32NextW(snapshot, &entry)
-        }
-    }
-
     /// Starts noodled unless it answers already, then waits until it does.
     static func ensureRunning(timeout: TimeInterval = 30) async throws {
         if await isRunning() { return }
@@ -186,7 +186,10 @@ enum LocalServer {
     /// one, starts it, adds the Windows user as its admin, and pairs this PC over loopback.
     static func setUp(joining hubs: HubSource) async throws {
         guard let programs else { throw ServerError("Noodle Server is not beside Noodle. Download Noodle again.") }
-        if !FileManager.default.fileExists(atPath: configuration.path) { try writeConfiguration() }
+        if !FileManager.default.fileExists(atPath: configuration.path) {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try generatedConfiguration().write(to: configuration, atomically: true, encoding: .utf8)
+        }
         if !isSetUp { isSetUp = true }
         try await ensureRunning()
         let person = ProcessInfo.processInfo.environment["USERNAME"].flatMap { $0.isEmpty ? nil : $0 } ?? "Me"
