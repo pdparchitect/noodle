@@ -4,6 +4,8 @@
 
 ### Added
 
+- Right-click a tool in the Mac sidebar to edit or remove its connection.
+
 - Devin is a harness, off until turned on in **Settings › Harness**, leaving out the plugins and MCP servers added to the Devin account, with its self-updates turned off.
 - **Settings › Harness** shows the GitHub account Copilot is signed in to.
 - Old agent sessions are cleaned up: once a day, Pion deletes the Claude Code, Codex, Grok Build, FX, OpenCode and Devin sessions an agent has not used for a week, keeping the one it is in, and gives the space back to the disk; sessions left behind by a harness the agent used before go too. Codex, OpenCode and Devin delete their own, started briefly when nothing is running; Codex history they cannot delete goes once untouched for a week. The Usage window's Disk measure has **Clean Up Sessions** to do it now.

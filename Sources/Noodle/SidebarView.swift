@@ -24,6 +24,7 @@ struct SidebarView: View {
         // An empty space's list takes a sliver of the column; framed, its tint and empty state span the column
         // rather than standing in the middle as a dark stripe.
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .modifier(SidebarToolDialogs(controller: store.connectionsController))
         .modifier(AgentKickConfirmation(store: store, request: $kickRequest))
         .modifier(NewSessionConfirmation(store: store, agent: $newSessionAgent))
         .scrollContentBackground(.hidden)

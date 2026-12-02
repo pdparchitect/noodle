@@ -197,18 +197,22 @@ public final class ToolConnectionsController {
         try assign(ids, to: agent)
     }
     func remove(_ record: ToolConnection) {
+        remove(record) { [weak self] in self?.errorMessage = $0 }
+    }
+
+    func remove(_ record: ToolConnection, reportError: @escaping @MainActor (String) -> Void) {
         if signingIn == record.id { loginTask?.cancel() }
         do {
-            try store.remove([record.id]) { [weak self] record, revocation, failure in
-                if let failure { self?.errorMessage = failure.localizedDescription }
+            try store.remove([record.id]) { record, revocation, failure in
+                if let failure { reportError(failure.localizedDescription) }
                 else if case .failed(let reason) = revocation {
-                    self?.errorMessage = "\(record.name) was removed, but the service could not revoke its sign-in: \(reason) Revoke it in the service's account settings."
+                    reportError("\(record.name) was removed, but the service could not revoke its sign-in: \(reason) Revoke it in the service's account settings.")
                 }
             }
             activity.retain(Set(registry.connections.map(\.id)))
             pages.synchronize(names: Dictionary(uniqueKeysWithValues: registry.connections.map { ($0.id, $0.name) }))
             try synchronize()
-        } catch { errorMessage = error.localizedDescription }
+        } catch { reportError(error.localizedDescription) }
     }
 
     /// Revokes what the connection signed in with or was given at the service, where it can, and forgets it here;

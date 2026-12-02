@@ -5,6 +5,33 @@ import NoodleCore
 import NoodleToolConnections
 import ProductIdentity
 
+public extension View {
+    @MainActor func toolConnectionDialogs(
+        controller: ToolConnectionsController,
+        editing: Binding<ToolConnection?>,
+        removing: Binding<ToolConnection?>,
+        error: Binding<String?>
+    ) -> some View {
+        self
+            .sheet(item: editing) { connection in ToolConnectionEditor(controller: controller, existing: connection).noodleSheetSizing() }
+            .confirmationDialog("Remove Tool Connection?", isPresented: Binding(get: { removing.wrappedValue != nil }, set: { if !$0 { removing.wrappedValue = nil } }),
+                                titleVisibility: .visible) {
+                Button("Remove Connection", role: .destructive) {
+                    if let connection = removing.wrappedValue {
+                        controller.remove(connection) { error.wrappedValue = $0 }
+                    }
+                    removing.wrappedValue = nil
+                }
+                Button("Cancel", role: .cancel) { removing.wrappedValue = nil }
+            } message: {
+                Text("This removes this connection from everywhere it is assigned, revokes its sign-in or key with the service where the service allows it, and deletes it from \(ProductIdentity.current.name). Where the service doesn't, revoke it in its account settings. Other connections to the same service are unchanged.")
+            }
+            .alert("Tools", isPresented: Binding(get: { error.wrappedValue != nil }, set: { if !$0 { error.wrappedValue = nil } })) {
+                Button("OK") { error.wrappedValue = nil }
+            } message: { Text(error.wrappedValue ?? "") }
+    }
+}
+
 public struct ToolConnectionsSettingsView: View {
     let store: any BotSettingsHost
     /// Tools the app has built in, listed above the connections and never removed.
@@ -105,20 +132,9 @@ public struct ToolConnectionsSettingsView: View {
             .padding(.horizontal, 20).padding(.vertical, 12)
         }
         .sheet(isPresented: $showingAdd) { ToolCreationSheet(controller: store.connectionsController).noodleSheetSizing() }
-        .sheet(item: $editing) { connection in ToolConnectionEditor(controller: store.connectionsController, existing: connection).noodleSheetSizing() }
-        .confirmationDialog("Remove Tool Connection?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-                            titleVisibility: .visible) {
-            Button("Remove Connection", role: .destructive) {
-                if let removing { store.connectionsController.remove(removing) }
-                removing = nil
-            }
-            Button("Cancel", role: .cancel) { removing = nil }
-        } message: {
-            Text("This removes this connection from everywhere it is assigned, revokes its sign-in or key with the service where the service allows it, and deletes it from \(ProductIdentity.current.name). Where the service doesn't, revoke it in its account settings. Other connections to the same service are unchanged.")
-        }
-        .alert("Tools", isPresented: Binding(get: { store.connectionsController.errorMessage != nil }, set: { if !$0 { store.connectionsController.errorMessage = nil } })) {
-            Button("OK") { store.connectionsController.errorMessage = nil }
-        } message: { Text(store.connectionsController.errorMessage ?? "") }
+        .toolConnectionDialogs(controller: store.connectionsController, editing: $editing, removing: $removing,
+                               error: Binding(get: { store.connectionsController.errorMessage },
+                                              set: { store.connectionsController.errorMessage = $0 }))
     }
 
     private func allows(_ connection: ToolConnection) -> Bool {

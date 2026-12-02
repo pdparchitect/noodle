@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Right-click a tool in the Mac sidebar to edit or remove its connection.
+
 ## [0.10.0] - 2026-11-28
 
 ### Added

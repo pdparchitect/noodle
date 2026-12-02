@@ -201,6 +201,31 @@ enum TaskState {
     }
 }
 
+private struct SidebarToolActions: Sendable {
+    let edit: @MainActor (ToolConnection) -> Void
+    let remove: @MainActor (ToolConnection) -> Void
+}
+
+private extension EnvironmentValues {
+    @Entry var sidebarToolActions: SidebarToolActions?
+}
+
+struct SidebarToolDialogs: ViewModifier {
+    let controller: ToolConnectionsController
+    @State private var editing: ToolConnection?
+    @State private var removing: ToolConnection?
+    @State private var error: String?
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.sidebarToolActions, SidebarToolActions(
+                edit: { editing = $0 },
+                remove: { removing = $0 }
+            ))
+            .toolConnectionDialogs(controller: controller, editing: $editing, removing: $removing, error: $error)
+    }
+}
+
 /// The tool connections at the foot of the sidebar when View › Sidebar › Show Tools is on: a red dot marks
 /// one waiting on the person to sign in or look at a failure. Clicking one opens its page: where the app shows it, or
 /// in a window of its own.
@@ -262,6 +287,7 @@ struct SidebarToolItem: View {
     let connection: ToolConnection
     let icons: Bool
     var selected = false
+    @Environment(\.sidebarToolActions) private var actions
 
     var body: some View {
         let status = controller.status(of: connection)
@@ -278,6 +304,12 @@ struct SidebarToolItem: View {
         }
         .accessibilityElement(children: .combine)
         .help(connection.name)
+        .contextMenu {
+            if let actions {
+                Button("Edit…") { actions.edit(connection) }
+                Button("Remove…", role: .destructive) { actions.remove(connection) }
+            }
+        }
     }
 
     private func picture(size: CGFloat, status: ToolConnectionStatus) -> some View {
