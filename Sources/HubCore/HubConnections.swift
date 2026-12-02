@@ -297,7 +297,11 @@ extension HubConnections {
                 tokenHeader: header, tokenScheme: token ? settings.tokenScheme ?? previous?.tokenScheme : nil,
                 tokenParameter: parameter, clientCredentials: exchange,
                 awsIdentityCenter: mode == nil ? previous?.awsIdentityCenter : nil, adapter: previous?.adapter)
-            custom.open = mode == HubToolAuthentication.none ? true : mode == nil ? previous?.open : nil
+            if mode == HubToolAuthentication.none {
+                custom.open = true
+            } else if mode == nil, endpoint == previous?.endpoint {
+                custom.open = previous?.open
+            }
             fresh = custom
         }
         var record = previous?.remade(as: fresh) ?? fresh
