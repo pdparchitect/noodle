@@ -112,3 +112,41 @@ extension HubList {
 
     static func waitsOnYou(_ task: LinkTask) -> Bool { task.state == .waiting && task.waitingOn == .you }
 }
+
+/// A conversation's background, and a file sent on to another conversation, as the Mac and phone offer them.
+extension HubChats {
+    /// Sets one of Noodle's gradients as the conversation's background, by name, or none, for every device.
+    public func setBackground(preset: String?, for thread: HubThread) async throws {
+        guard case .background(let kept) = try await pairing.request(.setBackground(LinkBackgroundChoice(
+            conversationID: thread.conversationID, preset: preset))) else {
+            throw LinkError("The Hub sent an unexpected answer.")
+        }
+        keep(kept, for: thread.conversationID)
+    }
+
+    /// A picture as the conversation's background, which the Hub checks and converts. A Hub that keeps only the
+    /// gradients, such as Noodle Server off the Mac, says so.
+    public func setBackground(file: URL, for thread: HubThread) async throws {
+        keep(try await pairing.uploadBackground(file, to: thread.conversationID), for: thread.conversationID)
+    }
+
+    func keep(_ background: LinkBackground, for conversationID: UUID) {
+        let kept: LinkBackground? = background == LinkBackground() ? nil : background
+        if let index = bots.firstIndex(where: { $0.conversationID == conversationID }), bots[index].background != kept {
+            bots[index].background = kept
+        }
+        if let index = groups.firstIndex(where: { $0.id == conversationID }), groups[index].background != kept {
+            groups[index].background = kept
+        }
+    }
+
+    /// Forward: a file of this Hub's conversation sent on, with words if any, to a bot or group of `chats`, which may
+    /// be another Hub. It comes down here first and goes up there as a file of its own; the copy stays in the temporary
+    /// folder, as a message that does not go through at once is sent again from it.
+    public func forward(_ attachment: LinkAttachment, of message: LinkMessage, saying words: String = "", to target: HubThread,
+                        in chats: HubChats) async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Forwarding-\(UUID().uuidString)", isDirectory: true)
+        let file = try await download(attachment, of: message, into: folder, by: "Noodle")
+        try await chats.send(words, files: [file], to: target)
+    }
+}

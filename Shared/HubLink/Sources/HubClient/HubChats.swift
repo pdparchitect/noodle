@@ -60,6 +60,14 @@ public enum HubThread: Equatable, Sendable {
         }
     }
 
+    /// The background every device shows behind its conversation, if it has one.
+    public var background: LinkBackground? {
+        switch self {
+        case .bot(let bot): bot.background
+        case .group(let group): group.background
+        }
+    }
+
     public var isArchived: Bool {
         switch self {
         case .bot(let bot): bot.archivedAt != nil
@@ -280,9 +288,11 @@ public enum HubThread: Equatable, Sendable {
         case .signInPage(let id, let url):
             // Only a web page, for a sign-in this device started.
             if pairing.takeSignInPage(for: id, url: url) { onSignInPage?(id, url) }
-        // What only the Mac and phone apps show: live views, calls, effects and backgrounds.
+        case .backgroundChanged(let id, let background):
+            keep(background, for: id)
+        // What only the Mac and phone apps show: live views, calls and effects.
         case .computerCreated, .surfaceOpened,
-             .surfaceFailed, .surfaceControls, .backgroundChanged, .usersChanged, .effectWaiting, .callRinging, .callStopped,
+             .surfaceFailed, .surfaceControls, .usersChanged, .effectWaiting, .callRinging, .callStopped,
              // Only a device that runs bots gets these.
              .hostedNote:
             return
