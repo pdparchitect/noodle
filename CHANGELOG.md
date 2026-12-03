@@ -20,12 +20,17 @@ All notable changes to Noodle are documented here, following
 - Noodle Server on Linux can securely keep tool connection sign-ins when its encryption key is supplied through systemd. Without a key, signed-in tools are refused with a clear error while tools needing no sign-in remain available.
 - **Noodle for Windows**, for Windows 10 and 11 on arm64 and x86_64. Bots and groups run in the app on this PC. Open **Hubs** to connect to a Hub someone else runs. Chat with bots and groups, with attachments, reactions, tables and @names. Make, edit, suspend and share bots and groups, answer approvals, follow tasks, add tools, see usage, and get notified of replies from the notification area, with the unread count on the taskbar. Opening Noodle again brings back its window instead of starting a second copy. It is not signed yet and doesn't update itself.
 
+### Changed
+
+- Noodle for Windows groups Settings into General, Conversation, Harness, Keybindings, and Hub pages and puts **More** in the sidebar.
+
 ### Fixed
 
 - Turning off router port forwarding still asks the router to remove its last mapping after a failed renewal. Stopping a Hub while its listeners start keeps them stopped.
 - `noodlectl tool catalog` includes the shipped MCP presets requiring browser sign-in. Administrators can prepare connections and their setup fields for each person before that person authenticates them. The catalog distinguishes authentication requirements from adapter availability.
 - Connections using an API adapter with browser sign-in no longer appear connected merely because their instance exists.
 - Noodle can create bot workspaces on Windows under a standard account with Developer Mode off. It preserves an existing `CLAUDE.md`.
+- The Windows welcome page scrolls when a long Hub invitation or a short window would hide Join.
 - Harness restarts wait for the previous runtime to stop. New Session preserves the saved session if shutdown fails, and edits made during a switch apply to the next start.
 - A paused fallback retries when its own usage returns. Returning to the primary harness preserves safety stops and pauses that need session recovery.
 

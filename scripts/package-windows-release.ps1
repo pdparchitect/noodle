@@ -1,8 +1,7 @@
 # Builds Noodle for Windows on the processor the installed Swift builds for, as dist/windows-VERSION/
-# Noodle-windows-ARCH.zip: the Windows app and its Messenger helper
-# beside it, which the app sets up and runs on this PC, the msquic.dll they reach each other through, the Windows App
-# SDK's Bootstrap DLL, the Swift and Visual C++ runtimes they need, Noodle Server's example configuration and README;
-# and the archive's checksum. The Windows App Runtime 1.8 itself is Microsoft's, installed once per PC.
+# Noodle-windows-ARCH.zip: the Windows app, its Messenger helper for bots, msquic.dll for joining remote Hubs, the
+# Windows App SDK's Bootstrap DLL and the Swift and Visual C++ runtimes they need; and the archive's checksum. The
+# Windows App Runtime 1.8 itself is Microsoft's, installed once per PC.
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 . "$PSScriptRoot/windows-common.ps1"
