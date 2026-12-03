@@ -1,4 +1,5 @@
 import Foundation
+import HubClient
 import HubLink
 import NoodleCore
 import NoodleRuntime
@@ -80,7 +81,8 @@ import NoodleRuntime
                              ShownReaction(emoji: group.emoji, count: group.reactions.count, isMine: group.isMine,
                                            names: group.reactions.map { store.authorName($0.author) }.joined(separator: ", "))
                          },
-                         delivery: message.author == .user ? message.delivery.title : nil, canReact: false,
+                         delivery: message.author == .user ? message.delivery.title : nil,
+                         canReact: runtime != nil && message.author != .system,
                          canTryAgain: false, canDiscard: false)
         }
         return ShownChat(id: id, title: conversation.title(among: store.agents), detail: store.detail(of: conversation) ?? "",
@@ -112,7 +114,7 @@ import NoodleRuntime
         refresh()
     }
 
-    var reactions: [String] { [] }
+    var reactions: [String] { runtime == nil ? [] : HubChats.reactions }
 
     // What a store read directly does not do: nothing goes undelivered, and the store is not reorganized.
     func tryAgain(_ message: UUID, in id: String) async {}
@@ -127,7 +129,14 @@ import NoodleRuntime
     func retry(_ id: String) {}
     func markRead(_ id: String) {}
 
-    func toggleReaction(_ emoji: String, on message: UUID, in id: String) async throws {}
+    /// Takes the person's reaction back when they already reacted so, as the Mac does.
+    func toggleReaction(_ emoji: String, on message: UUID, in id: String) async throws {
+        guard let runtime, let store, let conversation = UUID(uuidString: id).flatMap(store.conversation(withID:)),
+              let shown = store.messages(in: conversation).first(where: { $0.id == message }) else { return }
+        let mine = shown.reactionGroups.contains { $0.emoji == emoji && $0.isMine }
+        try runtime.react(emoji, present: !mine, on: message, in: conversation.id)
+        refresh()
+    }
 
     func stop(_ id: String) async throws {
         guard let runtime, let conversation = UUID(uuidString: id) else { return }

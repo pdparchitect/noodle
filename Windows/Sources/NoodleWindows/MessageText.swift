@@ -13,6 +13,7 @@ enum MessageText {
         text.text = body
         text.textWrapping = .wrap
         text.isTextSelectionEnabled = true
+        text.contextFlyout = nil
         return text
     }
 
@@ -38,10 +39,12 @@ enum MessageText {
                 paragraphs += "<Paragraph>" + inline(text) + "</Paragraph>"
             }
         }
-        // In a Grid, as RichTextBlock has no Swift projection to cast it to.
+        // In a Grid, as RichTextBlock has no Swift projection to cast it to. Without a menu of its own, which offers
+        // only Select All, right-clicking the words opens the message's menu, with Copy and the reactions.
         return """
-        <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
-          <RichTextBlock IsTextSelectionEnabled="True" TextWrapping="Wrap">\(paragraphs)</RichTextBlock>
+        <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+          <RichTextBlock IsTextSelectionEnabled="True" TextWrapping="Wrap" ContextFlyout="{x:Null}">\(paragraphs)</RichTextBlock>
         </Grid>
         """
     }
