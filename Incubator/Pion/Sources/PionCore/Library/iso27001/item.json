@@ -1,0 +1,12 @@
+{
+  "id": "iso27001",
+  "title": "ISO 27001 Readiness",
+  "summary": "Assess the information security management system, risk treatment and evidence of operation.",
+  "category": "Compliance",
+  "tags": [
+    "ISMS",
+    "risk",
+    "audit",
+    "ISO27001"
+  ]
+}

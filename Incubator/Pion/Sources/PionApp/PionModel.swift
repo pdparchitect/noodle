@@ -204,6 +204,7 @@ import UniformTypeIdentifiers
         // Before the first capability check, so Apple Intelligence is offered as ready where the Mac has it.
         if !isScripted { offerAppleModel() }
         reload()
+        refreshLibraryFolders()
         if selection == nil { selection = openingConversation() }
         for conversation in conversations {
             readTranscript(conversation.id)
@@ -1345,8 +1346,44 @@ import UniformTypeIdentifiers
         var lead: UUID?
         var staff: Set<UUID> = []
         var folders: [AgentFolder] = []
+        var libraryItems: [PionLibrary.Item] = []
         /// The lead is always one of them.
         var members: Set<UUID> { staff.union(lead.map { [$0] } ?? []) }
+    }
+
+    func draft(for investigation: Investigation) throws -> Draft {
+        guard let current = store.investigation(investigation.id), let group = conversation(current.id) else {
+            throw WorkspaceError.missingConversation(investigation.id)
+        }
+        let attached = current.libraryItems ?? []
+        return Draft(title: current.title, objective: current.objective, lead: group.lead, staff: Set(group.participantIDs),
+                     folders: PionLibrary.workingFolders(group.folders ?? [], attachments: attached), libraryItems: attached.map(\.item))
+    }
+
+    private func libraryAttachments(_ items: [PionLibrary.Item]) throws -> [PionLibrary.Attachment] {
+        items.isEmpty ? [] : try PionLibrary.bundled().attach(items)
+    }
+
+    /// Refresh selected items from the current catalogue and reconnect resource paths before agents start.
+    private func refreshLibraryFolders() {
+        for investigation in investigations {
+            guard let attached = investigation.libraryItems, !attached.isEmpty,
+                  let group = conversation(investigation.id) else { continue }
+            do {
+                let resolved = try libraryAttachments(attached.map(\.item))
+                let working = PionLibrary.workingFolders(group.folders ?? [], attachments: attached)
+                let folders = try PionLibrary.folders(working: working, attachments: resolved)
+                guard resolved != attached || folders != (group.folders ?? []) else { continue }
+                _ = try repository.updateGroup(conversationID: group.id, named: group.displayName,
+                    publicDescription: group.publicDescription, participantIDs: group.participantIDs,
+                    existingAgents: everyAgent, folders: folders, now: now)
+                try store.update(investigation.id, by: .champion(champion), now: now) {
+                    $0.libraryItems = resolved
+                    return [("library", "Reconnected the selected Library folders.")]
+                }
+            } catch { problem = "\(investigation.reference): \(error.localizedDescription)" }
+        }
+        reload()
     }
 
     @discardableResult
@@ -1356,7 +1393,9 @@ import UniformTypeIdentifiers
         guard !title.isEmpty else { throw CaseError("Give the investigation a title.") }
         let members = draft.members
         guard !members.isEmpty else { throw CaseError("Add at least one agent.") }
-        let folders = try AgentFolder.validated(draft.folders, protecting: AgentFolder.protectedLocations(root: repository.rootURL))
+        let attached = try libraryAttachments(draft.libraryItems)
+        let folders = try AgentFolder.validated(PionLibrary.folders(working: draft.folders, attachments: attached),
+                                               protecting: AgentFolder.protectedLocations(root: repository.rootURL))
         guard let before = conversation(current.id) else { throw WorkspaceError.missingConversation(current.id) }
         let group = try repository.updateGroup(conversationID: current.id, named: Self.groupName(number: current.number, title: title),
             publicDescription: draft.objective, participantIDs: Array(members), existingAgents: everyAgent, folders: folders, now: now)
@@ -1366,6 +1405,10 @@ import UniformTypeIdentifiers
             if value.objective != draft.objective { events.append(("objective", draft.objective)); value.objective = draft.objective }
             if Set(before.participantIDs) != members { events.append(("staff", "Updated the investigation team.")) }
             if (before.folders ?? []) != folders { events.append(("folders", "Updated shared folders (\(folders.count)).")) }
+            if (value.libraryItems ?? []) != attached {
+                events.append(("library", attached.isEmpty ? "Removed Library items." : "Selected Library items: " + attached.map { $0.item.title }.joined(separator: ", ")))
+                value.libraryItems = attached.isEmpty ? nil : attached
+            }
             return events
         }
         reload()
@@ -1420,12 +1463,14 @@ import UniformTypeIdentifiers
         guard !title.isEmpty else { throw CaseError("Give the Investigation a title.") }
         let members = draft.members
         guard !members.isEmpty else { throw CaseError("Add at least one agent.") }
-        let folders = try AgentFolder.validated(draft.folders, protecting: AgentFolder.protectedLocations(root: repository.rootURL))
+        let attached = try libraryAttachments(draft.libraryItems)
+        let folders = try AgentFolder.validated(PionLibrary.folders(working: draft.folders, attachments: attached),
+                                               protecting: AgentFolder.protectedLocations(root: repository.rootURL))
         let number = (investigations.map(\.number).max() ?? 0) + 1
         let group = try createGroup(name: Self.groupName(number: number, title: title), description: draft.objective,
                                     members: members, folders: folders, lead: draft.lead)
         let investigation = try store.open(id: group.id, title: title, objective: draft.objective,
-                                           champion: champion, number: number, openedBy: openedBy, now: now)
+                                           champion: champion, libraryItems: attached, number: number, openedBy: openedBy, now: now)
         reload()
         readTranscript(group.id)
         guard openedBy == nil else { return investigation }

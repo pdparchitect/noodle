@@ -101,6 +101,13 @@ who it added or removed. The toolbar sets its status and edits its title, object
 and team. **Investigation → Close Investigation…** closes it as a false positive, resolved
 or handed off, with a note; its agents can still read it, but no longer post or record in it.
 
+Choose **Library** when creating or editing an Investigation to add guidance from
+Compliance, Best Practices, Assessments and Procedures. Combine SOC 2 or ISO 27001
+readiness, AWS or Google Workspace reviews, post-quantum readiness and containment
+guidance. Search or use the **Category** menu to browse a category or show **Selected**
+items, and use the switches to add or remove them. Each includes requirements and a report template that the team can read;
+the selected guidance stays read only, and completed work belongs to the Investigation.
+
 A group is a standing team you talk to outside any Investigation, such as detection
 engineering or threat research. Each agent also has a conversation of its own with you.
 

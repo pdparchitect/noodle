@@ -1,0 +1,13 @@
+{
+  "id": "containment",
+  "title": "Containment Procedure",
+  "summary": "Prepare targeted containment, preserve evidence and verify approved actions and recovery options.",
+  "category": "Procedures",
+  "tags": [
+    "incident",
+    "response",
+    "containment",
+    "SOP",
+    "recovery"
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "id": "google-workspace-review",
+  "title": "Google Workspace Security Review",
+  "summary": "Review identity, administrator access, sharing, applications and audit coverage in Google Workspace.",
+  "category": "Best Practices",
+  "tags": [
+    "Google",
+    "Workspace",
+    "identity",
+    "sharing",
+    "SaaS"
+  ]
+}

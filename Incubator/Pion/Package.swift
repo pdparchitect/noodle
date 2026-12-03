@@ -16,7 +16,8 @@ let package = Package(
     ],
     targets: [
         .target(name: "PionCore", dependencies: [.product(name: "NoodleCore", package: "noodle"),
-                                                .product(name: "NoodleToolConnections", package: "noodle")]),
+                                                .product(name: "NoodleToolConnections", package: "noodle")],
+                resources: [.copy("Library")]),
         .executableTarget(name: "PionToolProbe", dependencies: ["PionCore", .product(name: "NoodleToolProbe", package: "noodle")]),
         .testTarget(name: "PionCoreTests", dependencies: ["PionCore", .product(name: "NoodleCore", package: "noodle"),
                                                           .product(name: "NoodleToolConnections", package: "noodle")],

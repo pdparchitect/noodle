@@ -55,6 +55,8 @@ public struct Investigation: Codable, Identifiable, Hashable, Sendable {
     public var champion: String
     /// Where it came from, such as an alert's name; nil when opened by hand.
     public var source: String?
+    /// Library selections, exposed to the team through the group's read-only folder grants.
+    public var libraryItems: [PionLibrary.Attachment]?
     public let openedAt: Date
     public var updatedAt: Date
     public var closedAt: Date?

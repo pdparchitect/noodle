@@ -1,0 +1,12 @@
+{
+  "id": "aws-review",
+  "title": "AWS Security Review",
+  "summary": "Review AWS identity, exposure, logging and data protection across the agreed accounts and regions.",
+  "category": "Best Practices",
+  "tags": [
+    "cloud",
+    "AWS",
+    "IAM",
+    "CloudTrail"
+  ]
+}

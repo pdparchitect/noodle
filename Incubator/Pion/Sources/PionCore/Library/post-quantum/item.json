@@ -1,0 +1,14 @@
+{
+  "id": "post-quantum",
+  "title": "Post-Quantum Readiness",
+  "summary": "Inventory cryptographic dependencies, identify migration gaps and prioritise a post-quantum transition.",
+  "category": "Assessments",
+  "tags": [
+    "cryptography",
+    "PQC",
+    "quantum",
+    "TLS",
+    "certificates",
+    "estate"
+  ]
+}

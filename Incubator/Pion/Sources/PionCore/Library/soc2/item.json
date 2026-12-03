@@ -1,0 +1,12 @@
+{
+  "id": "soc2",
+  "title": "SOC 2 Readiness",
+  "summary": "Review scope, controls and supporting evidence for a SOC 2 readiness assessment.",
+  "category": "Compliance",
+  "tags": [
+    "audit",
+    "controls",
+    "evidence",
+    "SOC2"
+  ]
+}

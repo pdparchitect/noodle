@@ -138,6 +138,7 @@ struct NewInvestigationSheet: View {
                                       footnote: "Shared with every agent on the team as the goal they work toward.")
                 GroupMemberPicker(model: model, selection: $draft.staff, lead: $draft.lead)
                 TeamFootnote(isNew: investigation == nil, setsSeverity: true, isEmpty: draft.members.isEmpty)
+                LibrarySettingsRow(items: $draft.libraryItems)
                 FoldersSettingsRow(folders: $draft.folders, owner: .group)
                 if let error { Text(error).foregroundStyle(.red).font(.callout) }
             }
@@ -145,9 +146,9 @@ struct NewInvestigationSheet: View {
         }
         .onAppear {
             guard !loaded else { return }
-            if let investigation, let group = model.conversation(investigation.id) {
-                draft = PionModel.Draft(title: investigation.title, objective: investigation.objective,
-                    lead: group.lead, staff: Set(group.participantIDs), folders: group.folders ?? [])
+            if let investigation {
+                do { draft = try model.draft(for: investigation) }
+                catch { self.error = error.localizedDescription; return }
             }
             loaded = true
             titleFocused = true
