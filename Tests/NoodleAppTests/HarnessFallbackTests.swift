@@ -117,6 +117,26 @@ import XCTest
         XCTAssertNil(process.configuration.reasoningEffort)
     }
 
+    func testExpiredPrimaryLoginSwitchesHarnessAndCarriesUnfinishedWork() throws {
+        let f = try fixture(), agent = try codexBot(f)
+        let original = try f.start(agent)
+        let codex = session(f, agent, .codex), claude = session(f, agent, .claudeCode)
+        try save(codex)
+        try save(claude)
+        try save(codex.appendingPathExtension("unfinished"))
+        original.hasInterruptedWork = true
+
+        original.transition(.failed, failure: .authenticationRequired)
+
+        XCTAssertEqual(f.factory.processes.count, 2)
+        XCTAssertEqual(f.factory.processes.last?.launch.provider, .claudeCode)
+        XCTAssertEqual(f.factory.processes.last?.launch.recoverInterruptedWork, true)
+        XCTAssertFalse(exists(claude), "The old fallback session missed the work on the primary")
+        XCTAssertTrue(exists(claude.appendingPathExtension("handoff")))
+        XCTAssertTrue(exists(claude.appendingPathExtension("unfinished")))
+        XCTAssertFalse(exists(codex.appendingPathExtension("unfinished")))
+    }
+
     func testADefaultLoginProbeFailureDoesNotBlockANamedFallbackProfile() async throws {
         let f = try fixture(fallbacks: []), agent = try codexBot(f)
         let profile = try f.repository.harnessProfiles.create(provider: .codex, named: "Other")

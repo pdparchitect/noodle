@@ -1757,10 +1757,10 @@ public final class AgentRuntimeCoordinator {
     }
 
     /// Try an opted-in login on the current harness first, then the separate ordered fallback list.
-    /// A temporary login refused at startup can be skipped too; the bot's own sign-in still waits for the person.
+    /// An expired or refused login, including the bot's saved login, must not block the other allowed logins.
     private func fallBack(_ agent: AgentRecord, repository: WorkspaceRepository, after snapshot: AgentRuntimeSnapshot) -> Bool {
         guard let failure = snapshot.failure,
-              failure == .usageLimit || failure == .authenticationRequired && harnessFallbacks[agent.id] != nil,
+              failure == .usageLimit || failure == .authenticationRequired,
               !isStoppingAll, !neverStarts(agent.id), !changingAccess.contains(agent.id),
               let primary = HarnessProvider(rawValue: agent.harnessIdentifier ?? "") else { return false }
         let date = now()

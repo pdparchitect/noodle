@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Fixed
+
+- Bots whose saved harness login expires try their allowed retry profiles and fallback harnesses before asking for sign-in, preserving unfinished work.
+
 ## [0.104.0] - 2026-12-03
 
 ### Added

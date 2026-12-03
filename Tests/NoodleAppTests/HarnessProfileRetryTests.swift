@@ -35,6 +35,65 @@ import XCTest
         XCTAssertNil(try f.repository.loadAgentHarnessProfile(agent))
     }
 
+    func testExpiredSavedLoginTriesBothOptedInClaudeProfilesBeforePausing() throws {
+        let f = try fixture()
+        let first = try f.repository.harnessProfiles.create(provider: .claudeCode, named: "First", now: f.clock.date)
+        let second = try f.repository.harnessProfiles.create(provider: .claudeCode, named: "Second", now: f.clock.date + 1)
+        let runtime = runtime(f, eligible: [first, second])
+        let agent = try f.agent(harness: .claudeCode)
+        var signInRequests: [UUID] = []
+        runtime.onSignInRequired = { signInRequests.append($0) }
+        runtime.start(agent: agent, repository: f.repository)
+        let original = try XCTUnwrap(f.factory.processes.last)
+        original.hasInterruptedWork = true
+
+        original.transition(.failed, failure: .authenticationRequired)
+        XCTAssertEqual(f.factory.processes.count, 2)
+        XCTAssertEqual(f.factory.processes.last?.launch.profileOverride, first.id)
+        XCTAssertEqual(f.factory.processes.last?.launch.recoverInterruptedWork, true)
+        XCTAssertEqual(runtime.snapshot(for: agent.id).phase, .ready)
+        XCTAssertTrue(signInRequests.isEmpty)
+
+        try XCTUnwrap(f.factory.processes.last).transition(.failed, failure: .authenticationRequired)
+        XCTAssertEqual(f.factory.processes.count, 3)
+        XCTAssertEqual(f.factory.processes.last?.launch.profileOverride, second.id)
+        XCTAssertEqual(runtime.snapshot(for: agent.id).phase, .ready)
+        XCTAssertTrue(signInRequests.isEmpty)
+
+        try XCTUnwrap(f.factory.processes.last).transition(.failed, failure: .authenticationRequired)
+        XCTAssertEqual(f.factory.processes.count, 3, "Refused logins must not loop")
+        XCTAssertEqual(runtime.snapshot(for: agent.id).failure, .authenticationRequired)
+        XCTAssertEqual(signInRequests, [agent.id])
+        XCTAssertNil(try f.repository.loadAgentHarnessProfile(agent))
+    }
+
+    func testRefusedStartupTriesOptedInProfilesWithoutLooping() throws {
+        let f = try fixture()
+        let first = try f.repository.harnessProfiles.create(provider: .claudeCode, named: "First", now: f.clock.date)
+        let second = try f.repository.harnessProfiles.create(provider: .claudeCode, named: "Second", now: f.clock.date + 1)
+        let runtime = runtime(f, eligible: [first, second])
+        let agent = try f.agent(harness: .claudeCode)
+        f.factory.startRefusedUntil = f.clock.date + 300
+
+        runtime.start(agent: agent, repository: f.repository)
+
+        XCTAssertEqual(f.factory.processes.map(\.launch.profileOverride), [nil, first.id, second.id])
+        XCTAssertEqual(runtime.snapshot(for: agent.id).failure, .authenticationRequired)
+    }
+
+    func testSignInFailureWithoutOptedInAlternativesStillPauses() throws {
+        let f = try fixture()
+        _ = try f.repository.harnessProfiles.create(provider: .claudeCode, named: "Private")
+        let runtime = runtime(f, eligible: [])
+        let agent = try f.agent(harness: .claudeCode)
+        runtime.start(agent: agent, repository: f.repository)
+
+        try XCTUnwrap(f.factory.processes.last).transition(.failed, failure: .authenticationRequired)
+
+        XCTAssertEqual(f.factory.processes.count, 1)
+        XCTAssertEqual(runtime.snapshot(for: agent.id).failure, .authenticationRequired)
+    }
+
     func testEligibleProfilesAreTriedBeforeTheOrderedHarnessFallbacks() throws {
         let f = try fixture()
         let backup = try f.repository.harnessProfiles.create(provider: .codex, named: "Backup")
