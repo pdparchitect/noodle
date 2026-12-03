@@ -136,6 +136,11 @@ extension LocalRuntime: ConversationActions {
         guard let bot = bots.first(where: { $0.conversationID == conversationID }) else { throw LinkError("There is no such bot.") }
         try hub.stop(bot.id, for: owner)
     }
+
+    func react(_ emoji: String, present: Bool, on messageID: Foundation.UUID, in conversationID: Foundation.UUID) throws {
+        _ = try hub.react(LinkReactionChange(conversationID: conversationID, messageID: messageID, emoji: emoji, present: present),
+                          for: owner)
+    }
 }
 
 extension LocalRuntime: ConversationEditing {
