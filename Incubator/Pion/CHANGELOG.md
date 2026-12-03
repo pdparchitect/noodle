@@ -4,6 +4,7 @@
 
 ### Changed
 
+- Make Pion’s built-in Linux computers and SSH connections prominent in the README, with setup steps and a dedicated Computers section.
 - Refresh README screenshots and highlight alert-driven investigations, approved containment, computers and AI choices.
 
 ## [0.16.0] - 2026-12-03

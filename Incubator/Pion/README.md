@@ -24,6 +24,10 @@ what they find as they go, with the evidence behind it, and bring you what needs
 decision. When a response needs to cut off access, isolate a device or block an attacker,
 **review and approve the action in Pion** and the agent carries it out.
 
+**Computers are built in.** Create a Linux computer or connect a server over SSH,
+open it from Pion’s sidebar, and give agents access to collect evidence files for
+their investigations.
+
 Each agent runs on the [harness](https://github.com/pdparchitect/noodle/blob/main/docs/harness-setup.md)
 you choose, with your own account: **Codex**, **Claude Code**, **GitHub Copilot**,
 **Devin** and more. **Apple Intelligence** and **local models** can run on your Mac.
@@ -79,6 +83,9 @@ releases, and the odd rough edge.
 For help connecting your stack, open **Help → Setup Guide**. **Help → User Guide** covers
 the day-to-day work.
 
+To add a computer, choose **File → New Linux Container** or **File → New SSH Connection**.
+Assign it to an agent in the agent’s **Computers** tab.
+
 <details>
 <summary><b>Investigations, groups and agents</b></summary>
 
@@ -110,8 +117,8 @@ files, and the microphone (⌘⇧D) turns what you say into text to read over be
 - **An Audit Log** of every change to the case, only ever added to.
 - **Groups** of agents for the work between incidents.
 - **Tasks** waiting on you in the sidebar, with search and follow-up in **Window → Tasks**.
-- **Computers for your agents**: create computers from the sidebar and assign them in an
-  agent’s **Computers** tab, so it can bring evidence files into its workspace.
+- **Linux computers and SSH connections**, built into Pion: open them from the sidebar
+  and assign them to agents to collect evidence files for their investigations.
 - **Woken by alerts** from your identity, endpoint, cloud and code services: assigned agents
   read new security events and decide what needs investigating, without waiting for a prompt.
 - **Security audits** of accounts, roles, credentials and exposed resources, alongside
@@ -120,6 +127,16 @@ files, and the microphone (⌘⇧D) turns what you say into text to read over be
   waits for you, at the top of the sidebar and in a notification, and runs only once you approve it.
 - **Your own AI**: mix hosted harnesses on your accounts with Apple Intelligence and local models.
 - **Native and fast**: voice input, attachments, annotations, Quick Look, notifications.
+
+## Computers
+
+Create a Linux computer or connect a server over SSH directly in Pion. Select it in the
+sidebar to open its detail view, and choose which agents can access it in each agent’s
+**Computers** tab.
+
+An assigned agent can list its computers and download evidence files into its workspace
+to examine alongside the logs and findings from your security tools. Tell it which file
+to collect and start the computer when needed.
 
 ## Tools
 
