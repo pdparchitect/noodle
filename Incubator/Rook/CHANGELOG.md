@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Refresh README screenshots and highlight Kali and SSH computers, mission scope, network logs and AI choices.
+
 ## [0.11.0] - 2026-12-03
 
 ### Added

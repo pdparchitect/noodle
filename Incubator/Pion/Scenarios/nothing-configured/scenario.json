@@ -7,6 +7,6 @@
   "agents": [],
   "present": { "window": { "size": [1440, 880] } },
   "timeline": [
-    { "capture": "01-empty" }
+    { "wait": 6, "capture": "01-empty" }
   ]
 }

@@ -3,6 +3,8 @@
   "title": "Held calls: a script and a block",
   "summary": "Two calls wait for the champion's approval: Cloudflare's own MCP server running a whole script, and Cloudflare Containment blocking one address. Click each to compare.",
   "clock": "11:45",
+  "appearance": "dark",
+  "settings": { "PionBackdropEffect": "grid" },
   "champion": "Avery Lin",
   "agents": [
     {
@@ -101,12 +103,12 @@
         {
           "at": "11:40",
           "from": "quill",
-          "text": "198.51.100.23 is hammering admin.example.com: 2,140 blocked logins in 20 minutes. It is a known Lumma stealer panel."
+          "text": "`198.51.100.23` is hammering `admin.example.com`: 2,140 blocked logins in 20 minutes. It is a known Lumma stealer panel."
         },
         {
           "at": "11:41",
           "from": "zinnia",
-          "text": "Asking to block 198.51.100.23 for example.com with Cloudflare Containment."
+          "text": "Asking to block `198.51.100.23` for `example.com` with Cloudflare Containment."
         }
       ]
     },
@@ -131,5 +133,10 @@
       ]
     },
     "select": "audit"
-  }
+  },
+  "timeline": [
+    { "present": { "inspector": "hidden" } },
+    { "wait": 1 },
+    { "capture": "01-approvals" }
+  ]
 }

@@ -5,8 +5,8 @@
 # Pion
 
 **AI-assisted cyber defence.**<br>
-A team of AI agents monitors your environment, investigates incidents and recommends responses,<br>
-using the security tools you already have. You decide what changes.
+Catch threats, trace what happened and contain the damage with a team of AI agents,<br>
+connected to your security stack. Investigations run on their own; containment waits for your approval.
 
 <a href="https://github.com/pdparchitect/noodle/releases/download/pion-latest/Pion-arm64.dmg"><img alt="Download Pion for Mac" src="https://img.shields.io/badge/Download%20for%20Mac-1f2328?style=for-the-badge&logo=apple&logoColor=white" height="44"></a>
 
@@ -21,17 +21,19 @@ using the security tools you already have. You decide what changes.
 Open an Investigation and a team of agents works it with you: one leads, the others
 trace sign-ins, read endpoint telemetry, check reputation and pull the logs. They record
 what they find as they go, with the evidence behind it, and bring you what needs a
-decision. **Agents never change a system themselves:** they recommend, and you act.
+decision. When a response needs to cut off access, isolate a device or block an attacker,
+**review and approve the action in Pion** and the agent carries it out.
 
 Each agent runs on the [harness](https://github.com/pdparchitect/noodle/blob/main/docs/harness-setup.md)
-you choose, with your own account: **Codex**, **Claude Code**, **Apple Intelligence** on
-device, or any other harness Noodle supports.
+you choose, with your own account: **Codex**, **Claude Code**, **GitHub Copilot**,
+**Devin** and more. **Apple Intelligence** and **local models** can run on your Mac.
+Mix harnesses across the team and choose a model for each agent.
 
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img width="100%" alt="The PHP2Shell Investigation, contained: tasks waiting on you sit at the top of the sidebar, beside the case record." src=".github/readme/tasks.png"><br>
-      <b>Waiting on you.</b> What needs your decision sits at the top of the sidebar.
+      <img width="100%" alt="Two Cloudflare calls waiting for approval in Pion, beside the investigation that requested them." src=".github/readme/approvals.png"><br>
+      <b>Approve the response.</b> Review what an agent wants to do and why before it runs.
     </td>
     <td width="50%" valign="top">
       <img width="100%" alt="The Detection group: the triage agent sums up the night's alerts and another offers a tuned detection rule." src=".github/readme/groups.png"><br>
@@ -71,6 +73,11 @@ releases, and the odd rough edge.
 3. Choose **File → New Investigation** (⌘N), say what happened, and pick the team. Or just tell
    an agent what you have seen: when it finds something worth a record, it opens the
    Investigation itself and leads it.
+4. Review requests waiting on you in the sidebar. Approve a containment action to let the
+   agent carry it out, or decline it.
+
+For help connecting your stack, open **Help → Setup Guide**. **Help → User Guide** covers
+the day-to-day work.
 
 <details>
 <summary><b>Investigations, groups and agents</b></summary>
@@ -102,22 +109,26 @@ files, and the microphone (⌘⇧D) turns what you say into text to read over be
   query that produced it, and the entities involved.
 - **An Audit Log** of every change to the case, only ever added to.
 - **Groups** of agents for the work between incidents.
-- **Tasks** waiting on you, at the top of the sidebar.
-- **Woken by alerts**: new high alerts and incidents in Microsoft Defender XDR Detection, Microsoft Defender for Cloud, Microsoft Sentinel, CrowdStrike Falcon Detection,
-  SentinelOne Detection, Microsoft Entra ID Detection, Proofpoint, Wiz, Google Cloud Detection, Google Workspace Detection, Cloudflare Detection, Vercel Detection, Duo Detection and GitHub Detection, and CVEs joining the top of the
-  cve.now Index, wake the agents those tools are assigned to, who read them and decide how far to look.
+- **Tasks** waiting on you in the sidebar, with search and follow-up in **Window → Tasks**.
+- **Computers for your agents**: create computers from the sidebar and assign them in an
+  agent’s **Computers** tab, so it can bring evidence files into its workspace.
+- **Woken by alerts** from your identity, endpoint, cloud and code services: assigned agents
+  read new security events and decide what needs investigating, without waiting for a prompt.
+- **Security audits** of accounts, roles, credentials and exposed resources, alongside
+  incident response and threat intelligence lookups.
 - **Approvals**: agents investigate freely; a change that cuts off access or deletes something
   waits for you, at the top of the sidebar and in a notification, and runs only once you approve it.
-- **Your own AI**: Codex, Claude Code, Apple Intelligence and more, on your accounts.
-- **Restricted by default**: each agent works in a sandbox of its own on your Mac.
+- **Your own AI**: mix hosted harnesses on your accounts with Apple Intelligence and local models.
 - **Native and fast**: voice input, attachments, annotations, Quick Look, notifications.
 
 ## Tools
 
-Connect your stack in **Settings → Tools**. Each service's form has **Setup Steps**: where in
-the service's console to make its key or account, and the least access to give it. Pion's
-own lookups only read, and their actions wait for your approval. Add two accounts of the same service side by side, and assign each
-to the agents that should use it.
+Connect your stack in **Settings → Tools**. Detection connections read your environment;
+separate containment connections let agents respond after approval. Assign each connection
+to the agents that need it, and add multiple accounts of the same service side by side.
+
+Each service’s **Setup Steps** explain how to connect it and the least access to give it.
+Many built-in tools can also check their access and tell you what is missing.
 
 | | |
 | --- | --- |
@@ -128,49 +139,10 @@ to the agents that should use it.
 | **Logs and monitoring** | Splunk, Elastic, Microsoft Sentinel, Sumo Logic, Grafana, Sentry |
 | **Cloud and code** | AWS Detection, AWS Containment, Google Cloud Detection, Google Cloud Containment, Microsoft Azure Detection, Microsoft Azure Containment, Cloudflare Detection, Cloudflare Containment, Vercel Detection, Vercel Containment, Vercel, Wiz, GitHub Detection, GitHub Containment |
 
-Any MCP server works too. AWS Detection and AWS Containment each sign in through your organisation's
-IAM Identity Center, with a permission set of their own, and cover every account you are assigned:
-the detection role only reads, and the containment role holds only the actions it takes; AWS Detection
-also reads Identity Center's assignments, AWS Config's history, S3 exposure, Inspector and Macie. Google Cloud
-Detection, Google Cloud Containment and both Google Workspace tools sign in with your Google account,
-each tool with a sign-in of its own, so only Google Cloud Containment holds Google Cloud's full
-scope and a custom role limits it to the actions it takes. GitHub Detection and GitHub Containment each sign in
-with a code, through a private GitHub App of their own that your organisation registers, with no client secret:
-the detection App's permissions only read, and the containment App holds only the write permissions its actions
-take. Sentry and Self-Hosted Sentry sign in with a code too, through a public API application you register, with
-scopes that only read and only the organisation you choose. Microsoft Azure Detection and Microsoft Azure Containment each use an app
-registration of their own, through which each signs in as an admin of their own with no client secret, one
-subscription per account: the detection admin holds only Reader and Security Reader, and the containment admin
-only a custom role with the actions it takes. Okta Detection and Okta Containment
-each sign in as an Okta admin of their own through OAuth, with a native app your org makes for each:
-the detection sign-in's scopes only read, and the containment admin holds a custom role with only the
-permissions its actions take. Microsoft Entra ID Detection and Microsoft Entra ID Containment likewise each
-sign in as an admin of their own through OAuth, with a public client app registration your organisation
-makes for each and no client secret: the detection app's permissions only read, and the containment admin
-holds only the roles its actions take. Microsoft Defender XDR Detection and Microsoft Defender XDR Containment
-sign in the same way: Audit reads alerts, incidents, advanced hunting and devices through Microsoft Graph
-with read-only permissions, and Containment isolates, restricts, quarantines, scans and collects through
-the Defender for Endpoint API with an admin whose Defender role covers only those actions and device groups.
-Microsoft Sentinel signs in the same way, through the Log Analytics API with `Data.Read`, as an admin who holds
-only Log Analytics Reader on the workspace.
-CrowdStrike Falcon Detection and CrowdStrike Falcon Containment each use an API client of their own, its
-client ID and secret, as Falcon has no sign-in for an admin: the detection client holds only Read scopes,
-and the containment client only the scopes its actions take, never Real Time Response's admin commands.
-SentinelOne Detection and SentinelOne Containment each use a service user of their own and its API token, on
-one console under `sentinelone.net`: the detection user holds only the Viewer role, and the containment user a
-custom role with only the actions it takes, each sent with the exact IDs approved.
-Cloudflare Detection and Cloudflare Containment each sign in as an account member of their own through OAuth,
-with a private OAuth client your account makes for each, and reach only `api.cloudflare.com`: the detection
-sign-in's scopes only read, for the edge and Zero Trust, and the containment sign-in holds only the scopes its
-actions take. Vercel Detection and Vercel Containment each use
-an access token of a team member of their own, sent only to `api.vercel.com`: Vercel's tokens cannot be narrowed,
-so the detection member holds only the Viewer role and the containment member the Member role. Duo Detection
-and Duo Containment each use an Admin API application of their own, as Duo's Admin API has no sign-in: its
-integration key and secret key stay in Keychain and sign each request, the secret never sent; the detection
-application holds only read permissions, and the containment application only Grant resource - Read and Write.
-
-Some services have a guide in [docs/tools](docs/tools) explaining the access each tool asks for,
-the least access to set it up with, and its caveats.
+You can also connect any MCP server. For services with separate detection and containment
+connections, set each up with its own account or credentials and the access its Setup Steps
+ask for. The [service guides](docs/tools) explain account setup, permissions, plan requirements
+and caveats; the **Setup Guide** in the Help menu brings them together.
 
 ## License
 

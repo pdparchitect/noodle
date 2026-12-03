@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Refresh README screenshots and highlight alert-driven investigations, approved containment, computers and AI choices.
+
 ## [0.16.0] - 2026-12-03
 
 ### Added

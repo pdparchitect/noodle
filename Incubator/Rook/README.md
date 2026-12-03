@@ -5,8 +5,8 @@
 # Rook
 
 **Autonomous red team.**<br>
-A team of AI agents runs an authorized offensive engagement with you: they map the target,<br>
-find and demonstrate weaknesses, and write up what they found. You decide what is attempted.
+Find and demonstrate attack paths, with the evidence to explain what is at risk.<br>
+AI agents work from Kali computers or your SSH servers, with a shared case record and attack graph.
 
 <a href="https://github.com/pdparchitect/noodle/releases/download/rook-latest/Rook-arm64.dmg"><img alt="Download Rook for Mac" src="https://img.shields.io/badge/Download%20for%20Mac-1f2328?style=for-the-badge&logo=apple&logoColor=white" height="44"></a>
 
@@ -21,12 +21,16 @@ find and demonstrate weaknesses, and write up what they found. You decide what i
 Open a Mission and a team of agents works it with you: one leads, the others map the
 target, probe the web app and follow where a finding leads. They record what they find as
 they go, with the evidence behind it, and join the hosts, accounts, credentials and
-artifacts into an attack graph. **Nothing intrusive happens without your go-ahead:** agents
-stay inside the Mission's scope and ask before they go further.
+artifacts into an attack graph. Give the Mission its own Linux computers or an SSH jump
+box, and follow the work through their terminals, files and desktops. Set its scope and
+rules of engagement; the team is instructed to ask before intrusive steps, and Rook’s
+network access for its Linux computers is limited to that scope, supporting services
+and package sources.
 
 Each agent runs on the [harness](https://github.com/pdparchitect/noodle/blob/main/docs/harness-setup.md)
-you choose, with your own account: **Codex**, **Claude Code**, **Apple Intelligence** on
-device, or any other harness Noodle supports.
+you choose, with your own account: **Codex**, **Claude Code**, **GitHub Copilot**,
+**Devin** and more. **Apple Intelligence** and **local models** can run on your Mac.
+Mix harnesses across the team and choose a model for each agent.
 
 <table>
   <tr>
@@ -41,8 +45,8 @@ device, or any other harness Noodle supports.
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <img width="100%" alt="The Mission's conversation: the lead operator holds at the door of the production database and asks the champion before pulling proof." src=".github/readme/mission.png"><br>
-      <b>Your go-ahead.</b> Agents hold at the door and ask before pulling proof.
+      <img width="100%" alt="An internal pentest in Rook, with an SSH jump box and a separate Linux analysis computer assigned to the Mission." src=".github/readme/computers.png"><br>
+      <b>Computers for the engagement.</b> Work from an SSH jump box and keep collected evidence on a separate Linux computer.
     </td>
     <td width="50%" valign="top">
       <img width="100%" alt="Welcome to Rook: sign in to Codex, Claude or Apple Intelligence to set up your team." src=".github/readme/welcome.png"><br>
@@ -67,10 +71,15 @@ releases, and the odd rough edge. Use it only against systems you are authorized
 
 1. Open Rook and sign in to a harness on the welcome screen. Rook sets up a starter team
    of agents (a lead operator, recon, and web and app) and the group they share.
-2. Choose **File → New Mission**, give it a target and a scope, and pick the team. Or just
-   tell an agent what to look at: when it finds something worth a record, it opens the
-   Mission itself and leads it.
-3. Open the **Graph** in the toolbar to see how far a finding reaches.
+2. Choose **File → New Computer** to create a Kali shell or desktop, or connect a server
+   over SSH.
+3. Choose **File → New Mission**, give it an objective and a scope, and pick its team and
+   computers. Use **Exceptions** for lookup services it needs beyond the target scope.
+4. Tell the team to begin. Follow its findings in the case record and open **Graph** in the
+   toolbar to explore how they connect.
+
+For help preparing an engagement, open **Help → Setup Guide**. **Help → User Guide** covers
+the day-to-day work.
 
 <details>
 <summary><b>Missions, groups and agents</b></summary>
@@ -83,8 +92,11 @@ and a case record. One agent leads it; you own it. The scope lists what its agen
 target, one rule per line (`*.example.com`, `example.com`, `203.0.113.0/24`, or `deny` in
 front of anything out of scope); they are told it with the objective. The Mission's Linux
 computers reach only that scope, the services you open under **Exceptions** and package sources;
-everything else is stopped and noted in the Audit Log. Every connection and lookup they make
-is kept in the Mission's `network.log` and `dns.log`, which its export includes. It starts unassessed until the lead sets its
+everything else is stopped. **Show Network Log** and **Show DNS Log**, in the Mission’s
+context menu, show its connections and lookups as they happen. The logs travel with an
+export of the Mission, along with its case record, conversation and attachments.
+
+A Mission starts unassessed until the lead sets its
 severity from the evidence. The lead can bring in agents it already works with in another
 group or Mission, and take out those whose part is done; the Audit Log says who it added or
 removed. The status menu in the toolbar moves it between open, active
@@ -107,9 +119,14 @@ files, and the microphone (⌘⇧D) turns what you say into text to read over be
 - **An attack graph** of how those connect, which agents read and build on as they work.
 - **An Audit Log** of every change to the case, only ever added to.
 - **Groups** of agents for standing work between Missions.
-- **Your go-ahead first**: agents stay in scope and ask before anything intrusive.
-- **Your own AI**: Codex, Claude Code, Apple Intelligence and more, on your accounts.
-- **Restricted by default**: each agent works in a sandbox of its own on your Mac.
+- **Kali computers and SSH servers**: assign computers to a Mission for its agents to run
+  commands and move files; open their terminals, files or desktops inside Rook.
+- **Enforced network scope** for a Mission’s Linux computers, with target rules, exclusions
+  and separate exceptions for supporting services. SSH servers use their own network access.
+- **Network and DNS logs** that follow the engagement live and stay with its export.
+- **Rules of engagement** in the objective: tell the team what needs your go-ahead.
+- **Tasks** you can browse, search and follow up on in **Window → Tasks**.
+- **Your own AI**: mix hosted harnesses on your accounts with Apple Intelligence and local models.
 - **Native and fast**: voice input, attachments, annotations, Quick Look, notifications.
 
 ## License
