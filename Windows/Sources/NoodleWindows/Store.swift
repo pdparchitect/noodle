@@ -16,9 +16,11 @@ import NoodleRuntime
     private var working: Set<UUID> = []
     /// The conversations with bots' replies the person has not read, read with the store.
     private var unreadIDs: Set<UUID> = []
-    /// Each conversation's newest bot reply when last read, so a refresh announces only those after it. Nil before
-    /// the first read, when nothing is announced.
-    private var announced: [UUID: Date]?
+    /// Each conversation's newest bot reply when last read, so a refresh announces only those after it. Kept for a
+    /// conversation the list no longer shows, so one shown again does not announce its replies again.
+    private var announced: [UUID: Date] = [:]
+    /// When the window first read the workspace: replies from before it are never announced. Nil until then.
+    private var announcingSince: Date?
     /// The conversation on screen, which is read as replies come while the window is in front.
     private var shown: String?
     /// Each conversation's oldest message shown, once earlier ones were asked for.
@@ -62,18 +64,18 @@ import NoodleRuntime
 
     /// Tells the window of each bot reply that came since the last read and should notify the person.
     private func announce(in store: Store, through runtime: LocalRuntime) {
-        var newest: [UUID: Date] = [:]
+        let start = announcingSince ?? Date()
+        defer { announcingSince = start }
         for conversation in store.conversations {
             let replies = store.messages(in: conversation).filter { if case .agent = $0.author { true } else { false } }
-            newest[conversation.id] = replies.last?.createdAt ?? .distantPast
-            guard let announced else { continue }
-            let since = announced[conversation.id] ?? .distantPast
+            let since = max(announced[conversation.id] ?? .distantPast, start)
+            if let newest = replies.last?.createdAt { announced[conversation.id] = max(newest, announced[conversation.id] ?? newest) }
+            guard announcingSince != nil else { continue }
             for reply in replies where reply.createdAt > since && runtime.notifies(reply.body, in: conversation) {
                 onReply?(Reply(chat: conversation.id.uuidString, title: conversation.title(among: store.agents),
                                author: store.authorName(reply.author), body: MarkdownPlainText.convert(reply.body)))
             }
         }
-        announced = newest
         markShownRead()
     }
 
