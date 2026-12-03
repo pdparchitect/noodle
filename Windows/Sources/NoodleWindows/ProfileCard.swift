@@ -166,7 +166,12 @@ import WinUI
 
     /// How the group notifies, on its own or as all groups do, as on the phone.
     private func addNotifications(_ group: LinkGroup, on chats: any ProfileActions, to card: Grid) {
-        let box: ComboBox = Xaml.find(card, "Notifications")
+        // Made here rather than found in the card's markup, whose selection changes do not always arrive.
+        let box = ComboBox()
+        box.header = "Notifications"
+        box.minWidth = 220
+        try? AutomationProperties.setName(box, "Notifications")
+        (Xaml.find(card, "NotificationsHost") as StackPanel).children.append(box)
         var levels: [LinkNotifications] = [.default, .all]
         if chats.notifiesMentions { levels.append(.mentions) }
         levels.append(.muted)
@@ -180,12 +185,13 @@ import WinUI
             }
         }
         box.selectedIndex = Int32(levels.firstIndex(of: chats.chosenNotifications(of: group) ?? .default) ?? 0)
-        box.visibility = .visible
         box.selectionChanged.addHandler { [self, weak box] _, _ in
-            guard let box, box.selectedIndex >= 0 else { return }
-            let level = levels[Int(box.selectedIndex)]
-            Self.log.notice("Setting how a group notifies: \(level.rawValue, privacy: .public)")
-            Task { @MainActor in await perform { try await chats.setNotifications(level, of: group) } }
+            MainActor.assumeIsolated {
+                guard let box, box.selectedIndex >= 0 else { return }
+                let level = levels[Int(box.selectedIndex)]
+                Self.log.notice("Setting how a group notifies: \(level.rawValue, privacy: .public)")
+                Task { @MainActor in await perform { try await chats.setNotifications(level, of: group) } }
+            }
         }
     }
 
@@ -261,7 +267,7 @@ import WinUI
                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
         <TextBlock x:Name="Members" Visibility="Collapsed" TextWrapping="Wrap" Style="{StaticResource CaptionTextBlockStyle}"
                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-        <ComboBox x:Name="Notifications" Header="Notifications" Visibility="Collapsed" MinWidth="220"/>
+        <StackPanel x:Name="NotificationsHost"/>
       </StackPanel>
       <StackPanel x:Name="Actions" Grid.Row="2" Spacing="6" Visibility="Collapsed"/>
     </Grid>
