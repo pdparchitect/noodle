@@ -116,10 +116,18 @@ import WinSDK
 
 extension LocalRuntime: ConversationActions {
     func send(_ text: String, files: [URL], to conversationID: Foundation.UUID, interrupt: Bool) throws {
-        let attachments = try files.map { file in
-            try repository.importAttachment(from: file, into: conversationID, mediaType: HubChats.mediaType(of: file))
+        // All or none: files kept before one that failed, or before the send failed, go again, as Messenger's do.
+        var attachments: [ConversationAttachment] = []
+        do {
+            for file in files {
+                attachments.append(try repository.importAttachment(from: file, into: conversationID, mediaType: HubChats.mediaType(of: file)))
+            }
+            _ = try hub.send(text, id: Foundation.UUID(), attachmentIDs: attachments.map { $0.id }, in: conversationID, for: owner,
+                             interrupt: interrupt)
+        } catch {
+            for attachment in attachments { try? repository.removeAttachment(attachment) }
+            throw error
         }
-        _ = try hub.send(text, id: Foundation.UUID(), attachmentIDs: attachments.map { $0.id }, in: conversationID, for: owner, interrupt: interrupt)
     }
 }
 
