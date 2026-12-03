@@ -8,6 +8,7 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- Deleting a bot on Windows waits for its harness to end, instead of failing with a permission error while it still uses the bot's folder.
 - Bots whose saved harness login expires try their allowed retry profiles and fallback harnesses before asking for sign-in, preserving unfinished work.
 
 ## [0.104.0] - 2026-12-03

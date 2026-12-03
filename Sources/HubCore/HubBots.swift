@@ -2097,7 +2097,11 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
                 onChange?(guest, .botsChanged)
             }
         }
-        if running { runtime.stop(agentID: agent.id, revokeAccess: false) }
+        if running {
+            runtime.stop(agentID: agent.id, revokeAccess: false)
+            // Its harness may still be ending, and Windows will not move a folder a process still uses.
+            AgentRuntimeLock.waitForRelease(layout: repository.storage(for: agent.id), timeout: 10)
+        }
         try repository.deleteAgent(agent)
         // Nobody would see a group without bots again.
         for group in joined where group.kind == .group && group.participantIDs == [agent.id] {

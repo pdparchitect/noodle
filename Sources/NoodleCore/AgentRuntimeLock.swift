@@ -51,6 +51,25 @@ public enum AgentRuntimeLock {
         }
     }
 
+    /// Waits up to `timeout` for a stopped bot's harness, and anything it started, to end, which the kernel shows by
+    /// letting go of its lock. Windows keeps a folder in use until then, so deleting a bot waits for it. Whether it
+    /// ended in time; a bot that never ran has nothing to wait for.
+    @discardableResult
+    public static func waitForRelease(layout: AgentStorageLayout, timeout: TimeInterval) -> Bool {
+        let descriptor = open(layout.runtime.appendingPathComponent("harness.lock").path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard descriptor >= 0 else { return true }
+        defer { close(descriptor) }
+        let deadline = Date().addingTimeInterval(timeout)
+        repeat {
+            if lock(descriptor) {
+                _ = flock(descriptor, LOCK_UN)
+                return true
+            }
+            usleep(50_000)
+        } while Date() < deadline
+        return false
+    }
+
     private static func lock(_ descriptor: Int32) -> Bool { flock(descriptor, LOCK_EX | LOCK_NB) == 0 }
 
     private static func recordedGroup(_ descriptor: Int32) -> pid_t? {
