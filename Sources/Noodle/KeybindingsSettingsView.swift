@@ -54,6 +54,7 @@ struct KeybindingsSettingsView: View {
             }
             .padding(.horizontal, 20).padding(.vertical, 12)
         }
+        .frame(idealHeight: 560, maxHeight: 600)
         .onDisappear { bindings.recordingAction = nil }
         // Returning from System Settings is when Accessibility most likely changed.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in

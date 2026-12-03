@@ -14,7 +14,7 @@ struct ToolAssignmentList<Rows: View, Extras: View>: View {
     /// Whether the app's own rows show anything, so the list is not empty.
     var hasExtraRows = false
     @ViewBuilder var extraRows: () -> Rows
-    @ViewBuilder var chooserExtras: (String) -> Extras
+    var chooserExtras: (String) -> Extras?
     @State private var showingAdd = false
     @State private var search = ""
     @State private var wantsNewTool = false
@@ -110,35 +110,49 @@ struct ToolConnectionChooser<Extras: View>: View {
     let controller: ToolConnectionsController
     @Binding var selectedIDs: Set<UUID>
     @Binding var search: String
-    @ViewBuilder var extras: (String) -> Extras
+    var extras: (String) -> Extras?
     let onNewTool: () -> Void
+
+    private var available: [ToolConnection] {
+        controller.registry.connections.filter {
+            !selectedIDs.contains($0.id) && (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search))
+        }
+    }
+
+    private var emptyMessage: String {
+        if controller.registry.connections.isEmpty && search.isEmpty { return "No saved connections. Choose New to add one." }
+        return search.isEmpty ? "All connections added" : "No matching connections"
+    }
 
     var body: some View {
         VStack(spacing: 10) {
             TextField("Search connections", text: $search).textFieldStyle(.roundedBorder).autocorrectionDisabled()
-            ScrollView {
-                LazyVStack(spacing: 4) {
-                    extras(search)
-                    ForEach(controller.registry.connections.filter {
-                        !selectedIDs.contains($0.id) && (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search))
-                    }) { connection in
-                        Button { selectedIDs.insert(connection.id) } label: {
-                            HStack(spacing: 10) {
-                                ToolConnectionIcon(connection: connection, size: 28)
-                                VStack(alignment: .leading) {
-                                    HStack {
-                                        Text(connection.name).foregroundStyle(Color.primary)
-                                        ToolConnectionMaturityBadge(connection: connection)
+            let extraChoices = extras(search)
+            if available.isEmpty && extraChoices == nil {
+                Text(emptyMessage)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 4) {
+                        extraChoices
+                        ForEach(available) { connection in
+                            Button { selectedIDs.insert(connection.id) } label: {
+                                HStack(spacing: 10) {
+                                    ToolConnectionIcon(connection: connection, size: 28)
+                                    VStack(alignment: .leading) {
+                                        HStack {
+                                            Text(connection.name).foregroundStyle(Color.primary)
+                                            ToolConnectionMaturityBadge(connection: connection)
+                                        }
+                                        Text(connection.description).font(.caption).foregroundStyle(Color.secondary).lineLimit(1)
                                     }
-                                    Text(connection.description).font(.caption).foregroundStyle(Color.secondary).lineLimit(1)
-                                }
-                                Spacer()
-                                Image(systemName: "plus.circle.fill").foregroundStyle(Color.accentColor)
-                            }.padding(8).contentShape(Rectangle())
-                        }.buttonStyle(.plain)
-                    }
-                    if controller.registry.connections.isEmpty {
-                        Text("No saved connections. Choose New to add one.").foregroundStyle(.secondary).padding()
+                                    Spacer()
+                                    Image(systemName: "plus.circle.fill").foregroundStyle(Color.accentColor)
+                                }.padding(8).contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                        }
                     }
                 }
             }
@@ -153,6 +167,6 @@ struct ToolConnectionChooser<Extras: View>: View {
 extension ToolAssignmentList where Rows == EmptyView, Extras == EmptyView {
     /// Saved connections only.
     init(controller: ToolConnectionsController, selectedIDs: Binding<Set<UUID>>, member: String) {
-        self.init(controller: controller, selectedIDs: selectedIDs, member: member, extraRows: { EmptyView() }, chooserExtras: { _ in EmptyView() })
+        self.init(controller: controller, selectedIDs: selectedIDs, member: member, extraRows: { EmptyView() }, chooserExtras: { _ in nil })
     }
 }
