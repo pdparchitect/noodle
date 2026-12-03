@@ -350,12 +350,12 @@ public actor ToolConnectionService {
 
     /// Keys for the connection's role in `account`, got again five minutes before they expire. An account where the
     /// person has no such role says which roles they do have there.
-    private func awsKeys(_ connection: ToolConnection, account: String, epoch: Int, deadline: Date) async throws -> ConnectionAWSKey {
+    private func awsKeys(_ connection: ToolConnection, account: String, epoch: Int, deadline: Date, fresh: Bool = false) async throws -> ConnectionAWSKey {
         guard let role = connection.awsIdentityCenter?.role else { throw ToolConnectionServiceError.signInRequired }
         guard account.count == 12, account.allSatisfy({ $0.isASCII && $0.isNumber }) else {
             throw ToolConnectionError.message("Name the AWS account by its 12-digit ID.")
         }
-        if let key = awsRoleKeys[connection.id]?[account], (key.expiresAt ?? .distantPast) > Date().addingTimeInterval(300) { return key }
+        if !fresh, let key = awsRoleKeys[connection.id]?[account], (key.expiresAt ?? .distantPast) > Date().addingTimeInterval(300) { return key }
         let (session, token) = try await awsSession(connection, epoch: epoch, deadline: deadline)
         do {
             let key = try await identityCenter.keys(region: session.region, accessToken: token, account: account, role: role)
@@ -601,7 +601,7 @@ public actor ToolConnectionService {
         }
     }
 
-    public func perform(_ request: MCPBridgeRequest, connection: ToolConnection,
+    public func perform(_ request: MCPBridgeRequest, connection: ToolConnection, workspace: URL? = nil,
                         authorized: @escaping @Sendable () async -> Bool = { true }) async throws -> Data {
         // Every call asks, so a connection the organisation blocks stops at once, whoever calls.
         guard Organisation.allows(Organisation.action(for: connection)) else { throw ToolConnectionServiceError.notAllowed }
@@ -619,7 +619,7 @@ public actor ToolConnectionService {
             guard Date() < request.expiresAt else { throw ToolConnectionServiceError.timedOut }
             guard await authorized() else { throw ToolConnectionServiceError.revoked }
             try self.checkActive(connection.id, epoch: epoch, deadline: deadline)
-            return try await self.execute(request, connection: connection, epoch: epoch, deadline: deadline, authorized: authorized)
+            return try await self.execute(request, connection: connection, epoch: epoch, deadline: deadline, workspace: workspace, authorized: authorized)
         }
         queues[connection.id] = task
         queueTickets[connection.id] = ticket
@@ -672,13 +672,13 @@ public actor ToolConnectionService {
 
     /// The header that proves who the connection is: its token as saved, or an OAuth access token,
     /// renewed first when it is about to expire.
-    private func authorization(for connection: ToolConnection, epoch: Int, deadline: Date) async throws -> ConnectionAuthorization {
+    private func authorization(for connection: ToolConnection, epoch: Int, deadline: Date, fresh: Bool = false) async throws -> ConnectionAuthorization {
         if let center = connection.awsIdentityCenter {
             // Signed out shows at once, before an adapter names an account.
             _ = try await awsSession(connection, epoch: epoch, deadline: deadline)
             return .awsOrganisation(AWSOrganisation(region: center.region,
                 accounts: { try await self.awsAccounts(connection, epoch: epoch, deadline: deadline) },
-                keys: { try await self.awsKeys(connection, account: $0, epoch: epoch, deadline: deadline) },
+                keys: { try await self.awsKeys(connection, account: $0, epoch: epoch, deadline: deadline, fresh: $1) },
                 roles: { try await self.awsRoles(connection, account: $0, epoch: epoch, deadline: deadline) }))
         }
         if let parameter = connection.tokenParameter {
@@ -709,8 +709,8 @@ public actor ToolConnectionService {
         if let exchange = connection.clientCredentials {
             guard var secret = try clients.load(connection.id), secret.endpoint == connection.endpoint,
                   secret.tokenEndpoint == exchange.tokenEndpoint else { throw ToolConnectionServiceError.signInRequired }
-            if secret.accessToken == nil || (secret.expiresAt ?? .distantPast) < Date().addingTimeInterval(60) {
-                secret = try await oauth.clientToken(secret, scope: exchange.scope, parameters: exchange.parameters)
+            if fresh || secret.accessToken == nil || (secret.expiresAt ?? .distantPast) < Date().addingTimeInterval(60) {
+                secret = try await oauth.clientToken(secret, scope: exchange.scope, parameters: exchange.parameters, requireExpiry: fresh)
                 try checkActive(connection.id, epoch: epoch, deadline: deadline)
                 try clients.save(secret, id: connection.id)
             }
@@ -722,7 +722,7 @@ public actor ToolConnectionService {
         try Self.requireOwnServer(connection)
         let oauthConfiguration = Self.oauthConfiguration(for: connection, bundleIdentifier: bundleIdentifier)
         try oauth.validateConfiguration(stored, configuration: oauthConfiguration)
-        if (stored.expiresAt ?? .distantPast) < Date().addingTimeInterval(60) {
+        if fresh || (stored.expiresAt ?? .distantPast) < Date().addingTimeInterval(60) {
             do {
                 stored = try await oauth.refresh(stored, configuration: oauthConfiguration)
                 try checkActive(connection.id, epoch: epoch, deadline: deadline)
@@ -740,6 +740,28 @@ public actor ToolConnectionService {
         // A Google sign-in is good for every googleapis.com service its scopes allow.
         if oauthConfiguration?.issuer.host == "accounts.google.com" { return .google(token) }
         return .header("Authorization", "Bearer " + token)
+    }
+
+    /// Authentication primitive for native adapter operations. It returns only a fresh expiring access token;
+    /// the adapter decides whether to offer such an operation and how to use or store its result.
+    private func freshAccessToken(for connection: ToolConnection, epoch: Int, deadline: Date) async throws -> (token: String, expiresAt: Date, scope: String?) {
+        guard !connection.usesToken, connection.awsIdentityCenter == nil else {
+            throw ToolConnectionError.message("This connection does not use renewable OAuth authentication.")
+        }
+        _ = try await authorization(for: connection, epoch: epoch, deadline: deadline, fresh: true)
+        let token: String?, expiry: Date?, scope: String?
+        if let exchange = connection.clientCredentials {
+            let stored = try clients.load(connection.id)
+            token = stored?.accessToken; expiry = stored?.expiresAt; scope = exchange.scope
+        } else {
+            let stored = try credentials.load(connection.id)
+            token = stored?.accessToken; expiry = stored?.expiresAt; scope = stored?.scope
+        }
+        try checkActive(connection.id, epoch: epoch, deadline: deadline)
+        guard let token, !token.isEmpty, let expiry, expiry > Date(), expiry < .distantFuture else {
+            throw ToolConnectionServiceError.invalidMetadata
+        }
+        return (token, expiry, scope)
     }
 
     /// Whether the connection's catalogue entry makes its token from a Duo key pair, which signs requests instead.
@@ -781,7 +803,7 @@ public actor ToolConnectionService {
     /// A connection the app's adapter answers: its tools and calls come from the adapter, which reaches the
     /// service with the connection's credentials, if it has any.
     private func adapt(_ request: MCPBridgeRequest, adapter name: String, connection: ToolConnection, epoch: Int,
-                       deadline: Date, authorized: @escaping @Sendable () async -> Bool) async throws -> Data {
+                       deadline: Date, workspace: URL?, authorized: @escaping @Sendable () async -> Bool) async throws -> Data {
         guard let adapter = adapters[name] else {
             throw ToolConnectionError.message("\(ProductIdentity.current.name) cannot serve this connection.")
         }
@@ -805,6 +827,13 @@ public actor ToolConnectionService {
             try checkActive(connection.id, epoch: epoch, deadline: deadline)
             guard let tool = request.tool, !tool.isEmpty else { throw ToolConnectionServiceError.invalidMetadata }
             let access = ToolConnectionAccess(endpoint: connection.endpoint, authorization: authorization, gate: gate(for: connection),
+                                              workspace: workspace, authorize: {
+                                                  guard await authorized() else { return false }
+                                                  return (try? await self.checkActive(connection.id, epoch: epoch, deadline: deadline)) != nil
+                                              }, refreshAccessToken: {
+                                                  guard await authorized() else { throw ToolConnectionServiceError.revoked }
+                                                  return try await self.freshAccessToken(for: connection, epoch: epoch, deadline: deadline)
+                                              },
                                               configuration: httpConfiguration)
             return try await adapter.call(tool, arguments: request.arguments ?? Data("{}".utf8), connection: connection, access: access)
         case .resources:
@@ -826,13 +855,13 @@ public actor ToolConnectionService {
         }
     }
 
-    private func execute(_ request: MCPBridgeRequest, connection: ToolConnection, epoch: Int, deadline: Date,
+    private func execute(_ request: MCPBridgeRequest, connection: ToolConnection, epoch: Int, deadline: Date, workspace: URL? = nil,
                          authorized: @escaping @Sendable () async -> Bool) async throws -> Data {
         if let name = connection.adapter {
             // Only known adapter operation names are logged. Unknown names came from a caller.
             let operation = request.action == .call ? "call" : request.action.rawValue
             return try await diagnoseAdapter(connection, operation: operation) {
-                try await adapt(request, adapter: name, connection: connection, epoch: epoch, deadline: deadline, authorized: authorized)
+                try await adapt(request, adapter: name, connection: connection, epoch: epoch, deadline: deadline, workspace: workspace, authorized: authorized)
             }
         }
         // An open server is sent no authorization at all.

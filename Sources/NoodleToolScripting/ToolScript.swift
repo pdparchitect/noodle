@@ -53,21 +53,21 @@ public enum ToolScript {
             do {
                 if let terminalError { throw terminalError }
                 guard calls < maxCalls else {
-                    let error = failure("MCP script exceeds its \(maxCalls)-call limit.")
+                    let error = failure("Tool script exceeds its \(maxCalls)-call limit.")
                     terminalError = error
                     throw error
                 }
                 guard json.utf8.count <= MCPBridgeFiles.maxRequestBytes + 8192,
                       let fields = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any],
                       let name = fields["action"] as? String else {
-                    throw failure("Invalid or oversized MCP script request.")
+                    throw failure("Invalid or oversized Tool script request.")
                 }
                 if name == "providers" {
                     calls += 1
                     return try envelope(["value": try JSONSerialization.jsonObject(with: perform(.providers))])
                 }
                 guard let action = MCPBridgeAction(rawValue: name), let provider = fields["provider"] as? String else {
-                    throw failure("Invalid or oversized MCP script request.")
+                    throw failure("Invalid or oversized Tool script request.")
                 }
                 let arguments: Data?
                 if action == .call {
@@ -84,18 +84,18 @@ public enum ToolScript {
                 // File metadata may make its returned JSON slightly larger.
                 let object = try JSONSerialization.jsonObject(with: result)
                 if (object as? [String: Any])?["isError"] as? Bool == true {
-                    return try envelope(["error": "MCP tool returned an error. See error.result for the full result.", "result": object])
+                    return try envelope(["error": "Tool returned an error. See error.result for the full result.", "result": object])
                 }
                 return try envelope(["value": object])
             } catch {
-                return (try? envelope(["error": error.localizedDescription])) ?? "{\"error\":\"MCP script request failed.\"}"
+                return (try? envelope(["error": error.localizedDescription])) ?? "{\"error\":\"Tool script request failed.\"}"
             }
         }
         let write: @convention(block) (String, Bool) -> String = { text, diagnostic in
             do {
                 if let terminalError { throw terminalError }
                 guard text.utf8.count < maxOutputBytes - outputBytes else {
-                    throw failure("MCP script output exceeds \(maxOutputBytes) bytes.")
+                    throw failure("Tool script output exceeds \(maxOutputBytes) bytes.")
                 }
                 let data = Data((text + "\n").utf8)
                 outputBytes += data.count
@@ -130,7 +130,7 @@ public enum ToolScript {
             throw failure(message + "\n" + location)
         }
         if let promise, result?.isInstance(of: promise) == true {
-            throw failure("MCP scripts are synchronous; do not return a Promise or use async workflows.")
+            throw failure("Tool scripts are synchronous; do not return a Promise or use async workflows.")
         }
     }
 

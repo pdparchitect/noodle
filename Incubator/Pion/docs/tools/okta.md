@@ -12,7 +12,7 @@ Pion has two Okta tools, each added per org with a sign-in of its own:
   [System Log](https://developer.okta.com/docs/reference/api/system-log/), and,
   to audit how the org is set up, its sign-on, MFA and password policies. It
   wakes the agents it is assigned to when the System Log shows the org being
-  handed over or its defences weakened. It only reads.
+  handed over or its defences weakened. Its investigation operations only read.
 - **Okta Containment** acts on the same org to contain an account: it suspends
   or deactivates a user, ends their sessions and OAuth tokens, resets or
   removes their sign-in factors, expires their password, removes them from a
@@ -69,6 +69,19 @@ domain is a domain name alone, with no scheme, port or path. Okta pages its
 listings with a link to the next page. Pion follows that link only when it is on
 the same domain and at the same path, and takes only Okta's cursor from it, so
 a listing never leads anywhere else.
+
+## Optional temporary credentials
+
+Both Okta tools offer `temporary-credentials`. With your sidebar approval,
+Pion obtains a fresh access token from the connected admin's renewable sign-in
+and saves it privately for direct API calls. The app's granted Okta API scopes
+and the admin's roles remain the authority for those calls.
+
+Keep the scopes and roles limited for each connected Okta account. This
+renewal needs no extra token-creation permission; it does not create a separate
+Okta API token or another admin. Direct scripts bypass Pion's operation list
+and request checks. There is no separate Pion minting switch: decline the
+request to keep the investigation within the adapter.
 
 ## Setting it up with least access
 

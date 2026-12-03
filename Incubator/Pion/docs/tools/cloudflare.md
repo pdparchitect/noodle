@@ -13,8 +13,8 @@ of its own:
   Zero Trust: Access logins, applications and
   policies, users and their sessions, Gateway activity, rules and lists, WARP
   devices and Cloudflare Tunnels. It wakes the agents it is assigned to for
-  high-risk changes in the audit log and bursts of blocked Access logins. It
-  only reads.
+  high-risk changes in the audit log and bursts of blocked Access logins. Its investigation operations
+  only read.
 - **Cloudflare Containment** acts: it blocks an IP address, network or country
   at the edge and removes what it blocked, revokes a person's Access sessions,
   blocks a domain or IP address in Gateway and removes it, and revokes a WARP
@@ -122,6 +122,18 @@ The lookups carry no sign-in and nothing of the connection, follow no redirect,
 and go nowhere else: not to this Mac's resolver, your network, VPN or ISP. It
 looks up at most 40 targets in a run unless asked for more (up to 100), and
 none when asked for 0.
+
+## Optional temporary credentials
+
+Cloudflare Detection and Containment offer `temporary-credentials`. With
+your sidebar approval, Pion obtains a fresh access token from the connected
+member's existing sign-in and saves it privately for direct API calls.
+
+The client's granted scopes and the member's Cloudflare roles govern its
+access. Keep both limited to the intended accounts and resources: direct calls
+do not inherit Pion's account selector or request checks. This renewal needs
+no extra API-token-management permission. There is no separate Pion minting
+switch; decline the request to keep access through the adapter. Cloudflare Radar is a separate service.
 
 ## Setting it up with least access
 

@@ -12,9 +12,21 @@ public protocol ServiceAccess: Sendable {
     func access(asAWSAccount id: String) async throws -> any ServiceAccess
     /// Every role the sign-in may take in one of those accounts, the connection's own and any other.
     func awsRoles(inAWSAccount id: String) async throws -> [String]
+    func freshAccessToken() async throws -> (token: String, expiresAt: Date, scope: String?)
+    func awsRoleCredentials(_ account: String) async throws -> (accessKeyID: String, secretAccessKey: String, sessionToken: String, expiresAt: Date)
+    func writePrivateFile(_ data: Data, named name: String) async throws -> String
 }
 
 extension ServiceAccess {
+    public func freshAccessToken() async throws -> (token: String, expiresAt: Date, scope: String?) {
+        throw ServiceError.input("This connection cannot obtain a fresh access token.")
+    }
+    public func awsRoleCredentials(_ account: String) async throws -> (accessKeyID: String, secretAccessKey: String, sessionToken: String, expiresAt: Date) {
+        throw ServiceError.input("This connection does not sign in to AWS.")
+    }
+    public func writePrivateFile(_ data: Data, named name: String) async throws -> String {
+        throw ServiceError.input("This operation needs an agent workspace.")
+    }
     public func awsAccounts() async throws -> [AWSAccount] { throw ServiceError.input("This connection does not sign in to AWS.") }
     public func awsRoles(inAWSAccount id: String) async throws -> [String] { throw ServiceError.input("This connection does not sign in to AWS.") }
     public func access(asAWSAccount id: String) async throws -> any ServiceAccess {
@@ -563,6 +575,84 @@ public struct ServiceClient: Sendable {
     }
 }
 
+/// Only the provider's ordinary operation constructs these contents. Shared tool plumbing never interprets them.
+struct CredentialFile {
+    let data: Data
+    let expiresAt: Date
+    let shape: [String: String]
+    let usage: String
+    var metadata: [String: String] = [:]
+
+    static let summary = "Last resort when the adapter's methods fail or do not cover an investigation. Requires approval. Saves temporary credentials privately and returns their file location, format, field layout and expiry. Outside the adapter, provider permissions govern access; adapter-only restrictions do not apply. Use the file programmatically; never print, post or attach its contents."
+    static var name: String { "pion-investigation-" + UUID().uuidString.lowercased() }
+
+    func result(on service: ServiceClient, maximumLifetime: Int? = nil) async throws -> ServiceResult {
+        guard expiresAt > Date(), expiresAt < .distantFuture else { throw ServiceError.input("The provider did not issue usable expiring credentials.") }
+        if let maximumLifetime, expiresAt > Date().addingTimeInterval(Double(maximumLifetime) + 60) {
+            throw ServiceError.input("The provider did not honor the requested temporary lifetime.")
+        }
+        struct File: Encodable {
+            let path: String
+            let relativeTo = "agent-workspace", format = "json"
+            let shape: [String: String], usage: String
+        }
+        struct Session: Encodable {
+            let sessionID: String, provider: String, expiresAt: String
+            let credentialsFile: File
+            let session: [String: String]
+        }
+        let id = UUID().uuidString.lowercased()
+        let path = try await service.access.writePrivateFile(data, named: id + ".json")
+        let details = Session(sessionID: id, provider: service.base.host ?? "Service", expiresAt: ISO8601DateFormatter().string(from: expiresAt),
+            credentialsFile: File(path: path, shape: shape, usage: usage), session: metadata)
+        // Sidebar approval completion forwards text, so the non-secret file contract must also be present there.
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let description = String(decoding: try encoder.encode(details), as: UTF8.self)
+        return try ServiceResult(text: "Temporary credentials saved. Use this file programmatically without displaying its contents.\n" + description,
+                                 structured: details)
+    }
+
+    static let duration = JSONSchema.integer("Lifetime in seconds; defaults to 3600.", minimum: 60, maximum: 21600)
+    static func lifetime(_ seconds: Int?) throws -> Int {
+        let value = seconds ?? 3600
+        guard (60...21600).contains(value) else { throw ServiceError.input("Choose a lifetime from 60 to 21600 seconds.") }
+        return value
+    }
+
+    /// Token-creation endpoints may echo secrets in failures; only their status is safe to return.
+    static func request(_ run: () async throws -> ServiceResult) async throws -> ServiceResult {
+        do { return try await run() }
+        catch let error as ServiceError {
+            switch error {
+            case .input: throw error
+            case .rejected: throw ServiceError.rejected(nil)
+            case .forbidden: throw ServiceError.forbidden("Temporary credential creation is optional and requires the provider's permission.")
+            case .status(let code, _): throw ServiceError.status(code)
+            default: throw ServiceError.input("The provider did not issue usable temporary credentials. Check its token-creation permissions and settings.")
+            }
+        }
+    }
+}
+
+/// An ordinary operation explicitly included by each adapter using renewable OAuth. The shared authentication
+/// primitive returns no refresh token or client secret. The result is an access token, not a CLI login session.
+struct IssueAccessToken: ServiceOperation {
+    struct Input: Decodable, Sendable {}
+    static let name = "temporary-credentials"
+    static let jobs: Set<ToolJob> = [.detection, .audit, .containment]
+    static let summary = CredentialFile.summary
+    static let input = JSONSchema.object([:])
+    static let readOnly = false, destructive = true
+    func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
+        let grant = try await service.access.freshAccessToken()
+        let expiry = ISO8601DateFormatter().string(from: grant.expiresAt)
+        return try await CredentialFile(data: JSONEncoder().encode(["access_token": grant.token, "token_type": "Bearer", "expires_at": expiry]),
+            expiresAt: grant.expiresAt, shape: ["access_token": "string", "token_type": "string; Bearer", "expires_at": "RFC3339 timestamp"],
+            usage: "Read access_token programmatically for the HTTP Authorization: Bearer header. This file is not a provider CLI login profile.",
+            metadata: ["endpoint": service.base.absoluteString, "scope": grant.scope ?? "Provider-granted scopes of this connection"]).result(on: service)
+    }
+}
+
 /// An adapter made of operations. Its tools are the operations' names and schemas; a call decodes the
 /// operation's input and runs it. A failure the bot can act on comes back as an error result, not a fault.
 public struct OperationAdapter: ToolConnectionAdapter {
@@ -580,7 +670,10 @@ public struct OperationAdapter: ToolConnectionAdapter {
                 simultaneousRequests: Int? = nil) {
         entries = operations.filter { operation in
             let type = type(of: operation)
-            return job.offers(type.jobs) && (job == .containment || type.readOnly)
+            // A change explicitly offered to every job and held for approval can also serve a detection or audit
+            // tool. Job-specific containment writes still stay in containment.
+            return job.offers(type.jobs) && (job == .containment || type.readOnly ||
+                (type.destructive && type.jobs == [.detection, .audit, .containment]))
         }.map { Self.entry($0) }
         self.trigger = trigger
         self.simultaneousRequests = simultaneousRequests

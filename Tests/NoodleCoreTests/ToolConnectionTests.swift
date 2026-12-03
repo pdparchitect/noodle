@@ -2,6 +2,29 @@ import XCTest
 @testable import NoodleCore
 
 final class ToolConnectionTests: XCTestCase {
+    func testNativeConnectionGuidanceUsesTheCLIWithoutProtocolOrHarnessSetupInstructions() throws {
+        let record = try ToolConnection(name: "Native adapter", endpoint: URL(string: "https://api.example.com")!, adapter: "fixture")
+        let skill = generatedSkill(record)
+        XCTAssertTrue(skill.contains("messenger tool \(record.skillName)"))
+        XCTAssertTrue(skill.contains("tools.call(provider, name, input)"))
+        XCTAssertTrue(skill.contains("structuredContent"))
+        XCTAssertTrue(skill.contains("isError"))
+        for phrase in ["native MCP support", "MCP content", "MCP JSON", "global mcp", "Do not launch login flows"] {
+            XCTAssertFalse(skill.contains(phrase), phrase)
+        }
+    }
+
+    func testToolCommandGuidanceDescribesProviderCallsWithoutTransportTerminology() {
+        let guidance = MessengerCommandKind.tool.guidance
+        XCTAssertTrue(guidance.contains("tools.provider(name)"))
+        XCTAssertTrue(guidance.contains("tools.call(provider, name, input = {})"))
+        XCTAssertFalse(guidance.contains("MCP-style"))
+        XCTAssertFalse(guidance.contains("MCP tool results"))
+        XCTAssertFalse(guidance.contains("global mcp"))
+        XCTAssertFalse(guidance.contains("macOS JavaScriptCore"))
+        XCTAssertFalse(MessengerCommandKind.listApprovals.guidance.contains("server marks"))
+    }
+
     private let endpoint = URL(string: "https://mcp.notion.com/mcp")!
     func testSameURLAndNameStillHaveIndependentIdentitiesAndSkills() throws {
         let personal = try ToolConnection(name: "Notion", endpoint: endpoint)
@@ -84,7 +107,7 @@ final class ToolConnectionTests: XCTestCase {
         XCTAssertTrue(skill.contains("messenger tool \(record.skillName) TOOL"))
         XCTAssertTrue(skill.contains("messenger tool \(record.skillName) --run FILE"))
         XCTAssertFalse(skill.contains("mcpshim"))
-        XCTAssertTrue(skill.contains("mcp.call(name, input = {})"))
+        XCTAssertTrue(skill.contains("tools.provider(name)"))
         XCTAssertTrue(skill.contains("tools.call(provider, name, input)"), "a connection's script can reach every other tool")
         // The scripting API is described once, by the command every skill shares.
         XCTAssertTrue(MessengerCommandKind.tool.guidance.contains("error.result"))

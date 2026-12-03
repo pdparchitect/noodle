@@ -84,7 +84,7 @@ final class CrowdStrikeContainmentTests: XCTestCase {
         for name in ["host", "action-status", "check-access"] {
             XCTAssertEqual((try tool(name)["annotations"] as? [String: Any])?["readOnlyHint"] as? Bool, true, name)
         }
-        XCTAssertEqual(tools.count, recovery.count + 4)
+        XCTAssertEqual(tools.count, recovery.count + 5)
         XCTAssertFalse(tools.contains { ["script", "run-command", "delete", "quarantine"].contains(where: ($0["name"] as? String ?? "").contains) },
                        "no free-form command, script, deletion or quarantine")
     }

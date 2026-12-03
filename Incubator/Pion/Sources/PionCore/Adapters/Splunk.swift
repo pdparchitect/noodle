@@ -29,7 +29,42 @@ public enum Splunk {
         "Copy the token and paste it here. For the address, give the host only, such as `acme.splunkcloud.com`. Then ask an agent to run check-access.",
     ]
 
-    public static let adapter = OperationAdapter(operations: [Search(), CheckAccess()])
+    struct IssueCredentials: ServiceOperation {
+        struct Input: Decodable, Sendable { let durationSeconds: Int? }
+        static let name = "temporary-credentials"
+        static let jobs: Set<ToolJob> = [.detection, .audit, .containment]
+        static let summary = CredentialFile.summary + " Creates an ephemeral token for the authenticated Splunk user."
+        static let input = JSONSchema.object(["durationSeconds": CredentialFile.duration])
+        static let readOnly = false, destructive = true
+        private struct Envelope<Content: Decodable>: Decodable {
+            struct Entry: Decodable { let content: Content }
+            let entry: [Entry]
+        }
+        func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
+            let duration = try CredentialFile.lifetime(input.durationSeconds)
+            return try await CredentialFile.request {
+                struct User: Decodable { let username: String }
+                struct Token: Decodable { let token: String }
+                let context = try await service.get(["authentication", "current-context"], query: ["output_mode": "json"], as: Envelope<User>.self)
+                guard let user = context.entry.first?.content.username, !user.isEmpty else { throw ServiceError.unreadable }
+                let answer = try await service.postForm(["authorization", "tokens"], form: ["name": user, "audience": CredentialFile.name,
+                    "type": "ephemeral", "expires_on": "+\(duration)s", "output_mode": "json"], as: Envelope<Token>.self)
+                guard let token = answer.entry.first?.content.token else { throw ServiceError.unreadable }
+                // Read the provider response's JWT expiry only for lifetime reporting, never as authorization.
+                let pieces = token.split(separator: ".", omittingEmptySubsequences: false)
+                guard pieces.count == 3 else { throw ServiceError.unreadable }
+                var encoded = String(pieces[1]).replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+                encoded += String(repeating: "=", count: (4 - encoded.count % 4) % 4)
+                guard let data = Data(base64Encoded: encoded), let claims = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let expiry = claims["exp"] as? Double, expiry.isFinite else { throw ServiceError.unreadable }
+                return try await CredentialFile(data: JSONEncoder().encode(["token": token]), expiresAt: Date(timeIntervalSince1970: expiry),
+                    shape: ["token": "string; JWT"], usage: "Use token programmatically as the Splunk HTTP Authorization: Bearer token.",
+                    metadata: ["username": user, "type": "ephemeral"]).result(on: service, maximumLifetime: duration)
+            }
+        }
+    }
+
+    public static let adapter = OperationAdapter(operations: [IssueCredentials(), Search(), CheckAccess()])
 
     /// SPL commands that change data or reach out, which a read-only search never needs: summaryindex is collect by
     /// another name, DB Connect's dbxquery can run any SQL and dbxoutput writes, map and savedsearch run searches Pion

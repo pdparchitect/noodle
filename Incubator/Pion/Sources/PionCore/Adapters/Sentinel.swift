@@ -43,7 +43,7 @@ public enum Sentinel {
         "Give the **Directory (tenant) ID** and the app's **Application (client) ID** from its **Overview**, and the **Workspace ID** from the workspace's **Overview**. Choose **Add & Connect** and sign in as that admin. Then ask an agent to run check-access.",
     ]
 
-    public static let adapter = OperationAdapter(operations: [Query(), CheckAccess()], trigger: HighIncidents())
+    public static let adapter = OperationAdapter(operations: [IssueAccessToken(), Query(), CheckAccess()], trigger: HighIncidents())
 
     /// What to change when the query API refused, from what it said; nil for any other failure.
     static func fix(for error: Error) -> String? {

@@ -75,7 +75,10 @@ final class CloudflareTests: XCTestCase {
         XCTAssertTrue(Cloudflare.auditScopes.allSatisfy { setup.contains("`\($0)`") }, "the setup adds every scope asked for: \(setup)")
         let listed = try JSONSerialization.jsonObject(with: try await Cloudflare.adapter.tools(for: cloudflare)) as! [String: Any]
         for tool in try XCTUnwrap(listed["tools"] as? [[String: Any]]) {
-            XCTAssertEqual((tool["annotations"] as? [String: Any])?["readOnlyHint"] as? Bool, true, "\(tool["name"] ?? "")")
+            if tool["name"] as? String == "temporary-credentials" {
+                XCTAssertEqual((tool["annotations"] as? [String: Any])?["readOnlyHint"] as? Bool, false)
+                XCTAssertEqual((tool["annotations"] as? [String: Any])?["destructiveHint"] as? Bool, true)
+            } else { XCTAssertEqual((tool["annotations"] as? [String: Any])?["readOnlyHint"] as? Bool, true, "\(tool["name"] ?? "")") }
         }
     }
 

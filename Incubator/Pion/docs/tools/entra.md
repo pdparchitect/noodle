@@ -15,7 +15,7 @@ its own:
   which sign-in methods are allowed, and security defaults. It wakes the agents it is assigned to when the audit log shows the
   tenant being handed over, a way back in being opened or its defences
   weakened, and when Identity Protection rates a user or a sign-in at high
-  risk. It only reads.
+  risk. Its investigation operations only read.
 - **Microsoft Entra ID Containment** acts on the same tenant to contain an
   account: it disables or restores a user's sign-in, revokes their sessions,
   deletes their sign-in methods, removes their directory roles, removes a
@@ -104,6 +104,19 @@ another. Graph pages its listings with a link to
 the next page. Pion follows that link only on `graph.microsoft.com` at the same
 path, and takes only its `$skiptoken`, asking again with its own query, so a
 listing never leads anywhere else.
+
+## Optional temporary credentials
+
+Both Entra tools offer `temporary-credentials`. With your sidebar approval,
+Pion obtains a fresh Microsoft Graph access token for the connected admin and
+saves it privately for direct API calls. The app's delegated permissions and
+the admin's directory roles govern its authority.
+
+No additional token-creation permission is needed for this renewal. Keep each
+app and admin limited to its intended job. A direct script does not inherit
+Pion's operation list or input checks. There is no separate Pion minting switch;
+decline the request to keep access through the adapter. The token does not
+create a new admin identity or automatically sign a command-line tool in.
 
 ## Setting it up with least access
 

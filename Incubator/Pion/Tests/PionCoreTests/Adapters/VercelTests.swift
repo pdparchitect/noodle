@@ -5,6 +5,49 @@ import NoodleToolConnections
 import XCTest
 
 final class VercelTests: XCTestCase {
+    func testAProviderMustHonorTheRequestedTemporaryLifetime() async throws {
+        let connection = try Vercel.preset.makeConnection(name: "Vercel", values: ["team": "team_example"])
+        let service = FakeService()
+        service.answers["/v3/user/tokens"] = (200, #"{"bearerToken":"child-vercel-secret","token":{"id":"token-child","expiresAt":4102444800000}}"#)
+        do {
+            _ = try await issueCredentials(connection, input: #"{"durationSeconds":3600}"#, on: service)
+            XCTFail("Do not hand off a token whose reported expiry ignores the requested lifetime.")
+        } catch {
+            XCTAssertFalse(error.localizedDescription.contains("child-vercel-secret"))
+        }
+    }
+
+    func testVercelCreatesAnExpiringTokenInEitherMode() async throws {
+        for preset in [Vercel.preset, Vercel.containment] {
+            let connection = try preset.makeConnection(name: "Vercel", values: ["team": "team_example"])
+            let service = FakeService()
+            let expiration = (Date().addingTimeInterval(3600).timeIntervalSince1970 * 1000).rounded(.down)
+            service.answers["/v3/user/tokens"] = (200, #"{"bearerToken":"child-vercel-secret","token":{"id":"token-child","expiresAt":\#(expiration)}}"#)
+            let material = try await issueCredentials(connection, input: #"{"durationSeconds":3600}"#, on: service)
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(service.requests[0].httpBody)) as? [String: Any])
+            XCTAssertNotNil(body["expiresAt"])
+            XCTAssertEqual(queryItems(service.requests[0])["teamId"], "team_example")
+            XCTAssertEqual(material.expiresAt, ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: expiration / 1000)))
+            XCTAssertEqual(material.metadata["tokenID"] as? String, "token-child")
+        }
+    }
+
+    func testNeitherResultsNorProviderFailuresRevealCredentialValues() async throws {
+        let connection = try Vercel.preset.makeConnection(name: "Vercel", values: ["team": "team_example"])
+        let service = FakeService()
+        let expiry = (Date().addingTimeInterval(3600).timeIntervalSince1970 * 1000).rounded(.down)
+        service.answers["/v3/user/tokens"] = (200, #"{"bearerToken":"child-vercel-secret","token":{"id":"token-child","expiresAt":\#(expiry)}}"#)
+        let result = try await callTool(Vercel.adapter, "temporary-credentials", "{}", on: service, in: connection)
+        XCTAssertFalse(result.isError)
+        XCTAssertFalse(result.text.contains("child-vercel-secret"))
+        let structured = try JSONSerialization.data(withJSONObject: try XCTUnwrap(result.structured))
+        XCTAssertFalse(String(decoding: structured, as: UTF8.self).contains("child-vercel-secret"))
+        service.answers["/v3/user/tokens"] = (403, #"{"error":{"message":"child-vercel-secret"}}"#)
+        let failure = try await callTool(Vercel.adapter, "temporary-credentials", "{}", on: service, in: connection)
+        XCTAssertTrue(failure.isError)
+        XCTAssertFalse(failure.text.contains("child-vercel-secret"))
+    }
+
     static let team = "team_kestrel0123456789"
     static let project = "prj_web0123456789"
     private let vercel = try! Vercel.preset.makeConnection(name: "Vercel — Kestrel", values: ["team": VercelTests.team])
@@ -37,7 +80,10 @@ final class VercelTests: XCTestCase {
         XCTAssertTrue(setup.contains("**Pro Viewer**") && setup.contains("**Enterprise Viewer**"), setup)
         let listed = try JSONSerialization.jsonObject(with: try await Vercel.adapter.tools(for: vercel)) as! [String: Any]
         for tool in try XCTUnwrap(listed["tools"] as? [[String: Any]]) {
-            XCTAssertEqual((tool["annotations"] as? [String: Any])?["readOnlyHint"] as? Bool, true, "\(tool["name"] ?? "")")
+            if tool["name"] as? String == "temporary-credentials" {
+                XCTAssertEqual((tool["annotations"] as? [String: Any])?["readOnlyHint"] as? Bool, false)
+                XCTAssertEqual((tool["annotations"] as? [String: Any])?["destructiveHint"] as? Bool, true)
+            } else { XCTAssertEqual((tool["annotations"] as? [String: Any])?["readOnlyHint"] as? Bool, true, "\(tool["name"] ?? "")") }
         }
     }
 

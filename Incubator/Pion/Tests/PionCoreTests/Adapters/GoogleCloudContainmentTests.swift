@@ -98,7 +98,7 @@ final class GoogleCloudContainmentTests: XCTestCase {
             XCTAssertEqual(try hints(name)["destructiveHint"] as? Bool, false, name)
         }
         for name in ["operation-status", "check-access"] { XCTAssertEqual(try hints(name)["readOnlyHint"] as? Bool, true, name) }
-        XCTAssertEqual(tools.count, destructive.count + 3)
+        XCTAssertEqual(tools.count, destructive.count + 4)
         XCTAssertFalse(tools.contains { ($0["name"] as? String)?.contains("deny") == true }, "deny policies are left out")
     }
 

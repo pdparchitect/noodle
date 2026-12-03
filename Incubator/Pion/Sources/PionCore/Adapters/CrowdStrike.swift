@@ -38,8 +38,8 @@ public enum CrowdStrike {
         feed the watch could not read: security-events says why, so tell the champion and treat that feed's silence as \
         unknown. When a tool is refused or something you need seems missing, run check-access and tell the champion \
         exactly what it says to change. Silence is not proof: every result says when it stopped before reading \
-        everything or matched more than it kept. Record each finding as evidence, citing the host and alert. These \
-        tools only read: recommend containing a host or other responses to the champion, or use CrowdStrike Falcon \
+        everything or matched more than it kept. Record each finding as evidence, citing the host and alert. These investigation operations \
+        only read: recommend containing a host or other responses to the champion, or use CrowdStrike Falcon \
         Containment, with the host, why, and how to undo it.
         """,
         iconName: "crowdstrike",
@@ -85,6 +85,7 @@ public enum CrowdStrike {
 
     /// Every operation of both tools, each naming the jobs it serves; each tool offers those of its own job.
     static let operations: [any ServiceOperation] = [
+        IssueAccessToken(),
         Hosts(), HostDetails(), Alerts(), AlertDetails(), RTRSessions(), HostGroups(), ContainerImages(), Users(), PreventionPolicies(), Exclusions(),
         SecurityEvents(), CheckAccess(),
         ContainmentHost(), ActionStatus(), ContainHost(), LiftContainment(), BlockIOC(), UnblockIOC(), RTRKillProcess(), CloseAlert(),

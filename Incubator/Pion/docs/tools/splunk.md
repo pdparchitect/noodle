@@ -7,7 +7,7 @@ guides: [setup]
 The **Splunk** tool searches one Splunk deployment, Splunk Cloud Platform or
 Splunk Enterprise, with SPL. Agents use it to find the logs and events behind
 an incident: failed sign-ins from an address, what a host did around a time,
-which users a source touched. It only reads.
+which users a source touched. Its investigation operations only read.
 
 The quick steps are under **Setup Steps** in **Settings → Tools**. This guide
 explains them.
@@ -74,6 +74,22 @@ Then ask an agent to run **check-access**.
   the index and end with `head`, `stats` or `table` to keep results small.
   Each search counts against the role's limits like any other.
 - `check-access` says whose token it is and what it may search; see below.
+
+## Optional temporary credentials
+
+With your approval, an agent can create an ephemeral token for the connected
+Splunk user when the usual operations cannot complete an investigation. Token
+authentication must be enabled and the user's role needs `edit_tokens_own`.
+This is optional: leave it out of the usual search-only role unless you want
+this fallback. The new token keeps that user's access and lasts no more than
+six hours. See [Splunk's token-creation requirements](https://help.splunk.com/en/splunk-enterprise/administer/manage-users-and-security/9.4/authenticate-into-the-splunk-platform-with-tokens/create-authentication-tokens).
+
+Choose this separately for each connected Splunk user. Direct searches do not
+go through Pion's SPL checks; the user's roles must enforce the intended access.
+`check-access` will flag `edit_tokens_own` as extra access beyond the search-only
+baseline. Leave it out, or decline the request, when you want investigations to
+stay through the adapter. An issued token's expiry or provider revocation ends
+its use; removing its Pion assignment alone does not.
 
 ## When something does not work
 

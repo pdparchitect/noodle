@@ -20,8 +20,8 @@ Pion has two Google Workspace tools, each with its own sign-in:
   The Investigation's Audit Log records each request and how it was decided.
 
 They are separate so that the access to change accounts is given on purpose, to
-the agents you choose. An agent with only the detection tool has no way to ask for
-an action, and the detection sign-in never carries access that could change an
+the agents you choose. An agent with only the detection tool cannot request
+account-containment actions, and its sign-in never carries access that could change an
 account.
 
 The quick steps for each are under **Setup Steps** in **Settings → Tools**. This
@@ -290,6 +290,19 @@ its password and check its recovery details, 2-step verification and apps first.
 - **One client serves both tools.** Add the scopes of both to the same Google
   Cloud client and paste its Client ID into each tool. Each tool still signs in
   on its own, and can use a different admin account.
+
+## Optional temporary credentials
+
+Both Workspace tools offer `temporary-credentials`. With your sidebar
+approval, Pion obtains a fresh access token for the connected Google admin
+and saves it privately for direct API calls. Its granted permissions and the
+admin's Workspace roles remain the access limits.
+
+This uses the existing renewable sign-in and needs no extra token-creation
+permission. Direct scripts do not inherit Pion's operation list or request
+checks. Keep each tool's dedicated admin and app permissions minimal; decline
+the request to keep the investigation within the adapter. There is no separate
+Pion switch for this handoff, and it does not create a command-line login profile.
 
 ## When something does not work
 

@@ -95,7 +95,7 @@ final class OktaContainmentTests: XCTestCase {
         for name in ["user", "check-access"] {
             XCTAssertEqual((try tool(name)["annotations"] as? [String: Any])?["readOnlyHint"] as? Bool, true, name)
         }
-        XCTAssertEqual(tools.count, recovery.count + 2)
+        XCTAssertEqual(tools.count, recovery.count + 3)
         // Suspending and ending sessions stay apart, so each is approved for what it does.
         XCTAssertFalse(try (tool("suspend")["description"] as! String).contains("revoke"))
     }

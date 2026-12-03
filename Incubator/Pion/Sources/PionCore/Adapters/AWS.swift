@@ -49,8 +49,8 @@ public enum AWS {
         that feed's silence as unknown. When a tool is refused or something you need seems missing, run check-access \
         and tell the champion exactly what it says to change. Silence is not proof: every result names the account and \
         region it read, and says when it stopped before reading everything or matched more than it kept; report those \
-        gaps with what you found. Record each finding as evidence, citing the account, region and time window. These \
-        tools only read: recommend changes to the champion, or use AWS Containment.
+        gaps with what you found. Record each finding as evidence, citing the account, region and time window. These investigation operations \
+        only read: recommend changes to the champion, or use AWS Containment.
         """,
         iconName: "aws",
         configuration: .connection(.init(endpointTemplate: "https://amazonaws.com",
@@ -87,6 +87,7 @@ public enum AWS {
 
     /// Every operation of both tools, each naming the jobs it serves; each tool offers those of its own job.
     static let operations: [any ServiceOperation] = [
+        IssueCredentials(),
         Accounts(), Regions(), CloudTrailEvents(), GuardDutyFindings(), SecurityHubFindings(), AccessKey(), CredentialReport(), IAMAccess(),
         AccessAnalyzerFindings(), Instances(), FindResources(), OpenSecurityGroups(), LogsInsights(), ConfigHistory(), S3Exposure(), IdentityCenterAssignments(),
         CredentialHygiene(), InspectorFindings(), MacieFindings(), SecurityEvents(), CheckAccess(),
@@ -95,6 +96,25 @@ public enum AWS {
         BlockS3PublicAccess(), RestartLogging(), ArchiveGuardDutyFindings(), UnarchiveGuardDutyFindings(), GuardDutyFeedback(), SetFindingWorkflow(),
         CloseFindings(), ContainmentCheckAccess(),
     ]
+
+    /// Identity Center's configured role, requested fresh through the existing authentication mechanism.
+    struct IssueCredentials: ServiceOperation {
+        struct Input: Decodable, Sendable { let account: String }
+        static let name = "temporary-credentials"
+        static let jobs: Set<ToolJob> = [.detection, .audit, .containment]
+        static let summary = CredentialFile.summary + " Uses this connection's configured AWS role in the selected account."
+        static let input = JSONSchema.object(["account": .string("The 12-digit AWS account ID.")], required: ["account"])
+        static let readOnly = false, destructive = true
+        func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
+            let key = try await service.access.awsRoleCredentials(input.account)
+            let payload: [String: Any] = ["Version": 1, "AccessKeyId": key.accessKeyID, "SecretAccessKey": key.secretAccessKey,
+                "SessionToken": key.sessionToken, "Expiration": ISO8601DateFormatter().string(from: key.expiresAt)]
+            return try await CredentialFile(data: JSONSerialization.data(withJSONObject: payload), expiresAt: key.expiresAt,
+                shape: ["Version": "integer; 1", "AccessKeyId": "string", "SecretAccessKey": "string", "SessionToken": "string", "Expiration": "RFC3339 timestamp"],
+                usage: "AWS CLI credential_process JSON. Configure a profile's credential_process to read this file, or consume the fields programmatically.",
+                metadata: ["account": input.account]).result(on: service)
+        }
+    }
 
     public static let adapter = OperationAdapter(operations: operations, job: .detection, trigger: NewSecurityEvents(), simultaneousRequests: 8)
 

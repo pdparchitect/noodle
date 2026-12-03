@@ -4,6 +4,17 @@ import NoodleCore
 import XCTest
 
 final class GrafanaTests: XCTestCase {
+    func testGrafanaCreatesATokenWithAnExplicitLifetime() async throws {
+        let connection = try Grafana.server.makeConnection(name: "Grafana", values: ["address": "https://grafana.example.com"])
+        let service = FakeService()
+        service.answers["/api/serviceaccounts/7/tokens"] = (200, #"{"id":12,"name":"investigation","key":"child-grafana-secret"}"#)
+        let material = try await issueCredentials(connection, input: #"{"serviceAccount":7,"durationSeconds":3600}"#, on: service)
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(service.requests[0].httpBody)) as? [String: Any])
+        XCTAssertEqual(body["secondsToLive"] as? Int, 3600)
+        XCTAssertTrue(String(decoding: material.data, as: UTF8.self).contains("child-grafana-secret"))
+        XCTAssertEqual(material.shape["key"], "string")
+    }
+
     private let cloud = try! Grafana.cloud.makeConnection(name: "Grafana Cloud", values: ["host": "acme.grafana.net"])
     private let local = try! Grafana.server.makeConnection(name: "Grafana", values: ["address": "http://localhost:3000"])
 

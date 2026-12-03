@@ -14,7 +14,7 @@ of its own, through an app registration of its own:
   [Azure Resource Graph](https://learn.microsoft.com/azure/governance/resource-graph/overview),
   and who holds which role. It wakes the agents it is assigned to when Defender
   for Cloud raises a high-severity alert or the activity log shows the way in
-  being opened, or what follows being hidden. It only reads.
+  being opened, or what follows being hidden. Its investigation operations only read.
 - **Microsoft Azure Containment** acts on the same subscription to contain an
   incident: it removes a role assignment, deallocates or isolates a VM, rotates
   a storage key, closes a storage account to public and shared key access,
@@ -73,6 +73,20 @@ subscription the account names; Pion refuses an ID from any other before
 sending anything. When Azure answers a listing with a link to its next page,
 Pion takes only the page's token from it and asks its own host again, so a
 listing never leads anywhere else.
+
+## Optional temporary credentials
+
+Both Azure tools offer `temporary-credentials`. With your sidebar approval,
+Pion obtains a fresh Azure Resource Manager access token for the signed-in
+admin and saves it privately for direct API calls. It does not create another
+identity or sign a command-line tool in automatically.
+
+Keep the admin's Azure roles limited to the intended subscriptions and keep
+the registered app's permissions minimal. A direct call can reach any
+subscription those roles permit; Pion's configured-subscription checks do not
+apply outside its adapter. This uses the existing renewable sign-in, with no
+extra token-creation permission or separate Pion minting switch. Decline the
+request if you want access to stay through the adapter. See [Microsoft's delegated-access model](https://learn.microsoft.com/en-us/entra/identity-platform/delegated-access-primer).
 
 ## Setting it up with least access
 

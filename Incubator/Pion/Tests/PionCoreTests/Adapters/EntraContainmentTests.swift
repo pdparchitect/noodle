@@ -110,7 +110,7 @@ final class EntraContainmentTests: XCTestCase {
         for name in ["user", "check-access"] {
             XCTAssertEqual((try tool(name)["annotations"] as? [String: Any])?["readOnlyHint"] as? Bool, true, name)
         }
-        XCTAssertEqual(tools.count, recovery.count + 2)
+        XCTAssertEqual(tools.count, recovery.count + 3)
         XCTAssertFalse(try (tool("disable-sign-in")["description"] as! String).contains("revokeSignInSessions"), "disabling and revoking stay apart")
     }
 

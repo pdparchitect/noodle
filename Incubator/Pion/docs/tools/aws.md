@@ -26,7 +26,7 @@ are assigned:
   found, instances and security groups open to the internet, and CloudWatch
   Logs Insights queries. It wakes the agents it is assigned to when
   GuardDuty or Security Hub raises a high or critical finding, or CloudTrail
-  shows the way in being opened or what follows being hidden. It only reads.
+  shows the way in being opened or what follows being hidden. Its investigation operations only read.
 - **AWS Containment** acts on the same accounts to contain an incident: it
   turns off an access key, quarantines a user or role, ends a role's sessions,
   removes a console password, isolates, stops, snapshots or protects an
@@ -35,9 +35,9 @@ are assigned:
   access, stops an instance, hides a finding or deletes something waits for
   your approval.
 
-Neither keeps an access key: each request uses short-lived role credentials
-from Identity Center, fetched again before they expire, and the sign-in lasts
-as long as your organisation lets a session last. The quick steps are under
+Normal tool calls use short-lived role credentials from Identity Center,
+fetched again before they expire, rather than long-lived IAM access keys. The
+sign-in lasts as long as your organisation lets a session last. The quick steps are under
 **Setup Steps** in **Settings → Tools**. This guide explains them.
 
 The pages they use:
@@ -88,6 +88,29 @@ pages, Pion sends AWS's next-page token back to the same host. Neither tool
 follows a redirect. Every user, role, instance, bucket, trail and finding they
 act on must be in the account named; Pion refuses one from any other before
 sending anything.
+
+## Optional temporary credentials
+
+Both AWS tools offer `temporary-credentials`. After you approve the request in
+the sidebar, the agent receives a private credential file for the connection's
+configured role in the requested AWS account. It can use that file with an AWS
+command-line tool or script for the investigation. Direct calls have the role's
+AWS permissions; Pion's operation list and request checks do not constrain them.
+
+Control account access through **AWS accounts** and **Permission sets** in IAM
+Identity Center: assign the tool's user its intended permission set only in the
+accounts it should reach, and choose its session duration. Pion uses Identity
+Center's [role credentials](https://docs.aws.amazon.com/singlesignon/latest/PortalAPIReference/API_GetRoleCredentials.html),
+which are temporary STS credentials. This is also how ordinary AWS tool calls
+authenticate, so it needs no extra `sts:AssumeRole` or `sts:GetSessionToken`
+permission. Pion does not offer those direct STS minting operations or a
+separate per-account switch for handing off credentials. Decline the approval
+if you want an investigation to stay within the adapter.
+
+If an administrator separately grants the role permission to assume other
+roles, a direct script may use that authority too; AWS's target-role trust
+policy must allow it. That is additional access, not a requirement for this
+fallback. See [AWS's role-assumption permissions](https://docs.aws.amazon.com/STS/latest/APIReference/API_AssumeRole.html).
 
 ## Setting it up with least access
 

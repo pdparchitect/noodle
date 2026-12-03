@@ -4,6 +4,22 @@ import NoodleCore
 import XCTest
 
 final class SplunkTests: XCTestCase {
+    func testSplunkCreatesAnEphemeralTokenForTheAuthenticatedUser() async throws {
+        let connection = try Splunk.preset.makeConnection(name: "Splunk", values: ["host": "splunk.example.com"])
+        let service = FakeService()
+        service.answers["/services/authentication/current-context"] = (200, #"{"entry":[{"content":{"username":"investigator"}}]}"#)
+        let expiration = Date().addingTimeInterval(3600).timeIntervalSince1970.rounded(.down)
+        let claims = try JSONEncoder().encode(["exp": expiration]).base64EncodedString().replacingOccurrences(of: "=", with: "")
+        let token = "header.\(claims).signature"
+        service.answers["/services/authorization/tokens"] = (200, #"{"entry":[{"content":{"token":"\#(token)"}}]}"#)
+        let material = try await issueCredentials(connection, input: #"{"durationSeconds":3600}"#, on: service)
+        let form = formItems(service.requests.last)
+        XCTAssertEqual(form["type"], "ephemeral")
+        XCTAssertEqual(form["name"], "investigator")
+        XCTAssertEqual(form["expires_on"], "+3600s")
+        XCTAssertEqual(material.expiresAt, ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: expiration)))
+    }
+
     private let splunk = try! Splunk.preset.makeConnection(name: "Splunk", values: ["host": "acme.splunkcloud.com"])
 
     func testADeploymentIsReachedOnItsManagementPortWithABearerToken() {

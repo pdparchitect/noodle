@@ -13,7 +13,7 @@ Pion has two Grafana tools, each added per Grafana with a token of its own:
 Both read the same things: dashboards and the queries behind their panels,
 queries over a data source, the alerts Grafana is firing, and annotations such
 as deploys. Agents use them to see what metrics and logs showed around an
-incident. They only read.
+incident. Their investigation operations only read.
 
 The quick steps are under **Setup Steps** in **Settings → Tools**. This guide
 explains them.
@@ -108,6 +108,23 @@ Then ask an agent to run **check-access**.
 - `alerts` lists the alerts Grafana is firing now, and `annotations` the
   annotations over a time range.
 - `check-access` tries each read once; see below.
+
+## Optional temporary credentials
+
+With your approval, an agent can create an expiring token for a named service
+account when the usual operations cannot complete an investigation. The
+connected account needs permission to manage that service account's tokens
+(`serviceaccounts:write` where Grafana uses detailed permissions). The usual
+Viewer setup does not include this access. The new token has the selected
+service account's permissions, so choose the account accordingly. Pion reports
+its requested lifetime; Grafana does not return an exact expiry time when
+creating the token. See [Grafana's service account API](https://grafana.com/docs/grafana/latest/developer-resources/api-reference/http-api/api-legacy/serviceaccount/).
+
+Enable that permission only on the connections and service accounts where you
+want to allow this fallback; otherwise decline the request or leave the
+permission ungranted. Direct calls do not inherit Pion's query validation, and
+use whatever the selected service account and its data sources permit. Keep
+each data source's database user read-only when an investigation must only read.
 
 ## When something does not work
 

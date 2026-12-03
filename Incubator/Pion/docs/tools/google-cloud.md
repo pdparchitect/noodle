@@ -76,6 +76,20 @@ The consent screen describes the Cloud Asset and Security Command Center scopes
 as seeing, editing and deleting data. That is how Google describes the scopes;
 the viewer roles are what keep the sign-in to reading.
 
+## Optional temporary credentials
+
+Both Google Cloud tools offer `temporary-credentials`. With your sidebar
+approval, Pion obtains a fresh access token for the signed-in Google user and
+saves it privately for a script or suitable command-line tool. The expiry is
+Google's access-token lifetime, not a one-hour period chosen in Pion.
+
+Use the dedicated user's IAM roles and the app's granted permissions to limit
+access. This renewal needs no extra service-account token-creation permission
+and does not impersonate a service account. Direct calls may reach any resources
+those permissions cover, beyond the project, folder or organisation selected
+for Pion's adapter. There is no separate Pion minting switch: decline the
+request to keep the investigation within the adapter. See [Google's access-token guidance](https://developers.google.com/identity/protocols/oauth2/).
+
 ## Setting it up with least access
 
 1. **Enable the three APIs** in a project of your organisation. Pion's requests

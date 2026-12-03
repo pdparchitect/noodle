@@ -383,7 +383,8 @@ struct MCPOAuth {
 
     /// Exchanges a client ID and secret for an access token: the client-credentials grant, the secret sent in
     /// the form. A response without a lifetime is taken to last 30 minutes.
-    func clientToken(_ secret: ConnectionClientSecret, scope: String?, parameters: [String: String]? = nil) async throws -> ConnectionClientSecret {
+    func clientToken(_ secret: ConnectionClientSecret, scope: String?, parameters: [String: String]? = nil,
+                     requireExpiry: Bool = false) async throws -> ConnectionClientSecret {
         var form = ["grant_type": "client_credentials", "client_id": secret.clientID, "client_secret": secret.clientSecret]
         if let scope { form["scope"] = scope }
         // The service's own fields never replace the standard ones.
@@ -391,7 +392,9 @@ struct MCPOAuth {
         let response = try await request(secret.tokenEndpoint, form: form)
         guard let token = response["access_token"] as? String, !token.isEmpty,
               (response["token_type"] as? String)?.lowercased() ?? "bearer" == "bearer" else { throw ToolConnectionServiceError.invalidMetadata }
-        let lifetime = (response["expires_in"] as? Double).flatMap { $0 > 0 ? $0 : nil } ?? 1_800
+        let reportedLifetime = (response["expires_in"] as? Double).flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        guard !requireExpiry || reportedLifetime != nil else { throw ToolConnectionServiceError.invalidMetadata }
+        let lifetime = reportedLifetime ?? 1_800
         var result = secret
         result.accessToken = token
         result.expiresAt = Date().addingTimeInterval(lifetime)

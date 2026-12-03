@@ -13,7 +13,7 @@ Pion has two GitHub tools, each for one organisation:
   authentication, the other GitHub Apps installed, webhooks, each repository's
   secret scanning, push protection and branch rules, deploy keys, fine-grained
   personal access tokens, GitHub Actions settings and runners, and SAML
-  credential authorizations. It only reads.
+  credential authorizations. Its investigation operations only read.
 - **GitHub Containment** acts in the organisation: it removes members and
   outside collaborators, blocks users, demotes owners, takes people off teams,
   cancels invitations, revokes fine-grained tokens and SAML authorizations,
@@ -125,6 +125,20 @@ permissions would let a read-only tool change the organisation.
 | Everything Containment does | an owner (a team maintainer can take people off their own team) |
 
 Everything else works on every plan.
+
+## Optional temporary credentials
+
+Both GitHub tools offer `temporary-credentials`. With your sidebar approval,
+Pion renews the connected user's expiring access token and saves the new token
+privately for direct API calls. The refresh token stays in Pion.
+A sign-in without a usable refresh token cannot complete this operation.
+
+Limit the GitHub App's permissions, installations and repository access, and
+the connected user's membership. Those limits govern direct calls; Pion's
+organisation selector and operation list do not. No extra token-creation
+permission is needed for this renewal, and it does not create a personal
+access token or an installation token. There is no separate Pion minting
+switch: decline the request to keep the investigation within the adapter.
 
 ## What agents can do
 

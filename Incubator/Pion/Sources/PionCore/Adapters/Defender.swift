@@ -37,7 +37,7 @@ public enum Defender {
         you need seems missing, run check-access and tell the champion exactly what it says to change. Silence is not \
         proof: every result says when it stopped before reading everything or matched more than it kept, and the \
         signed-in admin sees only the devices their Defender roles cover. Record each query and what it returned as \
-        evidence, with the query itself as the method. These tools only read: recommend isolating a device or other \
+        evidence, with the query itself as the method. These investigation operations only read: recommend isolating a device or other \
         responses to the champion, or use Microsoft Defender XDR Containment, with the device, why, and how to undo it.
         """,
         iconName: "defender",
@@ -61,6 +61,7 @@ public enum Defender {
 
     /// Every operation of both tools, each naming the jobs it serves; each tool offers those of its own job.
     static let operations: [any ServiceOperation] = [
+        IssueAccessToken(),
         Alerts(), AlertDetails(), Incidents(), IncidentDetails(), Hunt(), Devices(), DeviceDetails(), SecurityEvents(), CheckAccess(),
         ContainmentDevice(), MachineActions(), ActionStatus(), IsolateDevice(), ReleaseIsolation(), RestrictAppExecution(), RemoveAppRestriction(),
         StopAndQuarantineFile(), RunAVScan(), CollectInvestigationPackage(), ContainmentCheckAccess(),

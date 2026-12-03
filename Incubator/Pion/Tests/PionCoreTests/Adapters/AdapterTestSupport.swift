@@ -20,6 +20,23 @@ final class FakeService: ServiceAccess, @unchecked Sendable {
     var awsAccountsUsed: [String] = []
     /// The roles the sign-in may take in each account, as Identity Center lists them.
     var awsRolesHeld: [String] = []
+    var privateFiles: [String: Data] = [:]
+    var accessToken = "synthetic-child-access"
+    var accessTokenRequests = 0
+    var credentialAccounts: [String] = []
+    var credentialExpiry = Date().addingTimeInterval(3600)
+
+    func freshAccessToken() async throws -> (token: String, expiresAt: Date, scope: String?) {
+        lock.withLock { accessTokenRequests += 1; return (accessToken, credentialExpiry, "read") }
+    }
+    func awsRoleCredentials(_ account: String) async throws -> (accessKeyID: String, secretAccessKey: String, sessionToken: String, expiresAt: Date) {
+        lock.withLock { credentialAccounts.append(account); return ("synthetic-key-id", "synthetic-secret-key", "synthetic-session-token", credentialExpiry) }
+    }
+    func writePrivateFile(_ data: Data, named name: String) async throws -> String {
+        let path = ".noodle/private-files/" + name
+        lock.withLock { privateFiles[path] = data }
+        return path
+    }
 
     func awsAccounts() async throws -> [AWSAccount] { lock.withLock { awsAccountList } }
     func awsRoles(inAWSAccount id: String) async throws -> [String] { lock.withLock { awsRolesHeld } }
@@ -83,4 +100,17 @@ func formItems(_ request: URLRequest?) -> [String: String] {
     let body = String(data: request?.httpBody ?? Data(), encoding: .utf8) ?? ""
     let items = URLComponents(string: "https://form/?" + body)?.queryItems ?? []
     return Dictionary(items.map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { first, _ in first })
+}
+
+/// Runs an adapter's ordinary credential operation and reads only the stand-in service's saved file for assertions.
+func issueCredentials(_ connection: ToolConnection, input: String, on service: FakeService) async throws
+    -> (data: Data, metadata: [String: Any], shape: [String: String], expiresAt: String) {
+    let adapter = try XCTUnwrap(PionAdapters.all[connection.adapter ?? ""] as? OperationAdapter)
+    let result = try await callTool(adapter, "temporary-credentials", input, on: service, in: connection)
+    guard !result.isError else { throw ServiceError.input(result.text) }
+    let object = try XCTUnwrap(result.structured)
+    let file = try XCTUnwrap(object["credentialsFile"] as? [String: Any])
+    let path = try XCTUnwrap(file["path"] as? String)
+    return (data: try XCTUnwrap(service.privateFiles[path]), metadata: try XCTUnwrap(object["session"] as? [String: Any]),
+        shape: try XCTUnwrap(file["shape"] as? [String: String]), expiresAt: try XCTUnwrap(object["expiresAt"] as? String))
 }

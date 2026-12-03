@@ -41,8 +41,8 @@ public enum Entra {
         tell the champion exactly what it says to change. Silence is not proof: every result says when it stopped \
         before reading everything or matched more than it kept; report those gaps with what you found. Sign-in logs \
         need Entra ID P1 and keep 30 days; Identity Protection and eligible roles need P2. An event's actor is the \
-        account used, not who held it. Record what you find as evidence, citing the tenant, user and time window. These \
-        tools only read: recommend disabling an account, revoking sessions or removing sign-in methods to the champion, \
+        account used, not who held it. Record what you find as evidence, citing the tenant, user and time window. These investigation operations \
+        only read: recommend disabling an account, revoking sessions or removing sign-in methods to the champion, \
         or use Microsoft Entra ID Containment, with the user, why, and how to undo it.
         """,
         iconName: "entra",
@@ -90,6 +90,7 @@ public enum Entra {
 
     /// Every operation of both tools, each naming the jobs it serves; each tool offers those of its own job.
     static let operations: [any ServiceOperation] = [
+        IssueAccessToken(),
         FindUser(), UserGroups(), SignInMethods(), SignIns(), RiskyUsers(), RoleHolders(), AppPermissions(), DirectoryAudit(), AppCredentials(),
         SecurityEvents(), CheckAccess(), ConditionalAccess(), AuthMethodsPolicy(),
         ContainmentUser(), DisableSignIn(), EnableSignIn(), RevokeSessions(), DeleteSignInMethods(), RemoveDirectoryRole(), RemoveAppCredential(),

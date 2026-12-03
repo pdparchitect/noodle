@@ -6,7 +6,13 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Added
+
+- Agents can request temporary credentials from supported tool connections through the normal approval queue. Credentials are saved privately in their workspace; results describe the file and expiry without revealing secrets.
+
 ### Fixed
+
+- Tool guidance describes CLI provider operations and JSON results without presenting native adapters as MCP servers or directing agents to configure their harness.
 
 - Usage loads faster when filtering a long history to one bot.
 

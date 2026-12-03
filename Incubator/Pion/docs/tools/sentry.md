@@ -13,7 +13,7 @@ its own:
 
 Both read the same things: the organisation's projects, its issues by search,
 project and period, and an issue's latest event, with its exception, the frames
-in the service's own code, the request, the user and its tags. They only read.
+in the service's own code, the request, the user and its tags. Their investigation operations only read.
 
 The quick steps are under **Setup Steps** in **Settings → Tools**. This guide
 explains them.
@@ -57,6 +57,20 @@ from the region's own host, `sentry.io` or `de.sentry.io`. A Self-Hosted Sentry
 signs in, and is read, at the host you give, only over `https` on the default
 port; a host with a port, or plain `http`, is refused. A server on another
 port needs a reverse proxy that serves it over `https` on port 443.
+
+## Optional temporary credentials
+
+Both Sentry tools offer `temporary-credentials`. With your sidebar approval,
+Pion obtains a fresh access token from the connected user's renewable sign-in
+and saves it privately for direct API calls. The refresh token stays in Pion.
+The access token lasts as long as Sentry reports; do not assume a one-hour expiry.
+
+Keep the app's scopes and the user's organisation and project access limited.
+Direct calls can use any access those grants allow, beyond the organisation
+selected in Pion's adapter. This renewal needs no extra token-creation
+permission and does not create an organisation auth token or a new user.
+There is no separate Pion minting switch: decline the request to keep access
+through the adapter.
 
 ## Setting it up
 

@@ -41,6 +41,19 @@ It reaches only `login.microsoftonline.com`, to sign in at the tenant the
 account names (never `common` or `organizations`, which Pion refuses), and
 `api.loganalytics.azure.com`.
 
+## Optional temporary credentials
+
+Sentinel offers `temporary-credentials`. With your sidebar approval, Pion
+obtains a fresh Log Analytics access token for the connected admin and saves
+it privately for direct queries. The granted API permission and the admin's
+workspace roles govern what it can read.
+
+This renewal needs no extra token-creation permission and does not grant Azure
+Resource Manager or Microsoft Graph access. Direct queries are not limited to
+Pion's selected workspace when the admin has access to others. There is no
+separate Pion minting switch: decline the request to keep queries through the
+adapter. The token's expiry is set by Microsoft.
+
 ## Setting it up with least access
 
 1. **Register an app**, such as Pion Sentinel, single tenant, in the

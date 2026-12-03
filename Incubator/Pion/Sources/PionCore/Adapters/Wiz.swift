@@ -12,7 +12,7 @@ public enum Wiz {
         defaultInstructions: """
         Use Wiz to see the cloud as its security graph does: list issues by severity and status, with the resource each \
         concerns, its cloud and subscription; and run read-only GraphQL queries for anything else, such as cloud \
-        resources or vulnerability findings. Record each finding as evidence, citing the issue or resource. These tools \
+        resources or vulnerability findings. Record each finding as evidence, citing the issue or resource. These investigation operations \
         only read; mutations are refused. When a tool is refused, run check-access and tell the champion exactly what it \
         says to change.
         """,
@@ -31,7 +31,7 @@ public enum Wiz {
         "For the data center, open **User Settings › Tenant** and take the part of the API endpoint after `api.`: `https://api.us17.app.wiz.io/graphql` is `us17`. Then ask an agent to run check-access.",
     ]
 
-    public static let adapter = OperationAdapter(operations: [Issues(), Query(), CheckAccess()], trigger: SevereIssues())
+    public static let adapter = OperationAdapter(operations: [IssueAccessToken(), Issues(), Query(), CheckAccess()], trigger: SevereIssues())
 
     /// New open critical and high issues.
     struct SevereIssues: ServiceTrigger {

@@ -23,10 +23,45 @@ in **Settings → Tools**, each with an account, app or key of its own.
 - Give every tool an account of its own, used for nothing else, so its activity
   stands out in the service's own logs and you can revoke it without breaking
   anything else.
-- Keep a service's detection and containment tools apart: the detection tool
-  only reads, and the containment tool holds only the actions it takes.
+- Keep a service's detection and containment tools apart: their ordinary
+  operations use the reading or response access that each needs.
 - Give each tool the least access its Setup Steps list, and no more.
 - Protect the accounts that sign in as administrators with the strongest
   sign-in the service offers.
 - Revoke a tool's account or key when it is no longer used, or when the Mac
   running Pion changes hands.
+
+## Optional temporary credentials
+
+Agents can ask for temporary credentials when a tool's usual operations fail
+or do not cover the investigation. You approve or decline each request in the
+sidebar. This applies to detection, audit and containment tools alike; outside
+the adapter, the issued credentials have the access the provider grants them.
+
+Supported sign-ins can obtain fresh expiring access through AWS IAM Identity
+Center, a renewable browser sign-in, or an app's client ID and secret. This
+includes the corresponding AWS, Google and Microsoft cloud tools and other
+services using those sign-ins. A sign-in without a renewable grant cannot use
+that route. Pion does not hand agents the saved refresh token or app secret.
+The expiry follows the provider's session or access-token lifetime.
+
+Decide separately for each connected account whether to approve access outside
+Pion's adapter. A script or provider command-line tool can use the issued
+credentials for anything their provider permissions allow; the adapter's
+operation list, resource selectors and request safeguards do not constrain
+those direct calls. Issuance is approved once; subsequent direct calls do not
+return to Pion's approval queue.
+
+Some services require an extra permission to create another token. Leave that
+permission out unless you want this fallback, as described in each service's
+chapter. AWS Identity Center and renewable sign-ins already obtain temporary
+credentials for ordinary tool use: there is no separate Pion setting or extra
+minting permission that disables only their credential handoff. To keep access
+through the adapter, decline those requests; ordinary tools remain available.
+
+Grafana, Splunk and Vercel also support creating expiring tokens with an existing
+token. Their service chapters explain the optional permissions. Token creation
+defaults to one hour and can request up to six hours. Keep the usual least-access
+setup unless you want this fallback; a provider's refusal to issue credentials
+does not prevent the tool's ordinary operations from working when their own
+authentication and permissions are valid.

@@ -44,7 +44,7 @@ public enum Azure {
         activity-log operation Microsoft.Authorization/roleAssignments/write and role-assignments principalId; \
         commands on a VM: activity-log resource set to the VM and operation runCommand; one change in full: \
         activity-log correlationId. Record each query and what it returned as evidence, with the query itself as the \
-        method. These tools only read: recommend changes to the champion, or use Microsoft Azure Containment.
+        method. These investigation operations only read: recommend changes to the champion, or use Microsoft Azure Containment.
         Defender for Cloud alerts may also appear in Microsoft Defender XDR (alerts_v2 serviceSource microsoftDefenderForCloud) under a different ID, so match them up.
         """,
         iconName: "azure",
@@ -87,6 +87,7 @@ public enum Azure {
 
     /// Every operation of both tools, each naming the jobs it serves; each tool offers those of its own job.
     static let operations: [any ServiceOperation] = [
+        IssueAccessToken(),
         ActivityLog(), SecurityEvents(), DefenderAlerts(), ResourceGraph(), RoleAssignments(), DenyAssignments(), CheckAccess(),
         RemoveRoleAssignment(), DeallocateVM(), IsolateVM(), UnisolateVM(), RotateStorageKey(), RestrictStorage(), AddLock(), SnapshotDisk(),
         SetAlertStatus(), CloseAlert(), OperationStatus(), ContainmentCheckAccess(),

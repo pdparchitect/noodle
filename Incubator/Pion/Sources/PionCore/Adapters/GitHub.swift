@@ -39,7 +39,7 @@ public enum GitHub {
         audit reads need the signed-in person to be an organisation owner. When a tool is refused or something seems \
         missing, run check-access and tell the champion exactly what it says to change. Silence is not proof: every \
         result says when it stopped before reading everything. Record each finding as evidence, citing the \
-        repository, user and time. These tools only read: recommend removing a member, blocking a user, revoking a \
+        repository, user and time. These investigation operations only read: recommend removing a member, blocking a user, revoking a \
         token or deleting a deploy key to the champion, or use GitHub Containment, with the target, why, and how to undo it.
         """,
         iconName: "github",
@@ -79,6 +79,7 @@ public enum GitHub {
 
     /// Every operation of both tools, each naming the jobs it serves; each tool offers those of its own job.
     static let operations: [any ServiceOperation] = [
+        IssueAccessToken(),
         AuditLog(), People(), Teams(), SecurityAlerts(), CheckAccess(),
         OrgSettings(), MembersWithout2FA(), AppInstallations(), Webhooks(), RepoSecurity(), DeployKeys(), FineGrainedTokens(),
         ActionsSettings(), CredentialAuthorizations(),

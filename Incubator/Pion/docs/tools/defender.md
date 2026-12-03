@@ -11,7 +11,7 @@ of its own:
   alerts and incidents across Defender for Endpoint, Office 365, Identity,
   Cloud Apps and the rest, advanced hunting across their tables, and the
   devices Defender for Endpoint reports. It wakes the agents it is assigned to
-  for new high-severity alerts and incidents. It only reads.
+  for new high-severity alerts and incidents. Its investigation operations only read.
 - **Microsoft Defender XDR Containment** acts on devices through Defender for
   Endpoint: it isolates a device or releases it, restricts which apps run on it
   or lifts that, stops and quarantines a file, runs an antivirus scan and
@@ -103,6 +103,19 @@ stand for any tenant, when you add the account and before every sign-in, call
 and renewal. A listing's next page is followed only on the same host at the same
 path, taking only its `$skiptoken` or `$skip` and asking again with Pion's own
 query, so a listing never leads anywhere else.
+
+## Optional temporary credentials
+
+Both Defender tools offer `temporary-credentials`. With your sidebar
+approval, Pion obtains a fresh access token from the connected admin's existing
+sign-in and saves it privately for direct API calls. Its access remains limited
+by the granted API permissions and the admin's applicable Defender roles.
+
+This renewal needs no extra token-creation permission. Keep each tool's app,
+admin and device-group access minimal. Pion's operation list and request checks
+do not apply to a direct script. There is no separate Pion minting switch;
+decline the request to keep access through the adapter. The token's expiry is
+set by Microsoft, and it is not a new command-line login profile.
 
 ## Setting it up with least access
 

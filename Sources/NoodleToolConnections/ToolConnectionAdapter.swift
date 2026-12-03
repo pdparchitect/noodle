@@ -102,14 +102,46 @@ public struct ToolConnectionAccess: Sendable {
     /// Waits the given seconds before a request is tried again.
     let pause: @Sendable (Double) async throws -> Void
     let configuration: @Sendable () -> URLSessionConfiguration
+    private let workspace: URL?
+    private let authorize: @Sendable () async -> Bool
+    private let refreshAccessToken: (@Sendable () async throws -> (token: String, expiresAt: Date, scope: String?))?
     static let limit = 8 * 1_048_576
 
     init(endpoint: URL, authorization: ConnectionAuthorization?, gate: RequestGate? = nil,
          pause: @escaping @Sendable (Double) async throws -> Void = { try await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) },
+         workspace: URL? = nil, authorize: @escaping @Sendable () async -> Bool = { true },
+         refreshAccessToken: (@Sendable () async throws -> (token: String, expiresAt: Date, scope: String?))? = nil,
          configuration: @escaping @Sendable () -> URLSessionConfiguration) {
         self.endpoint = endpoint; self.authorization = authorization; self.gate = gate; self.pause = pause; self.configuration = configuration
+        self.workspace = workspace; self.authorize = authorize; self.refreshAccessToken = refreshAccessToken
     }
     private func url(_ request: URLRequest) -> URL? { request.url }
+
+    /// A fresh short-lived OAuth token, without the stored refresh token or client secret. An adapter must
+    /// explicitly request it; authentication never adds an operation to an adapter's tool list.
+    public func freshAccessToken() async throws -> (token: String, expiresAt: Date, scope: String?) {
+        guard await authorize() else { throw ToolConnectionServiceError.revoked }
+        guard let refreshAccessToken else { throw ToolConnectionError.message("This connection cannot obtain a fresh OAuth access token.") }
+        let token = try await refreshAccessToken()
+        guard await authorize() else { throw ToolConnectionServiceError.revoked }
+        return token
+    }
+
+    /// Writes private output in the calling agent's workspace. No path is taken from tool arguments, and these
+    /// bytes never enter an MCP result. Providers decide the contents and describe the returned relative path.
+    public func writePrivateFile(_ data: Data, named name: String) async throws -> String {
+        guard let workspace else { throw ToolConnectionError.message("This operation needs an agent workspace.") }
+        guard !data.isEmpty, data.count <= 1_048_576 else { throw ToolConnectionError.message("The private file is empty or too large.") }
+        try Task.checkCancellation()
+        guard await authorize() else { throw ToolConnectionServiceError.revoked }
+        let mailbox = try WorkspaceMailbox(workspace: workspace, path: ".noodle/private-files", create: true)
+        try mailbox.writeNewData(data, named: name)
+        do {
+            try Task.checkCancellation()
+            guard await authorize() else { throw ToolConnectionServiceError.revoked }
+            return ".noodle/private-files/" + name
+        } catch { mailbox.remove(name); throw error }
+    }
 
     /// Access with no credentials at all to one public service an adapter consults beside its own, such as a
     /// DNS-over-HTTPS resolver: only that endpoint's host and scheme, no redirects followed, as for any connection, and
@@ -132,7 +164,7 @@ public struct ToolConnectionAccess: Sendable {
     /// The same access, signing as the connection's role in one of the accounts its sign-in covers.
     public func awsAccount(_ id: String) async throws -> ToolConnectionAccess {
         guard case .awsOrganisation(let organisation)? = authorization else { throw Self.notIdentityCenter }
-        let keys = try await Self.awsIdentityCenter("account-role-credentials") { try await organisation.keys(id) }
+        let keys = try await Self.awsIdentityCenter("account-role-credentials") { try await organisation.keys(id, false) }
         return ToolConnectionAccess(endpoint: endpoint, authorization: .aws(keys, defaultRegion: organisation.region),
                                     gate: gate, pause: pause, configuration: configuration)
     }
@@ -142,6 +174,18 @@ public struct ToolConnectionAccess: Sendable {
     public func awsRoles(_ account: String) async throws -> [String] {
         guard case .awsOrganisation(let organisation)? = authorization else { throw Self.notIdentityCenter }
         return try await Self.awsIdentityCenter("account-role-list") { try await organisation.roles(account) }
+    }
+
+    /// Fresh keys for the connection's configured role. The adapter owns the operation's inputs and output format.
+    public func awsRoleCredentials(_ account: String) async throws -> (accessKeyID: String, secretAccessKey: String, sessionToken: String, expiresAt: Date) {
+        guard await authorize() else { throw ToolConnectionServiceError.revoked }
+        guard case .awsOrganisation(let organisation)? = authorization else { throw Self.notIdentityCenter }
+        let keys = try await Self.awsIdentityCenter("account-role-credentials") { try await organisation.keys(account, true) }
+        guard let token = keys.sessionToken, !token.isEmpty, let expiry = keys.expiresAt, expiry > Date() else {
+            throw ToolConnectionServiceError.invalidMetadata
+        }
+        guard await authorize() else { throw ToolConnectionServiceError.revoked }
+        return (keys.accessKeyID, keys.secretAccessKey, token, expiry)
     }
 
     private static func awsIdentityCenter<Value>(_ feed: String, run: () async throws -> Value) async throws -> Value {
@@ -365,7 +409,7 @@ struct AWSOrganisation: Sendable {
     /// Where requests go unless they name another region.
     let region: String
     let accounts: @Sendable () async throws -> [AWSAccount]
-    let keys: @Sendable (String) async throws -> ConnectionAWSKey
+    let keys: @Sendable (String, Bool) async throws -> ConnectionAWSKey
     /// Every role the sign-in may take in one account.
     let roles: @Sendable (String) async throws -> [String]
 }

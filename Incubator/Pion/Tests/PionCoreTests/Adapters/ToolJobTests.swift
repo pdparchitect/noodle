@@ -7,6 +7,21 @@ import XCTest
 /// Each service with Detection and Containment tools keeps one list of its operations, each naming the jobs it serves,
 /// and each tool offers those of its own job.
 final class ToolJobTests: XCTestCase {
+    func testCredentialIssuanceIsAnOrdinaryExplicitAdapterOperationInEveryMode() async throws {
+        for name in ["aws", "aws-containment", "google-cloud", "google-cloud-containment", "azure", "azure-containment", "grafana", "splunk", "vercel", "vercel-containment",
+                     "entra", "entra-containment", "defender", "defender-containment", "okta", "okta-containment", "cloudflare", "cloudflare-containment",
+                     "crowdstrike", "crowdstrike-containment", "google-workspace", "google-workspace-containment", "github", "github-containment", "sentry", "wiz", "sentinel"] {
+            let connection = try ToolConnection(name: name, endpoint: URL(string: "https://fixture.invalid")!, adapter: name)
+            let data = try await XCTUnwrap(PionAdapters.all[name]).tools(for: connection)
+            let tools = try XCTUnwrap((JSONSerialization.jsonObject(with: data) as? [String: Any])?["tools"] as? [[String: Any]])
+            let operation = try XCTUnwrap(tools.first { $0["name"] as? String == "temporary-credentials" }, name)
+            XCTAssertTrue((operation["description"] as? String ?? "").contains("adapter-only restrictions"), name)
+            let annotations = try XCTUnwrap(operation["annotations"] as? [String: Bool])
+            XCTAssertEqual(annotations["readOnlyHint"], false)
+            XCTAssertEqual(annotations["destructiveHint"], true)
+        }
+    }
+
     private struct Service: Sendable {
         let name: String
         let operations: [any ServiceOperation]
@@ -132,24 +147,30 @@ final class ToolJobTests: XCTestCase {
             }
             let listed = service.operations.map { String(describing: type(of: $0)) }
             XCTAssertFalse(declared.isEmpty, service.name)
-            XCTAssertEqual(Set(listed), declared, service.name)
+            XCTAssertEqual(Set(listed), declared.union(Set(listed).intersection(["IssueAccessToken"])), service.name)
             XCTAssertEqual(listed.count, Set(listed).count, "\(service.name) lists an operation twice")
             for operation in service.operations {
                 let kind = type(of: operation)
                 XCTAssertFalse(kind.jobs.isEmpty, "\(service.name) \(kind.name)")
                 XCTAssertTrue(ToolJob.detection.offers(kind.jobs) || ToolJob.containment.offers(kind.jobs), "\(service.name) \(kind.name) is in no tool")
-                // A read-only tool never offers what changes something.
-                if !kind.readOnly { XCTAssertEqual(kind.jobs, [.containment], "\(service.name) \(kind.name)") }
+                // Containment writes stay in containment; temporary delegation is explicitly approved across jobs.
+                if !kind.readOnly {
+                    if kind.name == "temporary-credentials" {
+                        XCTAssertEqual(kind.jobs, [.detection, .audit, .containment])
+                        XCTAssertTrue(kind.destructive)
+                    } else { XCTAssertEqual(kind.jobs, [.containment], "\(service.name) \(kind.name)") }
+                }
             }
         }
     }
 
-    /// The tools offer exactly what they did when each had a list of its own, each name once, watched and paced as before.
+    /// Each tool offers its job plus explicitly approved credential delegation, each name once, watched and paced as configured.
     func testEachToolOffersTheOperationsOfItsJob() async throws {
         for service in Self.services {
             let detection = try await tools(service.detection), containment = try await tools(service.containment)
-            XCTAssertEqual(Set(detection), service.detectionTools, "\(service.name) Detection")
-            XCTAssertEqual(Set(containment), service.containmentTools, "\(service.name) Containment")
+            let credentials: Set<String> = ["SentinelOne", "Duo"].contains(service.name) ? [] : ["temporary-credentials"]
+            XCTAssertEqual(Set(detection), service.detectionTools.union(credentials), "\(service.name) Detection")
+            XCTAssertEqual(Set(containment), service.containmentTools.union(credentials), "\(service.name) Containment")
             XCTAssertEqual(detection.count, Set(detection).count, "\(service.name) Detection offers a name twice")
             XCTAssertEqual(containment.count, Set(containment).count, "\(service.name) Containment offers a name twice")
             XCTAssertEqual(service.detection.watchedTool, service.watched, service.name)
@@ -159,7 +180,7 @@ final class ToolJobTests: XCTestCase {
         }
     }
 
-    func testEveryNativeDetectionAdapterListsOnlyReadOperations() async throws {
+    func testEveryNativeDetectionAdapterRequiresApprovalForCredentialIssuanceAndOtherwiseOnlyReads() async throws {
         for (name, adapter) in PionAdapters.all where !name.hasSuffix("-containment") {
             let data = try await adapter.tools(for: connection)
             let list = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
@@ -167,7 +188,10 @@ final class ToolJobTests: XCTestCase {
             XCTAssertFalse(tools.isEmpty, name)
             for tool in tools {
                 let annotations = try XCTUnwrap(tool["annotations"] as? [String: Bool])
-                XCTAssertEqual(annotations["readOnlyHint"], true, "\(name): \(tool["name"] ?? "?")")
+                if tool["name"] as? String == "temporary-credentials" {
+                    XCTAssertEqual(annotations["readOnlyHint"], false)
+                    XCTAssertEqual(annotations["destructiveHint"], true)
+                } else { XCTAssertEqual(annotations["readOnlyHint"], true, "\(name): \(tool["name"] ?? "?")") }
             }
         }
     }

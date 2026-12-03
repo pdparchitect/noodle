@@ -5,6 +5,19 @@ import NoodleToolConnections
 import XCTest
 
 final class AWSTests: XCTestCase {
+    func testAWSOperationOwnsTheCredentialFileFormatInBothModes() async throws {
+        for name in ["aws", "aws-containment"] {
+            let connection = try ToolConnection(name: name, endpoint: URL(string: "https://amazonaws.com")!, adapter: name)
+            let service = FakeService()
+            let issued = try await issueCredentials(connection, input: #"{"account":"111111111111"}"#, on: service)
+            let contents = try XCTUnwrap(JSONSerialization.jsonObject(with: issued.data) as? [String: Any])
+            XCTAssertEqual(contents["Version"] as? Int, 1)
+            XCTAssertEqual(contents["SessionToken"] as? String, "synthetic-session-token")
+            XCTAssertEqual(contents["SecretAccessKey"] as? String, "synthetic-secret-key")
+            XCTAssertEqual(service.credentialAccounts, ["111111111111"])
+        }
+    }
+
     private let aws = try! AWS.preset.makeConnection(name: "AWS — Production", values: [
         "startURL": "https://example.awsapps.com/start/#/", "role": "SecurityAudit", "region": "eu-west-1"])
 

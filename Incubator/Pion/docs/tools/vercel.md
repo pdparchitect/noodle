@@ -12,7 +12,7 @@ Pion has three Vercel tools:
   their roles, access tokens, integrations, each project's deployment
   protection and Git fork protection, environment variable names, domains with
   their DNS records, and firewall rules. It wakes the agents it is assigned to
-  for high-risk changes in the Activity Log and for attacks. It only reads.
+  for high-risk changes in the Activity Log and for attacks. Its investigation operations only read.
 - **Vercel Containment** acts in one team: it turns Attack Challenge Mode on or
   off, blocks an IP address, network or country with a firewall rule and
   removes the rules it made, turns on deployment protection, removes a team
@@ -186,6 +186,22 @@ reads, the next check reads on from where it stopped before anything newer.
 Not watched: other Activity Log events, such as deployments; attacks on other
 projects; firewall actions against single addresses, which `firewall-events`
 reads; and what only the Enterprise Audit Log records.
+
+## Optional temporary credentials
+
+Both Vercel Detection and Vercel Containment can request an expiring token
+when their usual operations cannot complete an investigation. You approve or
+decline the request in the sidebar. Vercel must allow the connected member and
+token to create another token; it may refuse a restricted token or account.
+Pion requests the connection's team and an explicit expiry. The new token acts
+with the access Vercel grants it, including actions outside the tool's usual
+operations. See [Vercel's token-creation API](https://vercel.com/docs/rest-api/authentication/create-an-auth-token).
+
+Decide for each connected member whether to approve this access. Direct calls
+have the permissions Vercel grants the issued token; they do not go through
+Pion's team checks or return to its approval queue for each change. Keep the
+member's roles and token access limited to the intended team. Decline the
+request when the investigation should stay through the adapter.
 
 ## When something does not work
 

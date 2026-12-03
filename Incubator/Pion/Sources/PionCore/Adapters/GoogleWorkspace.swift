@@ -73,7 +73,7 @@ public enum GoogleWorkspace {
         Record each finding as evidence, citing the application, user \
         and time window. Hand the champion what to remediate exactly: Drive file IDs, each with the outside people or link \
         sharing to remove, and each phishing mail's Message-ID with who received it, for the Admin console's security \
-        investigation tool. These tools only read: recommend suspending a user, signing them out, resetting their \
+        investigation tool. These investigation operations only read: recommend suspending a user, signing them out, resetting their \
         password, removing their recovery details, revoking a token, wiping the account from a phone or changing sharing \
         to the champion.
         """,
@@ -103,6 +103,7 @@ public enum GoogleWorkspace {
 
     /// Every operation of both tools, each naming the jobs it serves; each tool offers those of its own job.
     static let operations: [any ServiceOperation] = [
+        IssueAccessToken(),
         Activity(), SecurityEvents(), AdminRoles(), Users(), UserGroups(), UserDevices(), AllDevices(), PolicySettings(), GroupMembers(), OAuthApps(), AppActivity(), UserTimeline(),
         IPActivity(), LinkClicks(), Domains(), CheckAccess(), DriveExposure(), MailTrace(), ClientActivity(),
         UserState(), Tokens(), Apps(), AppPasswords(), ContainmentDevices(), ContainmentCheckAccess(), SignOut(), ResetPassword(), RemoveRecovery(),

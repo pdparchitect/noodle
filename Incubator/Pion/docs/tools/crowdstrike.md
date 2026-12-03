@@ -13,7 +13,7 @@ with an API client of its own:
   they ran, host groups, assessed container images, who can use the
   console, prevention policies with the protections they turn on, and
   exclusions. It wakes the agents it is assigned to for new high and critical
-  alerts, Real Time Response sessions and hosts newly contained. It only reads.
+  alerts, Real Time Response sessions and hosts newly contained. Its investigation operations only read.
 - **CrowdStrike Falcon Containment** acts: it contains a host or lifts
   containment, blocks a hash (or alerts on a domain or address) as a custom
   indicator and removes one it made, kills one process through Real Time
@@ -95,6 +95,19 @@ an offset or a token, never an address, so a listing never leads elsewhere.
   the client at Falcon, delete it or reset its secret on its page.
 - When the secret is reset or the client deleted, the tool says Falcon did not
   accept its ID and secret, and to give a new secret.
+
+## Optional temporary credentials
+
+Both Falcon tools offer `temporary-credentials`. With your sidebar approval,
+Pion obtains a fresh access token using that connection's API client and saves
+it privately for direct API calls. The client ID and secret stay in Pion.
+
+Choose each client's scopes under **Support and resources › API clients and
+keys**. A direct script can use any access Falcon grants that client, including
+operations outside Pion's list. This is the same token exchange ordinary tool
+calls use, so it needs no extra token-creation scope and has no separate Pion
+minting switch. Decline the request to keep access through the adapter. Falcon
+sets the access token's expiry.
 
 ## Setting it up with least access
 

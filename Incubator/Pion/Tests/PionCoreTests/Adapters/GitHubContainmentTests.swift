@@ -36,7 +36,7 @@ final class GitHubContainmentTests: XCTestCase {
         XCTAssertNil(GitHub.containmentAdapter.watchedTool)
         let listed = try JSONSerialization.jsonObject(with: try await GitHub.containmentAdapter.tools(for: gc)) as! [String: Any]
         let tools = try XCTUnwrap(listed["tools"] as? [[String: Any]])
-        XCTAssertEqual(tools.count, 23)
+        XCTAssertEqual(tools.count, 24)
         for tool in tools {
             let name = tool["name"] as! String, hints = tool["annotations"] as! [String: Any], summary = tool["description"] as! String
             if ["check-access", "undo-records"].contains(name) {
@@ -44,7 +44,11 @@ final class GitHubContainmentTests: XCTestCase {
             } else {
                 XCTAssertEqual(hints["readOnlyHint"] as? Bool, false, name)
                 XCTAssertEqual(hints["destructiveHint"] as? Bool, true, "\(name) must be held for approval")
-                XCTAssertTrue(summary.contains("Undo") || summary.contains("undone") || summary.contains("Held"), "\(name) says how it is undone: \(summary)")
+                if name == "temporary-credentials" {
+                    XCTAssertTrue(summary.contains("expiry"), "Credential delegation reports when it expires.")
+                } else {
+                    XCTAssertTrue(summary.contains("Undo") || summary.contains("undone") || summary.contains("Held"), "\(name) says how it is undone: \(summary)")
+                }
             }
         }
         for left in ["delete-webhook", "remove-runner", "suspend-installation", "make-private"] {

@@ -54,8 +54,11 @@ final class CrowdStrikeTests: XCTestCase {
         let tools = try XCTUnwrap(listed["tools"] as? [[String: Any]])
         XCTAssertEqual(Set(tools.compactMap { $0["name"] as? String }),
                        ["hosts", "host", "alerts", "alert", "rtr-sessions", "host-groups", "container-images", "users", "prevention-policies", "exclusions",
-                        "security-events", "check-access"])
-        for tool in tools { XCTAssertEqual((tool["annotations"] as? [String: Any])?["readOnlyHint"] as? Bool, true, "\(tool["name"] ?? "")") }
+                        "security-events", "check-access", "temporary-credentials"])
+        for tool in tools { if tool["name"] as? String == "temporary-credentials" {
+                XCTAssertEqual((tool["annotations"] as? [String: Any])?["readOnlyHint"] as? Bool, false)
+                XCTAssertEqual((tool["annotations"] as? [String: Any])?["destructiveHint"] as? Bool, true)
+            } else { XCTAssertEqual((tool["annotations"] as? [String: Any])?["readOnlyHint"] as? Bool, true, "\(tool["name"] ?? "")") } }
         XCTAssertEqual(CrowdStrike.adapter.watchedTool, "security-events")
     }
 

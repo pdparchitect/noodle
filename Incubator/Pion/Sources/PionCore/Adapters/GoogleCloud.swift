@@ -73,7 +73,7 @@ public enum GoogleCloud {
         Execution: Cryptocurrency Mining Hash Match; logging tampered with: method ConfigServiceV2 for sinks, \
         exclusions and buckets, SetIamPolicy whose change turns audit logging off, and logging-coverage; policies \
         loosened: org-policies, and audit-logs method SetOrgPolicy or OrgPolicy.UpdatePolicy. Record each finding as \
-        evidence, citing the scope, the time window and each entry's insertId. These tools only read: recommend \
+        evidence, citing the scope, the time window and each entry's insertId. These investigation operations only read: recommend \
         removing access or changing a resource to the champion.
         """,
         iconName: "google-cloud",
@@ -107,6 +107,7 @@ public enum GoogleCloud {
 
     /// Every operation of both tools, each naming the jobs it serves; each tool offers those of its own job.
     static let operations: [any ServiceOperation] = [
+        IssueAccessToken(),
         AuditLogs(), SecurityEvents(), Findings(), FindingDetail(), FindingSummary(), IAMPolicies(), Impersonation(), PublicResources(),
         ServiceAccountKeys(), AssetHistory(), OrgPolicies(), LoggingCoverage(), FindResources(), CheckAccess(),
         DisableKey(), EnableKey(), DisableServiceAccount(), EnableServiceAccount(), RemoveIAMMember(), EnforcePublicAccessPrevention(),

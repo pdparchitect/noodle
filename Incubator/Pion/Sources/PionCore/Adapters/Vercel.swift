@@ -39,7 +39,7 @@ public enum Vercel {
         tell the champion and treat that feed's silence as unknown. When a tool is refused or something you need seems \
         missing, run check-access and tell the champion exactly what it says to change. Silence is not proof: every \
         result says when it stopped before reading everything or matched more than it kept. Record each finding as \
-        evidence, citing the project, deployment, member or domain and the time window. These tools only read: \
+        evidence, citing the project, deployment, member or domain and the time window. These investigation operations only read: \
         recommend blocking an address, rolling back or removing a member to the champion, or use Vercel Containment, \
         with the target, why, and how to undo it.
         """,
@@ -78,11 +78,38 @@ public enum Vercel {
 
     /// Every operation of both tools, each naming the jobs it serves; each tool offers those of its own job.
     static let operations: [any ServiceOperation] = [
+        IssueCredentials(),
         Deployments(), DeploymentLogs(), ActivityLog(), FirewallEvents(), SecurityEvents(), CheckAccess(),
         Members(), Tokens(), Integrations(), ProjectProtection(), EnvVars(), Domains(), FirewallConfig(),
         ContainmentProject(), EnableAttackMode(), DisableAttackMode(), BlockIP(), BlockASN(), BlockCountry(), Unblock(),
         EnableProtection(), RemoveMember(), Rollback(), ContainmentCheckAccess(),
     ]
+
+    struct IssueCredentials: ServiceOperation {
+        struct Input: Decodable, Sendable { let durationSeconds: Int? }
+        static let name = "temporary-credentials"
+        static let jobs: Set<ToolJob> = [.detection, .audit, .containment]
+        static let summary = CredentialFile.summary + " Requests a token for this connection's Vercel team."
+        static let input = JSONSchema.object(["durationSeconds": CredentialFile.duration])
+        static let readOnly = false, destructive = true
+        func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
+            let duration = try CredentialFile.lifetime(input.durationSeconds)
+            return try await CredentialFile.request {
+                try Vercel.api(service)
+                struct Request: Encodable { let name: String; let expiresAt: Int64 }
+                let answer = try await service.post(["v3", "user", "tokens"],
+                    body: Request(name: CredentialFile.name, expiresAt: Int64(Date().addingTimeInterval(Double(duration)).timeIntervalSince1970 * 1000)),
+                    query: Vercel.scoped([:], service), as: Vercel.Value.self)
+                guard case .text(let token)? = answer["bearerToken"], !token.isEmpty,
+                      let id = answer["token.id"]?.text, let expiry = answer["token.expiresAt"]?.text.flatMap(Double.init), expiry.isFinite else {
+                    throw ServiceError.unreadable
+                }
+                return try await CredentialFile(data: JSONEncoder().encode(["bearerToken": token]), expiresAt: Date(timeIntervalSince1970: expiry / 1000),
+                    shape: ["bearerToken": "string"], usage: "Use bearerToken programmatically as the Vercel HTTP Authorization: Bearer token or a CLI token input without displaying it.",
+                    metadata: ["tokenID": id, "team": try service.setting("team")]).result(on: service, maximumLifetime: duration)
+            }
+        }
+    }
 
     public static let adapter = OperationAdapter(operations: operations, job: .detection, trigger: NewSecurityEvents(), simultaneousRequests: 4)
 

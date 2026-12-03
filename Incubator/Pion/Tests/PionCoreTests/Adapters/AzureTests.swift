@@ -5,6 +5,18 @@ import NoodleToolConnections
 import XCTest
 
 final class AzureTests: XCTestCase {
+    func testAzureExplicitlyIssuesAccessTokensInBothModes() async throws {
+        for name in ["azure", "azure-containment"] {
+            let connection = try ToolConnection(name: name, endpoint: URL(string: "https://fixture.invalid")!, adapter: name)
+            let service = FakeService()
+            let issued = try await issueCredentials(connection, input: "{}", on: service)
+            XCTAssertEqual(service.accessTokenRequests, 1)
+            XCTAssertTrue(String(decoding: issued.data, as: UTF8.self).contains("synthetic-child-access"))
+            XCTAssertEqual(issued.shape["access_token"], "string")
+            XCTAssertTrue(service.requests.isEmpty)
+        }
+    }
+
     private let subscription = "8a7f3c2e-0000-4000-8000-000000000002"
     private var azure: ToolConnection {
         try! Azure.preset.makeConnection(name: "Azure", values: ["tenant": "contoso.onmicrosoft.com", "clientID": EntraTests.client, "subscription": subscription])

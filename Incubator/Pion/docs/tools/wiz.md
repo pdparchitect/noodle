@@ -41,6 +41,19 @@ guard.
 under **User Settings › Tenant**: `https://api.us17.app.wiz.io/graphql` is
 `us17`. A wrong one cannot be reached, or refuses the token.
 
+## Optional temporary credentials
+
+Wiz offers `temporary-credentials`. With your sidebar approval, Pion obtains
+a fresh access token using the connection's service account and saves it
+privately for direct API calls. The client ID and secret stay in Pion.
+
+Limit that service account's permissions and project access to the intended
+investigations. Direct calls have whatever authority Wiz grants it; Pion's
+query restrictions do not apply outside the adapter. This is the existing
+client-authentication exchange, so it needs no extra token-creation permission
+and has no separate Pion minting switch. Decline the request to keep access
+through the adapter. Wiz sets the token's expiry.
+
 ## Setting it up
 
 1. **Make the service account.** In Wiz, open **Settings › Access Management ›

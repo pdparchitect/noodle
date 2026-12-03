@@ -47,7 +47,7 @@ public enum Cloudflare {
         you need seems missing, run check-access and tell the champion exactly what it says to change: an account may \
         use only the edge or only Zero Trust, and the sign-in may cover only part. Silence is not proof: every result \
         says when it stopped before reading everything or matched more than it kept. Record each finding as evidence, \
-        citing the zone, application, user or device and the time window. These tools only read: recommend blocking \
+        citing the zone, application, user or device and the time window. These investigation operations only read: recommend blocking \
         an address or revoking a session to the champion, or use Cloudflare Containment, with the target, why, and \
         how to undo it.
         """,
@@ -110,6 +110,7 @@ public enum Cloudflare {
 
     /// Every operation of both tools, each naming the jobs it serves; each tool offers those of its own job.
     static let operations: [any ServiceOperation] = [
+        IssueAccessToken(),
         Zones(), ZoneDNS(), ZoneSettings(), DNSExposure(), FirewallEvents(), AuditLog(), Members(), AccessLogs(), AccessApps(), AccessApp(), AccessUsers(),
         AccessUser(), GatewayActivity(), GatewayRules(), GatewayLists(), Devices(), Tunnels(), SecurityEvents(), CheckAccess(),
         ContainmentAccessUser(), ContainmentDevice(), ActionStatus(), BlockIP(), BlockASN(), BlockCountry(), Unblock(), RevokeAccessSessions(),

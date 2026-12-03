@@ -36,7 +36,7 @@ public enum Okta {
         check-access and tell the champion exactly what it says to change. Silence is not proof: every result says when \
         it stopped before reading everything or matched more than it kept; report those gaps with what you found. Okta \
         keeps the System Log for 90 days. An event's actor is the account used, not who held it. Record what you find as \
-        evidence, citing the org, the user and the time window you searched. These tools only read: recommend suspending \
+        evidence, citing the org, the user and the time window you searched. These investigation operations only read: recommend suspending \
         a user, clearing their sessions or resetting their factors to the champion, or use Okta Containment, with the \
         user's login, why, and how to undo it.
         """,
@@ -85,6 +85,7 @@ public enum Okta {
 
     /// Every operation of both tools, each naming the jobs it serves; each tool offers those of its own job.
     static let operations: [any ServiceOperation] = [
+        IssueAccessToken(),
         FindUser(), UserGroups(), UserApps(), UserFactors(), SignInEvents(), UserGrants(), AdminRoles(), APITokens(), SecurityEvents(), CheckAccess(),
         SignOnPolicies(), MFAPolicies(), PasswordPolicies(),
         ContainmentUser(), Suspend(), Unsuspend(), Deactivate(), ClearSessions(), ResetFactors(), DeleteFactor(), ExpirePassword(), RemoveFromGroup(),

@@ -100,7 +100,7 @@ final class DefenderContainmentTests: XCTestCase {
         for name in ["device", "machine-actions", "action-status", "check-access"] {
             XCTAssertEqual((try tool(name)["annotations"] as? [String: Any])?["readOnlyHint"] as? Bool, true, name)
         }
-        XCTAssertEqual(tools.count, recovery.count + 4)
+        XCTAssertEqual(tools.count, recovery.count + 5)
     }
 
     /// An accepted request is not a done one: Pending is reported as Pending, with the machine action's ID, after

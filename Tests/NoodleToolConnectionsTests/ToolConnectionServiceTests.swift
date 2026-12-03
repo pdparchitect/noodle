@@ -29,6 +29,23 @@ private final class TestClients: ConnectionClientSecretStorage, @unchecked Senda
     func remove(_ id: UUID) { _ = lock.withLock { values.removeValue(forKey: id) } }
 }
 
+/// Exercises authentication and file primitives through an ordinary native adapter call.
+private struct CredentialPrimitiveAdapter: ToolConnectionAdapter {
+    func tools(for connection: ToolConnection) async throws -> Data { Data(#"{"tools":[]}"#.utf8) }
+    func call(_ tool: String, arguments: Data, connection: ToolConnection, access: ToolConnectionAccess) async throws -> Data {
+        let fields: [String: String]
+        if tool == "aws" {
+            let keys = try await access.awsRoleCredentials(String(decoding: arguments, as: UTF8.self))
+            fields = ["secret": keys.secretAccessKey, "session": keys.sessionToken]
+        } else {
+            let grant = try await access.freshAccessToken()
+            fields = ["access": grant.token]
+        }
+        let path = try await access.writePrivateFile(JSONEncoder().encode(fields), named: UUID().uuidString + ".json")
+        return try JSONEncoder().encode(["path": path])
+    }
+}
+
 /// An app's adapter: two tools, and a call that reaches its service through the access it is given.
 private final class LookupAdapter: ToolConnectionAdapter, @unchecked Sendable {
     let lock = NSLock()
@@ -368,6 +385,173 @@ private final class ShownApproval: @unchecked Sendable {
 }
 
 final class ToolConnectionServiceTests: XCTestCase {
+    private struct FixtureAdapter: ToolConnectionAdapter {
+        var offersCredentials = true
+        func tools(for connection: ToolConnection) async throws -> Data {
+            Data((offersCredentials ? #"{"tools":[{"name":"temporary-credentials","description":"Issue fixture credentials.","annotations":{"readOnlyHint":false,"destructiveHint":true},"inputSchema":{"type":"object","properties":{}}}]}"# : #"{"tools":[]}"#).utf8)
+        }
+        func call(_ tool: String, arguments: Data, connection: ToolConnection, access: ToolConnectionAccess) async throws -> Data {
+            guard offersCredentials, tool == "temporary-credentials" else { throw ToolConnectionError.message("No such adapter operation.") }
+            let token = try await access.freshAccessToken()
+            let data = try JSONEncoder().encode(["access_token": token.token])
+            let path = try await access.writePrivateFile(data, named: UUID().uuidString + ".json")
+            let metadata: [String: Any] = ["expiresAt": ISO8601DateFormatter().string(from: token.expiresAt),
+                "credentialsFile": ["path": path, "format": "json", "shape": ["access_token": "string"]]]
+            let text = String(decoding: try JSONSerialization.data(withJSONObject: metadata), as: UTF8.self)
+            return try JSONSerialization.data(withJSONObject: ["content": [["type": "text", "text": text]], "structuredContent": metadata])
+        }
+    }
+
+    @MainActor private final class CredentialFixture {
+        let http: MCPLifecycleFixture
+        let record: ToolConnection
+        let registry = ToolProviderRegistry()
+        let providers: ToolConnectionProviders
+        let root: URL
+        let repository: WorkspaceRepository
+        let agent: AgentRecord
+        var assignments: ToolAssignments { [ConnectionToolProvider.grantKind: [record.id.uuidString]] }
+        var workspace: URL { repository.directory(for: agent) }
+        var host: ToolHostServices { .repository(repository) { [assignments] _ in assignments } }
+
+        init(offersCredentials: Bool = true) async throws {
+            http = try MCPLifecycleFixture()
+            var connection = http.record
+            connection.adapter = "credential-fixture"
+            record = connection
+            await http.service.useAdapters(["credential-fixture": FixtureAdapter(offersCredentials: offersCredentials)])
+            root = FileManager.default.temporaryDirectory.appendingPathComponent("credential-tests-\(UUID())")
+            repository = WorkspaceRepository(rootURL: root)
+            try repository.prepare()
+            agent = try repository.createAgent(named: "Credential investigator").agent
+            providers = ToolConnectionProviders(registry: registry, service: http.service)
+            providers.synchronize([connection]) { _ in connection }
+        }
+
+        func cleanUp() { try? FileManager.default.removeItem(at: root) }
+        func call(approved: Bool = false) async throws -> [String: Any] {
+            let request = ToolBridgeRequest(session: "fixture", action: .call, provider: record.skillName,
+                tool: "temporary-credentials", arguments: Data((approved ? "{}" : #"{"approval-reason":"The adapter cannot perform the investigation's required API call."}"#).utf8))
+            let result = try await ToolBroker.perform(request, registry: registry, assignments: { [assignments] in assignments },
+                context: ToolCallContext(agentID: agent.id, workspace: workspace), host: host, approved: approved)
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: result) as? [String: Any])
+        }
+    }
+
+    @MainActor func testAnExplicitAdapterOperationUsesNormalApprovalAnnotations() async throws {
+        let fixture = try await CredentialFixture(); defer { fixture.cleanUp() }
+        let provider = try fixture.registry.provider(fixture.record.skillName, assignments: fixture.assignments)
+        let data = try await provider.tools(context: ToolCallContext(agentID: fixture.agent.id, workspace: fixture.workspace))
+        let tools = try XCTUnwrap((JSONSerialization.jsonObject(with: data) as? [String: Any])?["tools"] as? [[String: Any]])
+        let operation = try XCTUnwrap(tools.first { $0["name"] as? String == "temporary-credentials" })
+        XCTAssertEqual((operation["annotations"] as? [String: Bool])?["readOnlyHint"], false)
+        XCTAssertEqual((operation["annotations"] as? [String: Bool])?["destructiveHint"], true)
+        XCTAssertEqual(fixture.http.count("refresh_token"), 0, "Listing tools must not mint credentials.")
+    }
+
+    @MainActor func testAuthenticationAloneDoesNotAddAnAdapterOperation() async throws {
+        let fixture = try await CredentialFixture(offersCredentials: false); defer { fixture.cleanUp() }
+        let provider = try fixture.registry.provider(fixture.record.skillName, assignments: fixture.assignments)
+        let result = try await provider.tools(context: ToolCallContext(agentID: fixture.agent.id, workspace: fixture.workspace))
+        let tools = try XCTUnwrap((JSONSerialization.jsonObject(with: result) as? [String: Any])?["tools"] as? [[String: Any]])
+        XCTAssertFalse(tools.contains { $0["name"] as? String == "temporary-credentials" }, "Only an adapter's explicit operations may be exposed.")
+    }
+
+    @MainActor func testIssuanceWaitsInTheNormalApprovalQueueAndDeclineDoesNothing() async throws {
+        let fixture = try await CredentialFixture(); defer { fixture.cleanUp() }
+        let result = try await fixture.call()
+        let marker = try XCTUnwrap((result["_meta"] as? [String: Any])?[AgentApproval.heldMarker] as? [String: Any])
+        XCTAssertEqual(marker["state"] as? String, "pending")
+        XCTAssertEqual(fixture.http.count("refresh_token"), 0)
+        let id = try XCTUnwrap((marker["id"] as? String).flatMap(UUID.init(uuidString:)))
+        let declined = try await ToolBroker.decide(approval: id, of: fixture.agent.id, approve: false, by: "Owner",
+            repository: fixture.repository, registry: fixture.registry, assignments: { [assignments = fixture.assignments] in assignments },
+            workspace: fixture.workspace, host: fixture.host)
+        XCTAssertEqual(declined.state, .declined)
+        XCTAssertEqual(fixture.http.count("refresh_token"), 0)
+    }
+
+    @MainActor func testApprovedIssuanceWritesCredentialsAndReturnsOnlyFileMetadata() async throws {
+        let fixture = try await CredentialFixture(); defer { fixture.cleanUp() }
+        let result = try await fixture.call(approved: true)
+        let encoded = String(decoding: try JSONSerialization.data(withJSONObject: result), as: UTF8.self)
+        XCTAssertFalse(encoded.contains("synthetic-new-access"))
+        XCTAssertFalse(encoded.contains("synthetic-refresh"))
+        XCTAssertFalse(encoded.contains("synthetic-rotated"))
+        XCTAssertNil(result["_meta"], "No attachment or preview markers may contain credential material.")
+        let metadata = try XCTUnwrap(result["structuredContent"] as? [String: Any])
+        let file = try XCTUnwrap(metadata["credentialsFile"] as? [String: Any])
+        XCTAssertEqual(file["format"] as? String, "json")
+        XCTAssertNotNil(file["shape"])
+        let path = try XCTUnwrap(file["path"] as? String)
+        let contents = try Data(contentsOf: fixture.workspace.appendingPathComponent(path))
+        let credentials = try XCTUnwrap(JSONSerialization.jsonObject(with: contents) as? [String: Any])
+        XCTAssertEqual(credentials["access_token"] as? String, "synthetic-new-access")
+        XCTAssertNil(credentials["refresh_token"])
+        XCTAssertEqual(fixture.http.count("refresh_token"), 1)
+        let permissions = try FileManager.default.attributesOfItem(atPath: fixture.workspace.appendingPathComponent(path).path)[.posixPermissions] as? NSNumber
+        XCTAssertEqual(permissions?.intValue, 0o600)
+        XCTAssertEqual(fixture.http.vault.load(fixture.record.id)?.refreshToken, "synthetic-rotated", "The normal sign-in keeps its rotated refresh token.")
+    }
+
+    @MainActor func testSidebarApprovalDeliversTheFileFormatAndShapeToTheAgent() async throws {
+        let fixture = try await CredentialFixture(); defer { fixture.cleanUp() }
+        let held = try await fixture.call()
+        let marker = try XCTUnwrap((held["_meta"] as? [String: Any])?[AgentApproval.heldMarker] as? [String: Any])
+        let id = try XCTUnwrap((marker["id"] as? String).flatMap(UUID.init(uuidString:)))
+        let decision = try await ToolBroker.decide(approval: id, of: fixture.agent.id, approve: true, by: "Owner",
+            repository: fixture.repository, registry: fixture.registry, assignments: { [assignments = fixture.assignments] in assignments },
+            workspace: fixture.workspace, host: fixture.host)
+        XCTAssertEqual(decision.state, .done)
+        let delivered = try XCTUnwrap(decision.result)
+        XCTAssertTrue(delivered.contains("\"format\""))
+        XCTAssertTrue(delivered.contains("access_token"))
+        XCTAssertTrue(delivered.contains("expiresAt"))
+        XCTAssertFalse(delivered.contains("synthetic-new-access"))
+    }
+
+    func testRevocationAndSymlinksCannotDeliverCredentialFiles() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("credential-file-tests-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let data = Data(#"{"token":"synthetic-secret"}"#.utf8)
+        func access(_ allowed: Bool) -> ToolConnectionAccess {
+            ToolConnectionAccess(endpoint: URL(string: "https://fixture.invalid")!, authorization: nil,
+                workspace: root, authorize: { allowed }, configuration: { .ephemeral })
+        }
+        do {
+            _ = try await access(false).writePrivateFile(data, named: "credentials.json")
+            XCTFail("A revoked assignment must not write a credential.")
+        } catch {}
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent(".noodle").path))
+        let outside = root.appendingPathComponent("outside")
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent(".noodle"), withDestinationURL: outside)
+        do {
+            _ = try await access(true).writePrivateFile(data, named: "credentials.json")
+            XCTFail("A workspace symlink must not redirect credential writes.")
+        } catch {}
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: outside.path), [])
+    }
+
+    func testAssignmentRevocationAfterWritingRemovesThePrivateFile() async throws {
+        actor Permission {
+            var checks = 0
+            func allowed() -> Bool { checks += 1; return checks == 1 }
+        }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("revoked-file-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let permission = Permission()
+        let access = ToolConnectionAccess(endpoint: URL(string: "https://fixture.invalid")!, authorization: nil,
+            workspace: root, authorize: { await permission.allowed() }, configuration: { .ephemeral })
+        do {
+            _ = try await access.writePrivateFile(Data("synthetic-secret".utf8), named: "credentials.json")
+            XCTFail("Do not leave a file when assignment is revoked during delivery.")
+        } catch ToolConnectionServiceError.revoked {}
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent(".noodle/private-files").path), [])
+    }
+
     private let endpoint = URL(string: "https://service.example/mcp")!
     private let redirect = URL(string: "noodle-dev://mcp/oauth/callback")!
     override func setUp() { FixtureProtocol.state = FixtureState() }
@@ -399,6 +583,55 @@ final class ToolConnectionServiceTests: XCTestCase {
             tokenEndpoint: URL(string: "https://service.example/token")!,
             clients: [.init(id: "bundled-fixture-client", bundleIdentifier: "fixture.app", redirectURI: redirect)],
             scopes: ["read", "write"], authorizationParameters: parameters, usesResourceIndicator: usesResourceIndicator)
+    }
+
+    func testAnAdapterCanRequestFreshClientAccessWithoutExportingItsClientSecret() async throws {
+        let exchange = ConnectionClientCredentials(tokenEndpoint: URL(string: "https://service.example/client-token")!, scope: "read")
+        let record = try ToolConnection(name: "Service", endpoint: endpoint, clientCredentials: exchange, adapter: "primitive")
+        let client = service(vault: TestVault())
+        await client.useAdapters(["primitive": CredentialPrimitiveAdapter()])
+        try await client.saveClientCredentials(clientID: "app-id", secret: "parent-client-secret", for: record)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("primitive-client-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        for _ in 0..<2 {
+            let request = MCPBridgeRequest(session: "", connectionID: record.id, action: .call, tool: "oauth", arguments: nil)
+            let result = try await client.perform(request, connection: record, workspace: root)
+            let object = try JSONDecoder().decode([String: String].self, from: result)
+            let contents = try String(contentsOf: root.appendingPathComponent(try XCTUnwrap(object["path"])), encoding: .utf8)
+            XCTAssertTrue(contents.contains("client-access-"))
+            XCTAssertFalse(contents.contains("parent-client-secret"))
+        }
+        XCTAssertEqual(FixtureProtocol.state.clientExchanges.count, 3, "Initial authentication plus each explicitly requested fresh grant.")
+        FixtureProtocol.state.clientTokenLifetime = 0
+        do {
+            _ = try await client.perform(MCPBridgeRequest(session: "", connectionID: record.id, action: .call, tool: "oauth", arguments: nil), connection: record, workspace: root)
+            XCTFail("An exported token needs an actual positive provider lifetime.")
+        } catch ToolConnectionServiceError.invalidMetadata {}
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent(".noodle/private-files").path).count, 2)
+    }
+
+    func testAnAdapterCanExplicitlyRequestFreshKeysForItsConfiguredAWSRole() async throws {
+        let center = ConnectionAWSIdentityCenter(startURL: URL(string: "https://example.awsapps.com/start")!, role: "SecurityAudit", region: "eu-west-1")
+        let record = try ToolConnection(name: "AWS", endpoint: URL(string: "https://amazonaws.com")!, awsIdentityCenter: center, adapter: "primitive")
+        let client = service(vault: TestVault())
+        await client.useAdapters(["primitive": CredentialPrimitiveAdapter()])
+        try await client.signInWithAWS(record) { _, _ in }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("primitive-aws-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        for _ in 0..<2 {
+            let result = try await client.perform(MCPBridgeRequest(session: "", connectionID: record.id, action: .call, tool: "aws", arguments: Data("111111111111".utf8)), connection: record, workspace: root)
+            let path = try XCTUnwrap(JSONDecoder().decode([String: String].self, from: result)["path"])
+            let contents = try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
+            XCTAssertTrue(contents.contains("role-session-token"))
+        }
+        XCTAssertEqual(FixtureProtocol.state.ssoKeys, 2)
+        do {
+            _ = try await client.perform(MCPBridgeRequest(session: "", connectionID: record.id, action: .call, tool: "aws", arguments: Data("222222222222".utf8)), connection: record, workspace: root)
+            XCTFail("The provider must reject an account without the configured role.")
+        } catch {}
+        XCTAssertEqual(FixtureProtocol.state.ssoKeys, 2)
     }
 
     func testConfiguredOAuthUsesProviderSettingsForAuthorizationAndRefresh() async throws {

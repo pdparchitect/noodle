@@ -117,7 +117,7 @@ final class CloudflareContainmentTests: XCTestCase {
         for name in ["access-user", "device", "action-status", "check-access"] {
             XCTAssertEqual((try tool(name)["annotations"] as? [String: Any])?["readOnlyHint"] as? Bool, true, name)
         }
-        XCTAssertEqual(tools.count, recovery.count + 4)
+        XCTAssertEqual(tools.count, recovery.count + 5)
     }
 
     func testTargetsAreReadAsCloudflareWritesThem() throws {

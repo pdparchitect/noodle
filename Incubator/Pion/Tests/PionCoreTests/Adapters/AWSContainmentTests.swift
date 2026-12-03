@@ -73,7 +73,7 @@ final class AWSContainmentTests: XCTestCase {
             XCTAssertEqual(try hints(name)["destructiveHint"] as? Bool, false, name)
         }
         XCTAssertEqual(try hints("check-access")["readOnlyHint"] as? Bool, true)
-        XCTAssertEqual(tools.count, destructive.count + ordinary.count + 1)
+        XCTAssertEqual(tools.count, destructive.count + ordinary.count + 2)
         // Hiding findings is held; showing them again is not.
         let close = try XCTUnwrap(tools.first { $0["name"] as? String == "close-findings" }?["inputSchema"] as? [String: Any])
         XCTAssertEqual(((close["properties"] as? [String: Any])?["status"] as? [String: Any])?["enum"] as? [String], ["RESOLVED", "SUPPRESSED"])

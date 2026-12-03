@@ -14,7 +14,7 @@ public enum Grafana {
         source UIDs behind their panels, run a query over a data source (PromQL or LogQL for Prometheus and Loki, the \
         data source's own query language otherwise) over a time range, list firing alerts, and read annotations such as \
         deploys. Record each query and what it returned as evidence, with the query, data source and time range as the \
-        method. These tools only read. When a tool is refused, run check-access and tell the champion exactly what it \
+        method. These investigation operations only read. When a tool is refused, run check-access and tell the champion exactly what it \
         says to change.
         """
 
@@ -52,7 +52,34 @@ public enum Grafana {
         "For the address, give the one you open Grafana at, such as `http://localhost:3000` or `https://grafana.example.com`. Plain `http` works only on this Mac or the local network.",
     ]
 
-    public static let adapter = OperationAdapter(operations: [Dashboards(), Dashboard(), DataSources(), Query(), Alerts(), Annotations(), CheckAccess()])
+    struct IssueCredentials: ServiceOperation {
+        struct Input: Decodable, Sendable { let serviceAccount: Int; let durationSeconds: Int? }
+        static let name = "temporary-credentials"
+        static let jobs: Set<ToolJob> = [.detection, .audit, .containment]
+        static let summary = CredentialFile.summary + " Requires permission to manage the selected Grafana service account's tokens."
+        static let input = JSONSchema.object(["serviceAccount": .integer("Grafana service account ID.", minimum: 1), "durationSeconds": CredentialFile.duration], required: ["serviceAccount"])
+        static let readOnly = false, destructive = true
+        func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
+            let duration = try CredentialFile.lifetime(input.durationSeconds)
+            guard input.serviceAccount > 0 else { throw ServiceError.input("Supply a positive service account ID.") }
+            return try await CredentialFile.request {
+                struct Request: Encodable { let name: String; let secondsToLive: Int }
+                struct Answer: Decodable { let id: Int; let key: String }
+                let started = Date()
+                let answer = try await service.post(["serviceaccounts", String(input.serviceAccount), "tokens"],
+                    body: Request(name: CredentialFile.name, secondsToLive: duration), as: Answer.self)
+                guard !answer.key.isEmpty else { throw ServiceError.unreadable }
+                // Grafana reports no exact expiry; identify this as the explicitly requested TTL.
+                return try await CredentialFile(data: JSONEncoder().encode(["key": answer.key]),
+                    expiresAt: started.addingTimeInterval(Double(duration)), shape: ["key": "string"],
+                    usage: "Use key programmatically as the Grafana HTTP Authorization: Bearer token.",
+                    metadata: ["serviceAccount": String(input.serviceAccount), "tokenID": String(answer.id), "expiryBasis": "requested secondsToLive from request start"])
+                    .result(on: service, maximumLifetime: duration)
+            }
+        }
+    }
+
+    public static let adapter = OperationAdapter(operations: [IssueCredentials(), Dashboards(), Dashboard(), DataSources(), Query(), Alerts(), Annotations(), CheckAccess()])
 
     /// A time as Grafana takes it: now, now-6h and the like, or ISO 8601, which goes as epoch milliseconds.
     static func time(_ value: String?, default fallback: String) throws -> String {

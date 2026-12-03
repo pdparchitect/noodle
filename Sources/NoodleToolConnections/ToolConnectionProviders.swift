@@ -49,17 +49,17 @@ public struct ToolConnectionCall: Sendable {
             let id = connection.id, service = service
             let provider = ConnectionToolProvider(id: connection.skillName, title: connection.name, connection: id,
                 summary: connection.description, appInstructions: said[id, default: ""],
-                userInstructions: connection.instructions) { [weak self] agent, action, tool, arguments, uri, authorized in
+                userInstructions: connection.instructions) { [weak self] context, action, tool, arguments, uri, authorized in
                 guard let current = await current(id) else { throw ToolConnectionServiceError.revoked }
                 let started = ContinuousClock.now, retries = Retries()
                 func report(_ failure: String?) async {
-                    await self?.onCall?(ToolConnectionCall(connection: id, agent: agent, action: action, tool: tool,
+                    await self?.onCall?(ToolConnectionCall(connection: id, agent: context.agentID, action: action, tool: tool,
                                                            duration: ContinuousClock.now - started, failure: failure, retries: retries.total))
                 }
                 do {
                     let result = try await Retries.$counting.withValue(retries) {
                         try await service.perform(MCPBridgeRequest(session: "", connectionID: id, action: action, tool: tool, arguments: arguments, uri: uri),
-                                                  connection: current, authorized: authorized)
+                                                  connection: current, workspace: context.workspace, authorized: authorized)
                     }
                     await report(nil)
                     return result

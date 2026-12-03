@@ -19,7 +19,7 @@ public enum Sentry {
         issues by query, project and period, and read an issue's latest event, with its exception, the frames in the \
         service's own code, the request, the user and its tags. Record each issue and event as evidence, citing the \
         project, the issue's short ID and the period. When a tool is refused, run check-access and tell the champion \
-        exactly what it says to change. These tools only read: recommend resolving or ignoring an issue to the champion.
+        exactly what it says to change. These investigation operations only read: recommend resolving or ignoring an issue to the champion.
         """
 
     public static let cloud = ToolDefinition(
@@ -77,7 +77,7 @@ public enum Sentry {
         connectStep,
     ]
 
-    public static let adapter = OperationAdapter(operations: [Projects(), Issues(), IssueEvent(), CheckAccess()])
+    public static let adapter = OperationAdapter(operations: [IssueAccessToken(), Projects(), Issues(), IssueEvent(), CheckAccess()])
 
     /// A period as Sentry takes it: a number and h, d or w, such as 24h or 14d.
     static func period(_ value: String?) throws -> String {

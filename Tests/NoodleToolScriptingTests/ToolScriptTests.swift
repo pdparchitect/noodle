@@ -87,7 +87,7 @@ final class ToolScriptTests: XCTestCase {
         XCTAssertEqual(object["isError"] as? Bool, true)
         XCTAssertEqual(object["structuredContent"] as? [String: Int], ["code": 404])
         XCTAssertThrowsError(try ToolScript.run("mcp.call('missing')", perform: { _, _, _, _, _ in result }, output: { _, _ in })) {
-            XCTAssertTrue($0.localizedDescription.contains("MCP tool returned an error"))
+            XCTAssertTrue($0.localizedDescription.contains("Tool returned an error"))
         }
     }
 
