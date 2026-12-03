@@ -71,7 +71,11 @@ import WinSDK
         // The app's own icon beside the words.
         data.hBalloonIcon = Self.appIcon(small: false)
         data.dwInfoFlags = DWORD(NIIF_USER | NIIF_LARGE_ICON | NIIF_RESPECT_QUIET_TIME)
-        if !Shell_NotifyIconW(DWORD(NIM_MODIFY), &data) { Self.log.warning("Windows did not show a reply's notification") }
+        if Shell_NotifyIconW(DWORD(NIM_MODIFY), &data) {
+            Self.log.notice("Notified a reply in \(reply.chat, privacy: .public)")
+        } else {
+            Self.log.warning("Windows did not show a reply's notification")
+        }
     }
 
     /// Takes the icon out of the notification area, as the app quits.
