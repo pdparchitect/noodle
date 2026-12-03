@@ -1,4 +1,5 @@
 import AppKit
+import HubLink
 import SwiftUI
 import NoodleCore
 import NoodleWallpaper
@@ -41,5 +42,22 @@ public struct BotAvatar: View {
         self.agent = agent
         self.size = size
         self.showsShadow = showsShadow
+    }
+}
+
+/// A departed bot’s initials, or a person icon when its name is unavailable.
+public struct DepartedAuthorAvatar: View {
+    let name: String?
+    let size: CGFloat
+
+    public init(name: String? = nil, size: CGFloat) {
+        self.name = name
+        self.size = size
+    }
+
+    public var body: some View {
+        IconBadge(appearance: IconAppearance(), symbol: "person.fill", size: size,
+                  initials: name.map(LinkAvatar.initials(of:)).flatMap { $0.isEmpty ? nil : $0 })
+            .grayscale(1)
     }
 }

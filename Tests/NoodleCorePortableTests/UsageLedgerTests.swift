@@ -45,6 +45,10 @@ final class UsageLedgerTests: XCTestCase {
         XCTAssertEqual(bobToday.tokens.total, 161)
         XCTAssertEqual(try ledger.days(from: today, to: today.addingTimeInterval(86_400)).count, 2)
         XCTAssertEqual(try ledger.days(from: today, to: today.addingTimeInterval(86_400), agentID: bob).count, 1)
+        let filtered = try ledger.days(from: yesterday, to: today, agentID: alice)
+        XCTAssertEqual(filtered.map(\.day), [yesterday])
+        XCTAssertEqual(filtered.map(\.agentName), ["Alice"])
+        XCTAssertEqual(filtered.map(\.agentID), [alice])
     }
 
     /// A Hub plan's token limit counts input and output, cache writes included, of one person's bots;
