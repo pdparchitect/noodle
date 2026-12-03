@@ -19,4 +19,8 @@ extension HubChats: ConversationEditing {}
 @MainActor protocol ConversationActions {
     /// Keeps the files in the conversation, then sends the message with them, waking its bots.
     func send(_ text: String, files: [URL], to conversationID: UUID, interrupt: Bool) throws
+    /// The conversations whose bot is working on a turn, which Stop can end.
+    var working: Set<UUID> { get }
+    /// Ends the turn the conversation's bot is working on, which says so in the conversation.
+    func stop(_ conversationID: UUID) throws
 }

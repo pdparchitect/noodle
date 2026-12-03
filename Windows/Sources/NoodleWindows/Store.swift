@@ -11,6 +11,8 @@ import NoodleRuntime
     var changed: (() -> Void)?
     private var store: Store?
     private var problem: String?
+    /// The conversations whose bot is working, read with the store.
+    private var working: Set<UUID> = []
     /// Each conversation's oldest message shown, once earlier ones were asked for.
     private var firstShown: [UUID: UUID] = [:]
 
@@ -35,6 +37,7 @@ import NoodleRuntime
     private func load() {
         do {
             store = try Store(repository: runtime?.repository ?? WorkspaceRepository(rootURL: folder))
+            working = runtime?.working ?? []
             problem = nil
         } catch {
             store = nil
@@ -49,7 +52,7 @@ import NoodleRuntime
                 let title = conversation.title(among: store.agents)
                 return ChatRow(id: conversation.id.uuidString, title: title, lastActivity: store.lastMessageDate(of: conversation),
                                picture: store.picture(of: conversation), isUnread: store.unread.contains(conversation.id),
-                               isWorking: false, isPinned: store.pinned.contains { $0.id == conversation.id }, isArchived: false, isOwned: true,
+                               isWorking: working.contains(conversation.id), isPinned: store.pinned.contains { $0.id == conversation.id }, isArchived: false, isOwned: true,
                                tip: [store.about(conversation), store.statusLine(of: conversation)?.line].compactMap { $0 }.joined(separator: "\n"))
             })
         }
@@ -83,7 +86,7 @@ import NoodleRuntime
         return ShownChat(id: id, title: conversation.title(among: store.agents), detail: store.detail(of: conversation) ?? "",
                          status: store.statusLine(of: conversation).map { ShownChat.Status(line: $0.line, isStale: $0.isStale) },
                          unavailable: store.composerUnavailableReason(for: conversation), messages: Array(messages), hasEarlier: first > 0,
-                         isWorking: false, canStop: false)
+                         isWorking: working.contains(conversation.id), canStop: working.contains(conversation.id))
     }
 
     func show(_ id: String?) {}
@@ -111,10 +114,9 @@ import NoodleRuntime
 
     var reactions: [String] { [] }
 
-    // What a store read directly does not do: nothing goes undelivered, no bot runs, and the store is not reorganized.
+    // What a store read directly does not do: nothing goes undelivered, and the store is not reorganized.
     func tryAgain(_ message: UUID, in id: String) async {}
     func discard(_ message: UUID, in id: String) {}
-    func stop(_ id: String) async throws {}
     var archived: [ChatRow] { [] }
     var canOrganize: Bool { false }
     func setPinned(_ pinned: Bool, _ id: String) async throws {}
@@ -126,6 +128,12 @@ import NoodleRuntime
     func markRead(_ id: String) {}
 
     func toggleReaction(_ emoji: String, on message: UUID, in id: String) async throws {}
+
+    func stop(_ id: String) async throws {
+        guard let runtime, let conversation = UUID(uuidString: id) else { return }
+        try runtime.stop(conversation)
+        refresh()
+    }
 
     func file(of attachment: ShownAttachment, in id: String) async throws -> URL {
         guard let store, let file = store.file(ofAttachment: attachment.id) else { throw CocoaError(.fileNoSuchFile) }
