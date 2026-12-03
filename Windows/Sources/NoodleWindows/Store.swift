@@ -14,6 +14,13 @@ import NoodleRuntime
     private var problem: String?
     /// The conversations whose bot is working, read with the store.
     private var working: Set<UUID> = []
+    /// The conversations with bots' replies the person has not read, read with the store.
+    private var unreadIDs: Set<UUID> = []
+    /// Each conversation's newest bot reply when last read, so a refresh announces only those after it. Nil before
+    /// the first read, when nothing is announced.
+    private var announced: [UUID: Date]?
+    /// The conversation on screen, which is read as replies come while the window is in front.
+    private var shown: String?
     /// Each conversation's oldest message shown, once earlier ones were asked for.
     private var firstShown: [UUID: UUID] = [:]
 
@@ -37,13 +44,42 @@ import NoodleRuntime
 
     private func load() {
         do {
-            store = try Store(repository: runtime?.repository ?? WorkspaceRepository(rootURL: folder))
+            let store = try Store(repository: runtime?.repository ?? WorkspaceRepository(rootURL: folder))
+            self.store = store
             working = runtime?.working ?? []
+            if let runtime {
+                unreadIDs = Set(store.conversations.map(\.id).filter { runtime.unread(in: $0) > 0 })
+                announce(in: store, through: runtime)
+            } else {
+                unreadIDs = store.unread
+            }
             problem = nil
         } catch {
             store = nil
             problem = "\(error)"
         }
+    }
+
+    /// Tells the window of each bot reply that came since the last read and should notify the person.
+    private func announce(in store: Store, through runtime: LocalRuntime) {
+        var newest: [UUID: Date] = [:]
+        for conversation in store.conversations {
+            let replies = store.messages(in: conversation).filter { if case .agent = $0.author { true } else { false } }
+            newest[conversation.id] = replies.last?.createdAt ?? .distantPast
+            guard let announced else { continue }
+            let since = announced[conversation.id] ?? .distantPast
+            for reply in replies where reply.createdAt > since && runtime.notifies(reply.body, in: conversation) {
+                onReply?(Reply(chat: conversation.id.uuidString, title: conversation.title(among: store.agents),
+                               author: store.authorName(reply.author), body: MarkdownPlainText.convert(reply.body)))
+            }
+        }
+        announced = newest
+        markShownRead()
+    }
+
+    private func markShownRead() {
+        guard isOnScreen, let shown else { return }
+        markRead(shown)
     }
 
     var sections: [ChatSection] {
@@ -52,7 +88,7 @@ import NoodleRuntime
             ChatSection(title: title, rows: list.map { conversation in
                 let title = conversation.title(among: store.agents)
                 return ChatRow(id: conversation.id.uuidString, title: title, lastActivity: store.lastMessageDate(of: conversation),
-                               picture: store.picture(of: conversation), isUnread: store.unread.contains(conversation.id),
+                               picture: store.picture(of: conversation), isUnread: unreadIDs.contains(conversation.id),
                                isWorking: working.contains(conversation.id), isPinned: store.pinned.contains { $0.id == conversation.id }, isArchived: false, isOwned: true,
                                tip: [store.about(conversation), store.statusLine(of: conversation)?.line].compactMap { $0 }.joined(separator: "\n"))
             })
@@ -91,8 +127,14 @@ import NoodleRuntime
                          isWorking: working.contains(conversation.id), canStop: working.contains(conversation.id))
     }
 
-    func show(_ id: String?) {}
-    var isOnScreen = true
+    func show(_ id: String?) {
+        shown = id
+        markShownRead()
+    }
+
+    var isOnScreen = true {
+        didSet { if isOnScreen && !oldValue { markShownRead() } }
+    }
 
     func loadEarlier(_ id: String) async throws {
         guard let store, let conversation = UUID(uuidString: id).flatMap(store.conversation(withID:)) else { return }
@@ -123,11 +165,15 @@ import NoodleRuntime
     var canOrganize: Bool { false }
     func setPinned(_ pinned: Bool, _ id: String) async throws {}
     func setArchived(_ archived: Bool, _ id: String) async throws {}
-    var unreadCount: Int { store?.unread.count ?? 0 }
+    var unreadCount: Int { unreadIDs.count }
     var onReply: ((Reply) -> Void)?
     func mentionNames(in id: String) -> (preferred: [String], others: [String]) { ([], []) }
     func retry(_ id: String) {}
-    func markRead(_ id: String) {}
+    func markRead(_ id: String) {
+        guard let runtime, let store, let conversation = UUID(uuidString: id).flatMap(store.conversation(withID:)),
+              unreadIDs.contains(conversation.id), let last = store.messages(in: conversation).last else { return }
+        try? runtime.markRead(conversation.id, upTo: last.id)
+    }
 
     /// Takes the person's reaction back when they already reacted so, as the Mac does.
     func toggleReaction(_ emoji: String, on message: UUID, in id: String) async throws {
@@ -179,8 +225,10 @@ struct Store {
         groups = sections.rest.filter { $0.kind == .group }
     }
 
+    var conversations: [BotConversation] { pinned + bots + groups }
+
     func conversation(withID id: UUID) -> BotConversation? {
-        (pinned + bots + groups).first { $0.id == id }
+        conversations.first { $0.id == id }
     }
 
     func agent(_ id: UUID) -> AgentRecord? { agents.first { $0.id == id } }

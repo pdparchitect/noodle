@@ -141,6 +141,16 @@ extension LocalRuntime: ConversationActions {
         _ = try hub.react(LinkReactionChange(conversationID: conversationID, messageID: messageID, emoji: emoji, present: present),
                           for: owner)
     }
+
+    func unread(in conversationID: Foundation.UUID) -> Int { (try? hub.unread(in: conversationID)) ?? 0 }
+
+    func markRead(_ conversationID: Foundation.UUID, upTo messageID: Foundation.UUID) throws {
+        try hub.markRead(LinkReadMark(conversationID: conversationID, messageID: messageID), for: owner)
+    }
+
+    func notifies(_ body: String, in conversation: BotConversation) -> Bool {
+        hub.notifications(of: conversation, for: owner).notifies(body, name: hub.mentionName(of: owner))
+    }
 }
 
 extension LocalRuntime: ConversationEditing {
