@@ -6,6 +6,8 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+## [0.104.0] - 2026-12-03
+
 ### Added
 
 - Agents can request temporary credentials from supported tool connections through the normal approval queue. Credentials are saved privately in their workspace; results describe the file and expiry without revealing secrets.

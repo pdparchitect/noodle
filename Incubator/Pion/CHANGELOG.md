@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-03
+
 ### Added
 
 - A Computer analysis scenario with an assigned lab computer, plain-text analysis output and three screenshot views, without starting a real computer.

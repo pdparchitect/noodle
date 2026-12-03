@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-03
+
 ### Changed
 
 - apt fetches Kali's packages from kali.download, Kali's own CDN, rather than a mirror near the computer chosen by http.kali.org, so installing works behind a Mission's gateway.

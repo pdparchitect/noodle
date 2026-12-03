@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-03
+
 ### Added
 
 - Linux guidance for hosting several independent Hubs on one machine under separate accounts, with separate services, data, ports and sign-ins, and limits sized for the shared machine.
