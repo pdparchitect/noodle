@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Fixed
+
+- Usage loads faster when filtering a long history to one bot.
+
 ## [0.103.0] - 2026-12-03
 
 ### Added
