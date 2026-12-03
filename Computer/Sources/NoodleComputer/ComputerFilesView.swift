@@ -144,6 +144,12 @@ struct ComputerFilesView: View {
             .controlGroupStyle(.navigation)
             .labelStyle(.iconOnly)
         }
+        ToolbarItem(id: "files-enclosing-folder", placement: .automatic) {
+            Button { model.goUp() } label: { Label("Enclosing Folder", systemImage: "arrow.up") }
+                .labelStyle(.iconOnly)
+                .disabled(model.folder == "/")
+                .help("Enclosing Folder (⌘↑)")
+        }
         ToolbarSpacer(.flexible, placement: .automatic)
         ToolbarItem(id: "files-layout", placement: .automatic) {
             Picker("File View", selection: Binding(
@@ -171,7 +177,7 @@ struct ComputerFilesView: View {
                     Button("Delete", role: .destructive) { deleting = true }.disabled(model.selectedFiles.isEmpty || model.busy)
                     Divider()
                     Button("Go to Folder…") { path = model.folder; enteringPath = true }
-                    Button("Enclosing Folder") { model.navigate(model.parent) }.disabled(model.folder == "/")
+                    Button("Enclosing Folder") { model.goUp() }.disabled(model.folder == "/")
                     if let workspace = model.workspace { Button("Workspace") { model.navigate(workspace) } }
                     Button("Home") { model.goHome() }
                     Button("Filesystem") { model.navigate("/") }
