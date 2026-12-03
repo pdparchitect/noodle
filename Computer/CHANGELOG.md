@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.37.1] - 2026-12-03
+
 ### Fixed
 
 - Starting a Local Mac no longer disconnects your VPN, Tailscale included, or switches Night Shift and True Tone off for several seconds. The network still pauses for about three seconds.

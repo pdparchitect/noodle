@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.65.1] - 2026-12-03
+
 ### Fixed
 
 - Stopping the Hub during listener startup keeps its listeners stopped. Turning off **Open Port on Router** still requests removal of the last mapping after a failed renewal.

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-03
+
 ### Added
 
 - Explicit `network` settings choose interfaces or IPs and ports, additional advertised hostnames and router port forwarding per binding. Setup asks which interface to use and leaves router forwarding off.
