@@ -167,21 +167,19 @@ public final class UsageLedger: @unchecked Sendable {
         // The newest name per agent labels its whole history, so a rename does not split it; it is found through the
         // agent's index, once per agent.
         struct Key: Hashable { var day: Date; var agent: UUID; var harness, model: String; var owner: UUID? }
+        // An equality predicate lets SQLite use the agent-and-time index for a single bot.
+        let agentFilter = agentID == nil ? "" : "AND agent_id = ?"
         let quarters: [(Key, UsageTokens, Double?)] = try withStatement("""
             SELECT CAST(time / 900 AS INTEGER) AS quarter, agent_id, harness, model,
                    SUM(input), SUM(output), SUM(cache_read), SUM(cache_write), SUM(reasoning), SUM(cost_usd), owner
             FROM usage
-            WHERE time >= ? AND time < ? AND (? IS NULL OR agent_id = ?)
+            WHERE time >= ? AND time < ? \(agentFilter)
             GROUP BY quarter, agent_id, harness, model, owner
             """) { statement in
             sqlite3_bind_double(statement, 1, start.timeIntervalSince1970)
             sqlite3_bind_double(statement, 2, end.timeIntervalSince1970)
             if let agentID {
                 bind(agentID.uuidString, to: statement, at: 3)
-                bind(agentID.uuidString, to: statement, at: 4)
-            } else {
-                sqlite3_bind_null(statement, 3)
-                sqlite3_bind_null(statement, 4)
             }
             var rows: [(Key, UsageTokens, Double?)] = []
             while sqlite3_step(statement) == SQLITE_ROW {
