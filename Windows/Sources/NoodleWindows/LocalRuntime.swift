@@ -129,6 +129,13 @@ extension LocalRuntime: ConversationActions {
             throw error
         }
     }
+
+    var working: Set<Foundation.UUID> { Set(bots.filter { $0.isWorking }.map { $0.conversationID }) }
+
+    func stop(_ conversationID: Foundation.UUID) throws {
+        guard let bot = bots.first(where: { $0.conversationID == conversationID }) else { throw LinkError("There is no such bot.") }
+        try hub.stop(bot.id, for: owner)
+    }
 }
 
 extension LocalRuntime: ConversationEditing {
