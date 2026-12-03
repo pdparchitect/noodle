@@ -60,6 +60,7 @@ struct MainWindow: View {
         } detail: {
             if let id = window.selectedComputer, let computers, OrganisationStatus.shared.allows(.computers) {
                 PionSelectedComputer(store: computers, id: id) { window.selectedComputer = nil }
+                    .disabled(model.isScripted)
             } else if let tool = window.selectedTool.flatMap({ id in model.connectionsController.registry.connections.first { $0.id == id } }) {
                 ToolPage(controller: model.connectionsController, connectionID: tool.id,
                          picture: { agent, size in AnyView(AgentMark(agent: agent, size: size)) },
@@ -236,7 +237,7 @@ struct Sidebar: View {
         conversations(sections.agents, header: "Agents", line: line, icons: icons)
         conversations(sections.groups, header: "Groups", line: line, icons: icons)
         if let computers, OrganisationStatus.shared.allows(.computers) {
-            PionComputerSidebar(store: computers, icons: icons, selected: window.selectedComputer,
+            PionComputerSidebar(store: computers, icons: icons, selected: window.selectedComputer, interactive: !model.isScripted,
                                 select: { select(.computer($0)) })
         }
         if showsTools, !model.connectionsController.registry.connections.isEmpty {

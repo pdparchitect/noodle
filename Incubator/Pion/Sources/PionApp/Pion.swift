@@ -26,7 +26,7 @@ struct PionApp: App {
     var body: some Scene {
         // Noodle's main window scene: links that open Pion go to it, welcome or not, never to a new window.
         MainWindowScene {
-            MainWindow(model: delegate.model, window: delegate.window, setup: delegate.settings.setup, computers: delegate.computerHost?.store)
+            MainWindow(model: delegate.model, window: delegate.window, setup: delegate.settings.setup, computers: delegate.computerStore)
                 .fixedComputerPanelAppearance()
                 .environment(\.computerIconColours, (Color.markDisc, Color.markInk))
                 .environment(delegate.calls)
@@ -94,6 +94,12 @@ struct PionApp: App {
 @MainActor final class PionDelegate: NSObject, NSApplicationDelegate {
     let model: PionModel
     let computerHost: EmbeddedComputerHost?
+    var computerStore: ComputerStore? {
+        #if PION_DEV_HOOKS
+        if model.isScripted { return ScenarioSession.active?.computerStore }
+        #endif
+        return computerHost?.store
+    }
     let window = WindowState()
     lazy var settings = PionSettingsHost(model: model)
     /// What Pion keeps on disk, for the Usage window.
@@ -167,7 +173,7 @@ struct PionApp: App {
         _ = calls
         PionIntentApp.delegate = self
         model.selectComputerFromProfile = { [weak self] id in
-            guard let self, self.computerHost?.store.sessions.contains(where: { $0.id == id }) == true else {
+            guard let self, self.computerStore?.sessions.contains(where: { $0.id == id }) == true else {
                 throw ComputerBridgeError("This computer is no longer available.")
             }
             try ComputerController.requireAllowed()

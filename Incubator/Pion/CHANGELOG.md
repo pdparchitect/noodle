@@ -4,6 +4,8 @@
 
 ### Added
 
+- A Computer analysis scenario with an assigned lab computer, plain-text analysis output and three screenshot views, without starting a real computer.
+
 - Choose **Library** when creating or editing an investigation to combine bundled compliance, security review, post-quantum readiness and containment guides with report templates. Search or use the Category menu, with Selected and All Categories separated from the individual categories, and switches to add and remove items. Category labels use the theme’s primary text color, and selected names align with the Library title. Selected guides are shared with the team as read-only folders and stay current with Pion updates.
 
 - Approve temporary credentials as a fallback when an adapter cannot complete an investigation, across detection, audit and containment tools. Supported sign-ins use fresh expiring grants; Grafana, Splunk and Vercel can also create expiring tokens. Agents receive a private credential file with its format, field layout and expiry.

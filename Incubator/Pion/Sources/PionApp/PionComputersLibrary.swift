@@ -34,6 +34,7 @@ struct PionComputerSidebar: View {
     @ObservedObject var store: ComputerStore
     let icons: Bool
     let selected: UUID?
+    var interactive = true
     let select: (UUID) -> Void
 
     var body: some View {
@@ -49,7 +50,7 @@ struct PionComputerSidebar: View {
 
     private var items: some View {
         ForEach(store.sessions) { session in
-            PionComputerSidebarItem(store: store, session: session, icons: icons, selected: selected == session.id) {
+            PionComputerSidebarItem(store: store, session: session, icons: icons, selected: selected == session.id, interactive: interactive) {
                 select(session.id)
             }
             .tag(WindowState.SidebarItem.computer(session.id))
@@ -62,6 +63,7 @@ private struct PionComputerSidebarItem: View {
     @ObservedObject var session: ComputerSession
     let icons: Bool
     let selected: Bool
+    let interactive: Bool
     let select: () -> Void
 
     private var detail: String {
@@ -69,6 +71,14 @@ private struct PionComputerSidebarItem: View {
     }
 
     var body: some View {
+        if interactive {
+            item.modifier(EmbeddedComputerSidebarActions(store: store, session: session))
+        } else {
+            item
+        }
+    }
+
+    private var item: some View {
         Group {
             if icons {
                 Button(action: select) {
@@ -85,7 +95,6 @@ private struct PionComputerSidebarItem: View {
                 .sidebarItemInsets()
             }
         }
-        .modifier(EmbeddedComputerSidebarActions(store: store, session: session))
     }
 }
 

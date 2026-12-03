@@ -291,11 +291,12 @@ let project = Project(
                       "../../Sources/Noodle/AgentApprovalDesk.swift", "../../Sources/Noodle/MessageMarkdownCache.swift",
                       "Sources/PionApp/WindowState.swift", "../../Sources/Noodle/SheetControls.swift", "Sources/PionApp/BackdropGames.swift",
                       "../../Sources/Noodle/AgentSettingsCheckpoint.swift", "../../Sources/Noodle/ComputerController.swift",
-                      "../../Sources/Noodle/CompanionAssignmentPicker.swift"],
+                      "../../Sources/Noodle/CompanionAssignmentPicker.swift", "Sources/PionApp/ScenarioComputers.swift"],
             dependencies: [.package(product: "NoodleCore"), .package(product: "NoodleRuntime"), .package(product: "PionCore"),
                            .package(product: "HubLink"), .package(product: "NoodleBrand"), .package(product: "NoodleRuntimeSettings"),
-                           .package(product: "ComputerBridge"), .package(product: "NoodleComputerTools"), .package(product: "NoodleHubClient")],
-            settings: .settings(base: ["CODE_SIGNING_ALLOWED": "NO"])
+                           .package(product: "ComputerBridge"), .package(product: "ComputerCore"), .package(product: "ComputerEngine"),
+                           .package(product: "NoodleComputerTools"), .package(product: "NoodleHubClient")],
+            settings: .settings(base: ["CODE_SIGNING_ALLOWED": "NO", "SWIFT_ACTIVE_COMPILATION_CONDITIONS": "$(inherited) PION_DEV_HOOKS"])
         ),
         // Send to Pion: Noodle's Share extension, sharing only the app group it hands items over in.
         .target(

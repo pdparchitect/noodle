@@ -1,5 +1,7 @@
 #if PION_DEV_HOOKS
 import AppKit
+import ComputerBridge
+import ComputerEngine
 import NoodleCore
 import PionCore
 import SwiftUI
@@ -151,6 +153,7 @@ struct PionScenario: Decodable {
     var champion: String?
     var settings: [String: Setting]?
     let agents: [Agent]
+    var computers: [PionScenarioComputer]?
     var conversations: [Conversation]?
     var present: Present?
     var timeline: [Step]?
@@ -160,7 +163,7 @@ struct PionScenario: Decodable {
 
     var folder = URL(fileURLWithPath: "/")
     private enum CodingKeys: String, CodingKey {
-        case version, title, summary, clock, appearance, champion, settings, agents, conversations, present, timeline, linkPreviews, film
+        case version, title, summary, clock, appearance, champion, settings, agents, computers, conversations, present, timeline, linkPreviews, film
     }
 
     static func load(from folder: URL) throws -> PionScenario {
@@ -189,6 +192,19 @@ struct PionScenario: Decodable {
         func require(_ condition: Bool, _ message: String) throws { if !condition { throw CaseError(message) } }
         let agentKeys = Set(agents.map(\.key)), conversationKeys = Set((conversations ?? []).map(\.key))
         try require(agentKeys.count == agents.count, "Two agents share a key.")
+        let computerKeys = (computers ?? []).map(\.key)
+        try require(Set(computerKeys).count == computerKeys.count, "Two computers share a key.")
+        try require(Set(computerKeys).isDisjoint(with: conversationKeys), "A computer and a conversation share a key.")
+        for computer in computers ?? [] {
+            try require(!computer.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "\(computer.key) has no name.")
+            try require(Set(computer.agents).isSubset(of: agentKeys), "\(computer.key) names an unknown agent.")
+        }
+        func selection(_ present: Present?) throws {
+            if let key = present?.select {
+                try require(conversationKeys.contains(key) || computerKeys.contains(key), "Unknown selection \(key).")
+            }
+        }
+        try selection(present)
         func author(_ key: String?, _ context: String) throws {
             guard let key else { return }
             try require(key == "user" || agentKeys.contains(key), "\(context) names an unknown agent \(key).")
@@ -236,6 +252,7 @@ struct PionScenario: Decodable {
             }
         }
         for (index, step) in (timeline ?? []).enumerated() {
+            try selection(step.present)
             if let key = step.in { try require(conversationKeys.contains(key), "Step \(index + 1) names an unknown conversation \(key).") }
             try author(step.agent, "Step \(index + 1)")
             try require(step.focus.map(ScenarioFilm.focusRegions.contains) ?? true,
@@ -256,10 +273,12 @@ struct PionScenario: Decodable {
 
     let scenario: PionScenario?
     let model: PionModel
+    private(set) var computerStore: ComputerStore?
     let selection: String?
     weak var window: WindowState?
     private var agentIDs: [String: UUID] = [:]
     private var conversationIDs: [String: UUID] = [:]
+    private var computerIDs: [String: UUID] = [:]
     /// Noodle's line protocol with scripts/scenario.sh.
     private let terminal = ScenarioTerminal()
     /// A capture run: scripts/scenario.sh photographs or records it, so the timeline plays as it would be watched.
@@ -349,6 +368,24 @@ struct PionScenario: Decodable {
             model.scriptedPhases[record.id] = agent.status?.phase ?? .ready
         }
         model.reload()
+        if let computers = scenario.computers, !computers.isEmpty {
+            let store = try ComputerStore(root: model.repository.rootURL.appendingPathComponent("Computers", isDirectory: true))
+            var assignments = ComputerAssignments()
+            for computer in computers {
+                let session = computer.makeSession()
+                store.sessions.append(session)
+                computerIDs[computer.key] = session.id
+                assignments.computers.append(RemoteComputer(id: session.id, name: session.computer.name,
+                                                            kind: session.computer.displayType, state: session.phase.label,
+                                                            symbol: session.computer.displaySymbol))
+                for key in computer.agents {
+                    if let id = agentIDs[key] { assignments.agents[id.uuidString, default: []].insert(session.id) }
+                }
+            }
+            try assignments.save(root: model.repository.rootURL)
+            try model.computers.reloadAssignments()
+            computerStore = store
+        }
         let agents = try model.repository.loadAgents()
         for conversation in scenario.conversations ?? [] {
             let id: UUID
@@ -586,7 +623,10 @@ struct PionScenario: Decodable {
     }
 
     private func apply(_ present: PionScenario.Present) {
-        if let key = present.select, let id = conversationIDs[key] { model.selection = id }
+        if let key = present.select {
+            if let id = computerIDs[key] { window?.selectSidebarItem(.computer(id), in: model, fromKeyboard: false) }
+            else if let id = conversationIDs[key] { window?.selectSidebarItem(.conversation(id), in: model, fromKeyboard: false) }
+        }
         if let sheet = present.sheet, let window {
             switch sheet {
             case "edit": if let conversation = model.conversation(model.selection) { window.edit(conversation, in: model) }
