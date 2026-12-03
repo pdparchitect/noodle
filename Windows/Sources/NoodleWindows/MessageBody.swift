@@ -25,8 +25,10 @@ import WinUI
         holder.children.append(panel)
         let more = Button()
         more.content = "Show More"
-        more.click.addHandler { [weak holder, weak more] _, _ in
-            guard let holder, let more else { return }
+        // The button from the event and the text held strongly: a weak reference to a control's Swift wrapper is gone
+        // once this returns, though the control lives on.
+        more.click.addHandler { [holder] sender, _ in
+            guard let more = sender as? Button else { return }
             let folded = holder.maxHeight < .infinity
             holder.maxHeight = folded ? .infinity : foldedHeight
             more.content = folded ? "Show Less" : "Show More"
