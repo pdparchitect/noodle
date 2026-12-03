@@ -10,6 +10,10 @@ public enum AttachmentSource {
 
     public static func resolve(_ value: String, relativeTo directory: URL) throws -> URL {
         guard !value.isEmpty else { throw InvalidSource() }
+        #if os(Windows)
+        // A drive letter, as in C:/Users or C:\Users, starts a path, not a URL scheme.
+        if WindowsPath.isAbsolute(value) { return URL(fileURLWithPath: value).standardizedFileURL }
+        #endif
         if let components = URLComponents(string: value), let scheme = components.scheme?.lowercased() {
             switch scheme {
             case "noodlet", "noodlet-dev", "noodlet-local":
