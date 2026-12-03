@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Added
+
+- Noodle Server's Linux guide explains how to host several independent Hubs on one machine under separate accounts.
+
 ### Fixed
 
 - Usage loads faster when filtering a long history to one bot.
