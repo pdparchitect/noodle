@@ -1,4 +1,5 @@
 import Foundation
+import HubClient
 import HubCore
 import HubLink
 import NoodleCore
@@ -109,6 +110,23 @@ import WinSDK
         let agents = try repository.loadAgents()
         for provider in installedHarnesses {
             coordinator.retryAfterSignIn(provider: provider, profile: nil, agents: agents, repository: repository)
+        }
+    }
+}
+
+extension LocalRuntime: ConversationActions {
+    func send(_ text: String, files: [URL], to conversationID: Foundation.UUID, interrupt: Bool) throws {
+        // All or none: files kept before one that failed, or before the send failed, go again, as Messenger's do.
+        var attachments: [ConversationAttachment] = []
+        do {
+            for file in files {
+                attachments.append(try repository.importAttachment(from: file, into: conversationID, mediaType: HubChats.mediaType(of: file)))
+            }
+            _ = try hub.send(text, id: Foundation.UUID(), attachmentIDs: attachments.map { $0.id }, in: conversationID, for: owner,
+                             interrupt: interrupt)
+        } catch {
+            for attachment in attachments { try? repository.removeAttachment(attachment) }
+            throw error
         }
     }
 }

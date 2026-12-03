@@ -100,10 +100,10 @@ import NoodleRuntime
     /// Saves the message, then reads the store again, which can move its conversation up the list.
     func send(_ text: String, files: [URL], to id: String, interrupt: Bool) async throws {
         guard let store, let conversation = UUID(uuidString: id).flatMap(store.conversation(withID:)) else { return }
-        guard files.isEmpty else { throw CocoaError(.featureUnsupported) }
         if let runtime {
-            _ = try runtime.hub.send(text, id: UUID(), in: conversation.id, for: runtime.owner, interrupt: interrupt)
+            try runtime.send(text, files: files, to: conversation.id, interrupt: interrupt)
         } else {
+            guard files.isEmpty else { throw CocoaError(.featureUnsupported) }
             _ = try store.send(text, to: conversation)
         }
         refresh()
