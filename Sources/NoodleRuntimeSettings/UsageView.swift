@@ -223,7 +223,7 @@ public struct UsageView: View {
     private func ledger() -> some View {
         let shown = reports.kept(choice, revision: history.revision) ?? reports.shown
         // Equatable, so the window does not draw the same report again while the next is made.
-        UsageLedger(shown: shown, waiting: reports.waiting, agents: agentsByID, profileButton: profileButton)
+        UsageLedger(shown: shown, loading: shown == nil && reports.waiting, agents: agentsByID, profileButton: profileButton)
             .equatable()
             .task(id: LedgerQuery(revision: history.revision, choice: choice, visible: visible)) {
                 guard visible else { return }
@@ -255,7 +255,7 @@ public struct UsageView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .navigationSubtitle(cleaningUp ? "Cleaning Up" : storage.isMeasuring ? "Measuring"
+        .navigationSubtitle(cleaningUp ? "Cleaning Up"
             : storage.snapshot.map { "Measured \($0.date.formatted(date: .omitted, time: .shortened))" } ?? "")
     }
 
@@ -403,13 +403,13 @@ public struct UsageView: View {
 /// A report as the Usage window draws it, with the choice it was made for.
 private struct UsageLedger: View, Equatable {
     let shown: UsageReports.Shown?
-    let waiting: Bool
+    let loading: Bool
     let agents: [UUID: AgentRecord]
     let profileButton: (@MainActor (AgentRecord) -> AnyView)?
     @State private var selectedBucket: Date?
 
     nonisolated static func == (lhs: UsageLedger, rhs: UsageLedger) -> Bool {
-        lhs.shown == rhs.shown && lhs.waiting == rhs.waiting && lhs.agents == rhs.agents
+        lhs.shown == rhs.shown && lhs.loading == rhs.loading && lhs.agents == rhs.agents
     }
 
     var body: some View {
@@ -432,9 +432,8 @@ private struct UsageLedger: View, Equatable {
                 Color.clear
             }
         }
-        .opacity(waiting && shown != nil ? 0.5 : 1)
         .overlay {
-            if waiting {
+            if loading {
                 ProgressView()
                     .progressViewStyle(.linear)
                     .frame(width: 200)
@@ -519,7 +518,8 @@ private struct UsageLedger: View, Equatable {
         return Table(report.rows) {
             TableColumn(shown.choice.grouping.rawValue) { row in
                 UsageStyle.groupLabel(row.group, color: UsageStyle.color(for: row.group, in: report.groups),
-                                      agent: row.agentID.flatMap { agents[$0] }, profileButton: profileButton)
+                                      agent: row.agentID.flatMap { agents[$0] },
+                                      showsDepartedAvatar: row.agentID != nil, profileButton: profileButton)
             }
             .width(min: 140, ideal: 200)
             TableColumn("Tokens") { row in Text(UsageStyle.tokenText(row.tokens.total)) }
@@ -554,12 +554,18 @@ private struct UsageLedger: View, Equatable {
 
 /// What the Usage window's ledger and disk views draw alike.
 private enum UsageStyle {
-    /// A breakdown row's group: its chart colour, the bot's picture when it is a bot that still exists, and its name.
+    /// A breakdown row's chart colour, bot avatar and name.
     @MainActor @ViewBuilder
-    static func groupLabel(_ group: String, color: Color, agent: AgentRecord?, profileButton: (@MainActor (AgentRecord) -> AnyView)?) -> some View {
+    static func groupLabel(_ group: String, color: Color, agent: AgentRecord?,
+                           showsDepartedAvatar: Bool = false, profileButton: (@MainActor (AgentRecord) -> AnyView)?) -> some View {
         HStack(spacing: 6) {
             Circle().fill(color).frame(width: 8, height: 8)
-            if let agent, let profileButton { profileButton(agent) }
+            if let agent {
+                if let profileButton { profileButton(agent) }
+                else { BotAvatar(agent: agent, size: 16, showsShadow: false) }
+            } else if showsDepartedAvatar {
+                DepartedAuthorAvatar(name: group, size: 16).accessibilityHidden(true)
+            }
             Text(group).lineLimit(1)
         }
     }
