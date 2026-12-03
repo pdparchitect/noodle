@@ -330,7 +330,7 @@ extension HubAdministration {
             return HubAdminAnswer(message: archived ? "Archived \(agent.displayName)." : "Brought back \(agent.displayName).")
         case .deleteBot(let bot, let whose):
             let (bots, agent) = try namedBot(bot, of: whose)
-            try bots.adminDelete(agent)
+            try await bots.adminDelete(agent)
             return HubAdminAnswer(message: "Deleted \(agent.displayName), with its workspace and conversations.")
         case .createBot(let typed, let settings):
             let bots = try hubBots()

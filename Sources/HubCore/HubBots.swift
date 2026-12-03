@@ -566,8 +566,14 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         return try owned(id, by: user).avatarImageData
     }
 
-    public func delete(_ id: UUID, for user: HubUser) throws {
-        let leftGroups = try remove(try owned(id, by: user))
+    public func delete(_ id: UUID, for user: HubUser) async throws {
+        let agent = try owned(id, by: user)
+        // Its harness may still be ending once stopped, and Windows will not move a folder a process still uses.
+        if running {
+            runtime.stop(agentID: agent.id, revokeAccess: false)
+            await AgentRuntimeLock.released(layout: repository.storage(for: agent.id), timeout: 10)
+        }
+        let leftGroups = try remove(agent)
         onChange?(user.id, .botsChanged)
         if leftGroups { onChange?(user.id, .groupsChanged) }
         onBotsEdited?()
@@ -2097,11 +2103,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
                 onChange?(guest, .botsChanged)
             }
         }
-        if running {
-            runtime.stop(agentID: agent.id, revokeAccess: false)
-            // Its harness may still be ending, and Windows will not move a folder a process still uses.
-            AgentRuntimeLock.waitForRelease(layout: repository.storage(for: agent.id), timeout: 10)
-        }
+        if running { runtime.stop(agentID: agent.id, revokeAccess: false) }
         try repository.deleteAgent(agent)
         // Nobody would see a group without bots again.
         for group in joined where group.kind == .group && group.participantIDs == [agent.id] {
@@ -2767,12 +2769,12 @@ extension HubBots {
     }
 
     /// Deletes a bot, as its owner would: its workspace and conversations go.
-    public func adminDelete(_ agent: AgentRecord) throws {
+    public func adminDelete(_ agent: AgentRecord) async throws {
         guard let owner = access.owner(ofBot: agent.id), let user = access.users.first(where: { $0.id == owner }) else {
             throw LinkError("\(agent.displayName) is nobody's, so it is not the Hub's to delete.")
         }
         noteAdmin("Deleted", agent)
-        try delete(agent.id, for: user)
+        try await delete(agent.id, for: user)
     }
 
     private func adminBots(of person: HubUser?) throws -> [AgentRecord] {

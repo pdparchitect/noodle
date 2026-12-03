@@ -738,7 +738,7 @@ import ProductIdentity
         case .updateBot(let id, let draft):
             return .bot(try hubBots().update(id, with: draft, for: try user(key)))
         case .deleteBot(let id):
-            try hubBots().delete(id, for: try user(key))
+            try await hubBots().delete(id, for: try user(key))
             return .done
         case .people:
             return .people(try hubBots().people(for: try user(key)))

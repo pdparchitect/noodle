@@ -87,12 +87,15 @@ final class AgentRuntimeLockTests: XCTestCase {
     }
 
     /// Deleting a bot waits for its harness to let go of the lock, and not at all for one that never ran.
-    func testWaitingForReleaseEndsWhenTheHarnessLetsGo() throws {
-        XCTAssertTrue(AgentRuntimeLock.waitForRelease(layout: layout, timeout: 0))
+    func testWaitingForReleaseEndsWhenTheHarnessLetsGo() async throws {
+        let ready = await AgentRuntimeLock.released(layout: layout, timeout: 0)
+        XCTAssertTrue(ready)
         let held = try acquire()
-        XCTAssertFalse(AgentRuntimeLock.waitForRelease(layout: layout, timeout: 0.2))
+        let whileHeld = await AgentRuntimeLock.released(layout: layout, timeout: 0.2)
+        XCTAssertFalse(whileHeld)
         close(held)
         descriptors.removeAll { $0 == held }
-        XCTAssertTrue(AgentRuntimeLock.waitForRelease(layout: layout, timeout: 1))
+        let afterwards = await AgentRuntimeLock.released(layout: layout, timeout: 1)
+        XCTAssertTrue(afterwards)
     }
 }
