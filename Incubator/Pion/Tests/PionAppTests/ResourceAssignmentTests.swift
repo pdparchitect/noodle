@@ -1,3 +1,4 @@
+import ComputerBridge
 import NoodleCore
 import PionCore
 import XCTest
@@ -13,7 +14,8 @@ import XCTest
         let shared = base.appendingPathComponent("Evidence")
         try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
         folder = AgentFolder(path: shared.path, writable: false, description: "Recorded evidence")
-        model = PionModel(root: base.appendingPathComponent("Repository"), messenger: nil, isScripted: true)
+        model = PionModel(root: base.appendingPathComponent("Repository"), messenger: nil, isScripted: true,
+                          computerStagingRoot: base.appendingPathComponent("Transfers"))
         try model.repository.prepare()
         connection = try ToolConnection(name: "Evidence Search", endpoint: URL(string: "https://mcp.example.com")!)
         var registry = ToolConnectionRegistry()
@@ -42,6 +44,51 @@ import XCTest
         XCTAssertTrue(model.toolManifests(for: assigned.id).contains { $0.id == connection.skillName })
         XCTAssertFalse(model.toolManifests(for: other.id).contains { $0.id == connection.skillName })
         XCTAssertTrue(model.toolManifests(for: other.id).contains { $0.id == "case" })
+    }
+
+    func testComputerAssignmentPersistsAcrossRelaunchAndCanBeRevokedForOneAgent() throws {
+        let computer = RemoteComputer(id: UUID(), name: "Analysis", kind: "Desktop", state: "Stopped", symbol: "desktopcomputer")
+        var registry = ComputerAssignments()
+        registry.computers = [computer]
+        try registry.save(root: model.repository.rootURL)
+        try model.computers.reloadAssignments()
+        let first = try agent(resources: .init(computers: [computer.id]))
+        let other = try agent("Brisk Otter")
+        XCTAssertTrue(model.toolManifests(for: first.id).contains { $0.id == "computer" })
+        XCTAssertFalse(model.toolManifests(for: other.id).contains { $0.id == "computer" })
+        let reopened = PionModel(root: model.repository.rootURL, messenger: nil, isScripted: true)
+        XCTAssertEqual(try reopened.resources(for: first).computers, [computer.id])
+        XCTAssertTrue(try reopened.resources(for: other).computers.isEmpty)
+        _ = try model.updateAgent(other, name: other.displayName, description: nil, instructions: "", provider: nil, model: nil,
+                                  resources: .init(computers: [computer.id]))
+        _ = try model.updateAgent(first, name: first.displayName, description: nil, instructions: "", provider: nil, model: nil,
+                                  resources: .init())
+        XCTAssertFalse(model.toolManifests(for: first.id).contains { $0.id == "computer" })
+        XCTAssertTrue(model.toolManifests(for: other.id).contains { $0.id == "computer" })
+        let saved = try ComputerAssignments.load(root: model.repository.rootURL)
+        XCTAssertFalse(saved.permits(computer.id, agent: first.id))
+        XCTAssertTrue(saved.permits(computer.id, agent: other.id))
+        XCTAssertThrowsError(try model.createAgent(name: "Unknown computer", description: nil, instructions: "", provider: nil,
+                                                   model: nil, resources: .init(computers: [UUID()])))
+    }
+
+    func testLibraryDeletionRevokesAssignmentsOnlyAfterSuccessfulEmbeddedRefresh() async throws {
+        let computer = RemoteComputer(id: UUID(), name: "Analysis", kind: "Desktop", state: "Stopped", symbol: "desktopcomputer")
+        var registry = ComputerAssignments()
+        registry.computers = [computer]
+        try registry.save(root: model.repository.rootURL)
+        try model.computers.reloadAssignments()
+        let assigned = try agent(resources: .init(computers: [computer.id]))
+        await model.computers.refresh() // The scripted model has an unavailable library.
+        XCTAssertEqual(model.computers.selectedIDs(for: assigned), [computer.id])
+        let refreshed = PionModel(root: model.repository.rootURL, messenger: nil, isScripted: true) { _ in
+            var response = ComputerResponse(computers: [])
+            response.capabilities = ComputerCapabilities()
+            return response
+        }
+        await refreshed.computers.refresh()
+        XCTAssertTrue(refreshed.computers.selectedIDs(for: assigned).isEmpty)
+        XCTAssertFalse(try ComputerAssignments.load(root: model.repository.rootURL).permits(computer.id, agent: assigned.id))
     }
 
     func testEditingCanPreserveOrRevokeAnAgentsAssignments() throws {

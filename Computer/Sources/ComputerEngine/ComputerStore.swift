@@ -250,6 +250,9 @@ public enum ComputerDisplayMode: String {
         return session
     }
     public var kernel: URL { Bundle.main.resourceURL!.appendingPathComponent("Runtime/vmlinux-arm64") }
+    /// The wallpaper an embedded app applies to its Linux desktop guests.
+    public var desktopWallpaper: URL?
+
     /// Where a Linux computer's network goes when it starts; NAT when nil. A host app sets it to put computers
     /// behind a gateway.
     public var network: (@MainActor (ComputerSession) async throws -> ComputerNetwork)?

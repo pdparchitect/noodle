@@ -48,7 +48,7 @@ struct AgentProfileSheet: View {
         if !computers.isEmpty {
             companions.append(.custom("computer", CompanionOpenButton(title: "Computer", systemImage: "desktopcomputer",
                 items: computers.map { CompanionAssignmentItem(id: $0.id, name: $0.name, state: $0.state,
-                    symbol: $0.symbol, colour: $0.colour, icon: $0.icon) }) { id in
+                    symbol: $0.symbol, colour: $0.colour, icon: $0.icon) }, reportError: { store.errorMessage = $0 }) { id in
                 try await store.computers.open(ComputerLink.url(computer: id, terminal: nil, view: nil))
             }))
         }
@@ -56,7 +56,7 @@ struct AgentProfileSheet: View {
         if !browsers.isEmpty {
             companions.append(.custom("browser", CompanionOpenButton(title: "Browser", systemImage: "globe",
                 items: browsers.map { CompanionAssignmentItem(id: $0.id, name: $0.name, state: $0.paused ? "Paused" : "Ready",
-                    symbol: $0.symbol, colour: $0.colour, icon: $0.icon) }) { id in
+                    symbol: $0.symbol, colour: $0.colour, icon: $0.icon) }, reportError: { store.errorMessage = $0 }) { id in
                 try await store.browsers.open(BrowserLink.url(browser: id, tab: nil))
             }))
         }
@@ -84,53 +84,6 @@ struct AgentProfileSheet: View {
             actions.append(.suspend(isSuspended: current.isSuspended(), noun: "Bot") { store.setSuspended(until: $0, agentID: agent.id) })
         }
         return actions
-    }
-}
-
-/// Opens the bot's one computer or browser, or offers a choice when it has several.
-private struct CompanionOpenButton: View {
-    @Environment(\.dismiss) private var dismiss
-    @Environment(NoodleStore.self) private var store
-    let title: String
-    let systemImage: String
-    let items: [CompanionAssignmentItem]
-    let open: (UUID) async throws -> Void
-    @State private var choosing = false
-
-    var body: some View {
-        Button {
-            if items.count == 1 { launch(items[0].id) } else { choosing.toggle() }
-        } label: { ProfileActionLabel(title: title, systemImage: systemImage) }
-        .help(items.count == 1 ? "Open \(items[0].name)" : "Open \(title)")
-        .accessibilityLabel(items.count == 1 ? "Open \(items[0].name)" : "Open \(title)")
-        .popover(isPresented: $choosing, arrowEdge: .bottom) {
-            VStack(alignment: .leading, spacing: 2) {
-                ForEach(items) { item in
-                    Button { launch(item.id) } label: {
-                        HStack(spacing: 8) {
-                            CompanionAssignmentAvatar(item: item, size: 22)
-                            Text(item.name).lineLimit(1)
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.horizontal, 8).padding(.vertical, 5)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .help(item.tooltip)
-                    .accessibilityLabel("Open \(item.name)")
-                }
-            }
-            .padding(6)
-            .frame(minWidth: 200, maxWidth: 280)
-        }
-    }
-
-    private func launch(_ id: UUID) {
-        choosing = false
-        Task {
-            do { try await open(id); dismiss() }
-            catch { store.errorMessage = error.localizedDescription }
-        }
     }
 }
 

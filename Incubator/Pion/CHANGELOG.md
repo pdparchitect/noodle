@@ -4,6 +4,10 @@
 
 ### Added
 
+- Create a computer from the sidebar’s **+** or the **File** menu, then select it in the sidebar to open its detail view.
+
+- Choose computers for each agent in its **Computers** tab. The agent can list its assigned computers and download evidence files to its workspace.
+
 - Open **Window › Tasks** to browse, search and follow up on your agents’ tasks.
 
 - The member picker shows each agent’s public description below its name, with its location beside the name when available.

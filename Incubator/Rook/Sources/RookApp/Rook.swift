@@ -25,6 +25,7 @@ struct RookApp: App {
         // Noodle's main window scene: links that open Rook go to it, welcome or not, never to a new window.
         MainWindowScene {
             MainWindow(model: delegate.model, window: delegate.window, setup: delegate.settings.setup)
+                .fixedComputerPanelAppearance()
                 .environment(delegate.calls)
                 .environment(delegate.settings)
                 .environment(\.rookComputers, delegate.computers)

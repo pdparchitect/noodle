@@ -48,17 +48,32 @@ import SwiftUI
     var sheet: Sheet?
     /// The tool whose page is shown where a conversation would be, picked in the sidebar; picking a conversation clears it.
     var selectedTool: UUID?
+    var selectedComputer: UUID?
+    enum ComputerCreation: String, CaseIterable, Identifiable {
+        case linux = "New Linux Container"
+        case ssh = "New SSH Connection"
+
+        var id: Self { self }
+    }
+
+    var creatingComputer: ComputerCreation?
 
     enum SidebarItem: Hashable {
-        case conversation(UUID), tool(UUID)
+        case conversation(UUID), tool(UUID), computer(UUID)
     }
 
     func sidebarItem(in model: PionModel) -> SidebarItem? {
-        selectedTool.map(SidebarItem.tool) ?? model.selection.map(SidebarItem.conversation)
+        selectedComputer.map(SidebarItem.computer) ?? selectedTool.map(SidebarItem.tool) ?? model.selection.map(SidebarItem.conversation)
     }
 
     func selectSidebarItem(_ item: SidebarItem?, in model: PionModel, fromKeyboard: Bool) {
+        selectedComputer = nil
         switch item {
+        case .computer(let id):
+            selectedFromKeyboard = false
+            selectedTool = nil
+            selectedComputer = id
+            model.selection = nil
         case .conversation(let id):
             selectedTool = nil
             if model.selection != id {

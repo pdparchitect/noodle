@@ -288,3 +288,51 @@ struct ProfileOutsideClickDismissal: NSViewRepresentable {
         }
     }
 }
+
+/// Opens the bot's one computer or browser, or offers a choice when it has several.
+struct CompanionOpenButton: View {
+    @Environment(\.dismiss) private var dismiss
+    let title: String
+    let systemImage: String
+    let items: [CompanionAssignmentItem]
+    var avatar: ((CompanionAssignmentItem, CGFloat) -> AnyView)?
+    let reportError: (String) -> Void
+    let open: (UUID) async throws -> Void
+    @State private var choosing = false
+
+    var body: some View {
+        Button {
+            if items.count == 1 { launch(items[0].id) } else { choosing.toggle() }
+        } label: { ProfileActionLabel(title: title, systemImage: systemImage) }
+        .help(items.count == 1 ? "Open \(items[0].name)" : "Open \(title)")
+        .accessibilityLabel(items.count == 1 ? "Open \(items[0].name)" : "Open \(title)")
+        .popover(isPresented: $choosing, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(items) { item in
+                    Button { launch(item.id) } label: {
+                        HStack(spacing: 8) {
+                            CompanionAssignmentAvatar(item: item, size: 22, custom: avatar)
+                            Text(item.name).lineLimit(1)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 8).padding(.vertical, 5)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(item.tooltip)
+                    .accessibilityLabel("Open \(item.name)")
+                }
+            }
+            .padding(6)
+            .frame(minWidth: 200, maxWidth: 280)
+        }
+    }
+
+    private func launch(_ id: UUID) {
+        choosing = false
+        Task {
+            do { try await open(id); dismiss() }
+            catch { reportError(error.localizedDescription) }
+        }
+    }
+}

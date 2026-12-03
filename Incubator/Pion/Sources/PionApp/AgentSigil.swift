@@ -246,6 +246,10 @@ struct AgentProfileButton: View {
                              model.usage.agentFilter = agent.id
                              openWindow(id: UsageView.windowID)
                          } },
+                         openComputer: { id in
+                             try model.selectComputerFromProfile?(id)
+                             openWindow(id: "main")
+                         },
                          close: { showsProfile = false })
                 .onDisappear {
                     // The popover detaches first, then the editor or conversation opens.
@@ -268,6 +272,7 @@ private struct AgentProfile: View {
     let message: () -> Void
     let edit: (() -> Void)?
     let usage: () -> Void
+    let openComputer: (UUID) throws -> Void
     let close: () -> Void
     @Environment(PionCalls.self) private var calls
 
@@ -292,6 +297,13 @@ private struct AgentProfile: View {
                 // The call's controls are in its conversation, so show it.
                 message()
             })
+        }
+        let computers = model.computers.assigned(to: agent)
+        if !computers.isEmpty, model.selectComputerFromProfile != nil, OrganisationStatus.shared.allows(.computers) {
+            actions.append(.custom("computer", CompanionOpenButton(title: "Computer", systemImage: "desktopcomputer",
+                items: computers.map { CompanionAssignmentItem(id: $0.id, name: $0.name, state: $0.state,
+                    symbol: $0.symbol, colour: $0.colour, icon: $0.icon) },
+                avatar: pionComputerAvatar, reportError: { model.problem = $0 }, open: { try openComputer($0) })))
         }
         if let edit { actions.append(.edit("Agent", edit)) }
         actions.append(.usage(usage))

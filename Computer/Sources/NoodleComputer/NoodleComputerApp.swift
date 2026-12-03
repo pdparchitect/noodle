@@ -282,24 +282,7 @@ enum ComputerLaunchCheck {
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
     guard let store = Self.store else { return .terminateNow }
-    // Always finish quitting, even if a guest or shutdown API is unresponsive.
-    var replied = false
-    let reply = {
-      guard !replied else { return }
-      replied = true
-      sender.reply(toApplicationShouldTerminate: true)
-    }
-    Task {
-      await store.shutdown()
-      reply()
-    }
-    // Windows takes a while to shut down, and is worse off cut short.
-    let running = store.sessions.contains { $0.runtime?.shutsDownOnQuit == true }
-    Task {
-      try? await Task.sleep(for: .seconds(running ? 30 : 10))
-      reply()
-    }
-    return .terminateLater
+    return terminateAfterComputerShutdown(sender, store: store) { await store.shutdown() }
   }
 }
 
@@ -569,70 +552,5 @@ struct ComputerLibraryView: View {
     }
     .task { await store.watchImageUpdates() }
     .computerErrorAlert(store: store)
-  }
-}
-
-struct ComputerRow: View {
-  @ObservedObject var store: ComputerStore
-  @ObservedObject var session: ComputerSession
-  @State private var editing = false
-  @State private var deleting = false
-  @State private var changingBackground = false
-  @State private var stopping = false
-  @State private var updating = false
-  var body: some View {
-    HStack(spacing: 10) {
-      ZStack(alignment: .bottomTrailing) {
-        ComputerIcon(appearance: session.computer.appearance ?? .init(), symbol: session.computer.displaySymbol, size: 42)
-        Circle().fill(session.phase.statusIndicatorColor).frame(width: 10, height: 10)
-          .overlay(Circle().stroke(Color(nsColor: .windowBackgroundColor), lineWidth: 2))
-          .help(session.phase.label)
-      }
-      VStack(alignment: .leading, spacing: 2) {
-        Text(session.computer.name).font(.system(size: 13.5, weight: .semibold)).lineLimit(1)
-        Text(session.computer.displayType).font(.system(size: 12.5)).foregroundStyle(.secondary)
-          .lineLimit(1)
-        if session.imageUpdateAvailable {
-          Text("Upgrade available").font(.system(size: 11.5)).foregroundStyle(.orange).lineLimit(1)
-        }
-      }.frame(maxWidth: .infinity, alignment: .leading)
-    }
-    .frame(height: 66)
-    .contentShape(Rectangle())
-    .listRowInsets(EdgeInsets(top: 2, leading: 10, bottom: 2, trailing: 10))
-    .listRowSeparator(.visible, edges: .bottom)
-    .listRowSeparatorTint(Color.primary.opacity(0.12))
-    .accessibilityElement(children: .combine)
-    .accessibilityLabel(
-      "\(session.computer.name), \(session.computer.displayType), \(session.phase.label)")
-    .contextMenu {
-      Button("Edit Computer…", systemImage: "slider.horizontal.3") { editing = true }
-      Button("Change Background…", systemImage: "photo") { changingBackground = true }
-      Divider()
-      if session.offersImageUpgrade {
-        ComputerImageUpdateButton(session: session) { updating = true }
-        Divider()
-      }
-      Button(session.phase == .running ? "Stop" : "Start", systemImage: session.phase == .running ? "power" : "play.fill") {
-        if session.phase == .running { stopping = true }
-        else { Task { await store.start(session) } }
-      }.disabled(session.phase.busy)
-      Divider()
-      Button("Delete Computer", systemImage: "trash", role: .destructive) { deleting = true }
-        .disabled(!session.canDelete)
-    }
-    .computerImageUpdateConfirmation(store: store, session: session, isPresented: $updating)
-    .sheet(isPresented: $editing) { EditComputerView(store: store, session: session) }
-    .sheet(isPresented: $changingBackground) {
-      ComputerAppearanceSheet(appearance: Binding(
-        get: { session.computer.appearance ?? .init() },
-        set: { store.rename(session, name: session.computer.name, appearance: $0) }),
-        directory: store.library.directory(for: session.id))
-    }
-    .computerDeletionConfirmation(store: store, session: session, isPresented: $deleting)
-    .computerStopConfirmation(isPresented: $stopping, name: session.computer.name) {
-      guard session.phase == .running else { return }
-      Task { await store.stop(session) }
-    }
   }
 }

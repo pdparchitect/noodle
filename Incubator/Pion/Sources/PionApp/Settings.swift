@@ -1,3 +1,4 @@
+import ComputerEngine
 import HubLink
 import NoodleBrand
 import NoodleCore
@@ -9,7 +10,7 @@ import SwiftUI
 
 /// Gives Noodle's shared Harness, Agents and Tools settings what they need from Pion.
 @MainActor @Observable final class PionSettingsHost: BotSettingsHost {
-    enum Tab: Hashable { case general, conversation, harnesses, agents, groups, tools, keybindings, permissions, updates }
+    enum Tab: Hashable { case general, conversation, harnesses, agents, groups, tools, storage, keybindings, permissions, updates }
 
     let model: PionModel
     let setup: HarnessSetupController
@@ -58,6 +59,7 @@ import SwiftUI
 
 struct PionSettingsView: View {
     @Bindable var host: PionSettingsHost
+    let computerStore: ComputerStore?
     @ObservedObject private var appUpdater = AppUpdater.shared
     private let permissions = AppPermissionChecker.shared
     /// As Noodle's: wide enough for every tab in the toolbar, none left in its overflow menu.
@@ -93,6 +95,12 @@ struct PionSettingsView: View {
                 .settingsContentSize(width: Self.width)
                 .tabItem { Label("Tools", systemImage: "puzzlepiece.extension") }
                 .tag(PionSettingsHost.Tab.tools)
+            if let computerStore {
+                StorageView(model: computerStore)
+                    .settingsContentSize(width: Self.width)
+                    .tabItem { Label("Storage", systemImage: "internaldrive") }
+                    .tag(PionSettingsHost.Tab.storage)
+            }
             KeybindingsSettingsView(sections: [
                 KeybindingsSection(title: "Conversations", actions: [PionShortcuts.newInvestigation, PionShortcuts.newGroup, PionShortcuts.newAgent,
                                                                      PionShortcuts.searchConversations,

@@ -283,7 +283,7 @@ private struct TeamFootnote: View {
 }
 
 enum AgentEditorTab: String, CaseIterable {
-    case general = "General", runtime = "Harness", tools = "Tools"
+    case general = "General", runtime = "Harness", tools = "Tools", computers = "Computers"
 }
 
 struct AgentEditorSheet: View {
@@ -393,6 +393,13 @@ struct AgentEditorSheet: View {
                     harnessFields
                 case .tools:
                     ToolAssignmentList(controller: model.connectionsController, selectedIDs: $resources.connections, member: "agent")
+                case .computers:
+                    if OrganisationStatus.shared.allows(.computers) {
+                        ComputerAssignmentPicker(controller: model.computers, bot: name, selectedIDs: $resources.computers,
+                                                 avatar: pionComputerAvatar)
+                    } else {
+                        Text(Organisation.managedText).foregroundStyle(.secondary)
+                    }
                 }
                 if let error { Text(error).foregroundStyle(.red).font(.callout) }
             }
