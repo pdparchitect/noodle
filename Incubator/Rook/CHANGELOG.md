@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-03
+
 ### Added
 
 - Open **Window › Tasks** to browse, search and follow up on your agents’ tasks.
