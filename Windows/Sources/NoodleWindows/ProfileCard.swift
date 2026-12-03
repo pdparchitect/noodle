@@ -1,6 +1,7 @@
 import Foundation
 import HubClient
 import HubLink
+import ProductIdentity
 import WindowsFoundation
 import WinUI
 
@@ -183,6 +184,7 @@ import WinUI
         box.selectionChanged.addHandler { [self, weak box] _, _ in
             guard let box, box.selectedIndex >= 0 else { return }
             let level = levels[Int(box.selectedIndex)]
+            Self.log.notice("Setting how a group notifies: \(level.rawValue, privacy: .public)")
             Task { @MainActor in await perform { try await chats.setNotifications(level, of: group) } }
         }
     }
@@ -225,8 +227,15 @@ import WinUI
 
     /// Asks the Hub, saying what went wrong if it did.
     private func perform(_ work: @escaping @MainActor () async throws -> Void) async {
-        do { try await work() } catch { await Dialog.tell("That didn't work", error.localizedDescription, over: root) }
+        do {
+            try await work()
+        } catch {
+            Self.log.error("A profile action failed: \(error.localizedDescription, privacy: .public)")
+            await Dialog.tell("That didn't work", error.localizedDescription, over: root)
+        }
     }
+
+    private static let log = ProductLog(.app, .lifecycle)
 
     private static let layout = """
     <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
