@@ -43,7 +43,7 @@ public struct HubPersonDraft: Codable, Equatable, Sendable {
     public let role: HubAdminRole
     let access: HubAccess
     /// What removes someone with everything they keep, and invites their devices.
-    private let link: HubLinkService?
+    let link: HubLinkService?
     var hubName: String { link?.hubName ?? "this Hub" }
 
     /// Throws when the role is an admin on a device who is not, or is no longer, one.
@@ -190,6 +190,7 @@ public struct HubPersonDraft: Codable, Equatable, Sendable {
 /// and bots named as typed. `HubAdministration.perform` answers it with the same rules as everywhere else.
 public enum HubAdminCommand: Codable, Equatable, Sendable {
     case people
+    case tools(HubToolCommand)
     case addPerson(HubPersonDraft)
     case renamePerson(String, to: String)
     case suspendPerson(String, Bool)
@@ -258,17 +259,23 @@ public struct HubAdminAnswer: Codable, Equatable, Sendable {
     public var bots: [HubBotSummary]?
     public var usage: LinkUsageSummary?
     public var activity: [HubActivityLine]?
+    public var tools: [HubToolSummary]?
+    public var functions: [HubToolFunction]?
+    public var toolPresets: [HubToolPreset]?
 
     public init(message: String? = nil, people: [HubPerson]? = nil, person: HubPerson? = nil, link: String? = nil,
-                bots: [HubBotSummary]? = nil, usage: LinkUsageSummary? = nil, activity: [HubActivityLine]? = nil) {
+                bots: [HubBotSummary]? = nil, usage: LinkUsageSummary? = nil, activity: [HubActivityLine]? = nil,
+                tools: [HubToolSummary]? = nil, functions: [HubToolFunction]? = nil, toolPresets: [HubToolPreset]? = nil) {
         self.message = message; self.people = people; self.person = person; self.link = link; self.bots = bots; self.usage = usage
         self.activity = activity
+        self.tools = tools; self.functions = functions; self.toolPresets = toolPresets
     }
 }
 
 extension HubAdministration {
     public func perform(_ command: HubAdminCommand) async throws -> HubAdminAnswer {
         switch command {
+        case .tools(let command): return try await performTools(command)
         case .people:
             return HubAdminAnswer(people: people())
         case .addPerson(let draft):
@@ -377,7 +384,7 @@ extension HubAdministration {
     }
 
     /// Bots are the Hub itself's to manage, never a device admin's.
-    private func hubBots() throws -> HubBots {
+    func hubBots() throws -> HubBots {
         try checkHub("Only the Hub itself manages people's bots.")
         guard let bots = link?.bots else { throw LinkError("This Hub keeps no bots.") }
         return bots

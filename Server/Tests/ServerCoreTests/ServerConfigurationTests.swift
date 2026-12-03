@@ -1,4 +1,5 @@
 import Foundation
+import HubWire
 import NoodleCore
 @testable import ServerCore
 import TrustedFiles
@@ -8,8 +9,13 @@ final class ServerConfigurationTests: XCTestCase {
     private let example = """
     name: Home Server
     data: /srv/noodled
-    port: 39000
-    address: noodle.example.com:443
+    network:
+      bindings:
+        - interface: all
+          port: 39000
+      addresses:
+        - host: noodle.example.com
+          port: 443
     harnesses:
       claude-code: /opt/claude/bin/claude
       codex: /usr/local/bin/codex
@@ -33,7 +39,7 @@ final class ServerConfigurationTests: XCTestCase {
         XCTAssertEqual(configuration.name, "Home Server")
         XCTAssertEqual(configuration.data, URL(fileURLWithPath: "/srv/noodled"))
         XCTAssertEqual(configuration.port, 39000)
-        XCTAssertEqual(configuration.address, "noodle.example.com:443")
+        XCTAssertEqual(configuration.network.addresses, [LinkEndpoint(host: "noodle.example.com", port: 443)])
         XCTAssertEqual(configuration.harnesses, [.claudeCode: "/opt/claude/bin/claude", .codex: "/usr/local/bin/codex"])
         XCTAssertEqual(configuration.plans, [
             .init(name: "Family", harnesses: [.claudeCode, .codex], models: [.claudeCode: ["sonnet", "opus"]],
@@ -64,7 +70,7 @@ final class ServerConfigurationTests: XCTestCase {
         XCTAssertEqual(configuration.socket, places.socket)
         #endif
         XCTAssertEqual(configuration.port, 38_415)
-        XCTAssertNil(configuration.address)
+        XCTAssertEqual(configuration.network, .localOnly)
         XCTAssertFalse(configuration.name.isEmpty)
         XCTAssertEqual(configuration.harnesses, [:])
         XCTAssertEqual(configuration.plans, [])
@@ -157,8 +163,8 @@ final class ServerConfigurationTests: XCTestCase {
     func testMistakesInTheFileSayWhereTheyAre() {
         let cases: [(String, String)] = [
             ("plans:\n  Family:\n    harnessez: [codex]\n", "plans.Family.harnessez: noodled has no such setting."),
-            ("port: lots\n", "port: expected a number from 1 to 65535."),
-            ("port: 70000\n", "port: expected a number from 1 to 65535."),
+            ("network:\n  bindings:\n    - interface: all\n      port: lots\n", "network.bindings[0].port: expected a number from 1 to 65535."),
+            ("network:\n  bindings:\n    - interface: all\n      port: 70000\n", "network.bindings[0].port: expected a number from 1 to 65535."),
             ("plans:\n  Family:\n    tokens:\n      limit: 10\n      per: fortnight\n",
              "plans.Family.tokens.per: expected a period such as week, 2 days or month."),
             ("plans:\n  Family:\n    tokens:\n      limit: 0\n      per: week\n", "plans.Family.tokens.limit: expected a number above 0."),
@@ -192,7 +198,6 @@ final class ServerConfigurationTests: XCTestCase {
         #endif
         FileManager.default.createFile(atPath: notes.path, contents: Data(), attributes: [.posixPermissions: 0o644])
         let configuration = try ServerConfiguration(yaml: """
-        address: noodle.example.com:lots
         harnesses:
           claude-code: \(claude.path)
           codex: \(notes.path)
@@ -202,7 +207,6 @@ final class ServerConfigurationTests: XCTestCase {
             harnesses: [claude-code, opencode]
         """)
         XCTAssertEqual(configuration.problems(), [
-            "address: noodle.example.com:lots is not a host name or address, with a port if it is not the server's.",
             "harnesses.codex: \(notes.path) is not a program noodled can run.",
             "harnesses.muse: noodled runs only claude-code and codex for now.",
             "plans.Family.harnesses: opencode is not one of the harnesses this server has.",

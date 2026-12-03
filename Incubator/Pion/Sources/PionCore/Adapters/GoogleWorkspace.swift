@@ -506,14 +506,19 @@ public enum GoogleWorkspace {
 
     /// `pages` is the most pages each read takes.
     static func gather(_ service: ServiceClient, _ reads: [(label: String, application: String, user: String, event: String?, query: [String: String?])],
-                       limit: Int, pages: Int = mostPages) async -> Gathered {
+                       limit: Int, pages: Int = mostPages, diagnosticFeed: Bool = false) async -> Gathered {
         // One after another: a release build freed what the reads captured when they ran in a task group, and Pion
         // crashed at launch. The connection's requests are paced anyway, so little is lost.
         var results: [(String, Result<EventPage, Error>)] = []
         for read in reads {
-            do { results.append((read.label, .success(try await events(service, application: read.application, user: read.user, event: read.event,
-                                                                         query: read.query, limit: limit, pages: pages)))) }
-            catch { results.append((read.label, .failure(error))) }
+            let result = await ToolAdapterDiagnostics.$feed.withValue(diagnosticFeed ? read.label : nil) {
+                do {
+                    let page = try await events(service, application: read.application, user: read.user, event: read.event,
+                                                query: read.query, limit: limit, pages: pages)
+                    return Result<EventPage, Error>.success(page)
+                } catch { return .failure(error) }
+            }
+            results.append((read.label, result))
         }
         var gathered = Gathered(), seen = Set<String>()
         for (label, result) in results.sorted(by: { $0.0 < $1.0 }) {
@@ -596,13 +601,13 @@ public enum GoogleWorkspace {
         let whole = readWhole.filter { report in watched.contains { $0.application == report } }.sorted()
         let further = watched.filter { watchedRisk["\($0.application)/\($0.event)"] != nil && !readWhole.contains($0.application) }
         var gathered = await gather(service, whole.map { (label: $0, application: $0, user: "all", event: nil, query: window) } + further.map(byName),
-                                    limit: mostRead)
+                                    limit: mostRead, diagnosticFeed: true)
         let busy = Set(gathered.cut.filter { readWhole.contains($0) })
         gathered.cut.removeAll { busy.contains($0) }
         let rest = watched.filter { watch in
             busy.contains(watch.application) || (!readWhole.contains(watch.application) && !further.contains { $0.application == watch.application && $0.event == watch.event })
         }
-        gathered.add(await gather(service, rest.map(byName), limit: limit))
+        gathered.add(await gather(service, rest.map(byName), limit: limit, diagnosticFeed: true))
         // A watched event kept here only in part that had more than was read is read on, each time up to the oldest of
         // it read so far, until the window's start or the check's `readOnPages` are spent, the first such event first;
         // one still cut short stays so, and the watch says so. Each read is counted at the most pages it may take.
@@ -618,7 +623,7 @@ public enum GoogleWorkspace {
                 slice.query["endTime"] = oldest
                 let pages = min(pagesLeft, (mostRead + 999) / 1000)
                 pagesLeft -= pages
-                let earlier = await gather(service, [slice], limit: mostRead, pages: pages)
+                let earlier = await gather(service, [slice], limit: mostRead, pages: pages, diagnosticFeed: true)
                 let known = gathered.events.count
                 gathered.cut.removeAll { $0 == label }
                 gathered.add(earlier)

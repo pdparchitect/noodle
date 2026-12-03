@@ -18,14 +18,9 @@ import SwiftUI
 /// open Mission with it, which `MissionComputers` works out and the broker enforces.
 @MainActor @Observable final class RookComputers {
     let store: ComputerStore
-    @ObservationIgnored private let provider: ComputerProvider
-    /// Where file transfers wait between the computer tool and the engine.
-    @ObservationIgnored private let staging: URL
+    @ObservationIgnored private let host: EmbeddedComputerHost
     @ObservationIgnored private let model: RookModel
     @ObservationIgnored private var subscriptions: Set<AnyCancellable> = []
-    /// Marks computers whose image has a newer one, as Noodle Computer does, so they offer Upgrade. Rook keeps
-    /// its computers as long as it runs, so this runs as long too.
-    @ObservationIgnored private var imageUpdates: Task<Void, Never>?
     @ObservationIgnored private let root: URL
     /// Each Mission's gateway while any of its computers runs, and the Missions whose gateway is up, for the marker.
     @ObservationIgnored private var gateways: [UUID: ComputerGateway] = [:]
@@ -48,17 +43,12 @@ import SwiftUI
     init(model: RookModel, root: URL) throws {
         self.model = model
         self.root = root
-        store = try ComputerStore(root: root)
-        staging = FileManager.default.temporaryDirectory.appendingPathComponent("ComputerTransfers", isDirectory: true)
-        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
-        // Rook answers the tool itself, so the engine opens no socket; the path only places its transfers.
-        provider = try ComputerProvider(store: store, socket: staging.appendingPathComponent("computer.sock"), listens: false)
-        store.provider = provider
+        host = try EmbeddedComputerHost(root: root)
+        store = host.store
         // A computer deleted, wherever from, leaves every Mission that had it.
         store.$sessions.dropFirst().receive(on: RunLoop.main).sink { [weak self] sessions in
             self?.forgetDeleted(keeping: Set(sessions.map(\.id)))
         }.store(in: &subscriptions)
-        imageUpdates = Task { [store] in await store.watchImageUpdates() }
         store.network = { [weak self] session in try await self?.network(for: session) ?? .nat }
         watchMissions()
     }
@@ -73,10 +63,9 @@ import SwiftUI
 
     /// Noodle's computer tool, answered in this process. The broker has already checked the agent may use the computer.
     var tool: ComputerToolProvider {
-        let provider = provider, staging = staging
-        let peer = Bundle.main.bundleIdentifier ?? "rook"
+        let host = host, staging = host.stagingRoot
         return ComputerToolProvider(stagingRoot: { staging }) { request in
-            try await provider.handle(request, peer: peer, stagingRoot: staging)
+            try await host.call(request)
         }
     }
 
@@ -419,9 +408,6 @@ private struct ComputerSidebarItem: View {
     let icons: Bool
     let selected: Bool
     let select: () -> Void
-    @State private var deleting = false
-    @State private var editing = false
-    @State private var upgrading = false
     // Says a newer image is ready, as Noodle Computer's library does, in place of the status.
     private var detail: String { session.offersImageUpgrade && !session.phase.busy ? "Upgrade available" : session.phase.label }
 
@@ -442,50 +428,7 @@ private struct ComputerSidebarItem: View {
                 .sidebarItemInsets()
             }
         }
-        .contextMenu {
-            Button("Edit Computer…") { editing = true }
-            Divider()
-            if session.offersImageUpgrade {
-                ComputerImageUpdateButton(session: session) { upgrading = true }
-                Divider()
-            }
-            Button(session.phase == .running ? "Stop" : "Start") {
-                Task { if session.phase == .running { await store.stop(session) } else { await store.start(session) } }
-            }
-            .disabled(session.phase.busy)
-            Divider()
-            Button("Delete Computer", role: .destructive) { deleting = true }.disabled(!session.canDelete)
-        }
-        .computerImageUpdateConfirmation(store: store, session: session, isPresented: $upgrading)
-        .sheet(isPresented: $editing) { EditComputerView(store: store, session: session) }
-        .alert(ComputerDeletion.title(session.computer), isPresented: $deleting) {
-            Button("Cancel", role: .cancel) {}
-            Button(ComputerDeletion.action(session.computer), role: .destructive) { store.remove(session) }
-        } message: { Text(ComputerDeletion.message(session.computer)) }
-    }
-}
-
-/// Noodle Computer's icon for a computer, with its status as a dot, as its library shows it.
-struct ComputerMark: View {
-    @ObservedObject var session: ComputerSession
-    let size: CGFloat
-
-    var body: some View {
-        ComputerIcon(appearance: session.computer.appearance ?? .init(), symbol: session.computer.displaySymbol, size: size)
-            .overlay(alignment: .bottomTrailing) {
-                Circle().fill(status).frame(width: max(6, size / 4), height: max(6, size / 4))
-                    .overlay(Circle().stroke(Color(nsColor: .windowBackgroundColor), lineWidth: 1.5))
-            }
-            .help(session.phase.label)
-    }
-
-    private var status: Color {
-        switch session.phase {
-        case .running: .green
-        case .starting, .stopping, .updating, .setupRequired: .orange
-        case .failed: .red
-        case .stopped: .gray
-        }
+        .modifier(EmbeddedComputerSidebarActions(store: store, session: session))
     }
 }
 

@@ -5,6 +5,7 @@ let package = Package(
     name: "HubLink",
     platforms: [.macOS("26.0"), .iOS("26.0")],
     products: [.library(name: "HubLink", targets: ["HubLink"]),
+               .library(name: "LinkNetworkIO", targets: ["CLinkNetwork"]),
                // The messages alone, which need no Apple framework.
                .library(name: "HubWire", targets: ["HubWire"]),
                // A client's model of the Hubs it joined, their bots, groups and conversations, with no UI.
@@ -18,10 +19,14 @@ let package = Package(
         .package(url: "https://github.com/apple/swift-crypto.git", "3.0.0" ..< "6.0.0"),
     ],
     targets: [
+        .target(name: "CLinkNetwork", linkerSettings: [.linkedLibrary("ws2_32", .when(platforms: [.windows])),
+                                                       .linkedLibrary("iphlpapi", .when(platforms: [.windows]))]),
         .target(name: "HubWire", dependencies: [.product(name: "PushWire", package: "Wire"),
                                                 .product(name: "Crypto", package: "swift-crypto", condition: .when(platforms: [.linux, .windows])),
                                                 .product(name: "SurfaceWire", package: "Surface")],
-                linkerSettings: [.linkedLibrary("shlwapi", .when(platforms: [.windows]))]),
+                linkerSettings: [.linkedLibrary("shlwapi", .when(platforms: [.windows])),
+                                 .linkedLibrary("iphlpapi", .when(platforms: [.windows])),
+                                 .linkedLibrary("ws2_32", .when(platforms: [.windows]))]),
         /// msquic, loaded when first used, behind the little the link needs: Linux's and Windows's QUIC,
         /// where Apple platforms use Network.framework. Its headers are vendored in `msquic/`, under their MIT
         /// licence, since Ubuntu's package carries only the library.

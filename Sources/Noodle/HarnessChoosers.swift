@@ -250,11 +250,13 @@ struct ModelChooser: View {
                     modelButton(id: model.id, name: model.displayName, description: model.description, tag: model.tag)
                 }
 
-                if filteredModels.isEmpty && !query.isEmpty {
-                    ContentUnavailableView.search(text: query)
-                }
             }
             .listStyle(.inset)
+            .overlay {
+                if filteredModels.isEmpty && !query.isEmpty {
+                    ContentUnavailableView.search(text: query).allowsHitTesting(false)
+                }
+            }
 
             Divider()
 

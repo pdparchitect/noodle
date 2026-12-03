@@ -32,7 +32,7 @@ sudo noodled/noodled setup
 ```
 
 Setup checks the machine and offers to install what is missing: bubblewrap, msquic, and Claude
-Code or Codex. It asks what to call the server, how devices away from home reach it, and your
+Code or Codex. It asks what to call the server, which interface or IP accepts devices, how devices away from home reach it, and your
 name; writes the configuration; installs the service; signs the server in to each harness; starts
 it; and prints a link and QR code that pair your first device. It asks before every change. Run
 it again on a server already set up and it keeps your configuration, or moves it aside with the
@@ -128,6 +128,58 @@ noodlectl check
 
 It lists every mistake with where it is in the file, and the logins nobody has signed in to yet.
 
+## Network access
+
+Without a `network` section, only programs on the server itself can connect, through
+`127.0.0.1` and `::1` on UDP port 38415. Invitations contain only loopback addresses, and
+the server does not ask the router to forward a port. `noodlectl` still works through
+its local socket, and bots can still use external services.
+
+To accept other devices, specify every binding explicitly:
+
+```yaml
+network:
+  bindings:
+    - interface: enp3s0
+      port: 38415
+      open-router-port: false
+    - interface: tailscale0
+      port: 39000
+      open-router-port: false
+  addresses:
+    - host: noodle.example.com
+      port: 38415
+```
+
+Each `interface` accepts an interface name, an assigned IPv4 or IPv6 address, or `all`.
+An interface name selects its eligible IPv4 and IPv6 addresses; an IP selects only that
+address. Quote IPv6 addresses, such as `interface: "fd00::20"`, and names containing
+spaces, such as `interface: "Ethernet 2"` on Windows. Link-local addresses are omitted.
+To accept connections on every interface, use one binding with `interface: all`.
+Do not combine overlapping bindings on the same port.
+
+The server advertises the selected addresses and ports to clients. `addresses` adds
+hostnames or IPs, each with its own port; it does not make the server listen there.
+Choose a reachable address when devices connect from outside your network.
+
+`open-router-port` defaults to `false`. Set it to `true` on the binding whose UDP port
+the router should forward. It needs an IPv4 route through that interface. With `all`,
+it uses the default router. The server keeps the forwarding renewed and asks the router
+to remove it when it stops. A refusal is logged and retried while local connections
+remain available. Firewall rules on the machine remain under your control.
+
+On Linux and Windows, address selection restricts which addresses accept Hub connections.
+Network utilities can still show wildcard UDP sockets. Use the machine's firewall to
+block packets on other interfaces before they reach the process.
+
+An unavailable interface, an unassigned IP or overlapping bindings prevents the server
+from listening; it never falls back to `all`. Restart after changing bindings or the
+addresses assigned to a selected interface. Use `noodlectl check` before restarting.
+
+The former top-level `port` and `address` settings are no longer accepted. Move them into
+`network.bindings` and `network.addresses` before upgrading. Setup asks which interface
+to use, defaults to localhost, and writes an explicit binding with router forwarding off.
+
 ## Signing in
 
 Sign the server in to each harness, and to each profile, as the `noodled` account:
@@ -182,6 +234,84 @@ Keep the same key: replacing it makes existing saved sign-ins unreadable. Withou
 the server logs why tool sign-in is unavailable and refuses sign-in; tools needing none
 still work.
 
+## Managing tool connections
+
+Use `noodlectl tool` to list connections, or add `--person Ada` to see only Ada's.
+Run these commands as the server's account, as with the commands for people and bots.
+Each connection belongs to one person and starts with no bots assigned.
+
+To add an MCP service with an API key or token:
+
+```sh
+sudo -u noodled noodlectl tool create Work --person Ada --url https://tools.example.com/mcp --auth token --header Authorization --scheme Bearer
+sudo -u noodled noodlectl tool credentials Work --person Ada
+sudo -u noodled noodlectl tool check Work --person Ada
+sudo -u noodled noodlectl tool assign Work --person Ada --bot Alfred
+```
+
+The credentials command asks for the token with typing hidden. Use the header and scheme
+your provider specifies; for a query parameter instead, use `--parameter api_key` in place
+of `--header`. For a service needing no sign-in, create it with `--auth none` and skip
+the credentials command. `check` contacts the service and lists the tools it offers.
+
+For a client ID and secret:
+
+```sh
+sudo -u noodled noodlectl tool create Work --person Ada --url https://tools.example.com/mcp --auth client --token-url https://tools.example.com/token --scope read
+sudo -u noodled noodlectl tool credentials Work --person Ada --client-id my-client
+```
+
+It asks for the secret with typing hidden. On Linux, storing either kind of credential
+requires the server key described above. Saved credentials stay encrypted on the server;
+listing and inspecting a connection never reveals them.
+
+`noodlectl tool catalog` lists the shipped presets, including those requiring browser
+sign-in, with their type, sign-in requirement, runtime availability and setup fields.
+Choose one by name or ID with `--preset` instead of `--url`, filling its fields with
+repeated `--field key=value` options.
+
+```sh
+sudo -u noodled noodlectl tool create "Ada's notes" --person Ada --preset Notion
+```
+
+This creates Ada's own connection; it does not sign her in or give any bot access.
+The administrator supplies any required setup fields, such as a domain, tenant or
+client ID. Ada then opens the connection in her connected Noodle app and completes
+browser sign-in. Assigning the connection to a bot can happen before sign-in, but the
+bot still needs the connection authenticated before it can use it.
+
+Custom connections created with `--url` default to browser authentication (`--auth oauth`)
+and await the owner's sign-in. Choose `--auth none` explicitly for a service needing no sign-in.
+For a preset taking two credential values, use
+`tool credentials <tool> --person Ada --pair`.
+
+API connections need a server build that includes their adapter. **Adapter not loaded**
+describes the server's runtime, independently of the owner's sign-in; the connection's
+settings can still be prepared. The stock Server ships the standard MCP presets.
+
+```sh
+sudo -u noodled noodlectl tool inspect Work --person Ada
+sudo -u noodled noodlectl tool edit Work --person Ada --name Accounts
+sudo -u noodled noodlectl tool unassign Accounts --person Ada --bot Alfred
+sudo -u noodled noodlectl tool logout Accounts --person Ada
+sudo -u noodled noodlectl tool delete Accounts --person Ada
+```
+
+Names or connection IDs work in these commands. Edits keep settings you do not specify;
+changing the service address or authentication details clears its saved credentials.
+`logout` forgets credentials on the server. Deleting asks first and removes the connection,
+its credentials and its bot assignments; `--yes` skips the question for scripts.
+
+For scripts, `credentials --token-stdin` reads a token from standard input, or
+`--client-id <id> --secret-stdin` reads a client secret. `--input <file>` or `--input -`
+accepts credentials together; `noodlectl help` shows the accepted fields. Keep secrets out
+of command arguments. These commands also take `--json`; in that mode supply credential
+input explicitly, and use `--yes` when deleting.
+
+Browser OAuth, device-code and AWS sign-in are not offered through `noodlectl` yet.
+Use a connected Noodle app for browser sign-in. These commands manage web MCP services;
+they do not add tools that run as a local program.
+
 ## Adding and inviting people
 
 People aren't in the file: you add them to the running server, and setup adds you as its admin.
@@ -203,8 +333,9 @@ someone the same ID wherever you set them up.
 draws the link's QR code, which Noodle on a phone can scan; `--png ada.png` saves it as a picture
 to send. On a Mac, Ada chooses **Join** under Noodle Hubs in **Settings → Hub** and pastes the link.
 
-Devices on the server's network find it by themselves. For devices away from it, forward UDP
-port 38415 to the server and set `address` in the file to the name or address they can reach.
+Devices use the addresses in their invitation. To accept them from another machine,
+configure [network access](#network-access). For devices away from home, enable router
+forwarding or forward the UDP port yourself, and add the hostname and port they can reach.
 
 ## Managing people's bots
 
@@ -373,7 +504,8 @@ cd "$env:LOCALAPPDATA\Programs\Noodle Server"
 .\noodled run
 ```
 
-Devices reach the server on UDP port 38415. To let them through Windows Firewall, run this once in
+After configuring network access, devices use the UDP ports you selected. For port 38415,
+to let them through Windows Firewall, run this once in
 PowerShell opened as administrator:
 
 ```

@@ -45,7 +45,7 @@ struct MCPAssignmentPicker: View {
                 ImageGenerationToolRow(controller: images, onRemove: { imageGeneration = false })
             }
         } chooserExtras: { search in
-            NoodleToolChoices(search: search, builtIn: $builtIn, missingBuiltIn: missingBuiltIn, imageGeneration: $imageGeneration)
+            NoodleToolChoices(search: search, builtIn: $builtIn, missingBuiltIn: missingBuiltIn, imageGeneration: $imageGeneration).available
         }
     }
 }
@@ -62,7 +62,7 @@ struct MCPConnectionChooser: View {
 
     var body: some View {
         ToolConnectionChooser(controller: controller, selectedIDs: $selectedIDs, search: $search, extras: { search in
-            NoodleToolChoices(search: search, builtIn: builtIn, missingBuiltIn: missingBuiltIn, imageGeneration: imageGeneration)
+            NoodleToolChoices(search: search, builtIn: builtIn, missingBuiltIn: missingBuiltIn, imageGeneration: imageGeneration).available
         }, onNewTool: onNewTool)
     }
 }
@@ -74,11 +74,21 @@ private struct NoodleToolChoices: View {
     let missingBuiltIn: [EventKitAssignments.Kind]
     let imageGeneration: Binding<Bool>?
 
+    private var matchingBuiltIn: [EventKitAssignments.Kind] {
+        missingBuiltIn.filter { search.isEmpty || $0.toolName.localizedCaseInsensitiveContains(search) }
+    }
+
+    private var offersImages: Bool {
+        imageGeneration?.wrappedValue == false && (search.isEmpty || "Image Generation".localizedCaseInsensitiveContains(search))
+    }
+
+    var available: Self? {
+        (builtIn != nil && !matchingBuiltIn.isEmpty) || offersImages ? self : nil
+    }
+
     var body: some View {
         if let builtIn {
-            ForEach(missingBuiltIn.filter {
-                search.isEmpty || $0.toolName.localizedCaseInsensitiveContains(search)
-            }, id: \.self) { kind in
+            ForEach(matchingBuiltIn, id: \.self) { kind in
                 Button { builtIn.wrappedValue.insert(kind) } label: {
                     HStack(spacing: 10) {
                         EventKitToolIcon(symbol: kind == .calendar ? "calendar" : "checklist", size: 28)
@@ -93,8 +103,7 @@ private struct NoodleToolChoices: View {
                 }.buttonStyle(.plain)
             }
         }
-        if let imageGeneration, !imageGeneration.wrappedValue,
-           search.isEmpty || "Image Generation".localizedCaseInsensitiveContains(search) {
+        if let imageGeneration, offersImages {
             Button { imageGeneration.wrappedValue = true } label: {
                 HStack(spacing: 10) {
                     ImageGenerationIcon(size: 28)
@@ -210,11 +219,15 @@ struct HubConnectionPicker: View {
     }
 
     private var chooser: some View {
-        VStack(spacing: 10) {
+        let offersImage = !imageGeneration && (search.isEmpty || "Image Generation".localizedCaseInsensitiveContains(search))
+        let available = connections.filter {
+            !selectedIDs.contains($0.link.id) && (search.isEmpty || $0.record.name.localizedCaseInsensitiveContains(search))
+        }
+        return VStack(spacing: 10) {
             TextField("Search connections", text: $search).textFieldStyle(.roundedBorder).autocorrectionDisabled()
             ScrollView {
                 LazyVStack(spacing: 4) {
-                    if !imageGeneration, search.isEmpty || "Image Generation".localizedCaseInsensitiveContains(search) {
+                    if offersImage {
                         Button { imageGeneration = true } label: {
                             HStack(spacing: 10) {
                                 ImageGenerationIcon(size: 28)
@@ -227,9 +240,7 @@ struct HubConnectionPicker: View {
                             }.padding(8).contentShape(Rectangle())
                         }.buttonStyle(.plain)
                     }
-                    ForEach(connections.filter {
-                        !selectedIDs.contains($0.link.id) && (search.isEmpty || $0.record.name.localizedCaseInsensitiveContains(search))
-                    }, id: \.link.id) { connection in
+                    ForEach(available, id: \.link.id) { connection in
                         Button { selectedIDs.insert(connection.link.id) } label: {
                             HStack(spacing: 10) {
                                 ToolConnectionIcon(connection: connection.record, size: 28)
@@ -242,9 +253,12 @@ struct HubConnectionPicker: View {
                             }.padding(8).contentShape(Rectangle())
                         }.buttonStyle(.plain)
                     }
-                    if mirror.connections.isEmpty {
-                        Text("No connections on this Hub.").foregroundStyle(.secondary).padding()
-                    }
+                }
+            }
+            .overlay {
+                if available.isEmpty && !offersImage {
+                    Text(search.isEmpty ? "All tools added" : "No matching tools")
+                        .foregroundStyle(.secondary).multilineTextAlignment(.center).padding()
                 }
             }
             HStack {

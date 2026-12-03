@@ -1,4 +1,6 @@
+import ComputerBridge
 import AppKit
+import ComputerEngine
 import HubLink
 import NoodleCore
 import NoodleRuntime
@@ -24,7 +26,9 @@ struct PionApp: App {
     var body: some Scene {
         // Noodle's main window scene: links that open Pion go to it, welcome or not, never to a new window.
         MainWindowScene {
-            MainWindow(model: delegate.model, window: delegate.window, setup: delegate.settings.setup)
+            MainWindow(model: delegate.model, window: delegate.window, setup: delegate.settings.setup, computers: delegate.computerHost?.store)
+                .fixedComputerPanelAppearance()
+                .environment(\.computerIconColours, (Color.markDisc, Color.markInk))
                 .environment(delegate.calls)
                 .environment(delegate.settings)
                 .frame(minWidth: 980, minHeight: 640)
@@ -42,7 +46,7 @@ struct PionApp: App {
         .windowBackgroundDragBehavior(.enabled)
         .windowToolbarStyle(.unified(showsTitle: false))
         .commands {
-            PionCommands(model: delegate.model, window: delegate.window, calls: delegate.calls)
+            PionCommands(model: delegate.model, window: delegate.window, calls: delegate.calls, hasComputers: delegate.computerHost != nil)
             // As in Noodle: View › Hide Sidebar (⌃⌘S).
             SidebarCommands()
             #if PION_DEV_HOOKS
@@ -63,6 +67,7 @@ struct PionApp: App {
         .restorationBehavior(.disabled)
         .windowResizability(.contentMinSize)
         .windowToolbarStyle(.unified(showsTitle: false))
+        TasksWindowScene(store: delegate.model, openConversation: delegate.showConversation)
         Window("Usage", id: UsageView.windowID) {
             // Editing stays in the main window and Settings, where its sheet is.
             UsageView(history: delegate.model.usage, agents: delegate.model.everyAgent, storage: delegate.storage,
@@ -78,7 +83,7 @@ struct PionApp: App {
         // Opened from the app menu, next to Settings.
         .commandsRemoved()
         Settings {
-            PionSettingsView(host: delegate.settings)
+            PionSettingsView(host: delegate.settings, computerStore: delegate.computerHost?.store)
                 .environment(delegate.calls)
                 .environment(delegate.settings)
         }
@@ -88,6 +93,7 @@ struct PionApp: App {
 
 @MainActor final class PionDelegate: NSObject, NSApplicationDelegate {
     let model: PionModel
+    let computerHost: EmbeddedComputerHost?
     let window = WindowState()
     lazy var settings = PionSettingsHost(model: model)
     /// What Pion keeps on disk, for the Usage window.
@@ -113,6 +119,7 @@ struct PionApp: App {
         #if PION_DEV_HOOKS
         if let scenario = ScenarioSession.launch() {
             model = scenario.model
+            computerHost = nil
             super.init()
             scenario.window = window
             return
@@ -135,10 +142,17 @@ struct PionApp: App {
         }
         #endif
         let messenger = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/messenger")
-        model = PionModel(root: HarnessStorage.dataRoot(applicationSupport: applicationSupport),
-                          messenger: FileManager.default.isExecutableFile(atPath: messenger.path) ? messenger : nil,
-                          hidesInstalledHarnesses: rehearsing)
+        let root = HarnessStorage.dataRoot(applicationSupport: applicationSupport)
+        let host = Result {
+            try EmbeddedComputerHost(root: root.appendingPathComponent("Computers", isDirectory: true),
+                                     desktopWallpaper: Bundle.main.url(forResource: "desktop-wallpaper", withExtension: "png"))
+        }
+        computerHost = try? host.get()
+        model = PionModel(root: root, messenger: FileManager.default.isExecutableFile(atPath: messenger.path) ? messenger : nil,
+                          hidesInstalledHarnesses: rehearsing, computerStagingRoot: computerHost?.stagingRoot,
+                          computerConnection: { try await host.get().call($0) })
         super.init()
+        if case .failure(let error) = host { model.problem = "Pion could not open its computers: \(error.localizedDescription)" }
     }
 
     private var harnessUpdates: Task<Void, Never>?
@@ -152,6 +166,13 @@ struct PionApp: App {
         _ = settings
         _ = calls
         PionIntentApp.delegate = self
+        model.selectComputerFromProfile = { [weak self] id in
+            guard let self, self.computerHost?.store.sessions.contains(where: { $0.id == id }) == true else {
+                throw ComputerBridgeError("This computer is no longer available.")
+            }
+            try ComputerController.requireAllowed()
+            self.window.selectSidebarItem(.computer(id), in: self.model, fromKeyboard: false)
+        }
         if !model.isScripted {
             NSApp.servicesProvider = services
             NSUpdateDynamicServices()
@@ -224,15 +245,23 @@ struct PionApp: App {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let working = model.agents.filter { model.phase(of: $0) == .working }
-        guard !model.isScripted, !working.isEmpty else { PionWindows.conversations?.prepareForTermination(); return .terminateNow }
+        guard !model.isScripted, !working.isEmpty else { return finishTermination(sender) }
         let alert = NSAlert()
         alert.messageText = "Quit \(pionAppName)?"
         alert.informativeText = "\(working.count == 1 ? "1 agent is" : "\(working.count) agents are") working. They stop until \(pionAppName) opens again."
         alert.addButton(withTitle: "Quit")
         alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
         guard alert.runModal() == .alertFirstButtonReturn else { return .terminateCancel }
+        return finishTermination(sender)
+    }
+
+    private func finishTermination(_ application: NSApplication) -> NSApplication.TerminateReply {
         PionWindows.conversations?.prepareForTermination()
-        return .terminateNow
+        guard let computerHost else { return .terminateNow }
+        model.stop()
+        return terminateAfterComputerShutdown(application, store: computerHost.store) {
+            await computerHost.shutdown()
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -262,6 +291,7 @@ struct PionCommands: Commands {
     let model: PionModel
     let window: WindowState
     let calls: PionCalls
+    let hasComputers: Bool
     @Environment(\.openWindow) private var openWindow
     @FocusedValue(\.pionConversation) private var context
     @FocusedValue(\.voiceRecordingCommand) private var voiceRecording
@@ -327,6 +357,18 @@ struct PionCommands: Commands {
                 .disabled(model.agents.isEmpty)
             Button("New Agent") { activeWindow.sheet = .newAgent }
                 .appShortcut(PionShortcuts.newAgent)
+            Divider()
+            ForEach(WindowState.ComputerCreation.allCases) { kind in
+                Button(kind.rawValue) {
+                    openWindow(id: "main")
+                    window.creatingComputer = kind
+                }
+                .disabled(!hasComputers || model.showsWelcome || !OrganisationStatus.shared.allows(.computers) || window.sheet != nil)
+            }
+        }
+        CommandGroup(after: .windowArrangement) {
+            Divider()
+            TasksMenuButton()
         }
         CommandGroup(after: .sidebar) {
             Button(activeWindow.showsInspector ? "Hide Inspector" : "Show Inspector") { activeWindow.showsInspector.toggle() }
@@ -338,9 +380,15 @@ struct PionCommands: Commands {
             FullScreenCommand()
         }
         CommandMenu("Conversation") {
-            Button("Search Conversations") { context?.search?() }
+            Button(TasksWindowTracker.isKey ? "Search Tasks" : "Search Conversations") {
+                if TasksWindowTracker.isKey {
+                    NotificationCenter.default.post(name: .focusTaskSearch, object: nil)
+                } else {
+                    context?.search?()
+                }
+            }
                 .appShortcut(PionShortcuts.searchConversations)
-                .disabled(context?.search == nil)
+                .disabled(context?.search == nil && !TasksWindowTracker.isKey)
             Divider()
             Button("Open in New Window") { if let conversationID { PionWindows.dock(conversationID) } }
             .disabled(conversationID == nil)

@@ -115,7 +115,9 @@ struct SSHSignInFields: View {
 
 /// A computer reached over SSH. Creating it signs in once, so a wrong address or sign-in shows here.
 struct NewSSHComputerView: View {
+    @Environment(\.fixedComputerPanelOpacity) private var fixedPanelOpacity
     @ObservedObject var store: ComputerStore
+    var created: (UUID) -> Void = { _ in }
     @Environment(\.dismiss) private var dismiss
     @AppStorage("StartNewComputersAutomatically") private var startNewComputersAutomatically = true
     @State private var name = ""
@@ -164,7 +166,9 @@ struct NewSSHComputerView: View {
                         .padding(12)
                         .background(Color.secondary.opacity(0.075), in: RoundedRectangle(cornerRadius: 12))
                         SSHSignInFields(draft: $signIn)
-                        ComputerAppearanceRow(appearance: $appearance)
+                        if fixedPanelOpacity == nil {
+                            ComputerAppearanceRow(appearance: $appearance)
+                        }
                         if let failure {
                             Text(failure).foregroundStyle(.red).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                         }
@@ -184,6 +188,7 @@ struct NewSSHComputerView: View {
         failure = nil
         Task {
             if await store.create(computer, source: nil, sshSecret: secret) {
+                created(computer.id)
                 dismiss()
                 if startNewComputersAutomatically, let session = store.sessions.first(where: { $0.id == computer.id }) {
                     await store.start(session)

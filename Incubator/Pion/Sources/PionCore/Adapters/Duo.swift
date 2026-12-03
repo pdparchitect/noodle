@@ -231,8 +231,15 @@ public enum Duo {
                                       as: Value.Type = Value.self) async throws -> (value: Value, metadata: Metadata?) {
         let data = try await exchange(service, path, query: query, repeated: repeated).data
         let answer: Answer<Value>
-        do { answer = try JSONDecoder().decode(Answer<Value>.self, from: data) } catch { throw ServiceError.unreadable }
-        guard let value = answer.response else { throw ServiceError.unreadable }
+        do { answer = try JSONDecoder().decode(Answer<Value>.self, from: data) }
+        catch {
+            ToolAdapterDiagnostics.failure(.unreadable)
+            throw ServiceError.unreadable
+        }
+        guard let value = answer.response else {
+            ToolAdapterDiagnostics.failure(.unreadable)
+            throw ServiceError.unreadable
+        }
         return (value, answer.metadata)
     }
 

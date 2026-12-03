@@ -1,9 +1,11 @@
 import AppKit
+import ComputerBridge
 import Foundation
 import HubLink
 import HubWire
 import NoodleBrand
 import NoodleCore
+import NoodleComputerTools
 import NoodleRuntime
 import NoodleRuntimeSettings
 import Observation
@@ -21,17 +23,20 @@ import UniformTypeIdentifiers
     let usage: UsageHistory
     /// Each agent's spending budget, counted from `usage`, as in Noodle.
     let budgets: BotBudgets
+    let computers: ComputerController
     let connectionsController: ToolConnectionsController
+    @ObservationIgnored var selectComputerFromProfile: ((UUID) throws -> Void)?
 
     struct AgentResources {
         var folders: [AgentFolder] = []
         var connections: Set<UUID> = []
+        var computers: Set<UUID> = []
         var profile: UUID?
     }
 
     func resources(for agent: AgentRecord) throws -> AgentResources {
         AgentResources(folders: try repository.loadAgentFolders(agent), connections: connectionsController.selectedIDs(for: agent),
-                       profile: try repository.loadAgentHarnessProfile(agent))
+                       computers: computers.selectedIDs(for: agent), profile: try repository.loadAgentHarnessProfile(agent))
     }
 
     func toolManifests(for agent: UUID) -> [ToolProviderManifest] { tools.manifests(assignments: toolAssignments.assignments(for: agent)) }
@@ -110,8 +115,12 @@ import UniformTypeIdentifiers
 
     /// `hidesInstalledHarnesses` leaves out harnesses installed outside Pion's own storage, as on a Mac that never had any.
     init(root: URL, messenger launcher: URL?, isScripted: Bool = false, hidesInstalledHarnesses: Bool = false,
-         harnessDefaults: UserDefaults = .standard) {
+         harnessDefaults: UserDefaults = .standard, computerStagingRoot: URL? = nil,
+         computerConnection: @escaping @Sendable (ComputerRequest) async throws -> ComputerResponse = { _ in
+             throw ComputerBridgeError("Pion’s computer library is unavailable.")
+         }) {
         repository = WorkspaceRepository(rootURL: root, launcherExecutableURL: launcher)
+        computers = ComputerController(repository: repository, embedded: true, connection: computerConnection)
         connectionsController = ToolConnectionsController(repository: repository)
         transcriptPositions = TranscriptPositionStore(fileURL: root.appendingPathComponent("scroll-positions.json"))
         store = PionStore(root: root.appendingPathComponent("Pion", isDirectory: true))
@@ -166,6 +175,17 @@ import UniformTypeIdentifiers
         }) { id in
             (try? repository.loadAgents())?.first { $0.id == id }?.displayName
         })
+        if let computerStagingRoot {
+            let evidence = ComputerToolProvider(access: .evidence, stagingRoot: { computerStagingRoot }) { request in
+                try await ComputerController.requireAllowed()
+                return try await computerConnection(request)
+            }
+            do { try tools.register(evidence) } catch { problem = error.localizedDescription }
+        }
+        computers.onAssignmentsChange = { [weak self, toolAssignments] granted in
+            toolAssignments.replace("computer", with: granted)
+            self?.toolBroker?.synchronizeSkills()
+        }
         connectionsController.toolRegistry = tools
         connectionsController.serve(PionAdapters.all, triggers: PionCatalogue.triggers)
         connectionsController.onAssignmentsChange = { [weak self, toolAssignments] granted in
@@ -232,6 +252,7 @@ import UniformTypeIdentifiers
         loop?.cancel()
         loop = nil
         connectionsController.stopWatching()
+        computers.start(agents: agents, monitoring: false)
         if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
         wakeObserver = nil
         toolBroker?.stop()
@@ -252,6 +273,7 @@ import UniformTypeIdentifiers
     }
 
     private func startTools() throws {
+        computers.start(agents: agents, monitoring: !isScripted)
         connectionsController.start(agents: agents)
         if toolBroker == nil {
             // Every agent has the case tool; the broker refuses conversations it is not in.
@@ -866,7 +888,7 @@ import UniformTypeIdentifiers
                      provider: HarnessProvider?, model: String?, effort: String? = nil,
                      resources: AgentResources? = nil) throws -> AgentRecord {
         let name = try ConversationName.validated(name)
-        let resources = try resources.map { try validated($0, provider: provider) }
+        let resources = try resources.map { try validated($0, provider: provider, for: agent) }
         guard let current = self.agent(agent.id) else { throw WorkspaceError.missingAgent(agent.id) }
         let previous = try agentInstructions(current)
         let checkpoint = try AgentSettingsCheckpoint(repository: repository, agent: current, conversations: conversations)
@@ -883,6 +905,9 @@ import UniformTypeIdentifiers
                 try repository.updateAgentFolders(updated, folders: resources.folders)
                 try repository.updateAgentHarnessProfile(updated, profile: resources.profile)
                 try connectionsController.assign(resources.connections, to: updated, synchronizeWorkspace: false)
+                if computers.selectedIDs(for: updated) != resources.computers {
+                    try computers.assign(resources.computers, to: updated, synchronizeWorkspace: false)
+                }
             } else if profile != nil, harnessProfiles.validProfile(profile, harnessIdentifier: updated.harnessIdentifier) == nil {
                 // A profile belongs to its harness; a new harness uses its own default login.
                 try repository.updateAgentHarnessProfile(updated, profile: nil)
@@ -894,7 +919,11 @@ import UniformTypeIdentifiers
             }
             try repository.synchronizeAgentWorkspace(updated)
             return updated
-        }, undo: { try connectionsController.reloadAssignments(); try repository.synchronizeAgentWorkspace(current) })
+        }, undo: {
+            try computers.reloadAssignments()
+            try connectionsController.reloadAssignments()
+            try repository.synchronizeAgentWorkspace(current)
+        })
         reload()
         if running && !isScripted {
             runtime.authorizeSelectedHarness(updated, repository: repository)
@@ -927,11 +956,16 @@ import UniformTypeIdentifiers
         runtime.notify(members(of: after), repository: repository)
     }
 
-    private func validated(_ resources: AgentResources, provider: HarnessProvider?) throws -> AgentResources {
+    private func validated(_ resources: AgentResources, provider: HarnessProvider?, for agent: AgentRecord? = nil) throws -> AgentResources {
         let folders = try AgentFolder.validated(resources.folders, protecting: AgentFolder.protectedLocations(root: repository.rootURL))
         try connectionsController.validateAssignment(resources.connections)
+        let previous = agent.map(computers.selectedIDs(for:)) ?? []
+        if previous != resources.computers {
+            if !resources.computers.isSubset(of: previous) { try ComputerController.requireAllowed() }
+            try computers.validate(resources.computers, for: agent)
+        }
         // As in Noodle: a profile of another harness gives way to the harness's default login.
-        return AgentResources(folders: folders, connections: resources.connections,
+        return AgentResources(folders: folders, connections: resources.connections, computers: resources.computers,
                               profile: harnessProfiles.validProfile(resources.profile, harnessIdentifier: provider?.rawValue))
     }
 
@@ -965,8 +999,13 @@ import UniformTypeIdentifiers
             try repository.updateAgentFolders(created.agent, folders: resources.folders)
             try repository.updateAgentHarnessProfile(created.agent, profile: resources.profile)
             try connectionsController.assign(resources.connections, to: created.agent, synchronizeWorkspace: false)
+            if !resources.computers.isEmpty { try computers.assign(resources.computers, to: created.agent, synchronizeWorkspace: false) }
             try repository.synchronizeAgentWorkspace(created.agent)
-        }, undo: { try connectionsController.reloadAssignments(); try repository.deleteAgent(created.agent) })
+        }, undo: {
+            try computers.reloadAssignments()
+            try connectionsController.reloadAssignments()
+            try repository.deleteAgent(created.agent)
+        })
         reload()
         if running {
             restartBrokers()

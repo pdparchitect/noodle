@@ -170,29 +170,32 @@ struct CompanionAssignmentChooser<Prompt: View, LibraryButton: View>: View {
     var body: some View {
         VStack(spacing: 12) {
             TextField("Search \(title.lowercased())", text: $search).textFieldStyle(.roundedBorder)
-            ScrollView {
-                LazyVStack(spacing: 4) {
-                    ForEach(available) { item in
-                        Button { selectedIDs.insert(item.id) } label: {
-                            HStack(spacing: 12) {
-                                CompanionAssignmentAvatar(item: item, size: 32, custom: avatar)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(item.name).foregroundStyle(Color.primary)
-                                    Text(item.state).font(.caption).foregroundStyle(Color.secondary)
-                                }
-                                Spacer()
-                                Image(systemName: "plus.circle.fill").foregroundStyle(Color.accentColor)
-                            }.padding(8).contentShape(Rectangle())
+            if items.isEmpty {
+                createPrompt.frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if available.isEmpty {
+                Text(search.isEmpty ? "All \(title.lowercased()) added" : "No matching \(title.lowercased())")
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 4) {
+                        ForEach(available) { item in
+                            Button { selectedIDs.insert(item.id) } label: {
+                                HStack(spacing: 12) {
+                                    CompanionAssignmentAvatar(item: item, size: 32, custom: avatar)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(item.name).foregroundStyle(Color.primary)
+                                        Text(item.state).font(.caption).foregroundStyle(Color.secondary)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "plus.circle.fill").foregroundStyle(Color.accentColor)
+                                }.padding(8).contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain).help(item.tooltip).accessibilityLabel("Add \(item.name) to \(owner)")
+                            .contextMenu {
+                                if let deleteTitle { Button(deleteTitle, role: .destructive) { onDelete(item) } }
+                            }
                         }
-                        .buttonStyle(.plain).help(item.tooltip).accessibilityLabel("Add \(item.name) to \(owner)")
-                        .contextMenu {
-                            if let deleteTitle { Button(deleteTitle, role: .destructive) { onDelete(item) } }
-                        }
-                    }
-                    if items.isEmpty { createPrompt }
-                    else if available.isEmpty {
-                        Text(search.isEmpty ? "All \(title.lowercased()) added" : "No matching \(title.lowercased())")
-                            .foregroundStyle(.secondary).padding()
                     }
                 }
             }

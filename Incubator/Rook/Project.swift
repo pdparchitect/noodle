@@ -55,23 +55,11 @@ let trimSparkle: TargetScript = .post(script: """
        "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Sparkle-LICENSE.txt"
     """, name: "Trim Sparkle", basedOnDependencyAnalysis: false)
 
-/// Missions' computers run inside Rook, on Noodle Computer's engine: Linux computers boot its pinned kernel,
-/// so a build refuses any other, and their file helper is built for the guest. Windows and this Mac are left out.
-let computerRuntime: TargetScript = .post(script: """
-    set -euo pipefail
-    kernel="$SRCROOT/../../Computer/Resources/Runtime/vmlinux-arm64"
-    if [ ! -f "$kernel" ] || [ "$(stat -f %z "$kernel")" -lt 1000000 ]; then
-        echo "error: Missing Noodle Computer's runtime kernel. See Computer/README.md (git lfs pull)." >&2; exit 1
-    fi
-    [ "$(shasum -a 256 "$kernel" | awk '{print $1}')" = 08c33f0a0580e92a7ed08e4d40d593a7dd4ca738ee5906b06f329d973d37e616 ] || {
-        echo "error: Noodle Computer's runtime kernel does not match its pinned checksum." >&2; exit 1
-    }
-    export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:/usr/local/go/bin"
-    command -v go >/dev/null || { echo "error: Building Rook requires Go for the Linux guest file helper." >&2; exit 1; }
-    export GOCACHE="$DERIVED_FILE_DIR/GoCache"
-    CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags='-s -w' \\
-        -o "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Runtime/noodle-files" "$SRCROOT/../../Computer/GuestFiles/main.go"
-    """, name: "Computer Runtime", basedOnDependencyAnalysis: false)
+/// Packages the Linux kernel and guest file helper for the embedded Computer engine.
+let computerRuntime: TargetScript = .post(
+    script: #"zsh "$SRCROOT/../../scripts/build-embedded-computer-runtime.sh""#,
+    name: "Computer Runtime", basedOnDependencyAnalysis: false
+)
 
 /// A command-line helper the app runs from Contents/Helpers. The app signs it when it embeds it.
 func helper(_ name: String, sources: SourceFilesList, dependencies: [TargetDependency],
@@ -204,6 +192,8 @@ let project = Project(
                 "../../Sources/Noodle/MessageContextMenu.swift",
                 "../../Sources/Noodle/SidebarItemLayout.swift",
                 "../../Sources/Noodle/SidebarTasks.swift",
+                "../../Sources/Noodle/TaskBoard.swift",
+                "../../Sources/Noodle/TasksWindow.swift",
                 "../../Sources/Noodle/AgentNotifications.swift",
                 "../../Sources/Noodle/GroupMemberPicker.swift",
                 "../../Sources/Noodle/BotBudgetSheet.swift",

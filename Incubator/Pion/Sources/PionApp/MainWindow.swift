@@ -1,4 +1,5 @@
 import AppKit
+import ComputerEngine
 import HubLink
 import NoodleCore
 import NoodleRuntime
@@ -11,10 +12,34 @@ struct MainWindow: View {
     let model: PionModel
     @Bindable var window: WindowState
     let setup: HarnessSetupController
+    let computers: ComputerStore?
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        @Bindable var model = model
+        Group {
+            if let computers, OrganisationStatus.shared.allows(.computers) {
+                mainContent.computerErrorAlert(store: computers)
+            } else {
+                mainContent
+            }
+        }
+        .onChange(of: OrganisationStatus.shared.allows(.computers)) { _, allowed in
+            if !allowed {
+                window.creatingComputer = nil
+                window.selectedComputer = nil
+            }
+        }
+        .sheet(item: $window.creatingComputer) { kind in
+            if let computers, OrganisationStatus.shared.allows(.computers) {
+                PionNewComputerView(store: computers, kind: kind) { id in
+                    window.searchText = ""
+                    window.selectSidebarItem(.computer(id), in: model, fromKeyboard: false)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var mainContent: some View {
         if model.showsWelcome {
             WelcomeView(model: model, setup: setup)
                 .background { Backdrop().ignoresSafeArea() }
@@ -30,10 +55,12 @@ struct MainWindow: View {
     @ViewBuilder private var content: some View {
         @Bindable var model = model
         NavigationSplitView {
-            Sidebar(model: model, window: window)
+            Sidebar(model: model, window: window, computers: computers)
                 .navigationSplitViewColumnWidth(min: 280, ideal: 326, max: 380)
         } detail: {
-            if let tool = window.selectedTool.flatMap({ id in model.connectionsController.registry.connections.first { $0.id == id } }) {
+            if let id = window.selectedComputer, let computers, OrganisationStatus.shared.allows(.computers) {
+                PionSelectedComputer(store: computers, id: id) { window.selectedComputer = nil }
+            } else if let tool = window.selectedTool.flatMap({ id in model.connectionsController.registry.connections.first { $0.id == id } }) {
                 ToolPage(controller: model.connectionsController, connectionID: tool.id,
                          picture: { agent, size in AnyView(AgentMark(agent: agent, size: size)) },
                          chooser: { agents, chosen, search in
@@ -85,6 +112,7 @@ struct MainWindow: View {
         .onChange(of: model.selection) { _, id in
             guard let id else { window.selectedFromKeyboard = false; return }
             window.selectedTool = nil
+            window.selectedComputer = nil
             model.markRead(id)
             guard !window.selectedFromKeyboard else { window.selectedFromKeyboard = false; return }
             window.composerFocusRequest = UUID()
@@ -97,6 +125,7 @@ struct MainWindow: View {
 struct Sidebar: View {
     let model: PionModel
     @Bindable var window: WindowState
+    let computers: ComputerStore?
     @AppStorage(SidebarOptions.showsClosedKey) private var showsClosed = false
     @AppStorage(SidebarTools.key) private var showsTools = false
     @AppStorage(ConversationListStyle.key) private var style = ConversationListStyle.standard.rawValue
@@ -167,8 +196,13 @@ struct Sidebar: View {
                     Button("New Investigation") { window.sheet = .newInvestigation }.disabled(model.agents.isEmpty)
                     Button("New Group") { window.sheet = .newGroup }.disabled(model.agents.isEmpty)
                     Button("New Agent") { window.sheet = .newAgent }
+                    Divider()
+                    ForEach(WindowState.ComputerCreation.allCases) { kind in
+                        Button(kind.rawValue) { window.creatingComputer = kind }
+                            .disabled(computers == nil || !OrganisationStatus.shared.allows(.computers))
+                    }
                 } label: { Label("New", systemImage: "plus") }
-                    .help("New Investigation, Group or Agent")
+                    .help("New Investigation, Group, Agent or Computer")
             }
         }
     }
@@ -201,6 +235,10 @@ struct Sidebar: View {
         }
         conversations(sections.agents, header: "Agents", line: line, icons: icons)
         conversations(sections.groups, header: "Groups", line: line, icons: icons)
+        if let computers, OrganisationStatus.shared.allows(.computers) {
+            PionComputerSidebar(store: computers, icons: icons, selected: window.selectedComputer,
+                                select: { select(.computer($0)) })
+        }
         if showsTools, !model.connectionsController.registry.connections.isEmpty {
             if icons {
                 SidebarTools(controller: model.connectionsController, inList: false, selected: window.selectedTool) {
@@ -500,7 +538,16 @@ extension PionModel: AgentApprovalHost {
     }
 }
 
-extension PionModel: AgentTaskHost {
+extension PionModel: TaskBoardHost {
+    func taskTitle(for conversation: BotConversation) -> String { title(of: conversation) }
+    func messages(for conversation: BotConversation) -> [ChatMessage] { messages(in: conversation.id) }
+    func taskConversationAvatar(_ conversation: BotConversation) -> AnyView {
+        let participants = members(of: conversation)
+        if conversation.kind == .direct, let agent = participants.first {
+            return AnyView(AgentMark(agent: agent, size: 18))
+        }
+        return AnyView(GroupSigil(members: participants.map(\.id), size: 18))
+    }
     func taskAgentName(_ id: UUID) -> String? { agent(id)?.displayName }
     func taskAvatar(_ agent: AgentRecord) -> AnyView { AnyView(AgentMark(agent: agent, size: 22)) }
     func openConversation(for task: AgentTask, of agentID: UUID) { selection = conversationID(for: task, of: agentID) }

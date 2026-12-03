@@ -36,7 +36,8 @@ public actor ContainerComputer {
     /// `network` puts a computer behind a gateway instead of NAT; it gives itself the slot's address, so it needs no DHCP.
     /// Without `desktop`, a desktop's image starts without its desktop, as an image update's check does.
     public func start(computer: Computer, directory: URL, cache: URL, kernel: URL,
-               preparedState: ContainerDiskState? = nil, network: ComputerNetwork = .nat, desktop: Bool = true) async throws -> String {
+               preparedState: ContainerDiskState? = nil, network: ComputerNetwork = .nat, desktop: Bool = true,
+               desktopWallpaper: URL? = nil) async throws -> String {
         var behindGateway: GatewayAttachment?
         if case .gateway(let attachment) = network { behindGateway = attachment }
         let usesNAT = computer.networkEnabled && behindGateway == nil
@@ -157,6 +158,7 @@ public actor ContainerComputer {
                 guard status.exitCode == 0 else { throw ComputerError("Could not configure workspace DNS.") }
             }
             if let display {
+                if let desktopWallpaper { try await installWallpaper(desktopWallpaper, in: runtime) }
                 try await launchDesktop(in: runtime)
                 self.display = display
                 return "Linux desktop is ready."
@@ -166,6 +168,37 @@ public actor ContainerComputer {
             try? await stop()
             throw error
         }
+    }
+
+    /// Install the app's background into the guest's writable layer before the desktop starts.
+    private func installWallpaper(_ wallpaper: URL, in runtime: LinuxPod) async throws {
+        guard let size = try wallpaper.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 0 else {
+            throw ComputerError("The desktop wallpaper is empty.")
+        }
+        let input = try FileInput(url: wallpaper, limit: Int64(size))
+        let process = try await runtime.execInContainer("workspace", processID: "desktop-wallpaper") { config in
+            config.arguments = ["/bin/sh", "-c", """
+                set -eu
+                target=/usr/share/backgrounds/desktop-wallpaper.png
+                tmp=$(mktemp "$target.XXXXXX")
+                trap 'rm -f "$tmp"' EXIT
+                cat > "$tmp"
+                test "$(wc -c < "$tmp")" -eq "$1"
+                chmod 0644 "$tmp"
+                mv -f "$tmp" "$target"
+                """, "desktop-wallpaper", String(size)]
+            config.stdin = input
+        }
+        do {
+            try await process.start()
+            let status = try await process.wait(timeoutInSeconds: 30)
+            guard status.exitCode == 0 else { throw ComputerError("Could not prepare the desktop wallpaper.") }
+        } catch {
+            input.cancel()
+            try? await process.delete()
+            throw error
+        }
+        try await process.delete()
     }
 
     /// Moves the running computer's card onto a gateway slot, giving it the slot's addresses, or unplugs it (nil).
@@ -387,7 +420,7 @@ extension ContainerComputer: ComputerRuntime {
         let computer = session.computer
         let text = try await start(
             computer: computer, directory: store.library.directory(for: computer.id), cache: store.cache, kernel: store.kernel,
-            network: try await store.network?(session) ?? .nat)
+            network: try await store.network?(session) ?? .nat, desktopWallpaper: store.desktopWallpaper)
         session.append(text)
         session.display = await display
         if !computer.hasDesktop {

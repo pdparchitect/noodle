@@ -12,25 +12,39 @@ import NoodleCore
 public struct ComputerToolProvider: ToolProvider {
     public typealias Transport = @Sendable (ComputerRequest) async throws -> ComputerResponse
     public let kind = ToolProviderKind.appExtension
-    public let manifest = ToolProviderManifest(
-        id: "computer", title: "Noodle Computer",
-        summary: "Run commands, transfer files and share previews in the computers assigned to this bot.",
-        instructions: ComputerToolGuidance.instructions, activation: .whenAssigned("computer"))
+    public enum Access: Sendable { case full, evidence }
+    public let manifest: ToolProviderManifest
+    private let operations: [(name: String, operation: ComputerOperation, options: [String])]
     private let transport: Transport
     private let stagingRoot: @Sendable () throws -> URL
 
-    public init(stagingRoot: @escaping @Sendable () throws -> URL, transport: @escaping Transport) {
-        self.stagingRoot = stagingRoot; self.transport = transport
+    public init(access: Access = .full, stagingRoot: @escaping @Sendable () throws -> URL, transport: @escaping Transport) {
+        self.stagingRoot = stagingRoot
+        self.transport = transport
+        let allowed: [ComputerOperation]
+        switch access {
+        case .full:
+            allowed = ComputerOperation.agentCases
+            manifest = ToolProviderManifest(id: "computer", title: "Noodle Computer",
+                summary: "Run commands, transfer files and share previews in the computers assigned to this bot.",
+                instructions: ComputerToolGuidance.instructions, activation: .whenAssigned("computer"))
+        case .evidence:
+            allowed = [.list, .fileDownload]
+            manifest = ToolProviderManifest(id: "computer", title: "Computer Evidence",
+                summary: "List assigned computers and download evidence files into the agent workspace.",
+                instructions: """
+                Use list to identify the assigned computer by name and description. To collect an evidence file, use
+                download with its computer ID, the absolute source path on that computer, and a new destination path
+                in your workspace. Ask the person for the source path or to start the computer if needed.
+                """, activation: .whenAssigned("computer"))
+        }
+        operations = allowed.map { ($0.command, $0, $0.options) }
     }
 
     // MARK: Tool list
 
-    /// revoke, display and terminalResolve are for Noodle and the person using it, never bots.
-    static let operations: [(name: String, operation: ComputerOperation, options: [String])] =
-        ComputerOperation.agentCases.map { ($0.command, $0, $0.options) }
-
     public func tools(context: ToolCallContext) async throws -> Data {
-        try JSONSerialization.data(withJSONObject: ["tools": Self.operations.map(Self.tool)], options: [.sortedKeys])
+        try JSONSerialization.data(withJSONObject: ["tools": operations.map(Self.tool)], options: [.sortedKeys])
     }
 
     private static func tool(_ entry: (name: String, operation: ComputerOperation, options: [String])) -> [String: Any] {
@@ -73,7 +87,7 @@ public struct ComputerToolProvider: ToolProvider {
 
     public func call(_ tool: String, arguments: Data, files: [ToolFile], context: ToolCallContext) async throws -> Data {
         do {
-            guard let entry = Self.operations.first(where: { $0.name == tool }) else { throw ComputerBridgeError("Noodle Computer has no tool named \(tool).") }
+            guard let entry = operations.first(where: { $0.name == tool }) else { throw ComputerBridgeError("Noodle Computer has no tool named \(tool).") }
             let options = try JSONSerialization.jsonObject(with: arguments) as? [String: Any] ?? [:]
             var request = try Self.request(entry.operation, options: options)
             // The owner of a terminal is the bot Noodle's broker identified, never an argument.

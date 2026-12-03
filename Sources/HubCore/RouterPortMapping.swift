@@ -8,7 +8,7 @@ import WinSDK
 #endif
 import HubWire
 
-/// A port the router forwards to this Mac, and the outside address devices reach it on.
+/// A port the router forwards to this machine, and the outside address devices reach it on.
 public struct RouterMapping: Equatable, Sendable {
     public enum Method: String, Sendable {
         case natPMP = "NAT-PMP"
@@ -19,11 +19,12 @@ public struct RouterMapping: Equatable, Sendable {
     public var method: Method
     /// Seconds the router keeps the port open; zero means until it is closed.
     public var lifetime: Int
+    package var gateway: String?
     package var internalPort: UInt16
     /// Where a UPnP router takes the request that closes the port again.
     package var upnpControl: URL?
     package var upnpService: String?
-    /// This Mac's address on the network, which the UPnP router forwards the port to.
+    /// This machine's address on the network, which the UPnP router forwards the port to.
     package var upnpClient: String?
 
     public init(endpoint: LinkEndpoint, method: Method, lifetime: Int, internalPort: UInt16? = nil) {

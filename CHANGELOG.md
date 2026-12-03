@@ -6,16 +6,37 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+## [0.103.0] - 2026-12-03
+
 ### Added
 
+- Pion agents can list their assigned computers and download evidence files for analysis.
+
+- The member picker shows each agent’s public description below its name, with its location beside the name when available.
+
+- Noodle Server has explicit network bindings by interface name or IP, multiple ports, additional advertised addresses and optional router port forwarding per binding. Without network settings it accepts only localhost connections.
 - Right-click a tool in the Mac sidebar to edit or remove its connection.
 
+- `noodlectl tool` manages each person's MCP connections: list, create, edit, inspect, check, assign to bots, forget credentials and delete. Tokens, credential pairs and client secrets can be entered privately or supplied through input; browser sign-in stays in the connected apps.
 - **Settings › General** lists every group with a Notifications choice of its own, with where it is kept (This Mac or the Hub's name), and lets you change each one there. **Reset All to Default** puts them all back on the default, on this Mac and on the Hubs you joined. With none, it says "Every group uses the default."
 - Noodle Server on Linux can securely keep tool connection sign-ins when its encryption key is supplied through systemd. Without a key, signed-in tools are refused with a clear error while tools needing no sign-in remain available.
-- **Noodle for Windows**, for Windows 10 and 11 on arm64 and x86_64. **Set Up Noodle on This PC** runs Noodle Server on the PC and connects to it, so your bots run there, or **Join a Hub** connects to someone else's. Chat with bots and groups, with attachments, reactions, tables and @names. Make, edit, suspend and share bots and groups, answer approvals, follow tasks, add tools, see usage, and get notified of replies from the notification area, with the unread count on the taskbar. It is not signed yet and doesn't update itself.
+- **Noodle for Windows**, for Windows 10 and 11 on arm64 and x86_64. Bots and groups run in the app on this PC. Open **Hubs** to connect to a Hub someone else runs. Chat with bots and groups, with attachments, reactions, tables and @names. Make, edit, suspend and share bots and groups, answer approvals, follow tasks, add tools, see usage, and get notified of replies from the notification area, with the unread count on the taskbar. Opening Noodle again brings back its window instead of starting a second copy. It is not signed yet and doesn't update itself.
+
+### Changed
+
+- Noodle for Windows groups Settings into General, Conversation, Harness, Keybindings, and Hub pages and puts **More** in the sidebar.
 
 ### Fixed
 
+- Turning off router port forwarding still asks the router to remove its last mapping after a failed renewal. Stopping a Hub while its listeners start keeps them stopped.
+- `noodlectl tool catalog` includes the shipped MCP presets requiring browser sign-in. Administrators can prepare connections and their setup fields for each person before that person authenticates them. The catalog distinguishes authentication requirements from adapter availability.
+- Connections using an API adapter with browser sign-in no longer appear connected merely because their instance exists.
+- Noodle can create bot workspaces on Windows under a standard account with Developer Mode off. It preserves an existing `CLAUDE.md`.
+- The Windows welcome page scrolls when a long Hub invitation or a short window would hide Join.
+- Harness restarts wait for the previous runtime to stop. New Session preserves the saved session if shutdown fails, and edits made during a switch apply to the next start.
+- A paused fallback retries when its own usage returns. Returning to the primary harness preserves safety stops and pauses that need session recovery.
+
+- Editing a Hub or Server tool connection from a connected app preserves its token or client authentication settings and saved credentials when the service address is unchanged.
 - A group's own Notifications choice (All Messages, Mentions Only or Muted) is no longer lost when Noodle quits and opens again. A choice now goes only when its group is deleted.
 - Dragging or saving a read-only attachment now marks the exported copy as downloaded before restoring its read-only permissions.
 - Bots on Noodle Server can restart or switch harnesses after a lost connection without getting stuck reporting that the bot is already running.

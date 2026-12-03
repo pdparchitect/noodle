@@ -222,6 +222,15 @@ profiles that have also run out. Switching profiles keeps its model and session;
 harnesses uses the new harness's default model and catches up as described above. Its saved profile stays the same,
 and it returns there when usage is available again and the bot is idle. If every
 choice is unavailable, the bot pauses until usage returns or you choose **Kick**.
+If the temporary login runs out too, the bot retries it when that login has usage
+again; it does not have to wait for its saved login. A safety stop or a pause
+requiring session recovery still waits for your choice, even when the saved
+login's usage returns.
+
+A restart waits for the previous harness to stop. If you edit the bot again while
+it is stopping, the next start uses your latest settings. **New Session** keeps
+the existing session until the harness has stopped; if it cannot stop, your saved
+session remains available.
 
 ## Apple Intelligence and local models
 

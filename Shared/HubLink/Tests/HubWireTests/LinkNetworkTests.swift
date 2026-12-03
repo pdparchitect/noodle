@@ -1,0 +1,55 @@
+import Foundation
+import HubWire
+import XCTest
+
+final class LinkNetworkTests: XCTestCase {
+    private let interfaces = [
+        LinkInterfaceAddress(interface: "lo", address: "127.0.0.1"),
+        LinkInterfaceAddress(interface: "lo", address: "::1"),
+        LinkInterfaceAddress(interface: "lan", address: "192.168.1.20"),
+        LinkInterfaceAddress(interface: "lan", address: "2001:db8::20"),
+        LinkInterfaceAddress(interface: "vpn", address: "100.64.0.20"),
+    ]
+
+    func testTheDefaultBindsOnlyLoopbackAndAdvertisesNothingRemote() throws {
+        let resolved = try LinkNetwork.localOnly.resolve(interfaces: interfaces)
+        XCTAssertEqual(resolved.compactMap(\.host), ["127.0.0.1", "::1"])
+        XCTAssertTrue(resolved.allSatisfy { !$0.binding.openRouterPort })
+        XCTAssertEqual(resolved.flatMap(\.advertised).map(\.host), ["127.0.0.1", "::1"], "Local clients must be able to pair")
+    }
+
+    func testNamesAndIPAddressesResolveToOnlyTheirOwnAddressesAndPorts() throws {
+        let network = LinkNetwork(bindings: [.init(interface: "lan", port: 38415), .init(interface: "100.64.0.20", port: 39000)])
+        let resolved = try network.resolve(interfaces: interfaces)
+        XCTAssertEqual(resolved.compactMap(\.host), ["192.168.1.20", "2001:db8::20", "100.64.0.20"])
+        XCTAssertEqual(resolved.flatMap(\.advertised).map(\.port), [38415, 38415, 39000])
+    }
+
+    func testAllIsExplicitAndAdvertisesConcreteAddresses() throws {
+        let resolved = try LinkNetwork(bindings: [.init(interface: "all", port: 39000)]).resolve(interfaces: interfaces)
+        XCTAssertEqual(resolved.count, 1)
+        XCTAssertNil(resolved.first?.host)
+        XCTAssertEqual(resolved.flatMap(\.advertised).map(\.host), ["192.168.1.20", "2001:db8::20", "100.64.0.20"])
+    }
+
+    func testMissingInterfacesUnassignedAddressesAndOverlappingBindingsAreErrors() {
+        for bindings: [LinkNetwork.Binding] in [
+            [.init(interface: "missing", port: 38415)], [.init(interface: "192.168.1.99", port: 38415)],
+            [.init(interface: "all", port: 38415), .init(interface: "vpn", port: 38415)],
+            [.init(interface: "lan", port: 38415), .init(interface: "192.168.1.20", port: 38415)],
+        ] {
+            XCTAssertThrowsError(try LinkNetwork(bindings: bindings).resolve(interfaces: interfaces))
+        }
+    }
+
+    func testIPv6LiteralsAreMatchedByAddressRatherThanSpelling() throws {
+        let resolved = try LinkNetwork(bindings: [.init(interface: "2001:0db8:0:0:0:0:0:20", port: 38415)]).resolve(interfaces: interfaces)
+        XCTAssertEqual(resolved.first?.host, "2001:db8::20")
+    }
+
+    func testRouterMappingRequiresAnEligibleIPv4Binding() {
+        for target in ["127.0.0.1", "::1", "2001:db8::20"] {
+            XCTAssertThrowsError(try LinkNetwork(bindings: [.init(interface: target, port: 38415, openRouterPort: true)]).resolve(interfaces: interfaces))
+        }
+    }
+}

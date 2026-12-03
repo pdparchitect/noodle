@@ -1,6 +1,6 @@
 import Foundation
 @testable import HubCore
-import HubLink
+import HubWire
 import XCTest
 
 /// The router protocols' wire formats, from replies shaped like a real MiniUPnPd router's.

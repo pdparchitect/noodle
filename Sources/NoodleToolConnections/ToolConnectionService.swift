@@ -99,6 +99,8 @@ public actor ToolConnectionService {
     public func useAdapters(_ adapters: [String: any ToolConnectionAdapter]) {
         self.adapters = adapters
     }
+    /// Runtime availability is separate from a preset's configuration and its owner's authentication.
+    public func hasAdapter(_ name: String) -> Bool { adapters[name] != nil }
 
     /// Whether the connection holds what it signs in with, its sign-in checked as using it checks it: against the
     /// account's own client, scopes and, for one whose sign-in server is its own, that server.
@@ -441,13 +443,12 @@ public actor ToolConnectionService {
     /// Whether the connection signs in through the browser: an MCP server's that keeps no key and is not open, or one
     /// the app's adapter answers whose catalogue entry names how to sign in, as Google's do.
     public nonisolated static func signsInThroughBrowser(_ connection: ToolConnection) -> Bool {
-        !connection.keepsSecret && connection.open != true
-            && (connection.adapter == nil || connectionConfiguration(for: connection)?.oauth != nil)
+        connection.authentication == .oauth
     }
     /// Whether it needs nothing from the person: an open MCP server, or the app's own adapter answering it without a
     /// key or a sign-in.
     public nonisolated static func needsNoSignIn(_ connection: ToolConnection) -> Bool {
-        !connection.keepsSecret && !signsInThroughBrowser(connection)
+        connection.authentication == .none
     }
     /// Whether it signs in with a code the person approves on the service's page, rather than by being sent back.
     public nonisolated static func signsInWithCode(_ connection: ToolConnection) -> Bool {
@@ -772,7 +773,9 @@ public actor ToolConnectionService {
     /// own sign-in; nothing for one whose adapter has no feed.
     public func alerts(since: Date, connection: ToolConnection) async throws -> [ServiceAlert] {
         guard let adapter = connection.adapter.flatMap({ adapters[$0] }), adapter.watchedTool != nil else { return [] }
-        return try await adapter.alerts(since: since, connection: connection, access: try await access(for: connection))
+        return try await diagnoseAdapter(connection, operation: "watch") {
+            try await adapter.alerts(since: since, connection: connection, access: try await access(for: connection))
+        }
     }
 
     /// A connection the app's adapter answers: its tools and calls come from the adapter, which reaches the
@@ -811,10 +814,26 @@ public actor ToolConnectionService {
         }
     }
 
+    private func diagnoseAdapter<Value>(_ connection: ToolConnection, operation: String,
+                                        run: () async throws -> Value) async throws -> Value {
+        let context = ToolAdapterDiagnostics.Context(connection: connection.id, adapter: connection.adapter ?? "-", operation: operation)
+        return try await ToolAdapterDiagnostics.$context.withValue(context) {
+            do { return try await run() }
+            catch {
+                ToolAdapterDiagnostics.failure(error)
+                throw error
+            }
+        }
+    }
+
     private func execute(_ request: MCPBridgeRequest, connection: ToolConnection, epoch: Int, deadline: Date,
                          authorized: @escaping @Sendable () async -> Bool) async throws -> Data {
         if let name = connection.adapter {
-            return try await adapt(request, adapter: name, connection: connection, epoch: epoch, deadline: deadline, authorized: authorized)
+            // Only known adapter operation names are logged. Unknown names came from a caller.
+            let operation = request.action == .call ? "call" : request.action.rawValue
+            return try await diagnoseAdapter(connection, operation: operation) {
+                try await adapt(request, adapter: name, connection: connection, epoch: epoch, deadline: deadline, authorized: authorized)
+            }
         }
         // An open server is sent no authorization at all.
         let authorization = connection.open == true ? nil : try await authorization(for: connection, epoch: epoch, deadline: deadline)

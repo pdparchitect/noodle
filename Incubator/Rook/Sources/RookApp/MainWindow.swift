@@ -48,7 +48,7 @@ struct MainWindow: View {
             } else if let computers, let id = model.selection, let session = computers.session(id) {
                 // Noodle Computer's own view: the terminal, files or desktop, with Start, Stop and Edit in the toolbar. Its
                 // terminal and files let Rook's window show through a little.
-                ComputerDetailView(store: computers.store, session: session, panelOpacity: 0.55).id(session.id)
+                ComputerDetailView(store: computers.store, session: session).id(session.id)
             } else if model.agents.isEmpty {
                 ContentUnavailableView {
                     Label("No Agents", systemImage: "person.2")
@@ -514,7 +514,16 @@ extension RookModel: AttachmentOpeningHost {}
 /// Noodle's patch review and document windows, one per attachment, kept for the whole app.
 @MainActor let attachmentWindows = AttachmentWindows()
 
-extension RookModel: AgentTaskHost {
+extension RookModel: TaskBoardHost {
+    func taskTitle(for conversation: BotConversation) -> String { title(of: conversation) }
+    func messages(for conversation: BotConversation) -> [ChatMessage] { messages(in: conversation.id) }
+    func taskConversationAvatar(_ conversation: BotConversation) -> AnyView {
+        let participants = members(of: conversation)
+        if conversation.kind == .direct, let agent = participants.first {
+            return AnyView(AgentMark(agent: agent, size: 18))
+        }
+        return AnyView(GroupSigil(members: participants.map(\.id), size: 18))
+    }
     func taskAgentName(_ id: UUID) -> String? { agent(id)?.displayName }
     func taskAvatar(_ agent: AgentRecord) -> AnyView { AnyView(AgentMark(agent: agent, size: 22)) }
     func openConversation(for task: AgentTask, of agentID: UUID) { selection = conversationID(for: task, of: agentID) }

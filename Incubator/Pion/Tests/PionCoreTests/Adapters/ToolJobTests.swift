@@ -159,6 +159,19 @@ final class ToolJobTests: XCTestCase {
         }
     }
 
+    func testEveryNativeDetectionAdapterListsOnlyReadOperations() async throws {
+        for (name, adapter) in PionAdapters.all where !name.hasSuffix("-containment") {
+            let data = try await adapter.tools(for: connection)
+            let list = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            let tools = try XCTUnwrap(list["tools"] as? [[String: Any]])
+            XCTAssertFalse(tools.isEmpty, name)
+            for tool in tools {
+                let annotations = try XCTUnwrap(tool["annotations"] as? [String: Bool])
+                XCTAssertEqual(annotations["readOnlyHint"], true, "\(name): \(tool["name"] ?? "?")")
+            }
+        }
+    }
+
     func testDetectionKeepsAuditReadsButNotThoseContainmentShares() {
         XCTAssertTrue(ToolJob.detection.offers([.detection]))
         XCTAssertTrue(ToolJob.detection.offers([.detection, .audit]))
@@ -196,7 +209,7 @@ final class ToolJobTests: XCTestCase {
                 // mail-trace requires none of its fields, but at least one of what names a message.
                 let given = name == "mail-trace" ? ["sender": "m.okafor@kestrel.example"] : Self.example(type(of: operation).input, named: "")
                 let input = try JSONSerialization.data(withJSONObject: given)
-                _ = try await OperationAdapter(operations: [operation]).run(name, arguments: input, connection: connection, access: service)
+                _ = try await OperationAdapter(operations: [operation], job: job).run(name, arguments: input, connection: connection, access: service)
                 XCTAssertFalse(service.requests.isEmpty, "\(preset.name) \(name) sent nothing to check")
                 for request in service.requests {
                     let allowing = Self.workspaceScopes(allowing: request)

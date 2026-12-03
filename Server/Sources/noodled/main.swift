@@ -5,6 +5,7 @@ import WinSDK
 #endif
 import HubWire
 import NoodleCore
+import NoodleHarnessExecution
 import HubLink
 import ServerCore
 

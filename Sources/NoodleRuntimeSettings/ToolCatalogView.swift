@@ -56,12 +56,14 @@ public struct ToolCatalogView: View {
                                 }.padding(9).contentShape(Rectangle())
                             }.buttonStyle(.plain).help(tool.needsSetUp ? "Set up \(tool.name)" : "Add \(tool.name) and sign in")
                         }
-                        if tools.isEmpty {
-                            Text("No matching tools. You can add a custom MCP below.")
-                                .font(.caption).foregroundStyle(.secondary).padding()
-                        }
                     }
                 }.frame(height: 310)
+                .overlay {
+                    if tools.isEmpty {
+                        Text("No matching tools. You can add a custom MCP below.")
+                            .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center).padding()
+                    }
+                }
                 Divider()
                 HStack {
                     Button("Custom MCP…", action: onCustomMCP)

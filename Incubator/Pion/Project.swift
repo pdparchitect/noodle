@@ -55,6 +55,12 @@ let trimSparkle: TargetScript = .post(script: """
        "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Sparkle-LICENSE.txt"
     """, name: "Trim Sparkle", basedOnDependencyAnalysis: false)
 
+/// Packages the Linux kernel and guest file helper for the embedded Computer engine.
+let computerRuntime: TargetScript = .post(
+    script: #"zsh "$SRCROOT/../../scripts/build-embedded-computer-runtime.sh""#,
+    name: "Computer Runtime", basedOnDependencyAnalysis: false
+)
+
 /// A command-line helper the app runs from Contents/Helpers. The app signs it when it embeds it.
 func helper(_ name: String, sources: SourceFilesList, dependencies: [TargetDependency],
             settings: SettingsDictionary = [:]) -> Target {
@@ -81,6 +87,11 @@ let project = Project(
         .local(path: "../../Shared/Wallpaper"),
         .local(path: "../../Shared/Document"),
         .local(path: "../../Shared/Brand"),
+        .local(path: "../../Computer"),
+        .local(path: "../../Computer/Bridge"),
+        .local(path: "../../Computer/Core"),
+        .local(path: "../../Computer/Containers"),
+        .local(path: "../../Computer/LocalMac"),
         .remote(url: "https://github.com/sparkle-project/Sparkle", requirement: .exact("2.9.4")),
     ],
     settings: .settings(
@@ -181,6 +192,10 @@ let project = Project(
                 "../../Sources/Noodle/MessageContextMenu.swift",
                 "../../Sources/Noodle/SidebarItemLayout.swift",
                 "../../Sources/Noodle/SidebarTasks.swift",
+                "../../Sources/Noodle/ComputerController.swift",
+                "../../Sources/Noodle/CompanionAssignmentPicker.swift",
+                "../../Sources/Noodle/TaskBoard.swift",
+                "../../Sources/Noodle/TasksWindow.swift",
                 "../../Sources/Noodle/AgentApprovalDesk.swift",
                 "../../Sources/Noodle/SidebarApprovals.swift",
                 "../../Sources/Noodle/AgentNotifications.swift",
@@ -191,6 +206,16 @@ let project = Project(
                 "../../Sources/Noodle/ConversationTransition.swift",
                 "../../Sources/Noodle/AgentSettingsCheckpoint.swift",
                 "../../Sources/Noodle/BotFolderPicker.swift",
+                "../../Computer/Sources/NoodleComputer/ComputerViews.swift",
+                "../../Computer/Sources/NoodleComputer/ComputerAppearanceView.swift",
+                "../../Computer/Sources/NoodleComputer/SSHComputerView.swift",
+                "../../Computer/Sources/NoodleComputer/ComputerFilesView.swift",
+                "../../Computer/Sources/NoodleComputer/ComputerFileIcons.swift",
+                "../../Computer/Sources/NoodleComputer/ComputerFileSearchField.swift",
+                "../../Computer/Sources/NoodleComputer/FileDropDestination.swift",
+                "../../Computer/Sources/NoodleComputer/ComputerImageUpdateButton.swift",
+                "../../Computer/Sources/NoodleComputer/LocalMacView.swift",
+                "../../Computer/Sources/NoodleComputer/StorageView.swift",
             ],
             resources: [
                 "Support/Assets.xcassets",
@@ -198,15 +223,22 @@ let project = Project(
                 "../../Support/Assets.xcassets",
                 .folderReference(path: "../../Support/ToolIcons"),
                 "Support/AppSymbol.svg",
+                .folderReference(path: "../../Computer/Resources/Runtime"),
+                "Support/container-registry.json",
+                "Images/brand/desktop-wallpaper.png",
             ],
             entitlements: .file(path: "Support/Pion.entitlements"),
-            scripts: [embedHelpers, trimSparkle],
+            scripts: [embedHelpers, trimSparkle, computerRuntime],
             dependencies: [
                 .package(product: "PionCore"),
+                .package(product: "ComputerEngine"),
+                .package(product: "ComputerCore"),
                 .package(product: "NoodleBrand"),
                 .package(product: "NoodleCore"),
                 .package(product: "NoodleRuntime"),
                 .package(product: "NoodleRuntimeSettings"),
+                .package(product: "ComputerBridge"),
+                .package(product: "NoodleComputerTools"),
                 .package(product: "NoodleAudioCapture"),
                 .package(product: "NoodleVoicePeer"),
                 .package(product: "NoodleSettingsUI"),
@@ -258,9 +290,11 @@ let project = Project(
             sources: ["Tests/PionAppTests/**", "Sources/PionApp/PionModel.swift", "Sources/PionApp/MessageBodyRenderer.swift",
                       "../../Sources/Noodle/AgentApprovalDesk.swift", "../../Sources/Noodle/MessageMarkdownCache.swift",
                       "Sources/PionApp/WindowState.swift", "../../Sources/Noodle/SheetControls.swift", "Sources/PionApp/BackdropGames.swift",
-                      "../../Sources/Noodle/AgentSettingsCheckpoint.swift"],
+                      "../../Sources/Noodle/AgentSettingsCheckpoint.swift", "../../Sources/Noodle/ComputerController.swift",
+                      "../../Sources/Noodle/CompanionAssignmentPicker.swift"],
             dependencies: [.package(product: "NoodleCore"), .package(product: "NoodleRuntime"), .package(product: "PionCore"),
-                           .package(product: "HubLink"), .package(product: "NoodleBrand"), .package(product: "NoodleRuntimeSettings")],
+                           .package(product: "HubLink"), .package(product: "NoodleBrand"), .package(product: "NoodleRuntimeSettings"),
+                           .package(product: "ComputerBridge"), .package(product: "NoodleComputerTools"), .package(product: "NoodleHubClient")],
             settings: .settings(base: ["CODE_SIGNING_ALLOWED": "NO"])
         ),
         // Send to Pion: Noodle's Share extension, sharing only the app group it hands items over in.

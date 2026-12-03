@@ -14,6 +14,52 @@ import Virtualization
 extension View {
   /// The computers' errors as an alert, with the way to fix one when there is a way. Every app that runs them shows these.
   func computerErrorAlert(store: ComputerStore) -> some View { modifier(ComputerErrorAlert(store: store)) }
+
+  @MainActor func computerDeletionConfirmation(
+    store: ComputerStore, session: ComputerSession, isPresented: Binding<Bool>, onDelete: @escaping () -> Void = {}
+  ) -> some View {
+    alert(ComputerDeletion.title(session.computer), isPresented: isPresented) {
+      Button("Cancel", role: .cancel) {}
+      Button(ComputerDeletion.action(session.computer), role: .destructive) {
+        store.remove(session)
+        onDelete()
+      }
+    } message: { Text(ComputerDeletion.message(session.computer)) }
+  }
+}
+
+/// Give a guest time to stop, but always reply even if its shutdown is unresponsive.
+@MainActor func terminateAfterComputerShutdown(
+  _ application: NSApplication, store: ComputerStore, shutdown: @escaping @MainActor () async -> Void
+) -> NSApplication.TerminateReply {
+  var replied = false
+  let reply = {
+    guard !replied else { return }
+    replied = true
+    application.reply(toApplicationShouldTerminate: true)
+  }
+  let timeout: Duration = store.sessions.contains { $0.runtime?.shutsDownOnQuit == true } ? .seconds(30) : .seconds(10)
+  let timer = Task {
+    do { try await Task.sleep(for: timeout) } catch { return }
+    reply()
+  }
+  Task {
+    await shutdown()
+    timer.cancel()
+    reply()
+  }
+  return .terminateLater
+}
+
+extension ComputerPhase {
+  var statusIndicatorColor: Color {
+    switch self {
+    case .running: .green
+    case .starting, .stopping, .updating, .setupRequired: .orange
+    case .failed: .red
+    case .stopped: .gray
+    }
+  }
 }
 
 private struct ComputerErrorAlert: ViewModifier {
@@ -39,12 +85,23 @@ private struct ComputerErrorAlert: ViewModifier {
   }
 }
 
+extension EnvironmentValues {
+  @Entry var fixedComputerPanelOpacity: Double? = nil
+}
+
+extension View {
+  func fixedComputerPanelAppearance() -> some View {
+    environment(\.fixedComputerPanelOpacity, 0.55)
+      .environment(\.offersComputerAppearance, false)
+  }
+}
+
 struct ComputerDetailView: View {
   @ObservedObject var store: ComputerStore
   @ObservedObject var session: ComputerSession
   var sidebarCollapsed = false
   /// One opacity for every computer's terminal and files, set by an app that offers no appearance settings, as Rook.
-  var panelOpacity: Double? = nil
+  @Environment(\.fixedComputerPanelOpacity) private var panelOpacity
   @State private var editing = false
   @State private var stopping = false
 
@@ -240,6 +297,7 @@ struct ComputerToolbarSymbol: View {
 }
 
 struct EditComputerView: View {
+  @Environment(\.fixedComputerPanelOpacity) private var fixedPanelOpacity
   @ObservedObject var store: ComputerStore
   @ObservedObject var session: ComputerSession
   @Environment(\.dismiss) private var dismiss
@@ -366,7 +424,9 @@ struct EditComputerView: View {
         if session.imageUpdateAvailable && session.phase != .updating {
           Text("A newer image is available.").font(.caption).foregroundStyle(.orange)
         }
-        ComputerAppearanceRow(appearance: $appearance, directory: store.library.directory(for: session.id))
+        if fixedPanelOpacity == nil {
+          ComputerAppearanceRow(appearance: $appearance, directory: store.library.directory(for: session.id))
+        }
         if session.computer.usesVirtualMachine && !session.computer.installationComplete && session.phase == .stopped {
           Button("Installation Finished — Eject ISO") { store.finishInstallation(session) }
         }
@@ -395,15 +455,7 @@ struct EditComputerView: View {
       disk = session.computer.diskGiB
       network = session.computer.networkEnabled
     }
-    .alert(ComputerDeletion.title(session.computer), isPresented: $deleting) {
-      Button("Cancel", role: .cancel) {}
-      Button(ComputerDeletion.action(session.computer), role: .destructive) {
-        store.remove(session)
-        dismiss()
-      }
-    } message: {
-      Text(ComputerDeletion.message(session.computer))
-    }
+    .computerDeletionConfirmation(store: store, session: session, isPresented: $deleting) { dismiss() }
     .computerStopConfirmation(isPresented: $forceStopping, name: session.computer.name, actionTitle: stopLabel) {
       guard !session.phase.busy, session.runtime != nil else { return }
       Task { await store.stop(session, force: true) }
@@ -426,7 +478,9 @@ extension View {
 }
 
 struct NewComputerView: View {
+  @Environment(\.fixedComputerPanelOpacity) private var fixedPanelOpacity
   @ObservedObject var store: ComputerStore
+  var created: (UUID) -> Void
   @Environment(\.dismiss) private var dismiss
   @AppStorage("StartNewComputersAutomatically") private var startNewComputersAutomatically = true
   @State private var template: ComputerTemplate
@@ -439,8 +493,9 @@ struct NewComputerView: View {
   @State private var resizesDesktop = true
   @State private var failure: String?
   @State private var appearance = ComputerAppearance()
-  init(store: ComputerStore) {
+  init(store: ComputerStore, created: @escaping (UUID) -> Void = { _ in }) {
     self.store = store
+    self.created = created
     let initialTemplate = ContainerRegistry.bundled.defaultTemplate
     _template = State(initialValue: initialTemplate)
     _name = State(initialValue: initialTemplate.defaultName)
@@ -476,6 +531,7 @@ struct NewComputerView: View {
               Task {
                 let computer = draft
                 if await store.create(computer, source: nil) {
+                  created(computer.id)
                   dismiss()
                   if startNewComputersAutomatically,
                     let session = store.sessions.first(where: { $0.id == computer.id })
@@ -535,7 +591,9 @@ struct NewComputerView: View {
             }
             .padding(12)
             .background(Color.secondary.opacity(0.075), in: RoundedRectangle(cornerRadius: 12))
-            ComputerAppearanceRow(appearance: $appearance)
+            if fixedPanelOpacity == nil {
+              ComputerAppearanceRow(appearance: $appearance)
+            }
             if let failure {
               Text(failure).foregroundStyle(.red).textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
@@ -816,5 +874,126 @@ struct ComputerCreationProgressView: View {
     .padding(24)
     .frame(width: 520)
     .interactiveDismissDisabled()
+  }
+}
+
+/// Noodle Computer's icon for a computer, with its status as a dot, as its library shows it.
+struct ComputerMark: View {
+    @ObservedObject var session: ComputerSession
+    let size: CGFloat
+
+    var body: some View {
+        ComputerIcon(appearance: session.computer.appearance ?? .init(), symbol: session.computer.displaySymbol, size: size)
+            .overlay(alignment: .bottomTrailing) {
+                Circle().fill(session.phase.statusIndicatorColor).frame(width: max(6, size / 4), height: max(6, size / 4))
+                    .overlay(Circle().stroke(Color(nsColor: .windowBackgroundColor), lineWidth: 1.5))
+            }
+            .help(session.phase.label)
+    }
+}
+
+struct ComputerRow: View {
+  @ObservedObject var store: ComputerStore
+  @ObservedObject var session: ComputerSession
+  var body: some View {
+    HStack(spacing: 10) {
+      ZStack(alignment: .bottomTrailing) {
+        ComputerIcon(appearance: session.computer.appearance ?? .init(), symbol: session.computer.displaySymbol, size: 42)
+        Circle().fill(session.phase.statusIndicatorColor).frame(width: 10, height: 10)
+          .overlay(Circle().stroke(Color(nsColor: .windowBackgroundColor), lineWidth: 2))
+          .help(session.phase.label)
+      }
+      VStack(alignment: .leading, spacing: 2) {
+        Text(session.computer.name).font(.system(size: 13.5, weight: .semibold)).lineLimit(1)
+        Text(session.computer.displayType).font(.system(size: 12.5)).foregroundStyle(.secondary)
+          .lineLimit(1)
+        if session.imageUpdateAvailable {
+          Text("Upgrade available").font(.system(size: 11.5)).foregroundStyle(.orange).lineLimit(1)
+        }
+      }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .frame(height: 66)
+    .contentShape(Rectangle())
+    .listRowInsets(EdgeInsets(top: 2, leading: 10, bottom: 2, trailing: 10))
+    .listRowSeparator(.visible, edges: .bottom)
+    .listRowSeparatorTint(Color.primary.opacity(0.12))
+    .accessibilityElement(children: .combine)
+    .accessibilityLabel(
+      "\(session.computer.name), \(session.computer.displayType), \(session.phase.label)")
+    .modifier(ComputerRowActions(store: store, session: session))
+  }
+}
+
+struct EmbeddedComputerSidebarActions: ViewModifier {
+    @ObservedObject var store: ComputerStore
+    @ObservedObject var session: ComputerSession
+    @State private var deleting = false
+    @State private var editing = false
+    @State private var upgrading = false
+
+    func body(content: Content) -> some View {
+        content
+        .contextMenu {
+            Button("Edit Computer…") { editing = true }
+            Divider()
+            if session.offersImageUpgrade {
+                ComputerImageUpdateButton(session: session) { upgrading = true }
+                Divider()
+            }
+            Button(session.phase == .running ? "Stop" : "Start") {
+                Task { if session.phase == .running { await store.stop(session) } else { await store.start(session) } }
+            }
+            .disabled(session.phase.busy)
+            Divider()
+            Button("Delete Computer", role: .destructive) { deleting = true }.disabled(!session.canDelete)
+        }
+        .computerImageUpdateConfirmation(store: store, session: session, isPresented: $upgrading)
+        .sheet(isPresented: $editing) { EditComputerView(store: store, session: session) }
+        .computerDeletionConfirmation(store: store, session: session, isPresented: $deleting)
+    }
+}
+
+struct ComputerRowActions: ViewModifier {
+  @Environment(\.fixedComputerPanelOpacity) private var fixedPanelOpacity
+  @ObservedObject var store: ComputerStore
+  @ObservedObject var session: ComputerSession
+  @State private var editing = false
+  @State private var deleting = false
+  @State private var changingBackground = false
+  @State private var stopping = false
+  @State private var updating = false
+  func body(content: Content) -> some View {
+    content
+    .contextMenu {
+      Button("Edit Computer…", systemImage: "slider.horizontal.3") { editing = true }
+      if fixedPanelOpacity == nil {
+        Button("Change Background…", systemImage: "photo") { changingBackground = true }
+      }
+      Divider()
+      if session.offersImageUpgrade {
+        ComputerImageUpdateButton(session: session) { updating = true }
+        Divider()
+      }
+      Button(session.phase == .running ? "Stop" : "Start", systemImage: session.phase == .running ? "power" : "play.fill") {
+        if session.phase == .running { stopping = true }
+        else { Task { await store.start(session) } }
+      }.disabled(session.phase.busy)
+      Divider()
+      Button("Delete Computer", systemImage: "trash", role: .destructive) { deleting = true }
+        .disabled(!session.canDelete)
+    }
+    .computerImageUpdateConfirmation(store: store, session: session, isPresented: $updating)
+    .sheet(isPresented: $editing) { EditComputerView(store: store, session: session) }
+    .sheet(isPresented: $changingBackground) {
+      ComputerAppearanceSheet(appearance: Binding(
+        get: { session.computer.appearance ?? .init() },
+        set: { store.rename(session, name: session.computer.name, appearance: $0) }),
+        directory: store.library.directory(for: session.id))
+    }
+    .computerDeletionConfirmation(store: store, session: session, isPresented: $deleting)
+    .computerStopConfirmation(isPresented: $stopping, name: session.computer.name) {
+      guard session.phase == .running else { return }
+      Task { await store.stop(session) }
+    }
   }
 }

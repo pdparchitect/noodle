@@ -11,6 +11,7 @@ import SwiftUI
 
 @MainActor @Observable final class ComputerController {
     private(set) var registry = ComputerAssignments()
+    let embedded: Bool
     private(set) var available = false
     private(set) var failure: String?
     private(set) var needsFileTransferUpdate = false
@@ -35,7 +36,7 @@ import SwiftUI
     /// Hands on computers bots started and then left running unused, so each bot is asked to stop its own.
     @ObservationIgnored var onIdle: (([ComputerIdleNotice]) -> Void)?
 
-    init(repository: WorkspaceRepository, socket: URL? = nil, team: String? = nil,
+    init(repository: WorkspaceRepository, embedded: Bool = false, socket: URL? = nil, team: String? = nil,
          applicationLookup: @escaping @MainActor () -> URL? = { ComputerApplication.locate() },
          linkOpener: @escaping (URL, URL) async throws -> Void = { document, application in
              let configuration = NSWorkspace.OpenConfiguration()
@@ -51,6 +52,7 @@ import SwiftUI
              !NSRunningApplication.runningApplications(withBundleIdentifier: ComputerConnection.providerID).isEmpty
          }) {
         self.repository = repository
+        self.embedded = embedded
         self.socket = socket
         self.team = team
         self.applicationLookup = applicationLookup
@@ -213,14 +215,24 @@ import SwiftUI
     func refresh(launchIfNeeded: Bool = false) async {
         let id = UUID(); refreshID = id
         do {
-            let response = try await call(.init(.list), launchIfNeeded: launchIfNeeded)
+            let response = try await call(.init(.list), launchIfNeeded: launchIfNeeded).checked()
             guard refreshID == id, !Task.isCancelled else { return }
             guard let computers = response.computers, computers.count <= 1000,
                   Set(computers.map(\.id)).count == computers.count else { throw ComputerBridgeError("Invalid provider catalogue.") }
             available = true
             if readable, registry.computers != computers {
-                var next = registry; next.computers = computers
-                try next.save(root: repository.rootURL); registry = next
+                var next = registry
+                next.computers = computers
+                // The embedded store lists the whole library, including stopped computers.
+                // A signed companion can temporarily omit a computer without deleting it.
+                if embedded {
+                    let ids = Set(computers.map(\.id))
+                    next.agents = next.agents.mapValues { $0.intersection(ids) }
+                }
+                let grantsChanged = next.agents != registry.agents
+                try next.save(root: repository.rootURL)
+                registry = next
+                if grantsChanged { publishAssignments() }
             }
             needsFileTransferUpdate = response.capabilities?.features.contains("file-transfer-v1") == false
             needsDocumentPreviewUpdate = response.capabilities?.features.contains("document-preview-v1") == false
@@ -281,6 +293,8 @@ struct ComputerAssignmentPicker: View {
     let controller: ComputerController
     let bot: String
     @Binding var selectedIDs: Set<UUID>
+    var avatar: ((CompanionAssignmentItem, CGFloat) -> AnyView)?
+    private var embedded: Bool { controller.embedded }
     @State private var openingLibrary = false
     @State private var openError: String?
     @State private var creating = false
@@ -291,14 +305,15 @@ struct ComputerAssignmentPicker: View {
                 CompanionAssignmentItem(id: $0.id, name: $0.name, state: controller.available ? $0.state : "Unavailable",
                     symbol: $0.symbol, colour: $0.colour, icon: $0.icon, detail: $0.description)
             }, selectedIDs: $selectedIDs, createPrompt: createPrompt,
-            openLibraryButton: Group { if controller.installed { openLibraryButton(compact: true) } }, notice: updateNotice, failure: controller.failure,
-            onNew: controller.installed ? { creating = true } : nil,
+            openLibraryButton: Group { if !embedded, controller.installed { openLibraryButton(compact: true) } },
+            notice: Group { if !embedded { updateNotice } }, failure: controller.failure,
+            onNew: (embedded ? controller.available : controller.installed) ? { creating = true } : nil,
             onDelete: { item in
                 Task {
                     do { try await controller.delete(item.id) }
                     catch { openError = error.localizedDescription }
                 }
-            })
+            }, owner: embedded ? "agent" : "bot", avatar: avatar)
         .sheet(isPresented: $creating) {
             NewComputerSheet(bot: bot, templates: controller.templates, create: controller.create) { selectedIDs.insert($0.id) }
         }
@@ -308,8 +323,8 @@ struct ComputerAssignmentPicker: View {
                   app.processIdentifier == getpid() else { return }
             Task { await controller.refresh(launchIfNeeded: true) }
         }
-        .alert("Noodle Computer", isPresented: Binding(get: { openError != nil }, set: { if !$0 { openError = nil } })) {
-            if !controller.installed {
+        .alert(embedded ? "Computers" : "Noodle Computer", isPresented: Binding(get: { openError != nil }, set: { if !$0 { openError = nil } })) {
+            if !embedded, !controller.installed {
                 Button("View Project") { NSWorkspace.shared.open(ComputerDistribution.documentation); openError = nil }
             }
             Button("OK") { openError = nil }
@@ -339,7 +354,7 @@ struct ComputerAssignmentPicker: View {
         VStack(spacing: 10) {
             Image(systemName: "desktopcomputer").font(.largeTitle)
             Text(controller.available ? "No computers yet" : "No computers available")
-            if !controller.installed {
+            if !embedded, !controller.installed {
                 Button("Get Noodle Computer") { NSWorkspace.shared.open(CompanionApp.computer.installURL) }
                 Text("Apple silicon · macOS 26 or later").font(.caption2)
             }

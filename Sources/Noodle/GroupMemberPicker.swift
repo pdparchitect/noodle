@@ -172,6 +172,11 @@ struct GroupMemberChooser: View {
         }
     }
 
+    private func description(for agent: AgentRecord) -> String? {
+        let text = agent.publicDescription?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text?.isEmpty == false ? text : nil
+    }
+
     var body: some View {
         VStack(spacing: 12) {
             TextField("Search \(words.bots)", text: $search)
@@ -185,9 +190,19 @@ struct GroupMemberChooser: View {
                             HStack(spacing: 12) {
                                 picture(agent)
                                 VStack(alignment: .leading, spacing: 1) {
-                                    Text(agent.displayName).foregroundStyle(Color.primary)
-                                    if let place = place(agent) {
-                                        Text(place).font(.caption).foregroundStyle(.secondary)
+                                    HStack(spacing: 6) {
+                                        Text(agent.displayName)
+                                            .foregroundStyle(Color.primary)
+                                            .lineLimit(1)
+                                            .layoutPriority(1)
+                                        if let origin = place(agent) {
+                                            Text(origin).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                        }
+                                    }
+                                    if let description = description(for: agent) {
+                                        Text(description).font(.caption).foregroundStyle(.secondary)
+                                            .lineLimit(2)
+                                            .multilineTextAlignment(.leading)
                                     }
                                 }
                                 Spacer()
@@ -198,11 +213,14 @@ struct GroupMemberChooser: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Add \(agent.displayName) to \(words.group)")
+                        .accessibilityValue([place(agent), description(for: agent)].compactMap { $0 }.joined(separator: ", "))
                     }
-                    if available.isEmpty {
-                        Text(selected.count == agents.count ? "All \(words.bots) added" : "No matching \(words.bots)")
-                            .foregroundStyle(.secondary).padding()
-                    }
+                }
+            }
+            .overlay {
+                if available.isEmpty {
+                    Text(agents.isEmpty ? "No \(words.bots) available" : selected.count == agents.count ? "All \(words.bots) added" : "No matching \(words.bots)")
+                        .foregroundStyle(.secondary).multilineTextAlignment(.center).padding()
                 }
             }
         }

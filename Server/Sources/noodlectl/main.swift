@@ -19,6 +19,7 @@ COMMANDS:
                                         or a profile such as claude-code/Work, with the harness's own sign-in.
 \(ServerPeopleCommand.usage)
 \(ServerBotCommand.usage)
+\(ServerToolCommand.usage)
 \(ServerNoticeCommand.usage)
 \(ServerUsageCommand.usage)
   computer [list]                       Lists the computers Noodle Computer lends the server, and whose each is.
@@ -70,6 +71,8 @@ case ("user", _):
     exit(ServerPeopleCommand.run(Array(arguments.dropFirst()), socket: socket))
 case ("bot", _):
     exit(ServerBotCommand.run(Array(arguments.dropFirst()), socket: socket))
+case ("tool", _):
+    exit(ServerToolCommand.run(Array(arguments.dropFirst()), socket: socket))
 case ("notify", _):
     exit(ServerNoticeCommand.run(Array(arguments.dropFirst()), socket: socket))
 case ("usage", _):

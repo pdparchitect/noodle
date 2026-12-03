@@ -262,11 +262,18 @@ public enum Cloudflare {
         var problems: String? { Cloudflare.problems(errors) }
 
         func value() throws -> Result {
-            if let problems { throw ServiceError.refused(problems) }
-            guard success == true else {
-                throw success == false ? ServiceError.refused("Cloudflare said the request did not succeed, without saying why") : ServiceError.unreadable
+            if let problems {
+                ToolAdapterDiagnostics.failure(.providerRefusal, code: errors?.first?.code ?? 0)
+                throw ServiceError.refused(problems)
             }
-            guard let result else { throw ServiceError.unreadable }
+            if success == false {
+                ToolAdapterDiagnostics.failure(.providerRefusal)
+                throw ServiceError.refused("Cloudflare said the request did not succeed, without saying why")
+            }
+            guard success == true, let result else {
+                ToolAdapterDiagnostics.failure(.unreadable)
+                throw ServiceError.unreadable
+            }
             return result
         }
     }
@@ -279,7 +286,11 @@ public enum Cloudflare {
     }
 
     static func decode<Value: Decodable>(_ data: Data, as: Value.Type = Value.self) throws -> Value {
-        do { return try JSONDecoder().decode(Value.self, from: data) } catch { throw ServiceError.unreadable }
+        do { return try JSONDecoder().decode(Value.self, from: data) }
+        catch {
+            ToolAdapterDiagnostics.failure(.unreadable)
+            throw ServiceError.unreadable
+        }
     }
 
     /// One result, read whole: a success with no error and a result.
@@ -743,8 +754,14 @@ public enum Cloudflare {
         let body = try JSONEncoder().encode(GraphQLRequest(query: query, variables: variables))
         let answer = try await exchange(service, ["graphql"], method: "POST", body: body)
         let response: GraphQLResponse<Answer> = try decode(answer.data)
-        if let problems = problems(response.errors) { throw ServiceError.refused(problems) }
-        guard let data = response.data else { throw ServiceError.unreadable }
+        if let problems = problems(response.errors) {
+            ToolAdapterDiagnostics.failure(.providerRefusal, code: response.errors?.first?.code ?? 0)
+            throw ServiceError.refused(problems)
+        }
+        guard let data = response.data else {
+            ToolAdapterDiagnostics.failure(.unreadable)
+            throw ServiceError.unreadable
+        }
         return data
     }
 }

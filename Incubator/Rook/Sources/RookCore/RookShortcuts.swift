@@ -49,5 +49,5 @@ public enum RookShortcuts {
         defaultBinding: KeyBinding("\r"))
 
     public static let catalog = [newMission, newGroup, newAgent, searchConversations, capture, recordVoice, call, stop,
-                                 usage, showInspector, closeMission, annotateSelection, annotateRegion, saveAnnotation]
+                                 usage, .showTasks, showInspector, closeMission, annotateSelection, annotateRegion, saveAnnotation]
 }

@@ -2,7 +2,19 @@
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-03
+
 ### Added
+
+- Create a computer from the sidebar’s **+** or the **File** menu, then select it in the sidebar to open its detail view.
+
+- Choose computers for each agent in its **Computers** tab. The agent can list its assigned computers and download evidence files to its workspace.
+
+- Open **Window › Tasks** to browse, search and follow up on your agents’ tasks.
+
+- The member picker shows each agent’s public description below its name, with its location beside the name when available.
+
+- Adapter failures are recorded in the system log, with the operation and failure category. Google Workspace audit watch failures also identify the affected feed.
 
 - Right-click a tool in the Mac sidebar to edit or remove its connection.
 
@@ -17,6 +29,10 @@
 
 - Claude Code agents no longer sync the skills and plugins enabled on the claude.ai account, which are for the person's own Claude sessions and include browser and computer skills for tools an agent does not have, and the copies already in each agent are removed.
 - Codex agents no longer download OpenAI's plugin catalog or the plugins installed on the ChatGPT account, which are made for ChatGPT and which no agent used, and the copies already in each agent, tens of megabytes apiece, are removed.
+
+### Fixed
+
+- API connections requiring browser sign-in stay disconnected until sign-in completes.
 
 ## [0.15.0] - 2026-11-26
 

@@ -44,7 +44,7 @@ final class ProductLogTests: XCTestCase {
 
     func testTheCategoriesAreAFixedFew() {
         XCTAssertEqual(ProductLog.Category.allCases.map(\.rawValue),
-                       ["lifecycle", "access", "link", "bots", "audit", "notifications", "calls", "noodlets", "display"])
+                       ["lifecycle", "access", "link", "bots", "audit", "notifications", "calls", "noodlets", "tools", "display"])
     }
 
     func testTheSinkTakesEachLineAndWhatTheLogShowsOfIt() throws {

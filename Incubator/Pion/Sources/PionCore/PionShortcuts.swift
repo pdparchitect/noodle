@@ -49,5 +49,5 @@ public enum PionShortcuts {
         defaultBinding: KeyBinding("\r"))
 
     public static let catalog = [newInvestigation, newGroup, newAgent, searchConversations, capture, recordVoice, call, stop,
-                                 usage, showInspector, closeInvestigation, annotateSelection, annotateRegion, saveAnnotation]
+                                 usage, .showTasks, showInspector, closeInvestigation, annotateSelection, annotateRegion, saveAnnotation]
 }

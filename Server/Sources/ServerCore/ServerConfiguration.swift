@@ -107,9 +107,12 @@ public struct ServerConfiguration: Equatable, Sendable {
     public var data: URL
     /// Where noodlectl reaches the running server, which answers only its own account and root.
     public var socket: URL
-    public var port: UInt16
-    /// Where devices away from the server's networks reach it, such as a domain, with a port when it is not `port`.
-    public var address: String?
+    public var network: LinkNetwork
+    /// The first listener's port, also useful for development fixtures using ephemeral ports.
+    public var port: UInt16 {
+        get { network.bindings.first?.port ?? LinkEndpoint.defaultPort }
+        set { for index in network.bindings.indices { network.bindings[index].port = newValue } }
+    }
     /// Each harness the admin installed, by where its program is.
     public var harnesses: [HarnessProvider: String]
     /// Each harness's profiles, by name: logins besides its own.
@@ -138,12 +141,14 @@ public struct ServerConfiguration: Equatable, Sendable {
         } catch {
             throw ServerConfigurationError("noodled.yaml is not valid YAML: \(error)")
         }
-        let settings = try Self.settings(root, at: "", known: ["name", "data", "socket", "port", "address", "heartbeat", "limits", "computers", "harnesses", "plans"])
+        if root.mapping?.contains(where: { ["port", "address"].contains($0.key.string ?? "") }) == true {
+            throw ServerConfigurationError("Move top-level port and address settings into network.bindings and network.addresses; network is now explicit.")
+        }
+        let settings = try Self.settings(root, at: "", known: ["name", "data", "socket", "network", "heartbeat", "limits", "computers", "harnesses", "plans"])
         name = try settings["name"].map { try Self.text($0, at: "name") } ?? Self.hostName
         data = try settings["data"].map { URL(fileURLWithPath: try Self.text($0, at: "data")) } ?? Self.defaultData
         socket = try settings["socket"].map { URL(fileURLWithPath: try Self.text($0, at: "socket")) } ?? Self.defaultSocket(data: data)
-        port = try settings["port"].map { try Self.port($0) } ?? 38_415
-        address = try settings["address"].map { try Self.text($0, at: "address", expected: "expected a host name or address, with a port if it is not the server's.") }
+        network = try settings["network"].map(Self.network) ?? .localOnly
         heartbeat = try settings["heartbeat"].map { try Self.heartbeat($0) } ?? 30
         limits = try settings["limits"].map { try Self.limits($0, at: "limits") }
         computers = try settings["computers"].map { node in
@@ -196,17 +201,16 @@ public struct ServerConfiguration: Equatable, Sendable {
     }
 
     /// What reads fine but cannot work on this machine, each with where it is in the file.
-    public func problems(isProgram: (String) -> Bool = Self.isProgram) -> [String] {
+    public func problems(isProgram: (String) -> Bool = Self.isProgram, interfaces: [LinkInterfaceAddress]? = nil) -> [String] {
         var problems: [String] = []
+        do { _ = try network.resolve(interfaces: interfaces ?? LinkInterfaceAddress.system()) }
+        catch { problems.append("network: \(error.localizedDescription)") }
         #if !os(Linux)
         if computers != nil { problems.append("computers: only Noodle Server on Linux lends computers, from ncomputerd.") }
         #endif
         // A socket's path, with the zero ending it, fits in 108 bytes.
         if socket.path.utf8.count > 107 {
             problems.append("socket: \(socket.path) is too long for a socket; a socket's path has at most 107 characters.")
-        }
-        if let address, LinkEndpoint(text: address, defaultPort: port) == nil {
-            problems.append("address: \(address) is not a host name or address, with a port if it is not the server's.")
         }
         for (provider, path) in harnesses.sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
             if !Self.supported.contains(provider) {
@@ -250,6 +254,41 @@ public struct ServerConfiguration: Equatable, Sendable {
 
     // MARK: Reading values
 
+    private static func network(_ node: Node) throws -> LinkNetwork {
+        let values = try settings(node, at: "network", known: ["bindings", "addresses"])
+        guard let bindingsNode = values["bindings"], case .sequence(let bindings) = bindingsNode, !bindings.isEmpty else {
+            throw ServerConfigurationError("network.bindings: specify at least one interface and port; omit network for localhost only.")
+        }
+        let parsed = try bindings.enumerated().map { index, node -> LinkNetwork.Binding in
+            let path = "network.bindings[\(index)]"
+            let values = try settings(node, at: path, known: ["interface", "port", "open-router-port"])
+            guard let interface = values["interface"], let port = values["port"] else {
+                throw ServerConfigurationError("\(path): specify both interface and port.")
+            }
+            let target = try text(interface, at: path + ".interface")
+            guard target == target.trimmingCharacters(in: .whitespacesAndNewlines), !target.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else {
+                throw ServerConfigurationError("\(path).interface: expected an interface name, IP address or all.")
+            }
+            return .init(interface: target, port: try Self.port(port, at: path + ".port"),
+                         openRouterPort: try values["open-router-port"].map { try flag($0, at: path + ".open-router-port") } ?? false)
+        }
+        var addresses: [LinkEndpoint] = []
+        if let node = values["addresses"] {
+            guard case .sequence(let nodes) = node else { throw ServerConfigurationError("network.addresses: expected a list of host and port settings.") }
+            for (index, node) in nodes.enumerated() {
+                let path = "network.addresses[\(index)]"
+                let fields = try settings(node, at: path, known: ["host", "port"])
+                guard let hostNode = fields["host"], let portNode = fields["port"] else {
+                    throw ServerConfigurationError("\(path): specify both host and port.")
+                }
+                let host = try text(hostNode, at: path + ".host")
+                guard LinkNetwork.isHost(host) else { throw ServerConfigurationError("\(path).host: expected a hostname or IP address, without a scheme, path or port.") }
+                addresses.append(.init(host: host, port: try port(portNode, at: path + ".port")))
+            }
+        }
+        return LinkNetwork(bindings: parsed, addresses: addresses)
+    }
+
     private static func settings(_ node: Node, at path: String, known: Set<String>) throws -> [String: Node] {
         guard case .mapping(let mapping) = node else {
             if case .scalar(let scalar) = node, scalar.string.isEmpty { return [:] }
@@ -292,9 +331,9 @@ public struct ServerConfiguration: Equatable, Sendable {
         return value
     }
 
-    private static func port(_ node: Node) throws -> UInt16 {
+    private static func port(_ node: Node, at path: String = "port") throws -> UInt16 {
         guard let value = node.int, (1...65_535).contains(value) else {
-            throw ServerConfigurationError("port: expected a number from 1 to 65535.")
+            throw ServerConfigurationError("\(path): expected a number from 1 to 65535.")
         }
         return UInt16(value)
     }

@@ -35,6 +35,8 @@ public enum LinkReply: Sendable {
 
 /// Where the Hub takes devices' requests, admitting only the keys `admits` lets in.
 public protocol LinkListening: AnyObject, Sendable {
+    /// Set before start. Nil accepts all addresses; a literal IP restricts accepted connections to that address.
+    func bind(to host: String?) throws
     /// Returns once the port is open.
     func start() async throws
     /// The port it took, once open.
@@ -42,6 +44,13 @@ public protocol LinkListening: AnyObject, Sendable {
     func stop()
     /// Ends the open streams of keys no longer admitted.
     func disconnectRefused()
+}
+
+extension LinkListening {
+    /// A host must implement address binding before it can serve a restricted policy. Never ignore a restriction.
+    public func bind(to host: String?) throws {
+        guard host == nil else { throw LinkError("This listener does not support explicit network bindings.") }
+    }
 }
 
 /// Opens a listener with the Hub's identity on `port`, which hands each admitted request to `handler`.

@@ -12,6 +12,7 @@ import WinUI
 /// follows Windows' light or dark mode.
 @MainActor final class MainWindow {
     private let window = Window()
+    var onClosed: (() -> Void)?
     private let source: ChatSource
     private let titleBar: TitleBar
     private let navigation: NavigationView
@@ -30,7 +31,7 @@ import WinUI
     private var searching: Task<Void, Never>?
     private var card: ProfileCard?
     private var work: WorkViews?
-    /// The title bar's menu, filled again when being away changes, so it offers Set Away or I'm Back.
+    /// The sidebar's More menu, filled again when being away changes, so it offers Set Away or I'm Back.
     private var moreMenu: MenuFlyout?
     private var menuAway: Bool?
     /// Conversations open in windows of their own, by their sidebar ID.
@@ -43,7 +44,7 @@ import WinUI
     /// A conversation to open once the Hub lists it, such as a bot just made.
     private var pending: String?
 
-    init(source: ChatSource) {
+    init(source: ChatSource, showHubs: (() -> Void)? = nil) {
         self.source = source
         let root = Xaml.load(Self.shell) as! Grid
         self.root = root
@@ -93,7 +94,10 @@ import WinUI
             settings.leftEveryHub = { [weak self] in self?.showJoinPage() }
             self.settings = settings
             usage = UsagePage(hubs: hubs)
-            titleBar.rightHeader = menuButton()
+            let menu = MenuFlyout()
+            fill(menu)
+            moreMenu = menu
+            (Xaml.find(root, "More") as NavigationViewItem).visibility = .visible
             // Shortcuts, seen before the focused control takes the key.
             root.previewKeyDown.addHandler { [weak self] _, args in
                 MainActor.assumeIsolated {
@@ -120,16 +124,61 @@ import WinUI
                         return
                     }
                     // The footer's items, by their names in the markup.
-                    switch (args?.invokedItemContainer as? FrameworkElement)?.name {
+                    guard let item = args?.invokedItemContainer as? FrameworkElement else { return }
+                    switch item.name {
                     case "NewBot": card.newBot()
                     case "NewGroup": card.newGroup()
                     case "Tasks": Task { @MainActor in await work.showTasks() }
+                    case "More": try? self?.moreMenu?.showAt(item)
                     default: break
                     }
                 }
             }
         }
-        window.closed.addHandler { [notifier] _, _ in MainActor.assumeIsolated { notifier.remove() } }
+        if let runtime = (source as? StoreSource)?.runtime {
+            if let showHubs {
+                let hubs = Button()
+                hubs.content = "Hubs"
+                hubs.click.addHandler { _, _ in MainActor.assumeIsolated { showHubs() } }
+                titleBar.rightHeader = hubs
+            }
+            (Xaml.find(root, "NewBot") as NavigationViewItem).visibility = .visible
+            (Xaml.find(root, "NewGroup") as NavigationViewItem).visibility = .visible
+            navigation.isSettingsVisible = true
+            navigation.itemInvoked.addHandler { [weak self] _, args in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    if args?.isSettingsInvoked == true {
+                        Task { @MainActor in await LocalHarnessSettings.show(for: runtime, over: root) }
+                        return
+                    }
+                    switch (args?.invokedItemContainer as? FrameworkElement)?.name {
+                    case "NewBot":
+                        Task { @MainActor in
+                            if let bot = await BotEditor.run(nil, on: runtime, over: root, pickPicture: {
+                                await Self.pickPicture(for: self.window)
+                            }) {
+                                self.open(bot.conversationID.uuidString)
+                            }
+                        }
+                    case "NewGroup":
+                        Task { @MainActor in
+                            if let group = await GroupEditor.run(nil, on: runtime, over: root) {
+                                self.open(group.id.uuidString)
+                            }
+                        }
+                    default: break
+                    }
+                }
+            }
+            window.closed.addHandler { _, _ in MainActor.assumeIsolated { runtime.stop() } }
+        }
+        window.closed.addHandler { [weak self, notifier] _, _ in
+            MainActor.assumeIsolated {
+                notifier.remove()
+                self?.onClosed?()
+            }
+        }
         Self.setIcon(of: window)
         if let hubs = source as? HubSource, !hubs.hasHubs { showJoinPage() }
         refresh()
@@ -145,7 +194,6 @@ import WinUI
         host.children.append(page.root)
         navigation.visibility = .collapsed
         titleBar.isPaneToggleButtonVisible = false
-        titleBar.rightHeader = nil
     }
 
     // MARK: Menu, shortcuts and pages
@@ -162,19 +210,6 @@ import WinUI
         case .stopBot: conversation.stopBot()
         default: break
         }
-    }
-
-    /// The menu at the right of the title bar: what the sidebar's foot does not show, with each shortcut.
-    private func menuButton() -> Button {
-        let button = Button()
-        button.content = Xaml.load(#"<FontIcon xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Glyph="&#xE712;" FontSize="16"/>"#)
-        try? ToolTipService.setToolTip(button, "More")
-        try? AutomationProperties.setName(button, "More")
-        let menu = MenuFlyout()
-        fill(menu)
-        moreMenu = menu
-        button.flyout = menu
-        return button
     }
 
     private func fill(_ menu: MenuFlyout) {
@@ -329,7 +364,6 @@ import WinUI
         joinPage = nil
         navigation.visibility = .visible
         titleBar.isPaneToggleButtonVisible = true
-        if source is HubSource { titleBar.rightHeader = menuButton() }
         refresh()
     }
 
@@ -575,6 +609,9 @@ import WinUI
           </NavigationViewItem>
           <NavigationViewItem x:Name="Tasks" Content="Tasks" SelectsOnInvoked="False" Visibility="Collapsed">
             <NavigationViewItem.Icon><FontIcon Glyph="&#xE9D5;"/></NavigationViewItem.Icon>
+          </NavigationViewItem>
+          <NavigationViewItem x:Name="More" Content="More" SelectsOnInvoked="False" Visibility="Collapsed">
+            <NavigationViewItem.Icon><FontIcon Glyph="&#xE712;"/></NavigationViewItem.Icon>
           </NavigationViewItem>
         </NavigationView.FooterMenuItems>
       </NavigationView>
