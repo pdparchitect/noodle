@@ -1,95 +1,42 @@
 name: Pion computer images
 
+# Images release independently of the app. A dated, untagged image version pushed to main publishes
+# after checks; pull requests and manual runs only check unless publication is explicitly selected.
 on:
   push:
     branches: [main]
     paths:
-      - 'Incubator/Pion/Images/**'
-      - 'Computer/Images/shared/**'
-      - 'Computer/Images/tests/**'
-      - '.github/workflows/pion-images.yml'
+      - 'Incubator/Pion/Images/VERSION'
+      - 'Incubator/Pion/Images/CHANGELOG.md'
   pull_request:
     paths:
       - 'Incubator/Pion/Images/**'
-      - 'Computer/Images/shared/**'
-      - 'Computer/Images/tests/**'
+      - 'Computer/Images/**'
+      - 'scripts/release-versions.py'
+      - 'scripts/publish-computer-images.sh'
+      - 'scripts/computer-image-registry.py'
+      - '.github/workflows/incubator-images.yml'
       - '.github/workflows/pion-images.yml'
   workflow_dispatch:
-  workflow_call:
     inputs:
-      release_version:
-        description: Pion version to attach to the verified image artifacts.
-        required: true
-        type: string
+      publish:
+        description: Publish the checked images as the dated, unreleased image version and as latest
+        type: boolean
+        default: false
 
+# The shared workflow grants write access only to its publish job.
 permissions:
-  contents: read
+  contents: write
+  packages: write
+
+concurrency:
+  group: pion-images-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  build:
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        kind: [desktop, shell]
-    env:
-      KIND: ${{ matrix.kind }}
-      RELEASE_VERSION: ${{ inputs.release_version }}
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          lfs: true
-      - uses: docker/setup-buildx-action@v4
-      - name: Build the Pion image
-        run: |
-          set -euo pipefail
-          version="${RELEASE_VERSION:-check}"
-          if [[ -n "$RELEASE_VERSION" ]]; then
-            [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          fi
-          docker buildx build --platform linux/arm64 --load \
-            --build-context shared=Computer/Images/shared \
-            --label "org.opencontainers.image.version=$version" \
-            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            --tag "pion-computer-${KIND}-image:check" \
-            --file "Incubator/Pion/Images/${KIND}/Dockerfile" Incubator/Pion/Images
-      - name: Verify Ubuntu and the guest image contract
-        run: |
-          set -euo pipefail
-          image="pion-computer-${KIND}-image:check"
-          docker run --rm --network none --user 0 --entrypoint /bin/sh "$image" \
-            -ec '. /etc/os-release; test "$ID" = ubuntu; test "$VERSION_ID" = 24.04'
-          docker run --rm --network none --user 0 --entrypoint /bin/sh "$image" \
-            /usr/local/lib/noodle-image-check "$KIND"
-          docker run --rm -i --network none --entrypoint /bin/sh "$image" < Computer/Images/tests/user.sh
-      - name: Verify Pion desktop wallpaper
-        if: matrix.kind == 'desktop'
-        run: |
-          set -euo pipefail
-          expected="$(sha256sum Incubator/Pion/Images/brand/desktop-wallpaper.png | cut -d ' ' -f 1)"
-          actual="$(docker run --rm --network none --entrypoint sha256sum pion-computer-desktop-image:check \
-            /usr/share/backgrounds/desktop-wallpaper.png | cut -d ' ' -f 1)"
-          test "$actual" = "$expected"
-      - name: Verify Shell fits the networking disk budget
-        if: matrix.kind == 'shell'
-        run: |
-          set -euo pipefail
-          size="$(docker image inspect --format '{{.Size}}' pion-computer-shell-image:check)"
-          test "$size" -lt $((200 * 1024 * 1024))
-      - name: Save the exact verified image
-        if: inputs.release_version != ''
-        run: |
-          set -euo pipefail
-          docker save "pion-computer-${KIND}-image:check" | gzip > "pion-${KIND}.tar.gz"
-          sha256sum "pion-${KIND}.tar.gz" > "pion-${KIND}.tar.gz.sha256"
-      - uses: actions/upload-artifact@v6
-        if: inputs.release_version != ''
-        with:
-          name: pion-computer-image-${{ matrix.kind }}
-          path: |
-            pion-${{ matrix.kind }}.tar.gz
-            pion-${{ matrix.kind }}.tar.gz.sha256
-          compression-level: 0
-          if-no-files-found: error
-          retention-days: 7
+  images:
+    uses: ./.github/workflows/incubator-images.yml
+    with:
+      product: pion
+      image_directory: Incubator/Pion/Images
+      publish: ${{ inputs.publish == true }}

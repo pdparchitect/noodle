@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Share the checked image release pipeline with Pion while keeping Rook’s independent versions and Kali base.
+
 ## [0.2.4] - 2026-12-03
 
 ### Changed

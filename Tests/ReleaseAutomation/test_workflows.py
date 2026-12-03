@@ -45,28 +45,44 @@ def matches_paths(paths, patterns):
     return False
 
 
-class RookImagesWorkflowTests(unittest.TestCase):
-    """Rook's images release on their own: a dated, untagged version pushed to main publishes after its checks."""
+class IncubatorImagesWorkflowTests(unittest.TestCase):
+    """Both products use one independent image release pipeline; app releases keep the latest channel."""
 
-    @classmethod
-    def setUpClass(cls):
-        cls.flow = workflow('rook-images.yml')
-        cls.jobs = cls.flow['jobs']
+    def test_both_products_use_the_shared_pipeline(self):
+        for product in ['pion', 'rook']:
+            with self.subTest(product=product):
+                flow = workflow(product + '-images.yml')
+                triggers = flow.get('on', flow.get('true'))
+                directory = f'Incubator/{product.title()}/Images'
+                self.assertEqual(triggers['push']['branches'], ['main'])
+                self.assertEqual(sorted(triggers['push']['paths']),
+                                 [directory + '/CHANGELOG.md', directory + '/VERSION'])
+                self.assertFalse(triggers['workflow_dispatch']['inputs']['publish']['default'])
+                self.assertEqual(list(flow['jobs']), ['images'])
+                job = flow['jobs']['images']
+                self.assertEqual(job['uses'], './.github/workflows/incubator-images.yml')
+                self.assertEqual(job['with']['product'], product)
+                self.assertEqual(job['with']['image_directory'], directory)
+                self.assertEqual(job['with']['publish'], '${{ inputs.publish == true }}')
+                self.assertEqual(flow['permissions'], {'contents': 'write', 'packages': 'write'})
+                self.assertFalse(flow['concurrency']['cancel-in-progress'])
+                # Changes to the shared pipeline, checks and publisher must exercise both callers.
+                for path in ['.github/workflows/incubator-images.yml', 'scripts/release-versions.py',
+                             'scripts/publish-computer-images.sh', 'scripts/computer-image-registry.py',
+                             'Computer/Images/shared/verify.sh', 'Computer/Images/tests/user.sh']:
+                    self.assertTrue(matches_paths([path], triggers['pull_request']['paths']), path)
 
     def test_a_dated_version_pushed_to_main_publishes(self):
-        triggers = self.flow.get('on', self.flow.get('true'))
-        self.assertEqual(triggers['push']['branches'], ['main'])
-        self.assertEqual(sorted(triggers['push']['paths']),
-                         ['Incubator/Rook/Images/CHANGELOG.md', 'Incubator/Rook/Images/VERSION'])
-        self.assertIn('release-versions.py pending rook-images', json.dumps(self.jobs['plan']))
-        publish = self.jobs['plan']['outputs']['publish'].strip().removeprefix('${{').removesuffix('}}')
+        jobs = workflow('incubator-images.yml')['jobs']
+        self.assertIn('release-versions.py pending "$PRODUCT-images"', jobs['plan']['steps'][-1]['run'])
+        publish = jobs['plan']['outputs']['publish'].strip().removeprefix('${{').removesuffix('}}')
         cases = [
-            ('push', 'refs/heads/main', None, 'true', True),
-            ('push', 'refs/heads/main', None, 'false', False),
+            ('push', 'refs/heads/main', False, 'true', True),
+            ('push', 'refs/heads/main', False, 'false', False),
             ('workflow_dispatch', 'refs/heads/main', True, 'true', True),
             ('workflow_dispatch', 'refs/heads/main', False, 'true', False),
             ('workflow_dispatch', 'refs/heads/other', True, 'true', False),
-            ('pull_request', 'refs/pull/1/merge', None, 'true', False),
+            ('pull_request', 'refs/pull/1/merge', True, 'true', False),
         ]
         for event, ref, chosen, release, expected in cases:
             with self.subTest(event=event, ref=ref, publish=chosen, release=release):
@@ -75,9 +91,11 @@ class RookImagesWorkflowTests(unittest.TestCase):
                 self.assertEqual(bool(condition(publish, values)), expected)
 
     def test_publication_follows_checks_and_tags_first(self):
-        build, publish = self.jobs['build'], self.jobs['publish']
+        flow = workflow('incubator-images.yml')
+        self.assertEqual(flow['env']['IMAGE_PREFIX'], '${{ inputs.product }}-computer')
+        self.assertEqual(flow['env']['IMAGE_VERSION_FILE'], '${{ inputs.image_directory }}/VERSION')
+        build, publish = flow['jobs']['build'], flow['jobs']['publish']
         self.assertEqual(build['needs'], 'plan')
-        # A push that releases nothing builds nothing; pull requests and manual runs always check.
         for event, release, expected in [('push', 'false', False), ('push', 'true', True),
                                          ('pull_request', 'false', True), ('workflow_dispatch', 'false', True)]:
             self.assertEqual(condition(build['if'], {'github.event_name': event, 'needs.plan.outputs.release': release}), expected)
@@ -88,11 +106,26 @@ class RookImagesWorkflowTests(unittest.TestCase):
         names = [step.get('name', '') for step in publish['steps']]
         self.assertLess(names.index('Tag the released images'), names.index('Publish and verify public versioned and latest images'))
         tag = next(step for step in publish['steps'] if step.get('name') == 'Tag the released images')
-        self.assertEqual(json.loads(tag['env']['RELEASE_PRODUCTS']), ['rook-images'])
-        saved = [step for step in build['steps'] if 'rook-image-builds' in json.dumps(step) or step.get('name') == 'Save tested images']
+        self.assertEqual(tag['env']['RELEASE_PRODUCTS'], '${{ format(\'["{0}-images"]\', inputs.product) }}')
+        saved = [step for step in build['steps'] if 'image-builds' in json.dumps(step) or step.get('name') == 'Save tested images']
         self.assertTrue(saved)
         for step in saved:
             self.assertEqual(step['if'], "needs.plan.outputs.publish == 'true'")
+        self.assertIn('sha256sum -c', json.dumps(publish))
+        self.assertIn('publish-computer-images.sh', json.dumps(publish))
+
+    def test_app_releases_do_not_build_publish_or_pin_images(self):
+        for product in ['pion', 'rook']:
+            with self.subTest(product=product):
+                flow = workflow(product + '-release.yml')
+                self.assertEqual(flow['jobs']['release']['needs'], ['plan', 'test'])
+                self.assertEqual(flow['jobs']['publish']['needs'], ['plan', 'release'])
+                self.assertNotIn('publish-images', flow['jobs'])
+                self.assertNotIn('images', flow['jobs'])
+                self.assertNotIn('container-registry.json', json.dumps(flow))
+                catalogue = json.loads((ROOT / f'Incubator/{product.title()}/Support/container-registry.json').read_text())
+                self.assertEqual({t['imageReference'] for t in catalogue['templates']},
+                                 {f'ghcr.io/pdparchitect/{product}-computer-{kind}-image:latest' for kind in ['shell', 'desktop']})
 
 
 class WorkflowTests(unittest.TestCase):

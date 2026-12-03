@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Built-in computers use independently released Ubuntu images, so image updates no longer require a Pion app release.
+
 ## [0.17.0] - 2026-12-03
 
 ### Added
