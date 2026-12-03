@@ -185,9 +185,11 @@ import WinUI
             }
         }
         box.selectedIndex = Int32(levels.firstIndex(of: chats.chosenNotifications(of: group) ?? .default) ?? 0)
-        box.selectionChanged.addHandler { [self, weak box] _, _ in
+        // The box held strongly: a weak reference to its Swift wrapper is gone once this function returns, though the
+        // control lives on in the card.
+        box.selectionChanged.addHandler { [self, box] _, _ in
             MainActor.assumeIsolated {
-                guard let box, box.selectedIndex >= 0 else { return }
+                guard box.selectedIndex >= 0 else { return }
                 let level = levels[Int(box.selectedIndex)]
                 Self.log.notice("Setting how a group notifies: \(level.rawValue, privacy: .public)")
                 Task { @MainActor in await perform { try await chats.setNotifications(level, of: group) } }
