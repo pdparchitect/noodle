@@ -31,19 +31,21 @@ To remove Noodle, delete its folder. Your bots and conversations stay in
 
 **Set Up Noodle on This PC** runs Noodle Server on your PC for you and connects to it. Your bots
 then run on this PC, and it keeps running while you're signed in to Windows, even with the
-Noodle window closed. You can change that in **Settings › Noodle Server on This PC**.
+Noodle window closed. You can change that in **Settings › Hub › Noodle Server on This PC**.
 
 Then:
 
 1. Install Claude Code, Codex or both with their own installers rather than npm. Claude Code also
-   needs [Git for Windows](https://git-scm.com/downloads/win). In **Settings**, choose **Find
-   Harnesses** so Noodle finds them, then sign in from there.
+   needs [Git for Windows](https://git-scm.com/downloads/win). Open **Settings › Harness** and choose **Check for Harnesses**.
+   When your local Hub lists the harness, choose **Sign In…**.
 2. Choose **New Bot**, pick its harness and describe its role.
 3. Write to it. For a shared goal, make a group with **New Group** and add the bots you want
    working together.
 
 To use a Noodle Hub or Server someone else runs, ask them for an invitation link, paste it under
-**Join a Hub** and choose **Join**.
+**Join a Hub** and choose **Join**. If you joined a remote Hub first, you can still choose
+**Set Up Noodle on This PC** from **Settings › Hub**. To connect another of your devices to
+this PC, choose **Pair Another Device…** under **Noodle Server on This PC**.
 
 The first time Noodle Server starts, Windows Firewall may ask whether to let it on your networks.
 Your own PC works either way. Allow it only if you want your other devices, such as Noodle on your

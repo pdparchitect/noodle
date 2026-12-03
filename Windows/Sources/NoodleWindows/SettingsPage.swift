@@ -5,11 +5,21 @@ import NoodleCore
 import WindowsFoundation
 import WinUI
 
-/// Settings, in the window beside the sidebar: Chat, General, Keyboard shortcuts, the Hubs this PC joined, with the
-/// person's picture, pairing another device and, for an admin, the Hub's people, and the harnesses each Hub lends.
+/// Settings pages in the window beside the conversation sidebar.
 @MainActor final class SettingsPage {
     let root: ScrollViewer
+    private enum Page: String, CaseIterable {
+        case general = "General"
+        case conversation = "Conversation"
+        case harness = "Harness"
+        case keybindings = "Keybindings"
+        case hub = "Hub"
+    }
+
     private let content: StackPanel
+    private var page: Page?
+    private var isSettingUp = false
+    private var isCheckingHarnesses = false
     private let hubs: HubSource
     private let over: UIElement
     private let pickPicture: () async -> URL?
@@ -38,15 +48,38 @@ import WinUI
         content = Xaml.find(root, "Content")
     }
 
-    /// Draws every section again, as they stand now.
     func show() {
         content.children.clear()
-        heading("Settings", style: "TitleTextBlockStyle")
-        chat()
-        general()
-        shortcuts()
-        thisPC()
-        hubSections()
+        guard let page else {
+            heading("Settings", style: "TitleTextBlockStyle")
+            for destination in Page.allCases {
+                let row = button(destination.rawValue) { [weak self] in self?.navigate(to: destination) }
+                row.horizontalAlignment = .stretch
+                row.horizontalContentAlignment = .left
+                row.minHeight = 48
+                content.children.append(row)
+            }
+            return
+        }
+
+        buttons([button("Back to Settings") { [weak self] in self?.navigate(to: nil) }])
+        heading(page.rawValue, style: "TitleTextBlockStyle")
+        switch page {
+        case .general: general()
+        case .conversation: chat()
+        case .harness: harnessSettings()
+        case .keybindings: shortcuts()
+        case .hub: hubSettings()
+        }
+    }
+
+    private func navigate(to page: Page?) {
+        self.page = page
+        show()
+        _ = try? root.changeView(nil, 0, nil)
+        if let first = content.children.getAt(page == nil ? 1 : 0) as? Button {
+            _ = try? first.focus(.programmatic)
+        }
     }
 
     // MARK: Pieces
@@ -76,11 +109,10 @@ import WinUI
     }
 
     private func buttons(_ list: [Button]) {
-        let row = StackPanel()
-        row.orientation = .horizontal
-        row.spacing = 8
-        for item in list { row.children.append(item) }
-        content.children.append(row)
+        for item in list {
+            item.horizontalAlignment = .left
+            content.children.append(item)
+        }
     }
 
     private func perform(_ work: @escaping @MainActor () async throws -> Void) async {
@@ -91,20 +123,22 @@ import WinUI
     // MARK: Sections
 
     private func chat() {
-        heading("Chat")
-        let sound = CheckBox()
-        sound.content = "Play a sound for new replies"
-        sound.isChecked = Self.playsReplySound
-        sound.checked.addHandler { _, _ in Self.playsReplySound = true }
-        sound.unchecked.addHandler { _, _ in Self.playsReplySound = false }
+        let sound = ToggleSwitch()
+        sound.header = "Play a sound for new replies"
+        sound.isOn = Self.playsReplySound
+        sound.toggled.addHandler { [weak sound] _, _ in
+            if let sound { Self.playsReplySound = sound.isOn }
+        }
         content.children.append(sound)
     }
 
     /// How groups that keep the default notify, on every Hub that knows Mentions Only.
     private func general() {
         let joined = hubs.hubs.chats.filter(\.notifiesMentions)
-        guard !joined.isEmpty else { return }
-        heading("General")
+        guard !joined.isEmpty else {
+            line("Group notification defaults are unavailable on your connected Hubs.", secondary: true)
+            return
+        }
         let box = ComboBox()
         box.header = "Groups notify"
         box.items.append("For All Messages")
@@ -121,7 +155,6 @@ import WinUI
     }
 
     private func shortcuts() {
-        heading("Keyboard Shortcuts")
         for shortcut in Shortcuts.offered {
             line("\(shortcut.title): \(Shortcuts.text(shortcut) ?? "None")")
         }
@@ -130,10 +163,8 @@ import WinUI
 
     // MARK: Noodle Server on this PC
 
-    /// The server the app set up here: whether it runs, starting it at sign-in, the harnesses it found, and finding
-    /// them again after one is installed.
+    /// The server the app set up here and its Windows startup setting.
     private func thisPC() {
-        guard LocalServer.isSetUp else { return }
         heading("Noodle Server on This PC")
         let status = Xaml.load("""
         <TextBlock xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Text="Checking…"
@@ -141,57 +172,97 @@ import WinUI
         """) as! TextBlock
         content.children.append(status)
         Task { @MainActor in status.text = await LocalServer.isRunning() ? "Running" : "Not running" }
-        let signIn = CheckBox()
-        signIn.content = "Start when you sign in to Windows"
-        signIn.isChecked = LocalServer.startsAtSignIn
-        signIn.checked.addHandler { _, _ in LocalServer.setStartsAtSignIn(true) }
-        signIn.unchecked.addHandler { _, _ in LocalServer.setStartsAtSignIn(false) }
-        content.children.append(signIn)
-        for harness in LocalServer.harnesses {
-            if harness.path != nil {
-                line("\(harness.name): installed")
-            } else if harness.provider == "claude-code" {
-                line("Claude Code: not installed. To install it, run in PowerShell: irm https://claude.ai/install.ps1 | iex", secondary: true)
-            } else {
-                line("\(harness.name): not installed. Install it with its own installer, then choose Find Harnesses.", secondary: true)
-            }
+        let signIn = ToggleSwitch()
+        signIn.header = "Start when you sign in to Windows"
+        signIn.isOn = LocalServer.startsAtSignIn
+        signIn.toggled.addHandler { [weak signIn] _, _ in
+            if let signIn { LocalServer.setStartsAtSignIn(signIn.isOn) }
         }
-        var actions = [button("Start") { [self] in await perform { try await LocalServer.ensureRunning() } }]
+        content.children.append(signIn)
+        buttons([button("Start") { [self] in await perform { try await LocalServer.ensureRunning() } }])
+    }
+
+    private func harnessSettings() {
+        if LocalServer.isSetUp { localHarnesses() }
+        for chats in hubs.hubs.chats { harnesses(chats) }
+    }
+
+    private func localHarnesses() {
+        heading("On This PC")
+        for harness in LocalServer.harnesses {
+            heading(harness.name, style: "BodyStrongTextBlockStyle")
+            line(harness.path == nil ? "Installation not found" : "Installed", secondary: true)
+        }
+        var actions = [button("Installation Guide") {
+            if let guide = URL(string: "https://github.com/pdparchitect/noodle/blob/main/Windows/README.md#get-started") {
+                Browser.open(guide)
+            }
+        }]
         if LocalServer.isAppsConfiguration {
-            actions.append(button("Find Harnesses") { [self] in
+            line("Noodle Server restarts if the available harnesses change.", secondary: true)
+            let check = button("Check for Harnesses") { [self] in
+                guard !isCheckingHarnesses else { return }
+                isCheckingHarnesses = true
+                show()
                 await perform {
-                    try LocalServer.writeConfiguration()
-                    LocalServer.stop()
-                    try await Task.sleep(for: .seconds(1))
-                    try await LocalServer.ensureRunning()
+                    defer { self.isCheckingHarnesses = false }
+                    try await LocalServer.refreshHarnesses()
                 }
-            })
+            }
+            check.isEnabled = !isCheckingHarnesses
+            actions.append(check)
         }
         buttons(actions)
     }
 
     // MARK: Hubs
 
-    private func hubSections() {
-        for chats in hubs.hubs.chats {
+    private func hubSettings() {
+        if let local = hubs.hubs.chats.first(where: { LocalServer.owns($0.pairing) }) {
+            thisPC()
+            hubDetails(local, isLocal: true)
+        } else if LocalServer.programs != nil {
+            heading("Noodle Server on This PC")
+            line("Run bots and harnesses on this PC and invite other devices to connect.", secondary: true)
+            let setup = button("Set Up Noodle on This PC") { [weak self] in await self?.setUpThisPC() }
+            setup.isEnabled = !isSettingUp
+            buttons([setup])
+        }
+
+        for chats in hubs.hubs.chats where !LocalServer.owns(chats.pairing) {
             heading(chats.hubName)
-            let status = chats.pairing.status
-            line([chats.isConnected ? "Connected" : "Not connected", status.map { "as \($0.userName) on the \($0.planName) plan" }]
-                .compactMap { $0 }.joined(separator: " "), secondary: true)
-            var actions = [button("Your Picture…") { [self] in await choosePicture(on: chats) }]
-            if chats.pairing.avatar?.image != nil || chats.pairing.avatar?.imageDigest != nil {
-                actions.append(button("Remove Picture") { [self] in await perform { try await chats.pairing.setAvatar(nil) } })
-            }
-            if status?.canPairDevices == true {
-                actions.append(button("Pair Another Device…") { [self] in await pair(on: chats) })
-            }
-            actions.append(button("Leave…") { [self] in await leave(chats) })
-            buttons(actions)
-            harnesses(chats)
-            if status?.isAdmin == true { people(chats) }
+            hubDetails(chats, isLocal: false)
         }
         heading("Join Another Hub")
         buttons([button("Join Hub…") { [self] in await join() }])
+    }
+
+    private func setUpThisPC() async {
+        guard !isSettingUp else { return }
+        isSettingUp = true
+        show()
+        await perform {
+            defer { self.isSettingUp = false }
+            try await LocalServer.setUp(joining: self.hubs)
+        }
+    }
+
+    private func hubDetails(_ chats: HubChats, isLocal: Bool) {
+        let status = chats.pairing.status
+        line([chats.isConnected ? "Connected" : "Not connected", status.map { "as \($0.userName) on the \($0.planName) plan" }]
+            .compactMap { $0 }.joined(separator: " "), secondary: true)
+        var actions = [button("Your Picture…") { [self] in await choosePicture(on: chats) }]
+        if chats.pairing.avatar?.image != nil || chats.pairing.avatar?.imageDigest != nil {
+            actions.append(button("Remove Picture") { [self] in await perform { try await chats.pairing.setAvatar(nil) } })
+        }
+        if status?.canPairDevices == true {
+            actions.append(button("Pair Another Device…") { [self] in await pair(on: chats) })
+        }
+        if !isLocal {
+            actions.append(button("Leave…") { [self] in await leave(chats) })
+        }
+        buttons(actions)
+        if status?.isAdmin == true { people(chats) }
     }
 
     private func choosePicture(on chats: HubChats) async {
@@ -261,13 +332,17 @@ import WinUI
     /// What the Hub lends the person, and how to sign one in: here, on the PC that runs the Hub, or there.
     private func harnesses(_ chats: HubChats) {
         let lent = chats.pairing.status?.harnesses ?? []
-        guard !lent.isEmpty else { return }
-        heading("Harnesses", style: "BodyStrongTextBlockStyle")
+        heading(chats.hubName)
+        guard !lent.isEmpty else {
+            line(chats.isConnected ? "No harnesses available for your plan." : "Hub disconnected.", secondary: true)
+            return
+        }
         let local = HarnessLogin.isLocal(chats.pairing)
         for harness in lent {
             let login = harness.profileName.map { "\(harness.provider)/\($0)" } ?? harness.provider
             let name = harness.profileName.map { "\(harness.providerName) (\($0))" } ?? harness.providerName
-            line("\(name): \(harness.models.count == 1 ? "1 model" : "\(harness.models.count) models")")
+            heading(name, style: "BodyStrongTextBlockStyle")
+            line(harness.models.count == 1 ? "1 model" : "\(harness.models.count) models", secondary: true)
             if local, let noodlectl = HarnessLogin.noodlectl {
                 buttons([button("Sign In…") { HarnessLogin.run(noodlectl, login: login) }])
             } else {

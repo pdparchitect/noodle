@@ -1,4 +1,5 @@
 import Foundation
+import HubLink
 import ProductIdentity
 import WinSDK
 
@@ -36,6 +37,15 @@ enum LocalServer {
 
     private static var setUpMark: URL { folder.deletingLastPathComponent().appendingPathComponent("Noodle/Runs Noodle Server") }
 
+    /// The pairing created by Set Up Noodle on This PC. Older setups kept an empty marker and a loopback route.
+    @MainActor static func owns(_ pairing: HubPairing) -> Bool {
+        guard isSetUp, let hub = pairing.hub else { return false }
+        if let key = try? Data(contentsOf: setUpMark), !key.isEmpty {
+            return hub.key.x963 == key
+        }
+        return hub.deviceEndpoints.contains { $0.host == "127.0.0.1" || $0.host == "::1" }
+    }
+
     // MARK: Programs
 
     /// noodled and noodlectl: beside the app, as the download has them, else where Noodle Server's README installs them.
@@ -62,22 +72,44 @@ enum LocalServer {
         let path: String?
     }
 
-    /// Claude Code and Codex, each where its own installer puts it or on the PATH.
+    /// Claude Code and Codex, including PATH changes from installers run after Noodle opened.
     static var harnesses: [Harness] {
         let environment = ProcessInfo.processInfo.environment
-        let home = environment["USERPROFILE"].map { URL(fileURLWithPath: $0, isDirectory: true) }
-        func find(_ program: String, besides: [URL]) -> String? {
-            let path = (environment["PATH"] ?? environment["Path"] ?? "").split(separator: ";").map { URL(fileURLWithPath: String($0)) }
-            return (besides + path).map { $0.appendingPathComponent(program) }
+        let paths = [environment["PATH"] ?? environment["Path"],
+                     registeredPath(HKEY_CURRENT_USER, under: "Environment"),
+                     registeredPath(HKEY_LOCAL_MACHINE, under: #"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"#)]
+        let search = paths.compactMap { $0 }.flatMap { $0.split(separator: ";") }.compactMap { entry -> URL? in
+            let folder = entry.trimmingCharacters(in: .whitespacesAndNewlines)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+            return folder.isEmpty ? nil : URL(fileURLWithPath: folder, isDirectory: true)
+        }
+        let local = environment["USERPROFILE"].map {
+            [URL(fileURLWithPath: $0, isDirectory: true).appendingPathComponent(".local/bin", isDirectory: true)]
+        } ?? []
+        let folders = local + search
+        func find(_ program: String) -> String? {
+            folders.lazy.map { $0.appendingPathComponent(program) }
                 .first { FileManager.default.isExecutableFile(atPath: $0.path) }?.path
         }
-        let local = home.map { [$0.appendingPathComponent(".local/bin", isDirectory: true)] } ?? []
-        return [Harness(name: "Claude Code", provider: "claude-code", path: find("claude.exe", besides: local)),
-                Harness(name: "Codex", provider: "codex", path: find("codex.exe", besides: local))]
+        return [Harness(name: "Claude Code", provider: "claude-code", path: find("claude.exe")),
+                Harness(name: "Codex", provider: "codex", path: find("codex.exe"))]
+    }
+
+    /// Windows normally gives an app a snapshot of PATH at launch. Read installer updates from the registry.
+    private static func registeredPath(_ hive: HKEY?, under subkey: String) -> String? {
+        let key = subkey.wide, name = "Path".wide
+        let types = DWORD(RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ)
+        var size: DWORD = 0
+        guard RegGetValueW(hive, key, name, types, nil, nil, &size) == ERROR_SUCCESS, size > 0 else { return nil }
+        var buffer = [WCHAR](repeating: 0, count: Int(size) / MemoryLayout<WCHAR>.stride)
+        return buffer.withUnsafeMutableBufferPointer { value in
+            guard RegGetValueW(hive, key, name, types, nil, value.baseAddress, &size) == ERROR_SUCCESS else { return nil }
+            return String(decoding: value.prefix { $0 != 0 }, as: UTF16.self)
+        }
     }
 
     /// The configuration the app writes: this PC's name, the harnesses found, and the Default plan lending them.
-    static func writeConfiguration() throws {
+    private static func generatedConfiguration() -> String {
         let found = harnesses.filter { $0.path != nil }
         let name = (ProcessInfo.processInfo.environment["COMPUTERNAME"] ?? "This PC").replacingOccurrences(of: "\"", with: "")
         var lines = [marker, "# Noodle sets it up and finds harnesses again from Settings; to manage it yourself, delete this line.",
@@ -87,8 +119,30 @@ enum LocalServer {
             for harness in found { lines.append("  \(harness.provider): '\(harness.path!.replacingOccurrences(of: "'", with: "''"))'") }
             lines += ["plans:", "  Default:", "    harnesses: [\(found.map(\.provider).joined(separator: ", "))]"]
         }
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try (lines.joined(separator: "\r\n") + "\r\n").write(to: configuration, atomically: true, encoding: .utf8)
+        return lines.joined(separator: "\r\n") + "\r\n"
+    }
+
+    static func refreshHarnesses() async throws {
+        guard let programs else { throw ServerError("Noodle Server is not beside Noodle. Download Noodle again.") }
+        let previous = try String(contentsOf: configuration, encoding: .utf8)
+        guard previous.hasPrefix(marker) else { throw ServerError("This Server's configuration is managed outside Noodle.") }
+        let updated = generatedConfiguration()
+        if previous != updated {
+            let stopped = await run(programs.noodlectl, ["--config", configuration.path, "stop", "--json"])
+            guard stopped.status == 0 || stopped.status == 69 else {
+                throw ServerError(problem(stopped.output) ?? "Noodle could not stop its local Server.")
+            }
+            do {
+                guard try String(contentsOf: configuration, encoding: .utf8) == previous else {
+                    throw ServerError("The Server configuration changed while Noodle was checking for harnesses.")
+                }
+                try updated.write(to: configuration, atomically: true, encoding: .utf8)
+            } catch {
+                try? await ensureRunning()
+                throw error
+            }
+        }
+        try await ensureRunning()
     }
 
     /// Whether the configuration is the app's own, which Find Harnesses may write again.
@@ -114,24 +168,6 @@ enum LocalServer {
         log.notice("Started Noodle Server on this PC")
     }
 
-    /// Ends noodled, to start it again with a new configuration. It has no command of its own to stop.
-    static func stop() {
-        let snapshot = CreateToolhelp32Snapshot(DWORD(TH32CS_SNAPPROCESS), 0)
-        guard snapshot != INVALID_HANDLE_VALUE else { return }
-        defer { CloseHandle(snapshot) }
-        var entry = PROCESSENTRY32W()
-        entry.dwSize = DWORD(MemoryLayout<PROCESSENTRY32W>.size)
-        var more = Process32FirstW(snapshot, &entry)
-        while more {
-            let name = withUnsafeBytes(of: entry.szExeFile) { String(decoding: $0.bindMemory(to: UInt16.self).prefix { $0 != 0 }, as: UTF16.self) }
-            if name.lowercased() == "noodled.exe", let process = OpenProcess(DWORD(PROCESS_TERMINATE), false, entry.th32ProcessID) {
-                TerminateProcess(process, 0)
-                CloseHandle(process)
-            }
-            more = Process32NextW(snapshot, &entry)
-        }
-    }
-
     /// Starts noodled unless it answers already, then waits until it does.
     static func ensureRunning(timeout: TimeInterval = 30) async throws {
         if await isRunning() { return }
@@ -150,8 +186,11 @@ enum LocalServer {
     /// one, starts it, adds the Windows user as its admin, and pairs this PC over loopback.
     static func setUp(joining hubs: HubSource) async throws {
         guard let programs else { throw ServerError("Noodle Server is not beside Noodle. Download Noodle again.") }
-        if !FileManager.default.fileExists(atPath: configuration.path) { try writeConfiguration() }
-        isSetUp = true
+        if !FileManager.default.fileExists(atPath: configuration.path) {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try generatedConfiguration().write(to: configuration, atomically: true, encoding: .utf8)
+        }
+        if !isSetUp { isSetUp = true }
         try await ensureRunning()
         let person = ProcessInfo.processInfo.environment["USERNAME"].flatMap { $0.isEmpty ? nil : $0 } ?? "Me"
         let added = await run(programs.noodlectl, ["user", "add", person, "--admin", "--json"])
@@ -159,7 +198,9 @@ enum LocalServer {
         let invited = await run(programs.noodlectl, ["user", "invite", person, "--json"])
         guard invited.status == 0, let link = (try? JSONSerialization.jsonObject(with: Data(invited.output.utf8)) as? [String: Any])?["link"] as? String
         else { throw ServerError(problem(invited.output) ?? "Noodle Server made no invitation.") }
+        let hubKey = try LinkInvitation(text: link).hubKey.x963
         if let error = await hubs.join(link) { throw ServerError(error) }
+        try hubKey.write(to: setUpMark, options: .atomic)
         setStartsAtSignIn(true)
     }
 

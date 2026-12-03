@@ -105,8 +105,10 @@ import ProductIdentity
         return nil
     }
 
-    /// The Hub new bots and groups go to: the one on screen's, else the first joined.
-    var chatsForNew: HubChats? { shown.flatMap(row)?.chats ?? hubs.chats.first }
+    /// Make bots and groups where the selected chat runs, or on this PC when there is no chat selected.
+    var chatsForNew: HubChats? {
+        shown.flatMap(row)?.chats ?? hubs.chats.first { LocalServer.owns($0.pairing) } ?? hubs.chats.first
+    }
 
     /// The bots and groups whose name, description or members say what was typed, bots first.
     func sections(matching text: String) -> [ChatSection] {

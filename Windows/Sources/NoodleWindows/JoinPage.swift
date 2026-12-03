@@ -75,22 +75,25 @@ import WinUI
     private static let layout = """
     <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
           xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Padding="24">
-      <StackPanel MaxWidth="460" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12">
-        <TextBlock Text="Welcome to Noodle" Style="{StaticResource TitleTextBlockStyle}"/>
-        <StackPanel x:Name="ThisPC" Spacing="12">
+      <ScrollViewer HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
+                    VerticalContentAlignment="Center">
+        <StackPanel MaxWidth="460" HorizontalAlignment="Center" Spacing="12">
+          <TextBlock Text="Welcome to Noodle" Style="{StaticResource TitleTextBlockStyle}"/>
+          <StackPanel x:Name="ThisPC" Spacing="12">
+            <TextBlock TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                       Text="Your bots run on a Noodle Hub. Noodle can run one on this PC for you, and keep it running while you're signed in."/>
+            <Button x:Name="SetUp" Content="Set Up Noodle on This PC" Style="{StaticResource AccentButtonStyle}" MinWidth="96"/>
+            <TextBlock Text="Join a Hub" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,12,0,0"/>
+          </StackPanel>
           <TextBlock TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                     Text="Your bots run on a Noodle Hub. Noodle can run one on this PC for you, and keep it running while you're signed in."/>
-          <Button x:Name="SetUp" Content="Set Up Noodle on This PC" Style="{StaticResource AccentButtonStyle}" MinWidth="96"/>
-          <TextBlock Text="Join a Hub" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,12,0,0"/>
+                     Text="To use a Hub someone else runs, paste the invitation link they sent you."/>
+          <TextBox x:Name="Invitation" PlaceholderText="Invitation link" TextWrapping="Wrap" MaxHeight="120"
+                   AutomationProperties.Name="Invitation link"/>
+          <Button x:Name="Join" Content="Join" IsEnabled="False" MinWidth="96"/>
+          <TextBlock x:Name="Problem" TextWrapping="Wrap" Visibility="Collapsed" IsTextSelectionEnabled="True"
+                     Foreground="{ThemeResource SystemFillColorCriticalBrush}"/>
         </StackPanel>
-        <TextBlock TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                   Text="To use a Hub someone else runs, paste the invitation link they sent you."/>
-        <TextBox x:Name="Invitation" PlaceholderText="Invitation link" TextWrapping="Wrap" MaxHeight="120"
-                 AutomationProperties.Name="Invitation link"/>
-        <Button x:Name="Join" Content="Join" IsEnabled="False" MinWidth="96"/>
-        <TextBlock x:Name="Problem" TextWrapping="Wrap" Visibility="Collapsed" IsTextSelectionEnabled="True"
-                   Foreground="{ThemeResource SystemFillColorCriticalBrush}"/>
-      </StackPanel>
+      </ScrollViewer>
     </Grid>
     """
 }
