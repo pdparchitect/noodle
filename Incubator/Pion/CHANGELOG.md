@@ -17,6 +17,8 @@
 
 ### Fixed
 
+- Agents see each investigation's folders and Library items in separate sections, with its conversation identity and the description for each assignment.
+
 - Provider guides explain approved temporary access, optional token-creation permissions, account and scope limits, and which adapter safeguards do not apply to direct calls.
 
 - AWS resource discovery accepts empty responses when AWS omits an optional list, and reports unavailable configuration details without treating the response as malformed.

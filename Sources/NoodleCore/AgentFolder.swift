@@ -5,20 +5,26 @@ import ProductIdentity
 /// agent.json. Agent Host rereads and revalidates the list before every
 /// restricted launch; the XPC caller still cannot pass a path.
 public struct AgentFolder: Codable, Hashable, Sendable, Identifiable {
+    /// Presentation in agent instructions; access is still controlled by `writable` and the sandbox.
+    public enum Kind: String, Codable, Sendable { case folder, library }
+
     public var path: String
     public var writable: Bool
     /// What the folder is for, in the user's words. Rendered beside the path
     /// in the generated AGENTS.md.
     public var description: String?
+    /// Nil is an ordinary folder, including assignments saved before kinds were available.
+    public var kind: Kind?
     public var id: String { path }
 
     public static let limit = 16
     public static let descriptionLimit = 500
 
-    public init(path: String, writable: Bool = true, description: String? = nil) {
+    public init(path: String, writable: Bool = true, description: String? = nil, kind: Kind? = nil) {
         self.path = path
         self.writable = writable
         self.description = description
+        self.kind = kind
     }
 
     public var name: String { URL(fileURLWithPath: path).lastPathComponent }
@@ -57,7 +63,8 @@ public struct AgentFolder: Codable, Hashable, Sendable, Identifiable {
             guard description.count <= descriptionLimit else {
                 throw AgentStorageError("A shared folder's description can have at most \(descriptionLimit) characters.")
             }
-            result.append(AgentFolder(path: path, writable: folder.writable, description: description.isEmpty ? nil : description))
+            result.append(AgentFolder(path: path, writable: folder.writable, description: description.isEmpty ? nil : description,
+                                      kind: folder.kind))
         }
         result = merged(result)
         if let limit, result.count > limit { throw AgentStorageError("At most \(limit) folders can be shared.") }
@@ -72,6 +79,7 @@ public struct AgentFolder: Codable, Hashable, Sendable, Identifiable {
             if let index = result.firstIndex(where: { $0.path == folder.path }) {
                 result[index].writable = result[index].writable || folder.writable
                 result[index].description = result[index].description ?? folder.description
+                if folder.kind == .library { result[index].kind = .library }
             } else {
                 result.append(folder)
             }
@@ -99,14 +107,37 @@ public struct AgentFolder: Codable, Hashable, Sendable, Identifiable {
     }
 
     static func instructions(_ folders: [AgentFolder], groups: [BotConversation] = []) -> String {
-        let shared = merged(folders + groups.flatMap(\.sharedFolders))
-        guard !shared.isEmpty else { return "" }
-        let entries = shared.map { folder in
-            let names = groups.filter { $0.sharedFolders.contains { $0.path == folder.path } }.map { "“\($0.displayName)”" }
-            let source = names.isEmpty ? "" : ", shared by group\(names.count == 1 ? "" : "s") " + names.joined(separator: ", ")
-            return "- `\(folder.path)` (\(folder.writable ? "read and write" : "read only")\(source))" + (folder.description.map { ": \($0)" } ?? "")
-        }.joined(separator: "\n")
-        return "\n## Shared folders\n\nThe user shared these folders outside your workspace; a note after a path is the user's description of that folder. A folder shared by a group is meant for that group's work, though you can reach it from every conversation. Reach them by absolute path; your workspace stays the working directory. In restricted mode every other location outside the workspace remains unavailable, and a folder that is missing or disconnected is not shared until the bot restarts.\n\n" + entries + "\n"
+        // Render the assignments, not the merged sandbox grants: the same path can have a different
+        // purpose in each group. Conversation IDs disambiguate groups with the same display name.
+        func section(_ heading: String, _ entries: [AgentFolder]) -> String {
+            var lines = ["### \(heading)"]
+            for (title, isLibrary) in [("Folders", false), ("Library", true)] {
+                let matching = entries.filter { ($0.kind == .library) == isLibrary }
+                guard !matching.isEmpty else { continue }
+                lines.append("\n#### \(title)")
+                lines += matching.map { folder in
+                    "- `\(folder.path)` (\(folder.writable ? "read and write" : "read only"))"
+                        + (folder.description.map { ": \($0)" } ?? "")
+                }
+            }
+            return lines.joined(separator: "\n")
+        }
+
+        var sections: [String] = []
+        if !folders.isEmpty { sections.append(section("Direct assignments", folders)) }
+        for group in groups where !group.sharedFolders.isEmpty {
+            sections.append(section("Group: “\(group.displayName)” (`\(group.id.uuidString.lowercased())`)", group.sharedFolders))
+        }
+        guard !sections.isEmpty else { return "" }
+        return """
+
+        ## Shared folders
+
+        The user assigned these folders outside your workspace. Use absolute paths; your workspace stays the working directory. Direct assignments apply across your conversations. For group work, match the current conversation ID to its group heading and use that group's assignments together with your direct assignments. Keep each group's work and Library material in its own conversation unless the user asks you to share it. A path can appear under several assignments with different descriptions; follow the description and access listed for the current assignment. The sandbox combines access from all assignments, so another assignment may grant wider access to the same path. In restricted mode other locations outside your workspace remain unavailable, and missing or disconnected folders are unavailable until the bot restarts.
+
+        \(sections.joined(separator: "\n\n"))
+
+        """
     }
 
     // Case-insensitive on purpose: APFS usually is, and a false match only

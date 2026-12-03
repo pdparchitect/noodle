@@ -118,12 +118,12 @@ import XCTest
         XCTAssertEqual(launches(f.a), before.0 + 1)
         XCTAssertEqual(launches(f.b), before.1 + 1)
         let instructions = f.repository.directory(for: f.b).appendingPathComponent("AGENTS.md")
-        XCTAssertTrue(try String(contentsOf: instructions, encoding: .utf8).contains("shared by group “Renamed”"))
+        XCTAssertTrue(try String(contentsOf: instructions, encoding: .utf8).contains("### Group: “Renamed” (`\(group.id.uuidString.lowercased())`)"))
 
         XCTAssertTrue(f.store.updateGroup(try saved(), named: "Renamed", publicDescription: "Shared research", participantIDs: [f.a.id]))
         XCTAssertEqual(launches(f.a), before.0 + 1, "Ada keeps the same folders")
         XCTAssertEqual(launches(f.b), before.1 + 2)
-        XCTAssertFalse(try String(contentsOf: instructions, encoding: .utf8).contains("shared by group"))
+        XCTAssertFalse(try String(contentsOf: instructions, encoding: .utf8).contains("### Group:"))
         XCTAssertTrue(f.store.setArchived(true, conversationID: group.id))
         XCTAssertEqual(launches(f.a), before.0 + 2)
     }

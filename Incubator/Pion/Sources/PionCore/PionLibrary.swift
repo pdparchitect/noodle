@@ -32,7 +32,8 @@ public struct PionLibrary: Sendable {
 
         public var folder: AgentFolder {
             AgentFolder(path: path, writable: false,
-                        description: "Library: \(item.title). \(item.summary) Start with GUIDE.md; use for this investigation within its objective and granted permissions.")
+                        description: "Library: \(item.title). \(item.summary) Start with GUIDE.md; use for this investigation within its objective and granted permissions.",
+                        kind: .library)
         }
     }
 

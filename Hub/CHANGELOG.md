@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Agent instructions group shared folders by conversation and preserve each team's description when several teams share a path.
+
 ## [0.65.1] - 2026-12-03
 
 ### Fixed

@@ -30,6 +30,9 @@ import XCTest
         let instructions = try String(contentsOf: model.repository.directory(for: agent).appendingPathComponent("AGENTS.md"), encoding: .utf8)
         XCTAssertTrue(instructions.contains(attachments[0].path))
         XCTAssertTrue(instructions.contains("GUIDE.md"))
+        XCTAssertTrue(instructions.contains("(`\(investigation.id.uuidString.lowercased())`)"))
+        XCTAssertTrue(instructions.contains("#### Folders\n"))
+        XCTAssertTrue(instructions.contains("#### Library\n"))
         try assertReadableButNotWritable(attachments[0], agent: agent, grants: grants)
 
         let relaunched = PionModel(root: model.repository.rootURL, messenger: nil, isScripted: true)

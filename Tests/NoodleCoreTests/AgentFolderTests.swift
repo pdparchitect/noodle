@@ -27,6 +27,53 @@ final class AgentFolderTests: XCTestCase {
         return AgentFolder(path: url.path, writable: writable)
     }
 
+    func testInstructionsKeepDirectAndGroupAssignmentsAndLibraryItemsSeparate() throws {
+        var personal = try folder("Shared", writable: false)
+        personal.description = "Personal use."
+        var design = personal
+        design.writable = true
+        design.description = "Design work."
+        var audit = personal
+        audit.description = "Audit evidence."
+        let reference = try folder("Library", writable: false)
+        let encoded = try JSONSerialization.data(withJSONObject: ["path": reference.path, "writable": false,
+            "description": "Read GUIDE.md first.", "kind": "library"])
+        let library = try JSONDecoder().decode(AgentFolder.self, from: encoded)
+        let first = BotConversation(displayName: "Review", kind: .group, participantIDs: [], folders: [design, library])
+        let second = BotConversation(displayName: "Review", kind: .group, participantIDs: [], folders: [audit, library])
+        let instructions = AgentFolder.instructions([personal], groups: [first, second])
+        let sections = instructions.components(separatedBy: "\n### ")
+        let direct = try XCTUnwrap(sections.first { $0.hasPrefix("Direct assignments\n") })
+        let firstGroup = try XCTUnwrap(sections.first { $0.hasPrefix("Group: “Review” (`\(first.id.uuidString.lowercased())`)\n") })
+        let secondGroup = try XCTUnwrap(sections.first { $0.hasPrefix("Group: “Review” (`\(second.id.uuidString.lowercased())`)\n") })
+        XCTAssertTrue(direct.contains("Personal use."))
+        XCTAssertFalse(direct.contains("Design work."))
+        XCTAssertTrue(firstGroup.contains("Design work."))
+        XCTAssertFalse(firstGroup.contains("Audit evidence."))
+        XCTAssertTrue(secondGroup.contains("Audit evidence."))
+        for section in [firstGroup, secondGroup] {
+            XCTAssertTrue(section.contains("#### Folders\n"))
+            XCTAssertTrue(section.contains("#### Library\n- `\(library.path)` (read only): Read GUIDE.md first."))
+        }
+        XCTAssertTrue(instructions.contains("current conversation ID"))
+        XCTAssertTrue(instructions.contains("access from all assignments"))
+        XCTAssertEqual(AgentFolder.merged([personal, design, audit, library]).filter { $0.path == personal.path }.map(\.writable), [true])
+    }
+
+    func testFolderKindSurvivesValidationAndPrivateStorage() throws {
+        let reference = try folder("Reference", writable: false)
+        let data = try JSONSerialization.data(withJSONObject: ["path": reference.path, "writable": false, "kind": "library"])
+        let library = try JSONDecoder().decode(AgentFolder.self, from: data)
+        let agent = try repository.createAgent(named: "Library Bot").agent
+        try repository.updateAgentFolders(agent, folders: [library])
+        let saved = try XCTUnwrap(repository.loadAgentFolders(agent).first)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(saved)) as? [String: Any])
+        XCTAssertEqual(object["kind"] as? String, "library")
+        try repository.synchronizeAgentWorkspace(agent)
+        let instructions = try String(contentsOf: repository.directory(for: agent).appendingPathComponent("AGENTS.md"), encoding: .utf8)
+        XCTAssertTrue(instructions.contains("### Direct assignments\n\n#### Library\n"))
+    }
+
     func testFoldersAreStoredPrivatelyAndListedInGeneratedInstructions() throws {
         let agent = try repository.createAgent(named: "Folder Bot").agent
         let instructions = repository.directory(for: agent).appendingPathComponent("AGENTS.md")
@@ -123,8 +170,10 @@ final class AgentFolderTests: XCTestCase {
         XCTAssertEqual(try granted(alan), [])
         XCTAssertEqual(try repository.loadAgentFolders(ada), [readOnlyProject], "Group folders never join the bot's own list")
         let instructions = try String(contentsOf: repository.directory(for: ada).appendingPathComponent("AGENTS.md"), encoding: .utf8)
-        XCTAssertTrue(instructions.contains("- `\(project.path)` (read and write, shared by group “Design”): Ada's own copy\n"))
-        XCTAssertTrue(instructions.contains("- `\(reference.path)` (read only, shared by group “Design”)\n"))
+        XCTAssertTrue(instructions.contains("### Direct assignments\n\n#### Folders\n- `\(project.path)` (read only): Ada's own copy\n"))
+        XCTAssertTrue(instructions.contains("### Group: “Design” (`\(group.id.uuidString.lowercased())`)"))
+        XCTAssertTrue(instructions.contains("- `\(project.path)` (read and write)\n"))
+        XCTAssertTrue(instructions.contains("- `\(reference.path)` (read only)\n"))
         XCTAssertFalse(instructions.contains(old.path))
 
         _ = try repository.updateGroup(conversationID: group.id, named: "Design", publicDescription: nil,

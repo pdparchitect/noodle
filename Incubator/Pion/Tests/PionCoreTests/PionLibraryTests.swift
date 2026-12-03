@@ -33,6 +33,8 @@ final class PionLibraryTests: XCTestCase {
         XCTAssertEqual(attachments.count, library.items.count)
         for attachment in attachments {
             XCTAssertFalse(attachment.folder.writable)
+            let metadata = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(attachment.folder)) as? [String: Any])
+            XCTAssertEqual(metadata["kind"] as? String, "library")
             XCTAssertLessThanOrEqual(attachment.folder.description?.count ?? 0, AgentFolder.descriptionLimit)
             let folder = URL(fileURLWithPath: attachment.path)
             XCTAssertFalse(try String(contentsOf: folder.appendingPathComponent("GUIDE.md"), encoding: .utf8).isEmpty)

@@ -6,6 +6,10 @@
 
 - Linux guidance for hosting several independent Hubs on one machine under separate accounts, with separate services, data, ports and sign-ins, and limits sized for the shared machine.
 
+### Changed
+
+- Agent instructions group shared folders by conversation and preserve each team's description when several teams share a path.
+
 ## [0.10.0] - 2026-12-03
 
 ### Added

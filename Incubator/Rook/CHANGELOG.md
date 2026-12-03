@@ -4,6 +4,8 @@
 
 ### Changed
 
+- Agent instructions group shared folders by conversation and preserve each team's description when several teams share a path.
+
 - Refresh README screenshots and highlight Kali and SSH computers, mission scope, network logs and AI choices.
 
 ## [0.11.0] - 2026-12-03

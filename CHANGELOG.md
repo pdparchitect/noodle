@@ -14,6 +14,8 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- Agent instructions separate direct folder assignments from each group's folders and Library items, preserving each assignment's description when a path is shared by several teams.
+
 - Tool guidance describes CLI provider operations and JSON results without presenting native adapters as MCP servers or directing agents to configure their harness.
 
 - Usage loads faster when filtering a long history to one bot.
