@@ -31,7 +31,8 @@ done
 ## Release
 
 Pion's release workflow builds and tests both images for the same version as the app.
-The signed app uses the two versioned image tags. Its download and update feed are
+Local builds use Pion’s `latest` image tags once they have been published.
+The signed release app uses the two versioned image tags. Its download and update feed are
 published only after both tags pass an anonymous registry check.
 
 On the first release, GitHub Container Registry creates new packages as private.
