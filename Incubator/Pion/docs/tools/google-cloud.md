@@ -200,7 +200,12 @@ What Google records, and for how long, decides what any tool can find.
 **Resources, keys and history**
 
 - `find-resources`: resources of given types, by name, creation time and
-  location, such as VMs made lately in an unusual region.
+  location, such as VMs made lately in an unusual region. Includes resource
+  properties such as network interfaces, addresses and service endpoints where
+  Cloud Asset supplies them. For a full inventory, ask the agent to collect
+  pages of up to 100 assets and continue until no next page remains, even when
+  a page has no match for a filter. Cloud Asset may lag the live service;
+  discovered addresses do not establish that a service is reachable.
 - `sa-keys`: service account keys, newest first, flagging user-managed keys,
   which work from anywhere until deleted, uploaded keys and keys made lately.
 - `public-resources`: what anyone on the internet (`allUsers`) or any Google

@@ -834,7 +834,9 @@ final class AWSInvestigationTests: XCTestCase {
             XCTAssertTrue(actions.contains(needed), needed)
         }
         let reads = ["List", "Get", "Describe", "Simulate", "StartQuery", "GenerateCredentialReport"]
-        for action in actions { XCTAssertTrue(reads.contains { action.split(separator: ":").last!.hasPrefix($0) }, action) }
+        for action in actions {
+            XCTAssertTrue(action == "config:BatchGetResourceConfig" || reads.contains { action.split(separator: ":").last!.hasPrefix($0) }, action)
+        }
         XCTAssertTrue(AWS.setup[1].contains("config:GetResourceConfigHistory"))
     }
 }

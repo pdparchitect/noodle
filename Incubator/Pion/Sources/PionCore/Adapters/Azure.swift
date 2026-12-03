@@ -21,7 +21,11 @@ public enum Azure {
         Use Microsoft Azure Detection to investigate a subscription: activity-log searches its activity log by time, caller, \
         resource group, resource, resource provider, correlation ID, operation and outcome, with each event's caller IP, \
         claims and the permission it used; defender-alerts lists Microsoft Defender for Cloud alerts; resource-graph runs \
-        KQL over its resources; role-assignments says who holds which role where, including roles eligible through \
+        KQL over its resources, keeping nested properties intact in structured results. Discover hosts and managed \
+        endpoints by projecting id, type, name and properties and joining NIC and public-IP resources as needed. \
+        For complete inventory, set pageSize to at most 100 and continue with nextPageToken as pageToken using the \
+        same query and subscription; order by id for stable pages. Addresses do not prove reachability or a listening \
+        service. role-assignments says who holds which role where, including roles eligible through \
         Privileged Identity Management; deny-assignments lists what is denied to whom. Keep queries narrow, with a time \
         filter and a row limit. The alert watch checks every five minutes and wakes you with a note naming \
         security-events, which reads what it reads for the note's window: open high-severity Defender for Cloud alerts, \
@@ -448,11 +452,15 @@ extension Azure {
     }
 
     struct ResourceGraph: ServiceOperation {
-        struct Input: Decodable, Sendable { let query: String }
+        struct Input: Decodable, Sendable { let query: String; let pageToken: String?; let pageSize: Int? }
         static let name = "resource-graph"
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "Run a KQL query over the subscription's resources and return its columns and rows, saying when more matched than were read. Read-only."
-        static let input = JSONSchema.object(["query": .string("The KQL query. End with take or summarize to keep results small.")], required: ["query"])
+        static let input = JSONSchema.object([
+            "query": .string("The KQL query. Project id and properties to retain resource identity and network, endpoint or policy details. Use a stable order when paging."),
+            "pageSize": .integer("Read one resumable page of 1–100 rows. Without this or pageToken, searches as before and keeps at most 100 rows.", minimum: 1, maximum: 100),
+            "pageToken": .string("The nextPageToken from the preceding page. Keep the query and subscription unchanged."),
+        ], required: ["query"])
 
         struct Options: Encodable {
             let resultFormat = "table"; let top: Int; let skipToken: String?
@@ -469,11 +477,14 @@ extension Azure {
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
             let subscription = try Azure.subscription(service)
             let query = try ServiceInput.query(input.query)
-            var columns: [String] = [], rows: [[CellValue]] = [], token: String?, pages = 0, total: Int?, truncated = false
+            let paged = input.pageSize != nil || input.pageToken != nil
+            let pageSize = input.pageSize ?? 100
+            guard (1...100).contains(pageSize) else { throw ServiceError.input("Read between 1 and 100 rows per page.") }
+            var columns: [String] = [], rows: [[CellValue]] = [], token = input.pageToken, pages = 0, total: Int?, truncated = false
             repeat {
                 let answer = try await Azure.read(.graph) {
                     try await service.post(["providers", "Microsoft.ResourceGraph", "resources"],
-                                           body: Body(subscriptions: [subscription], query: query, options: Options(top: 1000, skipToken: token)),
+                                           body: Body(subscriptions: [subscription], query: query, options: Options(top: paged ? pageSize : 1000, skipToken: token)),
                                            query: ["api-version": Azure.graphVersion], as: Answer.self)
                 }
                 pages += 1
@@ -482,15 +493,22 @@ extension Azure {
                 total = answer.totalRecords ?? total
                 truncated = truncated || answer.resultTruncated?.lowercased() == "true"
                 token = answer.skipToken.flatMap { $0.isEmpty ? nil : $0 }
-            } while token != nil && rows.count < Azure.graphRows && pages < Azure.graphPages
+            } while !paged && token != nil && rows.count < Azure.graphRows && pages < Azure.graphPages
             var notice = ""
             if let total, total > rows.count {
-                notice += "\nResource Graph matched \(total) rows; \(rows.count) were read. Summarize, filter or project fewer rows to see the rest."
+                notice += paged ? "\nResource Graph matched \(total) rows; \(rows.count) are on this page."
+                    : "\nResource Graph matched \(total) rows; \(rows.count) were read. Summarize, filter or project fewer rows to see the rest."
             } else if token != nil {
                 notice += "\nMore rows remain than the \(rows.count) read. Summarize, filter or project fewer rows to see the rest."
             }
-            if truncated { notice += "\nAzure cut the result short and could not page it, so rows past those returned are missing: order the query and use take, or summarize." }
-            return try ServiceTable(columns: columns, rows: rows).result().adding(notice)
+            if truncated && token == nil { notice += "\nAzure cut the result short and could not page it, so rows past those returned are missing: order the query and use take, or summarize." }
+            if token != nil && rows.count <= 100 { notice += "\nContinue with nextPageToken and the same query, subscription and pageSize." }
+            if rows.count > 100 { notice += "\nOnly the first 100 rows are kept. Run again with pageSize to collect every page without skipping rows." }
+            // On a resumed page totalRecords still counts the whole query, not just the remaining rows.
+            let complete = token == nil && !truncated && rows.count <= 100
+                && (input.pageToken != nil || (total.map { $0 <= rows.count } ?? true))
+            return try ServiceTable(columns: columns, rows: rows)
+                .result(nextPageToken: rows.count <= 100 ? token : nil, complete: complete).adding(notice)
         }
     }
 

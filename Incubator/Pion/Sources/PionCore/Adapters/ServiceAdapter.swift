@@ -185,9 +185,9 @@ public enum ServiceError: LocalizedError, Equatable, Sendable {
 }
 
 /// One cell of a query's results, as services return it: text, a number, true or false, a list of texts, or
-/// something nested, kept as a marker.
-public enum CellValue: Codable, Sendable {
-    case text(String), number(Double), flag(Bool), list([String]), none, other
+/// nested JSON. Nested values stay intact in structured results for every service using this reader.
+public indirect enum CellValue: Codable, Sendable {
+    case text(String), number(Double), flag(Bool), list([String]), object([String: CellValue]), array([CellValue]), none, other
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.singleValueContainer()
@@ -196,6 +196,8 @@ public enum CellValue: Codable, Sendable {
         else if let number = try? container.decode(Double.self) { self = .number(number) }
         else if let text = try? container.decode(String.self) { self = .text(text) }
         else if let list = try? container.decode([String].self) { self = .list(list) }
+        else if let object = try? container.decode([String: CellValue].self) { self = .object(object) }
+        else if let array = try? container.decode([CellValue].self) { self = .array(array) }
         else { self = .other }
     }
 
@@ -206,6 +208,8 @@ public enum CellValue: Codable, Sendable {
         case .number(let number): try container.encode(number)
         case .flag(let flag): try container.encode(flag)
         case .list(let list): try container.encode(list)
+        case .object(let object): try container.encode(object)
+        case .array(let array): try container.encode(array)
         case .none: try container.encodeNil()
         case .other: try container.encode("…")
         }
@@ -217,6 +221,7 @@ public enum CellValue: Codable, Sendable {
         case .number(let number): number.rounded() == number && abs(number) < 1e15 ? String(Int(number)) : String(number)
         case .flag(let flag): String(flag)
         case .list(let list): list.joined(separator: ", ")
+        case .object, .array: "…"
         case .none: ""
         case .other: "…"
         }
@@ -231,19 +236,24 @@ public struct ServiceTable: Sendable {
 
     public init(columns: [String], rows: [[CellValue]]) { self.columns = columns; self.rows = rows }
 
-    public func result() throws -> ServiceResult {
-        struct Kept: Encodable { let columns: [String]; let rows: [[String: CellValue]]; let total: Int; let truncated: Bool }
+    public func result(nextPageToken: String? = nil, complete: Bool? = nil) throws -> ServiceResult {
+        struct Kept: Encodable {
+            let columns: [String]; let rows: [[String: CellValue]]; let total: Int; let truncated: Bool
+            let nextPageToken: String?; let complete: Bool?
+        }
         let kept = rows.prefix(100).map { row in
             Dictionary(zip(columns, row), uniquingKeysWith: { first, _ in first })
         }
         guard !rows.isEmpty else {
-            return try ServiceResult(text: "The query returned no rows.", structured: Kept(columns: columns, rows: [], total: 0, truncated: false))
+            return try ServiceResult(text: "The query returned no rows.", structured: Kept(columns: columns, rows: [], total: 0, truncated: false,
+                                                                                       nextPageToken: nextPageToken, complete: complete))
         }
         let shown = rows.prefix(20).map { $0.map(\.shown).joined(separator: " | ") }
         var text = "\(rows.count) row\(rows.count == 1 ? "" : "s")\(rows.count > kept.count ? ", first \(kept.count) kept" : ""):\n"
         text += columns.joined(separator: " | ") + "\n" + shown.joined(separator: "\n")
         if rows.count > shown.count { text += "\n… \(min(rows.count, 100) - shown.count) more rows in the structured result." }
-        return try ServiceResult(text: text, structured: Kept(columns: columns, rows: kept, total: rows.count, truncated: rows.count > kept.count))
+        return try ServiceResult(text: text, structured: Kept(columns: columns, rows: kept, total: rows.count, truncated: rows.count > kept.count,
+                                                            nextPageToken: nextPageToken, complete: complete))
     }
 }
 

@@ -106,6 +106,7 @@ sending anything.
    {"Version":"2012-10-17","Statement":[{"Sid":"PionDetectionReads","Effect":"Allow","Resource":"*","Action":[
     "logs:StartQuery","logs:GetQueryResults","iam:SimulatePrincipalPolicy","iam:GetAccountAuthorizationDetails","iam:GenerateCredentialReport",
     "iam:GetCredentialReport","config:GetResourceConfigHistory","config:DescribeConfigurationRecorders","config:DescribeConfigurationRecorderStatus",
+    "config:ListDiscoveredResources","config:BatchGetResourceConfig",
     "s3:ListAllMyBuckets","s3:GetBucketPolicyStatus","s3:GetBucketPolicy","s3:GetBucketAcl","s3:GetBucketOwnershipControls",
     "s3:GetBucketPublicAccessBlock","s3:GetAccountPublicAccessBlock","access-analyzer:ListAnalyzers","access-analyzer:ListFindings",
     "sso:ListInstances","sso:ListPermissionSets","sso:DescribePermissionSet","sso:ListManagedPoliciesInPermissionSet",
@@ -238,8 +239,20 @@ Detection's own user, and ask an agent to run **check-access**.
   not archived.
 - `access-analyzer-findings`: resources shared outside the organisation or
   account, from its external access analyzer.
-- `ec2-instances` and `open-security-groups`: instances by ID or address, and
-  security groups open to the internet over IPv4 or IPv6.
+- `ec2-instances`: list an account's instances in one region, or find one by
+  ID or address. Includes DNS names, tags, network placement and each network
+  interface's public, private and IPv6 addresses. Ask the agent to continue
+  through every page when reviewing a fleet.
+- `find-resources`: discover a resource type through AWS Config, such as
+  databases or load balancers, with the configuration and capture times Config
+  holds. Ask the agent to continue through every page in each relevant account
+  and region. Config may be stale, may not have discovered every resource and
+  may have no configuration for a resource it is not recording. Missing details
+  are reported separately; this is not proof of complete live inventory. Tags
+  are not returned by Config's batch read.
+- `open-security-groups`: security groups open to the internet over IPv4 or
+  IPv6. Neither a group rule nor a discovered address proves a listening service
+  is reachable.
 - `logs-insights`: a CloudWatch Logs Insights query, saying when more records
   matched than were returned.
 - `security-events`: what the alert watch wakes for, for a window; the last 24

@@ -27,7 +27,7 @@ final class ToolJobTests: XCTestCase {
                 detectionRequests: 8, containmentRequests: 8),
         Service(name: "AWS", operations: AWS.operations, detection: AWS.adapter, containment: AWS.containmentAdapter,
                 detectionTools: ["accounts", "regions", "cloudtrail-events", "guardduty-findings", "securityhub-findings", "access-key", "credential-report",
-                                 "iam-access", "access-analyzer-findings", "ec2-instances", "open-security-groups", "logs-insights", "config-history",
+                                 "iam-access", "access-analyzer-findings", "ec2-instances", "find-resources", "open-security-groups", "logs-insights", "config-history",
                                  "s3-exposure", "identity-center-assignments", "credential-hygiene", "inspector-findings", "macie-findings",
                                  "security-events", "check-access"],
                 containmentTools: ["deactivate-access-key", "reactivate-access-key", "quarantine-principal", "release-principal", "revoke-role-sessions",

@@ -183,7 +183,7 @@ extension CellValue {
     /// The value as text, or nil when it is empty, missing or nested.
     fileprivate var string: String? {
         switch self {
-        case .none, .other: nil
+        case .none, .other, .object, .array: nil
         case .list(let list): list.isEmpty ? nil : shown
         default: shown.isEmpty ? nil : shown
         }

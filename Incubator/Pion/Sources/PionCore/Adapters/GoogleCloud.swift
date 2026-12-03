@@ -21,7 +21,11 @@ public enum GoogleCloud {
         allAuthenticatedUsers can reach; sa-keys lists service account keys, flagging user-managed and new ones; \
         asset-history compares IAM policies or resources of one type with how they were up to 35 days ago; \
         org-policies lists organisation policies, flagging security constraints loosened; logging-coverage says where \
-        Data Access audit logging is on; and find-resources lists resources by type, name, creation time and location. \
+        Data Access audit logging is on; and find-resources lists resources by type, name, creation time and location, \
+        keeping full resource properties in its structured result, including addresses, network interfaces and service \
+        endpoints where Cloud Asset supplies them. For inventory, set pageSize to at most 100 and continue with \
+        nextPageToken as pageToken, keeping scope, types and filters unchanged, even when a filtered page is empty. \
+        Cloud Asset can lag live services; an address does not establish reachability or a listening service. \
         The alert watch checks every five minutes and wakes you with a note naming security-events, which reads what \
         it reads for the note's window: Security Command Center's active, unmuted, high and critical findings, threats \
         first, and the Admin Activity audit logs of the scope, its folders and its projects, which Google always writes \
@@ -1014,15 +1018,20 @@ extension GoogleCloud {
     }
 
     struct FindResources: ServiceOperation {
-        struct Input: Decodable, Sendable { let assetTypes: [String], name: String?, createdSince: String?, location: String? }
+        struct Input: Decodable, Sendable {
+            let assetTypes: [String], name: String?, createdSince: String?, location: String?, pageToken: String?
+            let pageSize: Int?
+        }
         static let name = "find-resources"
         static let jobs: Set<ToolJob> = [.detection, .audit]
-        static let summary = "Resources of the given types across the scope, with where each is and its state, optionally only those whose name contains a word, made since a time or in a location, such as VMs made lately in an unusual region, saying when more exist than were read."
+        static let summary = "Discover resources by type, name, creation time and location. Keeps full resource properties, including network interfaces, addresses, endpoints and configuration where Cloud Asset supplies them. Supports resumable pages; inventory may lag the live service."
         static let input = JSONSchema.object([
             "assetTypes": .array(.string("An asset type, such as compute.googleapis.com/Instance or storage.googleapis.com/Bucket."), "The types to list, up to 20."),
             "name": .string("Only resources whose name contains this, such as web-01."),
             "createdSince": .string("Only resources made at or after this time, in ISO 8601; those whose type records no creation time are left out and counted."),
             "location": .string("Only resources in this location, such as us-central1, which takes its zones too, or a zone such as us-central1-a."),
+            "pageSize": .integer("Read one resumable page of 1–100 assets before filtering. Otherwise searches until 100 matches or its read limit. A filtered page can be empty and still have a nextPageToken.", minimum: 1, maximum: 100),
+            "pageToken": .string("The previous nextPageToken; keep scope, types, filters and pageSize unchanged."),
         ], required: ["assetTypes"])
 
         /// The most resources the structured result keeps.
@@ -1031,6 +1040,9 @@ extension GoogleCloud {
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
             let scope = try GoogleCloud.scope(service)
             let own = "\(scope.level)/\(scope.id)"
+            let paged = input.pageSize != nil || input.pageToken != nil
+            let pageSize = input.pageSize ?? 100
+            guard (1...100).contains(pageSize) else { throw ServiceError.input("Read between 1 and 100 assets per page.") }
             guard !input.assetTypes.isEmpty else { throw ServiceError.input("Give at least one asset type, such as compute.googleapis.com/Instance.") }
             let types = try ServiceInput.list(input.assetTypes, limit: 20) { try ServiceInput.quoted($0, "the asset type") }
             let word = input.name?.trimmingCharacters(in: .whitespaces).lowercased()
@@ -1067,7 +1079,22 @@ extension GoogleCloud {
                 }
             }
             struct Details: Codable { let location: String?; let data: State? }
-            struct Asset: Codable { let name: String?; let assetType: String?; let resource: Details?; var ancestors: [String]? = nil }
+            // Filter and summarize through typed fields, but encode the original asset so no service-specific
+            // properties are discarded. Network and managed-service fields vary across all supported asset types.
+            struct Asset: Codable {
+                let name: String?, assetType: String?, resource: Details?, ancestors: [String]?
+                let original: JSON
+                enum CodingKeys: String, CodingKey { case name, assetType, resource, ancestors }
+                init(from decoder: Decoder) throws {
+                    original = try JSON(from: decoder)
+                    let fields = try decoder.container(keyedBy: CodingKeys.self)
+                    name = try fields.decodeIfPresent(String.self, forKey: .name)
+                    assetType = try fields.decodeIfPresent(String.self, forKey: .assetType)
+                    resource = try fields.decodeIfPresent(Details.self, forKey: .resource)
+                    ancestors = try fields.decodeIfPresent([String].self, forKey: .ancestors)
+                }
+                func encode(to encoder: Encoder) throws { try original.encode(to: encoder) }
+            }
             struct Answer: Codable { let assets: [Asset]?; let nextPageToken: String? }
             func short(_ asset: Asset) -> String { (asset.name ?? "?").split(separator: "/").last.map(String.init) ?? "?" }
             func label(_ asset: Asset) -> String {
@@ -1077,7 +1104,7 @@ extension GoogleCloud {
             }
             // Page after page, matching each by name here as Cloud Asset's listing takes no name, until enough are kept.
             let assets = try service.at(host: "cloudasset.googleapis.com")
-            var matching: [Asset] = [], read = 0, pages = 0, token: String?, stopped: String?, undated = 0
+            var matching: [Asset] = [], read = 0, pages = 0, token = input.pageToken, stopped: String?, undated = 0
             func matches(_ asset: Asset) -> Bool {
                 if let word, word.isEmpty || !((asset.name ?? "") + " " + label(asset)).lowercased().contains(word) { return false }
                 // A region takes its zones, such as us-central1-a in us-central1.
@@ -1093,7 +1120,7 @@ extension GoogleCloud {
                 do {
                     answer = try await GoogleCloud.read(.assets, own) {
                         try await assets.get(["v1", scope.level, scope.id, "assets"], query: [
-                            "contentType": "RESOURCE", "pageSize": "1000", "pageToken": token,
+                            "contentType": "RESOURCE", "pageSize": paged ? String(pageSize) : "1000", "pageToken": token,
                         ], repeated: ["assetTypes": types], as: Answer.self)
                     }
                 } catch where pages > 0 {
@@ -1104,7 +1131,7 @@ extension GoogleCloud {
                 read += answer.assets?.count ?? 0
                 matching += (answer.assets ?? []).filter(matches)
                 token = answer.nextPageToken.flatMap { $0.isEmpty ? nil : $0 }
-            } while token != nil && pages < resourcePages && matching.count < Self.kept
+            } while !paged && token != nil && pages < resourcePages && matching.count < Self.kept
             let (retired, retiredNote) = matching.isEmpty ? ([:], nil) : await GoogleCloud.retiredProjects(service, scope)
             var lines: [String]
             if matching.isEmpty {
@@ -1127,7 +1154,8 @@ extension GoogleCloud {
                 }
             }
             if token != nil {
-                lines.append(matching.count >= Self.kept
+                lines.append(paged ? "More assets remain. Continue with nextPageToken and the same scope, types, filters and pageSize."
+                    : matching.count >= Self.kept
                     ? "More may match: reading stopped once \(Self.kept) were found; narrow by name or type."
                     : "More may match: only the first \(read) resources were read, the most one search reads; narrow by name or type, or set the account to a folder or project.")
             }
@@ -1136,9 +1164,15 @@ extension GoogleCloud {
                 lines.append("\(undated) of the resources read record no creation time Cloud Asset shows, so whether they were made since \(createdSince ?? "then") is unknown and they were left out; audit-logs shows what was made, such as method compute.instances.insert.")
             }
             if let retiredNote { lines.append(retiredNote) }
-            struct Kept: Encodable { let resources: [Asset]; let read: Int; let more: Bool; let stopped: String?; let undated: Int }
+            if matching.count > Self.kept { lines.append("Only the first 100 matches are kept. Run again with pageSize to collect every page without skipping matches.") }
+            let next = matching.count <= Self.kept ? token : nil
+            struct Kept: Encodable {
+                let resources: [Asset]; let read: Int; let more: Bool; let stopped: String?; let undated: Int
+                let nextPageToken: String?; let complete: Bool
+            }
             return try ServiceResult(text: lines.joined(separator: "\n"), structured: Kept(resources: Array(matching.prefix(Self.kept)), read: read,
-                                                                                    more: token != nil, stopped: stopped, undated: undated))
+                more: token != nil || matching.count > Self.kept, stopped: stopped, undated: undated,
+                nextPageToken: next, complete: token == nil && stopped == nil && matching.count <= Self.kept && undated == 0))
         }
     }
 

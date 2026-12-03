@@ -1,0 +1,1336 @@
+{
+  "dialect": "google-discovery",
+  "method": {
+    "flatPath": "v1/{v1Id}/{v1Id1}/assets",
+    "httpMethod": "GET",
+    "id": "cloudasset.assets.list",
+    "parameterOrder": [
+      "parent"
+    ],
+    "parameters": {
+      "assetTypes": {
+        "location": "query",
+        "repeated": true,
+        "type": "string"
+      },
+      "contentType": {
+        "enum": [
+          "CONTENT_TYPE_UNSPECIFIED",
+          "RESOURCE",
+          "IAM_POLICY",
+          "ORG_POLICY",
+          "ACCESS_POLICY",
+          "OS_INVENTORY",
+          "RELATIONSHIP"
+        ],
+        "enumDescriptions": [
+          "Unspecified content type.",
+          "Resource metadata.",
+          "The actual IAM policy set on a resource.",
+          "The organization policy set on an asset.",
+          "The Access Context Manager policy set on an asset.",
+          "The runtime OS Inventory information.",
+          "The related resources."
+        ],
+        "location": "query",
+        "type": "string"
+      },
+      "pageSize": {
+        "format": "int32",
+        "location": "query",
+        "type": "integer"
+      },
+      "pageToken": {
+        "location": "query",
+        "type": "string"
+      },
+      "parent": {
+        "location": "path",
+        "pattern": "^[^/]+/[^/]+$",
+        "required": true,
+        "type": "string"
+      },
+      "readTime": {
+        "format": "google-datetime",
+        "location": "query",
+        "type": "string"
+      },
+      "relationshipTypes": {
+        "location": "query",
+        "repeated": true,
+        "type": "string"
+      }
+    },
+    "path": "v1/{+parent}/assets",
+    "response": {
+      "$ref": "ListAssetsResponse"
+    },
+    "scopes": [
+      "https://www.googleapis.com/auth/cloud-platform",
+      "https://www.googleapis.com/auth/cloudasset"
+    ]
+  },
+  "rootUrl": "https://cloudasset.googleapis.com/",
+  "schemas": {
+    "Asset": {
+      "id": "Asset",
+      "properties": {
+        "accessLevel": {
+          "$ref": "GoogleIdentityAccesscontextmanagerV1AccessLevel"
+        },
+        "accessPolicy": {
+          "$ref": "GoogleIdentityAccesscontextmanagerV1AccessPolicy"
+        },
+        "ancestors": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "assetExceptions": {
+          "items": {
+            "$ref": "AssetException"
+          },
+          "type": "array"
+        },
+        "assetType": {
+          "type": "string"
+        },
+        "iamPolicy": {
+          "$ref": "Policy"
+        },
+        "name": {
+          "type": "string"
+        },
+        "orgPolicy": {
+          "items": {
+            "$ref": "GoogleCloudOrgpolicyV1Policy"
+          },
+          "type": "array"
+        },
+        "osInventory": {
+          "$ref": "Inventory"
+        },
+        "relatedAsset": {
+          "$ref": "RelatedAsset"
+        },
+        "relatedAssets": {
+          "$ref": "RelatedAssets",
+          "deprecated": true
+        },
+        "resource": {
+          "$ref": "Resource"
+        },
+        "servicePerimeter": {
+          "$ref": "GoogleIdentityAccesscontextmanagerV1ServicePerimeter"
+        },
+        "updateTime": {
+          "format": "google-datetime",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "AssetException": {
+      "id": "AssetException",
+      "properties": {
+        "details": {
+          "type": "string"
+        },
+        "exceptionType": {
+          "enum": [
+            "EXCEPTION_TYPE_UNSPECIFIED",
+            "TRUNCATION"
+          ],
+          "enumDescriptions": [
+            "exception_type is not applicable for the current asset.",
+            "The asset content is truncated."
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "AuditConfig": {
+      "id": "AuditConfig",
+      "properties": {
+        "auditLogConfigs": {
+          "items": {
+            "$ref": "AuditLogConfig"
+          },
+          "type": "array"
+        },
+        "service": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "AuditLogConfig": {
+      "id": "AuditLogConfig",
+      "properties": {
+        "exemptedMembers": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "logType": {
+          "enum": [
+            "LOG_TYPE_UNSPECIFIED",
+            "ADMIN_READ",
+            "DATA_WRITE",
+            "DATA_READ"
+          ],
+          "enumDescriptions": [
+            "Default case. Should never be this.",
+            "Admin reads. Example: CloudIAM getIamPolicy",
+            "Data writes. Example: CloudSQL Users create",
+            "Data reads. Example: CloudSQL Users list"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "Binding": {
+      "id": "Binding",
+      "properties": {
+        "condition": {
+          "$ref": "Expr"
+        },
+        "members": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "role": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "Date": {
+      "id": "Date",
+      "properties": {
+        "day": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "month": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "year": {
+          "format": "int32",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "Expr": {
+      "id": "Expr",
+      "properties": {
+        "expression": {
+          "type": "string"
+        },
+        "location": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "GoogleCloudOrgpolicyV1BooleanPolicy": {
+      "id": "GoogleCloudOrgpolicyV1BooleanPolicy",
+      "properties": {
+        "enforced": {
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "GoogleCloudOrgpolicyV1ListPolicy": {
+      "id": "GoogleCloudOrgpolicyV1ListPolicy",
+      "properties": {
+        "allValues": {
+          "enum": [
+            "ALL_VALUES_UNSPECIFIED",
+            "ALLOW",
+            "DENY"
+          ],
+          "enumDescriptions": [
+            "Indicates that allowed_values or denied_values must be set.",
+            "A policy with this set allows all values.",
+            "A policy with this set denies all values."
+          ],
+          "type": "string"
+        },
+        "allowedValues": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "deniedValues": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "inheritFromParent": {
+          "type": "boolean"
+        },
+        "suggestedValue": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "GoogleCloudOrgpolicyV1Policy": {
+      "id": "GoogleCloudOrgpolicyV1Policy",
+      "properties": {
+        "booleanPolicy": {
+          "$ref": "GoogleCloudOrgpolicyV1BooleanPolicy"
+        },
+        "constraint": {
+          "type": "string"
+        },
+        "etag": {
+          "format": "byte",
+          "type": "string"
+        },
+        "listPolicy": {
+          "$ref": "GoogleCloudOrgpolicyV1ListPolicy"
+        },
+        "restoreDefault": {
+          "$ref": "GoogleCloudOrgpolicyV1RestoreDefault"
+        },
+        "updateTime": {
+          "format": "google-datetime",
+          "type": "string"
+        },
+        "version": {
+          "format": "int32",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "GoogleCloudOrgpolicyV1RestoreDefault": {
+      "id": "GoogleCloudOrgpolicyV1RestoreDefault",
+      "properties": {},
+      "type": "object"
+    },
+    "GoogleIdentityAccesscontextmanagerV1AccessLevel": {
+      "id": "GoogleIdentityAccesscontextmanagerV1AccessLevel",
+      "properties": {
+        "basic": {
+          "$ref": "GoogleIdentityAccesscontextmanagerV1BasicLevel"
+        },
+        "custom": {
+          "$ref": "GoogleIdentityAccesscontextmanagerV1CustomLevel"
+        },
+        "name": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "GoogleIdentityAccesscontextmanagerV1AccessPolicy": {
+      "id": "GoogleIdentityAccesscontextmanagerV1AccessPolicy",
+      "properties": {
+        "etag": {
+          "readOnly": true,
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "parent": {
+          "type": "string"
+        },
+        "scopes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "GoogleIdentityAccesscontextmanagerV1AddRequestHeader": {
+      "id": "GoogleIdentityAccesscontextmanagerV1AddRequestHeader",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "GoogleIdentityAccesscontextmanagerV1ApiOperation": {
+      "id": "GoogleIdentityAccesscontextmanagerV1ApiOperation",
+      "properties": {
+        "methodSelectors": {
+          "items": {
+            "$ref": "GoogleIdentityAccesscontextmanagerV1MethodSelector"
+          },
+          "type": "array"
+        },
+        "serviceName": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "GoogleIdentityAccesscontextmanagerV1BasicLevel": {
+      "id": "GoogleIdentityAccesscontextmanagerV1BasicLevel",
+      "properties": {
+        "combiningFunction": {
+          "enum": [
+            "AND",
+            "OR"
+          ],
+          "enumDescriptions": [
+            "All `Conditions` must be true for the `BasicLevel` to be true.",
+            "If at least one `Condition` is true, then the `BasicLevel` is true."
+          ],
+          "type": "string"
+        },
+        "conditions": {
+          "items": {
+            "$ref": "GoogleIdentityAccesscontextmanagerV1Condition"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "GoogleIdentityAccesscontextmanagerV1Condition": {
+      "id": "GoogleIdentityAccesscontextmanagerV1Condition",
+      "properties": {
+        "devicePolicy": {
+          "$ref": "GoogleIdentityAccesscontextmanagerV1DevicePolicy"
+        },
+        "ipSubnetworks": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "members": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "negate": {
+          "type": "boolean"
+        },
+        "regions": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "requiredAccessLevels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "vpcNetworkSources": {
+          "items": {
+            "$ref": "GoogleIdentityAccesscontextmanagerV1VpcNetworkSource"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "GoogleIdentityAccesscontextmanagerV1CustomLevel": {
+      "id": "GoogleIdentityAccesscontextmanagerV1CustomLevel",
+      "properties": {
+        "expr": {
+          "$ref": "Expr"
+        }
+      },
+      "type": "object"
+    },
+    "GoogleIdentityAccesscontextmanagerV1DevicePolicy": {
+      "id": "GoogleIdentityAccesscontextmanagerV1DevicePolicy",
+      "properties": {
+        "allowedDeviceManagementLevels": {
+          "items": {
+            "enum": [
+              "MANAGEMENT_UNSPECIFIED",
+              "NONE",
+              "BASIC",
+              "COMPLETE"
+            ],
+            "enumDescriptions": [
+              "The device's management level is not specified or not known.",
+              "The device is not managed.",
+              "Basic management is enabled, which is generally limited to monitoring and wiping the corporate account.",
+              "Complete device management. This includes more thorough monitoring and the ability to directly manage the device (such as remote wiping). This can be enabled through the Android Enterprise Platform."
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "allowedEncryptionStatuses": {
+          "items": {
+            "enum": [
+              "ENCRYPTION_UNSPECIFIED",
+              "ENCRYPTION_UNSUPPORTED",
+              "UNENCRYPTED",
+              "ENCRYPTED"
+            ],
+            "enumDescriptions": [
+              "The encryption status of the device is not specified or not known.",
+              "The device does not support encryption.",
+              "The device supports encryption, but is currently unencrypted.",
+              "The device is encrypted."
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "osConstraints": {
+          "items": {
+            "$ref": "GoogleIdentityAccesscontextmanagerV1OsConstraint"
+          },
+          "type": "array"
+        },
+        "requireAdminApproval": {
+          "type": "boolean"
+        },
+        "requireCorpOwned": {
+          "type": "boolean"
+        },
+        "requireScreenlock": {
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "GoogleIdentityAccesscontextmanagerV1EgressFrom": {
+      "id": "GoogleIdentityAccesscontextmanagerV1EgressFrom",
+      "properties": {
+        "identities": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "identityType": {
+          "enum": [
+            "IDENTITY_TYPE_UNSPECIFIED",
+            "ANY_IDENTITY",
+            "ANY_USER_ACCOUNT",
+            "ANY_SERVICE_ACCOUNT"
+          ],
+          "enumDescriptions": [
+            "No blanket identity group specified.",
+            "Authorize access from all identities outside the perimeter.",
+            "Authorize access from all human users outside the perimeter.",
+            "Authorize access from all service accounts outside the perimeter."
+          ],
+          "type": "string"
+        },
+        "sourceRestriction": {
+          "enum": [
+            "SOURCE_RESTRICTION_UNSPECIFIED",
+            "SOURCE_RESTRICTION_ENABLED",
+            "SOURCE_RESTRICTION_DISABLED"
+          ],
+          "enumDescriptions": [
+            "Enforcement preference unspecified, will not enforce traffic restrictions based on `sources` in EgressFrom.",
+            "Enforcement preference enabled, traffic restrictions will be enforced based on `sources` in EgressFrom.",
+            "Enforcement preference disabled, will not enforce traffic restrictions based on `sources` in EgressFrom."
+          ],
+          "type": "string"
+        },
+        "sources": {
+          "items": {
+            "$ref": "GoogleIdentityAccesscontextmanagerV1EgressSource"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "GoogleIdentityAccesscontextmanagerV1EgressPolicy": {
+      "id": "GoogleIdentityAccesscontextmanagerV1EgressPolicy",
+      "properties": {
+        "egressFrom": {
+          "$ref": "GoogleIdentityAccesscontextmanagerV1EgressFrom"
+        },
+        "egressTo": {
+          "$ref": "GoogleIdentityAccesscontextmanagerV1EgressTo"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "GoogleIdentityAccesscontextmanagerV1EgressSource": {
+      "id": "GoogleIdentityAccesscontextmanagerV1EgressSource",
+      "properties": {
+        "accessLevel": {
+          "type": "string"
+        },
+        "pscEndpoint": {
+          "$ref": "GoogleIdentityAccesscontextmanagerV1PrivateServiceConnectEndpoint"
+        },
+        "resource": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "GoogleIdentityAccesscontextmanagerV1EgressTo": {
+      "id": "GoogleIdentityAccesscontextmanagerV1EgressTo",
+      "properties": {
+        "externalResources": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "operations": {
+          "items": {
+            "$ref": "GoogleIdentityAccesscontextmanagerV1ApiOperation"
+          },
+          "type": "array"
+        },
+        "resources": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "roles": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "GoogleIdentityAccesscontextmanagerV1IngressFrom": {
+      "id": "GoogleIdentityAccesscontextmanagerV1IngressFrom",
+      "properties": {
+        "identities": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "identityType": {
+          "enum": [
+            "IDENTITY_TYPE_UNSPECIFIED",
+            "ANY_IDENTITY",
+            "ANY_USER_ACCOUNT",
+            "ANY_SERVICE_ACCOUNT"
+          ],
+          "enumDescriptions": [
+            "No blanket identity group specified.",
+            "Authorize access from all identities outside the perimeter.",
+            "Authorize access from all human users outside the perimeter.",
+            "Authorize access from all service accounts outside the perimeter."
+          ],
+          "type": "string"
+        },
+        "sources": {
+          "items": {
+            "$ref": "GoogleIdentityAccesscontextmanagerV1IngressSource"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "GoogleIdentityAccesscontextmanagerV1IngressPolicy": {
+      "id": "GoogleIdentityAccesscontextmanagerV1IngressPolicy",
+      "properties": {
+        "ingressFrom": {
+          "$ref": "GoogleIdentityAccesscontextmanagerV1IngressFrom"
+        },
+        "ingressTo": {
+          "$ref": "GoogleIdentityAccesscontextmanagerV1IngressTo"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "GoogleIdentityAccesscontextmanagerV1IngressSource": {
+      "id": "GoogleIdentityAccesscontextmanagerV1IngressSource",
+      "properties": {
+        "accessLevel": {
+          "type": "string"
+        },
+        "pscEndpoint": {
+          "$ref": "GoogleIdentityAccesscontextmanagerV1PrivateServiceConnectEndpoint"
+        },
+        "resource": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "GoogleIdentityAccesscontextmanagerV1IngressTo": {
+      "id": "GoogleIdentityAccesscontextmanagerV1IngressTo",
+      "properties": {
+        "operations": {
+          "items": {
+            "$ref": "GoogleIdentityAccesscontextmanagerV1ApiOperation"
+          },
+          "type": "array"
+        },
+        "resources": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "roles": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "GoogleIdentityAccesscontextmanagerV1MethodSelector": {
+      "id": "GoogleIdentityAccesscontextmanagerV1MethodSelector",
+      "properties": {
+        "method": {
+          "type": "string"
+        },
+        "permission": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "GoogleIdentityAccesscontextmanagerV1Modifier": {
+      "id": "GoogleIdentityAccesscontextmanagerV1Modifier",
+      "properties": {
+        "addRequestHeader": {
+          "$ref": "GoogleIdentityAccesscontextmanagerV1AddRequestHeader"
+        }
+      },
+      "type": "object"
+    },
+    "GoogleIdentityAccesscontextmanagerV1OsConstraint": {
+      "id": "GoogleIdentityAccesscontextmanagerV1OsConstraint",
+      "properties": {
+        "minimumVersion": {
+          "type": "string"
+        },
+        "osType": {
+          "enum": [
+            "OS_UNSPECIFIED",
+            "DESKTOP_MAC",
+            "DESKTOP_WINDOWS",
+            "DESKTOP_LINUX",
+            "DESKTOP_CHROME_OS",
+            "GOOGLEBOOK_OS",
+            "ANDROID",
+            "IOS"
+          ],
+          "enumDescriptions": [
+            "The operating system of the device is not specified or not known.",
+            "A desktop Mac operating system.",
+            "A desktop Windows operating system.",
+            "A desktop Linux operating system.",
+            "A desktop ChromeOS operating system.",
+            "A Googlebook operating system.",
+            "An Android operating system.",
+            "An iOS operating system."
+          ],
+          "type": "string"
+        },
+        "requireVerifiedChromeOs": {
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "GoogleIdentityAccesscontextmanagerV1PrivateServiceConnectEndpoint": {
+      "id": "GoogleIdentityAccesscontextmanagerV1PrivateServiceConnectEndpoint",
+      "properties": {
+        "forwardingRule": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "GoogleIdentityAccesscontextmanagerV1ServicePattern": {
+      "id": "GoogleIdentityAccesscontextmanagerV1ServicePattern",
+      "properties": {
+        "modifiers": {
+          "items": {
+            "$ref": "GoogleIdentityAccesscontextmanagerV1Modifier"
+          },
+          "type": "array"
+        },
+        "pattern": {
+          "type": "string"
+        },
+        "service": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "GoogleIdentityAccesscontextmanagerV1ServicePerimeter": {
+      "id": "GoogleIdentityAccesscontextmanagerV1ServicePerimeter",
+      "properties": {
+        "etag": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "perimeterType": {
+          "enum": [
+            "PERIMETER_TYPE_REGULAR",
+            "PERIMETER_TYPE_BRIDGE"
+          ],
+          "enumDescriptions": [
+            "Regular Perimeter. When no value is specified, the perimeter uses this type.",
+            "Perimeter Bridge."
+          ],
+          "type": "string"
+        },
+        "spec": {
+          "$ref": "GoogleIdentityAccesscontextmanagerV1ServicePerimeterConfig"
+        },
+        "status": {
+          "$ref": "GoogleIdentityAccesscontextmanagerV1ServicePerimeterConfig"
+        },
+        "title": {
+          "type": "string"
+        },
+        "useExplicitDryRunSpec": {
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "GoogleIdentityAccesscontextmanagerV1ServicePerimeterConfig": {
+      "id": "GoogleIdentityAccesscontextmanagerV1ServicePerimeterConfig",
+      "properties": {
+        "accessLevels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "egressPolicies": {
+          "items": {
+            "$ref": "GoogleIdentityAccesscontextmanagerV1EgressPolicy"
+          },
+          "type": "array"
+        },
+        "ingressPolicies": {
+          "items": {
+            "$ref": "GoogleIdentityAccesscontextmanagerV1IngressPolicy"
+          },
+          "type": "array"
+        },
+        "resources": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "restrictedServices": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "vpcAccessibleServices": {
+          "$ref": "GoogleIdentityAccesscontextmanagerV1VpcAccessibleServices"
+        }
+      },
+      "type": "object"
+    },
+    "GoogleIdentityAccesscontextmanagerV1VpcAccessibleServices": {
+      "id": "GoogleIdentityAccesscontextmanagerV1VpcAccessibleServices",
+      "properties": {
+        "allowedServicePatterns": {
+          "items": {
+            "$ref": "GoogleIdentityAccesscontextmanagerV1ServicePattern"
+          },
+          "type": "array"
+        },
+        "allowedServices": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "enableRestriction": {
+          "type": "boolean"
+        },
+        "servicePatternsEnforcementScopes": {
+          "items": {
+            "enum": [
+              "SERVICE_PATTERNS_ENFORCEMENT_SCOPE_UNSPECIFIED",
+              "GOOGLE_APIS_VIA_PRIVATE_PATH"
+            ],
+            "enumDescriptions": [
+              "Default value. This cannot be used.",
+              "Enables VPC Accessible Services enforcement for all APIs (including unsupported APIs) for Private Google Access configured with Private VIP and Private Service Connect Endpoint for Global Google APIs that use the `'all-apis'` bundle."
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "GoogleIdentityAccesscontextmanagerV1VpcNetworkSource": {
+      "id": "GoogleIdentityAccesscontextmanagerV1VpcNetworkSource",
+      "properties": {
+        "vpcSubnetwork": {
+          "$ref": "GoogleIdentityAccesscontextmanagerV1VpcSubNetwork"
+        }
+      },
+      "type": "object"
+    },
+    "GoogleIdentityAccesscontextmanagerV1VpcSubNetwork": {
+      "id": "GoogleIdentityAccesscontextmanagerV1VpcSubNetwork",
+      "properties": {
+        "network": {
+          "type": "string"
+        },
+        "vpcIpSubnetworks": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "Inventory": {
+      "id": "Inventory",
+      "properties": {
+        "items": {
+          "additionalProperties": {
+            "$ref": "Item"
+          },
+          "type": "object"
+        },
+        "name": {
+          "readOnly": true,
+          "type": "string"
+        },
+        "osInfo": {
+          "$ref": "OsInfo"
+        },
+        "updateTime": {
+          "format": "google-datetime",
+          "readOnly": true,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "Item": {
+      "id": "Item",
+      "properties": {
+        "availablePackage": {
+          "$ref": "SoftwarePackage"
+        },
+        "createTime": {
+          "format": "google-datetime",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "installedPackage": {
+          "$ref": "SoftwarePackage"
+        },
+        "originType": {
+          "enum": [
+            "ORIGIN_TYPE_UNSPECIFIED",
+            "INVENTORY_REPORT"
+          ],
+          "enumDescriptions": [
+            "Invalid. An origin type must be specified.",
+            "This inventory item was discovered as the result of the agent reporting inventory via the reporting API."
+          ],
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "TYPE_UNSPECIFIED",
+            "INSTALLED_PACKAGE",
+            "AVAILABLE_PACKAGE"
+          ],
+          "enumDescriptions": [
+            "Invalid. A type must be specified.",
+            "This represents a package that is installed on the VM.",
+            "This represents an update that is available for a package."
+          ],
+          "type": "string"
+        },
+        "updateTime": {
+          "format": "google-datetime",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "ListAssetsResponse": {
+      "id": "ListAssetsResponse",
+      "properties": {
+        "assets": {
+          "items": {
+            "$ref": "Asset"
+          },
+          "type": "array"
+        },
+        "nextPageToken": {
+          "type": "string"
+        },
+        "readTime": {
+          "format": "google-datetime",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "OsInfo": {
+      "id": "OsInfo",
+      "properties": {
+        "architecture": {
+          "type": "string"
+        },
+        "hostname": {
+          "type": "string"
+        },
+        "kernelRelease": {
+          "type": "string"
+        },
+        "kernelVersion": {
+          "type": "string"
+        },
+        "longName": {
+          "type": "string"
+        },
+        "osconfigAgentVersion": {
+          "type": "string"
+        },
+        "shortName": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "Policy": {
+      "id": "Policy",
+      "properties": {
+        "auditConfigs": {
+          "items": {
+            "$ref": "AuditConfig"
+          },
+          "type": "array"
+        },
+        "bindings": {
+          "items": {
+            "$ref": "Binding"
+          },
+          "type": "array"
+        },
+        "etag": {
+          "format": "byte",
+          "type": "string"
+        },
+        "version": {
+          "format": "int32",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "RelatedAsset": {
+      "id": "RelatedAsset",
+      "properties": {
+        "ancestors": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "asset": {
+          "type": "string"
+        },
+        "assetType": {
+          "type": "string"
+        },
+        "relationshipType": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "RelatedAssets": {
+      "deprecated": true,
+      "id": "RelatedAssets",
+      "properties": {
+        "assets": {
+          "items": {
+            "$ref": "RelatedAsset"
+          },
+          "type": "array"
+        },
+        "relationshipAttributes": {
+          "$ref": "RelationshipAttributes"
+        }
+      },
+      "type": "object"
+    },
+    "RelationshipAttributes": {
+      "deprecated": true,
+      "id": "RelationshipAttributes",
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "sourceResourceType": {
+          "type": "string"
+        },
+        "targetResourceType": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "Resource": {
+      "id": "Resource",
+      "properties": {
+        "data": {
+          "additionalProperties": {
+            "type": "any"
+          },
+          "type": "object"
+        },
+        "discoveryDocumentUri": {
+          "type": "string"
+        },
+        "discoveryName": {
+          "type": "string"
+        },
+        "location": {
+          "type": "string"
+        },
+        "parent": {
+          "type": "string"
+        },
+        "resourceUrl": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "SoftwarePackage": {
+      "id": "SoftwarePackage",
+      "properties": {
+        "aptPackage": {
+          "$ref": "VersionedPackage"
+        },
+        "cosPackage": {
+          "$ref": "VersionedPackage"
+        },
+        "googetPackage": {
+          "$ref": "VersionedPackage"
+        },
+        "qfePackage": {
+          "$ref": "WindowsQuickFixEngineeringPackage"
+        },
+        "windowsApplication": {
+          "$ref": "WindowsApplication"
+        },
+        "wuaPackage": {
+          "$ref": "WindowsUpdatePackage"
+        },
+        "yumPackage": {
+          "$ref": "VersionedPackage"
+        },
+        "zypperPackage": {
+          "$ref": "VersionedPackage"
+        },
+        "zypperPatch": {
+          "$ref": "ZypperPatch"
+        }
+      },
+      "type": "object"
+    },
+    "VersionedPackage": {
+      "id": "VersionedPackage",
+      "properties": {
+        "architecture": {
+          "type": "string"
+        },
+        "packageName": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "WindowsApplication": {
+      "id": "WindowsApplication",
+      "properties": {
+        "displayName": {
+          "type": "string"
+        },
+        "displayVersion": {
+          "type": "string"
+        },
+        "helpLink": {
+          "type": "string"
+        },
+        "installDate": {
+          "$ref": "Date"
+        },
+        "publisher": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "WindowsQuickFixEngineeringPackage": {
+      "id": "WindowsQuickFixEngineeringPackage",
+      "properties": {
+        "caption": {
+          "type": "string"
+        },
+        "hotFixId": {
+          "type": "string"
+        },
+        "installTime": {
+          "format": "google-datetime",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "WindowsUpdateCategory": {
+      "id": "WindowsUpdateCategory",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "WindowsUpdatePackage": {
+      "id": "WindowsUpdatePackage",
+      "properties": {
+        "categories": {
+          "items": {
+            "$ref": "WindowsUpdateCategory"
+          },
+          "type": "array"
+        },
+        "kbArticleIds": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "lastDeploymentChangeTime": {
+          "format": "google-datetime",
+          "type": "string"
+        },
+        "moreInfoUrls": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "revisionNumber": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "supportUrl": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "updateId": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "ZypperPatch": {
+      "id": "ZypperPatch",
+      "properties": {
+        "category": {
+          "type": "string"
+        },
+        "patchName": {
+          "type": "string"
+        },
+        "severity": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "source": {
+    "license": "BSD-3-Clause",
+    "licenseSHA256": "110244b02140866ee37d17fa7449436a377ec3b85a481fbb208f4c87964382de",
+    "licenseUrl": "https://raw.githubusercontent.com/googleapis/google-api-go-client/0fa1b28592c2d617a322953f46be7b4f719d6f8f/LICENSE",
+    "notice": "Derived from googleapis/google-api-go-client; see the bundled upstream license.",
+    "revision": "0fa1b28592c2d617a322953f46be7b4f719d6f8f",
+    "sha256": "68f965b7d67ade5dd7f47f2fb52e9771838d32f8a7bc71cac226336b751f0ee8",
+    "url": "https://raw.githubusercontent.com/googleapis/google-api-go-client/0fa1b28592c2d617a322953f46be7b4f719d6f8f/cloudasset/v1/cloudasset-api.json"
+  }
+}

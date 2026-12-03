@@ -2,10 +2,18 @@
 
 ## [Unreleased]
 
+### Added
+
+- Discover EC2 fleets with DNS names and all network-interface addresses, and other AWS resource types with their recorded AWS Config details. Google Cloud resource discovery retains full resource properties; Google Cloud and Azure support resumable inventory pages, and nested query results retain their details.
+
 ### Changed
 
 - Make Pion’s built-in Linux computers and SSH connections prominent in the README, with setup steps and a dedicated Computers section.
 - Refresh README screenshots and highlight alert-driven investigations, approved containment, computers and AI choices.
+
+### Fixed
+
+- AWS resource discovery accepts empty responses when AWS omits an optional list, and reports unavailable configuration details without treating the response as malformed.
 
 ## [0.16.0] - 2026-12-03
 

@@ -231,7 +231,7 @@ final class AzureTests: XCTestCase {
         let second = try XCTUnwrap(JSONSerialization.jsonObject(with: service.requests[1].httpBody ?? Data()) as? [String: Any])
         XCTAssertEqual((second["options"] as? [String: Any])?["$skipToken"] as? String, "page-two")
         XCTAssertTrue(found.text.contains("Resource Graph matched 500 rows; 120 were read."), found.text)
-        XCTAssertTrue(found.text.contains("Azure cut the result short"), found.text)
+        XCTAssertTrue(found.text.contains("Only the first 100 rows are kept"), found.text)
     }
 
     // MARK: Access

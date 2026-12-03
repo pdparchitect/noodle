@@ -156,6 +156,10 @@ them), and ask an agent to run **check-access**.
   with their entities, MITRE ATT&CK techniques and portal link.
 - `resource-graph`: a KQL query over the subscription's resources, reading on
   until it has the rows a result keeps, and saying when Azure matched more.
+  Keeps nested resource properties, including network and endpoint details.
+  For a full inventory, ask the agent to order by resource ID and collect
+  pages of up to 100 rows, continuing with the same query until no next page
+  remains. A discovered address does not establish that a service is reachable.
 - `role-assignments`: who holds which role where, including roles eligible
   through PIM, by principal or at the subscription's scope, naming each role
   used.

@@ -1,0 +1,432 @@
+{
+  "definitions": {
+    "Column": {
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/definitions/ColumnDataType"
+        }
+      },
+      "required": [
+        "name",
+        "type"
+      ],
+      "type": "object"
+    },
+    "ColumnDataType": {
+      "enum": [
+        "string",
+        "integer",
+        "number",
+        "boolean",
+        "object",
+        "datetime"
+      ],
+      "type": "string",
+      "x-ms-enum": {
+        "modelAsString": false,
+        "name": "ColumnDataType"
+      }
+    },
+    "Error": {
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "details": {
+          "items": {
+            "$ref": "#/definitions/ErrorDetails"
+          },
+          "type": "array"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "title": "Error info.",
+      "type": "object"
+    },
+    "ErrorDetails": {
+      "additionalProperties": {
+        "type": "object"
+      },
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "title": "Error details.",
+      "type": "object"
+    },
+    "ErrorResponse": {
+      "properties": {
+        "error": {
+          "$ref": "#/definitions/Error"
+        }
+      },
+      "required": [
+        "error"
+      ],
+      "title": "Error response.",
+      "type": "object"
+    },
+    "Facet": {
+      "discriminator": "resultType",
+      "properties": {
+        "expression": {
+          "type": "string"
+        },
+        "resultType": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "expression",
+        "resultType"
+      ],
+      "type": "object"
+    },
+    "FacetError": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/Facet"
+        }
+      ],
+      "properties": {
+        "errors": {
+          "items": {
+            "$ref": "#/definitions/ErrorDetails"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "errors"
+      ],
+      "type": "object",
+      "x-ms-discriminator-value": "FacetError"
+    },
+    "FacetRequest": {
+      "properties": {
+        "expression": {
+          "type": "string"
+        },
+        "options": {
+          "$ref": "#/definitions/FacetRequestOptions"
+        }
+      },
+      "required": [
+        "expression"
+      ],
+      "type": "object"
+    },
+    "FacetRequestOptions": {
+      "properties": {
+        "$top": {
+          "format": "int32",
+          "maximum": 1000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "filter": {
+          "type": "string"
+        },
+        "sortBy": {
+          "type": "string"
+        },
+        "sortOrder": {
+          "default": "desc",
+          "enum": [
+            "asc",
+            "desc"
+          ],
+          "type": "string",
+          "x-ms-enum": {
+            "modelAsString": false,
+            "name": "FacetSortOrder"
+          }
+        }
+      }
+    },
+    "FacetResult": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/Facet"
+        }
+      ],
+      "properties": {
+        "count": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "data": {
+          "type": "object"
+        },
+        "totalRecords": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "totalRecords",
+        "count",
+        "data"
+      ],
+      "type": "object",
+      "x-ms-discriminator-value": "FacetResult"
+    },
+    "Operation": {
+      "properties": {
+        "display": {
+          "properties": {
+            "operation": {
+              "type": "string"
+            },
+            "provider": {
+              "type": "string"
+            },
+            "resource": {
+              "type": "string"
+            }
+          }
+        },
+        "name": {
+          "type": "string"
+        },
+        "origin": {
+          "type": "string"
+        }
+      }
+    },
+    "OperationListResult": {
+      "properties": {
+        "value": {
+          "items": {
+            "$ref": "#/definitions/Operation"
+          },
+          "type": "array"
+        }
+      }
+    },
+    "QueryRequest": {
+      "properties": {
+        "facets": {
+          "items": {
+            "$ref": "#/definitions/FacetRequest"
+          },
+          "type": "array"
+        },
+        "managementGroups": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "options": {
+          "$ref": "#/definitions/QueryRequestOptions"
+        },
+        "query": {
+          "type": "string"
+        },
+        "subscriptions": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "type": "object"
+    },
+    "QueryRequestOptions": {
+      "properties": {
+        "$skip": {
+          "format": "int32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "$skipToken": {
+          "type": "string"
+        },
+        "$top": {
+          "format": "int32",
+          "maximum": 1000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "allowPartialScopes": {
+          "default": false,
+          "type": "boolean"
+        },
+        "authorizationScopeFilter": {
+          "default": "AtScopeAndBelow",
+          "enum": [
+            "AtScopeAndBelow",
+            "AtScopeAndAbove",
+            "AtScopeExact",
+            "AtScopeAboveAndBelow"
+          ],
+          "type": "string",
+          "x-ms-enum": {
+            "modelAsString": false,
+            "name": "AuthorizationScopeFilter"
+          }
+        },
+        "resultFormat": {
+          "default": "objectArray",
+          "enum": [
+            "table",
+            "objectArray"
+          ],
+          "type": "string",
+          "x-ms-enum": {
+            "modelAsString": false,
+            "name": "ResultFormat"
+          }
+        }
+      }
+    },
+    "QueryResponse": {
+      "properties": {
+        "$skipToken": {
+          "type": "string"
+        },
+        "count": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "data": {
+          "type": "object"
+        },
+        "facets": {
+          "items": {
+            "$ref": "#/definitions/Facet"
+          },
+          "type": "array"
+        },
+        "resultTruncated": {
+          "enum": [
+            "true",
+            "false"
+          ],
+          "type": "string",
+          "x-ms-enum": {
+            "modelAsString": false,
+            "name": "ResultTruncated"
+          }
+        },
+        "totalRecords": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "totalRecords",
+        "count",
+        "resultTruncated",
+        "data"
+      ],
+      "type": "object"
+    },
+    "Row": {
+      "items": {
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "Table": {
+      "properties": {
+        "columns": {
+          "items": {
+            "$ref": "#/definitions/Column"
+          },
+          "type": "array"
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/definitions/Row"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "columns",
+        "rows"
+      ],
+      "type": "object"
+    }
+  },
+  "dialect": "openapi-2",
+  "host": "management.azure.com",
+  "info": {
+    "title": "Azure Resource Graph",
+    "version": "2022-10-01"
+  },
+  "parameters": {
+    "ApiVersionParameter": {
+      "in": "query",
+      "name": "api-version",
+      "required": true,
+      "type": "string"
+    }
+  },
+  "paths": {
+    "/providers/Microsoft.ResourceGraph/resources": {
+      "post": {
+        "operationId": "Resources",
+        "parameters": [
+          {
+            "$ref": "#/parameters/ApiVersionParameter"
+          },
+          {
+            "in": "body",
+            "name": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/QueryRequest"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "schema": {
+              "$ref": "#/definitions/QueryResponse"
+            }
+          },
+          "default": {
+            "schema": {
+              "$ref": "#/definitions/ErrorResponse"
+            }
+          }
+        },
+        "tags": [
+          "Resources"
+        ]
+      }
+    }
+  },
+  "source": {
+    "license": "MIT",
+    "licenseSHA256": "b37363bf2295aa0acde60ce78a60034a71a0955075fc01aa09cc23eadff44436",
+    "licenseUrl": "https://raw.githubusercontent.com/Azure/azure-rest-api-specs/e659427b1b79ccd4765fd072c0647bd87c1a8a65/LICENSE",
+    "notice": "Derived from Azure/azure-rest-api-specs; see the bundled upstream license.",
+    "revision": "e659427b1b79ccd4765fd072c0647bd87c1a8a65",
+    "sha256": "99c6932f31305c878b393a655afab3d1c1149af7ff276ce7c6dd136c0a1f7795",
+    "url": "https://raw.githubusercontent.com/Azure/azure-rest-api-specs/e659427b1b79ccd4765fd072c0647bd87c1a8a65/specification/resourcegraph/resource-manager/Microsoft.ResourceGraph/ResourceGraph/stable/2022-10-01/resourcegraph.json"
+  }
+}

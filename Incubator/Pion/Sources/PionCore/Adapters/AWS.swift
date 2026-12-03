@@ -26,8 +26,13 @@ public enum AWS {
         iam-access says who holds which permissions, full administrators first, who could make themselves one and \
         which roles anyone, outside accounts or any GitHub repository could assume; identity-center-assignments says \
         who holds which permission set in which account, read from the management account; config-history shows how \
-        a resource's configuration changed and who changed it; s3-exposure says which buckets are public or shared \
-        and why; ec2-instances and open-security-groups find instances and groups open to the internet over IPv4 or \
+        a resource's configuration changed and who changed it; find-resources discovers any resource type AWS Config \
+        supports and keeps its recorded configuration, endpoints and capture times, naming missing details; Config's \
+        inventory can be incomplete or stale and is not a live service check. Use its nextPageToken as nextToken to \
+        continue with the same account, region and filters. s3-exposure says which buckets are public or shared \
+        and why; ec2-instances lists instances without needing a known ID or IP, or narrows to either, keeping DNS \
+        and every interface's public, private and IPv6 addresses, tags and network placement; continue with nextToken \
+        until there is none. Addresses do not establish reachability or a listening service. open-security-groups finds groups open to the internet over IPv4 or \
         IPv6; inspector-findings and macie-findings list vulnerabilities and sensitive data found; logs-insights \
         queries CloudWatch Logs, such as VPC Flow Logs; regions lists the regions an account has turned on. It covers every \
         account the sign-in may use: list them with accounts, and name the account in each lookup, by ID or name, \
@@ -58,7 +63,7 @@ public enum AWS {
 
     static let setup = [
         "In the **IAM Identity Center** console, open **Permission sets** and create one from the AWS managed policy **SecurityAudit**, AWS's read-only policy for security reviews, named such as `SecurityAudit`. Set its session duration to an hour or so.",
-        "On that permission set, add this inline policy, for reads SecurityAudit may leave out: Logs Insights queries, IAM's policy simulator, so iam-access and check-access can tell what a role could do, AWS Config's history, S3's bucket settings, IAM Identity Center's assignments, and Inspector's and Macie's findings. It allows no change: `\(compact(auditPolicy))`",
+        "On that permission set, add this inline policy, for reads SecurityAudit may leave out: Logs Insights queries, IAM's policy simulator, so iam-access and check-access can tell what a role could do, AWS Config's inventory and history, S3's bucket settings, IAM Identity Center's assignments, and Inspector's and Macie's findings. It allows no change: `\(compact(auditPolicy))`",
         "Under **Users**, add an Identity Center user for AWS Detection alone, such as `pion-detection`, with MFA, and in no group that holds a permission set. Identity Center gives a sign-in keys for every permission set its user holds, so a user that also holds AWS Containment's, or any other, would let AWS Detection change things.",
         "Under **AWS accounts**, assign that user this permission set and no other, in every account to investigate; select them all to cover the organisation. The alert watch reads every account covered by the sign-in.",
         "For the watch, turn on **GuardDuty** and **Security Hub** in the default region of every account, ideally with a delegated administrator and Security Hub's cross-region aggregation in that region, and keep a CloudTrail trail logging. check-access says what is off.",
@@ -71,6 +76,7 @@ public enum AWS {
     {"Version":"2012-10-17","Statement":[{"Sid":"PionDetectionReads","Effect":"Allow","Resource":"*","Action":[
      "logs:StartQuery","logs:GetQueryResults","iam:SimulatePrincipalPolicy","iam:GetAccountAuthorizationDetails","iam:GenerateCredentialReport",
      "iam:GetCredentialReport","config:GetResourceConfigHistory","config:DescribeConfigurationRecorders","config:DescribeConfigurationRecorderStatus",
+     "config:ListDiscoveredResources","config:BatchGetResourceConfig",
      "s3:ListAllMyBuckets","s3:GetBucketPolicyStatus","s3:GetBucketPolicy","s3:GetBucketAcl","s3:GetBucketOwnershipControls",
      "s3:GetBucketPublicAccessBlock","s3:GetAccountPublicAccessBlock","access-analyzer:ListAnalyzers","access-analyzer:ListFindings",
      "sso:ListInstances","sso:ListPermissionSets","sso:DescribePermissionSet","sso:ListManagedPoliciesInPermissionSet",
@@ -82,7 +88,7 @@ public enum AWS {
     /// Every operation of both tools, each naming the jobs it serves; each tool offers those of its own job.
     static let operations: [any ServiceOperation] = [
         Accounts(), Regions(), CloudTrailEvents(), GuardDutyFindings(), SecurityHubFindings(), AccessKey(), CredentialReport(), IAMAccess(),
-        AccessAnalyzerFindings(), Instances(), OpenSecurityGroups(), LogsInsights(), ConfigHistory(), S3Exposure(), IdentityCenterAssignments(),
+        AccessAnalyzerFindings(), Instances(), FindResources(), OpenSecurityGroups(), LogsInsights(), ConfigHistory(), S3Exposure(), IdentityCenterAssignments(),
         CredentialHygiene(), InspectorFindings(), MacieFindings(), SecurityEvents(), CheckAccess(),
         DeactivateAccessKey(), ReactivateAccessKey(), QuarantinePrincipal(), ReleasePrincipal(), RevokeRoleSessions(), RemoveSessionRevocation(),
         DeleteLoginProfile(), IsolateInstance(), UnisolateInstance(), DetachInstanceProfile(), StopInstance(), SnapshotVolumes(), ProtectInstance(),
@@ -842,15 +848,23 @@ extension AWS {
     }
 
     struct Instances: ServiceOperation {
-        struct Input: Decodable, Sendable { let instanceId: String?, ip: String?, region: String?, account: String? }
+        struct Input: Decodable, Sendable { let instanceId: String?, ip: String?, region: String?, account: String?, nextToken: String?; let limit: Int? }
         static let name = "ec2-instances"
         static let jobs: Set<ToolJob> = [.detection, .audit]
-        static let summary = "EC2 instances by instance ID or public or private IP address, with their state, addresses, security groups, instance profile and Name tag."
+        static let summary = "Discover EC2 instances, or look one up by ID or IP, with DNS, public, private and IPv6 addresses, network interfaces, security groups and profile. Returns a continuation token when more remain."
         static let input = JSONSchema.object(["instanceId": .string("The instance ID, such as i-0abc…."),
-                                              "ip": .string("A public or private IPv4 address."), "region": AWS.regionInput, "account": AWS.accountInput])
+                                              "ip": .string("A public or private IPv4 address. Leave it and instanceId out to list instances."),
+                                              "nextToken": .string("The nextPageToken from the previous result. Keep the account, region and filters unchanged."),
+                                              "limit": .integer("Instances per page, 5–1000; 100 by default. Not used with an instance ID.", minimum: 5, maximum: 1000),
+                                              "region": AWS.regionInput, "account": AWS.accountInput])
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
             var query: [String: String?] = ["Action": "DescribeInstances", "Version": "2016-11-15"]
+            let limit = input.limit ?? 100
+            guard (5...1000).contains(limit) else { throw ServiceError.input("Read between 5 and 1000 instances per page.") }
+            guard input.instanceId == nil || (input.ip == nil && input.nextToken == nil && input.limit == nil) else {
+                throw ServiceError.input("Look up an instance ID alone, without an IP address or pagination.")
+            }
             if let id = input.instanceId {
                 query["InstanceId.1"] = try AWS.instanceID(id)
             } else if let ip = input.ip {
@@ -858,22 +872,52 @@ extension AWS {
                 let isPrivate = ip.hasPrefix("10.") || ip.hasPrefix("192.168.") || (ip.hasPrefix("172.") && (16...31).contains(Int(ip.split(separator: ".")[1]) ?? 0))
                 query["Filter.1.Name"] = isPrivate ? "private-ip-address" : "ip-address"
                 query["Filter.1.Value.1"] = ip
-            } else { throw ServiceError.input("Give an instance ID or an IP address.") }
+            }
+            if input.instanceId == nil {
+                query["MaxResults"] = String(limit)
+                query["NextToken"] = input.nextToken
+            }
             let target = try await AWS.target(.ec2, region: input.region, account: input.account, on: service)
             let answer = try await AWS.read("EC2's instances", needs: ["ec2:DescribeInstances"]) { try await target.client.xml([], query: query) }
-            struct Instance: Encodable { let id: String?, name: String?, type: String?, state: String?, privateIP: String?, publicIP: String?, launched: String?, securityGroups: [String], instanceProfile: String?, vpc: String? }
-            struct Found: Encodable { let instances: [Instance]; let account: String; let region: String }
+            struct NetworkInterface: Encodable {
+                let id: String?, subnet: String?, vpc: String?, privateDNS: String?
+                let privateIPs: [String], publicIPs: [String], ipv6: [String], securityGroups: [String]
+            }
+            struct Instance: Encodable {
+                let id: String?, name: String?, type: String?, state: String?, privateIP: String?, publicIP: String?, launched: String?
+                let securityGroups: [String], instanceProfile: String?, vpc: String?, subnet: String?, privateDNS: String?, publicDNS: String?
+                let networkInterfaces: [NetworkInterface]
+                let tags: [String: String]
+            }
+            struct Found: Encodable { let instances: [Instance]; let account: String; let region: String; let nextPageToken: String?; let complete: Bool }
             let instances = answer.all("instancesSet").flatMap { $0.children }.map { item in
                 Instance(id: item.value("instanceId"), name: item.child("tagSet")?.children.first { $0.value("key") == "Name" }?.value("value"),
                          type: item.value("instanceType"), state: item.value("instanceState", "name"), privateIP: item.value("privateIpAddress"),
                          publicIP: item.value("ipAddress"), launched: item.value("launchTime"),
                          securityGroups: item.child("groupSet")?.children.compactMap { $0.value("groupId") } ?? [],
-                         instanceProfile: item.value("iamInstanceProfile", "arn"), vpc: item.value("vpcId"))
+                         instanceProfile: item.value("iamInstanceProfile", "arn"), vpc: item.value("vpcId"), subnet: item.value("subnetId"),
+                         privateDNS: item.value("privateDnsName"), publicDNS: item.value("dnsName"),
+                         networkInterfaces: (item.child("networkInterfaceSet")?.children ?? []).map { nic in
+                             let addresses = nic.child("privateIpAddressesSet")?.children ?? []
+                             return NetworkInterface(id: nic.value("networkInterfaceId"), subnet: nic.value("subnetId"), vpc: nic.value("vpcId"),
+                                                     privateDNS: nic.value("privateDnsName"), privateIPs: addresses.compactMap { $0.value("privateIpAddress") },
+                                                     publicIPs: Array(Set(addresses.compactMap { $0.value("association", "publicIp") }
+                                                         + [nic.value("association", "publicIp")].compactMap { $0 })).sorted(),
+                                                     ipv6: nic.child("ipv6AddressesSet")?.children.compactMap { $0.value("ipv6Address") } ?? [],
+                                                     securityGroups: nic.child("groupSet")?.children.compactMap { $0.value("groupId") } ?? [])
+                         }, tags: Dictionary((item.child("tagSet")?.children ?? []).compactMap { tag in
+                             guard let key = tag.value("key"), let value = tag.value("value") else { return nil }
+                             return (key, value)
+                         }, uniquingKeysWith: { _, last in last }))
             }
-            let text = instances.isEmpty ? "No instance matches in \(target.place)." : instances.map { instance in
+            var text = instances.isEmpty ? "No instance matches in \(target.place)." : instances.prefix(20).map { instance in
                 "\(instance.id ?? "?")\(instance.name.map { " (\($0))" } ?? ""): \(instance.state ?? "?"), \(instance.type ?? "?"), \([instance.privateIP, instance.publicIP].compactMap { $0 }.joined(separator: " / ")), groups \(instance.securityGroups.joined(separator: ", "))\(instance.instanceProfile.map { ", profile \($0)" } ?? ""), launched \(instance.launched ?? "?")"
             }.joined(separator: "\n") + "\nRead \(target.place)."
-            return try ServiceResult(text: text, structured: Found(instances: instances, account: target.account.id, region: target.region))
+            let next = answer.value("nextToken")
+            if instances.count > 20 { text += "\nAll \(instances.count) instances are in the structured result, including DNS and every network interface's addresses." }
+            if next != nil { text += "\nMore instances remain. Continue with nextPageToken as nextToken and the same account, region and filters." }
+            return try ServiceResult(text: text, structured: Found(instances: instances, account: target.account.id, region: target.region,
+                                                                 nextPageToken: next, complete: next == nil))
         }
     }
 
