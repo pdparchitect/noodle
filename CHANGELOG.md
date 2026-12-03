@@ -6,6 +6,8 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+## [0.103.0] - 2026-12-03
+
 ### Added
 
 - Pion agents can list their assigned computers and download evidence files for analysis.
