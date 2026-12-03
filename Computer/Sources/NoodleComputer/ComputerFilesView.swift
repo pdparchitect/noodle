@@ -145,7 +145,7 @@ struct ComputerFilesView: View {
             .labelStyle(.iconOnly)
         }
         ToolbarItem(id: "files-enclosing-folder", placement: .automatic) {
-            Button { model.goUp() } label: { Label("Enclosing Folder", systemImage: "arrow.up") }
+            Button { model.goUp() } label: { Label("Enclosing Folder", systemImage: "chevron.up") }
                 .labelStyle(.iconOnly)
                 .disabled(model.folder == "/")
                 .help("Enclosing Folder (⌘↑)")
