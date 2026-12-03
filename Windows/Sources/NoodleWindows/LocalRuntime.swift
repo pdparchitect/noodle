@@ -181,3 +181,34 @@ extension LocalRuntime: ConversationEditing {
         _ = try hub.updateGroup(group.id, with: draft, for: owner)
     }
 }
+
+extension LocalRuntime: ProfileActions {
+    var keptOn: String { "this PC" }
+    var suspendsBots: Bool { true }
+    var mutesGroups: Bool { true }
+    var notifiesMentions: Bool { true }
+    var everyGroupNotifications: LinkNotifications { hub.groupNotifications(for: owner) }
+
+    func members(of group: LinkGroup) -> [LinkBot] {
+        let bots = self.bots
+        return group.draft.botIDs.compactMap { id in bots.first { $0.id == id } }
+    }
+
+    func chosenNotifications(of group: LinkGroup) -> LinkNotifications? { group.notifications }
+
+    func setNotifications(_ level: LinkNotifications, of group: LinkGroup) async throws {
+        try hub.setNotifications(level, conversation: group.id, for: owner)
+    }
+
+    func setSuspended(until: Date?, _ bot: LinkBot) async throws { try hub.setSuspended(until: until, id: bot.id, for: owner) }
+    func kick(_ bot: LinkBot) async throws -> LinkKickConfirmation? { try hub.kick(bot.id, for: owner) }
+
+    func confirmKick(_ confirmation: LinkKickConfirmation, for bot: LinkBot) async throws {
+        try hub.confirmKick(bot.id, confirmation: confirmation.id, for: owner)
+    }
+
+    func startNewSession(_ bot: LinkBot) async throws { try hub.startNewSession(bot.id, for: owner) }
+    func organize(_ bot: LinkBot) async throws { try hub.organize(bot.id, for: owner) }
+    func delete(_ bot: LinkBot) async throws { try hub.delete(bot.id, for: owner) }
+    func deleteGroup(_ group: LinkGroup) async throws { try hub.deleteGroup(group.id, for: owner) }
+}

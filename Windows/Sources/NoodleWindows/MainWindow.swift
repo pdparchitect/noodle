@@ -142,6 +142,9 @@ import WinUI
                 hubs.click.addHandler { _, _ in MainActor.assumeIsolated { showHubs() } }
                 titleBar.rightHeader = hubs
             }
+            let card = ProfileCard(runtime: runtime, root: root) { [window] in await Self.pickPicture(for: window) }
+            self.card = card
+            conversation.showProfile = { [card] id, target in card.show(id, at: target) }
             (Xaml.find(root, "NewBot") as NavigationViewItem).visibility = .visible
             (Xaml.find(root, "NewGroup") as NavigationViewItem).visibility = .visible
             navigation.isSettingsVisible = true
