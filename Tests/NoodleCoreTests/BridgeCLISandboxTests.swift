@@ -158,7 +158,7 @@ final class BridgeCLISandboxTests: XCTestCase {
     func testScriptToolErrorExitsNonzero() throws {
         try check(helper: "messenger", bridge: "tool",
             arguments: ["tool", "mcp-fixture", "--eval", "mcp.call('fixture'); print('unreachable')"],
-            response: Data(), exitCode: 1, expectedError: "MCP tool returned an error", requestCount: 2,
+            response: Data(), exitCode: 1, expectedError: "Tool returned an error", requestCount: 2,
             responseForRequest: { _, position in try self.reply(position == 0 ? Self.kinds : Data("{\"isError\":true,\"content\":[]}".utf8)) })
     }
     /// One script, no provider named: read a picture with Noodle's own tool, then hand the text to a connection.
