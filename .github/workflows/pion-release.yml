@@ -56,8 +56,15 @@ jobs:
           xcodebuild -workspace Incubator/Pion/Pion.xcworkspace -scheme PionAppTests -derivedDataPath .build/pion-tests \
             -destination 'platform=macOS' ARCHS=arm64 -skipPackagePluginValidation -skipMacroValidation test
 
+  images:
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
+    uses: ./.github/workflows/pion-images.yml
+    with:
+      release_version: ${{ needs.plan.outputs.version }}
+
   release:
-    needs: [plan, test]
+    needs: [plan, test, images]
     # Pion ships the Apple harness with compiled MLX shaders, so it builds as Noodle and the Hub do.
     runs-on: xcode-27
     # The image defaults to Xcode 27.1, whose builds broke Pion 0.12.0's text fields; 27.2 builds them correctly.
@@ -76,6 +83,12 @@ jobs:
           sdk_version="$(xcrun --sdk macosx --show-sdk-version)"
           [[ "${sdk_version%%.*}" -ge 27 ]] || { print -u2 "Pion releases require SDK 27 or later; found $sdk_version"; exit 1; }
           xcodebuild -downloadComponent MetalToolchain
+
+      - name: Set up Go for the guest file helper
+        uses: actions/setup-go@v7
+        with:
+          go-version: '1.26.x'
+          cache: false
 
       - name: Validate public release and notes
         env:
@@ -126,6 +139,27 @@ jobs:
           print "APPLE_API_ISSUER_ID=$APP_STORE_CONNECT_ISSUER_ID" >> "$GITHUB_ENV"
           print "SPARKLE_PRIVATE_KEY_PATH=$RUNNER_TEMP/pion-update.key" >> "$GITHUB_ENV"
 
+      - name: Point the release app at its matching image version
+        run: |
+          python3 - <<'PYCODE'
+          import json
+          import os
+          import re
+          from pathlib import Path
+
+          version = os.environ["PION_VERSION"]
+          if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+              raise ValueError(f"Invalid Pion release version: {version}")
+          path = Path("Incubator/Pion/Support/container-registry.json")
+          catalogue = json.loads(path.read_text())
+          for template in catalogue["templates"]:
+              kind = template["id"]
+              if kind not in {"desktop", "shell"}:
+                  raise ValueError(f"Unexpected Pion image template: {kind}")
+              template["imageReference"] = f"ghcr.io/pdparchitect/pion-computer-{kind}-image:{version}"
+          path.write_text(json.dumps(catalogue, indent=2) + "\n")
+          PYCODE
+
       - name: Build, sign, notarize, staple and sign update feed
         shell: zsh {0}
         run: zsh scripts/package-xcode-release.sh Pion "pion-v$PION_VERSION"
@@ -153,8 +187,45 @@ jobs:
             security delete-keychain "$RUNNER_TEMP/pion-signing.keychain-db"
           fi
 
+  publish-images:
+    # Do not publish either deliverable until the app and both images have passed their checks.
+    needs: [plan, images, release]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE_PREFIX: pion-computer
+      PION_VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: pion-computer-image-*
+          path: pion-image-builds
+          merge-multiple: true
+      - name: Load the tested images
+        run: |
+          set -euo pipefail
+          for kind in desktop shell; do
+            (cd pion-image-builds; sha256sum -c "pion-${kind}.tar.gz.sha256")
+            docker load < "pion-image-builds/pion-${kind}.tar.gz"
+          done
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish and verify both public images
+        run: |
+          set -euo pipefail
+          version_file="$RUNNER_TEMP/pion-image-version"
+          printf '%s\n' "$PION_VERSION" > "$version_file"
+          IMAGE_VERSION_FILE="$version_file" bash scripts/publish-computer-images.sh
+
   publish:
-    needs: [plan, release]
+    needs: [plan, release, publish-images]
     runs-on: macos-26
     permissions:
       contents: write
