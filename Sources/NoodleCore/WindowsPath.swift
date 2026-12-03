@@ -14,5 +14,12 @@ package enum WindowsPath {
         if characters.count >= 3, characters[0] == "/", characters[1].isLetter, characters[2] == ":" { path.removeFirst() }
         return path
     }
+
+    /// A folder's path, normalized, without the slash a directory URL may end with.
+    package static func folder(_ path: String) -> String {
+        var path = normalized(path)
+        while path.count > 3, path.hasSuffix("/") { path.removeLast() }
+        return path
+    }
 }
 #endif

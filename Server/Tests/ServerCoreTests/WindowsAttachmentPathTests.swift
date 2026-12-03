@@ -22,9 +22,12 @@ final class WindowsAttachmentPathTests: XCTestCase {
         let file = workspace.appendingPathComponent("out/report.txt")
         try Data("done".utf8).write(to: file)
         let resolved = try AttachmentSource.resolve(file.path, relativeTo: workspace)
-        XCTAssertEqual(try ComputerWorkspaceFiles.relativePath(resolved.path, currentDirectory: workspace, workspace: workspace), "out/report.txt")
+        let spellings = "workspace \(workspace.path), resolved \(workspace.resolvingSymlinksInPath().path), file \(resolved.path)"
+        XCTAssertEqual(try ComputerWorkspaceFiles.relativePath(resolved.path, currentDirectory: workspace, workspace: workspace), "out/report.txt",
+                       spellings)
         let backslashed = workspace.path.replacingOccurrences(of: "/", with: #"\"#) + #"\out\report.txt"#
-        XCTAssertEqual(try ComputerWorkspaceFiles.relativePath(backslashed, currentDirectory: workspace, workspace: workspace), "out/report.txt")
+        XCTAssertEqual(try ComputerWorkspaceFiles.relativePath(backslashed, currentDirectory: workspace, workspace: workspace), "out/report.txt",
+                       spellings)
         XCTAssertEqual(try ComputerWorkspaceFiles.relativePath("out/report.txt", currentDirectory: workspace, workspace: workspace), "out/report.txt")
         XCTAssertThrowsError(try ComputerWorkspaceFiles.relativePath(#"C:\Windows\win.ini"#, currentDirectory: workspace, workspace: workspace))
         let staged = workspace.appendingPathComponent("staged.txt")
