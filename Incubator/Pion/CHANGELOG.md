@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-03
+
 ### Added
 
 - Create a computer from the sidebar’s **+** or the **File** menu, then select it in the sidebar to open its detail view.
