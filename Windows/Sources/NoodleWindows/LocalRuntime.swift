@@ -209,6 +209,6 @@ extension LocalRuntime: ProfileActions {
 
     func startNewSession(_ bot: LinkBot) async throws { try hub.startNewSession(bot.id, for: owner) }
     func organize(_ bot: LinkBot) async throws { try hub.organize(bot.id, for: owner) }
-    func delete(_ bot: LinkBot) async throws { try hub.delete(bot.id, for: owner) }
+    func delete(_ bot: LinkBot) async throws { try await hub.delete(bot.id, for: owner) }
     func deleteGroup(_ group: LinkGroup) async throws { try hub.deleteGroup(group.id, for: owner) }
 }
