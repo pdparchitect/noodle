@@ -16,6 +16,8 @@ READMEs and `docs/` are for people using the apps. Code is documented only in it
 
 # Hard Rules
 
+Over-engineering is a hard no. Use the simplest existing pattern; do not add unnecessary abstractions, indirection or file splits.
+
 ## One business logic
 
 This rule cannot be broken. Noodle is one coherent system: each piece of business logic exists once, in shared code, and every product and host uses that one implementation. Never fork it into a copy per app, platform or host.
