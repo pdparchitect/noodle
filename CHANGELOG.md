@@ -10,6 +10,8 @@ All notable changes to Noodle are documented here, following
 
 - Agents can request temporary credentials from supported tool connections through the normal approval queue. Credentials are saved privately in their workspace; results describe the file and expiry without revealing secrets.
 
+- Noodle Server's Linux guide explains how to host several independent Hubs on one machine under separate accounts.
+
 ### Fixed
 
 - Tool guidance describes CLI provider operations and JSON results without presenting native adapters as MCP servers or directing agents to configure their harness.

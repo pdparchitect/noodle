@@ -15,6 +15,9 @@ bots; Linux also lends computers when Noodle Computer runs alongside it. Browser
 image generation and calls stay with Noodle Hub on a Mac. Devices away from home are not told
 about new replies yet.
 
+A large Linux machine can host [several independent Hubs](#multiple-hubs-on-one-linux-machine)
+under separate accounts, giving different teams or households their own Hub on the same hardware.
+
 ## Quick setup
 
 Noodle Server needs a Linux machine or virtual machine with systemd, on arm64 or x86_64. It
@@ -206,6 +209,69 @@ journalctl -u noodled -f
 ```
 
 After changing the file, run `noodlectl check`, then `sudo systemctl restart noodled`.
+
+## Multiple Hubs on one Linux machine
+
+Run each Hub under its own Linux account, with its own configuration, data folder, control
+socket and service. Give each a different UDP port, even when the accounts differ. People,
+bots, plans, invitations and sign-ins belong to their own Hub; give each Hub a distinct name
+so people can tell them apart in Noodle.
+
+This is a useful way to divide a powerful server between several teams. Memory, processors
+and disk space are shared by all the Hubs, so set each Hub's memory and process limits with
+enough capacity left for the others and the operating system. A memory percentage is a share
+of the whole machine: setting every Hub to 75% can overcommit it.
+
+`noodled setup` manages the single default service. For additional Hubs, follow
+[Installing by hand](#installing-by-hand), using a separate account and paths for each.
+For example, use `noodled-work` and `noodled-home` accounts, with copies of the supplied service
+named `noodled-work.service` and `noodled-home.service`. In the Work service, change these settings:
+
+```ini
+[Service]
+User=noodled-work
+Group=noodled-work
+ExecStart=/usr/local/bin/noodled run --config /etc/noodled-work/noodled.yaml
+StateDirectory=noodled-work
+RuntimeDirectory=noodled-work
+```
+
+Keep the other settings from the supplied service, including `Delegate=memory pids` for bot
+limits. In Work's configuration, set these alongside its harnesses and plans:
+
+```yaml
+name: Work Hub
+data: /var/lib/noodled-work
+socket: /run/noodled-work/noodled.sock
+network:
+  bindings:
+    - interface: all
+      port: 38416
+```
+
+For Home, use `noodled-home` in the account, service and paths, another name, and port `38417`.
+Keep each data folder readable only by its own account, as in the installation steps. Allow
+each Hub's UDP port through the firewall and configure its own reachable addresses and router
+forwarding when needed, as described under [Network access](#network-access).
+
+Reload the services and start both:
+
+```sh
+sudo systemctl daemon-reload
+sudo systemctl enable --now noodled-work noodled-home
+```
+
+Run administration and harness sign-in commands as the intended account, always naming its
+configuration. For example:
+
+```sh
+sudo -u noodled-work noodlectl check --config /etc/noodled-work/noodled.yaml
+sudo -u noodled-work noodlectl user --config /etc/noodled-work/noodled.yaml
+```
+
+For [tool sign-in](#signing-in-to-tools-on-linux), give each Hub its own encryption key. In its
+service, use `LoadCredential=noodle-tool-key:/etc/credstore/noodled-work-tool-key` for Work,
+and the corresponding Home path, keeping each key for future restarts and backups.
 
 ## Signing in to tools on Linux
 
