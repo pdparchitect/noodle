@@ -85,4 +85,17 @@ final class AgentRuntimeLockTests: XCTestCase {
         XCTAssertEqual(refusal(), "This bot is already running in another process.")
         XCTAssertTrue(stranger.isRunning)
     }
+
+    /// Deleting a bot waits for its harness to let go of the lock, and not at all for one that never ran.
+    func testWaitingForReleaseEndsWhenTheHarnessLetsGo() async throws {
+        let ready = await AgentRuntimeLock.released(layout: layout, timeout: 0)
+        XCTAssertTrue(ready)
+        let held = try acquire()
+        let whileHeld = await AgentRuntimeLock.released(layout: layout, timeout: 0.2)
+        XCTAssertFalse(whileHeld)
+        close(held)
+        descriptors.removeAll { $0 == held }
+        let afterwards = await AgentRuntimeLock.released(layout: layout, timeout: 1)
+        XCTAssertTrue(afterwards)
+    }
 }

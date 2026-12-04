@@ -51,6 +51,26 @@ public enum AgentRuntimeLock {
         }
     }
 
+    /// Waits up to `timeout` for a stopped bot's harness, and anything it started, to end, which shows as its lock
+    /// being let go. Windows keeps a folder in use until then, so deleting a bot waits for it. It sleeps between
+    /// tries rather than blocking: a host that runs harnesses itself lets go of the lock on its own queue. Whether it
+    /// ended in time; a bot that never ran has nothing to wait for.
+    @discardableResult
+    public static func released(layout: AgentStorageLayout, timeout: TimeInterval) async -> Bool {
+        let descriptor = open(layout.runtime.appendingPathComponent("harness.lock").path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard descriptor >= 0 else { return true }
+        defer { close(descriptor) }
+        let deadline = Date().addingTimeInterval(timeout)
+        repeat {
+            if lock(descriptor) {
+                _ = flock(descriptor, LOCK_UN)
+                return true
+            }
+            try? await Task.sleep(for: .milliseconds(50))
+        } while Date() < deadline
+        return false
+    }
+
     private static func lock(_ descriptor: Int32) -> Bool { flock(descriptor, LOCK_EX | LOCK_NB) == 0 }
 
     private static func recordedGroup(_ descriptor: Int32) -> pid_t? {

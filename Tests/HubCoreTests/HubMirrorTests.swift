@@ -300,7 +300,7 @@ import XCTest
         await mirror.sync()
         XCTAssertEqual(try f.local.loadAgents().map(\.displayName), ["Jeeves"])
 
-        try f.hub.bots.delete(elsewhere.id, for: f.ada)
+        try await f.hub.bots.delete(elsewhere.id, for: f.ada)
         await mirror.sync()
         XCTAssertTrue(try f.local.loadAgents().isEmpty)
         XCTAssertTrue(mirror.localAgentIDs.isEmpty)

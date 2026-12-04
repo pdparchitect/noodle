@@ -41,6 +41,40 @@ import XCTest
     }
 }
 
+extension HubBotsStartTests {
+    /// A bot whose harness is still ending is not moved: deleting it says to try again, and it stays.
+    func testDeletingABotWhoseHarnessIsStillEndingAsksToTryAgain() async throws {
+        let (runtime, _) = try fakeRuntime()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("noodle-hub-bots-delete-\(UUID())")
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let repository = WorkspaceRepository(rootURL: root.appendingPathComponent("Noodle"))
+        try repository.prepare()
+        let kai = try repository.createAgent(named: "Kai").agent
+        let access = HubAccess(url: root.appendingPathComponent("access.json"))
+        let ada = try access.addUser(named: "Ada")
+        access.setOwner(ada, ofBot: kai.id)
+        let tools = ToolProviderRegistry(), assignments = ToolAssignmentStore()
+        let service = ToolConnectionService(credentials: NoCredentials(), oauth: MCPOAuth(), httpConfiguration: { .ephemeral })
+        let connections = HubConnections(root: root, access: access, service: service, tools: tools, assignments: assignments)
+        let bots = HubBots(repository: repository, runtime: runtime, access: access, connections: connections,
+                           computers: nil, browsers: nil, applets: nil,
+                           uploads: root.appendingPathComponent("Uploads", isDirectory: true),
+                           readMarks: root.appendingPathComponent("read.json"), pins: nil, notifications: nil)
+        try bots.start()
+        defer { bots.stop() }
+        // Its harness, as the kernel sees it: holding the bot's lock.
+        let held = try AgentRuntimeLock.acquire(layout: repository.storage(for: kai.id), grace: 0)
+        defer { close(held) }
+        do {
+            try await bots.delete(kai.id, for: ada)
+            XCTFail("A bot whose harness still runs was deleted")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("still stopping"), "\(error)")
+        }
+        XCTAssertEqual(try repository.loadAgents().map(\.id), [kai.id])
+    }
+}
+
 private struct Unreachable: Error {}
 
 /// A Keychain with no sign-ins, that takes none.
