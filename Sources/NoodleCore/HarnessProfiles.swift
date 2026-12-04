@@ -266,6 +266,11 @@ public struct HarnessProfileStore: Sendable {
     /// edits the bot's saved choice and cannot silently use another account if it disappears.
     public func selected(workspace: URL, provider: HarnessProvider, override: UUID?) throws -> HarnessProfile? {
         guard let id = override else { return try selected(workspace: workspace, provider: provider) }
+        return try validated(id, for: provider)
+    }
+
+    /// Rechecks a launch's resolved profile without consulting the bot's current settings.
+    public func validated(_ id: UUID, for provider: HarnessProvider) throws -> HarnessProfile {
         let profile = try validated(id)
         guard profile.provider == provider else { throw HarnessSetupError("The selected profile belongs to another harness.") }
         return profile

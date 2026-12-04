@@ -1,5 +1,6 @@
 import Foundation
 import NoodleAgentBridge
+@testable import NoodleAgentHost
 import NoodleCore
 import XCTest
 @testable import NoodleRuntime
@@ -66,6 +67,49 @@ private final class ProfileChildHost: AgentHostServiceFixture {
 }
 
 @MainActor final class HarnessProfileChildTests: XCTestCase {
+    func testAgentHostChildUsesTheProfilePreparedBeforeTheSavedChoiceChanged() throws {
+        let f = try RuntimeCoordinatorFixture()
+        defer { f.cleanUp() }
+        let agent = try f.agent(harness: .claudeCode), workspace = f.repository.directory(for: agent)
+        let profiles = f.repository.harnessProfiles
+        let first = try profiles.create(provider: .claudeCode, named: "First")
+        let second = try profiles.create(provider: .claudeCode, named: "Second")
+        let defaultProfile = try profiles.defaultProfile(.claudeCode)
+        for (profile, token) in [(first, "first"), (second, "second"), (defaultProfile, "default")] {
+            let data = Data(#"{"claudeAiOauth":{"accessToken":"\#(token)"}}"#.utf8)
+            try data.write(to: profiles.accountHome(profile).appendingPathComponent(".credentials.json"))
+        }
+        func arguments(override: UUID? = nil) throws -> [String] {
+            let profile = try profiles.selected(workspace: workspace, provider: .claudeCode, override: override)
+            return ["agent-host"] + harnessChildArguments(provider: .claudeCode, executablePath: "/fixture/claude", agentID: agent.id.uuidString,
+                sessionID: nil, resumeSession: false, model: nil, effort: nil, restricted: true, appsEnabled: false,
+                profile: profile, egressPort: nil)
+        }
+        let fromDefault = try arguments()
+        try f.repository.updateAgentHarnessProfile(agent, profile: first.id)
+        let inFlight = try arguments()
+        try f.repository.updateAgentHarnessProfile(agent, profile: second.id)
+        func childLogin(_ argv: [String]) throws -> String? {
+            let selected = try harnessChildProfile(argv[11], provider: .claudeCode, profiles: profiles)
+            let profile = try XCTUnwrap(selected)
+            try RestrictedHarnessStorage.prepare(provider: .claudeCode, workspace: workspace, loginHome: profiles.loginHome(profile),
+                                                 profileID: profile.id, secret: { _, _ in nil })
+            let file = try WorkspaceMailbox(workspace: workspace, path: ".noodle/home/.claude").read(".credentials.json", limit: 4096)
+            let json = try JSONSerialization.jsonObject(with: file) as? [String: [String: String]]
+            return json?["claudeAiOauth"]?["accessToken"]
+        }
+        XCTAssertEqual(try childLogin(fromDefault), "default")
+        XCTAssertEqual(try childLogin(inFlight), "first")
+        XCTAssertEqual(try childLogin(arguments(override: first.id)), "first")
+        XCTAssertEqual(try childLogin(arguments()), "second")
+        try profiles.delete(first)
+        XCTAssertThrowsError(try childLogin(inFlight))
+        XCTAssertThrowsError(try harnessChildProfile("", provider: .claudeCode, profiles: profiles))
+        XCTAssertThrowsError(try harnessChildProfile("invalid", provider: .claudeCode, profiles: profiles))
+        XCTAssertThrowsError(try harnessChildProfile(second.id.uuidString, provider: .codex, profiles: profiles))
+        XCTAssertNil(try harnessChildProfile("", provider: .apple, profiles: profiles))
+    }
+
     func testRecoveringClaudeTurnUsesTheLoginReadByTheChildAcrossRestarts() async throws {
         let f = try RuntimeCoordinatorFixture()
         defer { f.cleanUp() }

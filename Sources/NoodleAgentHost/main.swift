@@ -135,6 +135,20 @@ if CommandLine.arguments == [CommandLine.arguments[0], "--check-process-group"] 
     }
 }
 
+func harnessChildArguments(provider: HarnessProvider, executablePath: String, agentID: String,
+                           sessionID: String?, resumeSession: Bool, model: String?, effort: String?,
+                           restricted: Bool, appsEnabled: Bool, profile: HarnessProfile?, egressPort: UInt16?) -> [String] {
+    ["--harness-child", provider.rawValue, executablePath, agentID, sessionID ?? "", resumeSession ? "1" : "0",
+     model ?? "", effort ?? "", restricted ? "restricted" : "autonomous", appsEnabled ? "1" : "0",
+     profile?.id.uuidString ?? "", egressPort.map { "\($0)" } ?? ""]
+}
+
+func harnessChildProfile(_ argument: String, provider: HarnessProvider, profiles: HarnessProfileStore) throws -> HarnessProfile? {
+    if argument.isEmpty, !provider.supportsProfiles { return nil }
+    guard let id = UUID(uuidString: argument) else { throw HostError("Invalid profile identifier.") }
+    return try profiles.validated(id, for: provider)
+}
+
 // The child creates a dedicated process group before starting the harness. Disabling
 // extended access terminates this group, including ordinary tool descendants.
 if CommandLine.arguments.count == 13, CommandLine.arguments[1] == "--harness-child" {
@@ -157,13 +171,10 @@ if CommandLine.arguments.count == 13, CommandLine.arguments[1] == "--harness-chi
         // The parent's proxy port, present exactly when this host silos a restricted bot.
         let egressPort = UInt16(CommandLine.arguments[12])
         guard (egressPort != nil) == (HostPaths.silo && restricted) else { throw HostError("Unsupported network access.") }
-        // Only a UUID may override the saved login. Both parent and child resolve it
-        // inside Noodle's storage and verify its harness; the caller cannot supply a path.
+        // Use the login the parent checked, even if the saved selection changed while it renewed.
+        // Revalidate the ID in this process before giving the harness access to its credentials.
         let profiles = HostPaths.profiles
-        let rawProfile = CommandLine.arguments[11]
-        let override = UUID(uuidString: rawProfile)
-        guard rawProfile.isEmpty || override != nil else { throw HostError("Invalid profile identifier.") }
-        let harnessProfile = try profiles.selected(workspace: workspace, provider: provider, override: override)
+        let harnessProfile = try harnessChildProfile(CommandLine.arguments[11], provider: provider, profiles: profiles)
         let loginHome = harnessProfile.map(profiles.loginHome) ?? HostPaths.home
         try isolateProcessGroup()
         guard chdir(workspace.path) == 0 else { throw HostError("Could not open the bot workspace: \(String(cString: strerror(errno)))") }
@@ -445,12 +456,9 @@ private final class HostSession: NSObject, AgentHostService {
                 // Preserve the approved installation path for the child's independent
                 // trust check. Passing the resolved release path would fall outside the
                 // intentionally narrow installation allowlist on the second check.
-                child.arguments = [
-                    "--harness-child", provider.rawValue, executablePath, agentID,
-                    sessionID ?? "", resumeSession ? "1" : "0",
-                    modelIdentifier ?? "", effortIdentifier ?? "", restricted ? "restricted" : "autonomous",
-                    appsEnabled ? "1" : "0", profileOverride?.uuidString ?? "", egress.map { "\($0.port)" } ?? ""
-                ]
+                child.arguments = harnessChildArguments(provider: provider, executablePath: executablePath, agentID: agentID,
+                    sessionID: sessionID, resumeSession: resumeSession, model: modelIdentifier, effort: effortIdentifier,
+                    restricted: restricted, appsEnabled: appsEnabled, profile: profile, egressPort: egress?.port)
                 child.currentDirectoryURL = workspace
                 // Do not inherit DYLD, shell startup hooks, or arbitrary app environment.
                 child.environment = [
