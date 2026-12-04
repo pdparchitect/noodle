@@ -13,6 +13,7 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- Mac Hub connections check the current authentication pin before sending or accepting another stream on an open connection.
 - The Hub reports an unreadable pairing identity at startup and keeps its listener closed until the identity is restored.
 - Fixed a macOS Claude Code renewal timeout that made bots try each profile and fall back to another harness with subscription usage still available.
 - Claude Code’s sign-in status checks the access token bots receive, including a renewal kept by Noodle, and shows when it has expired.

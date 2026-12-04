@@ -5,6 +5,8 @@ import Network
 import Security
 
 enum LinkQUIC {
+    // Network.framework negotiates hybrid key exchange independently. The v2 protocol also
+    // requires ML-DSA-65 TLS signatures, which the Apple handshake does not advertise.
     static let alpn = LinkLimits.alpn
     static let requestLimit = LinkLimits.request
     /// What a device reads from the Hub it pinned: answers and pushed frames, such as a bot list
@@ -43,6 +45,13 @@ enum LinkQUIC {
             if key == nil { key = LinkPublicKey(certificate: sec_certificate_copy_ref(certificate).takeRetainedValue()) }
         }
         return key
+    }
+
+    /// Apple currently negotiates P-256. Check the caller's current trust store again before
+    /// sending on a ready stream, including one opened on a connection kept from an earlier call.
+    static func checkStream(_ connection: NWConnection, peer: LinkPublicKey, trust: LinkPeerTrust) throws {
+        do { try trust.commit(peer, postQuantumKey: nil) }
+        catch { connection.cancel(); throw error }
     }
 
     /// Reads a request: a channel sends it as one frame and keeps its side open, anything else
@@ -244,6 +253,7 @@ public final class LinkServer: LinkListening, @unchecked Sendable {
 
     private var listener: NWListener?
     let parameters: NWParameters
+    private let peerTrust: LinkPeerTrust
     private let requestedPort: NWEndpoint.Port
     private let admits: @Sendable (LinkPublicKey) -> Bool
     private let handler: Handler
@@ -255,6 +265,7 @@ public final class LinkServer: LinkListening, @unchecked Sendable {
                 handler: @escaping Handler) throws {
         guard let port = NWEndpoint.Port(rawValue: port) else { throw LinkError("The port is not valid.") }
         parameters = try LinkQUIC.parameters(identity: identity, verify: admits)
+        peerTrust = identity.peerTrust
         requestedPort = port
         self.admits = admits
         self.handler = handler
@@ -330,7 +341,7 @@ public final class LinkServer: LinkListening, @unchecked Sendable {
         // A connection outlives the handshake that let it in, so each stream is checked again: a
         // removed device or a used invitation reaches nothing on the connection it already has.
         // Resetting the stream, rather than finishing it, fails the read on the device's side.
-        guard admits(key) else {
+        guard admits(key), peerTrust.allows(key, postQuantumKey: nil) else {
             (stream.metadata(definition: NWProtocolQUIC.definition) as? NWProtocolQUIC.Metadata)?.streamApplicationErrorCode = 1
             stream.cancel()
             return
@@ -743,7 +754,9 @@ public enum LinkClient {
         try Task.checkCancellation()
         // Cancelling every connection ends the wait through their handlers.
         return try await withTaskCancellationHandler {
-            try await firstReady(connections, timeout: timeout)
+            let ready = try await firstReady(connections, timeout: timeout)
+            try LinkQUIC.checkStream(ready.0, peer: hubKey, trust: identity.peerTrust)
+            return ready
         } onCancel: {
             for (connection, _) in connections { connection.cancel() }
         }
@@ -897,7 +910,10 @@ enum LinkSessions {
         let key = Key(device: identity.publicKey, hub: hubKey)
         for _ in 0..<2 {
             let session = try await session(for: key, identity: identity, endpoints: endpoints, timeout: timeout)
-            if let stream = await session.stream() { return (stream, session.endpoint) }
+            if let stream = await session.stream() {
+                try LinkQUIC.checkStream(stream, peer: hubKey, trust: identity.peerTrust)
+                return (stream, session.endpoint)
+            }
             session.end()
             replace(session, for: key, with: nil)
         }

@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Mac Hub connections check the current authentication pin before sending or accepting another stream on an open connection.
 - The Hub reports an unreadable pairing identity at startup and keeps its listener closed until the identity is restored.
 
 ## [0.65.2] - 2026-12-03
