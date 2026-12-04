@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Idle bots can return from another harness to an available login allowed by their plan while their saved login is still out of usage.
 - Claude Code profile status follows the renewed access token used by bots and reports an expired token as signed out.
 
 ## [0.10.2] - 2026-12-04

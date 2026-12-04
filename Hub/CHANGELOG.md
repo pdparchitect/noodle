@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Idle bots can return from another harness to an allowed profile while their saved login is still out of usage.
+
 ## [0.65.3] - 2026-12-04
 
 ### Changed

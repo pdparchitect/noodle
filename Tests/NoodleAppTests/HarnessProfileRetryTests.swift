@@ -159,6 +159,103 @@ import XCTest
         XCTAssertNil(runtime.runningHarness(for: agent.id))
     }
 
+    func testIdleBotReturnsToAnEligibleProfileWhileItsSavedClaudeLoginIsStillOut() throws {
+        let f = try fixture()
+        let first = try f.repository.harnessProfiles.create(provider: .claudeCode, named: "First", now: f.clock.date)
+        let second = try f.repository.harnessProfiles.create(provider: .claudeCode, named: "Second", now: f.clock.date + 1)
+        let runtime = runtime(f, eligible: [first, second])
+        runtime.harnesses.setFallbacks([.codex])
+        runtime.harnesses.setFallback(on: true)
+        var agent = try f.agent(harness: .claudeCode)
+        agent.modelIdentifier = "opus"
+        let start = f.clock.date
+        runtime.start(agent: agent, repository: f.repository)
+        for hours in [18, 8, 1] {
+            try XCTUnwrap(f.factory.processes.last).transition(.failed, failure: .usageLimit,
+                usageResetsAt: start.addingTimeInterval(Double(hours) * 3600))
+        }
+        let codex = try XCTUnwrap(f.factory.processes.last)
+        XCTAssertEqual(codex.launch.provider, .codex)
+        f.clock.date = start.addingTimeInterval(3601)
+        codex.canReceiveHeartbeat = false
+        runtime.reconcile(agents: [agent], repository: f.repository)
+        XCTAssertTrue(f.factory.processes.last === codex)
+        codex.canReceiveHeartbeat = true
+        runtime.reconcile(agents: [agent], repository: f.repository)
+        XCTAssertEqual(f.factory.processes.last?.launch.profileOverride, second.id)
+        XCTAssertEqual(f.factory.processes.last?.configuration.modelIdentifier, "opus")
+        XCTAssertNotNil(runtime.usageReturns(.claudeCode))
+
+        f.clock.date = start.addingTimeInterval(18 * 3600 + 1)
+        try XCTUnwrap(f.factory.processes.last).canReceiveHeartbeat = true
+        runtime.reconcile(agents: [agent], repository: f.repository)
+        XCTAssertNil(runtime.harnessFallbacks[agent.id])
+    }
+
+    func testSigningBackIntoARetryProfileWhileOnCodexMakesItAvailableAtIdle() throws {
+        let f = try fixture()
+        let spare = try f.repository.harnessProfiles.create(provider: .claudeCode, named: "Spare")
+        let runtime = runtime(f, eligible: [spare])
+        runtime.harnesses.setFallbacks([.codex])
+        runtime.harnesses.setFallback(on: true)
+        let agent = try f.agent(harness: .claudeCode)
+        runtime.start(agent: agent, repository: f.repository)
+        try XCTUnwrap(f.factory.processes.last).transition(.failed, failure: .usageLimit, usageResetsAt: f.clock.date + 86400)
+        try XCTUnwrap(f.factory.processes.last).transition(.failed, failure: .authenticationRequired)
+        let codex = try XCTUnwrap(f.factory.processes.last)
+        XCTAssertEqual(codex.launch.provider, .codex)
+        codex.canReceiveHeartbeat = false
+        runtime.retryAfterSignIn(provider: .claudeCode, profile: spare.id, agents: [agent], repository: f.repository)
+        runtime.reconcile(agents: [agent], repository: f.repository)
+        XCTAssertTrue(f.factory.processes.last === codex)
+        codex.canReceiveHeartbeat = true
+        runtime.reconcile(agents: [agent], repository: f.repository)
+        XCTAssertEqual(f.factory.processes.last?.launch.profileOverride, spare.id)
+    }
+
+    func testIdleBotRechecksARefusedProfileAfterCooldownAndHonorsOptOut() throws {
+        let f = try fixture()
+        let spare = try f.repository.harnessProfiles.create(provider: .claudeCode, named: "Spare")
+        let target = HarnessFallbackTarget(provider: .claudeCode, profile: spare.id)
+        let runtime = runtime(f, eligible: [spare])
+        runtime.harnesses.setFallbacks([.codex])
+        runtime.harnesses.setFallback(on: true)
+        let agent = try f.agent(harness: .claudeCode)
+        runtime.start(agent: agent, repository: f.repository)
+        try XCTUnwrap(f.factory.processes.last).transition(.failed, failure: .usageLimit, usageResetsAt: f.clock.date + 86400)
+        try XCTUnwrap(f.factory.processes.last).transition(.failed, failure: .authenticationRequired)
+        let codex = try XCTUnwrap(f.factory.processes.last)
+        codex.canReceiveHeartbeat = true
+        runtime.reconcile(agents: [agent], repository: f.repository)
+        XCTAssertTrue(f.factory.processes.last === codex)
+        f.clock.date += 3601
+        runtime.harnesses.setUsageRetries(target, on: false)
+        runtime.reconcile(agents: [agent], repository: f.repository)
+        XCTAssertTrue(f.factory.processes.last === codex)
+        runtime.harnesses.setUsageRetries(target, on: true)
+        runtime.reconcile(agents: [agent], repository: f.repository)
+        XCTAssertEqual(f.factory.processes.last?.launch.profileOverride, spare.id)
+        try XCTUnwrap(f.factory.processes.last).transition(.failed, failure: .authenticationRequired)
+        try XCTUnwrap(f.factory.processes.last).canReceiveHeartbeat = true
+        runtime.reconcile(agents: [agent], repository: f.repository)
+        XCTAssertEqual(f.factory.processes.last?.launch.provider, .codex)
+    }
+
+    func testSigningBackIntoTheSavedLoginReturnsAtIdle() throws {
+        let f = try fixture()
+        let runtime = runtime(f, eligible: [])
+        runtime.harnesses.setFallbacks([.codex])
+        runtime.harnesses.setFallback(on: true)
+        let agent = try f.agent(harness: .claudeCode)
+        runtime.start(agent: agent, repository: f.repository)
+        try XCTUnwrap(f.factory.processes.last).transition(.failed, failure: .authenticationRequired)
+        try XCTUnwrap(f.factory.processes.last).canReceiveHeartbeat = true
+        runtime.retryAfterSignIn(provider: .claudeCode, profile: nil, agents: [agent], repository: f.repository)
+        runtime.reconcile(agents: [agent], repository: f.repository)
+        XCTAssertEqual(f.factory.processes.last?.launch.provider, .claudeCode)
+        XCTAssertNil(runtime.harnessFallbacks[agent.id])
+    }
+
     func testDefaultLoginCanBeExplicitlyAllowedForLocalRetries() throws {
         let f = try fixture()
         let work = try f.repository.harnessProfiles.create(provider: .codex, named: "Work")

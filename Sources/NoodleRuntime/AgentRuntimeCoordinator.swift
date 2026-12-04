@@ -74,18 +74,18 @@ public struct HarnessHostInspection {
     }
 }
 
-/// A bot running on another profile or harness from Settings because its own login ran out of usage.
-/// It uses the selected login, and goes back at an idle point after `returnAfter`.
+/// A bot temporarily using another login after a quota limit or sign-in failure.
 public struct HarnessFallback: Equatable, Sendable {
-    public let primary: HarnessProvider
+    let savedLogin: HarnessFallbackTarget
+    public var primary: HarnessProvider { savedLogin.provider }
     public var current: HarnessProvider
     public var profile: UUID?
-    var unavailable: Set<HarnessFallbackTarget> = []
-    public let returnAfter: Date
+    var refusedUntil: [HarnessFallbackTarget: Date]
+    public fileprivate(set) var returnAfter: Date
     /// How many times in a row the bot's own harness ran out again soon after it came back.
     let flaps: Int
     /// The bot's own login, keyed like SubscriptionUsageStore.
-    let primaryKey: String
+    @MainActor var primaryKey: String { SubscriptionUsageStore.key(primary, profile: savedLogin.profile) }
 }
 
 /// A confirmation is valid only for this bot configuration, runtime, and failure.
@@ -1382,10 +1382,16 @@ public final class AgentRuntimeCoordinator {
     /// `profile` is nil for the harness's Default login.
     public func retryAfterSignIn(provider: HarnessProvider, profile: UUID?, agents: [AgentRecord], repository: WorkspaceRepository) {
         guard !isStoppingAll else { return }
-        for agent in agents where snapshot(for: agent.id).phase == .failed && snapshot(for: agent.id).failure == .authenticationRequired {
-            guard !changingAccess.contains(agent.id),
+        let target = HarnessFallbackTarget(provider: provider, profile: profile)
+        for agent in agents {
+            if var fallback = harnessFallbacks[agent.id], fallback.refusedUntil.removeValue(forKey: target) != nil {
+                if target == fallback.savedLogin { fallback.returnAfter = now() }
+                harnessFallbacks[agent.id] = fallback
+            }
+            guard snapshot(for: agent.id).phase == .failed, snapshot(for: agent.id).failure == .authenticationRequired,
+                  !changingAccess.contains(agent.id),
                   runningAgent(agent).harnessIdentifier == provider.rawValue,
-                  runningProfile(for: agent, repository: repository) == profile else { continue }
+                  runningProfile(for: agent, repository: repository) == target.profile else { continue }
             forgetSignInRetries(agent.id)
             RestrictedHarnessStorage.forgetRefusedLogin(provider: provider, workspace: repository.directory(for: agent))
             restart(agent: agent, repository: repository, sessionRecovery: sessionRecovery(.retry, for: agent))
@@ -1672,7 +1678,9 @@ public final class AgentRuntimeCoordinator {
     public func reconcile(agents: [AgentRecord], repository: WorkspaceRepository, immediately: Bool = false) {
         guard !isStoppingAll else { return }
         applyOrganisationPolicy(agents: agents, repository: repository)
-        for agent in agents where installation(for: runningAgent(agent)) != nil && !neverStarts(agent.id) {
+        for agent in agents where !neverStarts(agent.id) {
+            if returnFromFallbackIfReady(agent, repository: repository) { continue }
+            guard installation(for: runningAgent(agent)) != nil else { continue }
             // A bot waiting on the person for a reported failure keeps it until Kick; restarting
             // cannot answer a safety stop. A sign-in or usage coming back restarts it by itself.
             if let process = processes[agent.id], process.snapshot.phase == .failed, let failure = process.snapshot.failure {
@@ -1707,7 +1715,6 @@ public final class AgentRuntimeCoordinator {
             scheduleRestart(agent: agent, repository: repository, detail: "Runtime connection was lost", immediately: immediately)
         }
         checkSessionRollovers(agents: agents, repository: repository)
-        checkFallbackReturns(agents: agents, repository: repository)
     }
 
     /// Stops what the organisation's policy no longer allows, keeping everything for when it does again: a bot
@@ -1772,23 +1779,25 @@ public final class AgentRuntimeCoordinator {
             let reset = (snapshot.usageResetsAt ?? reportedReset(currentKey, at: date)).flatMap { $0 > date ? $0 : nil }
             usageExhaustedUntil[currentKey] = reset ?? date.addingTimeInterval(Self.unknownUsageReset)
         }
-        var unavailable = harnessFallbacks[agent.id]?.unavailable ?? []
-        // Sign-in refusals stay skipped for this fallback cycle; usage limits expire by account.
-        if failure == .authenticationRequired { unavailable.insert(current) }
-        guard let next = nextFallback(after: current, primary: primaryTarget, unavailable: unavailable,
+        var refusedUntil = harnessFallbacks[agent.id]?.refusedUntil ?? [:]
+        if failure == .authenticationRequired {
+            let hostDeadline = snapshot.signInRefusedUntil ?? refusedLogin(of: agent, repository: repository)
+            refusedUntil[current] = max(hostDeadline ?? date, date.addingTimeInterval(Self.fallbackCooldown))
+            if harnessFallbacks[agent.id] != nil { harnessFallbacks[agent.id]?.refusedUntil = refusedUntil }
+        }
+        guard let next = nextFallback(after: current, primary: primaryTarget, refusedUntil: refusedUntil,
                                       agent: agent, repository: repository, at: date) else { return false }
         if var fallback = harnessFallbacks[agent.id] {
             fallback.current = next.provider
             fallback.profile = next.profile
-            fallback.unavailable = unavailable
             harnessFallbacks[agent.id] = fallback
         } else {
             // Increase the stay away after a quick repeat failure to avoid flapping between logins.
             let flaps = fallbackReturns[agent.id].map { date.timeIntervalSince($0.date) < Self.fallbackCooldown ? $0.flaps + 1 : 0 } ?? 0
             let cooldown = min(Self.fallbackCooldown * pow(2, Double(flaps)), Self.longestFallbackCooldown)
             let reset = usageExhaustedUntil[primaryKey] ?? date.addingTimeInterval(Self.unknownUsageReset)
-            harnessFallbacks[agent.id] = HarnessFallback(primary: primary, current: next.provider, profile: next.profile,
-                unavailable: unavailable, returnAfter: max(reset, date.addingTimeInterval(cooldown)), flaps: flaps, primaryKey: primaryKey)
+            harnessFallbacks[agent.id] = HarnessFallback(savedLogin: primaryTarget, current: next.provider, profile: next.profile,
+                refusedUntil: refusedUntil, returnAfter: max(reset, date.addingTimeInterval(cooldown)), flaps: flaps)
         }
         let reason = failure == .usageLimit ? "is out of usage" : "needs you to sign in"
         activity.log(for: agent.id).fallbackLogin = fallbackName(next, repository: repository)
@@ -1809,11 +1818,13 @@ public final class AgentRuntimeCoordinator {
 
     /// An eligible login on the current harness, then the next usable choice in the ordered fallback list.
     private func nextFallback(after current: HarnessFallbackTarget, primary: HarnessFallbackTarget,
-                              unavailable: Set<HarnessFallbackTarget>, agent: AgentRecord,
+                              refusedUntil: [HarnessFallbackTarget: Date], sameHarnessOnly: Bool = false, agent: AgentRecord,
                               repository: WorkspaceRepository, at date: Date) -> HarnessFallbackTarget? {
         func usable(_ target: HarnessFallbackTarget) -> Bool {
             let provider = target.provider
-            guard target != primary, target != current, !unavailable.contains(target), harnesses.isOn(provider),
+            guard target != primary, target != current, (refusedUntil[target] ?? .distantPast) <= date,
+                  !sameHarnessOnly || provider == current.provider, harnesses.isOn(provider),
+                  !isOutOfUsage(SubscriptionUsageStore.key(provider, profile: target.profile), at: date),
                   installations.contains(where: { $0.provider == provider && $0.isAvailable }),
                   fallbackAllowed?(agent, target) ?? true else { return false }
             if let id = target.profile {
@@ -1822,19 +1833,22 @@ public final class AgentRuntimeCoordinator {
             } else if capabilityErrors[provider] != nil { return false }
             var running = agent
             running.harnessIdentifier = provider.rawValue
-            guard provider.supportsRestrictedAccess || accessConfiguration.isExtended(for: running) else { return false }
-            return !isOutOfUsage(SubscriptionUsageStore.key(provider, profile: target.profile), at: date)
+            return provider.supportsRestrictedAccess || accessConfiguration.isExtended(for: running)
         }
 
         // Try profiles in stable creation order, wrapping after the current login. A profile
         // on another harness never enters this pool; Default also requires explicit opt-in.
-        let profiles = (try? repository.harnessProfiles.load()) ?? []
-        let local = [HarnessFallbackTarget(provider: current.provider)] + profiles
-            .filter { $0.provider == current.provider }
-            .map { HarnessFallbackTarget(provider: $0.provider, profile: $0.id) }
-        let localStart = local.firstIndex(of: current).map { $0 + 1 } ?? 0
-        let localOrder = Array(local[localStart...]) + Array(local[..<localStart])
-        if let next = localOrder.first(where: { harnesses.allowsUsageRetries($0) && usable($0) }) { return next }
+        let eligible = harnesses.usageRetryTargets.filter { $0.provider == current.provider && usable($0) }
+        if eligible.count == 1 { return eligible.first }
+        if !eligible.isEmpty {
+            let profiles = (try? repository.harnessProfiles.load()) ?? []
+            let local = [HarnessFallbackTarget(provider: current.provider)] + profiles
+                .filter { $0.provider == current.provider }
+                .map { HarnessFallbackTarget(provider: $0.provider, profile: $0.id) }
+            let localStart = local.firstIndex(of: current).map { $0 + 1 } ?? 0
+            let localOrder = Array(local[localStart...]) + Array(local[..<localStart])
+            if let next = localOrder.first(where: eligible.contains) { return next }
+        }
 
         let list: [HarnessFallbackTarget]
         if let own = fallbackTargets?(agent) {
@@ -1864,21 +1878,33 @@ public final class AgentRuntimeCoordinator {
         subscriptionUsage.accounts[key]?.current(at: date).filter { ($0.usedPercent ?? 0) >= 100 }.compactMap(\.resetsAt).max()
     }
 
-    /// Takes bots on a fallback back to their own harness once its usage is back and the cooldown has passed,
-    /// only while idle or paused, never in the middle of a turn.
-    private func checkFallbackReturns(agents: [AgentRecord], repository: WorkspaceRepository) {
+    /// At an idle point prefer the saved login, then an allowed login on the saved harness.
+    private func returnFromFallbackIfReady(_ agent: AgentRecord, repository: WorkspaceRepository) -> Bool {
+        guard var fallback = harnessFallbacks[agent.id], !changingAccess.contains(agent.id),
+              let process = processes[agent.id], process.canReceiveHeartbeat && process.snapshot.failure == nil
+                || process.snapshot.phase == .failed && (process.snapshot.failure == .usageLimit || process.snapshot.failure == .authenticationRequired)
+        else { return false }
         let date = now()
-        for agent in agents {
-            guard let fallback = harnessFallbacks[agent.id], date >= fallback.returnAfter,
-                  !changingAccess.contains(agent.id), !neverStarts(agent.id), let process = processes[agent.id],
-                  process.canReceiveHeartbeat && process.snapshot.failure == nil
-                    || process.snapshot.phase == .failed && (process.snapshot.failure == .usageLimit || process.snapshot.failure == .authenticationRequired),
-                  !isOutOfUsage(fallback.primaryKey, at: date) else { continue }
+        let target: HarnessFallbackTarget
+        if date >= fallback.returnAfter, date >= (fallback.refusedUntil[fallback.savedLogin] ?? .distantPast),
+           !isOutOfUsage(fallback.primaryKey, at: date) {
+            target = fallback.savedLogin
             harnessFallbacks[agent.id] = nil
             fallbackReturns[agent.id] = (date, fallback.flaps)
-            announceHarnessSwitch(agent.id, "Back on \(fallback.primary.displayName)")
-            restart(agent: agent, repository: repository, sessionRecovery: nil)
+        } else {
+            guard fallback.current != fallback.primary,
+                  let next = nextFallback(after: fallback.savedLogin, primary: fallback.savedLogin,
+                      refusedUntil: fallback.refusedUntil, sameHarnessOnly: true, agent: agent,
+                      repository: repository, at: date) else { return false }
+            target = next
+            fallback.current = next.provider
+            fallback.profile = next.profile
+            harnessFallbacks[agent.id] = fallback
+            activity.log(for: agent.id).fallbackLogin = fallbackName(next, repository: repository)
         }
+        announceHarnessSwitch(agent.id, "Back on \(fallbackName(target, repository: repository))")
+        restart(agent: agent, repository: repository, sessionRecovery: nil)
+        return true
     }
 
     /// A bot parked on sign-in restarts by itself, as Kick would, once its harness reports a
@@ -1919,9 +1945,6 @@ public final class AgentRuntimeCoordinator {
         guard let paused = usagePausedAt[agent.id],
               let provider = HarnessProvider(rawValue: runningAgent(agent).harnessIdentifier ?? "") else { return }
         let date = now()
-        // Prefer the primary when it is already due, rather than starting the fallback only to stop it again.
-        if let fallback = harnessFallbacks[agent.id], date >= fallback.returnAfter,
-           !isOutOfUsage(fallback.primaryKey, at: date) { return }
         let key = SubscriptionUsageStore.key(provider, profile: runningProfile(for: agent, repository: repository))
         // The harness's own reading at the pause may not show the limit yet, so only a later one counts.
         let usageLeft = subscriptionUsage.accounts[key].map {

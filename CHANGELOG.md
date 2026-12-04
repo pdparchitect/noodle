@@ -8,6 +8,7 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- An idle bot on a fallback harness returns to an allowed profile on its saved harness when that profile can run again, even while the saved login is out of usage.
 - Windows devices keep their Hub pairing keys across restarts.
 - Fixed a macOS Claude Code renewal timeout that made bots try each profile and fall back to another harness with subscription usage still available.
 - Claude Code’s sign-in status checks the access token bots receive, including a renewal kept by Noodle, and shows when it has expired.
