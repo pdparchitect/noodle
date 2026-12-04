@@ -1,4 +1,4 @@
-#if os(Linux)
+#if os(Linux) || os(macOS)
 import Foundation
 import NoodleCore
 @testable import NoodleHarnessExecution
@@ -51,6 +51,30 @@ final class BotGroupsTests: XCTestCase {
         // A plan that drops its limits frees its people's bots at their next start.
         _ = try groups.group(forPerson: ada, limits: nil)
         XCTAssertEqual(read("bots/\(ada.uuidString.lowercased())/memory.max"), "max")
+        XCTAssertEqual(read("bots/\(ada.uuidString.lowercased())/pids.max"), "max")
+    }
+
+    func testRetryAppliesBothLimitsAndRestoresSwapWhenTheMemoryLimitIsRemoved() throws {
+        let groups = BotGroups(root: root, memory: 16 << 30)
+        try groups.prepare(limits: nil)
+        let group = try groups.group(forPerson: ada, limits: nil)
+        let swap = group.appendingPathComponent("memory.swap.max")
+        try Data("max".utf8).write(to: swap)
+        let pids = group.appendingPathComponent("pids.max")
+        try FileManager.default.removeItem(at: pids)
+        try FileManager.default.createDirectory(at: pids, withIntermediateDirectories: false)
+        let limits = ResourceLimits(memory: .share(25), processes: 100)
+        XCTAssertThrowsError(try groups.group(forPerson: ada, limits: limits)) { error in
+            XCTAssertTrue(error.localizedDescription.contains(pids.path))
+        }
+        try FileManager.default.removeItem(at: pids)
+        XCTAssertEqual(try groups.group(forPerson: ada, limits: limits), group)
+        XCTAssertEqual(read("bots/\(ada.uuidString.lowercased())/memory.max"), "\(UInt64(4) << 30)")
+        XCTAssertEqual(read("bots/\(ada.uuidString.lowercased())/pids.max"), "100")
+        XCTAssertEqual(try String(contentsOf: swap, encoding: .utf8), "0")
+        _ = try groups.group(forPerson: ada, limits: ResourceLimits(processes: 100))
+        XCTAssertEqual(try String(contentsOf: swap, encoding: .utf8), "max")
+        XCTAssertEqual(read("bots/\(ada.uuidString.lowercased())/pids.max"), "100")
     }
 
     /// In a person's own session every group is theirs to write, delegated or not; systemd, which may undo what it
@@ -77,6 +101,7 @@ final class BotGroupsTests: XCTestCase {
         XCTAssertTrue(problem.contains("Delegate=memory pids"), problem)
     }
 
+    #if os(Linux)
     /// The real thing, where systemd delegated a group to these tests: a bot's processes are in its person's group,
     /// counted against their plan's limit. Run the test runner alone in such a group, as
     /// `systemd-run --user --scope -p Delegate=yes .../ServerCoreTests-test-runner ServerCoreTests.BotGroupsTests`.
@@ -129,5 +154,6 @@ final class BotGroupsTests: XCTestCase {
         while exited == nil, Date() < deadline { try await Task.sleep(for: .milliseconds(50)) }
         XCTAssertEqual(exited, 0)
     }
+    #endif
 }
 #endif

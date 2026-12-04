@@ -15,7 +15,7 @@ import XCTest
 /// and is refused what the server does not keep, over the link it really uses: msquic on Linux, and on
 /// a Mac the listener Noodle Hub uses.
 @MainActor final class ServerHubTests: XCTestCase {
-    #if os(Linux)
+    #if os(macOS) || os(Linux)
     /// Each bot runs in its owner's group, held to their plan's limits as the file says when it starts.
     func testEachBotRunsInItsOwnersGroupWithTheirPlansLimits() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("noodled-\(UUID())")
@@ -31,7 +31,7 @@ import XCTest
           Family:
             limits:
               processes: 10
-        """), listen: QUICListener.listen(certificates: root.appendingPathComponent("Certificates")), groups: groups)
+        """), listen: { _, _, _, _ in throw LinkError("Not listening in this test.") }, groups: groups)
         try hub.add("Ada", plan: "Family")
         try hub.add("Bob")
         func pids(_ group: URL?) throws -> String {
@@ -49,6 +49,9 @@ import XCTest
         XCTAssertEqual(try hub.placement.group(forBot: UUID()), cgroup.appendingPathComponent("bots/nobody", isDirectory: true))
     }
 
+    #endif
+
+    #if os(Linux)
     /// With computers in the file, a person's device gets the kinds of computer their plan allows from ncomputerd,
     /// over the socket ncomputerd's account answers.
     func testAPersonsDeviceIsOfferedTheComputersNoodleComputerMakes() async throws {

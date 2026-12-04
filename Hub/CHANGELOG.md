@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Signing in to a Claude Code profile during renewal now preserves the new sign-in for running bots. Replacement Claude Code and Codex logins can renew immediately after a previous login failed.
 - Claude Code now retries an eligible login and keeps the interrupted turn when it reports an expired OAuth access token without its usual sign-in prefix.
 - Cancelling image generation now reports cancellation. If the helper exits while receiving a prompt, the bot gets the helper’s error message.
 - A late harness login check can no longer show a profile as signed in after sign-out or tell a bot to retry that old login.

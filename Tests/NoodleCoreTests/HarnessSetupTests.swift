@@ -272,6 +272,41 @@ final class HarnessSetupTests: XCTestCase {
     }
 
 
+    func testCodexRenewsAReplacementLoginDuringTheFailedLoginsCooldown() async throws {
+        let home = try XCTUnwrap(root)
+        let files = try WorkspaceMailbox(workspace: home, path: ".codex", create: true)
+        let executable = home.appendingPathComponent("codex")
+        try Data(#"""
+        #!/bin/sh
+        while IFS= read -r line; do
+          case "$line" in
+            *'"id":1'*) echo '{"id":1,"result":{}}' ;;
+            *'"refreshToken":true'*)
+              echo attempt >> "$CODEX_HOME/attempts"
+              if /usr/bin/grep -q replacement "$CODEX_HOME/auth.json"; then
+                echo '{"tokens":{"access_token":"renewed"},"last_refresh":"2099-01-01T00:00:00Z"}' > "$CODEX_HOME/auth.json"
+                echo '{"id":2,"result":{"account":{"type":"chatgpt"},"requiresOpenaiAuth":true}}'
+              else
+                echo '{"id":2,"result":{"account":null,"requiresOpenaiAuth":true}}'
+              fi ;;
+          esac
+        done
+        """#.utf8).write(to: executable)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        let logins = SharedLogins()
+        for token in ["spent", "replacement"] {
+            try files.writeData(Data(#"{"tokens":{"refresh_token":"\#(token)"},"last_refresh":"2000-01-01T00:00:00Z"}"#.utf8), named: "auth.json")
+            for _ in 0..<2 {
+                await Task.detached {
+                    logins.refreshCodexIfDue(loginHome: home, executable: executable, environment: ["HOME": home.path])
+                }.value
+            }
+            let attempts = try files.read("attempts", limit: 100)
+            XCTAssertEqual(String(decoding: attempts, as: UTF8.self), token == "spent" ? "attempt\n" : "attempt\nattempt\n")
+        }
+        XCTAssertFalse(CodexLoginRefresh.isDue(try files.read("auth.json", limit: 4096)))
+    }
+
     func testCodexLoginRefreshIsDueADayBeforeCodexWouldRefreshItSelf() {
         func login(_ refreshed: String) -> Data {
             Data(#"{"auth_mode":"chatgpt","tokens":{"refresh_token":"secret"},"last_refresh":"\#(refreshed)"}"#.utf8)

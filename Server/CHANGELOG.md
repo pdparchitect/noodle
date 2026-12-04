@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Replacing a Claude Code or Codex login after a failed renewal lets bots renew the replacement immediately.
 - Claude Code now retries an eligible login and keeps the interrupted turn when it reports an expired OAuth access token without its usual sign-in prefix.
 - A late profile check can no longer tell a bot to retry a login after sign-out.
 - Bots on a fallback pick up edits to their saved login. A plan tries its available profiles on the current harness before moving to another harness.
