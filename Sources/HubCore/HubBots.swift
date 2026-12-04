@@ -567,13 +567,16 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     }
 
     public func delete(_ id: UUID, for user: HubUser) async throws {
-        let agent = try owned(id, by: user)
+        let stopping = try owned(id, by: user)
         // Its harness may still be ending once stopped, and Windows will not move a folder a process still uses.
         if running {
-            runtime.stop(agentID: agent.id, revokeAccess: false)
-            await AgentRuntimeLock.released(layout: repository.storage(for: agent.id), timeout: 10)
+            runtime.stop(agentID: stopping.id, revokeAccess: false)
+            guard await AgentRuntimeLock.released(layout: repository.storage(for: stopping.id), timeout: 10) else {
+                throw LinkError("\(stopping.displayName) is still stopping. Try deleting it again in a moment.")
+            }
         }
-        let leftGroups = try remove(agent)
+        // Whatever changed while it stopped, it is deleted only if it is still the user's.
+        let leftGroups = try remove(try owned(id, by: user))
         onChange?(user.id, .botsChanged)
         if leftGroups { onChange?(user.id, .groupsChanged) }
         onBotsEdited?()
