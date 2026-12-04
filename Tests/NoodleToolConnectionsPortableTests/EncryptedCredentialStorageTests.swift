@@ -50,6 +50,21 @@ final class EncryptedCredentialStorageTests: XCTestCase {
         XCTAssertFalse(afterRemoval)
     }
 
+    /// A host that keeps the key itself, as the Windows app does under DPAPI, hands it over in memory.
+    func testAKeyTheHostKeepsOpensTheSameStoreAfterARestart() async throws {
+        let key = Data(repeating: 0x24, count: 32), connection = try connection()
+        try await ToolConnectionService(namespace: "fixture", credentialDirectory: vault, credentialKey: key, credentialEnvironment: [:])
+            .saveToken("fixture-secret-not-for-disk", for: connection)
+        let restored = await ToolConnectionService(namespace: "fixture", credentialDirectory: vault, credentialKey: key, credentialEnvironment: [:])
+            .hasCredentials(connection)
+        XCTAssertTrue(restored)
+        let short = ToolConnectionService(namespace: "fixture", credentialDirectory: vault, credentialKey: Data(count: 16), credentialEnvironment: [:])
+        do {
+            try await short.saveToken("secret", for: connection)
+            XCTFail("A key must be 256 bits")
+        } catch {}
+    }
+
     func testMissingKeyRefusesWithAnActionableErrorAndWritesNothing() async throws {
         do {
             try await service(environment: [:]).saveToken("secret", for: connection())
