@@ -105,6 +105,9 @@ if(NOT EXISTS "${cache}/complete")
         else()
             list(APPEND options -A x64)
         endif()
+        # MsQuic builds with /WX, and Visual Studio 18, on GitHub's Windows images, reports C4702 in its platform
+        # header during link-time code generation, which ends the build.
+        list(APPEND options "-DCMAKE_C_FLAGS_INIT=/wd4702")
     endif()
     execute_process(COMMAND "${CMAKE_COMMAND}" -S "${source}" -B "${build}" ${options}
                     COMMAND_ERROR_IS_FATAL ANY)
