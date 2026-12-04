@@ -14,7 +14,7 @@ import ProductIdentity
     public private(set) var cancelling = false
     @ObservationIgnored private var downloadTask: Task<ImageModel, Error>?
     @ObservationIgnored private let repository: WorkspaceRepository
-    @ObservationIgnored private var readable = true
+    private var readable = true
     /// Receives each bot's grant for the tool broker, now and on every change.
     @ObservationIgnored public var onAssignmentsChange: (([UUID: Set<String>]) -> Void)? { didSet { publishAssignments() } }
     private func publishAssignments() { onAssignmentsChange?(settings.toolAssignments(readable: readable)) }
@@ -31,8 +31,8 @@ import ProductIdentity
         models = store.models()
     }
 
-    public func isAssigned(_ agent: AgentRecord) -> Bool { settings.assigned(to: agent.id) }
-    public func isAssigned(_ agent: UUID) -> Bool { settings.assigned(to: agent) }
+    public func isAssigned(_ agent: AgentRecord) -> Bool { isAssigned(agent.id) }
+    public func isAssigned(_ agent: UUID) -> Bool { readable && settings.assigned(to: agent) }
 
     public func assign(_ enabled: Bool, to agent: AgentRecord) throws { try assign(enabled, to: agent.id) }
 

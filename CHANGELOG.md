@@ -8,6 +8,8 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- Cancelling a harness installation before publication stops the download or discards the staged release. Overlapping installations keep their files until the Agent Host finishes with them.
+- When saved Images assignments cannot be read, bot settings now show the same access that the tool broker grants.
 - Cancelling a sign-out before it starts now keeps the profile signed in. Sign-in prompts are checked against the selected harness.
 - Bots keep their saved model and effort when a fallback crashes. A late process exit preserves a reported pause, and incomplete usage readings no longer restart a bot early.
 - Held bots finish their current turn and wait for their previous process to exit before resuming. Messages arriving during shutdown leave bots stopped.
