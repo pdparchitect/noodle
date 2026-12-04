@@ -1,0 +1,203 @@
+import XCTest
+@testable import NoodleCore
+@testable import NoodleRuntime
+
+/// Hold each host reply until the test has performed the competing user action.
+@MainActor private final class ProfileAccountReply: HarnessProfileAccount {
+    var onAccount: (@MainActor (String) -> Void)?
+    let answer = RoutingGate<HarnessAuthenticationStatus>()
+    var challenge: (@MainActor (HarnessSignInChallenge) -> Void)?
+
+    func status(for installation: HarnessInstallation) async throws -> HarnessAuthenticationStatus {
+        try await answer.value()
+    }
+
+    func signIn(for installation: HarnessInstallation,
+                onChallenge: @escaping @MainActor (HarnessSignInChallenge) -> Void) async throws -> HarnessAuthenticationStatus {
+        challenge = onChallenge
+        return try await answer.value()
+    }
+}
+
+@MainActor final class HarnessProfileStatusTests: XCTestCase {
+    private let installation = HarnessInstallation(provider: .claudeCode, executablePath: "/fixture/claude")
+
+    private func fixture(_ replies: [ProfileAccountReply]) throws -> (HarnessProfilesController, HarnessProfile) {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        var pending = replies
+        let controller = HarnessProfilesController(store: HarnessProfileStore(root: root), signOut: { _ in }) { _ in
+            guard !pending.isEmpty else { XCTFail("Unexpected request for account status"); return nil }
+            return pending.removeFirst()
+        }
+        return (controller, try controller.create(provider: .claudeCode, named: "Work"))
+    }
+
+    func testStatusStartedBeforeSignOutCannotRestoreLoginOrTellBotToRetry() async throws {
+        let old = ProfileAccountReply(), fresh = ProfileAccountReply()
+        let (controller, profile) = try fixture([old, fresh])
+        let check = Task { await controller.signedIn(profile.id, installation: installation) }
+        await fulfillment(of: [old.answer.entered], timeout: 3)
+        let removed = expectation(description: "Sign-out finished")
+        controller.signOut(profile) { removed.fulfill() }
+        await fulfillment(of: [removed], timeout: 3)
+        XCTAssertEqual(controller.authentication[profile.id], .unauthenticated)
+        old.onAccount?("old-account")
+        old.answer.resolve(.success(.authenticated))
+        let obsolete = await check.value
+        XCTAssertNil(obsolete)
+        XCTAssertEqual(controller.authentication[profile.id], .unauthenticated)
+        XCTAssertNil(controller.accounts[profile.id])
+
+        // A genuine later login can still recover the bot.
+        let retry = Task { await controller.signedIn(profile.id, installation: installation) }
+        await fulfillment(of: [fresh.answer.entered], timeout: 3)
+        fresh.onAccount?("new-account")
+        fresh.answer.resolve(.success(.authenticated))
+        let recovered = await retry.value
+        XCTAssertEqual(recovered, true)
+        XCTAssertEqual(controller.accounts[profile.id], "new-account")
+    }
+
+    func testOlderSettingsRefreshCannotOverwriteNewerRetryCheck() async throws {
+        let old = ProfileAccountReply(), fresh = ProfileAccountReply()
+        let (controller, profile) = try fixture([old, fresh])
+        let refresh = Task { await controller.refresh(installation) }
+        await fulfillment(of: [old.answer.entered], timeout: 3)
+        let retry = Task { await controller.signedIn(profile.id, installation: installation) }
+        await fulfillment(of: [fresh.answer.entered], timeout: 3)
+        fresh.onAccount?("new-account")
+        old.onAccount?("stale-account")
+        fresh.answer.resolve(.success(.authenticated))
+        let signedIn = await retry.value
+        XCTAssertEqual(signedIn, true)
+        XCTAssertEqual(controller.accounts[profile.id], "new-account")
+        old.answer.resolve(.success(.unauthenticated))
+        await refresh.value
+        XCTAssertEqual(controller.authentication[profile.id], .authenticated)
+        XCTAssertEqual(controller.accounts[profile.id], "new-account")
+    }
+
+    func testDeletedProfileIgnoresLateErrorAndOtherProfilesStillReportErrors() async throws {
+        let old = ProfileAccountReply(), fresh = ProfileAccountReply()
+        let (controller, deleted) = try fixture([old, fresh])
+        let refresh = Task { await controller.refresh(installation) }
+        await fulfillment(of: [old.answer.entered], timeout: 3)
+        try controller.delete(deleted)
+        old.answer.resolve(.failure(HarnessSetupError("stale error")))
+        await refresh.value
+        XCTAssertNil(controller.errors[deleted.id])
+        let kept = try controller.create(provider: .claudeCode, named: "Kept")
+        fresh.answer.resolve(.failure(HarnessSetupError("current error")))
+        await controller.refresh(installation)
+        XCTAssertEqual(controller.errors[kept.id], "current error")
+    }
+
+    func testLosingInstallationClearsConfirmedAccountAndDeletingProfileClearsExistingError() async throws {
+        let signedIn = ProfileAccountReply(), failed = ProfileAccountReply()
+        let (controller, profile) = try fixture([signedIn, failed])
+        let refresh = Task { await controller.refresh(installation) }
+        await fulfillment(of: [signedIn.answer.entered], timeout: 3)
+        signedIn.onAccount?("confirmed-account")
+        signedIn.answer.resolve(.success(.authenticated))
+        await refresh.value
+        XCTAssertEqual(controller.authentication[profile.id], .authenticated)
+        XCTAssertEqual(controller.accounts[profile.id], "confirmed-account")
+        await controller.refresh(.init(provider: .claudeCode, executablePath: nil))
+        XCTAssertNil(controller.authentication[profile.id])
+        XCTAssertNil(controller.accounts[profile.id])
+        failed.answer.resolve(.failure(HarnessSetupError("host unavailable")))
+        await controller.refresh(installation)
+        XCTAssertEqual(controller.errors[profile.id], "host unavailable")
+        try controller.delete(profile)
+        XCTAssertNil(controller.errors[profile.id])
+        XCTAssertNil(controller.profile(profile.id))
+    }
+
+    func testRemovingHarnessWhileStatusIsPendingLeavesItsLoginUnknown() async throws {
+        let account = ProfileAccountReply()
+        let (controller, profile) = try fixture([account])
+        let refresh = Task { await controller.refresh(installation) }
+        await fulfillment(of: [account.answer.entered], timeout: 3)
+        await controller.refresh(.init(provider: .claudeCode, executablePath: nil))
+        account.onAccount?("old-account")
+        account.answer.resolve(.success(.authenticated))
+        await refresh.value
+        XCTAssertNil(controller.authentication[profile.id])
+        XCTAssertNil(controller.accounts[profile.id])
+    }
+
+    func testUnavailableHarnessSupersedesTheEntirePendingSettingsRefresh() async throws {
+        let account = ProfileAccountReply()
+        let (controller, _) = try fixture([account])
+        _ = try controller.create(provider: .claudeCode, named: "Second")
+        let refresh = Task { await controller.refresh(installation) }
+        await fulfillment(of: [account.answer.entered], timeout: 3)
+        await controller.refresh(.init(provider: .claudeCode, executablePath: nil))
+        account.answer.resolve(.success(.authenticated))
+        await refresh.value
+        XCTAssertTrue(controller.authentication.isEmpty)
+        XCTAssertTrue(controller.errors.isEmpty)
+        XCTAssertEqual(controller.profiles.count, 2)
+    }
+
+    func testCheckingProfileWithDifferentHarnessNeverQueriesTheHost() async throws {
+        let (controller, profile) = try fixture([])
+        let wrong = await controller.signedIn(profile.id, installation: .init(provider: .codex, executablePath: "/fixture/codex"))
+        XCTAssertNil(wrong)
+        XCTAssertNil(controller.authentication[profile.id])
+    }
+
+    func testCancelledCheckDiscardsSuccessfulHostReply() async throws {
+        let account = ProfileAccountReply()
+        let (controller, profile) = try fixture([account])
+        let check = Task { await controller.signedIn(profile.id, installation: installation) }
+        await fulfillment(of: [account.answer.entered], timeout: 3)
+        check.cancel()
+        account.answer.resolve(.success(.authenticated))
+        let cancelled = await check.value
+        XCTAssertNil(cancelled)
+        XCTAssertNil(controller.authentication[profile.id])
+    }
+
+    func testConcurrentChecksOfDifferentProfilesBothReachTheirOwnBots() async throws {
+        let first = ProfileAccountReply(), second = ProfileAccountReply()
+        let (controller, work) = try fixture([first, second])
+        let personal = try controller.create(provider: .claudeCode, named: "Personal")
+        let workCheck = Task { await controller.signedIn(work.id, installation: installation) }
+        await fulfillment(of: [first.answer.entered], timeout: 3)
+        let personalCheck = Task { await controller.signedIn(personal.id, installation: installation) }
+        await fulfillment(of: [second.answer.entered], timeout: 3)
+        second.onAccount?("personal-account")
+        second.answer.resolve(.success(.authenticated))
+        let personalLogin = await personalCheck.value
+        first.answer.resolve(.success(.unauthenticated))
+        let workLogin = await workCheck.value
+        XCTAssertEqual(personalLogin, true)
+        XCTAssertEqual(workLogin, false)
+        XCTAssertEqual(controller.accounts, [personal.id: "personal-account"])
+        XCTAssertEqual(controller.authentication, [work.id: .unauthenticated, personal.id: .authenticated])
+    }
+
+    func testSignInPublishesAccountAndWakesOnlyTheSelectedProfile() async throws {
+        let account = ProfileAccountReply()
+        let (controller, profile) = try fixture([account])
+        let signedIn = expectation(description: "The profile's bots can retry")
+        controller.onSignedIn = { id in
+            XCTAssertEqual(id, profile.id)
+            XCTAssertEqual(controller.accounts[id], "chosen-account")
+            signedIn.fulfill()
+        }
+        controller.signIn(profile, installation: installation)
+        await fulfillment(of: [account.answer.entered], timeout: 3)
+        let prompt = HarnessSignInChallenge(url: try XCTUnwrap(URL(string: "https://example.invalid/login")), code: "fixture")
+        account.challenge?(prompt)
+        XCTAssertEqual(controller.challenges[profile.id], prompt)
+        account.onAccount?("chosen-account")
+        account.answer.resolve(.success(.authenticated))
+        await fulfillment(of: [signedIn], timeout: 3)
+        XCTAssertEqual(controller.authentication[profile.id], .authenticated)
+        XCTAssertNil(controller.challenges[profile.id])
+        XCTAssertNil(controller.activity[profile.id])
+    }
+}

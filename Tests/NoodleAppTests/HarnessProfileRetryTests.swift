@@ -241,6 +241,67 @@ import XCTest
         XCTAssertEqual(f.factory.processes.last?.launch.provider, .codex)
     }
 
+    func testRetryUsesAProfileOnlyWhenAllOfItsReportedUsageWindowsPermitIt() throws {
+        // Times are seconds from the check. A reset at zero has already happened.
+        let cases: [(String, Double, Int, Double, Int, Int?)] = [
+            ("both have room", 99, 60, 84, 3600, nil),
+            ("short limit full", 100, 60, 84, 3600, 60),
+            ("weekly limit full", 17, 60, 100, 3600, 3600),
+            ("both full", 100, 60, 100, 3600, 3600),
+            ("short limit has just reset", 100, 0, 84, 3600, nil)
+        ]
+        for (reason, short, shortReset, weekly, weeklyReset, wait) in cases {
+            let f = try fixture(), now = f.clock.date
+            let spare = try f.repository.harnessProfiles.create(provider: .claudeCode, named: "Spare")
+            let runtime = runtime(f, eligible: [spare])
+            runtime.harnesses.setFallbacks([.codex])
+            runtime.harnesses.setFallback(on: true)
+            runtime.subscriptionUsage.record(.init(windows: [
+                .init(id: "session", minutes: 300, usedPercent: short, resetsAt: now + Double(shortReset)),
+                .init(id: "week", minutes: 10080, usedPercent: weekly, resetsAt: now + Double(weeklyReset))
+            ], updatedAt: now), provider: .claudeCode, profile: spare.id)
+            XCTAssertEqual(runtime.usageReturns(.claudeCode, profile: spare.id), wait.map { now + Double($0) }, reason)
+            let agent = try f.agent(harness: .claudeCode)
+            runtime.start(agent: agent, repository: f.repository)
+            try XCTUnwrap(f.factory.processes.last).transition(.failed, failure: .authenticationRequired)
+            let launch = try XCTUnwrap(f.factory.processes.last).launch
+            XCTAssertEqual(launch.provider, wait == nil ? .claudeCode : .codex, reason)
+            XCTAssertEqual(launch.profileOverride, wait == nil ? spare.id : HarnessProfileStore.defaultID(.codex), reason)
+        }
+    }
+
+    func testRefusedProfileCanReturnAtTheHostDeadlineButOnlyFromIdle() throws {
+        let f = try fixture()
+        let spare = try f.repository.harnessProfiles.create(provider: .claudeCode, named: "Spare")
+        let runtime = runtime(f, eligible: [spare])
+        runtime.harnesses.setFallbacks([.codex])
+        runtime.harnesses.setFallback(on: true)
+        let agent = try f.agent(harness: .claudeCode)
+        let now = f.clock.date, deadline = now + 7200
+        runtime.start(agent: agent, repository: f.repository)
+        try XCTUnwrap(f.factory.processes.last).transition(.failed, failure: .usageLimit, usageResetsAt: now + 86400)
+        let claude = try XCTUnwrap(f.factory.processes.last)
+        XCTAssertEqual(claude.launch.profileOverride, spare.id)
+        claude.transition(.failed, failure: .authenticationRequired, signInRefusedUntil: deadline)
+        let codex = try XCTUnwrap(f.factory.processes.last)
+        XCTAssertEqual(codex.launch.provider, .codex)
+        codex.canReceiveHeartbeat = true
+        f.clock.date = deadline - 1
+        runtime.reconcile(agents: [agent], repository: f.repository)
+        XCTAssertTrue(f.factory.processes.last === codex, "The host still refuses this login")
+        f.clock.date = deadline
+        codex.canReceiveHeartbeat = false
+        codex.transition(.working)
+        runtime.reconcile(agents: [agent], repository: f.repository)
+        XCTAssertTrue(f.factory.processes.last === codex, "A recovered login must not interrupt a turn")
+        codex.transition(.ready)
+        codex.canReceiveHeartbeat = true
+        runtime.reconcile(agents: [agent], repository: f.repository)
+        XCTAssertEqual(f.factory.processes.last?.launch.provider, .claudeCode)
+        XCTAssertEqual(f.factory.processes.last?.launch.profileOverride, spare.id)
+        XCTAssertEqual(f.factory.processes.count, 4)
+    }
+
     func testSigningBackIntoTheSavedLoginReturnsAtIdle() throws {
         let f = try fixture()
         let runtime = runtime(f, eligible: [])

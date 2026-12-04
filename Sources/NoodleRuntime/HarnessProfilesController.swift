@@ -19,15 +19,24 @@ public final class HarnessProfilesController {
     /// Called with the profile once a sign-in here completes, so bots waiting on it retry at once.
     @ObservationIgnored public var onSignedIn: ((UUID) -> Void)?
     @ObservationIgnored private var operations: [UUID: (id: UUID, task: Task<Void, Never>)] = [:]
+    /// Settings refreshes and bot retry checks can overlap. Only the current check for a login can report it.
+    @ObservationIgnored private var statusChecks: [UUID: UUID] = [:]
     /// Who each profile is signed in as, when its check could tell. Kept only while the app runs.
     public private(set) var accounts: [UUID: String] = [:]
     /// The name the check under way reported, until it returns.
     @ObservationIgnored private var reportedAccounts: [UUID: String] = [:]
+    @ObservationIgnored private let accountProvider: (HarnessProfile) -> (any HarnessProfileAccount)?
     @ObservationIgnored private let signOutLogin: @MainActor (HarnessProfile) async throws -> Void
 
     /// `signOut` removes a profile's login; by default the Agent Host does, as it signs in.
-    public init(store: HarnessProfileStore, signOut: (@MainActor (HarnessProfile) async throws -> Void)? = nil) {
+    public convenience init(store: HarnessProfileStore, signOut: (@MainActor (HarnessProfile) async throws -> Void)? = nil) {
+        self.init(store: store, signOut: signOut, accountProvider: { HarnessProfileAccounts.provider(for: $0, store: store) })
+    }
+
+    init(store: HarnessProfileStore, signOut: (@MainActor (HarnessProfile) async throws -> Void)? = nil,
+         accountProvider: @escaping (HarnessProfile) -> (any HarnessProfileAccount)?) {
         self.store = store
+        self.accountProvider = accountProvider
         signOutLogin = signOut ?? { try await HarnessAccountOperation().signOut(profile: $0.id) }
         reload()
     }
@@ -77,6 +86,8 @@ public final class HarnessProfilesController {
     public func signOut(_ profile: HarnessProfile, then done: @escaping @MainActor () -> Void = {}) {
         guard operations[profile.id] == nil else { return }
         let id = profile.id, token = UUID(), signOut = signOutLogin
+        statusChecks[id] = nil
+        reportedAccounts[id] = nil
         errors[id] = nil
         terminalSignIns[id] = nil
         activity[id] = "Signing out…"
@@ -103,37 +114,60 @@ public final class HarnessProfilesController {
     }
 
     public func refresh(_ installation: HarnessInstallation) async {
-        for profile in profiles(for: installation.provider) where operations[profile.id] == nil {
-            guard installation.isAvailable, let provider = setupProvider(for: profile) else {
-                authentication[profile.id] = nil
-                terminalSignIns[profile.id] = nil
-                continue
+        let candidates = profiles(for: installation.provider).filter { operations[$0.id] == nil }
+        let token = UUID()
+        // Reserve the entire batch before suspending. Removing a harness or changing a later
+        // profile while the first one answers also supersedes the rest of this older refresh.
+        for profile in candidates { statusChecks[profile.id] = token }
+        defer {
+            for profile in candidates where statusChecks[profile.id] == token { statusChecks[profile.id] = nil }
+        }
+        for profile in candidates where statusChecks[profile.id] == token {
+            do { _ = try await check(profile, installation: installation, token: token) }
+            catch is CancellationError { return }
+            catch {
+                guard !Task.isCancelled, statusChecks[profile.id] == token, self.profile(profile.id) != nil else { continue }
+                errors[profile.id] = error.localizedDescription
             }
-            do {
-                let status = try await provider.status(for: installation)
-                guard operations[profile.id] == nil, self.profile(profile.id) != nil else { continue }
-                record(profile.id, status)
-                errors[profile.id] = nil
-                if status != .unauthenticated { terminalSignIns[profile.id] = nil }
-            } catch is CancellationError { return }
-            catch { errors[profile.id] = error.localizedDescription }
         }
     }
 
     /// A sign-in check for one profile, so a bot waiting on sign-in can ask in the background.
     public func signedIn(_ id: UUID, installation: HarnessInstallation) async -> Bool? {
         guard installation.isAvailable, operations[id] == nil, let profile = profile(id),
-              let provider = setupProvider(for: profile),
-              let status = try? await provider.status(for: installation),
-              operations[id] == nil, self.profile(id) != nil else { return nil }
+              profile.provider == installation.provider else { return nil }
+        let token = UUID()
+        statusChecks[id] = token
+        defer { if statusChecks[id] == token { statusChecks[id] = nil } }
+        let status = try? await check(profile, installation: installation, token: token)
+        guard statusChecks[id] == token, !Task.isCancelled else { return nil }
+        return status.map { $0 != .unauthenticated }
+    }
+
+    private func check(_ profile: HarnessProfile, installation: HarnessInstallation, token: UUID) async throws -> HarnessAuthenticationStatus? {
+        let id = profile.id
+        try Task.checkCancellation()
+        guard installation.isAvailable, let provider = setupProvider(for: profile, token: token) else {
+            authentication[id] = nil
+            accounts[id] = nil
+            reportedAccounts[id] = nil
+            terminalSignIns[id] = nil
+            return nil
+        }
+        let status = try await provider.status(for: installation)
+        try Task.checkCancellation()
+        guard statusChecks[id] == token, self.profile(id) != nil else { return nil }
         record(id, status)
+        errors[id] = nil
         if status != .unauthenticated { terminalSignIns[id] = nil }
-        return status != .unauthenticated
+        return status
     }
 
     public func signIn(_ profile: HarnessProfile, installation: HarnessInstallation) {
-        guard operations[profile.id] == nil, installation.isAvailable, let provider = setupProvider(for: profile) else { return }
+        guard operations[profile.id] == nil, installation.isAvailable, installation.provider == profile.provider else { return }
         let id = profile.id, token = UUID()
+        guard let provider = setupProvider(for: profile, token: token) else { return }
+        statusChecks[id] = nil
         errors[id] = nil
         if let command = terminalSignIn(for: profile, installation: installation) {
             terminalSignIns[id] = command
@@ -161,6 +195,8 @@ public final class HarnessProfilesController {
     }
 
     public func cancel(_ profile: HarnessProfile) {
+        statusChecks[profile.id] = nil
+        reportedAccounts[profile.id] = nil
         terminalSignIns[profile.id] = nil
         guard let operation = operations[profile.id] else { return }
         operation.task.cancel()
@@ -174,14 +210,17 @@ public final class HarnessProfilesController {
         operations[id] = nil; activity[id] = nil; challenges[id] = nil
     }
 
-    private func setupProvider(for profile: HarnessProfile) -> (any HarnessProfileAccount)? {
-        let provider = HarnessProfileAccounts.provider(for: profile, store: store)
+    private func setupProvider(for profile: HarnessProfile, token: UUID) -> (any HarnessProfileAccount)? {
+        let provider = accountProvider(profile)
+        let id = profile.id
+        let isCurrent = { [weak self] in self?.statusChecks[id] == token || self?.operations[id]?.id == token }
         (provider as? CodexAccountProvider)?.onUsage = { [weak usage = self.subscriptionUsage] in
-            usage?.record($0, provider: .codex, profile: profile.id)
+            if isCurrent() { usage?.record($0, provider: .codex, profile: id) }
         }
-        // Each check runs on a provider of its own, so a name it reports is that check's.
-        reportedAccounts[profile.id] = nil
-        provider?.onAccount = { [weak self] in self?.reportedAccounts[profile.id] = $0 }
+        reportedAccounts[id] = nil
+        provider?.onAccount = { [weak self] name in
+            if isCurrent() { self?.reportedAccounts[id] = name }
+        }
         return provider
     }
 
@@ -271,7 +310,7 @@ public final class HarnessProfilesController {
 }
 
 /// The account half of harness setup; a profile has no installation of its own.
-@MainActor private protocol HarnessProfileAccount: HarnessAccountNaming {
+@MainActor protocol HarnessProfileAccount: HarnessAccountNaming {
     func status(for installation: HarnessInstallation) async throws -> HarnessAuthenticationStatus
     func signIn(for installation: HarnessInstallation,
                 onChallenge: @escaping @MainActor (HarnessSignInChallenge) -> Void) async throws -> HarnessAuthenticationStatus

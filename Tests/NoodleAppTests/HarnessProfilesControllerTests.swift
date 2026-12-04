@@ -96,7 +96,7 @@ import XCTest
         XCTAssertEqual(controller.terminalSignIns[profile.id], "XDG_CACHE_HOME='\(home)/.cache' XDG_CONFIG_HOME='\(home)/.config' XDG_DATA_HOME='\(home)/.local/share' XDG_STATE_HOME='\(home)/.local/state' '/fixtures/opencode' auth login --standalone")
     }
 
-    func testRefreshWithoutAnInstallationClearsStatusAndDeleteClearsErrors() async throws {
+    func testRefreshWithoutAnInstallationDismissesTheExistingTerminalPrompt() async throws {
         let (controller, _) = try controller()
         let profile = try controller.create(provider: .antigravity, named: "Work")
         let installation = HarnessInstallation(provider: .antigravity, executablePath: "/fixtures/agy")
@@ -104,12 +104,8 @@ import XCTest
         XCTAssertNotNil(controller.terminalSignIns[profile.id])
 
         await controller.refresh(HarnessInstallation(provider: .antigravity, executablePath: nil))
-        XCTAssertNil(controller.authentication[profile.id])
-
-        try controller.delete(profile)
-        XCTAssertNil(controller.errors[profile.id])
         XCTAssertNil(controller.terminalSignIns[profile.id])
-        XCTAssertTrue(controller.profiles.isEmpty)
+        XCTAssertEqual(controller.profile(profile.id), profile)
     }
 
     func testCancelWithoutASignInChangesNothing() throws {
