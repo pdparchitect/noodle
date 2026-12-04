@@ -24,11 +24,10 @@ final class ServerSetupTests: XCTestCase {
         var packages: Set<String>
         var users: Set<String> = []
         var sandbox: String?
-        var osRelease = "ID=ubuntu\nVERSION_ID=\"24.04\"\n"
         /// The package manager this machine has, by its program.
         var manager = "apt-get"
 
-        init(answers: [String], programs: [String: String] = [:], packages: Set<String> = ["bubblewrap", "libmsquic"]) {
+        init(answers: [String], programs: [String: String] = [:], packages: Set<String> = ["bubblewrap"]) {
             self.answers = answers
             self.programs = programs
             self.packages = packages
@@ -69,7 +68,6 @@ final class ServerSetupTests: XCTestCase {
         func hasUser(_ name: String) -> Bool { users.contains(name) }
         func sandboxProblem() -> String? { sandbox }
         func hostName() -> String { "studio" }
-        func releaseInfo() -> String { osRelease }
         func waitForServer(_ socket: URL) -> Bool { true }
     }
 
@@ -78,6 +76,9 @@ final class ServerSetupTests: XCTestCase {
     override func setUpWithError() throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("setup-\(UUID())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let download = paths().running.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: download, withIntermediateDirectories: true)
+        try Data().write(to: download.appendingPathComponent("libnoodle-quic.so"))
     }
 
     override func tearDown() { try? FileManager.default.removeItem(at: root) }
@@ -89,17 +90,32 @@ final class ServerSetupTests: XCTestCase {
                    running: root.appendingPathComponent("download/noodled"))
     }
 
+    func testSetupInstallsItsBundledTransportWithoutSystemMsquic() throws {
+        let machine = Machine(answers: ["", "n"], programs: ["codex": "/usr/local/bin/codex"], packages: ["bubblewrap"])
+        machine.manager = "pacman"
+        machine.users = ["noodled"]
+        try FileManager.default.createDirectory(at: paths().configuration.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("name: Mine\nharnesses:\n  codex: /usr/local/bin/codex\n".utf8).write(to: paths().configuration)
+        try ServerSetup(conversation: machine, system: machine, paths: paths()).run()
+        XCTAssertTrue(machine.ran.contains(["install", "-m", "644",
+            paths().running.deletingLastPathComponent().appendingPathComponent("libnoodle-quic.so").path,
+            paths().installed.deletingLastPathComponent().appendingPathComponent("libnoodle-quic.so").path]))
+        XCTAssertFalse(machine.ran.contains { $0.contains("libmsquic") || $0.contains("dpkg") })
+    }
+
     /// Elsewhere than Ubuntu and Debian, setup installs what the distribution has with its own package manager.
     func testOtherDistributionsInstallWithTheirOwnPackageManager() throws {
-        for (manager, install, release) in [("dnf", ["dnf", "install", "-y"], "ID=fedora\nVERSION_ID=41\n"),
-                                            ("zypper", ["zypper", "--non-interactive", "install"], "ID=opensuse-tumbleweed\n"),
-                                            ("pacman", ["pacman", "-S", "--needed", "--noconfirm"], "ID=arch\n")] {
+        for (manager, install) in [("dnf", ["dnf", "install", "-y"]),
+                                   ("zypper", ["zypper", "--non-interactive", "install"]),
+                                   ("pacman", ["pacman", "-S", "--needed", "--noconfirm"])] {
             // Install bubblewrap, the name, the address, install Claude Code (with Node.js) but not Codex, the admin.
-            let machine = Machine(answers: ["y", "", "", "y", "n", "Ada", "n"], packages: ["libmsquic"])
+            let machine = Machine(answers: ["y", "", "", "y", "n", "Ada", "n"], packages: [])
             machine.manager = manager
-            machine.osRelease = release
             try FileManager.default.removeItem(at: root)
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            let download = paths().running.deletingLastPathComponent()
+            try FileManager.default.createDirectory(at: download, withIntermediateDirectories: true)
+            try Data().write(to: download.appendingPathComponent("libnoodle-quic.so"))
             try ServerSetup(conversation: machine, system: machine, paths: paths(), now: Date(timeIntervalSince1970: 0)).run()
             XCTAssertTrue(machine.ran.contains(install + ["bubblewrap"]), "\(manager): \(machine.ran)")
             XCTAssertTrue(machine.ran.contains(install + ["nodejs", "npm"]), "\(manager): \(machine.ran)")
@@ -109,26 +125,12 @@ final class ServerSetupTests: XCTestCase {
         }
     }
 
-    /// msquic comes from Microsoft's packages only on Ubuntu and Debian; elsewhere setup says where to get it.
-    func testElsewhereSetupSaysWhereMsquicComesFrom() throws {
-        for (manager, release, hint) in [("pacman", "ID=arch\n", "the msquic package in the AUR"),
-                                         ("dnf", "ID=fedora\nVERSION_ID=41\n", "Microsoft's packages for this distribution")] {
-            let machine = Machine(answers: [], packages: ["bubblewrap"])
-            machine.manager = manager
-            machine.osRelease = release
-            XCTAssertThrowsError(try ServerSetup(conversation: machine, system: machine, paths: paths()).run(), manager) {
-                XCTAssertTrue($0.localizedDescription.contains(hint), $0.localizedDescription)
-            }
-            XCTAssertEqual(machine.ran, [], "nothing is installed before msquic is there")
-        }
-    }
-
     /// noodlectl, which the download carries beside noodled, is installed beside it, for the admin to run.
     func testSetupInstallsNoodlectlBesideNoodled() throws {
         let download = paths().running.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: download, withIntermediateDirectories: true)
         try Data().write(to: download.appendingPathComponent("noodlectl"))
-        let machine = Machine(answers: ["y", "y", "", "noodle.example.com", "y", "y", "Ada", "y", "y"], packages: [])
+        let machine = Machine(answers: ["y", "", "noodle.example.com", "y", "y", "Ada", "y", "y"], packages: [])
         try ServerSetup(conversation: machine, system: machine, paths: paths(), now: Date(timeIntervalSince1970: 0)).run()
         let installed = paths().installed.deletingLastPathComponent().appendingPathComponent("noodlectl")
         XCTAssertTrue(machine.ran.contains(["install", "-m", "755", download.appendingPathComponent("noodlectl").path, installed.path]),
@@ -136,9 +138,9 @@ final class ServerSetupTests: XCTestCase {
     }
 
     func testAFreshMachineEndsWithARunningServerAndAnInvitation() throws {
-        // Install bubblewrap and msquic, the name, the address, install both harnesses, the admin's name, and
+        // Install bubblewrap, the name, the address, install both harnesses, the admin's name, and
         // sign in to each.
-        let machine = Machine(answers: ["y", "y", "", "noodle.example.com", "y", "y", "Ada", "y", "y"],
+        let machine = Machine(answers: ["y", "", "noodle.example.com", "y", "y", "Ada", "y", "y"],
                               packages: [])
         try ServerSetup(conversation: machine, system: machine, paths: paths(), now: Date(timeIntervalSince1970: 0)).run()
 
@@ -153,8 +155,6 @@ final class ServerSetupTests: XCTestCase {
         let ran = machine.ran.map { $0.joined(separator: " ") }
         let expected = [
             "apt-get install -y bubblewrap",
-            "dpkg -i", // Microsoft's packages, for msquic
-            "apt-get install -y libmsquic",
             "apt-get install -y nodejs npm",
             "npm install -g @anthropic-ai/claude-code",
             "npm install -g @openai/codex",
@@ -182,7 +182,7 @@ final class ServerSetupTests: XCTestCase {
 
     /// Setup does what it is asked and no more: nothing is installed without a yes.
     func testNothingIsInstalledWithoutAYes() throws {
-        let machine = Machine(answers: ["n"], packages: ["libmsquic"])
+        let machine = Machine(answers: ["n"], packages: [])
         XCTAssertThrowsError(try ServerSetup(conversation: machine, system: machine, paths: paths(), now: Date()).run()) {
             XCTAssertEqual($0.localizedDescription, "Noodle Server needs bubblewrap. Install it with: sudo apt-get install bubblewrap")
         }

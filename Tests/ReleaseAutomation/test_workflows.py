@@ -1226,7 +1226,7 @@ class QuickTestWorkflowTests(unittest.TestCase):
                     options = '' if isinstance(container, str) else container.get('options', '')
                     installed = re.findall(r'apt-get install -y --no-install-recommends ([^&\n]+)', runs)
                     setup['privileged'] = str('--privileged' in options).lower()
-                    setup['apt'] = ','.join(p for p in (installed[0].split() if installed else []) if p not in ['curl', 'ca-certificates'])
+                    setup['apt'] = ','.join(p for p in (installed[0].split() if installed else []) if p not in ['curl', 'ca-certificates', 'cmake', 'build-essential', 'perl', 'git'])
                 else:
                     developer = re.fullmatch(r'/Applications/Xcode_(.+)\.app/Contents/Developer', job.get('env', {}).get('DEVELOPER_DIR', ''))
                     setup['xcode'] = developer[1] if developer else ''

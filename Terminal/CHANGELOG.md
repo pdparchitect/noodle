@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Linux and Windows Hub connections prefer hybrid post-quantum key exchange while remaining compatible with older Hubs. Linux downloads include their connection library; keep it beside the command when installing or updating.
+
 ## [0.4.0] - 2026-12-01
 
 ### Changed

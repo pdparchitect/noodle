@@ -34,13 +34,12 @@ tar xzf Noodle-Server-linux-*.tar.gz
 sudo noodled/noodled setup
 ```
 
-Setup checks the machine and offers to install what is missing: bubblewrap, msquic, and Claude
+Setup checks the machine and offers to install what is missing: bubblewrap and Claude
 Code or Codex. It asks what to call the server, which interface or IP accepts devices, how devices away from home reach it, and your
 name; writes the configuration; installs the service; signs the server in to each harness; starts
 it; and prints a link and QR code that pair your first device. It asks before every change. Run
 it again on a server already set up and it keeps your configuration, or moves it aside with the
-date in its name if you choose to start over. On Linux other than Ubuntu and Debian, install msquic
-first, as [Other Linux distributions](#other-linux-distributions) says.
+date in its name if you choose to start over. Keep the downloaded files together when running setup.
 
 The rest of this page is what setup does, for doing it by hand, and how to run the server after.
 
@@ -48,12 +47,10 @@ The rest of this page is what setup does, for doing it by hand, and how to run t
 
 These steps are for Ubuntu 24.04; elsewhere, install the same packages.
 
-Install the packages it needs, and msquic from Microsoft's packages:
+Install the packages it needs:
 
 ```
 sudo apt install bubblewrap curl libcurl4t64 libxml2 libsqlite3-0
-curl -fsSL https://packages.microsoft.com/config/ubuntu/24.04/packages-microsoft-prod.deb -o /tmp/microsoft.deb
-sudo dpkg -i /tmp/microsoft.deb && sudo apt update && sudo apt install libmsquic
 ```
 
 Download Noodle Server for
@@ -67,14 +64,18 @@ cd noodled
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin noodled
 sudo install -d -m 700 -o noodled -g noodled /var/lib/noodled
 sudo install -m 755 noodled /usr/local/bin/
+sudo install -m 755 noodlectl /usr/local/bin/
+sudo install -m 644 libnoodle-quic.so /usr/local/bin/
 sudo install -D -m 644 noodled.yaml /etc/noodled/noodled.yaml
 sudo install -m 644 noodled.service /etc/systemd/system/
 ```
 
-To update, download it again and replace `/usr/local/bin/noodled` and the service, then restart it:
+To update, download it again and replace the commands, their companion library and the service, then restart it:
 
 ```
 sudo install -m 755 noodled /usr/local/bin/
+sudo install -m 755 noodlectl /usr/local/bin/
+sudo install -m 644 libnoodle-quic.so /usr/local/bin/
 sudo install -m 644 noodled.service /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl restart noodled
 ```
@@ -87,14 +88,9 @@ Noodle Server runs on any Linux with systemd. It needs the same things as on Ubu
 same names:
 
 - **bubblewrap**, 0.8 or later, from your distribution's packages.
-- **msquic**: from Microsoft's packages where there are some for your distribution; on Arch Linux,
-  the `msquic` package in the AUR; otherwise built from Microsoft's source. Noodle Server looks for
-  `libmsquic.so.2`.
 - **curl, libxml2 and SQLite**, which most distributions have already.
 
 Setup installs bubblewrap, and Node.js for the harnesses it installs, with apt, dnf, zypper or pacman.
-msquic it installs only on Ubuntu and Debian: elsewhere, install it first, and setup says where to get
-it if it is missing.
 
 Name each harness in the configuration by its full path, where the `noodled` account can run it. A
 harness installed under your home folder, as mise, nvm or a harness's own installer puts it, is out

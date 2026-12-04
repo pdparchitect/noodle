@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Linux and Windows connections prefer hybrid post-quantum key exchange while accepting older devices. Linux downloads include their connection library, and setup no longer installs system MsQuic. Existing pairings keep working.
+
 ## [0.10.1] - 2026-12-03
 
 ### Added

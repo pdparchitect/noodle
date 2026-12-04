@@ -94,7 +94,7 @@ jobs:
           # Linux, scripts/test-*-windows.ps1 on Windows). Tests/ReleaseAutomation/test_workflows.py checks
           # that they agree. xcode is the Xcode the job selects, metal its Metal toolchain download, sandbox
           # its --disable-sandbox, fixture the root package's sandbox CLI fixture, seed the cache main saves
-          # that the run starts from, and apt the Linux packages it installs besides curl and msquic.
+          # that the run starts from, and apt the Linux packages it installs besides the QUIC build tools.
           case "$PLATFORM:$package" in
             macos:.)                    use runner=macos-26 lfs=true sandbox=true coverage=true fixture=true seed=noodle-build ;;
             macos:Shared/Wallpaper)     use runner=macos-26 lfs=true sandbox=true scratch=.build/wallpaper ;;
@@ -273,16 +273,16 @@ jobs:
         with:
           lfs: ${{ needs.plan.outputs.lfs == 'true' }}
           persist-credentials: false
-      - name: Install msquic for the Hub's link and the job's other packages
+      - name: Build Noodle QUIC and install the job's other packages
         shell: bash
         env:
           APT: ${{ needs.plan.outputs.apt }}
         run: |
           set -euo pipefail
           read -ra extra <<< "${APT//,/ }"
-          apt-get update && apt-get install -y --no-install-recommends curl ca-certificates ${extra[@]+"${extra[@]}"}
-          curl -fsSL https://packages.microsoft.com/config/ubuntu/24.04/packages-microsoft-prod.deb -o /tmp/microsoft.deb
-          dpkg -i /tmp/microsoft.deb && apt-get update && apt-get install -y --no-install-recommends libmsquic
+          apt-get update && apt-get install -y --no-install-recommends curl ca-certificates cmake build-essential perl git ${extra[@]+"${extra[@]}"}
+          cmake -DDESTINATION="$PWD/.build/msquic/bin" -P scripts/build-msquic.cmake
+          echo "LD_LIBRARY_PATH=$PWD/.build/msquic/bin${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
       - id: toolchain
         shell: bash
         run: echo "id=$(swift --version 2>&1 | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"

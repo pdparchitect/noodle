@@ -29,7 +29,7 @@ let package = Package(
                                  .linkedLibrary("ws2_32", .when(platforms: [.windows]))]),
         /// msquic, loaded when first used, behind the little the link needs: Linux's and Windows's QUIC,
         /// where Apple platforms use Network.framework. Its headers are vendored in `msquic/`, under their MIT
-        /// licence, since Ubuntu's package carries only the library.
+        /// licence. scripts/build-msquic.cmake builds the private TLS dependency for both hosts.
         .target(name: "CNoodleQUIC", exclude: ["msquic/LICENSE"],
                 linkerSettings: [.linkedLibrary("bcrypt", .when(platforms: [.windows]))]),
         .target(name: "HubLink", dependencies: ["HubWire", .product(name: "X509", package: "swift-certificates"),

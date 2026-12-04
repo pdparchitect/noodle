@@ -30,26 +30,12 @@ static HQUIC registration;
 static pthread_once_t loaded = PTHREAD_ONCE_INIT;
 static char load_error[256];
 
-#ifndef _WIN32
-/// Exiting runs OpenSSL's cleanup, which frees its state while a connection may still be loading its
-/// certificate on another thread, crashing on the way out. OpenSSL is told to leave it, before msquic
-/// starts it; the process is ending, so nothing is lost.
-static void keep_openssl_at_exit(void) {
-    void *crypto = dlopen("libcrypto.so.3", RTLD_NOW | RTLD_LOCAL);
-    if (!crypto) return;
-    typedef int (*Init)(uint64_t, const void *);
-    Init init = (Init)dlsym(crypto, "OPENSSL_init_crypto");
-    // OPENSSL_INIT_NO_ATEXIT, from OpenSSL 3's crypto.h, which is not among this package's headers.
-    if (init) init(0x00080000L, NULL);
-}
-#endif
-
 static void load(void) {
     typedef QUIC_STATUS(QUIC_API * Open)(uint32_t, const void **);
+    // The same private MsQuic/OpenSSL build ships on Windows and Linux. Its TLS key exchange prefers
+    // hybrid ML-KEM with classical fallback; the pinned P-256 identities are independent of that choice.
+    // OpenSSL is embedded with host configuration and process-exit cleanup disabled by the build.
 #ifdef _WIN32
-    // The OpenSSL msquic.dll ships beside the program and is loaded from there by its full path: System32's own
-    // msquic.dll is the Schannel build, which cannot read the PEM certificates the link pins. What it loads in
-    // turn comes from beside it and from System32, never the current folder.
     wchar_t path[MAX_PATH + 16];
     DWORD length = GetModuleFileNameW(NULL, path, MAX_PATH);
     if (length >= MAX_PATH) {
@@ -69,11 +55,22 @@ static void load(void) {
     }
     Open open = (Open)(void *)GetProcAddress(library, "MsQuicOpenVersion");
 #else
-    keep_openssl_at_exit();
-    void *library = dlopen("libmsquic.so.2", RTLD_NOW | RTLD_LOCAL);
-    if (!library) library = dlopen("libmsquic.so", RTLD_NOW | RTLD_LOCAL);
+    // Releases keep this library beside the executable. The distinct basename also lets development
+    // and tests find our build through LD_LIBRARY_PATH, without accepting the system's libmsquic.
+    void *library = NULL;
+    char path[4096];
+    ssize_t length = readlink("/proc/self/exe", path, sizeof path - 1);
+    if (length > 0 && (size_t)length < sizeof path - 1) {
+        path[length] = 0;
+        char *separator = strrchr(path, '/');
+        if (separator && (size_t)(separator + 1 - path) + sizeof("libnoodle-quic.so") <= sizeof path) {
+            strcpy(separator + 1, "libnoodle-quic.so");
+            library = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+        }
+    }
+    if (!library) library = dlopen("libnoodle-quic.so", RTLD_NOW | RTLD_LOCAL);
     if (!library) {
-        snprintf(load_error, sizeof load_error, "msquic is not installed (%s).", dlerror());
+        snprintf(load_error, sizeof load_error, "Noodle's connection library could not be loaded. Keep the downloaded files together (%s).", dlerror());
         return;
     }
     Open open = (Open)dlsym(library, "MsQuicOpenVersion");
@@ -601,6 +598,13 @@ int nq_client_is_closed(nq_client *client) {
     int ending = client->ending;
     pthread_mutex_unlock(&client->lock);
     return ending;
+}
+
+uint16_t nq_client_tls_group(nq_client *client) {
+    QUIC_HANDSHAKE_INFO info = {0};
+    uint32_t size = sizeof info;
+    return QUIC_SUCCEEDED(api->GetParam(client->handle, QUIC_PARAM_TLS_HANDSHAKE_INFO, &size, &info))
+        && size >= sizeof info ? (uint16_t)info.TlsGroup : 0;
 }
 
 nq_stream *nq_client_open(nq_client *client, const uint8_t *bytes, size_t length, int finish) {

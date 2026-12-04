@@ -56,6 +56,8 @@ nq_client *nq_connect(const char *host, uint16_t port, const char *certificate_p
                       nq_verify verify, void *context, int timeout_ms, int *answered, char *error, size_t error_length);
 /// Whether the connection has ended or is ending, as when it was idle too long or the server closed it.
 int nq_client_is_closed(nq_client *client);
+/// The negotiated TLS key-exchange group (IANA identifier), or zero if unavailable.
+uint16_t nq_client_tls_group(nq_client *client);
 /// Opens a stream and sends `bytes`, finishing the client's side when `finish` is set.
 nq_stream *nq_client_open(nq_client *client, const uint8_t *bytes, size_t length, int finish);
 /// Waits up to `timeout_ms` for bytes: how many came, 0 once the server finished, -1 when the stream

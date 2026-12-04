@@ -24,12 +24,13 @@ stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 install -m 755 "$binary" "$stage/noodle"
 strip "$stage/noodle"
+cmake -DDESTINATION="$stage" -DARCH="$arch" -P "$root/scripts/build-msquic.cmake"
 usage="$("$stage/noodle" --help)"
 [[ "$usage" == *'USAGE: noodle'* ]] || { echo 'The release binary did not start.' >&2; exit 1; }
 
 out="$root/dist/terminal-$version"
 archive="Noodle-Terminal-linux-$arch.tar.gz"
 mkdir -p "$out"
-tar -C "$stage" --owner=0 --group=0 --numeric-owner -czf "$out/$archive" noodle
+tar -C "$stage" --owner=0 --group=0 --numeric-owner -czf "$out/$archive" noodle libnoodle-quic.so msquic-LICENSE.txt openssl-LICENSE.txt
 (cd "$out" && sha256sum "$archive" > "$archive.sha256")
 echo "Packed $out/$archive"

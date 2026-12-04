@@ -83,6 +83,14 @@ final class QUICListenerTests: XCTestCase {
         XCTAssertEqual(readAll(open(client, Data("hello".utf8))), Data("65:hello".utf8))
     }
 
+    func testUpdatedPeersNegotiateHybridPostQuantumKeyExchange() async throws {
+        let listener = try await listen { _, request in .response(request) }
+        let (client, serverKey) = try connect(to: listener)
+        XCTAssertEqual(serverKey, hub.publicKey)
+        XCTAssertEqual(nq_client_tls_group(client), 4588, "Both updated peers must negotiate X25519MLKEM768")
+        XCTAssertEqual(readAll(open(client, Data("hybrid".utf8))), Data("hybrid".utf8))
+    }
+
     func testManyRequestsShareOneConnection() async throws {
         let listener = try await listen { _, request in .response(request + request) }
         let (client, _) = try connect(to: listener)

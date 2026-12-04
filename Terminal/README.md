@@ -35,24 +35,12 @@ to `~/.zshrc`. To update, download the ZIP again and replace the command.
 Noodle Terminal runs on Linux on arm64 or x86_64, in any terminal, and over SSH too. Download it for
 [arm64](https://github.com/pdparchitect/noodle/releases/download/terminal-latest/Noodle-Terminal-linux-arm64.tar.gz)
 or [x86_64](https://github.com/pdparchitect/noodle/releases/download/terminal-latest/Noodle-Terminal-linux-x86_64.tar.gz).
-It needs msquic, from Microsoft's packages; on Ubuntu 24.04:
-
-```
-sudo apt install curl
-curl -fsSL https://packages.microsoft.com/config/ubuntu/24.04/packages-microsoft-prod.deb -o /tmp/microsoft.deb
-sudo dpkg -i /tmp/microsoft.deb && sudo apt update && sudo apt install libmsquic
-```
-
-On other distributions, install msquic from Microsoft's packages where there are some for yours; on
-Arch Linux, from the `msquic` package in the AUR; otherwise build it from Microsoft's source. Noodle
-Terminal looks for `libmsquic.so.2`.
-
-Then put the `noodle` command on your `PATH` and run it:
+The download includes its connection library. Put it beside the `noodle` command and run it:
 
 ```
 tar xzf Noodle-Terminal-linux-*.tar.gz
 mkdir -p ~/.local/bin
-mv noodle ~/.local/bin/
+mv noodle libnoodle-quic.so ~/.local/bin/
 noodle
 ```
 

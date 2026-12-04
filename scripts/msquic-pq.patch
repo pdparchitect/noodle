@@ -1,0 +1,63 @@
+--- a/src/platform/tls_openssl.c
++++ b/src/platform/tls_openssl.c
+@@ -2463,17 +2463,16 @@
+         goto Exit;
+     }
+ 
+-    //
+-    // Both the fuzzer and the HandshakeSpecificLossPattern tests have some
+-    // issues with larger key shares as introduced by ML-KEM support in openssl
+-    // The former doesn't expect Client/Server hellos to span multiple udp datagrams
+-    // and hits a buffer space assertion failure, while the latter times out on loss
+-    // recovery.  So for now mimic the key shares that schannel offers to work around
+-    // that
+-    //
+-    // TODO: Remove this when the above tests are tolerant of addition of ML-KEM keyshares
+-    //
+-    SSL_set1_groups_list(TlsContext->Ssl, "secp256r1:x25519");
++    // Prefer hybrid ML-KEM while retaining classical peers. Both Noodle hosts use
++    // this build; identities and TLS CertificateVerify remain P-256.
++    // TODO: after several releases, when supported Mac/Linux/Windows peers have
++    // upgraded, remove classical fallback and switch hybrid exchange to pure
++    // ML-KEM. First verify cross-host support and loss recovery. Replacing P-256
++    // authentication is separate and needed for a fully post-quantum link.
++    if (!SSL_set1_groups_list(TlsContext->Ssl, "X25519MLKEM768:X25519:secp256r1")) {
++        Status = QUIC_STATUS_TLS_ERROR;
++        goto Exit;
++    }
+ 
+     if (!SSL_set_quic_tls_cbs(TlsContext->Ssl, OpenSslQuicDispatch, NULL)) {
+         QuicTraceEvent(
+@@ -3164,6 +3159,19 @@
+             }
+ 
+             QUIC_HANDSHAKE_INFO* HandshakeInfo = (QUIC_HANDSHAKE_INFO*)Buffer;
++            CxPlatZeroMemory(HandshakeInfo, *BufferLength);
++            if (CXPLAT_STRUCT_HAS_FIELD(QUIC_HANDSHAKE_INFO, *BufferLength, TlsGroup)) {
++                const char* Group = SSL_get0_group_name(TlsContext->Ssl);
++                if (Group != NULL) {
++                    if (strcmp(Group, "X25519MLKEM768") == 0) {
++                        HandshakeInfo->TlsGroup = QUIC_TLS_GROUP_X25519MLKEM768;
++                    } else if (strcmp(Group, "x25519") == 0 || strcmp(Group, "X25519") == 0) {
++                        HandshakeInfo->TlsGroup = QUIC_TLS_GROUP_X25519;
++                    } else if (strcmp(Group, "secp256r1") == 0 || strcmp(Group, "P-256") == 0 || strcmp(Group, "prime256v1") == 0) {
++                        HandshakeInfo->TlsGroup = QUIC_TLS_GROUP_SECP256R1;
++                    }
++                }
++            }
+             HandshakeInfo->TlsProtocolVersion =
+                 CxPlatMapVersion(
+                     SSL_get_version(TlsContext->Ssl));
+--- a/submodules/CMakeLists.txt
++++ b/submodules/CMakeLists.txt
+@@ -35,7 +35,9 @@
+     no-tls1 no-tls1_1 no-tls1_2 no-dtls no-dtls1 no-dtls1_2 no-ssl
+     no-ssl3-method no-tls1-method no-tls1_1-method no-tls1_2-method no-dtls1-method no-dtls1_2-method
+     no-siphash no-whirlpool no-aria no-bf no-blake2 no-sm2 no-sm3 no-sm4 no-camellia no-cast no-md4 no-mdc2 no-ocb no-rc2 no-rmd160 no-scrypt no-seed
+-    no-weak-ssl-ciphers no-shared no-tests
++    # This private TLS library must not load host OpenSSL settings or run
++    # process-exit cleanup while MsQuic worker threads are still using it.
++    no-weak-ssl-ciphers no-shared no-tests no-atexit no-autoload-config
+     no-uplink no-cmp no-fips no-padlockeng no-siv no-legacy no-dtls no-deprecated --libdir=lib)
+ 
+ if (WIN32)
