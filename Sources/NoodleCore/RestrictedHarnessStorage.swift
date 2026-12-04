@@ -244,8 +244,7 @@ public enum RestrictedHarnessStorage {
         guard let data = (try? secret("Claude Code-credentials", NSUserName())) ?? file,
               let login = try? claudeLogin(data) else { return false }
         let destination = try? WorkspaceMailbox(workspace: workspace, path: ".noodle/home/" + accountPath)
-        return shared.next(".credentials.json", from: .item(login), destination: destination, runtime: runtime)
-            .map(shared.tag) == note.login
+        return shared.tag(shared.nextItem(".credentials.json", from: login, destination: destination, runtime: runtime)) == note.login
     }
 
     /// When a start on the login the harness refused is allowed again, past once that
@@ -341,6 +340,20 @@ public enum RestrictedHarnessStorage {
               let oauth = payload["claudeAiOauth"] as? [String: Any],
               let token = oauth["accessToken"] as? String, !token.isEmpty else { return nil }
         return try JSONSerialization.data(withJSONObject: ["claudeAiOauth": oauth], options: [.sortedKeys])
+    }
+
+    /// Settings inspects the same renewal a bot would receive. A new sign-in takes precedence
+    /// immediately, even if no bot has started on it yet.
+    static func claudeLoginForInspection(_ data: Data, loginHome: URL, storageRoot: URL?) throws -> Data? {
+        guard let login = try claudeLogin(data) else { return nil }
+        guard let storageRoot, let accountPath = accountPath(.claudeCode) else { return login }
+        let key = SharedLogin.key(provider: .claudeCode, loginHome: loginHome, accountPath: accountPath)
+        guard let copies = try? WorkspaceMailbox(workspace: storageRoot, path: "HarnessLogins/" + key) else { return login }
+        var current = login
+        copies.withLock(".lock", wait: true) {
+            current = SharedLogin.storedItem(login, name: ".credentials.json", key: key, copies: copies) ?? login
+        }
+        return current
     }
 
     /// Codex routes every model through the one provider its config selects, so
@@ -585,19 +598,11 @@ public enum RestrictedHarnessStorage {
         }
 
         /// The login `exchange` would leave the bot holding, without exchanging anything.
-        func next(_ name: String, from origin: Origin, destination: WorkspaceMailbox?, runtime: WorkspaceMailbox) -> Data? {
-            let store: WorkspaceMailbox?
-            switch origin {
-            case .file: store = source
-            case .unknown: store = copies.contains(name) ? copies : source
-            case .item(let login):
-                if (try? copies.read(name + ".origin", limit: 256)) != tag(login) { return login }
-                store = copies
-            }
-            let shared = store.flatMap { $0.contains(name) ? try? $0.read(name, limit: 1_048_576) : nil }
+        func nextItem(_ name: String, from login: Data, destination: WorkspaceMailbox?, runtime: WorkspaceMailbox) -> Data {
+            guard let shared = Self.storedItem(login, name: name, key: key, copies: copies) else { return login }
             let agreed = try? runtime.read(stamp(name), limit: 256)
             let copy = destination.flatMap { $0.contains(name) ? try? $0.read(name, limit: 1_048_576) : nil }
-            if let shared, let copy, takesBack(copy, shared: shared, agreed: agreed) { return copy }
+            if let copy, takesBack(copy, shared: shared, agreed: agreed) { return copy }
             return shared
         }
 
@@ -620,6 +625,15 @@ public enum RestrictedHarnessStorage {
         }
 
         func tag(_ data: Data) -> Data {
+            Self.tag(data, key: key)
+        }
+
+        static func storedItem(_ login: Data, name: String, key: String, copies: WorkspaceMailbox) -> Data? {
+            guard (try? copies.read(name + ".origin", limit: 256)) == tag(login, key: key) else { return nil }
+            return try? copies.read(name, limit: 1_048_576)
+        }
+
+        private static func tag(_ data: Data, key: String) -> Data {
             Data((key + ":" + SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()).utf8)
         }
 
@@ -797,9 +811,9 @@ public enum ClaudeLoginRefresh {
     /// Has Claude Code renew `login` itself. It renews a login about to expire when it
     /// starts, so a private copy marked as expiring within the minute is started and left
     /// idle until it is renewed. Claude Code tries the Keychain first through `security`,
-    /// found on the path; there is no keychain in the private home, so macOS would ask the
-    /// person to reset theirs. Leaving `/usr/bin` off the path keeps the login in its file,
-    /// as the bots' sandbox does. Nil when Claude Code did not renew it in time.
+    /// found on the path. A private stand-in reports no item, allowing its file fallback
+    /// without reaching the person's Keychain. An unavailable command is a storage failure
+    /// in current Claude Code and prevents renewal. Nil when it did not renew in time.
     public static func refresh(_ login: Data, executable: URL, timeout: TimeInterval = 30) throws -> Data? {
         guard var payload = try JSONSerialization.jsonObject(with: login) as? [String: Any],
               var oauth = payload["claudeAiOauth"] as? [String: Any],
@@ -814,12 +828,23 @@ public enum ClaudeLoginRefresh {
         try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]).write(to: file, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
 
+        var path = "/bin:/usr/sbin:/sbin"
+        #if os(macOS)
+        let bin = home.appendingPathComponent("bin", isDirectory: true)
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let security = bin.appendingPathComponent("security")
+        // errSecItemNotFound for reads, writes and deletes: nothing can reach or change the Keychain.
+        try Data("#!/bin/sh\nexit 44\n".utf8).write(to: security)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: security.path)
+        path = bin.path + ":" + path
+        #endif
+
         let process = Process(), input = Pipe()
         BrowserlessLaunch.configure(process, executable: executable,
                                     arguments: ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"])
         process.currentDirectoryURL = home
         process.environment = ["HOME": home.path, "CLAUDE_CONFIG_DIR": account.path, "USER": NSUserName(), "LOGNAME": NSUserName(),
-                               "PATH": "/bin:/usr/sbin:/sbin", "TMPDIR": home.path, "DISABLE_AUTOUPDATER": "1"]
+                               "PATH": path, "TMPDIR": home.path, "DISABLE_AUTOUPDATER": "1"]
         process.standardInput = input
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice

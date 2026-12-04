@@ -525,16 +525,17 @@ final class RestrictedHarnessStorageTests: XCTestCase {
         XCTAssertEqual(kept, "r2")
     }
 
-    /// Claude Code saves a renewal to the Keychain first, through `security`. With the
-    /// private home there is no keychain, so macOS asks the person to reset theirs, and the
-    /// renewal may never reach the file. Bots cannot run `security` either.
+    /// Claude Code's Keychain command reports no item in the private renewal home,
+    /// so its file fallback works without reading or changing the person's Keychain.
     func testARenewalCannotReachTheKeychain() throws {
         let login = Data(#"{"claudeAiOauth":{"accessToken":"one","refreshToken":"r1","expiresAt":1}}"#.utf8)
         let claude = FileManager.default.temporaryDirectory.appendingPathComponent("claude-\(UUID())")
         defer { try? FileManager.default.removeItem(at: claude) }
         try Data(#"""
             #!/bin/sh
-            command -v security >/dev/null && exit 1
+            [ "$(command -v security)" = "$HOME/bin/security" ] || exit 1
+            security find-generic-password -s noodle-test-item >/dev/null 2>&1
+            [ "$?" -eq 44 ] || exit 1
             printf '%s' '{"claudeAiOauth":{"accessToken":"two","refreshToken":"r2","expiresAt":1}}' > "$CLAUDE_CONFIG_DIR/.credentials.json"
             exec /bin/sleep 30
             """#.utf8).write(to: claude)
@@ -589,6 +590,33 @@ final class RestrictedHarnessStorageTests: XCTestCase {
         }
     }
 
+    func testFileBackedClaudeRenewalReachesSettingsAndTheNextBot() throws {
+        let (home, first, second) = try fixture()
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        let files = try WorkspaceMailbox(workspace: home, path: ".claude", create: true)
+        let name = ".credentials.json"
+        let original = Data(#"{"claudeAiOauth":{"accessToken":"expired","refreshToken":"first","expiresAt":1},"other":"keep"}"#.utf8)
+        try files.writeData(original, named: name)
+        let renewed = Data(#"{"claudeAiOauth":{"accessToken":"usable","refreshToken":"second","expiresAt":4102444800000}}"#.utf8)
+        XCTAssertTrue(try RestrictedHarnessStorage.refreshLogin(provider: .claudeCode, workspace: first, loginHome: home) { _ in renewed })
+        let root = home.deletingLastPathComponent().appendingPathComponent("Noodle")
+        let inspection = try XCTUnwrap(HarnessLoginInspection(provider: .claudeCode, loginHome: home, storageRoot: root))
+        defer { inspection.discard() }
+        XCTAssertEqual(try claudeOAuth(Data(contentsOf: inspection.account.appendingPathComponent(name)))["accessToken"] as? String, "usable")
+        let persisted = try JSONSerialization.jsonObject(with: files.read(name, limit: 4096)) as? [String: Any]
+        XCTAssertEqual(persisted?["other"] as? String, "keep")
+        try RestrictedHarnessStorage.prepare(provider: .claudeCode, workspace: second, loginHome: home, secret: { _, _ in nil })
+        let bot = try WorkspaceMailbox(workspace: second, path: ".noodle/home/.claude")
+        XCTAssertEqual(try claudeOAuth(bot.read(name, limit: 4096))["accessToken"] as? String, "usable")
+        XCTAssertEqual(try claudeOAuth(bot.read(name, limit: 4096))["refreshToken"] as? String, "")
+        try files.writeData(Data(#"{"claudeAiOauth":{"accessToken":"new-sign-in","refreshToken":"third"}}"#.utf8), named: name)
+        let changed = try XCTUnwrap(HarnessLoginInspection(provider: .claudeCode, loginHome: home, storageRoot: root))
+        defer { changed.discard() }
+        XCTAssertEqual(try claudeOAuth(Data(contentsOf: changed.account.appendingPathComponent(name)))["accessToken"] as? String, "new-sign-in")
+        files.remove(name)
+        XCTAssertNil(HarnessLoginInspection(provider: .claudeCode, loginHome: home, storageRoot: root))
+    }
+
     func testARenewalIsWrittenBackIntoTheKeychainItemOnlyWhenItIsSafe() throws {
         func oauth(_ data: Data) throws -> [String: String] {
             let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
@@ -612,6 +640,11 @@ final class RestrictedHarnessStorageTests: XCTestCase {
         // Where nobody may write the Keychain, as on a Hub, a renewal stays among the bots.
         XCTAssertTrue(try renew(#"{"claudeAiOauth":{"accessToken":"hub","refreshToken":"hub"}}"#, writeBack: false))
         XCTAssertTrue(writes.isEmpty)
+        let inspection = try XCTUnwrap(HarnessLoginInspection(provider: .claudeCode, loginHome: home,
+            storageRoot: home.deletingLastPathComponent().appendingPathComponent("Noodle"), secret: secret))
+        defer { inspection.discard() }
+        XCTAssertEqual(try oauth(Data(contentsOf: inspection.account.appendingPathComponent(".credentials.json"))),
+                       ["accessToken": "hub", "refreshToken": ""])
         try exchange()
         XCTAssertEqual(try oauth(copy.read(".credentials.json", limit: 4096)), ["accessToken": "hub", "refreshToken": ""])
 

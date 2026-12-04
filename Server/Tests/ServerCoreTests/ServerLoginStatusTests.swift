@@ -45,8 +45,17 @@ import XCTest
             try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
             try Data(text.utf8).write(to: home.appendingPathComponent(name))
         }
+        let expired = await logins.status(claudeLogin)
+        XCTAssertFalse(expired.signedIn)
+        XCTAssertNil(expired.account)
+        let repository = WorkspaceRepository(rootURL: configuration.data)
+        let workspace = repository.directory(for: try repository.createAgent(named: "Diego").agent)
+        XCTAssertTrue(try RestrictedHarnessStorage.refreshLogin(provider: .claudeCode, workspace: workspace,
+                                                               loginHome: logins.profiles.loginHome(claudeLogin)) { _ in
+            Data(#"{"claudeAiOauth":{"accessToken":"renewed","refreshToken":"next","expiresAt":4102444800000}}"#.utf8)
+        })
         let claudeStatus = await logins.status(claudeLogin)
-        XCTAssertEqual(claudeStatus.signedIn, true, "Claude Code says so, though the login's file says it expired")
+        XCTAssertTrue(claudeStatus.signedIn)
         XCTAssertEqual(claudeStatus.account, "ada@example.com")
 
         let codexStatus = await logins.status(codexLogin)

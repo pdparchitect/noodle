@@ -800,7 +800,7 @@ private final class HostSession: NSObject, AgentHostService {
             case .claudeCode:
                 // Asked about a copy, as every host asks, never the login bots share.
                 guard let copy = HarnessLoginInspection(provider: .claudeCode, loginHome: profiles.loginHome(profile),
-                                                        secret: profiles.loginSecret(profile)) else { return false }
+                                                        storageRoot: HostPaths.storage, secret: profiles.loginSecret(profile)) else { return false }
                 defer { copy.discard() }
                 return try self.claudeAuthenticationStatus(executable, environment: environment.merging(copy.environment) { _, copy in copy }) {
                     self.client?.accountName($0)

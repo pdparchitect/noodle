@@ -59,7 +59,8 @@ public struct ServerLogins: Sendable {
         let fallback = Reading(signedIn: isSignedIn(login))
         guard let program = configuration.harnesses[login.provider], [.claudeCode, .codex].contains(login.provider) else { return fallback }
         // No login to copy is no login, whatever files are left.
-        guard let copy = HarnessLoginInspection(provider: login.provider, loginHome: profiles.loginHome(login)) else {
+        guard let copy = HarnessLoginInspection(provider: login.provider, loginHome: profiles.loginHome(login),
+                                               storageRoot: profiles.directory.deletingLastPathComponent()) else {
             return Reading(signedIn: false)
         }
         defer { copy.discard() }

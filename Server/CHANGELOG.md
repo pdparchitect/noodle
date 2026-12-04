@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Claude Code profile status follows the renewed access token used by bots and reports an expired token as signed out.
+
 ## [0.10.1] - 2026-12-03
 
 ### Added
