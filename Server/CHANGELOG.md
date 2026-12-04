@@ -5,6 +5,7 @@
 ### Changed
 
 - Linux and Windows connections prefer hybrid post-quantum key exchange while accepting older devices. Linux downloads include their connection library, and setup no longer installs system MsQuic. Existing pairings keep working.
+- Updated Linux and Windows peers authenticate each other with ML-DSA-65. After a peer upgrades, subsequent connections require its saved post-quantum key.
 
 ## [0.10.1] - 2026-12-03
 

@@ -26,7 +26,12 @@ enum LinkQUIC {
         sec_protocol_options_set_min_tls_protocol_version(security, .TLSv13)
         sec_protocol_options_set_verify_block(security, { _, trust, complete in
             let chain = SecTrustCopyCertificateChain(sec_trust_copy_ref(trust).takeRetainedValue()) as? [SecCertificate]
-            complete(chain?.first.flatMap(LinkPublicKey.init(certificate:)).map(verify) ?? false)
+            // The current Apple identity adapter presents P-256. Honor existing ML-DSA pins
+            // when a pairing directory is moved between hosts.
+            guard let certificate = chain?.first, let key = LinkPublicKey(certificate: certificate) else {
+                return complete(false)
+            }
+            complete(verify(key) && identity.peerTrust.allows(key, postQuantumKey: nil))
         }, queue)
         return NWParameters(quic: options)
     }

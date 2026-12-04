@@ -33,7 +33,7 @@ static char load_error[256];
 static void load(void) {
     typedef QUIC_STATUS(QUIC_API * Open)(uint32_t, const void **);
     // The same private MsQuic/OpenSSL build ships on Windows and Linux. Its TLS key exchange prefers
-    // hybrid ML-KEM with classical fallback; the pinned P-256 identities are independent of that choice.
+    // hybrid ML-KEM with classical fallback. TLS negotiates the authentication signature independently.
     // OpenSSL is embedded with host configuration and process-exit cleanup disabled by the build.
 #ifdef _WIN32
     wchar_t path[MAX_PATH + 16];
@@ -281,6 +281,11 @@ static QUIC_STATUS QUIC_API connection_callback(HQUIC handle, void *context, QUI
         int admitted = certificate && listener->callbacks.admit(listener->callbacks.context, connection, certificate->Buffer, certificate->Length);
         return admitted ? QUIC_STATUS_SUCCESS : QUIC_STATUS_BAD_CERTIFICATE;
     }
+    case QUIC_CONNECTION_EVENT_CONNECTED:
+        if (listener->callbacks.connected && !listener->callbacks.connected(listener->callbacks.context, connection)) {
+            api->ConnectionShutdown(handle, QUIC_CONNECTION_SHUTDOWN_FLAG_NONE, 1);
+        }
+        break;
     case QUIC_CONNECTION_EVENT_PEER_STREAM_STARTED: {
         nq_stream *stream = stream_new(event->PEER_STREAM_STARTED.Stream, listener);
         api->SetCallbackHandler(event->PEER_STREAM_STARTED.Stream, (void *)stream_callback, stream);

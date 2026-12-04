@@ -2,6 +2,7 @@
 import CNoodleQUIC
 import Foundation
 import HubWire
+import SwiftASN1
 @testable import HubLink
 import XCTest
 
@@ -89,6 +90,25 @@ final class QUICListenerTests: XCTestCase {
         XCTAssertEqual(serverKey, hub.publicKey)
         XCTAssertEqual(nq_client_tls_group(client), 4588, "Both updated peers must negotiate X25519MLKEM768")
         XCTAssertEqual(readAll(open(client, Data("hybrid".utf8))), Data("hybrid".utf8))
+    }
+
+    func testUpdatedPeersAuthenticateWithMLDSATLSCertificates() async throws {
+        let listener = try await listen { _, request in .response(request) }
+        let pem = try LinkCertificate.pem(for: device)
+        let peer = Unmanaged.passRetained(Peer())
+        defer { peer.release() }
+        var answered: Int32 = 0, error = [CChar](repeating: 0, count: 256)
+        let client = nq_connect("127.0.0.1", listener.port!, pem.certificate, pem.key, { context, bytes, length in
+            Unmanaged<Peer>.fromOpaque(context!).takeUnretainedValue().certificate = Array(UnsafeBufferPointer(start: bytes, count: length))
+            return 1
+        }, peer.toOpaque(), 5_000, &answered, &error, error.count)
+        let connected = try XCTUnwrap(client, String(cString: error))
+        defer { nq_client_close(connected) }
+        let certificate = try DER.parse(peer.takeUnretainedValue().certificate)
+        guard case .constructed(let fields) = certificate.content,
+              case .constructed(let algorithm) = Array(fields)[1].content else { return XCTFail("Invalid certificate") }
+        XCTAssertEqual(try ASN1ObjectIdentifier(derEncoded: Array(algorithm)[0]), [2, 16, 840, 1, 101, 3, 4, 3, 18])
+        XCTAssertEqual(readAll(open(connected, Data("native TLS".utf8))), Data("native TLS".utf8))
     }
 
     func testManyRequestsShareOneConnection() async throws {

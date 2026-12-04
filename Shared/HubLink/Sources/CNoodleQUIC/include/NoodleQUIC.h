@@ -25,6 +25,8 @@ typedef struct {
     void (*sent)(void *context, nq_stream *stream, size_t length);
     void (*stream_closed)(void *context, nq_stream *stream);
     void (*connection_closed)(void *context, nq_connection *connection);
+    /// TLS has verified the peer's proof of possession. Zero closes the connection.
+    int (*connected)(void *context, nq_connection *connection);
 } nq_callbacks;
 
 /// Nil, with why in `error`, when msquic is missing or the port cannot be opened. `certificate` and

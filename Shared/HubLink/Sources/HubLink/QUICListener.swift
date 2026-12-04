@@ -21,7 +21,9 @@ public final class QUICListener: LinkListening, @unchecked Sendable {
     private let handler: @Sendable (LinkPublicKey, Data) async -> LinkReply
     private let lock = NSLock()
     private var listener: OpaquePointer?
-    private var keys: [OpaquePointer: LinkPublicKey] = [:]
+    private let peerTrust: LinkPeerTrust
+    private var pending: [OpaquePointer: LinkCertificatePeer] = [:]
+    private var authenticated: [OpaquePointer: LinkCertificatePeer] = [:]
     private var incoming: [OpaquePointer: Incoming] = [:]
 
     init(identity: LinkIdentity, port: UInt16, folder: URL, admits: @escaping @Sendable (LinkPublicKey) -> Bool,
@@ -31,6 +33,7 @@ public final class QUICListener: LinkListening, @unchecked Sendable {
         identityFiles = (folder.appendingPathComponent("link-certificate.pem"), folder.appendingPathComponent("link-key.pem"))
         try Data(pem.certificate.utf8).write(to: identityFiles.certificate, options: .atomic)
         FileManager.default.createFile(atPath: identityFiles.key.path, contents: Data(pem.key.utf8), attributes: [.posixPermissions: 0o600])
+        peerTrust = identity.peerTrust
         requestedPort = port
         self.admits = admits
         self.handler = handler
@@ -48,6 +51,7 @@ public final class QUICListener: LinkListening, @unchecked Sendable {
         callbacks.admit = { context, connection, bytes, length in
             QUICListener.from(context).admit(connection!, Array(UnsafeBufferPointer(start: bytes, count: length))) ? 1 : 0
         }
+        callbacks.connected = { context, connection in QUICListener.from(context).connected(connection!) ? 1 : 0 }
         callbacks.stream_opened = { context, connection, stream in QUICListener.from(context).opened(stream!, on: connection!) }
         callbacks.received = { context, stream, bytes, length in
             QUICListener.from(context).received(Data(UnsafeBufferPointer(start: bytes, count: length)), on: stream!)
@@ -85,20 +89,29 @@ public final class QUICListener: LinkListening, @unchecked Sendable {
     // MARK: Events, on msquic's threads
 
     private func admit(_ connection: OpaquePointer, _ certificate: [UInt8]) -> Bool {
-        guard let key = LinkCertificate.key(of: certificate), admits(key) else { return false }
-        lock.withLock { keys[connection] = key }
+        guard let peer = LinkCertificate.peer(of: certificate), admits(peer.key),
+              peerTrust.allows(peer.key, postQuantumKey: peer.postQuantumKey) else { return false }
+        lock.withLock { pending[connection] = peer }
+        return true
+    }
+
+    private func connected(_ connection: OpaquePointer) -> Bool {
+        guard let peer = lock.withLock({ pending.removeValue(forKey: connection) }), admits(peer.key),
+              (try? peerTrust.commit(peer.key, postQuantumKey: peer.postQuantumKey)) != nil else { return false }
+        lock.withLock { authenticated[connection] = peer }
         return true
     }
 
     private func opened(_ stream: OpaquePointer, on connection: OpaquePointer) {
         // A connection outlives the handshake that let it in, so each stream is checked again: a
         // removed device or a used invitation reaches nothing on the connection it already has.
-        guard let key = lock.withLock({ keys[connection] }), admits(key) else {
+        guard let peer = lock.withLock({ authenticated[connection] }), admits(peer.key),
+              peerTrust.allows(peer.key, postQuantumKey: peer.postQuantumKey) else {
             nq_stream_reset(stream, 1)
             lock.withLock { incoming[stream] = Incoming(stream: stream, key: nil) }
             return
         }
-        lock.withLock { incoming[stream] = Incoming(stream: stream, key: key) }
+        lock.withLock { incoming[stream] = Incoming(stream: stream, key: peer.key) }
     }
 
     private func received(_ bytes: Data, on stream: OpaquePointer) {
@@ -128,7 +141,10 @@ public final class QUICListener: LinkListening, @unchecked Sendable {
     }
 
     private func forget(_ connection: OpaquePointer) {
-        _ = lock.withLock { keys.removeValue(forKey: connection) }
+        lock.withLock {
+            pending.removeValue(forKey: connection)
+            authenticated.removeValue(forKey: connection)
+        }
     }
 
     private func answer(_ request: Data, from key: LinkPublicKey, on entry: Incoming, channel: Bool, rest: Data) {

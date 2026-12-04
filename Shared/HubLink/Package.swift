@@ -16,7 +16,7 @@ let package = Package(
         // The wire types Noodle Push takes, which need nothing but swift-crypto.
         .package(path: "../../Push/Wire"),
         // CryptoKit's API where there is no CryptoKit; Push/Wire already takes it.
-        .package(url: "https://github.com/apple/swift-crypto.git", "3.0.0" ..< "6.0.0"),
+        .package(url: "https://github.com/apple/swift-crypto.git", "4.5.2" ..< "6.0.0"),
     ],
     targets: [
         .target(name: "CLinkNetwork", linkerSettings: [.linkedLibrary("ws2_32", .when(platforms: [.windows])),

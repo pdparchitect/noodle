@@ -50,7 +50,8 @@ import Observation
         await perform {
             let invitation = try LinkInvitation(text: invitationText)
             guard invitation.expires > now else { throw LinkError("This invitation has expired. Ask for a new one.") }
-            let join = try invitation.joinIdentity(), device = try self.identity()
+            let device = try self.identity()
+            let join = try invitation.joinIdentity(peerTrust: device.peerTrust)
             let enroll = LinkRequest.enroll(deviceKey: device.publicKey, proof: try device.joinProof(for: join.publicKey),
                                             deviceName: self.deviceName)
             let local = deviceEndpoints ?? (self.hub?.key == invitation.hubKey ? self.hub?.deviceEndpoints : nil) ?? []

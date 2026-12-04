@@ -470,6 +470,7 @@ import ProductIdentity
             invitation.value.expires > now() && access.users.contains { $0.id == invitation.value.user && !$0.isSuspended }
         }
         let devices = access.devices.filter { access.user(for: $0)?.isSuspended == false }
+        identity.peerTrust.setTemporaryPeers(Set(invitations.keys))
         gate.update(keys: Set(devices.map(\.key)), invitations: invitations.mapValues(\.expires))
         server?.disconnectRefused()
     }

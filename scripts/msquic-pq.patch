@@ -1,6 +1,64 @@
 --- a/src/platform/tls_openssl.c
 +++ b/src/platform/tls_openssl.c
-@@ -2463,17 +2463,16 @@
+@@ -33,6 +33,42 @@
+ #ifdef QUIC_CLOG
+ #include "tls_openssl.c.clog.h"
+ #endif
++
++// Noodle's self-signed PEM bundle contains up to two independent TLS identities,
++// P-256 and ML-DSA-65. OpenSSL selects the compatible certificate from the TLS
++// signature_algorithms negotiation; these are leaves, not a CA chain.
++static int NoodleLoadIdentities(SSL_CTX* Context, const QUIC_CERTIFICATE_FILE* Files) {
++    BIO* Certificates = BIO_new_file(Files->CertificateFile, "rb");
++    BIO* Keys = BIO_new_file(Files->PrivateKeyFile, "rb");
++    int Loaded = 0, Result = 0;
++    if (Certificates == NULL || Keys == NULL) goto Exit;
++    for (;;) {
++        // Noodle emits consecutive PEM blocks with one newline between them.
++        // A failed PEM parse is an error, even at EOF after a valid first pair.
++        char Marker;
++        long CertPos = BIO_tell(Certificates), KeyPos = BIO_tell(Keys);
++        int HasCert = BIO_read(Certificates, &Marker, 1);
++        int HasKey = BIO_read(Keys, &Marker, 1);
++        if (HasCert == 0 && HasKey == 0 && BIO_eof(Certificates) && BIO_eof(Keys)) {
++            Result = Loaded > 0;
++            break;
++        }
++        if (HasCert != 1 || HasKey != 1 || BIO_seek(Certificates, CertPos) < 0 ||
++            BIO_seek(Keys, KeyPos) < 0) break;
++        X509* Certificate = PEM_read_bio_X509(Certificates, NULL, NULL, NULL);
++        EVP_PKEY* Key = PEM_read_bio_PrivateKey(Keys, NULL, NULL, NULL);
++        int Valid = Certificate != NULL && Key != NULL && Loaded < 2 &&
++            SSL_CTX_use_cert_and_key(Context, Certificate, Key, NULL, 1) == 1;
++        X509_free(Certificate);
++        EVP_PKEY_free(Key);
++        if (!Valid) break;
++        ++Loaded;
++    }
++Exit:
++    BIO_free(Certificates);
++    BIO_free(Keys);
++    return Result;
++}
+ 
+  //
+  // @struct CXPLAT_SEC_CONFIG
+@@ -1866,8 +1902,12 @@
+     // Set the certs.
+     //
+ 
+-    if (CredConfig->Type == QUIC_CREDENTIAL_TYPE_CERTIFICATE_FILE ||
+-        CredConfig->Type == QUIC_CREDENTIAL_TYPE_CERTIFICATE_FILE_PROTECTED) {
++    if (CredConfig->Type == QUIC_CREDENTIAL_TYPE_CERTIFICATE_FILE) {
++        if (!NoodleLoadIdentities(SecurityConfig->SSLCtx, CredConfig->CertificateFile)) {
++            Status = QUIC_STATUS_TLS_ERROR;
++            goto Exit;
++        }
++    } else if (CredConfig->Type == QUIC_CREDENTIAL_TYPE_CERTIFICATE_FILE_PROTECTED) {
+ 
+         if (CredConfig->Type == QUIC_CREDENTIAL_TYPE_CERTIFICATE_FILE_PROTECTED) {
+             SSL_CTX_set_default_passwd_cb_userdata(
+@@ -2463,17 +2503,13 @@
          goto Exit;
      }
  
@@ -15,12 +73,9 @@
 -    // TODO: Remove this when the above tests are tolerant of addition of ML-KEM keyshares
 -    //
 -    SSL_set1_groups_list(TlsContext->Ssl, "secp256r1:x25519");
-+    // Prefer hybrid ML-KEM while retaining classical peers. Both Noodle hosts use
-+    // this build; identities and TLS CertificateVerify remain P-256.
-+    // TODO: after several releases, when supported Mac/Linux/Windows peers have
-+    // upgraded, remove classical fallback and switch hybrid exchange to pure
-+    // ML-KEM. First verify cross-host support and loss recovery. Replacing P-256
-+    // authentication is separate and needed for a fully post-quantum link.
++    // TODO: after several releases with upgraded Mac, Linux and Windows peers,
++    // switch hybrid exchange to pure ML-KEM and remove classical fallback.
++    // Verify cross-host interoperability and handshake loss recovery first.
 +    if (!SSL_set1_groups_list(TlsContext->Ssl, "X25519MLKEM768:X25519:secp256r1")) {
 +        Status = QUIC_STATUS_TLS_ERROR;
 +        goto Exit;
@@ -28,7 +83,7 @@
  
      if (!SSL_set_quic_tls_cbs(TlsContext->Ssl, OpenSslQuicDispatch, NULL)) {
          QuicTraceEvent(
-@@ -3164,6 +3159,19 @@
+@@ -3164,6 +3200,19 @@
              }
  
              QUIC_HANDSHAKE_INFO* HandshakeInfo = (QUIC_HANDSHAKE_INFO*)Buffer;
