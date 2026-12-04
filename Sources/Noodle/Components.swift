@@ -102,8 +102,14 @@ extension View {
     /// The ring scales with the picture's `size`, sitting just outside its edge.
     func runtimeLook(_ status: ConversationRuntimeStatus, size: CGFloat) -> some View {
         let ringWidth = max(1, size * 0.045)
-        return grayscale(status == .idle ? 1 : 0)
-            .opacity(status == .idle ? 0.5 : 1)
+        return background {
+            if status == .idle {
+                // Fill the badge behind translucent artwork and the group's tinted backdrop.
+                Circle().fill(Color(nsColor: .windowBackgroundColor))
+            }
+        }
+            .grayscale(status == .idle ? 1 : 0)
+            .brightness(status == .idle ? -0.15 : 0)
             .overlay {
                 if status == .working {
                     WorkingRing(lineWidth: ringWidth).padding(-(ringWidth / 2 + max(1, size * 0.04)))
