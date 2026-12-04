@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- The Activity window’s scrollbar thumb has fully rounded ends.
 - Bots on a fallback pick up edits to their saved login. A plan tries its available profiles on the current harness before moving to another harness.
 - A delayed group wake no longer wakes a bot twice after a mention or restarts a bot removed from the runtime roster.
 - Cancelling a sign-out before it starts now keeps the profile signed in. Sign-in prompts are checked against the selected harness.

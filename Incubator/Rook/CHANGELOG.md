@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- The Activity window’s scrollbar thumb has fully rounded ends.
+
 ## [0.11.1] - 2026-12-03
 
 ### Changed

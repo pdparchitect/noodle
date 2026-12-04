@@ -6,6 +6,10 @@
 
 - Built-in computers use independently released Ubuntu images, so image updates no longer require a Pion app release.
 
+### Fixed
+
+- The Activity window’s scrollbar thumb has fully rounded ends.
+
 ## [0.17.0] - 2026-12-03
 
 ### Added

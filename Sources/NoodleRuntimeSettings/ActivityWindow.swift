@@ -351,6 +351,18 @@ private final class ArrowCursorScroller: NSScroller {
 
     required init?(coder: NSCoder) { nil }
 
+    override func drawKnob() {
+        guard scrollerStyle == .overlay else {
+            super.drawKnob()
+            return
+        }
+        // The native overlay drawing extends past the right edge of its thumb layer.
+        let knob = rect(for: .knob)
+        let radius = min(knob.width, knob.height) / 2
+        NSColor.white.withAlphaComponent(0.5).setFill()
+        NSBezierPath(roundedRect: knob, xRadius: radius, yRadius: radius).fill()
+    }
+
     override func cursorUpdate(with event: NSEvent) { NSCursor.arrow.set() }
 }
 
