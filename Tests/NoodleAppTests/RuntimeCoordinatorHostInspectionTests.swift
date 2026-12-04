@@ -123,6 +123,28 @@ import XCTest
         try await f.clock.waitUntil { host.cancelled == Set(Self.hostProviders) }
     }
 
+    func testAgentHostDistinguishesMissingExecutableFromExpiredLogin() {
+        let models = [model("host-model")]
+        for (path, signedIn) in [(nil as String?, false), ("/fixture", false), ("/fixture", true)] {
+            let reports: [(HarnessProvider, HarnessHostInspection)] = [
+                (.antigravity, .init(AntigravityInspectionResult(executablePath: path, authenticated: signedIn, models: models))),
+                (.copilot, .init(CopilotInspectionResult(executablePath: path, authenticated: signedIn, models: models))),
+                (.devin, .init(DevinInspectionResult(executablePath: path, authenticated: signedIn, models: models)))
+            ]
+            for (provider, report) in reports {
+                XCTAssertEqual(report.executablePath, path)
+                XCTAssertEqual(report.models, models)
+                if path == nil {
+                    XCTAssertEqual(report.capabilityError, "\(provider.displayName) is not installed")
+                } else if signedIn {
+                    XCTAssertNil(report.capabilityError)
+                } else {
+                    XCTAssertTrue(report.capabilityError?.localizedCaseInsensitiveContains("sign in") == true)
+                }
+            }
+        }
+    }
+
     func testCapabilityErrorsDescribeEachHarness() throws {
         XCTAssertEqual(HarnessHostInspection(GrokInspectionResult(executablePath: nil, authenticated: false, models: [])).capabilityError,
             "Grok Build is not installed")

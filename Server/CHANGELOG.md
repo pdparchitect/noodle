@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- Bots on a fallback pick up edits to their saved login. A plan tries its available profiles on the current harness before moving to another harness.
+- A delayed group wake no longer wakes a bot twice after a mention or restarts a bot removed from the runtime roster.
 - Held bots wait for their previous process to exit before resuming. Bots preserve their saved settings across fallback crashes and their pause reason across late exits.
 - Idle bots can return from another harness to an available login allowed by their plan while their saved login is still out of usage.
 - Claude Code profile status follows the renewed access token used by bots and reports an expired token as signed out.

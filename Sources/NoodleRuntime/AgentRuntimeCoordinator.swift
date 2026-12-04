@@ -1001,6 +1001,7 @@ public final class AgentRuntimeCoordinator {
     public func refresh(agents: [AgentRecord], repository: WorkspaceRepository? = nil) {
         installations = discoveredInstallations()
         let liveIDs = Set(agents.map(\.id))
+        heldForLead = heldForLead.filter { liveIDs.contains($0.key) }
         activity.retain(liveIDs)
         usageMeters = usageMeters.filter { liveIDs.contains($0.key) }
         let trackedIDs = Set(processes.keys).union(restartTasks.keys).union(stabilityTasks.keys)
@@ -1028,17 +1029,9 @@ public final class AgentRuntimeCoordinator {
 
         harnessFallbacks = harnessFallbacks.filter { liveIDs.contains($0.key) }
         fallbackReturns = fallbackReturns.filter { liveIDs.contains($0.key) }
+        var changedSelections = Set<UUID>()
         for agent in agents {
-            // Editing the saved harness or profile replaces the temporary fallback choice.
-            if let fallback = harnessFallbacks[agent.id] {
-                let profileChanged = repository.map {
-                    let target = HarnessFallbackTarget(provider: fallback.primary, profile: try? $0.loadAgentHarnessProfile(agent))
-                    return SubscriptionUsageStore.key(fallback.primary, profile: target.profile) != fallback.primaryKey
-                } ?? false
-                if agent.harnessIdentifier != fallback.primary.rawValue || profileChanged {
-                    harnessFallbacks[agent.id] = nil
-                }
-            }
+            if discardFallbackAfterEdit(agent, repository: repository) { changedSelections.insert(agent.id) }
             // Archived bots never run, so they have nothing to report until unarchived.
             if archivedAgentIDs.contains(agent.id) || agent.archivedAt != nil { snapshots[agent.id] = nil; continue }
             if blockedRestarts.contains(agent.id) { continue }
@@ -1070,7 +1063,7 @@ public final class AgentRuntimeCoordinator {
         snapshots = snapshots.filter { liveIDs.contains($0.key) }
 
         if let repository {
-            for agent in agents where processes[agent.id]?.runs(runningAgent(agent)) != true
+            for agent in agents where (changedSelections.contains(agent.id) || processes[agent.id]?.runs(runningAgent(agent)) != true)
                 && !blockedRestarts.contains(agent.id)
                 && !(blockedRecoveries.contains(agent.id) && connectionRecoveryAttempts[agent.id] != nil) {
                 restart(agent: agent, repository: repository)
@@ -1449,6 +1442,7 @@ public final class AgentRuntimeCoordinator {
         repository: WorkspaceRepository,
         resetThread: Bool = false
     ) {
+        discardFallbackAfterEdit(agent, repository: repository)
         connectionRecoveryAttempts[agent.id] = nil
         if queueRestartIfStopping(agent, resetThread: resetThread) { return }
         restart(agent: agent, repository: repository, resetThread: resetThread, sessionRecovery: nil)
@@ -1575,6 +1569,7 @@ public final class AgentRuntimeCoordinator {
     public func notify(_ agents: [AgentRecord], repository: WorkspaceRepository, interrupting: Set<UUID> = []) {
         guard !isStoppingAll else { return }
         for agent in agents where !neverStarts(agent.id) {
+            heldForLead[agent.id] = nil
             quietStarts.remove(agent.id)
             recordActivity(for: agent.id)
             recordInteraction(for: agent.id)
@@ -1598,8 +1593,8 @@ public final class AgentRuntimeCoordinator {
         guard !order.later.isEmpty else { return }
         let hold = UUID()
         for agent in order.later { heldForLead[agent.id] = hold }
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(for: GroupLead.headStart)
+        Task { @MainActor [weak self, sleep] in
+            do { try await sleep(GroupLead.headStart) } catch { return }
             guard let self else { return }
             // A newer message holds them again, and wakes them itself.
             let released = order.later.filter { self.heldForLead[$0.id] == hold }
@@ -1768,6 +1763,21 @@ public final class AgentRuntimeCoordinator {
         }
     }
 
+    /// Editing the saved login supersedes the fallback, even when both use the same harness.
+    @discardableResult
+    private func discardFallbackAfterEdit(_ agent: AgentRecord, repository: WorkspaceRepository?) -> Bool {
+        guard let fallback = harnessFallbacks[agent.id] else { return false }
+        if agent.harnessIdentifier == fallback.primary.rawValue {
+            guard let repository else { return false }
+            do {
+                let profile = try repository.loadAgentHarnessProfile(agent)
+                guard HarnessFallbackTarget(provider: fallback.primary, profile: profile) != fallback.savedLogin else { return false }
+            } catch { return false }
+        }
+        harnessFallbacks[agent.id] = nil
+        return true
+    }
+
     /// A profile switch keeps the bot's model and effort; a harness switch uses the new defaults.
     func runningAgent(_ agent: AgentRecord) -> AgentRecord {
         guard let fallback = harnessFallbacks[agent.id], agent.harnessIdentifier == fallback.primary.rawValue else { return agent }
@@ -1867,16 +1877,18 @@ public final class AgentRuntimeCoordinator {
             if let next = localOrder.first(where: eligible.contains) { return next }
         }
 
-        let list: [HarnessFallbackTarget]
+        let list: [HarnessFallbackTarget], otherHarnesses: [HarnessFallbackTarget]
         if let own = fallbackTargets?(agent) {
-            // As on the Mac: another login on the same harness first, then the others, each in the list's order.
-            list = own.filter { $0.provider == current.provider } + own.filter { $0.provider != current.provider }
+            // Wrap within the current harness before trying the plan's other harnesses in order.
+            list = own.filter { $0.provider == current.provider }
+            otherHarnesses = own.filter { $0.provider != current.provider }
         } else {
             guard harnesses.fallbackIsOn else { return nil }
             list = harnesses.fallbackTargets
+            otherHarnesses = []
         }
         let start = list.firstIndex(of: current).map { $0 + 1 } ?? 0
-        return (Array(list[start...]) + Array(list[..<start])).first(where: usable)
+        return (Array(list[start...]) + Array(list[..<start])).first(where: usable) ?? otherHarnesses.first(where: usable)
     }
 
     /// When this login has usage again; nil while it has usage left.

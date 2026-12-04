@@ -166,6 +166,60 @@ import XCTest
         XCTAssertEqual(f.factory.processes.last?.launch.profileOverride, work.id, "Work has usage again while the saved login is still exhausted")
     }
 
+    func testPlanRetriesRecoveredClaudeProfileBeforeLeavingClaude() throws {
+        let f = try fixture(fallbacks: []), agent = try f.agent(harness: .claudeCode)
+        let first = try f.repository.harnessProfiles.create(provider: .claudeCode, named: "First")
+        let second = try f.repository.harnessProfiles.create(provider: .claudeCode, named: "Second")
+        f.runtime.fallbackTargets = { _ in [
+            .init(provider: .codex), .init(provider: .claudeCode, profile: first.id), .init(provider: .claudeCode, profile: second.id)
+        ] }
+        let now = f.clock.date
+        try f.start(agent).transition(.failed, failure: .usageLimit, usageResetsAt: now.addingTimeInterval(3600))
+        XCTAssertEqual(f.factory.processes.last?.launch.profileOverride, first.id)
+        try XCTUnwrap(f.factory.processes.last).transition(.failed, failure: .usageLimit, usageResetsAt: now.addingTimeInterval(60))
+        XCTAssertEqual(f.factory.processes.last?.launch.profileOverride, second.id)
+        f.clock.date = now.addingTimeInterval(61)
+        try XCTUnwrap(f.factory.processes.last).transition(.failed, failure: .authenticationRequired)
+        XCTAssertEqual(f.factory.processes.last?.launch.provider, .claudeCode)
+        XCTAssertEqual(f.factory.processes.last?.launch.profileOverride, first.id)
+        try XCTUnwrap(f.factory.processes.last).transition(.failed, failure: .authenticationRequired)
+        XCTAssertEqual(f.factory.processes.last?.launch.provider, .codex)
+    }
+
+    func testEditingSavedProfileDuringSameHarnessFallbackReplacesTheActualProcess() throws {
+        let f = try fixture(fallbacks: []), agent = try f.agent(harness: .claudeCode)
+        let spare = try f.repository.harnessProfiles.create(provider: .claudeCode, named: "Spare")
+        let chosen = try f.repository.harnessProfiles.create(provider: .claudeCode, named: "Chosen")
+        f.runtime.harnesses.setUsageRetries(.init(provider: .claudeCode, profile: spare.id), on: true)
+        try f.start(agent).transition(.failed, failure: .authenticationRequired)
+        let old = try XCTUnwrap(f.factory.processes.last)
+        XCTAssertEqual(old.launch.profileOverride, spare.id)
+        old.automaticallyStops = false
+        try f.repository.updateAgentHarnessProfile(agent, profile: chosen.id)
+        f.runtime.refresh(agents: [agent], repository: f.repository)
+        XCTAssertEqual(old.stops, 1)
+        XCTAssertEqual(f.factory.processes.count, 2)
+        old.finishStop(true)
+        XCTAssertEqual(f.factory.processes.count, 3)
+        XCTAssertNil(f.factory.processes.last?.launch.profileOverride)
+        XCTAssertEqual(f.runtime.runningProfile(for: agent, repository: f.repository), chosen.id)
+        XCTAssertNil(f.runtime.activity.log(for: agent.id).fallbackLogin)
+    }
+
+    func testRestartAfterProfileEditDropsOldFallbackBeforeLaunching() throws {
+        let f = try fixture(fallbacks: []), agent = try f.agent(harness: .claudeCode)
+        let spare = try f.repository.harnessProfiles.create(provider: .claudeCode, named: "Spare")
+        let chosen = try f.repository.harnessProfiles.create(provider: .claudeCode, named: "Chosen")
+        f.runtime.harnesses.setUsageRetries(.init(provider: .claudeCode, profile: spare.id), on: true)
+        try f.start(agent).transition(.failed, failure: .usageLimit)
+        XCTAssertEqual(f.factory.processes.last?.launch.profileOverride, spare.id)
+        try f.repository.updateAgentHarnessProfile(agent, profile: chosen.id)
+        f.runtime.restart(agent: agent, repository: f.repository)
+        XCTAssertNil(f.runtime.harnessFallbacks[agent.id])
+        XCTAssertNil(f.factory.processes.last?.launch.profileOverride)
+        XCTAssertEqual(f.runtime.runningProfile(for: agent, repository: f.repository), chosen.id)
+    }
+
     func testUsageLimitContinuesOnTheNextHarnessAndSaysSo() throws {
         let f = try fixture(), agent = try codexBot(f)
         var lines: [String] = [], paused: [UUID] = []

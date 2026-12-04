@@ -8,6 +8,8 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- Editing a bot’s saved login while it is on a fallback now restarts it on the selected login. Hub fallback plans retry available profiles on the current harness before switching harnesses.
+- A delayed group wake no longer wakes a bot twice after a mention or restarts a bot removed from the runtime roster.
 - Cancelling a harness installation before publication stops the download or discards the staged release. Overlapping installations keep their files until the Agent Host finishes with them.
 - When saved Images assignments cannot be read, bot settings now show the same access that the tool broker grants.
 - Cancelling a sign-out before it starts now keeps the profile signed in. Sign-in prompts are checked against the selected harness.

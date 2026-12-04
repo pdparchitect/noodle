@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- Bots on a fallback pick up edits to their saved login. A plan tries its available profiles on the current harness before moving to another harness.
+- A delayed group wake no longer wakes a bot twice after a mention or restarts a bot removed from the runtime roster.
 - Cancelling a sign-out before it starts now keeps the profile signed in. Sign-in prompts are checked against the selected harness.
 - Held bots wait for their previous process to exit before resuming. Bots preserve their saved settings across fallback crashes and their pause reason across late exits.
 - Idle bots can return from another harness to an allowed profile while their saved login is still out of usage.
