@@ -35,6 +35,8 @@ struct ConversationAvatar: View {
             }
         }
         .frame(width: size, height: size)
+        // Dim the assembled picture together so the front portrait still covers the ones behind it.
+        .compositingGroup()
     }
 
     private func member(_ agent: AgentRecord, in frame: CGRect) -> some View {

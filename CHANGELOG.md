@@ -8,6 +8,7 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- Idle groups keep their grayscale portraits with a clean overlap.
 - The Activity window’s scrollbar thumb has fully rounded ends.
 - Editing a bot’s saved login while it is on a fallback now restarts it on the selected login. Hub fallback plans retry available profiles on the current harness before switching harnesses.
 - A delayed group wake no longer wakes a bot twice after a mention or restarts a bot removed from the runtime roster.

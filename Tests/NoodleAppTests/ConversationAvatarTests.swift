@@ -1,8 +1,34 @@
-import CoreGraphics
+import AppKit
+import NoodleCore
+import SwiftUI
 import XCTest
 @testable import Noodle
 
 final class ConversationAvatarTests: XCTestCase {
+    @MainActor func testIdleAvatarKeepsTheFrontPortraitOpaqueAtTheOverlap() throws {
+        func portrait(_ color: Color) throws -> Data {
+            let image = try XCTUnwrap(ImageRenderer(content: color.frame(width: 72, height: 72)).cgImage)
+            return try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+        }
+        let participants = [
+            AgentRecord(displayName: "Back", avatarImageData: try portrait(.blue)),
+            AgentRecord(displayName: "Front", avatarImageData: try portrait(.green)),
+        ]
+        let size: CGFloat = 60
+        let avatar = ConversationAvatar(participants: participants, isGroup: true, size: size)
+            .runtimeLook(.idle, size: size)
+            .background(.black)
+        let renderer = ImageRenderer(content: avatar.environment(\.displayScale, 2))
+        renderer.scale = 2
+        let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(renderer.cgImage))
+        let overlap = try XCTUnwrap(bitmap.colorAt(x: 60, y: 60)?.usingColorSpace(.sRGB))
+        let front = try XCTUnwrap(bitmap.colorAt(x: 76, y: 76)?.usingColorSpace(.sRGB))
+        XCTAssertGreaterThan(front.redComponent, 0.1)
+        XCTAssertEqual(overlap.redComponent, front.redComponent, accuracy: 0.01)
+        XCTAssertEqual(overlap.redComponent, overlap.greenComponent, accuracy: 0.01)
+        XCTAssertEqual(overlap.redComponent, overlap.blueComponent, accuracy: 0.01)
+    }
+
     /// Member pictures off the pixel grid get resampled and look soft.
     func testGroupMembersSitOnWholePixels() {
         for scale: CGFloat in [1, 2] {
