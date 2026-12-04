@@ -2,10 +2,12 @@
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-04
+
 ### Changed
 
-- Linux and Windows Hub connections prefer hybrid post-quantum key exchange while remaining compatible with older Hubs. Linux downloads include their connection library; keep it beside the command when installing or updating.
-- Updated Linux and Windows peers authenticate each other with ML-DSA-65 and select P-256 for older apps during migration. After a peer upgrades, subsequent connections require its saved post-quantum key.
+- Linux and Windows Hub connections prefer hybrid post-quantum key exchange while remaining compatible with older Hubs. When installing or updating on Linux, keep the included connection library beside the command.
+- Updated Linux and Windows peers authenticate each other with ML-DSA-65 and select P-256 for older apps during migration. Once a pairing authenticates with ML-DSA-65, subsequent connections require the same post-quantum key.
 
 ## [0.4.0] - 2026-12-01
 

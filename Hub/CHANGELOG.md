@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.65.3] - 2026-12-04
+
+### Changed
+
+- On supported Macs, Hub connections can negotiate hybrid post-quantum key exchange while continuing to authenticate paired devices with P-256.
+
 ### Fixed
 
 - Mac Hub connections check the current authentication pin before sending or accepting another stream on an open connection.
