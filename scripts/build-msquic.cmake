@@ -105,6 +105,9 @@ if(NOT EXISTS "${cache}/complete")
         else()
             list(APPEND options -A x64)
         endif()
+        # Without the returns after __fastfail, Visual Studio 17.14 reports C4715 in MsQuic's platform header, which
+        # /WX turns into LNK1257; Visual Studio 18 knows __fastfail ends the function.
+        list(APPEND options "-DCMAKE_C_FLAGS_INIT=/wd4715")
     endif()
     execute_process(COMMAND "${CMAKE_COMMAND}" -S "${source}" -B "${build}" ${options}
                     COMMAND_ERROR_IS_FATAL ANY)
