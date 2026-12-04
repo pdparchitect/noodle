@@ -171,11 +171,13 @@ import XCTest
         let f = try fixture(), agent = try f.agent(), old = try f.start(agent)
         old.automaticallyStops = false
         f.runtime.setExtendedAccess(true, agent: agent, repository: f.repository)
+        let staleReply = try XCTUnwrap(old.stopCompletions.first)
         f.runtime.stop(agentID: agent.id)
+        old.finishStop(true)
         let current = try f.start(agent)
         current.automaticallyStops = false
         f.runtime.setExtendedAccess(true, agent: agent, repository: f.repository)
-        old.finishStop(true)
+        staleReply(true)
         XCTAssertEqual(f.factory.processes.count, 2)
         XCTAssertFalse(f.runtime.accessConfiguration.isExtended(for: agent))
         XCTAssertTrue(f.runtime.changingAccess.contains(agent.id))
@@ -188,13 +190,15 @@ import XCTest
         let f = try fixture(), agent = try f.agent(), old = try f.start(agent)
         old.automaticallyStops = false
         f.runtime.restart(agent: agent, repository: f.repository)
+        let staleReply = try XCTUnwrap(old.stopCompletions.first)
         f.runtime.stop(agentID: agent.id)
+        old.finishStop(true)
         let current = try f.start(agent)
         current.automaticallyStops = false
         var updated = agent
         updated.modelIdentifier = "replacement-model"
         f.runtime.restart(agent: updated, repository: f.repository)
-        old.finishStop(true)
+        staleReply(true)
         XCTAssertEqual(f.factory.processes.count, 2)
         XCTAssertTrue(f.runtime.changingAccess.contains(agent.id))
         current.finishStop(true)

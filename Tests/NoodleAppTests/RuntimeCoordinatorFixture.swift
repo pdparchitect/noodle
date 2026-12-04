@@ -25,7 +25,7 @@ import XCTest
     /// Stop asked the harness to cancel its turn this many times; one that cannot is restarted at once.
     var cancels = 0
     var cancelsTurns = true
-    private var stopCompletions: [(Bool) -> Void] = []
+    private(set) var stopCompletions: [(Bool) -> Void] = []
     func cancelTurn() -> Bool { cancels += 1; return cancelsTurns }
 
     init(_ launch: AgentRuntimeLaunch) {

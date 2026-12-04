@@ -233,7 +233,9 @@ public final class AgentRuntimeCoordinator {
     public private(set) var heldAgents: [UUID: String] = [:] {
         didSet {
             for (id, reason) in heldAgents where oldValue[id] != reason { hold(id) }
-            for id in oldValue.keys where heldAgents[id] == nil && processes[id] == nil { snapshots[id] = nil }
+            for id in oldValue.keys where heldAgents[id] == nil && processes[id] == nil && !blockedRestarts.contains(id) {
+                snapshots[id] = nil
+            }
         }
     }
 
@@ -255,15 +257,25 @@ public final class AgentRuntimeCoordinator {
     private func hold(_ id: UUID) {
         guard let reason = heldAgents[id], !remoteAgentIDs.contains(id), !archivedAgentIDs.contains(id) else { return }
         if let process = processes[id] {
+            messageDelivery.cancel(for: id)
             guard process.snapshot.phase != .working else { return }
-            runtimeIDs[id] = nil
-            cancelSupervision(for: id)
-            processes[id] = nil
-            if process.hasInterruptedWork { recoveryPending.insert(id) }
-            // At once, before the process could take the next message waiting for it.
-            process.stop { _ in }
+            stopForPolicy(process)
         }
-        snapshots[id] = AgentRuntimeSnapshot(agentID: id, phase: .offline, detail: reason)
+        if !blockedRestarts.contains(id) { snapshots[id] = AgentRuntimeSnapshot(agentID: id, phase: .offline, detail: reason) }
+    }
+
+    /// A hold or policy change may end before the old process confirms its stop.
+    private func stopForPolicy(_ process: any AgentRuntimeProcess) {
+        let id = process.configuration.id
+        runtimeIDs[id] = nil
+        cancelSupervision(for: id)
+        if process.hasInterruptedWork { recoveryPending.insert(id) }
+        stopProcess(id) { [weak self] stopped in
+            guard !stopped, let self, self.unconfirmedStops[id] === process, !self.changingAccess.contains(id),
+                  !self.isStoppingAll, self.snapshots[id] != nil else { return }
+            self.blockedRestarts.insert(id)
+            self.snapshots[id] = .init(agentID: id, phase: .failed, detail: "The previous runtime could not be stopped. Use Kick to retry.")
+        }
     }
     /// Receives what each model call cost. Nothing is kept here.
     @ObservationIgnored public var onUsage: (@MainActor (UsageSample) -> Void)?
@@ -328,7 +340,7 @@ public final class AgentRuntimeCoordinator {
     }
     private var pendingRestarts: [UUID: PendingRestart] = [:]
     private var blockedRestarts: Set<UUID> = []
-    private var failedStops: [UUID: any AgentRuntimeProcess] = [:]
+    private var unconfirmedStops: [UUID: any AgentRuntimeProcess] = [:]
     private var restartAttempts: [UUID: Int] = [:]
     // Startup success alone does not reset this budget: a turn must finish,
     // or the user must explicitly retry.
@@ -600,7 +612,6 @@ public final class AgentRuntimeCoordinator {
             saveBotSettings(agent.id, repository: repository)
         }
         runtimeIDs[agent.id] = nil
-        let old = processes.removeValue(forKey: agent.id)
         snapshots[agent.id] = .init(agentID: agent.id, phase: .starting, detail: "Changing agent access…")
         let finish: (Bool) -> Void = { [weak self] stopped in
             guard let self else { return }
@@ -610,7 +621,6 @@ public final class AgentRuntimeCoordinator {
             let pending = self.pendingRestarts.removeValue(forKey: agent.id)
             guard stopped else {
                 if pending?.resetThread == true { self.pendingRestarts[agent.id] = pending }
-                self.failedStops[agent.id] = old
                 self.blockedRestarts.insert(agent.id)
                 self.snapshots[agent.id] = .init(agentID: agent.id, phase: .failed, detail: "Could not confirm that the old runtime stopped. Use Kick to retry.")
                 return
@@ -623,7 +633,7 @@ public final class AgentRuntimeCoordinator {
                 self.start(agent: agent, repository: repository)
             }
         }
-        if let old { old.stop(completion: finish) } else { finish(true) }
+        stopProcess(agent.id, completion: finish)
     }
 
     public func configureHeartbeats(enabled: Bool? = nil, intervalMinutes: Int? = nil) {
@@ -997,13 +1007,12 @@ public final class AgentRuntimeCoordinator {
             .union(changingAccess).union(recoveryPending).union(blockedRecoveries).union(blockedRestarts)
         for id in trackedIDs where !liveIDs.contains(id) {
             runtimeIDs[id] = nil
-            processes.removeValue(forKey: id)?.stop { _ in }
-            failedStops.removeValue(forKey: id)?.stop { _ in }
+            transitionIDs[id] = nil
+            stopProcess(id)
             blockedRestarts.remove(id)
             cancelSupervision(for: id)
             connectionRecoveryAttempts[id] = nil
             changingAccess.remove(id)
-            transitionIDs[id] = nil
             pendingRestarts[id] = nil
             recoveryPending.remove(id)
             blockedRecoveries.remove(id)
@@ -1166,12 +1175,17 @@ public final class AgentRuntimeCoordinator {
     }
 
     public func start(agent configured: AgentRecord, repository: WorkspaceRepository) {
+        guard !isStoppingAll else { return }
         let agent = runningAgent(configured)
         loadBotSettings(agent.id, repository: repository)
         // Whoever lets a held bot go starts it with its unread messages.
         if heldAgents[agent.id] != nil { quietStarts.remove(agent.id); hold(agent.id); return }
         guard !neverStarts(agent.id), processes[agent.id] == nil, !changingAccess.contains(agent.id), !blockedRestarts.contains(agent.id),
               !blockedRecoveries.contains(agent.id), !cleaningAgents.contains(agent.id) else { return }
+        if unconfirmedStops[agent.id] != nil {
+            restart(agent: configured, repository: repository, sessionRecovery: nil)
+            return
+        }
         if HarnessProvider(rawValue: agent.harnessIdentifier ?? "")?.supportsRestrictedAccess == false,
            !accessConfiguration.isExtended(for: agent) {
             snapshots[agent.id] = .init(agentID: agent.id, phase: .failed,
@@ -1221,7 +1235,7 @@ public final class AgentRuntimeCoordinator {
                 self.recordHeartbeat(for: agent.id)
             },
             onUnexpectedTermination: { [weak self] terminated, detail, needsRecovery in
-                self?.runtimeTerminated(terminated, agent: agent, repository: repository,
+                self?.runtimeTerminated(terminated, agent: configured, repository: repository,
                     detail: detail, needsRecovery: needsRecovery)
             },
             onActivity: { [weak self] message in
@@ -1480,7 +1494,7 @@ public final class AgentRuntimeCoordinator {
         let lifecycle = lifecycleID
         let recoveryHarness = runningAgent(agent).harnessIdentifier
         runtimeIDs[agent.id] = nil
-        let old = processes.removeValue(forKey: agent.id) ?? failedStops[agent.id]
+        let old = processes[agent.id] ?? unconfirmedStops[agent.id]
         // A stopped turn is over: the bot does not resume it.
         if discardTurn { recoveryPending.remove(agent.id) }
         else if !resetThread, old?.hasInterruptedWork == true { recoveryPending.insert(agent.id) }
@@ -1493,7 +1507,6 @@ public final class AgentRuntimeCoordinator {
             let agent = pending?.agent ?? agent
             let resetThread = resetThread || pending?.resetThread == true
             if stopped {
-                self.failedStops[agent.id] = nil
                 self.blockedRestarts.remove(agent.id)
                 if pending != nil { self.blockedRecoveries.remove(agent.id) }
                 // Only once the harness is gone, so it cannot mark the turn unfinished again.
@@ -1552,16 +1565,16 @@ public final class AgentRuntimeCoordinator {
                 if resetThread {
                     self.pendingRestarts[agent.id] = PendingRestart(agent: agent, resetThread: true)
                 }
-                self.failedStops[agent.id] = old
                 self.blockedRestarts.insert(agent.id)
                 self.snapshots[agent.id] = .init(agentID: agent.id, phase: .failed, detail: "The previous runtime could not be stopped. Use Kick to retry.")
             }
         }
-        if let old { old.stop(completion: finish) } else { finish(true) }
+        stopProcess(agent.id, completion: finish)
     }
 
     public func notify(_ agents: [AgentRecord], repository: WorkspaceRepository, interrupting: Set<UUID> = []) {
-        for agent in agents {
+        guard !isStoppingAll else { return }
+        for agent in agents where !neverStarts(agent.id) {
             quietStarts.remove(agent.id)
             recordActivity(for: agent.id)
             recordInteraction(for: agent.id)
@@ -1578,6 +1591,7 @@ public final class AgentRuntimeCoordinator {
     /// message names at once, the others after `GroupLead.headStart`.
     public func notify(_ agents: [AgentRecord], in conversation: BotConversation, body: String,
                        repository: WorkspaceRepository, interrupt: Bool = false) {
+        guard !isStoppingAll else { return }
         let order = GroupLead.wakeOrder(agents, in: conversation, body: body)
         let targets = interrupt ? GroupLead.interruptionTargets(agents, in: conversation, body: body) : []
         notify(order.now, repository: repository, interrupting: targets)
@@ -1623,8 +1637,7 @@ public final class AgentRuntimeCoordinator {
         pendingRestarts[agentID] = nil
         // Its agent.json goes with it.
         if revokeAccess { accessConfiguration.remove(agentID) }
-        processes.removeValue(forKey: agentID)?.stop { _ in }
-        failedStops.removeValue(forKey: agentID)?.stop { _ in }
+        stopProcess(agentID)
         blockedRestarts.remove(agentID)
         snapshots.removeValue(forKey: agentID)
         harnessFallbacks.removeValue(forKey: agentID)
@@ -1640,12 +1653,24 @@ public final class AgentRuntimeCoordinator {
         wakeTasks.removeValue(forKey: agentID)?.cancel()
     }
 
+    /// Retain the child across releases, edits and host shutdown until its harness confirms exit.
+    /// The harness coalesces concurrent stop requests and lets all waiters know the result.
+    private func stopProcess(_ id: UUID, completion: @escaping (Bool) -> Void = { _ in }) {
+        guard let process = processes.removeValue(forKey: id) ?? unconfirmedStops[id] else { completion(true); return }
+        unconfirmedStops[id] = process
+        process.stop { [weak self] stopped in
+            if stopped, self?.unconfirmedStops[id] === process { self?.unconfirmedStops[id] = nil }
+            completion(stopped)
+        }
+    }
+
     public func stopAll() {
         messageDelivery.cancelAll()
         fxCapabilityTask?.cancel()
         fxProfileTasks.values.forEach { $0.cancel() }
         hostCapabilityTasks.values.forEach { $0.cancel() }
         isStoppingAll = true
+        heldForLead.removeAll()
         lifecycleID = UUID()
         runtimeIDs.removeAll()
         changingAccess = []
@@ -1661,15 +1686,9 @@ public final class AgentRuntimeCoordinator {
         connectionRecoveryAttempts.removeAll()
         recoveryPending.removeAll()
         blockedRecoveries.removeAll()
-        processes.values.forEach { $0.stop { _ in } }
-        processes.removeAll()
-        for (id, process) in failedStops {
-            process.stop { [weak self] stopped in
-                guard let self, stopped, self.failedStops[id] === process else { return }
-                self.failedStops[id] = nil
-                self.blockedRestarts.remove(id)
-            }
-        }
+        // A subsequent start retries a failed stop before launching another process.
+        blockedRestarts.removeAll()
+        for id in Set(processes.keys).union(unconfirmedStops.keys) { stopProcess(id) }
         snapshots = snapshots.mapValues {
             AgentRuntimeSnapshot(agentID: $0.agentID, phase: .offline, detail: "Stopped")
         }
@@ -1739,12 +1758,10 @@ public final class AgentRuntimeCoordinator {
             if let fallback = harnessFallbacks[agent.id], !allowed.contains(fallback.current) { harnessFallbacks[agent.id] = nil }
             guard let process = processes[agent.id], !changingAccess.contains(agent.id) else { continue }
             if let provider = HarnessProvider(rawValue: process.configuration.harnessIdentifier ?? ""), !allowed.contains(provider) {
-                runtimeIDs[agent.id] = nil
-                cancelSupervision(for: agent.id)
-                processes[agent.id] = nil
-                if process.hasInterruptedWork { recoveryPending.insert(agent.id) }
-                process.stop { _ in }
-                snapshots[agent.id] = .init(agentID: agent.id, phase: .failed, detail: unstartableDetail(runningAgent(agent)))
+                stopForPolicy(process)
+                if !blockedRestarts.contains(agent.id) {
+                    snapshots[agent.id] = .init(agentID: agent.id, phase: .failed, detail: unstartableDetail(runningAgent(agent)))
+                }
             } else if accessChanged, accessConfiguration.isGranted(for: process.configuration) {
                 restart(agent: agent, repository: repository, sessionRecovery: nil)
             }
@@ -1947,9 +1964,10 @@ public final class AgentRuntimeCoordinator {
         let date = now()
         let key = SubscriptionUsageStore.key(provider, profile: runningProfile(for: agent, repository: repository))
         // The harness's own reading at the pause may not show the limit yet, so only a later one counts.
-        let usageLeft = subscriptionUsage.accounts[key].map {
-            $0.updatedAt >= paused.addingTimeInterval(Self.usageReadingDelay)
-                && !$0.current(at: date).contains { ($0.usedPercent ?? 0) >= 100 }
+        let usageLeft = subscriptionUsage.accounts[key].map { usage in
+            let windows = usage.current(at: date)
+            return usage.updatedAt >= paused.addingTimeInterval(Self.usageReadingDelay)
+                && !windows.isEmpty && windows.allSatisfy { ($0.usedPercent ?? 100) < 100 }
         } ?? false
         let reset = snapshot.usageResetsAt ?? paused.addingTimeInterval(Self.unknownUsageReset)
         guard usageLeft || date >= reset && reportedReset(key, at: date) == nil else { return }
@@ -1988,6 +2006,11 @@ public final class AgentRuntimeCoordinator {
         guard !isStoppingAll,
               let current = processes[agent.id],
               ObjectIdentifier(current) == ObjectIdentifier(terminated) else { return }
+        // A reported pause owns its retry policy even if the child exits afterward.
+        if current.snapshot.phase == .failed, current.snapshot.failure != nil, stoppingTurns[agent.id] == nil {
+            if needsRecovery { recoveryPending.insert(agent.id) }
+            return
+        }
         processes.removeValue(forKey: agent.id)
         runtimeIDs[agent.id] = nil
         stabilityTasks.removeValue(forKey: agent.id)?.cancel()

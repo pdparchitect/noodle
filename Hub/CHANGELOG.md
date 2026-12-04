@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Held bots wait for their previous process to exit before resuming. Bots preserve their saved settings across fallback crashes and their pause reason across late exits.
 - Idle bots can return from another harness to an allowed profile while their saved login is still out of usage.
 
 ## [0.65.3] - 2026-12-04

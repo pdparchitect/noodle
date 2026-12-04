@@ -8,6 +8,8 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- Bots keep their saved model and effort when a fallback crashes. A late process exit preserves a reported pause, and incomplete usage readings no longer restart a bot early.
+- Held bots finish their current turn and wait for their previous process to exit before resuming. Messages arriving during shutdown leave bots stopped.
 - An idle bot on a fallback harness returns to an allowed profile on its saved harness when that profile can run again, even while the saved login is out of usage.
 - Windows devices keep their Hub pairing keys across restarts.
 - Fixed a macOS Claude Code renewal timeout that made bots try each profile and fall back to another harness with subscription usage still available.
