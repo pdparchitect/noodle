@@ -35,9 +35,9 @@ import WinUI
     }
 
     /// This PC's bots and groups, run in the app.
-    init(runtime: LocalRuntime, root: UIElement, pickPicture: @escaping () async -> URL?) {
+    init(runtime: LocalRuntime, root: UIElement, work: WorkViews, pickPicture: @escaping () async -> URL?) {
         hubs = nil
-        work = nil
+        self.work = work
         self.root = root
         self.pickPicture = pickPicture
         find = { [weak runtime] id in
@@ -114,9 +114,11 @@ import WinUI
             // A bot someone shared is only talked with.
             guard bot.owner == nil else { break }
             action("Edit…") { [self] in _ = await BotEditor.run(bot, on: chats, over: root, pickPicture: pickPicture) }
-            if let work, let hub = chats as? HubChats {
-                action("Tools…") { await work.showBotTools(bot, on: hub) }
-                if hub.canShareBots { action("Share…") { await work.showSharing(bot, on: hub) } }
+            if let work, let tools = chats as? any ToolActions {
+                action("Tools…") { await work.showBotTools(bot, on: tools) }
+            }
+            if let work, let hub = chats as? HubChats, hub.canShareBots {
+                action("Share…") { await work.showSharing(bot, on: hub) }
             }
             if bot.phase == .failed || bot.pause?.kickable == true { action("Kick") { [self] in await kick(bot, on: chats) } }
             action("New Session") { [self] in await newSession(bot, on: chats) }
@@ -130,7 +132,7 @@ import WinUI
             action("Edit…") { [self] in _ = await GroupEditor.run(group, on: chats, over: root) }
             action("Delete Group") { [self] in await delete(group, on: chats) }
         }
-        if let work {
+        if let work, hubs != nil {
             action("Change Background…") { await work.changeBackground(in: subject.chat, current: thread.background?.preset) }
         }
         actions.visibility = actions.children.size > 0 ? .visible : .collapsed
