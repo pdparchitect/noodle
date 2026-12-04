@@ -486,6 +486,61 @@ final class RestrictedHarnessStorageTests: XCTestCase {
         XCTAssertFalse(ClaudeLoginRefresh.isDue(Data(#"{"claudeAiOauth":{"accessToken":"a"}}"#.utf8), now: now), "Nothing to renew with")
     }
 
+    func testHealthyClaudeProfileCanStartWhileAnotherProfilesRenewalIsBlocked() throws {
+        let (home, first, second) = try fixture()
+        let profiles = HarnessProfileStore(root: home.deletingLastPathComponent().appendingPathComponent("Noodle"))
+        let slow = try profiles.create(provider: .claudeCode, named: "Slow")
+        let ready = try profiles.create(provider: .claudeCode, named: "Ready")
+        let slowHome = profiles.loginHome(slow), readyHome = profiles.loginHome(ready)
+        let login = Data(#"{"claudeAiOauth":{"accessToken":"ready","expiresAt":4102444800000}}"#.utf8)
+        let logins = SharedLogins()
+        let entered = expectation(description: "First profile is reading its credentials")
+        let release = DispatchSemaphore(value: 0)
+        let finished = expectation(description: "First profile finished")
+        DispatchQueue.global().async {
+            logins.refreshClaudeIfDue(workspace: first, loginHome: slowHome, executable: home) { _, _ in
+                entered.fulfill()
+                release.wait()
+                return nil
+            }
+            finished.fulfill()
+        }
+        wait(for: [entered], timeout: 5)
+        let started = expectation(description: "Second profile passed its renewal check independently")
+        DispatchQueue.global().async {
+            logins.refreshClaudeIfDue(workspace: second, loginHome: readyHome, executable: home) { _, _ in login }
+            started.fulfill()
+        }
+        let outcome = XCTWaiter.wait(for: [started], timeout: 5)
+        release.signal()
+        wait(for: [finished], timeout: 5)
+        XCTAssertEqual(outcome, .completed)
+    }
+
+    func testConcurrentStartsOnOneClaudeProfileSpendTheRefreshTokenOnce() throws {
+        let (home, first, second) = try fixture()
+        let root = home.deletingLastPathComponent()
+        let (executable, attempts) = (root.appendingPathComponent("claude"), root.appendingPathComponent("attempts"))
+        try Data("""
+        #!/bin/sh
+        echo attempt >> "${0%/*}/attempts"
+        printf '%s' '{"claudeAiOauth":{"accessToken":"renewed","refreshToken":"next","expiresAt":4102444800000}}' > "$CLAUDE_CONFIG_DIR/.credentials.json"
+        exec /bin/sleep 30
+        """.utf8).write(to: executable)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        let login = Data(#"{"claudeAiOauth":{"accessToken":"expired","refreshToken":"once","expiresAt":1}}"#.utf8)
+        let logins = SharedLogins()
+        DispatchQueue.concurrentPerform(iterations: 2) { index in
+            logins.refreshClaudeIfDue(workspace: index == 0 ? first : second, loginHome: home, executable: executable) { _, _ in login }
+        }
+        XCTAssertEqual(try String(contentsOf: attempts, encoding: .utf8), "attempt\n")
+        for workspace in [first, second] {
+            try RestrictedHarnessStorage.prepare(provider: .claudeCode, workspace: workspace, loginHome: home) { _, _ in login }
+            let copy = try WorkspaceMailbox(workspace: workspace, path: ".noodle/home/.claude").read(".credentials.json", limit: 4096)
+            XCTAssertEqual(try claudeOAuth(copy)["accessToken"] as? String, "renewed")
+        }
+    }
+
     func testPeriodicRenewalPreservesASignInMadeWhileClaudeWasRunning() throws {
         let (home, first, second) = try fixture()
         let root = home.deletingLastPathComponent()

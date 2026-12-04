@@ -25,10 +25,11 @@ public final class SharedLogins: @unchecked Sendable {
     }
 
     private let queue = DispatchQueue(label: "Noodle.shared-logins")
-    private let refreshQueue = DispatchQueue(label: "Noodle.shared-logins.refresh")
+    private let renewalCondition = NSCondition()
     private var bots: [ObjectIdentifier: Bot] = [:]
     private var timer: DispatchSourceTimer?
-    /// Guarded by the refresh queue.
+    /// Both collections are guarded by renewalCondition.
+    private var renewing: Set<URL> = []
     private var failedRefreshes: [URL: FailedRefresh] = [:]
 
     /// A profile can be signed in again during a cooldown. Delay only the credentials that failed.
@@ -44,6 +45,24 @@ public final class SharedLogins: @unchecked Sendable {
         func delays(_ login: Data) -> Bool {
             Date() <= retryAfter && SHA256.hash(data: login) == digest
         }
+    }
+
+    /// Only one caller may spend a profile's refresh token. Other profiles can start or renew independently.
+    private func withRenewal(in directory: URL, _ operation: (inout FailedRefresh?) -> Void) {
+        let key = AgentStorageLayout.canonicalURL(directory)
+        renewalCondition.lock()
+        while renewing.contains(key) { renewalCondition.wait() }
+        renewing.insert(key)
+        var failure = failedRefreshes[key]
+        renewalCondition.unlock()
+
+        operation(&failure)
+
+        renewalCondition.lock()
+        failedRefreshes[key] = failure
+        renewing.remove(key)
+        renewalCondition.broadcast()
+        renewalCondition.unlock()
     }
 
     public func add(_ owner: AnyObject, provider: HarnessProvider, workspace: URL, loginHome: URL,
@@ -111,15 +130,14 @@ public final class SharedLogins: @unchecked Sendable {
     public func refreshClaudeIfDue(workspace: URL, loginHome: URL, executable: URL,
                                    secret: @escaping (String, String) throws -> Data? = { _, _ in nil },
                                    writeSecret: ((String, String, Data) throws -> Void)? = nil) {
-        refreshQueue.sync {
-            let key = loginHome.appendingPathComponent(".claude", isDirectory: true)
+        withRenewal(in: loginHome.appendingPathComponent(".claude", isDirectory: true)) { failure in
             let bot = HarnessLoginLog.bot(workspace)
             var due: Data?
             let renewed: Bool
             do {
                 renewed = try RestrictedHarnessStorage.refreshLogin(provider: .claudeCode, workspace: workspace, loginHome: loginHome,
                                                                     secret: secret, writeSecret: writeSecret) { login in
-                    guard ClaudeLoginRefresh.isDue(login), failedRefreshes[key]?.delays(login) != true else { return nil }
+                    guard ClaudeLoginRefresh.isDue(login), failure?.delays(login) != true else { return nil }
                     due = login
                     HarnessLoginLog.logger.notice("refresh-start bot=\(bot, privacy: .public) harness=claude-code login=\(HarnessLoginLog.fingerprint(login), privacy: .public) expires-in=\(ClaudeLoginRefresh.expiresIn(login) ?? 0)s")
                     return try ClaudeLoginRefresh.refresh(login, executable: executable)
@@ -129,18 +147,18 @@ public final class SharedLogins: @unchecked Sendable {
                 if due != nil { HarnessLoginLog.logger.error("refresh-failed bot=\(bot, privacy: .public) harness=claude-code error=\(String(describing: type(of: error)), privacy: .public)") }
             }
             guard let due else { return }
-            failedRefreshes[key] = renewed ? nil : FailedRefresh(due, retryIn: 300)
+            failure = renewed ? nil : FailedRefresh(due, retryIn: 300)
             HarnessLoginLog.logger.notice("refresh-end bot=\(bot, privacy: .public) harness=claude-code login=\(HarnessLoginLog.fingerprint(due), privacy: .public) written=\(renewed)")
         }
     }
 
     /// Waits for the refresh, so a bot starting on a due login starts on the new one.
     public func refreshCodexIfDue(loginHome: URL, executable: URL, environment: [String: String]) {
-        refreshQueue.sync {
-            let home = loginHome.appendingPathComponent(".codex", isDirectory: true)
+        let home = loginHome.appendingPathComponent(".codex", isDirectory: true)
+        withRenewal(in: home) { failure in
             guard let files = try? WorkspaceMailbox(workspace: loginHome, path: ".codex"), files.contains("auth.json"),
                   let auth = try? files.read("auth.json", limit: 1_048_576), CodexLoginRefresh.isDue(auth),
-                  failedRefreshes[home]?.delays(auth) != true else { return }
+                  failure?.delays(auth) != true else { return }
             HarnessLoginLog.logger.notice("refresh-start harness=codex login=\(HarnessLoginLog.fingerprint(auth), privacy: .public)")
             let done = DispatchSemaphore(value: 0)
             nonisolated(unsafe) var succeeded = false
@@ -151,7 +169,7 @@ public final class SharedLogins: @unchecked Sendable {
                 done.signal()
             }
             if done.wait(timeout: .now() + 30) == .timedOut { succeeded = false }
-            failedRefreshes[home] = succeeded ? nil : FailedRefresh(auth, retryIn: 3_600)
+            failure = succeeded ? nil : FailedRefresh(auth, retryIn: 3_600)
             let renewed = (try? files.read("auth.json", limit: 1_048_576)).map { HarnessLoginLog.fingerprint($0) } ?? "none"
             HarnessLoginLog.logger.notice("refresh-end harness=codex login=\(HarnessLoginLog.fingerprint(auth), privacy: .public) new=\(renewed, privacy: .public) renewed=\(succeeded)")
         }

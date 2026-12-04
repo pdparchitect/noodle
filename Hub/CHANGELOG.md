@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Bots can start on an available login while another profile is waiting for its credentials to renew.
 - Signing in to a Claude Code profile during renewal now preserves the new sign-in for running bots. Replacement Claude Code and Codex logins can renew immediately after a previous login failed.
 - Claude Code now retries an eligible login and keeps the interrupted turn when it reports an expired OAuth access token without its usual sign-in prefix.
 - Cancelling image generation now reports cancellation. If the helper exits while receiving a prompt, the bot gets the helper’s error message.
