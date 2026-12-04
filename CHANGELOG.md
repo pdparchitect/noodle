@@ -8,6 +8,7 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- Cancelling a sign-out before it starts now keeps the profile signed in. Sign-in prompts are checked against the selected harness.
 - Bots keep their saved model and effort when a fallback crashes. A late process exit preserves a reported pause, and incomplete usage readings no longer restart a bot early.
 - Held bots finish their current turn and wait for their previous process to exit before resuming. Messages arriving during shutdown leave bots stopped.
 - An idle bot on a fallback harness returns to an allowed profile on its saved harness when that profile can run again, even while the saved login is out of usage.

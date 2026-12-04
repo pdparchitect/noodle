@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Cancelling a sign-out before it starts now keeps the profile signed in. Sign-in prompts are checked against the selected harness.
 - Held bots wait for their previous process to exit before resuming. Bots preserve their saved settings across fallback crashes and their pause reason across late exits.
 - Idle bots can return from another harness to an allowed profile while their saved login is still out of usage.
 

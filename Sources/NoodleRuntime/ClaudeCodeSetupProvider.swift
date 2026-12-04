@@ -12,11 +12,17 @@ public enum ClaudeCodeSetupProvider {
 @MainActor
 public final class HarnessAccountOperation {
     private let connection: ExtendedAgentConnection
+    private let sleep: (Duration) async throws -> Void
     private var continuation: CheckedContinuation<HarnessAuthenticationStatus, Error>?
     private var finished = false
     private var timeout: Task<Void, Never>?
 
-    public init() throws { connection = try ExtendedAgentConnection() }
+    public convenience init() throws { try self.init(connection: ExtendedAgentConnection()) }
+
+    init(connection: ExtendedAgentConnection, sleep: @escaping (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
+        self.connection = connection
+        self.sleep = sleep
+    }
 
     /// Account checks and sign-ins run in the isolated Agent Host, so Noodle itself never
     /// reads a harness's private configuration or credentials.
@@ -47,14 +53,14 @@ public final class HarnessAccountOperation {
                         let challenge: HarnessSignInChallenge?
                         switch provider {
                         case .codex: challenge = CodexSetupProvider.relayedChallenge(url: url, code: code)
-                        case .grokBuild, .muse, .copilot: challenge = HarnessProfileLogin.challenge(provider: provider, url: url, code: code)
-                        default: challenge = FxProtocol.loginChallenge("Open \(url)\nCode: \(code)\n")
+                        case .fx: challenge = FxProtocol.loginChallenge("Open \(url)\nCode: \(code)\n")
+                        default: challenge = HarnessProfileLogin.challenge(provider: provider, url: url, code: code)
                         }
                         if let challenge { onChallenge?(challenge) }
                     }
                 }
-                timeout = Task { [weak self] in
-                    try? await Task.sleep(for: .seconds(signIn ? 600 : 40))
+                timeout = Task { [weak self, sleep] in
+                    try? await sleep(.seconds(signIn ? 600 : 40))
                     guard !Task.isCancelled else { return }
                     self?.finish(.failure(HarnessSetupError("Harness account check timed out.")))
                 }
@@ -76,13 +82,18 @@ public final class HarnessAccountOperation {
     /// Signs a profile, or a harness's default login, out in the Agent Host, which
     /// resolves its folder from the identifier and removes its Keychain item.
     public func signOut(profile: UUID) async throws {
+        // Once sent, the host may have removed the login. Always await its confirmation then.
+        if Task.isCancelled {
+            connection.invalidate()
+            throw CancellationError()
+        }
         let _: HarnessAuthenticationStatus = try await withCheckedThrowingContinuation { continuation in
             self.continuation = continuation
             connection.onFailure = { [weak self] error in
                 Task { @MainActor in self?.finish(.failure(HarnessSetupError(error))) }
             }
-            timeout = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(40))
+            timeout = Task { [weak self, sleep] in
+                try? await sleep(.seconds(40))
                 guard !Task.isCancelled else { return }
                 self?.finish(.failure(HarnessSetupError("Signing out timed out.")))
             }

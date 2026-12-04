@@ -17,14 +17,23 @@ public final class ExtendedAgentConnection: NSObject, AgentHostClient {
     var profileOverride: UUID?
     private var stopping = false
 
-    public init(bundle: Bundle = .main) throws {
-        #if os(macOS)
+    #if os(macOS)
+    public convenience init(bundle: Bundle = .main) throws {
         guard let requirement = AgentHostIdentity.requirement(for: AgentHostIdentity.service, bundle: bundle) else {
             throw NSError(domain: "Noodle", code: 1, userInfo: [NSLocalizedDescriptionKey: "Agent Host signing configuration is missing. Rebuild the signed app."])
         }
-        connection = NSXPCConnection(serviceName: AgentHostIdentity.service)
-        super.init()
+        let connection = NSXPCConnection(serviceName: AgentHostIdentity.service)
         connection.setCodeSigningRequirement(requirement)
+        self.init(connection: connection)
+    }
+
+    convenience init(endpoint: NSXPCListenerEndpoint) {
+        self.init(connection: NSXPCConnection(listenerEndpoint: endpoint))
+    }
+
+    private init(connection: NSXPCConnection) {
+        self.connection = connection
+        super.init()
         connection.remoteObjectInterface = NSXPCInterface(with: AgentHostService.self)
         connection.exportedInterface = NSXPCInterface(with: AgentHostClient.self)
         connection.exportedObject = self
@@ -37,10 +46,12 @@ public final class ExtendedAgentConnection: NSObject, AgentHostClient {
             self.onFailure?("Agent runtime was interrupted.")
         }
         connection.resume()
-        #else
-        throw HarnessSetupError("Bots cannot run on this system yet: it has no Agent Host.")
-        #endif
     }
+    #else
+    public init(bundle: Bundle = .main) throws {
+        throw HarnessSetupError("Bots cannot run on this system yet: it has no Agent Host.")
+    }
+    #endif
 
     private func proxy(failure: ((String) -> Void)? = nil) -> AgentHostService? {
         #if os(macOS)
