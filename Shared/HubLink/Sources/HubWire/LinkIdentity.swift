@@ -163,8 +163,15 @@ private func storedKey(at url: URL, create: () throws -> Data) throws -> Data {
         throw LinkError("Could not save the authentication key.")
     }
     defer { try? files.removeItem(at: temporary) }
-    do { try files.linkItem(at: temporary, to: url) }
-    catch {
+    do {
+        #if os(Windows)
+        // Foundation links by a symbolic link on Windows, which breaks once the temporary file goes; a move never
+        // replaces an existing file there either.
+        try files.moveItem(at: temporary, to: url)
+        #else
+        try files.linkItem(at: temporary, to: url)
+        #endif
+    } catch {
         // Foundation maps a competing creator's file-exists error differently across hosts.
         guard files.fileExists(atPath: url.path) else { throw error }
     }

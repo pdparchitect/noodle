@@ -25,5 +25,17 @@ foreach ($line in $environment) {
 foreach ($folder in @('C:/Strawberry/perl/bin', 'C:/Program Files/NASM')) {
     if (Test-Path $folder) { $env:PATH = "$folder;$env:PATH" }
 }
-& cmake "-DDESTINATION=$Destination" "-DARCH=$Architecture" -P "$PSScriptRoot/build-msquic.cmake"
+# GitHub's Windows runners have Perl; a developer's PC may not.
+if (-not (Get-Command perl -ErrorAction SilentlyContinue)) {
+    throw 'Building OpenSSL for Noodle QUIC needs Perl. Install it with: winget install StrawberryPerl.StrawberryPerl'
+}
+# Strawberry Perl's MinGW tools, which give OpenSSL its NASM, include a CMake whose downloads cannot verify HTTPS
+# certificates: another CMake runs the build, one on PATH or else Visual Studio's own.
+$cmake = (Get-Command cmake -All -ErrorAction SilentlyContinue | Where-Object { $_.Source -notlike 'C:\Strawberry\*' } |
+    Select-Object -First 1).Source
+if (-not $cmake) {
+    $cmake = & $vswhere -latest -products * -find 'Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe' | Select-Object -First 1
+}
+if (-not $cmake) { throw 'Building Noodle QUIC needs CMake. Install it with: winget install Kitware.CMake' }
+& $cmake "-DDESTINATION=$Destination" "-DARCH=$Architecture" -P "$PSScriptRoot/build-msquic.cmake"
 if ($LASTEXITCODE -ne 0) { throw 'Building Noodle QUIC failed.' }

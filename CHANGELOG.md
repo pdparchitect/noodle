@@ -8,6 +8,7 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- Windows devices keep their Hub pairing keys across restarts.
 - Fixed a macOS Claude Code renewal timeout that made bots try each profile and fall back to another harness with subscription usage still available.
 - Claude Code’s sign-in status checks the access token bots receive, including a renewal kept by Noodle, and shows when it has expired.
 - Deleting a bot on Windows waits for its harness to end, instead of failing with a permission error while it still uses the bot's folder.
