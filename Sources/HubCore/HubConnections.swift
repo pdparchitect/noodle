@@ -252,7 +252,7 @@ extension HubConnections {
     }
 
     /// A device editing public text preserves authentication configured by the owner or local administrator.
-    func saveMetadata(_ draft: LinkConnectionDraft, for user: HubUser) async throws -> ToolConnection {
+    public func saveMetadata(_ draft: LinkConnectionDraft, for user: HubUser) async throws -> ToolConnection {
         var settings = HubToolSettings(name: draft.name, endpoint: draft.endpoint)
         settings.description = draft.description; settings.instructions = draft.instructions
         return try await configure(settings, id: draft.id, for: user)
