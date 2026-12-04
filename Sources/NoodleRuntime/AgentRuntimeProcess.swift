@@ -79,8 +79,8 @@ public struct AgentRuntimeLaunch {
         makeProcess(connect: connect, connectMuse: { try hostConnection() })
     }
 
-    private func hostConnection() throws -> ExtendedAgentConnection {
-        let connection = try ExtendedAgentConnection()
+    func hostConnection(_ connect: () throws -> ExtendedAgentConnection = { try ExtendedAgentConnection() }) throws -> ExtendedAgentConnection {
+        let connection = try connect()
         connection.profileOverride = profileOverride
         return connection
     }

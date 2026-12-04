@@ -183,8 +183,8 @@ import XCTest
         return waits.dropFirst(index).first { $0.0 == duration }!.1
     }
     func releaseAll() { waits.forEach { $0.1.resolve(.failure(CancellationError())) } }
-    func waitUntil(_ predicate: () -> Bool) async throws {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+    func waitUntil(timeout: Duration = .seconds(2), _ predicate: () -> Bool) async throws {
+        let deadline = ContinuousClock.now.advanced(by: timeout)
         while !predicate() {
             guard ContinuousClock.now < deadline else {
                 XCTFail("Runtime transition did not complete")

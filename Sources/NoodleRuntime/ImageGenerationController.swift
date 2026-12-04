@@ -119,34 +119,53 @@ public actor ImageGenerationHelper {
         }
         try Task.checkCancellation()
         let input = try JSONEncoder().encode(request)
-        let executable = executable
+        guard FileManager.default.isExecutableFile(atPath: executable.path) else {
+            throw ToolProviderError("This \(ProductIdentity.current.name) build has no image generation helper.")
+        }
         let process = Process()
+        process.executableURL = executable
+        process.arguments = ["--generate-image"]
+        let stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
+        process.standardInput = stdin; process.standardOutput = stdout; process.standardError = stderr
+        BrokenPipe.reportAsError(stdin.fileHandleForWriting)
+        let exited = DispatchGroup()
+        exited.enter()
+        process.terminationHandler = { _ in exited.leave() }
+        try process.run()
         return try await withTaskCancellationHandler {
-            try await Task.detached {
-                guard FileManager.default.isExecutableFile(atPath: executable.path) else {
-                    throw ToolProviderError("This \(ProductIdentity.current.name) build has no image generation helper.")
+            async let output = Self.read(stdout)
+            async let errors = Self.read(stderr)
+            // Drain both pipes while sending the request. An early exit can close stdin
+            // before the whole prompt fits, but stderr still carries the helper's reason.
+            let sent = await withCheckedContinuation { continuation in
+                DispatchQueue.global().async {
+                    let result = Result { try stdin.fileHandleForWriting.write(contentsOf: input) }
+                    try? stdin.fileHandleForWriting.close()
+                    continuation.resume(returning: result)
                 }
-                process.executableURL = executable
-                process.arguments = ["--generate-image"]
-                let stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
-                process.standardInput = stdin; process.standardOutput = stdout; process.standardError = stderr
-                // A helper that exits early reports EPIPE, not SIGPIPE.
-                BrokenPipe.reportAsError(stdin.fileHandleForWriting)
-                try process.run()
-                try stdin.fileHandleForWriting.write(contentsOf: input)
-                try stdin.fileHandleForWriting.close()
-                async let errors = Task.detached { stderr.fileHandleForReading.readDataToEndOfFile() }.value
-                let png = stdout.fileHandleForReading.readDataToEndOfFile()
-                let message = String(decoding: await errors, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-                process.waitUntilExit()
-                try Task.checkCancellation()
-                guard process.terminationReason == .exit, process.terminationStatus == 0 else {
-                    throw ToolProviderError(message.isEmpty ? "Image generation stopped unexpectedly. The Mac may be short of memory." : message)
-                }
-                return png
-            }.value
+            }
+            // A cancelled caller still owns the slot until its child has exited.
+            await withCheckedContinuation { continuation in
+                exited.notify(queue: .global()) { continuation.resume() }
+            }
+            let (png, errorData) = await (output, errors)
+            try Task.checkCancellation()
+            guard process.terminationReason == .exit, process.terminationStatus == 0 else {
+                let message = String(decoding: errorData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+                throw ToolProviderError(message.isEmpty ? "Image generation stopped unexpectedly. The Mac may be short of memory." : message)
+            }
+            try sent.get()
+            return png
         } onCancel: {
             if process.isRunning { process.terminate() }
+        }
+    }
+
+    private static func read(_ pipe: Pipe) async -> Data {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global().async {
+                continuation.resume(returning: pipe.fileHandleForReading.readDataToEndOfFile())
+            }
         }
     }
 }

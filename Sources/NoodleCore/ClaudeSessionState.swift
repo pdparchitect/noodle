@@ -64,7 +64,8 @@ public enum ClaudeProtocol {
     /// an exit, so the text is the only signal that restarting cannot help.
     public static func isAuthenticationFailure(_ text: String) -> Bool {
         let lower = text.lowercased()
-        return ["failed to authenticate", "oauth session expired", "not logged in", "please run /login",
+        return ["failed to authenticate", "oauth session expired", "401 oauth access token has expired",
+                "not logged in", "please run /login",
                 "invalid api key", "authentication_error"].contains(where: lower.contains)
     }
 

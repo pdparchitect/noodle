@@ -98,6 +98,37 @@ import NoodleCore
         XCTAssertNotNil(controller.failure)
     }
 
+    func testCancellingAHelperDuringOutputDiscardsItsPartialImageAndReleasesTheQueue() async throws {
+        let root = try repository().rootURL
+        let executable = root.appendingPathComponent("helper")
+        try Data("""
+        #!/bin/sh
+        /bin/cat >/dev/null
+        if [ -e "$0.ready" ]; then
+            read -r prior < "$0.ready"
+            if kill -0 "$prior" 2>/dev/null; then exit 1; fi
+            printf complete
+            exit 0
+        fi
+        printf partial
+        echo "$$" > "$0.ready"
+        exec /bin/sleep 10
+        """.utf8).write(to: executable)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
+        let helper = ImageGenerationHelper(executable: executable)
+        let request = ImageGenerationRequest(weights: root, prompt: "fixture", negativePrompt: "", steps: 1,
+            guidance: 0, width: 1, height: 1, seed: 5)
+        let first = Task { try await helper.png(request) }
+        defer { first.cancel() }
+        try await RuntimeClockFixture().waitUntil { FileManager.default.fileExists(atPath: executable.path + ".ready") }
+        let next = Task { try await helper.png(request) }
+        first.cancel()
+        do { _ = try await first.value; XCTFail("Cancelled generation returned a partial image") }
+        catch { XCTAssertTrue(error is CancellationError, "Expected cancellation, got \(error)") }
+        let image = try await next.value
+        XCTAssertEqual(image, Data("complete".utf8))
+    }
+
     func testHelperPassesRequestAndReportsProcessErrors() async throws {
         let repository = try repository()
         let executable = repository.rootURL.appendingPathComponent("helper")
@@ -121,5 +152,10 @@ import NoodleCore
                 else { XCTAssertEqual(error.localizedDescription, message) }
             }
         }
+        try script("echo 'model could not open' >&2\nexit 1")
+        let large = ImageGenerationRequest(weights: repository.rootURL, prompt: String(repeating: "x", count: 2_000_000),
+            negativePrompt: "", steps: 1, guidance: 0, width: 1, height: 1, seed: 5)
+        do { _ = try await helper.png(large); XCTFail("Failed process returned an image") }
+        catch { XCTAssertEqual(error.localizedDescription, "model could not open") }
     }
 }

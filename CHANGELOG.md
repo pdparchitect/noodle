@@ -8,6 +8,8 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- Claude Code now retries an eligible login and keeps the interrupted turn when it reports an expired OAuth access token without its usual sign-in prefix.
+- Cancelling image generation now reports cancellation. If the helper exits while receiving a prompt, the bot gets the helper’s error message.
 - Idle groups keep their grayscale portraits with a clean overlap.
 - A late harness login check can no longer show a profile as signed in after sign-out or tell a bot to retry that old login.
 - The Activity window’s scrollbar thumb has fully rounded ends.

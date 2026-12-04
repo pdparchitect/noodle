@@ -334,6 +334,41 @@ import XCTest
         XCTAssertEqual(page.count, 1)
     }
 
+    func testReplayAfterHubRestartKeepsOneMessageAttachmentAndInboxDelivery() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bytes = Data("agenda".utf8)
+        let file = LinkAttachment(id: UUID(), filename: "agenda.txt", mediaType: "text/plain", byteCount: bytes.count)
+        let message = UUID()
+        let bot: LinkBot
+        do {
+            let hub = Hub(root: root, messenger: nil)
+            try hub.repository.prepare()
+            let plan = try hub.access.addPlan(named: "Family")
+            hub.access.set(claude, included: true, in: plan)
+            let owner = try hub.access.addUser(named: "Ada")
+            hub.access.move(owner, to: plan)
+            bot = try hub.bots.create(LinkBotDraft(name: "Alfred", provider: "claude-code"), for: owner)
+            try hub.bots.receive(bytes, at: 0, of: file, in: bot.conversationID, for: owner)
+            // The Hub persisted the send, but the client never received its reply.
+            _ = try hub.bots.send("Please review", id: message, attachmentIDs: [file.id], in: bot.conversationID, for: owner)
+        }
+        let hub = Hub(root: root, messenger: nil)
+        let owner = try XCTUnwrap(hub.access.users.first { $0.name == "Ada" })
+        try hub.bots.receive(bytes, at: 0, of: file, in: bot.conversationID, for: owner)
+        let reply = try hub.bots.send("Please review", id: message, attachmentIDs: [file.id], in: bot.conversationID, for: owner)
+        let page = try hub.bots.messages(in: bot.conversationID, after: 0, for: owner)
+        XCTAssertEqual(page.messages, [reply])
+        XCTAssertEqual(reply.id, message)
+        XCTAssertEqual(reply.body, "Please review")
+        XCTAssertEqual(reply.attachments, [file])
+        let files = try hub.repository.loadAttachments(conversationID: bot.conversationID)
+        XCTAssertEqual(files.map(\.id), [file.id])
+        XCTAssertEqual(try Data(contentsOf: hub.repository.attachmentFileURL(try XCTUnwrap(files.first))), bytes)
+        XCTAssertEqual(try hub.repository.latestMessages(for: bot.id).map(\.message.id), [message])
+        XCTAssertTrue(try hub.repository.latestMessages(for: bot.id).isEmpty)
+    }
+
     func testBotRepliesArePushedToTheOwnersDevices() async throws {
         let f = try await fixture()
         let bot = try await createBot(f)

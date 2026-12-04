@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- Claude Code now retries an eligible login and keeps the interrupted turn when it reports an expired OAuth access token without its usual sign-in prefix.
+- Cancelling image generation now reports cancellation. If the helper exits while receiving a prompt, the bot gets the helper’s error message.
 - A late harness login check can no longer show a profile as signed in after sign-out or tell a bot to retry that old login.
 - The Activity window’s scrollbar thumb has fully rounded ends.
 - Bots on a fallback pick up edits to their saved login. A plan tries its available profiles on the current harness before moving to another harness.
