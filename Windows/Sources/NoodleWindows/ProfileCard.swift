@@ -1,16 +1,26 @@
 import Foundation
 import HubClient
 import HubLink
+import ProductIdentity
 import WindowsFoundation
 import WinUI
 
 /// A bot's or group's profile, from its name in the conversation's header: its picture, what it is for, what it is
 /// doing and what it runs on, or a group's bots, with what the person can do with it, as on the Mac and phone.
 @MainActor final class ProfileCard {
-    private let hubs: HubSource
+    /// A bot or group the card shows, with what can be done with it and the conversation it is in.
+    struct Subject {
+        let actions: any ProfileActions
+        let thread: HubThread
+        let chat: String
+    }
+
+    private let hubs: HubSource?
     private let root: UIElement
     private let pickPicture: () async -> URL?
-    private let work: WorkViews
+    /// A joined Hub's tools, sharing and backgrounds; this PC's window has none of them yet.
+    private let work: WorkViews?
+    private let find: (String) -> Subject?
     /// Called with a bot or group just made, to open its conversation.
     var opened: ((String) -> Void)?
 
@@ -19,12 +29,30 @@ import WinUI
         self.root = root
         self.work = work
         self.pickPicture = pickPicture
+        find = { [weak hubs] id in
+            hubs?.row(id).map { Subject(actions: $0.chats, thread: $0.thread, chat: HubSource.id($0.id)) }
+        }
+    }
+
+    /// This PC's bots and groups, run in the app.
+    init(runtime: LocalRuntime, root: UIElement, pickPicture: @escaping () async -> URL?) {
+        hubs = nil
+        work = nil
+        self.root = root
+        self.pickPicture = pickPicture
+        find = { [weak runtime] id in
+            guard let runtime, let conversation = UUID(uuidString: id) else { return nil }
+            if let bot = runtime.bots.first(where: { $0.conversationID == conversation }) {
+                return Subject(actions: runtime, thread: .bot(bot), chat: id)
+            }
+            return runtime.groups.first { $0.id == conversation }.map { Subject(actions: runtime, thread: .group($0), chat: id) }
+        }
     }
 
     // MARK: Making
 
     func newBot() {
-        guard let chats = hubs.chatsForNew else { return }
+        guard let chats = hubs?.chatsForNew else { return }
         Task { @MainActor in
             guard let bot = await BotEditor.run(nil, on: chats, over: root, pickPicture: pickPicture) else { return }
             opened?(HubSource.id(HubList.Row(chats: chats, thread: .bot(bot)).id))
@@ -32,7 +60,7 @@ import WinUI
     }
 
     func newGroup() {
-        guard let chats = hubs.chatsForNew else { return }
+        guard let chats = hubs?.chatsForNew else { return }
         Task { @MainActor in
             guard let group = await GroupEditor.run(nil, on: chats, over: root) else { return }
             opened?(HubSource.id(HubList.Row(chats: chats, thread: .group(group)).id))
@@ -42,15 +70,15 @@ import WinUI
     // MARK: The card
 
     func show(_ id: String, at target: FrameworkElement) {
-        guard let row = hubs.row(id) else { return }
+        guard let subject = find(id) else { return }
         let flyout = Flyout()
-        flyout.content = card(for: row, closing: flyout)
+        flyout.content = card(for: subject, closing: flyout)
         try? flyout.showAt(target)
     }
 
-    private func card(for row: HubList.Row, closing flyout: Flyout) -> UIElement {
+    private func card(for subject: Subject, closing flyout: Flyout) -> UIElement {
         let card = Xaml.load(Self.layout) as! Grid
-        let chats = row.chats, thread = row.thread
+        let chats = subject.actions, thread = subject.thread
         let picture: Picture = thread.bot.map {
             .bot(id: $0.id, symbol: $0.draft.avatarSymbolName, colour: $0.draft.avatarColorIndex, image: $0.draft.avatarImageData)
         } ?? .group(thread.id)
@@ -86,8 +114,10 @@ import WinUI
             // A bot someone shared is only talked with.
             guard bot.owner == nil else { break }
             action("Edit…") { [self] in _ = await BotEditor.run(bot, on: chats, over: root, pickPicture: pickPicture) }
-            action("Tools…") { [self] in await work.showBotTools(bot, on: chats) }
-            if chats.canShareBots { action("Share…") { [self] in await work.showSharing(bot, on: chats) } }
+            if let work, let hub = chats as? HubChats {
+                action("Tools…") { await work.showBotTools(bot, on: hub) }
+                if hub.canShareBots { action("Share…") { await work.showSharing(bot, on: hub) } }
+            }
             if bot.phase == .failed || bot.pause?.kickable == true { action("Kick") { [self] in await kick(bot, on: chats) } }
             action("New Session") { [self] in await newSession(bot, on: chats) }
             if bot.phase == .ready { action("Organize") { [self] in await perform { try await chats.organize(bot) } } }
@@ -100,15 +130,15 @@ import WinUI
             action("Edit…") { [self] in _ = await GroupEditor.run(group, on: chats, over: root) }
             action("Delete Group") { [self] in await delete(group, on: chats) }
         }
-        action("Change Background…") { [self] in
-            await work.changeBackground(in: HubSource.id(row.id), current: thread.background?.preset)
+        if let work {
+            action("Change Background…") { await work.changeBackground(in: subject.chat, current: thread.background?.preset) }
         }
         actions.visibility = actions.children.size > 0 ? .visible : .collapsed
         return card
     }
 
     /// Suspend, with how long, or Unsuspend while it is.
-    private func addSuspend(_ bot: LinkBot, on chats: HubChats, to actions: StackPanel, closing flyout: Flyout) {
+    private func addSuspend(_ bot: LinkBot, on chats: any ProfileActions, to actions: StackPanel, closing flyout: Flyout) {
         let button = Button()
         button.horizontalAlignment = .stretch
         if let until = bot.suspendedUntil, until > Date() {
@@ -135,12 +165,17 @@ import WinUI
     }
 
     /// How the group notifies, on its own or as all groups do, as on the phone.
-    private func addNotifications(_ group: LinkGroup, on chats: HubChats, to card: Grid) {
-        let box: ComboBox = Xaml.find(card, "Notifications")
+    private func addNotifications(_ group: LinkGroup, on chats: any ProfileActions, to card: Grid) {
+        // Made here rather than found in the card's markup, whose selection changes do not always arrive.
+        let box = ComboBox()
+        box.header = "Notifications"
+        box.minWidth = 220
+        try? AutomationProperties.setName(box, "Notifications")
+        (Xaml.find(card, "NotificationsHost") as StackPanel).children.append(box)
         var levels: [LinkNotifications] = [.default, .all]
         if chats.notifiesMentions { levels.append(.mentions) }
         levels.append(.muted)
-        let everyGroup = chats.pairing.status?.groupNotifications ?? .all
+        let everyGroup = chats.everyGroupNotifications
         for level in levels {
             switch level {
             case .default: box.items.append(everyGroup == .mentions ? "Default (Mentions Only)" : "Default (All Messages)")
@@ -150,17 +185,21 @@ import WinUI
             }
         }
         box.selectedIndex = Int32(levels.firstIndex(of: chats.chosenNotifications(of: group) ?? .default) ?? 0)
-        box.visibility = .visible
-        box.selectionChanged.addHandler { [self, weak box] _, _ in
-            guard let box, box.selectedIndex >= 0 else { return }
-            let level = levels[Int(box.selectedIndex)]
-            Task { @MainActor in await perform { try await chats.setNotifications(level, of: group) } }
+        // The box held strongly: a weak reference to its Swift wrapper is gone once this function returns, though the
+        // control lives on in the card.
+        box.selectionChanged.addHandler { [self, box] _, _ in
+            MainActor.assumeIsolated {
+                guard box.selectedIndex >= 0 else { return }
+                let level = levels[Int(box.selectedIndex)]
+                Self.log.notice("Setting how a group notifies: \(level.rawValue, privacy: .public)")
+                Task { @MainActor in await perform { try await chats.setNotifications(level, of: group) } }
+            }
         }
     }
 
     // MARK: Acting
 
-    private func kick(_ bot: LinkBot, on chats: HubChats) async {
+    private func kick(_ bot: LinkBot, on chats: any ProfileActions) async {
         await perform {
             guard let confirmation = try await chats.kick(bot) else { return }
             let answer = await Dialog.ask(confirmation.title, confirmation.message, confirm: confirmation.confirmTitle,
@@ -173,7 +212,7 @@ import WinUI
         }
     }
 
-    private func newSession(_ bot: LinkBot, on chats: HubChats) async {
+    private func newSession(_ bot: LinkBot, on chats: any ProfileActions) async {
         let name = bot.draft.name
         guard await Dialog.ask("Start a new session for \(name)?",
                                "\(name) will start with a fresh context. Its workspace, memory and messages are kept.",
@@ -181,23 +220,30 @@ import WinUI
         await perform { try await chats.startNewSession(bot) }
     }
 
-    private func delete(_ bot: LinkBot, on chats: HubChats) async {
-        guard await Dialog.ask("Delete \(bot.draft.name)?", "The bot and its conversation are deleted from the Hub for all your devices.",
+    private func delete(_ bot: LinkBot, on chats: any ProfileActions) async {
+        guard await Dialog.ask("Delete \(bot.draft.name)?", "The bot and its conversation are deleted from \(chats.keptOn).",
                                confirm: "Delete", over: root) == .primary else { return }
         await perform { try await chats.delete(bot) }
     }
 
-    private func delete(_ group: LinkGroup, on chats: HubChats) async {
+    private func delete(_ group: LinkGroup, on chats: any ProfileActions) async {
         guard await Dialog.ask("Delete \(group.draft.name)?",
-                               "The group and its messages are deleted from the Hub for all your devices. Its bots stay.",
+                               "The group and its messages are deleted from \(chats.keptOn). Its bots stay.",
                                confirm: "Delete", over: root) == .primary else { return }
         await perform { try await chats.deleteGroup(group) }
     }
 
     /// Asks the Hub, saying what went wrong if it did.
     private func perform(_ work: @escaping @MainActor () async throws -> Void) async {
-        do { try await work() } catch { await Dialog.tell("That didn't work", error.localizedDescription, over: root) }
+        do {
+            try await work()
+        } catch {
+            Self.log.error("A profile action failed: \(error.localizedDescription, privacy: .public)")
+            await Dialog.tell("That didn't work", error.localizedDescription, over: root)
+        }
     }
+
+    private static let log = ProductLog(.app, .lifecycle)
 
     private static let layout = """
     <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -223,9 +269,35 @@ import WinUI
                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
         <TextBlock x:Name="Members" Visibility="Collapsed" TextWrapping="Wrap" Style="{StaticResource CaptionTextBlockStyle}"
                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-        <ComboBox x:Name="Notifications" Header="Notifications" Visibility="Collapsed" MinWidth="220"/>
+        <StackPanel x:Name="NotificationsHost"/>
       </StackPanel>
       <StackPanel x:Name="Actions" Grid.Row="2" Spacing="6" Visibility="Collapsed"/>
     </Grid>
     """
+}
+
+/// What the profile card does with a bot or group, on a joined Hub or on this PC.
+@MainActor protocol ProfileActions: ConversationEditing {
+    /// Where a deleted bot or group is deleted from, in words.
+    var keptOn: String { get }
+    var suspendsBots: Bool { get }
+    var mutesGroups: Bool { get }
+    var notifiesMentions: Bool { get }
+    /// How groups notify that were not set on their own.
+    var everyGroupNotifications: LinkNotifications { get }
+    func members(of group: LinkGroup) -> [LinkBot]
+    func chosenNotifications(of group: LinkGroup) -> LinkNotifications?
+    func setNotifications(_ level: LinkNotifications, of group: LinkGroup) async throws
+    func setSuspended(until: Date?, _ bot: LinkBot) async throws
+    func kick(_ bot: LinkBot) async throws -> LinkKickConfirmation?
+    func confirmKick(_ confirmation: LinkKickConfirmation, for bot: LinkBot) async throws
+    func startNewSession(_ bot: LinkBot) async throws
+    func organize(_ bot: LinkBot) async throws
+    func delete(_ bot: LinkBot) async throws
+    func deleteGroup(_ group: LinkGroup) async throws
+}
+
+extension HubChats: ProfileActions {
+    var keptOn: String { "the Hub for all your devices" }
+    var everyGroupNotifications: LinkNotifications { pairing.status?.groupNotifications ?? .all }
 }
