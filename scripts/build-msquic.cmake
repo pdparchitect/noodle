@@ -78,6 +78,16 @@ if(NOT EXISTS "${cache}/complete")
         "https://github.com/openssl/openssl/releases/download/openssl-${openssl_version}/openssl-${openssl_version}.tar.gz" "${openssl_sha256}")
     file(REMOVE_RECURSE "${source}/submodules/openssl")
     file(RENAME "${cache}/openssl-${openssl_version}" "${source}/submodules/openssl")
+    if(CMAKE_HOST_WIN32 AND ARCH STREQUAL "x86_64")
+        # MsQuic compiles its XDP backend on Windows x64. GitHub source archives
+        # omit submodules, so restore the revision recorded by the v2.6.4 tag.
+        set(xdp_revision d372b52577a724e04fa4c06acb90bbfa4719fc25)
+        download("xdp-for-windows-${xdp_revision}.tar.gz"
+            "https://codeload.github.com/microsoft/xdp-for-windows/tar.gz/${xdp_revision}"
+            "9a52e1b5fc31ae3825fa67bd8aabd2c7b969a79ad6ec6bb5b884aad9e6688d3c")
+        file(REMOVE_RECURSE "${source}/submodules/xdp-for-windows")
+        file(RENAME "${cache}/xdp-for-windows-${xdp_revision}" "${source}/submodules/xdp-for-windows")
+    endif()
     file(COPY_FILE "${protocols}" "${source}/src/platform/NoodleQUICProtocols.h")
     execute_process(COMMAND "${git}" apply "${CMAKE_CURRENT_LIST_DIR}/msquic-pq.patch"
                     WORKING_DIRECTORY "${source}" COMMAND_ERROR_IS_FATAL ANY)

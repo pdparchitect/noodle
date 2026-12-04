@@ -205,3 +205,27 @@
      set(DEPS_STRING "")
      foreach(line ${DEPS_LIST})
          set(DEPS_STRING "${DEPS_STRING}${line} ")
+--- a/src/core/crypto_tls.c
++++ b/src/core/crypto_tls.c
+@@ -1231,14 +1231,16 @@
+             "TP: Reliable Reset");
+     }
+     if (TransportParams->Flags & (QUIC_TP_FLAG_TIMESTAMP_SEND_ENABLED | QUIC_TP_FLAG_TIMESTAMP_RECV_ENABLED)) {
+-        const uint32_t value =
++        // The two timestamp flags form a single-byte QUIC variable-length integer.
++        const uint8_t value = (uint8_t)(
+             (TransportParams->Flags &
+              (QUIC_TP_FLAG_TIMESTAMP_SEND_ENABLED | QUIC_TP_FLAG_TIMESTAMP_RECV_ENABLED))
+-            >> QUIC_TP_FLAG_TIMESTAMP_SHIFT;
+-        TPBuf =
+-            TlsWriteTransportParamVarInt(
++            >> QUIC_TP_FLAG_TIMESTAMP_SHIFT);
++        TPBuf =
++            TlsWriteTransportParam(
+                 QUIC_TP_ID_ENABLE_TIMESTAMP,
+-                value,
++                sizeof(value),
++                &value,
+                 TPBuf);
+         QuicTraceLogConnVerbose(
+             EncodeTPTimestamp,
