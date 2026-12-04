@@ -142,11 +142,24 @@ import WinUI
                 hubs.click.addHandler { _, _ in MainActor.assumeIsolated { showHubs() } }
                 titleBar.rightHeader = hubs
             }
-            let card = ProfileCard(runtime: runtime, root: root) { [window] in await Self.pickPicture(for: window) }
+            let work = WorkViews(hubs: nil, root: root)
+            self.work = work
+            let card = ProfileCard(runtime: runtime, root: root, work: work) { [window] in await Self.pickPicture(for: window) }
             self.card = card
             conversation.showProfile = { [card] id, target in card.show(id, at: target) }
             (Xaml.find(root, "NewBot") as NavigationViewItem).visibility = .visible
             (Xaml.find(root, "NewGroup") as NavigationViewItem).visibility = .visible
+            // This PC's More: its tools, which a bot is then given from its profile card.
+            let more = MenuFlyout()
+            let tools = MenuFlyoutItem()
+            tools.text = "Tools"
+            tools.click.addHandler { _, _ in
+                MainActor.assumeIsolated {
+                    Task { @MainActor in await work.showTools(on: runtime, problem: runtime.toolCredentialProblem) }
+                }
+            }
+            more.items.append(tools)
+            (Xaml.find(root, "More") as NavigationViewItem).visibility = .visible
             navigation.isSettingsVisible = true
             navigation.itemInvoked.addHandler { [weak self] _, args in
                 MainActor.assumeIsolated {
@@ -155,7 +168,9 @@ import WinUI
                         Task { @MainActor in await LocalHarnessSettings.show(for: runtime, over: root) }
                         return
                     }
-                    switch (args?.invokedItemContainer as? FrameworkElement)?.name {
+                    let item = args?.invokedItemContainer as? FrameworkElement
+                    switch item?.name {
+                    case "More": if let item { try? more.showAt(item) }
                     case "NewBot":
                         Task { @MainActor in
                             if let bot = await BotEditor.run(nil, on: runtime, over: root, pickPicture: {
@@ -230,7 +245,7 @@ import WinUI
         }
         menu.items.append(MenuFlyoutSeparator())
         if let work, let hubs = source as? HubSource {
-            add("Tools") { Task { @MainActor in await work.showTools() } }
+            if let chats = hubs.chatsForNew { add("Tools") { Task { @MainActor in await work.showTools(on: chats) } } }
             if hubs.ownerAway != nil {
                 add("I’m Back") { Task { @MainActor in await work.back() } }
             } else {

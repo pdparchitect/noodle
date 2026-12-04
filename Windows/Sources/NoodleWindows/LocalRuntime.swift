@@ -19,6 +19,8 @@ import WinSDK
 
     let repository: WorkspaceRepository
     let hub: HubBots
+    /// This PC's tool connections, which its bots are given.
+    private let toolConnections: HubConnections
     let owner: HubUser
     private let coordinator: AgentRuntimeCoordinator
     private let installations: [HarnessProvider: String]
@@ -70,6 +72,7 @@ import WinSDK
         }
         let connections = HubConnections(root: root, access: access, service: toolService,
                                          tools: ToolProviderRegistry(), assignments: ToolAssignmentStore())
+        toolConnections = connections
         hub = HubBots(repository: repository, runtime: runtime, access: access, connections: connections,
                        computers: nil, browsers: nil, applets: nil,
                        uploads: root.appendingPathComponent("Uploads", isDirectory: true),
@@ -224,4 +227,44 @@ extension LocalRuntime: ProfileActions {
     func organize(_ bot: LinkBot) async throws { try hub.organize(bot.id, for: owner) }
     func delete(_ bot: LinkBot) async throws { try await hub.delete(bot.id, for: owner) }
     func deleteGroup(_ group: LinkGroup) async throws { try hub.deleteGroup(group.id, for: owner) }
+}
+
+extension LocalRuntime: ToolActions {
+    var connections: [LinkConnection] { toolConnections.link(for: owner) }
+    func loadConnections() async throws {}
+    func toolCatalog() async throws -> [LinkToolPreset] { HubConnections.catalogue }
+
+    @discardableResult func saveConnection(_ draft: LinkConnectionDraft) async throws -> LinkConnection {
+        _ = try await toolConnections.saveMetadata(draft, for: owner)
+        guard let saved = connections.first(where: { $0.id == draft.id }) else {
+            throw LinkError("The tool was saved but could not be read back.")
+        }
+        return saved
+    }
+
+    func deleteConnection(_ connection: LinkConnection) async throws { try toolConnections.remove(connection.id, for: owner) }
+
+    func startSignIn(_ connectionID: Foundation.UUID, redirect: URL) async throws {
+        try toolConnections.signIn(connectionID, redirect: redirect, for: owner) { page in
+            Browser.open(page)
+            return true
+        }
+    }
+
+    func finishSignIn(_ connectionID: Foundation.UUID, callback: URL) async throws {
+        try toolConnections.finishSignIn(connectionID, callback: callback, for: owner)
+    }
+
+    /// Only tool connections: this PC lends no computers or browsers.
+    func tools(_ kind: HubChats.Tool, for bot: LinkBot) -> [(id: Foundation.UUID, name: String, detail: String?, assigned: Bool)] {
+        guard kind == .connection else { return [] }
+        return connections.map { ($0.id, $0.draft.name, $0.problem ?? ($0.signedIn ? nil : "Not signed in"), $0.botIDs.contains(bot.id)) }
+    }
+
+    func setAssigned(_ assigned: Bool, _ kind: HubChats.Tool, _ id: Foundation.UUID, for bot: LinkBot) async throws {
+        guard kind == .connection else { return }
+        var ids = Set(tools(.connection, for: bot).filter(\.assigned).map(\.id))
+        if assigned { ids.insert(id) } else { ids.remove(id) }
+        try toolConnections.assign(ids, to: bot.id, for: owner)
+    }
 }
