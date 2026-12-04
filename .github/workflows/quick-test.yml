@@ -281,8 +281,7 @@ jobs:
           set -euo pipefail
           read -ra extra <<< "${APT//,/ }"
           apt-get update && apt-get install -y --no-install-recommends curl ca-certificates cmake build-essential perl git ${extra[@]+"${extra[@]}"}
-          cmake -DDESTINATION="$PWD/.build/msquic/bin" -P scripts/build-msquic.cmake
-          echo "LD_LIBRARY_PATH=$PWD/.build/msquic/bin${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
+          cmake -P scripts/build-msquic.cmake
       - id: toolchain
         shell: bash
         run: echo "id=$(swift --version 2>&1 | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"

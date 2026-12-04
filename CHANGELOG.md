@@ -17,6 +17,7 @@ All notable changes to Noodle are documented here, following
 
 ### Changed
 
+- The Linux server and terminal include their connection library in each executable. Moving either command on its own now preserves Hub connections.
 - Linux and Windows Hub connections prefer hybrid post-quantum key exchange, with classical compatibility for older peers. Downloads include their own connection library and existing pairings keep working.
 - Updated Linux and Windows peers authenticate each other with ML-DSA-65 and select P-256 for older apps during migration. Once a pairing authenticates with ML-DSA-65, subsequent connections require the same post-quantum key.
 

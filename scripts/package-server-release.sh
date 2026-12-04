@@ -13,6 +13,8 @@ esac
 
 # The Swift runtime goes inside the program, so a server needs no Swift installed.
 # The versions Package.resolved records, without rewriting it for what only a Mac builds.
+transport="$root/.build/msquic/lib"
+cmake -DDESTINATION="$transport" -DARCH="$arch" -P "$root/scripts/build-msquic.cmake"
 build=(swift build -c release --package-path "$root/Server" --scratch-path "$root/.build/server-release" --force-resolved-versions
        --static-swift-stdlib)
 "${build[@]}" --product noodled
@@ -28,7 +30,7 @@ install -m 755 "$binary" "$stage/noodled/noodled"
 strip "$stage/noodled/noodled"
 install -m 755 "$(dirname "$binary")/noodlectl" "$stage/noodled/noodlectl"
 strip "$stage/noodled/noodlectl"
-cmake -DDESTINATION="$stage/noodled" -DARCH="$arch" -P "$root/scripts/build-msquic.cmake"
+install -m 644 "$transport/msquic-LICENSE.txt" "$transport/openssl-LICENSE.txt" "$stage/noodled/"
 install -m 644 "$root/Server/noodled.yaml" "$root/Server/noodled.service" "$root/Server/README.md" "$stage/noodled/"
 
 out="$root/dist/server-$version"

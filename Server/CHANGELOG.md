@@ -10,6 +10,7 @@
 
 ### Changed
 
+- The Linux server can run from the `noodled` executable alone. Its connection library is built in.
 - Linux and Windows connections prefer hybrid post-quantum key exchange while accepting older devices. Linux downloads include their connection library, and setup no longer installs system MsQuic. Existing pairings keep working.
 - Updated Linux and Windows peers authenticate each other with ML-DSA-65 and select P-256 for older apps during migration. Once a pairing authenticates with ML-DSA-65, subsequent connections require the same post-quantum key.
 

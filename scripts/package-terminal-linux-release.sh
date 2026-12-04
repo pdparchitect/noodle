@@ -15,6 +15,8 @@ esac
 
 # The Swift runtime goes inside the command, so a computer needs no Swift installed.
 # The versions Package.resolved records, without rewriting it for what only a Mac builds.
+transport="$root/.build/msquic/lib"
+cmake -DDESTINATION="$transport" -DARCH="$arch" -P "$root/scripts/build-msquic.cmake"
 build=(swift build -c release --package-path "$root/Terminal" --scratch-path "$root/.build/terminal-linux-release" --force-resolved-versions
        --product noodle --static-swift-stdlib)
 "${build[@]}"
@@ -24,13 +26,13 @@ stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 install -m 755 "$binary" "$stage/noodle"
 strip "$stage/noodle"
-cmake -DDESTINATION="$stage" -DARCH="$arch" -P "$root/scripts/build-msquic.cmake"
+install -m 644 "$transport/msquic-LICENSE.txt" "$transport/openssl-LICENSE.txt" "$stage/"
 usage="$("$stage/noodle" --help)"
 [[ "$usage" == *'USAGE: noodle'* ]] || { echo 'The release binary did not start.' >&2; exit 1; }
 
 out="$root/dist/terminal-$version"
 archive="Noodle-Terminal-linux-$arch.tar.gz"
 mkdir -p "$out"
-tar -C "$stage" --owner=0 --group=0 --numeric-owner -czf "$out/$archive" noodle libnoodle-quic.so msquic-LICENSE.txt openssl-LICENSE.txt
+tar -C "$stage" --owner=0 --group=0 --numeric-owner -czf "$out/$archive" noodle msquic-LICENSE.txt openssl-LICENSE.txt
 (cd "$out" && sha256sum "$archive" > "$archive.sha256")
 echo "Packed $out/$archive"

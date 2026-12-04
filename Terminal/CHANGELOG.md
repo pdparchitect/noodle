@@ -6,7 +6,8 @@
 
 ### Changed
 
-- Linux and Windows Hub connections prefer hybrid post-quantum key exchange while remaining compatible with older Hubs. When installing or updating on Linux, keep the included connection library beside the command.
+- The Linux `noodle` command includes its connection library, so you can copy the executable on its own.
+- Linux and Windows Hub connections prefer hybrid post-quantum key exchange while remaining compatible with older Hubs.
 - Updated Linux and Windows peers authenticate each other with ML-DSA-65 and select P-256 for older apps during migration. Once a pairing authenticates with ML-DSA-65, subsequent connections require the same post-quantum key.
 
 ## [0.4.0] - 2026-12-01

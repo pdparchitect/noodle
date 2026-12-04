@@ -35,12 +35,12 @@ to `~/.zshrc`. To update, download the ZIP again and replace the command.
 Noodle Terminal runs on Linux on arm64 or x86_64, in any terminal, and over SSH too. Download it for
 [arm64](https://github.com/pdparchitect/noodle/releases/download/terminal-latest/Noodle-Terminal-linux-arm64.tar.gz)
 or [x86_64](https://github.com/pdparchitect/noodle/releases/download/terminal-latest/Noodle-Terminal-linux-x86_64.tar.gz).
-The download includes its connection library. Put it beside the `noodle` command and run it:
+Install the `noodle` command and run it:
 
 ```
 tar xzf Noodle-Terminal-linux-*.tar.gz
 mkdir -p ~/.local/bin
-mv noodle libnoodle-quic.so ~/.local/bin/
+mv noodle ~/.local/bin/
 noodle
 ```
 

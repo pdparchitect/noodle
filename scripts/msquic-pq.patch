@@ -179,3 +179,29 @@
      no-uplink no-cmp no-fips no-padlockeng no-siv no-legacy no-dtls no-deprecated --libdir=lib)
  
  if (WIN32)
+--- a/cmake/PrefixOpenSSLArchives.cmake
++++ b/cmake/PrefixOpenSSLArchives.cmake
+@@ -138,6 +138,7 @@
+         ${ARG_OUTPUT_TARGET}_Build
+         DEPENDS "${_renamed_libssl}" "${_renamed_libcrypto}" "${_syms_file}"
+     )
++    add_dependencies(${ARG_OUTPUT_TARGET}_Build OpenSSL_Target)
+ 
+     add_library(${ARG_OUTPUT_TARGET} INTERFACE IMPORTED GLOBAL)
+     add_dependencies(${ARG_OUTPUT_TARGET} ${ARG_OUTPUT_TARGET}_Build)
+--- a/src/bin/CMakeLists.txt
++++ b/src/bin/CMakeLists.txt
+@@ -118,6 +118,13 @@
+     flatten_link_dependencies(msquic_static)
+ 
+     get_property(DEPS_LIST GLOBAL PROPERTY QUIC_STATIC_LIBS)
++    # The dependency walk omits the imported prefixed TLS archives.
++    if(TARGET OpenSSLQuicPrefixed)
++        get_target_property(tls_archives OpenSSLQuicPrefixed INTERFACE_LINK_LIBRARIES)
++        foreach(archive IN LISTS tls_archives)
++            list(APPEND DEPS_LIST \"${archive}\")
++        endforeach()
++    endif()
+     set(DEPS_STRING "")
+     foreach(line ${DEPS_LIST})
+         set(DEPS_STRING "${DEPS_STRING}${line} ")

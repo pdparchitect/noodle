@@ -255,14 +255,6 @@ public struct ServerSetup {
 
     private func install(_ configuration: ServerConfiguration) throws {
         if paths.running.standardizedFileURL != paths.installed.standardizedFileURL {
-            // The transport has the same owner and destination as the executable. Keeping it beside
-            // noodled prevents a distribution's unrelated MsQuic build changing the TLS policy.
-            let library = paths.running.deletingLastPathComponent().appendingPathComponent("libnoodle-quic.so")
-            guard FileManager.default.fileExists(atPath: library.path) else {
-                throw SetupError("Keep Noodle Server's downloaded files together and run setup again.")
-            }
-            try runOrFail(["install", "-m", "644", library.path,
-                           paths.installed.deletingLastPathComponent().appendingPathComponent(library.lastPathComponent).path])
             try runOrFail(["install", "-m", "755", paths.running.path, paths.installed.path])
             // The admin's noodlectl, which the download carries beside noodled.
             let tool = paths.running.deletingLastPathComponent().appendingPathComponent("noodlectl")

@@ -18,7 +18,6 @@
 #include "NoodleQUICWindows.h"
 #include <bcrypt.h>
 #else
-#include <dlfcn.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <sys/socket.h>
@@ -35,11 +34,12 @@ static pthread_once_t loaded = PTHREAD_ONCE_INIT;
 static char load_error[256];
 
 static void load(void) {
-    typedef QUIC_STATUS(QUIC_API * Open)(uint32_t, const void **);
     // The same private MsQuic/OpenSSL build ships on Windows and Linux. Its TLS key exchange prefers
     // hybrid ML-KEM with classical fallback. TLS negotiates the authentication signature independently.
     // OpenSSL is embedded with host configuration and process-exit cleanup disabled by the build.
+    const void *table = NULL;
 #ifdef _WIN32
+    typedef QUIC_STATUS(QUIC_API * Open)(uint32_t, const void **);
     wchar_t path[MAX_PATH + 16];
     DWORD length = GetModuleFileNameW(NULL, path, MAX_PATH);
     if (length >= MAX_PATH) {
@@ -58,29 +58,11 @@ static void load(void) {
         return;
     }
     Open open = (Open)(void *)GetProcAddress(library, "MsQuicOpenVersion");
+    QUIC_STATUS status = open ? open(QUIC_API_VERSION_2, &table) : QUIC_STATUS_NOT_SUPPORTED;
 #else
-    // Releases keep this library beside the executable. The distinct basename also lets development
-    // and tests find our build through LD_LIBRARY_PATH, without accepting the system's libmsquic.
-    void *library = NULL;
-    char path[4096];
-    ssize_t length = readlink("/proc/self/exe", path, sizeof path - 1);
-    if (length > 0 && (size_t)length < sizeof path - 1) {
-        path[length] = 0;
-        char *separator = strrchr(path, '/');
-        if (separator && (size_t)(separator + 1 - path) + sizeof("libnoodle-quic.so") <= sizeof path) {
-            strcpy(separator + 1, "libnoodle-quic.so");
-            library = dlopen(path, RTLD_NOW | RTLD_LOCAL);
-        }
-    }
-    if (!library) library = dlopen("libnoodle-quic.so", RTLD_NOW | RTLD_LOCAL);
-    if (!library) {
-        snprintf(load_error, sizeof load_error, "Noodle's connection library could not be loaded. Keep the downloaded files together (%s).", dlerror());
-        return;
-    }
-    Open open = (Open)dlsym(library, "MsQuicOpenVersion");
+    QUIC_STATUS status = MsQuicOpenVersion(QUIC_API_VERSION_2, &table);
 #endif
-    const void *table = NULL;
-    if (!open || QUIC_FAILED(open(QUIC_API_VERSION_2, &table))) {
+    if (QUIC_FAILED(status)) {
         snprintf(load_error, sizeof load_error, "msquic could not be started.");
         return;
     }

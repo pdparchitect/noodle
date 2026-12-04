@@ -76,9 +76,6 @@ final class ServerSetupTests: XCTestCase {
     override func setUpWithError() throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("setup-\(UUID())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        let download = paths().running.deletingLastPathComponent()
-        try FileManager.default.createDirectory(at: download, withIntermediateDirectories: true)
-        try Data().write(to: download.appendingPathComponent("libnoodle-quic.so"))
     }
 
     override func tearDown() { try? FileManager.default.removeItem(at: root) }
@@ -90,16 +87,14 @@ final class ServerSetupTests: XCTestCase {
                    running: root.appendingPathComponent("download/noodled"))
     }
 
-    func testSetupInstallsItsBundledTransportWithoutSystemMsquic() throws {
+    func testSetupInstallsTheStandaloneExecutable() throws {
         let machine = Machine(answers: ["", "n"], programs: ["codex": "/usr/local/bin/codex"], packages: ["bubblewrap"])
         machine.manager = "pacman"
         machine.users = ["noodled"]
         try FileManager.default.createDirectory(at: paths().configuration.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data("name: Mine\nharnesses:\n  codex: /usr/local/bin/codex\n".utf8).write(to: paths().configuration)
         try ServerSetup(conversation: machine, system: machine, paths: paths()).run()
-        XCTAssertTrue(machine.ran.contains(["install", "-m", "644",
-            paths().running.deletingLastPathComponent().appendingPathComponent("libnoodle-quic.so").path,
-            paths().installed.deletingLastPathComponent().appendingPathComponent("libnoodle-quic.so").path]))
+        XCTAssertTrue(machine.ran.contains(["install", "-m", "755", paths().running.path, paths().installed.path]))
         XCTAssertFalse(machine.ran.contains { $0.contains("libmsquic") || $0.contains("dpkg") })
     }
 
@@ -113,9 +108,6 @@ final class ServerSetupTests: XCTestCase {
             machine.manager = manager
             try FileManager.default.removeItem(at: root)
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-            let download = paths().running.deletingLastPathComponent()
-            try FileManager.default.createDirectory(at: download, withIntermediateDirectories: true)
-            try Data().write(to: download.appendingPathComponent("libnoodle-quic.so"))
             try ServerSetup(conversation: machine, system: machine, paths: paths(), now: Date(timeIntervalSince1970: 0)).run()
             XCTAssertTrue(machine.ran.contains(install + ["bubblewrap"]), "\(manager): \(machine.ran)")
             XCTAssertTrue(machine.ran.contains(install + ["nodejs", "npm"]), "\(manager): \(machine.ran)")

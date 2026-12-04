@@ -39,7 +39,7 @@ Code or Codex. It asks what to call the server, which interface or IP accepts de
 name; writes the configuration; installs the service; signs the server in to each harness; starts
 it; and prints a link and QR code that pair your first device. It asks before every change. Run
 it again on a server already set up and it keeps your configuration, or moves it aside with the
-date in its name if you choose to start over. Keep the downloaded files together when running setup.
+date in its name if you choose to start over.
 
 The rest of this page is what setup does, for doing it by hand, and how to run the server after.
 
@@ -65,17 +65,15 @@ sudo useradd --system --no-create-home --shell /usr/sbin/nologin noodled
 sudo install -d -m 700 -o noodled -g noodled /var/lib/noodled
 sudo install -m 755 noodled /usr/local/bin/
 sudo install -m 755 noodlectl /usr/local/bin/
-sudo install -m 644 libnoodle-quic.so /usr/local/bin/
 sudo install -D -m 644 noodled.yaml /etc/noodled/noodled.yaml
 sudo install -m 644 noodled.service /etc/systemd/system/
 ```
 
-To update, download it again and replace the commands, their companion library and the service, then restart it:
+To update, download it again and replace the commands and the service, then restart it:
 
 ```
 sudo install -m 755 noodled /usr/local/bin/
 sudo install -m 755 noodlectl /usr/local/bin/
-sudo install -m 644 libnoodle-quic.so /usr/local/bin/
 sudo install -m 644 noodled.service /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl restart noodled
 ```

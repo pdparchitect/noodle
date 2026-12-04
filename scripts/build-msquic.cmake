@@ -1,10 +1,7 @@
 # One private QUIC/TLS build for Linux and Windows. Source archives are pinned,
 # OpenSSL is embedded, and a narrow upstream patch enables hybrid key exchange.
-# cmake -DDESTINATION=/path/to/bin [-DARCH=arm64|x86_64] -P scripts/build-msquic.cmake
+# Linux: cmake -P scripts/build-msquic.cmake. Windows passes the executable folder as DESTINATION.
 cmake_minimum_required(VERSION 3.24)
-if(NOT DEFINED DESTINATION)
-    message(FATAL_ERROR "DESTINATION must name the executable's folder")
-endif()
 if(NOT CMAKE_HOST_SYSTEM_NAME MATCHES "^(Linux|Windows)$")
     message(FATAL_ERROR "This dependency is built only for Linux and Windows")
 endif()
@@ -22,6 +19,12 @@ if(NOT ARCH MATCHES "^(arm64|x86_64)$")
 endif()
 
 get_filename_component(root "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
+if(NOT DEFINED DESTINATION)
+    if(CMAKE_HOST_WIN32)
+        message(FATAL_ERROR "DESTINATION must name the executable's folder")
+    endif()
+    set(DESTINATION "${root}/.build/msquic/lib")
+endif()
 get_filename_component(DESTINATION "${DESTINATION}" ABSOLUTE)
 set(msquic_version 2.6.4)
 set(openssl_version 3.5.10)
@@ -43,9 +46,9 @@ if(CMAKE_HOST_WIN32)
     set(library msquic.dll)
     set(built_library "${build}/bin/Release/msquic.dll")
 else()
-    # A distinct name prevents accidental use of an older system MsQuic.
-    set(library libnoodle-quic.so)
-    set(built_library "${build}/bin/Release/libmsquic.so.${msquic_version}")
+    # Swift links this private archive directly into each Linux executable.
+    set(library libnoodle-quic.a)
+    set(built_library "${build}/bin/Release/libmsquic.a")
 endif()
 
 if(NOT EXISTS "${cache}/complete")
@@ -83,7 +86,8 @@ if(NOT EXISTS "${cache}/complete")
         -DQUIC_BUILD_TOOLS=OFF -DQUIC_EMBED_GIT_HASH=OFF)
     if(NOT CMAKE_HOST_WIN32)
         # Keep the download independent of optional libnuma on the build machine.
-        list(APPEND options -DNUMA:FILEPATH=OFF)
+        list(APPEND options -DNUMA:FILEPATH=OFF -DQUIC_BUILD_SHARED=OFF
+             -DQUIC_OPENSSL_SYMBOL_PREFIX=noodle_quic_)
     endif()
     if(CMAKE_HOST_WIN32)
         if(ARCH STREQUAL arm64)

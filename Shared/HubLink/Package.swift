@@ -27,11 +27,12 @@ let package = Package(
                 linkerSettings: [.linkedLibrary("shlwapi", .when(platforms: [.windows])),
                                  .linkedLibrary("iphlpapi", .when(platforms: [.windows])),
                                  .linkedLibrary("ws2_32", .when(platforms: [.windows]))]),
-        /// msquic, loaded when first used, behind the little the link needs: Linux's and Windows's QUIC,
-        /// where Apple platforms use Network.framework. Its headers are vendored in `msquic/`, under their MIT
-        /// licence. scripts/build-msquic.cmake builds the private TLS dependency for both hosts.
+        // Linux links the private archive built by scripts/build-msquic.cmake. Windows loads the
+        // bundled DLL. Apple uses Network.framework. The vendored MsQuic headers are MIT-licensed.
         .target(name: "CNoodleQUIC", exclude: ["msquic/LICENSE"],
-                linkerSettings: [.linkedLibrary("bcrypt", .when(platforms: [.windows]))]),
+                linkerSettings: [.unsafeFlags(["-Xlinker", Context.packageDirectory + "/../../.build/msquic/lib/libnoodle-quic.a"],
+                                              .when(platforms: [.linux])),
+                                 .linkedLibrary("bcrypt", .when(platforms: [.windows]))]),
         .target(name: "HubLink", dependencies: ["HubWire", .product(name: "X509", package: "swift-certificates"),
                                                 .product(name: "Surface", package: "Surface"),
                                                 .product(name: "SurfaceWire", package: "Surface"),
