@@ -29,12 +29,14 @@ public actor ToolConnectionService {
     private var awsRoleKeys: [UUID: [String: ConnectionAWSKey]] = [:]
     /// The app whose sign-ins these are, which a sign-in through an organisation's own client returns to.
     private let bundleIdentifier: String?
-    /// With a credential directory, use the server’s encrypted store and systemd key; otherwise use platform storage.
-    public init(namespace: String, credentialDirectory: URL? = nil,
+    /// With a credential directory, use the encrypted store, with the host's `credentialKey` or else systemd's key;
+    /// otherwise use platform storage.
+    public init(namespace: String, credentialDirectory: URL? = nil, credentialKey: Data? = nil,
                 credentialEnvironment: [String: String] = ProcessInfo.processInfo.environment) {
         if let credentialDirectory {
             do {
-                let storage = try ConnectionFileStorage(directory: credentialDirectory, environment: credentialEnvironment)
+                let storage = try credentialKey.map { try ConnectionFileStorage(directory: credentialDirectory, key: $0) }
+                    ?? ConnectionFileStorage(directory: credentialDirectory, environment: credentialEnvironment)
                 credentials = storage.store(namespace: namespace, kind: "oauth")
                 tokens = storage.store(namespace: namespace, kind: "token")
                 clients = storage.store(namespace: namespace, kind: "client")

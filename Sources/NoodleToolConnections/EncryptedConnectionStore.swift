@@ -65,11 +65,15 @@ struct ConnectionFileStorage: Sendable {
         do { keyDirectory = try WorkspaceMailbox(workspace: URL(fileURLWithPath: path), path: "") }
         catch { throw ToolConnectionServiceError.credentialKeyInvalid }
         guard keyDirectory.contains(Self.keyName) else { throw ToolConnectionServiceError.credentialKeyMissing }
-        do {
-            let bytes = try keyDirectory.read(Self.keyName, limit: 32)
-            guard bytes.count == 32 else { throw ToolConnectionServiceError.credentialKeyInvalid }
-            key = SymmetricKey(data: bytes)
-        } catch { throw ToolConnectionServiceError.credentialKeyInvalid }
+        let bytes: Data
+        do { bytes = try keyDirectory.read(Self.keyName, limit: 32) } catch { throw ToolConnectionServiceError.credentialKeyInvalid }
+        try self.init(directory: directory, key: bytes)
+    }
+
+    /// A raw 256-bit key the host keeps itself, such as the Windows app under DPAPI.
+    init(directory: URL, key bytes: Data) throws {
+        guard bytes.count == 32 else { throw ToolConnectionServiceError.credentialKeyInvalid }
+        key = SymmetricKey(data: bytes)
         do {
             self.directory = try WorkspaceMailbox(workspace: directory.deletingLastPathComponent(),
                                                   path: directory.lastPathComponent, create: true)
