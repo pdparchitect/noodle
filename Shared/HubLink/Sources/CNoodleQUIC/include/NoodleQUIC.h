@@ -25,6 +25,10 @@ typedef struct {
     void (*sent)(void *context, nq_stream *stream, size_t length);
     void (*stream_closed)(void *context, nq_stream *stream);
     void (*connection_closed)(void *context, nq_connection *connection);
+    /// TLS has verified the peer's proof of possession. Zero closes the connection.
+    int (*connected)(void *context, nq_connection *connection);
+    /// Offer the ML-DSA protocol when the application can read and present its certificates.
+    int supports_mldsa;
 } nq_callbacks;
 
 /// Nil, with why in `error`, when msquic is missing or the port cannot be opened. `certificate` and
@@ -53,9 +57,11 @@ typedef int (*nq_verify)(void *context, const uint8_t *certificate, size_t lengt
 /// Connects with the device's certificate and key, as PEM, to a server `verify` accepts, waiting up
 /// to `timeout_ms`. Nil with why in `error`; `answered` says whether the server answered at all.
 nq_client *nq_connect(const char *host, uint16_t port, const char *certificate_pem, const char *key_pem,
-                      nq_verify verify, void *context, int timeout_ms, int *answered, char *error, size_t error_length);
+                      int supports_mldsa, nq_verify verify, void *context, int timeout_ms, int *answered, char *error, size_t error_length);
 /// Whether the connection has ended or is ending, as when it was idle too long or the server closed it.
 int nq_client_is_closed(nq_client *client);
+/// The negotiated TLS key-exchange group (IANA identifier), or zero if unavailable.
+uint16_t nq_client_tls_group(nq_client *client);
 /// Opens a stream and sends `bytes`, finishing the client's side when `finish` is set.
 nq_stream *nq_client_open(nq_client *client, const uint8_t *bytes, size_t length, int finish);
 /// Waits up to `timeout_ms` for bytes: how many came, 0 once the server finished, -1 when the stream

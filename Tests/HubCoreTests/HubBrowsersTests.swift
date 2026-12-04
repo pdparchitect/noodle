@@ -266,7 +266,7 @@ import XCTest
         addTeardownBlock { await MainActor.run { link.stop() } }
         guard case .listening = link.state else { throw XCTSkip("Could not listen: \(link.state)") }
         let device = HubPairing(directory: root.appendingPathComponent("Device"), deviceName: "Mac")
-        await device.join(link.invite(ada).url().absoluteString)
+        await device.join(try link.invite(ada).url().absoluteString)
 
         guard case .browser(let made) = try await device.request(.createBrowser(LinkBrowserDraft(name: "Work"))) else { return XCTFail("not made") }
         guard case .bot(let bot) = try await device.request(.createBot(LinkBotDraft(name: "Alfred", provider: "claude-code"))) else {
@@ -308,7 +308,7 @@ import XCTest
         addTeardownBlock { await MainActor.run { link.stop() } }
         guard case .listening = link.state else { throw XCTSkip("Could not listen: \(link.state)") }
         let device = HubPairing(directory: root.appendingPathComponent("Device"), deviceName: "Mac")
-        await device.join(link.invite(ada).url().absoluteString)
+        await device.join(try link.invite(ada).url().absoluteString)
 
         let made = try await hub.browsers.create(BrowserDraft(name: "Work"), for: ada)
         let bot = try hub.bots.create(LinkBotDraft(name: "Alfred", provider: "claude-code"), for: ada)

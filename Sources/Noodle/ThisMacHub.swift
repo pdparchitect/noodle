@@ -113,7 +113,7 @@ import Observation
                 return try await decide(id, agent, approve)
             }
             self.hub = hub
-            key = hub.link.key.x963.base64EncodedString()
+            key = try? hub.link.key.x963.base64EncodedString()
             await hub.start()
             // A call already ringing here rings on the owner's devices too.
             hub.bots.ringPendingCalls()

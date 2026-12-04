@@ -1,0 +1,83 @@
+"""Exercise the Linux release archives without a compiler, credentials or external network."""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+class QUICPackagingTests(unittest.TestCase):
+    def test_linux_downloads_carry_the_private_transport_and_licenses(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / 'scripts').mkdir()
+            tools = root / 'tools'
+            tools.mkdir()
+            binaries = root / 'bin'
+            binaries.mkdir()
+            for product in ['Server', 'Terminal']:
+                (root / product).mkdir()
+                (root / product / 'VERSION').write_text('1.2.3\n')
+            for name in ['noodled.yaml', 'noodled.service', 'README.md']:
+                (root / 'Server' / name).write_text('fixture\n')
+            for name in ['noodle', 'noodled', 'noodlectl']:
+                path = binaries / name
+                path.write_text(f'#!/bin/sh\necho "USAGE: {name}"\n')
+                path.chmod(0o755)
+            scripts = {
+                'swift': '#!/bin/sh\nfor arg; do if [ "$arg" = --show-bin-path ]; then echo "$FAKE_BIN"; fi; done\n',
+                'strip': '#!/bin/sh\nexit 0\n',
+                # The checks job also runs on macOS. Only ownership options and the
+                # checksum command differ there; archive contents are still packed by tar.
+                'tar': '''#!/usr/bin/env python3
+import os, subprocess, sys
+args = [arg for arg in sys.argv[1:] if not arg.startswith(('--owner=', '--group=', '--numeric-owner'))]
+sys.exit(subprocess.call([os.environ['REAL_TAR'], *args]))
+''',
+                'sha256sum': '''#!/usr/bin/env python3
+import hashlib, pathlib, sys
+for name in sys.argv[1:]:
+    print(hashlib.sha256(pathlib.Path(name).read_bytes()).hexdigest() + '  ' + name)
+''',
+                'cmake': '''#!/bin/sh
+for arg; do
+    case "$arg" in -DDESTINATION=*) destination="${arg#*=}" ;; esac
+done
+mkdir -p "$destination"
+echo private-transport > "$destination/libnoodle-quic.so"
+echo MIT > "$destination/msquic-LICENSE.txt"
+echo Apache-2.0 > "$destination/openssl-LICENSE.txt"
+''',
+            }
+            for name, content in scripts.items():
+                path = tools / name
+                path.write_text(content)
+                path.chmod(0o755)
+            environment = os.environ.copy()
+            environment['PATH'] = str(tools) + os.pathsep + environment['PATH']
+            environment['FAKE_BIN'] = str(binaries)
+            environment['REAL_TAR'] = shutil.which('tar')
+            environment.pop('NOODLE_DEV_HOOKS', None)
+            for product, script, prefix in [
+                ('server', 'package-server-release.sh', 'noodled/'),
+                ('terminal', 'package-terminal-linux-release.sh', ''),
+            ]:
+                with self.subTest(product=product):
+                    shutil.copyfile(ROOT / 'scripts' / script, root / 'scripts' / script)
+                    run = subprocess.run(['bash', str(root / 'scripts' / script)], env=environment,
+                                         text=True, capture_output=True)
+                    self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+                    archive, = (root / 'dist' / f'{product}-1.2.3').glob('*.tar.gz')
+                    with tarfile.open(archive) as packed:
+                        for name in ['libnoodle-quic.so', 'msquic-LICENSE.txt', 'openssl-LICENSE.txt']:
+                            self.assertIn(prefix + name, packed.getnames())
+                        self.assertEqual(packed.extractfile(prefix + 'libnoodle-quic.so').read(),
+                                         b'private-transport\n')
+
+
+if __name__ == '__main__':
+    unittest.main()

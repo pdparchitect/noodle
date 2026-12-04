@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- The Hub reports an unreadable pairing identity at startup and keeps its listener closed until the identity is restored.
+
 ## [0.65.2] - 2026-12-03
 
 ### Changed

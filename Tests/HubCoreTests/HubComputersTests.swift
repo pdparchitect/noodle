@@ -331,7 +331,7 @@ import XCTest
         addTeardownBlock { await MainActor.run { link.stop() } }
         guard case .listening = link.state else { throw XCTSkip("Could not listen: \(link.state)") }
         let device = HubPairing(directory: root.appendingPathComponent("Device"), deviceName: "Mac")
-        await device.join(link.invite(f.ada).url().absoluteString)
+        await device.join(try link.invite(f.ada).url().absoluteString)
 
         let made = try await f.hub.computers.create(ComputerDraft(template: "ubuntu", name: "Workbench"), for: f.ada)
         let bot = try f.hub.bots.create(LinkBotDraft(name: "Alfred", provider: "claude-code"), for: f.ada)

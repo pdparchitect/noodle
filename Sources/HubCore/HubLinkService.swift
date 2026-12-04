@@ -49,7 +49,7 @@ import ProductIdentity
     public private(set) var router = RouterState.off
     /// Bumped whenever an interface comes or goes or a Tailscale name turns up, so views reading the endpoints draw them again.
     private var networkChanges = 0
-    public let key: LinkPublicKey
+    public var key: LinkPublicKey { get throws { try identity.get().publicKey } }
     /// What devices call this Hub: the owner's own name for it, or else the Mac's.
     public var hubName: String { customName.isEmpty ? macName : customName }
     /// The Mac's name, which the Hub goes by until the owner names it.
@@ -67,7 +67,7 @@ import ProductIdentity
     @ObservationIgnored public var hubSharing: ((UUID) async throws -> [LinkHubSharing])?
     /// On the owner's own Mac: shares one of its bots with exactly these people on one of those Hubs.
     @ObservationIgnored public var shareOnHub: ((UUID, String, [UUID]) async throws -> [LinkHubSharing])?
-    @ObservationIgnored private let identity: LinkIdentity
+    @ObservationIgnored private let identity: Result<LinkIdentity, LinkError>
     @ObservationIgnored private let directory: URL
     @ObservationIgnored let access: HubAccess
     @ObservationIgnored private let profiles: HarnessProfilesController
@@ -155,11 +155,15 @@ import ProductIdentity
         self.pushes = pushes
         self.pushDelay = pushDelay
         if pushes == nil { Self.pushLog.notice("Devices away are not notified: this build is not signed for iCloud") }
-        // A Hub that cannot keep its key cannot be paired with; a fresh key each launch would say so loudly.
-        identity = (try? LinkIdentity.loadOrCreate(at: directory.appendingPathComponent("hub.key"))) ?? LinkIdentity()
-        key = identity.publicKey
-        let signer = identity.privateKey
-        callPusher = callPushes.map { CallPusher(key: signer, transport: $0, now: now, log: callPushLog) }
+        let identityFile = directory.appendingPathComponent("hub.key")
+        identity = Result { try LinkIdentity.loadOrCreate(at: identityFile) }.mapError {
+            LinkError("Could not load the Hub identity at \(identityFile.path) and its authentication key. \($0.localizedDescription)")
+        }
+        if let signer = try? identity.get().privateKey, let callPushes {
+            callPusher = CallPusher(key: signer, transport: callPushes, now: now, log: callPushLog)
+        } else {
+            callPusher = nil
+        }
         let settings = try? JSONDecoder().decode(Settings.self, from: Data(contentsOf: directory.appendingPathComponent("link.json")))
         manualAddress = settings?.manualAddress ?? ""
         opensRouterPort = settings?.opensRouterPort ?? true
@@ -197,6 +201,7 @@ import ProductIdentity
         state = .starting
         for user in access.users { pushedApprovals[user.id] = bots?.pendingApprovalIDs(of: user.id) ?? [] }
         do {
+            let identity = try identity.get()
             let policy = networkPolicy ?? LinkNetwork(bindings: [.init(interface: "all", port: port)])
             let bindings = try policy.resolve(interfaces: interfaces())
             let server = LinkListenerSet(identity: identity, bindings: bindings, listen: listen, admits: gate.admits) { [weak self] key, request in
@@ -268,7 +273,8 @@ import ProductIdentity
         return access.users.filter { ids.contains($0.id) }
     }
 
-    public func invite(_ user: HubUser) -> LinkInvitation {
+    public func invite(_ user: HubUser) throws -> LinkInvitation {
+        let key = try self.key
         // Only the invitation carries the private half; the Hub keeps the public one to let it in.
         let join = LinkIdentity()
         let expires = now().addingTimeInterval(LinkInvitation.lifetime)
@@ -470,6 +476,7 @@ import ProductIdentity
             invitation.value.expires > now() && access.users.contains { $0.id == invitation.value.user && !$0.isSuspended }
         }
         let devices = access.devices.filter { access.user(for: $0)?.isSuspended == false }
+        (try? identity.get())?.peerTrust.setTemporaryPeers(Set(invitations.keys))
         gate.update(keys: Set(devices.map(\.key)), invitations: invitations.mapValues(\.expires))
         server?.disconnectRefused()
     }
@@ -704,7 +711,7 @@ import ProductIdentity
             return try logged(request, from: key) {
                 let user = try user(key)
                 guard user.canPairDevices else { throw LinkError("You cannot pair devices with \(hubName). Ask whoever keeps it.") }
-                return .invitation(invite(user))
+                return .invitation(try invite(user))
             }
         case .users:
             return try logged(request, from: key) { .users(try admin(key).users()) }
@@ -728,7 +735,7 @@ import ProductIdentity
                 return .done
             }
         case .inviteUser(let id):
-            return try logged(request, from: key) { .invitation(invite(try admin(key).managedUser(id))) }
+            return try logged(request, from: key) { .invitation(try invite(admin(key).managedUser(id))) }
         case .subscribe:
             throw LinkError("Subscriptions open a stream.")
         case .bots:

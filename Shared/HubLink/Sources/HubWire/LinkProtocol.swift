@@ -2302,8 +2302,8 @@ public struct LinkInvitation: Codable, Equatable, Sendable {
     }
 
     /// What the joining device connects as, until it has paired its own key.
-    public func joinIdentity() throws -> LinkIdentity {
-        LinkIdentity(privateKey: try P256.Signing.PrivateKey(rawRepresentation: joinKey))
+    public func joinIdentity(peerTrust: LinkPeerTrust = LinkPeerTrust()) throws -> LinkIdentity {
+        LinkIdentity(privateKey: try P256.Signing.PrivateKey(rawRepresentation: joinKey), peerTrust: peerTrust)
     }
 
     /// A link Noodle opens, which is also what the QR code holds.

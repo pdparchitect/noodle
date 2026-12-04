@@ -35,14 +35,14 @@ import XCTest
         let ada = try hub.access.addUser(named: "Ada")
         let folder = root.appendingPathComponent("Noodle/Hubs/one")
         let mac = HubPairing(directory: folder, deviceName: "Mac")
-        await mac.join(link.invite(ada).url().absoluteString)
+        await mac.join(try link.invite(ada).url().absoluteString)
         XCTAssertNil(mac.error)
         let local = WorkspaceRepository(rootURL: root.appendingPathComponent("Noodle"))
         try local.prepare()
         let alfred = try local.createAgent(named: "Alfred", harnessIdentifier: "codex", publicDescription: "A butler.").agent
         let grace = try hub.access.addUser(named: "Grace")
         let phone = HubPairing(directory: root.appendingPathComponent("Grace"), deviceName: "Grace")
-        await phone.join(link.invite(grace).url().absoluteString)
+        await phone.join(try link.invite(grace).url().absoluteString)
         XCTAssertNil(phone.error)
         return Fixture(hub: hub, link: link, mac: mac, local: local, folder: folder, alfred: alfred, grace: grace, gracesPhone: phone)
     }
@@ -427,10 +427,10 @@ import XCTest
         guard case .listening = link.state else { throw XCTSkip("Could not listen: \(link.state)") }
         let folder = root.appendingPathComponent("Noodle/Hubs/two")
         let mac = HubPairing(directory: folder, deviceName: "Mac")
-        await mac.join(link.invite(try other.access.addUser(named: "Ada")).url().absoluteString)
+        await mac.join(try link.invite(other.access.addUser(named: "Ada")).url().absoluteString)
         let bea = try other.access.addUser(named: "Bea")
         let beasPhone = HubPairing(directory: root.appendingPathComponent("Bea"), deviceName: "Bea")
-        await beasPhone.join(link.invite(bea).url().absoluteString)
+        await beasPhone.join(try link.invite(bea).url().absoluteString)
         XCTAssertNil(beasPhone.error)
         return SecondHub(hub: other, link: link, mac: mac, folder: folder, bea: bea, beasPhone: beasPhone)
     }

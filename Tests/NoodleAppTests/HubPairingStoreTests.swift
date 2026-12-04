@@ -562,7 +562,7 @@ final class HubHarnessChoiceTests: XCTestCase {
         addTeardownBlock { await MainActor.run { link.stop() } }
         guard case .listening = link.state else { throw XCTSkip("Could not listen: \(link.state)") }
         let ada = try studio.access.addUser(named: "Ada"), grace = try studio.access.addUser(named: "Grace")
-        await f.store.joinHub(link.invite(ada).url().absoluteString)
+        await f.store.joinHub(try link.invite(ada).url().absoluteString)
         let joined = try XCTUnwrap(f.store.hubMirrors.first)
         XCTAssertEqual(joined.pairing.status?.canShareBots, true)
 
@@ -574,7 +574,7 @@ final class HubHarnessChoiceTests: XCTestCase {
         let personal = try XCTUnwrap(f.store.thisMac.hub)
         guard case .listening = personal.link.state else { throw XCTSkip("Could not listen: \(personal.link.state)") }
         let phone = HubPairing(directory: root.appendingPathComponent("Phone"), deviceName: "iPhone")
-        await phone.join(personal.link.invite(personal.owner).url().absoluteString)
+        await phone.join(try personal.link.invite(personal.owner).url().absoluteString)
         XCTAssertNil(phone.error)
 
         guard case .hubSharing(let listed) = try await phone.request(.hubSharing(botID: f.a.id)) else { return XCTFail("no answer") }
@@ -614,7 +614,7 @@ final class HubHarnessChoiceTests: XCTestCase {
         studio.access.set(HubHarness(provider: .claudeCode, profile: nil), included: true, in: plan)
         let ada = try studio.access.addUser(named: "Ada")
         studio.access.move(ada, to: plan)
-        await f.store.joinHub(link.invite(ada).url().absoluteString)
+        await f.store.joinHub(try link.invite(ada).url().absoluteString)
         let mirror = try XCTUnwrap(f.store.hubMirrors.first)
         let standIn = try await mirror.createBot(LinkBotDraft(name: "Jeeves", provider: "claude-code"))
         let local = try XCTUnwrap(try f.repository.loadConversations().first { $0.participantIDs == [standIn.id] })
@@ -660,7 +660,7 @@ final class HubHarnessChoiceTests: XCTestCase {
         studio.access.set(HubHarness(provider: .claudeCode, profile: nil), included: true, in: plan)
         let ada = try studio.access.addUser(named: "Ada")
         studio.access.move(ada, to: plan)
-        await f.store.joinHub(link.invite(ada).url().absoluteString)
+        await f.store.joinHub(try link.invite(ada).url().absoluteString)
         let mirror = try XCTUnwrap(f.store.hubMirrors.first)
         await mirror.sync()
         let jeeves = try await mirror.createBot(LinkBotDraft(name: "Jeeves", provider: "claude-code"))

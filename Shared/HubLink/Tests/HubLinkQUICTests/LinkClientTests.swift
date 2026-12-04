@@ -39,6 +39,100 @@ final class LinkClientTests: XCTestCase {
         try await LinkClient.exchange(request, identity: device, hubKey: hubKey ?? hub.publicKey, endpoints: endpoints, timeout: timeout)
     }
 
+    func testCertificateChoiceHonorsTheOlderApplicationInEitherRole() async throws {
+        for legacyClient in [true, false] {
+            let client = legacyClient ? LinkIdentity(postQuantumPrivateKey: nil) : LinkIdentity()
+            let server = legacyClient ? LinkIdentity() : LinkIdentity(postQuantumPrivateKey: nil)
+            let listener = try QUICListener.listen(certificates: folder)(server, 0, { $0 == client.publicKey },
+                                                                        { _, bytes in .response(bytes) })
+            try await listener.start()
+            defer { listener.stop() }
+            let reply = try await LinkClient.exchange(Data([7]), identity: client, hubKey: server.publicKey,
+                endpoints: [LinkEndpoint(host: "127.0.0.1", port: try XCTUnwrap(listener.port))])
+            XCTAssertEqual(reply.response, Data([7]))
+            // A legacy application can parse only a classical leaf even on a PQ-capable TLS stack.
+            XCTAssertTrue(client.peerTrust.allows(server.publicKey, postQuantumKey: nil))
+            XCTAssertTrue(server.peerTrust.allows(client.publicKey, postQuantumKey: nil))
+        }
+    }
+
+    func testBothPeersPinTheTLSAuthenticationKeyAfterAnExchange() async throws {
+        let endpoint = try await listen { _, request in .response(request) }
+        let reply = try await exchange(Data("paired".utf8), endpoints: [endpoint])
+        XCTAssertEqual(reply.response, Data("paired".utf8))
+        XCTAssertFalse(device.peerTrust.allows(hub.publicKey, postQuantumKey: nil))
+        XCTAssertFalse(hub.peerTrust.allows(device.publicKey, postQuantumKey: nil))
+        XCTAssertTrue(device.peerTrust.allows(hub.publicKey, postQuantumKey: hub.postQuantumPrivateKey?.publicKey.rawRepresentation))
+        XCTAssertTrue(hub.peerTrust.allows(device.publicKey, postQuantumKey: device.postQuantumPrivateKey?.publicKey.rawRepresentation))
+    }
+
+    func testLegacyHubCanUpgradeButCannotRevertOrReplaceItsPinnedKey() async throws {
+        let asked = Asked()
+        func endpoint(for identity: LinkIdentity) async throws -> LinkEndpoint {
+            let listener = try QUICListener.listen(certificates: folder.appendingPathComponent(UUID().uuidString))(
+                identity, 0, { _ in true }, { _, bytes in asked.record(bytes); return .response(bytes) })
+            try await listener.start()
+            addTeardownBlock { listener.stop() }
+            return LinkEndpoint(host: "127.0.0.1", port: try XCTUnwrap(listener.port))
+        }
+        let legacy = try await endpoint(for: LinkIdentity(privateKey: hub.privateKey, postQuantumPrivateKey: nil))
+        let modern = try await endpoint(for: hub)
+        let replacement = try await endpoint(for: LinkIdentity(privateKey: hub.privateKey))
+        let first = try await exchange(Data([1]), endpoints: [legacy])
+        XCTAssertEqual(first.response, Data([1]))
+        LinkClient.dropConnection(identity: device, hubKey: hub.publicKey)
+        let upgraded = try await exchange(Data([2]), endpoints: [modern])
+        XCTAssertEqual(upgraded.response, Data([2]))
+        LinkClient.dropConnection(identity: device, hubKey: hub.publicKey)
+        for rejected in [legacy, replacement] {
+            do {
+                _ = try await exchange(Data([3]), endpoints: [rejected])
+                XCTFail("A pinned Hub changed its authentication key")
+            } catch is LinkError {}
+        }
+        XCTAssertEqual(asked.all, [Data([1]), Data([2])])
+    }
+
+    func testHubRejectsClassicalAndReplacementDeviceKeysAfterUpgrade() async throws {
+        let asked = Asked()
+        let endpoint = try await listen { _, bytes in asked.record(bytes); return .response(bytes) }
+        let legacy = LinkIdentity(privateKey: device.privateKey, postQuantumPrivateKey: nil)
+        func send(_ byte: UInt8, as identity: LinkIdentity) async throws {
+            LinkClient.dropConnection(identity: identity, hubKey: hub.publicKey)
+            _ = try await LinkClient.exchange(Data([byte]), identity: identity, hubKey: hub.publicKey,
+                                              endpoints: [endpoint], timeout: .seconds(5))
+        }
+        try await send(1, as: legacy)
+        try await send(2, as: device)
+        for rejected in [legacy, LinkIdentity(privateKey: device.privateKey)] {
+            do {
+                try await send(3, as: rejected)
+                XCTFail("A device changed its pinned authentication key")
+            } catch {}
+        }
+        XCTAssertEqual(asked.all, [Data([1]), Data([2])])
+    }
+
+    func testCachedLegacyConnectionCannotBypassANewerPin() async throws {
+        let legacyHub = LinkIdentity(privateKey: hub.privateKey, postQuantumPrivateKey: nil)
+        let asked = Asked()
+        let listener = try QUICListener.listen(certificates: folder)(legacyHub, 0, { _ in true }, { _, bytes in
+            asked.record(bytes)
+            return .response(bytes)
+        })
+        try await listener.start()
+        addTeardownBlock { listener.stop() }
+        let endpoint = LinkEndpoint(host: "127.0.0.1", port: try XCTUnwrap(listener.port))
+        _ = try await exchange(Data([1]), endpoints: [endpoint])
+        // A second process or a dedicated connection authenticated the upgraded Hub.
+        try device.peerTrust.commit(hub.publicKey, postQuantumKey: hub.postQuantumPrivateKey?.publicKey.rawRepresentation)
+        do {
+            _ = try await exchange(Data([2]), endpoints: [endpoint])
+            XCTFail("The cached classical connection bypassed the pin")
+        } catch is LinkError {}
+        XCTAssertEqual(asked.all, [Data([1])])
+    }
+
     func testARequestIsAnsweredByThePinnedHub() async throws {
         let hub = try await listen { key, request in .response(Data("\(key.x963.count):".utf8) + request) }
         let (response, endpoint) = try await exchange(Data("hello".utf8), endpoints: [hub])

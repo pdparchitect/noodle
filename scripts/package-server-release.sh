@@ -28,6 +28,7 @@ install -m 755 "$binary" "$stage/noodled/noodled"
 strip "$stage/noodled/noodled"
 install -m 755 "$(dirname "$binary")/noodlectl" "$stage/noodled/noodlectl"
 strip "$stage/noodled/noodlectl"
+cmake -DDESTINATION="$stage/noodled" -DARCH="$arch" -P "$root/scripts/build-msquic.cmake"
 install -m 644 "$root/Server/noodled.yaml" "$root/Server/noodled.service" "$root/Server/README.md" "$stage/noodled/"
 
 out="$root/dist/server-$version"

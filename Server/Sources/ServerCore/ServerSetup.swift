@@ -31,8 +31,6 @@ public protocol SetupSystem {
     /// Why bubblewrap cannot make a bot's sandbox here, or nil.
     func sandboxProblem() -> String?
     func hostName() -> String
-    /// `/etc/os-release`, for which of Microsoft's packages to use.
-    func releaseInfo() -> String
     /// Waits for the server to answer on its socket after starting.
     func waitForServer(_ socket: URL) -> Bool
 }
@@ -155,35 +153,7 @@ public struct ServerSetup {
             }
             try runOrFail(manager.installs + ["bubblewrap"])
         }
-        if !system.hasPackage("libmsquic") {
-            // Microsoft's packages carry msquic for Ubuntu and Debian, which setup installs from; elsewhere it says where.
-            guard system.program("apt-get") != nil, let packages = microsoftPackages() else {
-                throw SetupError("Noodle Server needs msquic, which devices connect to it through. Install it from "
-                                 + (system.program("pacman") != nil ? "the msquic package in the AUR"
-                                    : "Microsoft's packages for this distribution, or build it from Microsoft's source")
-                                 + ", then run setup again.")
-            }
-            guard conversation.confirm("Devices connect to Noodle Server through msquic, from Microsoft's packages. Install msquic?", default: true) else {
-                throw SetupError("Noodle Server needs msquic. Its README shows how to install it from Microsoft's packages.")
-            }
-            try runOrFail(["apt-get", "install", "-y", "curl", "ca-certificates"])
-            try runOrFail(["curl", "-fsSL", packages, "-o", "/tmp/microsoft.deb"])
-            try runOrFail(["dpkg", "-i", "/tmp/microsoft.deb"])
-            try runOrFail(["apt-get", "update"])
-            try runOrFail(["apt-get", "install", "-y", "libmsquic"])
-        }
         if let problem = system.sandboxProblem() { throw SetupError(problem) }
-    }
-
-    /// Microsoft's package list for this system, which carries msquic.
-    private func microsoftPackages() -> String? {
-        var fields: [String: String] = [:]
-        for line in system.releaseInfo().split(separator: "\n") {
-            let parts = line.split(separator: "=", maxSplits: 1).map(String.init)
-            if parts.count == 2 { fields[parts[0]] = parts[1].trimmingCharacters(in: CharacterSet(charactersIn: "\"")) }
-        }
-        guard let id = fields["ID"], ["ubuntu", "debian"].contains(id), let version = fields["VERSION_ID"] else { return nil }
-        return "https://packages.microsoft.com/config/\(id)/\(version)/packages-microsoft-prod.deb"
     }
 
     // MARK: The file
@@ -285,6 +255,14 @@ public struct ServerSetup {
 
     private func install(_ configuration: ServerConfiguration) throws {
         if paths.running.standardizedFileURL != paths.installed.standardizedFileURL {
+            // The transport has the same owner and destination as the executable. Keeping it beside
+            // noodled prevents a distribution's unrelated MsQuic build changing the TLS policy.
+            let library = paths.running.deletingLastPathComponent().appendingPathComponent("libnoodle-quic.so")
+            guard FileManager.default.fileExists(atPath: library.path) else {
+                throw SetupError("Keep Noodle Server's downloaded files together and run setup again.")
+            }
+            try runOrFail(["install", "-m", "644", library.path,
+                           paths.installed.deletingLastPathComponent().appendingPathComponent(library.lastPathComponent).path])
             try runOrFail(["install", "-m", "755", paths.running.path, paths.installed.path])
             // The admin's noodlectl, which the download carries beside noodled.
             let tool = paths.running.deletingLastPathComponent().appendingPathComponent("noodlectl")
@@ -389,9 +367,6 @@ public struct LiveSetupSystem: SetupSystem {
     public func hasPackage(_ name: String) -> Bool {
         switch name {
         case "bubblewrap": return program("bwrap") != nil
-        case "libmsquic":
-            return ["/usr/lib/x86_64-linux-gnu", "/usr/lib/aarch64-linux-gnu", "/usr/lib64", "/usr/lib", "/usr/local/lib"]
-                .contains { FileManager.default.fileExists(atPath: "\($0)/libmsquic.so.2") }
         default: return false
         }
     }
@@ -418,8 +393,6 @@ public struct LiveSetupSystem: SetupSystem {
     public func hostName() -> String {
         String(ProcessInfo.processInfo.hostName.split(separator: ".").first ?? "Noodle Server")
     }
-
-    public func releaseInfo() -> String { (try? String(contentsOfFile: "/etc/os-release", encoding: .utf8)) ?? "" }
 
     public func waitForServer(_ socket: URL) -> Bool {
         for _ in 0..<60 {

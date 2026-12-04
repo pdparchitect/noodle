@@ -34,7 +34,7 @@ import XCTest
         hub.access.move(ada, to: family)
 
         let pairing = HubPairing(directory: device, deviceName: "Ada’s MacBook")
-        await pairing.join(link.invite(ada).url().absoluteString)
+        await pairing.join(try link.invite(ada).url().absoluteString)
 
         XCTAssertNil(pairing.error)
         XCTAssertEqual(pairing.status?.hubName, "Mac mini")
@@ -50,7 +50,7 @@ import XCTest
     func testThePairedDeviceIsRecognisedByItsKeyAfterARelaunch() async throws {
         let (hub, link, device) = try await fixture()
         let ada = try hub.access.addUser(named: "Ada")
-        await HubPairing(directory: device, deviceName: "Mac").join(link.invite(ada).url().absoluteString)
+        await HubPairing(directory: device, deviceName: "Mac").join(try link.invite(ada).url().absoluteString)
 
         let family = try hub.access.addPlan(named: "Family")
         hub.access.set(HubHarness(provider: .claudeCode, profile: nil), included: true, in: family)
@@ -68,7 +68,7 @@ import XCTest
     func testARenamedHubIsKnownByItsNameOnPairedDevicesUntilItGoesBackToTheMacs() async throws {
         let (hub, link, device) = try await fixture()
         let pairing = HubPairing(directory: device, deviceName: "Mac")
-        await pairing.join(link.invite(try hub.access.addUser(named: "Ada")).url().absoluteString)
+        await pairing.join(try link.invite(hub.access.addUser(named: "Ada")).url().absoluteString)
 
         link.customName = "  Family Hub "
         XCTAssertEqual(link.hubName, "Family Hub")
@@ -85,7 +85,7 @@ import XCTest
 
     func testAnInvitationWorksOnce() async throws {
         let (hub, link, device) = try await fixture()
-        let invitation = link.invite(try hub.access.addUser(named: "Ada")).url().absoluteString
+        let invitation = try link.invite(hub.access.addUser(named: "Ada")).url().absoluteString
         await HubPairing(directory: device, deviceName: "One").join(invitation)
         let second = HubPairing(directory: device.appendingPathExtension("2"), deviceName: "Two")
         await second.join(invitation)
@@ -96,7 +96,7 @@ import XCTest
 
     func testExpiredInvitationsAreRefusedByTheHub() async throws {
         let (hub, link, device) = try await fixture()
-        let invitation = link.invite(try hub.access.addUser(named: "Ada"))
+        let invitation = try link.invite(hub.access.addUser(named: "Ada"))
         // Let the Hub take in the new user first: it refreshes its gate then, which would drop the invitation once expired.
         try await Task.sleep(for: .milliseconds(200))
         clock = clock.addingTimeInterval(LinkInvitation.lifetime + 1)
@@ -113,12 +113,12 @@ import XCTest
         let (hub, link, device) = try await fixture()
         let ada = try hub.access.addUser(named: "Ada")
         let pairing = HubPairing(directory: device, deviceName: "Mac")
-        await pairing.join(link.invite(ada).url().absoluteString)
+        await pairing.join(try link.invite(ada).url().absoluteString)
         hub.access.remove(try XCTUnwrap(hub.access.devices.first))
         await pairing.refresh()
         XCTAssertNotNil(pairing.error)
 
-        await pairing.join(link.invite(ada).url().absoluteString)
+        await pairing.join(try link.invite(ada).url().absoluteString)
         XCTAssertNil(pairing.error)
         hub.access.remove(ada)
         XCTAssertTrue(hub.access.devices.isEmpty)
@@ -129,7 +129,7 @@ import XCTest
     /// Only paired devices finish the handshake, so the Hub reads nothing a stranger sends.
     func testStrangersAreRefusedBeforeTheHubReadsAnything() async throws {
         let (hub, link, device) = try await fixture()
-        await HubPairing(directory: device, deviceName: "Mac").join(link.invite(try hub.access.addUser(named: "Ada")).url().absoluteString)
+        await HubPairing(directory: device, deviceName: "Mac").join(try link.invite(hub.access.addUser(named: "Ada")).url().absoluteString)
         do {
             _ = try await LinkClient.exchange(try LinkProtocol.encode(.status), identity: LinkIdentity(), hubKey: link.key,
                                               endpoints: link.endpoints, timeout: .seconds(5))
@@ -140,7 +140,7 @@ import XCTest
     /// An open invitation lets in only whoever holds it: the joining device presents the invitation's own key.
     func testStrangersAreRefusedEvenWhileAnInvitationIsOpen() async throws {
         let (hub, link, _) = try await fixture()
-        _ = link.invite(try hub.access.addUser(named: "Ada"))
+        _ = try link.invite(hub.access.addUser(named: "Ada"))
         do {
             _ = try await LinkClient.exchange(try LinkProtocol.encode(.status), identity: LinkIdentity(), hubKey: link.key,
                                               endpoints: link.endpoints, timeout: .seconds(5))
@@ -152,7 +152,7 @@ import XCTest
     func testAnInvitationCannotPairSomeoneElsesKey() async throws {
         let (hub, link, device) = try await fixture()
         let ada = try hub.access.addUser(named: "Ada"), grace = try hub.access.addUser(named: "Grace")
-        await HubPairing(directory: device, deviceName: "Ada’s Mac").join(link.invite(ada).url().absoluteString)
+        await HubPairing(directory: device, deviceName: "Ada’s Mac").join(try link.invite(ada).url().absoluteString)
         let victim = try XCTUnwrap(hub.access.devices.first)
 
         let join = try link.invite(grace).joinIdentity()
@@ -172,7 +172,7 @@ import XCTest
     /// The invitation's key only joins; it reaches nothing a paired device does.
     func testAnInvitationsKeyOnlyJoins() async throws {
         let (hub, link, _) = try await fixture()
-        let join = try link.invite(try hub.access.addUser(named: "Ada")).joinIdentity()
+        let join = try link.invite(hub.access.addUser(named: "Ada")).joinIdentity()
         let (answer, _) = try await LinkClient.exchange(try LinkProtocol.encode(.status), identity: join, hubKey: link.key,
                                                         endpoints: link.endpoints, timeout: .seconds(5))
         XCTAssertEqual(try LinkProtocol.decodeResponse(answer), .failure("This device is not paired with Mac mini."))
@@ -182,7 +182,7 @@ import XCTest
     func testRemovingADeviceEndsItsOpenStream() async throws {
         let (hub, link, device) = try await fixture()
         let pairing = HubPairing(directory: device, deviceName: "Mac")
-        await pairing.join(link.invite(try hub.access.addUser(named: "Ada")).url().absoluteString)
+        await pairing.join(try link.invite(hub.access.addUser(named: "Ada")).url().absoluteString)
         let paired = try XCTUnwrap(hub.access.devices.first)
         let events = try await pairing.subscribe()
         // Past the presence window, the device counts as connected only once its stream is registered.
@@ -204,7 +204,7 @@ import XCTest
     func testASubscriptionIsHeardFromTheMomentItReturns() async throws {
         let (hub, link, device) = try await fixture()
         let pairing = HubPairing(directory: device, deviceName: "Mac")
-        await pairing.join(link.invite(try hub.access.addUser(named: "Ada")).url().absoluteString)
+        await pairing.join(try link.invite(hub.access.addUser(named: "Ada")).url().absoluteString)
         let paired = try XCTUnwrap(hub.access.devices.first)
         clock = clock.addingTimeInterval(HubLinkService.presenceWindow + 1)
         _ = try await pairing.subscribe()
@@ -214,9 +214,9 @@ import XCTest
     func testInvitationsCarryTheManualAddressAndTheKey() async throws {
         let (hub, link, _) = try await fixture()
         link.manualAddress = "hub.example.com:4000"
-        let invitation = link.invite(try hub.access.addUser(named: "Ada"))
+        let invitation = try link.invite(hub.access.addUser(named: "Ada"))
         XCTAssertEqual(invitation.endpoints.last, LinkEndpoint(host: "hub.example.com", port: 4000))
-        XCTAssertEqual(invitation.hubKey, link.key)
+        XCTAssertEqual(invitation.hubKey, try link.key)
         XCTAssertEqual(invitation.expires, clock.addingTimeInterval(LinkInvitation.lifetime))
     }
 
@@ -230,7 +230,7 @@ import XCTest
                                   access: hub.access, profiles: hub.harnessProfiles, port: 0)
         await link.start()
         addTeardownBlock { await MainActor.run { link.stop() } }
-        let invitation = link.invite(try hub.access.addUser(named: "Ada"))
+        let invitation = try link.invite(hub.access.addUser(named: "Ada"))
         XCTAssertFalse(invitation.endpoints.contains { ["127.0.0.1", "::1", "localhost"].contains($0.host) })
 
         let pairing = HubPairing(directory: root.appendingPathComponent("Device"), deviceName: "Mac")
@@ -254,7 +254,7 @@ import XCTest
         let ada = try hub.access.addUser(named: "Ada")
         _ = try hub.access.addUser(named: "Grace")
         let pairing = HubPairing(directory: device, deviceName: "Mac")
-        await pairing.join(link.invite(ada).url().absoluteString)
+        await pairing.join(try link.invite(ada).url().absoluteString)
         XCTAssertEqual(link.connectedDevices.map(\.name), ["Mac"])
         XCTAssertEqual(link.connectedUsers.map(\.name), ["Ada"])
 
@@ -269,7 +269,7 @@ import XCTest
         _ = try hub.access.addUser(named: "Bea")
         let ada = try hub.access.addUser(named: "Ada")
         let phone = HubPairing(directory: device, deviceName: "Ada’s iPhone")
-        await phone.join(link.invite(ada).url().absoluteString)
+        await phone.join(try link.invite(ada).url().absoluteString)
         XCTAssertEqual(phone.status?.canPairDevices, true)
 
         let invitation = try await phone.invite()
@@ -294,16 +294,16 @@ import XCTest
         let (home, homeLink, device) = try await fixture()
         let (friend, friendLink, _) = try await fixture()
         let hubs = HubMemberships(directory: device, deviceName: "Mac")
-        await hubs.join(homeLink.invite(try home.access.addUser(named: "Ada")).url().absoluteString)
-        await hubs.join(friendLink.invite(try friend.access.addUser(named: "Ada")).url().absoluteString)
+        await hubs.join(try homeLink.invite(home.access.addUser(named: "Ada")).url().absoluteString)
+        await hubs.join(try friendLink.invite(friend.access.addUser(named: "Ada")).url().absoluteString)
         XCTAssertNil(hubs.joinError)
-        XCTAssertEqual(hubs.hubs.map(\.hub?.key), [homeLink.key, friendLink.key])
+        XCTAssertEqual(hubs.hubs.map(\.hub?.key), [try homeLink.key, try friendLink.key])
         // Each Hub sees its own key for this device, so Hubs cannot tell they share it.
         XCTAssertNotEqual(home.access.devices.first?.key, friend.access.devices.first?.key)
 
         hubs.leave(hubs.hubs[0])
         let relaunched = HubMemberships(directory: device, deviceName: "Mac")
-        XCTAssertEqual(relaunched.hubs.map(\.hub?.key), [friendLink.key])
+        XCTAssertEqual(relaunched.hubs.map(\.hub?.key), [try friendLink.key])
         await relaunched.hubs[0].refresh()
         XCTAssertNil(relaunched.hubs[0].error)
     }
@@ -312,7 +312,7 @@ import XCTest
     func testLeavingTellsTheHub() async throws {
         let (hub, link, device) = try await fixture()
         let hubs = HubMemberships(directory: device, deviceName: "Mac")
-        await hubs.join(link.invite(try hub.access.addUser(named: "Ada")).url().absoluteString)
+        await hubs.join(try link.invite(hub.access.addUser(named: "Ada")).url().absoluteString)
         XCTAssertEqual(hub.access.devices.count, 1)
         hubs.leave(hubs.hubs[0])
         XCTAssertTrue(hubs.hubs.isEmpty)
@@ -331,7 +331,7 @@ import XCTest
         let (hub, link, device) = try await fixture()
         guard case .listening(let port) = link.state else { return XCTFail("not listening") }
         let hubs = HubMemberships(directory: device, deviceName: "Mac")
-        await hubs.join(link.invite(try hub.access.addUser(named: "Ada")).url().absoluteString)
+        await hubs.join(try link.invite(hub.access.addUser(named: "Ada")).url().absoluteString)
         link.stop()
         hubs.leave(hubs.hubs[0])
         XCTAssertTrue(hubs.hubs.isEmpty)
@@ -393,7 +393,7 @@ import XCTest
     /// Only a paired device can leave, and only as itself.
     func testOnlyAPairedDeviceLeaves() async throws {
         let (hub, link, _) = try await fixture()
-        let join = try link.invite(try hub.access.addUser(named: "Ada")).joinIdentity()
+        let join = try link.invite(hub.access.addUser(named: "Ada")).joinIdentity()
         let (answer, _) = try await LinkClient.exchange(try LinkProtocol.encode(.leave), identity: join, hubKey: link.key,
                                                         endpoints: link.endpoints, timeout: .seconds(5))
         XCTAssertEqual(try LinkProtocol.decodeResponse(answer), .failure("This device is not paired with Mac mini."))
@@ -404,15 +404,15 @@ import XCTest
         let (hub, link, device) = try await fixture()
         let ada = try hub.access.addUser(named: "Ada")
         let hubs = HubMemberships(directory: device, deviceName: "Mac")
-        await hubs.join(link.invite(ada).url().absoluteString)
-        await hubs.join(link.invite(ada).url().absoluteString)
+        await hubs.join(try link.invite(ada).url().absoluteString)
+        await hubs.join(try link.invite(ada).url().absoluteString)
         XCTAssertEqual(hubs.hubs.count, 1)
         XCTAssertEqual(hub.access.devices.count, 1)
     }
 
     func testAFailedJoinLeavesNothingBehind() async throws {
         let (hub, link, device) = try await fixture()
-        let invitation = link.invite(try hub.access.addUser(named: "Ada")).url().absoluteString
+        let invitation = try link.invite(hub.access.addUser(named: "Ada")).url().absoluteString
         let hubs = HubMemberships(directory: device, deviceName: "Mac")
         await hubs.join(invitation)
         hubs.leave(hubs.hubs[0])
@@ -457,7 +457,7 @@ import XCTest
         let router = StandInRouter(.success(RouterMapping(endpoint: outside, method: .natPMP, lifetime: 3600)))
         let (hub, link, device) = try await fixture(router: router)
         XCTAssertEqual(link.router, .open(RouterMapping(endpoint: outside, method: .natPMP, lifetime: 3600)))
-        let invitation = link.invite(try hub.access.addUser(named: "Ada"))
+        let invitation = try link.invite(hub.access.addUser(named: "Ada"))
         XCTAssertTrue(invitation.endpoints.contains(outside))
 
         let pairing = HubPairing(directory: device, deviceName: "Phone")
@@ -534,7 +534,7 @@ import XCTest
         let router = StandInRouter(.success(RouterMapping(endpoint: before, method: .natPMP, lifetime: 3600)))
         let (hub, link, device) = try await fixture(router: router, routerChecks: Self.quickChecks)
         let pairing = HubPairing(directory: device, deviceName: "Phone")
-        await pairing.join(link.invite(try hub.access.addUser(named: "Ada")).url().absoluteString)
+        await pairing.join(try link.invite(hub.access.addUser(named: "Ada")).url().absoluteString)
         XCTAssertEqual(pairing.hub?.endpoints.contains(before), true)
 
         await router.answer(.success(RouterMapping(endpoint: after, method: .natPMP, lifetime: 3600)))

@@ -4,6 +4,7 @@
 #define _GNU_SOURCE
 #endif
 #include "NoodleQUIC.h"
+#include "NoodleQUICProtocols.h"
 #include "msquic/msquic.h"
 
 #include <errno.h>
@@ -24,32 +25,21 @@
 #include <unistd.h>
 #endif
 
-static const QUIC_BUFFER alpn = {sizeof("noodle-hub/1") - 1, (uint8_t *)"noodle-hub/1"};
+static const QUIC_BUFFER protocols[] = {
+    {sizeof(NQ_MLDSA_ALPN) - 1, (uint8_t *)NQ_MLDSA_ALPN},
+    {sizeof(NQ_LEGACY_ALPN) - 1, (uint8_t *)NQ_LEGACY_ALPN},
+};
 static const QUIC_API_TABLE *api;
 static HQUIC registration;
 static pthread_once_t loaded = PTHREAD_ONCE_INIT;
 static char load_error[256];
 
-#ifndef _WIN32
-/// Exiting runs OpenSSL's cleanup, which frees its state while a connection may still be loading its
-/// certificate on another thread, crashing on the way out. OpenSSL is told to leave it, before msquic
-/// starts it; the process is ending, so nothing is lost.
-static void keep_openssl_at_exit(void) {
-    void *crypto = dlopen("libcrypto.so.3", RTLD_NOW | RTLD_LOCAL);
-    if (!crypto) return;
-    typedef int (*Init)(uint64_t, const void *);
-    Init init = (Init)dlsym(crypto, "OPENSSL_init_crypto");
-    // OPENSSL_INIT_NO_ATEXIT, from OpenSSL 3's crypto.h, which is not among this package's headers.
-    if (init) init(0x00080000L, NULL);
-}
-#endif
-
 static void load(void) {
     typedef QUIC_STATUS(QUIC_API * Open)(uint32_t, const void **);
+    // The same private MsQuic/OpenSSL build ships on Windows and Linux. Its TLS key exchange prefers
+    // hybrid ML-KEM with classical fallback. TLS negotiates the authentication signature independently.
+    // OpenSSL is embedded with host configuration and process-exit cleanup disabled by the build.
 #ifdef _WIN32
-    // The OpenSSL msquic.dll ships beside the program and is loaded from there by its full path: System32's own
-    // msquic.dll is the Schannel build, which cannot read the PEM certificates the link pins. What it loads in
-    // turn comes from beside it and from System32, never the current folder.
     wchar_t path[MAX_PATH + 16];
     DWORD length = GetModuleFileNameW(NULL, path, MAX_PATH);
     if (length >= MAX_PATH) {
@@ -69,11 +59,22 @@ static void load(void) {
     }
     Open open = (Open)(void *)GetProcAddress(library, "MsQuicOpenVersion");
 #else
-    keep_openssl_at_exit();
-    void *library = dlopen("libmsquic.so.2", RTLD_NOW | RTLD_LOCAL);
-    if (!library) library = dlopen("libmsquic.so", RTLD_NOW | RTLD_LOCAL);
+    // Releases keep this library beside the executable. The distinct basename also lets development
+    // and tests find our build through LD_LIBRARY_PATH, without accepting the system's libmsquic.
+    void *library = NULL;
+    char path[4096];
+    ssize_t length = readlink("/proc/self/exe", path, sizeof path - 1);
+    if (length > 0 && (size_t)length < sizeof path - 1) {
+        path[length] = 0;
+        char *separator = strrchr(path, '/');
+        if (separator && (size_t)(separator + 1 - path) + sizeof("libnoodle-quic.so") <= sizeof path) {
+            strcpy(separator + 1, "libnoodle-quic.so");
+            library = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+        }
+    }
+    if (!library) library = dlopen("libnoodle-quic.so", RTLD_NOW | RTLD_LOCAL);
     if (!library) {
-        snprintf(load_error, sizeof load_error, "msquic is not installed (%s).", dlerror());
+        snprintf(load_error, sizeof load_error, "Noodle's connection library could not be loaded. Keep the downloaded files together (%s).", dlerror());
         return;
     }
     Open open = (Open)dlsym(library, "MsQuicOpenVersion");
@@ -284,6 +285,11 @@ static QUIC_STATUS QUIC_API connection_callback(HQUIC handle, void *context, QUI
         int admitted = certificate && listener->callbacks.admit(listener->callbacks.context, connection, certificate->Buffer, certificate->Length);
         return admitted ? QUIC_STATUS_SUCCESS : QUIC_STATUS_BAD_CERTIFICATE;
     }
+    case QUIC_CONNECTION_EVENT_CONNECTED:
+        if (listener->callbacks.connected && !listener->callbacks.connected(listener->callbacks.context, connection)) {
+            api->ConnectionShutdown(handle, QUIC_CONNECTION_SHUTDOWN_FLAG_NONE, 1);
+        }
+        break;
     case QUIC_CONNECTION_EVENT_PEER_STREAM_STARTED: {
         nq_stream *stream = stream_new(event->PEER_STREAM_STARTED.Stream, listener);
         api->SetCallbackHandler(event->PEER_STREAM_STARTED.Stream, (void *)stream_callback, stream);
@@ -325,7 +331,7 @@ static QUIC_STATUS QUIC_API listener_callback(HQUIC handle, void *context, QUIC_
     return status;
 }
 
-static HQUIC configuration(const char *certificate, const char *key, uint16_t idle_seconds, int client) {
+static HQUIC configuration(const char *certificate, const char *key, uint16_t idle_seconds, int client, int supports_mldsa) {
     QUIC_SETTINGS settings = {0};
     settings.IdleTimeoutMs = (uint64_t)idle_seconds * 1000;
     settings.IsSet.IdleTimeoutMs = 1;
@@ -333,7 +339,9 @@ static HQUIC configuration(const char *certificate, const char *key, uint16_t id
     settings.PeerBidiStreamCount = 1024;
     settings.IsSet.PeerBidiStreamCount = 1;
     HQUIC handle = NULL;
-    if (QUIC_FAILED(api->ConfigurationOpen(registration, &alpn, 1, &settings, sizeof settings, NULL, &handle))) return NULL;
+    const QUIC_BUFFER *offered = supports_mldsa ? protocols : &protocols[1];
+    if (QUIC_FAILED(api->ConfigurationOpen(registration, offered, supports_mldsa ? 2 : 1,
+                                           &settings, sizeof settings, NULL, &handle))) return NULL;
     QUIC_CERTIFICATE_FILE files = {key, certificate};
     QUIC_CREDENTIAL_CONFIG credential = {0};
     credential.Type = QUIC_CREDENTIAL_TYPE_CERTIFICATE_FILE;
@@ -373,7 +381,7 @@ nq_listener *nq_listen_at(const char *certificate, const char *key, const char *
     listener->callbacks = callbacks;
     pthread_mutex_init(&listener->lock, NULL);
     pthread_cond_init(&listener->changed, NULL);
-    listener->configuration = configuration(certificate, key, idle_seconds, 0);
+    listener->configuration = configuration(certificate, key, idle_seconds, 0, callbacks.supports_mldsa);
     if (!listener->configuration) {
         snprintf(error, error_length, "The link certificate could not be loaded.");
         free(listener);
@@ -383,7 +391,10 @@ nq_listener *nq_listen_at(const char *certificate, const char *key, const char *
     // MsQuic owns wildcard UDP sockets and filters connections by this address in its listener routing.
     // This restricts accepted connections, not kernel packet delivery; OS packet isolation requires a firewall.
     // https://microsoft.github.io/msquic/msquicdocs/docs/api/ListenerStart.html
-    if (QUIC_SUCCEEDED(status)) status = api->ListenerStart(listener->handle, &alpn, 1, &address);
+    if (QUIC_SUCCEEDED(status)) {
+        const QUIC_BUFFER *offered = callbacks.supports_mldsa ? protocols : &protocols[1];
+        status = api->ListenerStart(listener->handle, offered, callbacks.supports_mldsa ? 2 : 1, &address);
+    }
     if (QUIC_FAILED(status)) {
 #ifdef _WIN32
         snprintf(error, error_length, "Port %u could not be opened (0x%lx).", port, (unsigned long)status);
@@ -546,7 +557,7 @@ static void remove_folder(const char *path) { rmdir(path); }
 
 /// msquic reads a certificate only from files. They are written to a folder only this user can open,
 /// loaded, and removed at once, so the device's key stays on disk for no longer than that.
-static HQUIC client_configuration(const char *certificate_pem, const char *key_pem) {
+static HQUIC client_configuration(const char *certificate_pem, const char *key_pem, int supports_mldsa) {
     char folder[1024];
     if (private_folder(folder, sizeof folder) != 0) return NULL;
     char certificate[1100], key[1100];
@@ -554,7 +565,7 @@ static HQUIC client_configuration(const char *certificate_pem, const char *key_p
     snprintf(key, sizeof key, "%s/key.pem", folder);
     HQUIC handle = NULL;
     if (write_private(certificate, certificate_pem) == 0 && write_private(key, key_pem) == 0) {
-        handle = configuration(certificate, key, 30, 1);
+        handle = configuration(certificate, key, 30, 1, supports_mldsa);
     }
     remove_file(key);
     remove_file(certificate);
@@ -563,7 +574,7 @@ static HQUIC client_configuration(const char *certificate_pem, const char *key_p
 }
 
 nq_client *nq_connect(const char *host, uint16_t port, const char *certificate_pem, const char *key_pem,
-                      nq_verify verify, void *context, int timeout_ms, int *answered, char *error, size_t error_length) {
+                      int supports_mldsa, nq_verify verify, void *context, int timeout_ms, int *answered, char *error, size_t error_length) {
     *answered = 0;
     if (!ready(error, error_length)) return NULL;
     nq_client *client = calloc(1, sizeof *client);
@@ -571,7 +582,7 @@ nq_client *nq_connect(const char *host, uint16_t port, const char *certificate_p
     pthread_cond_init(&client->changed, NULL);
     client->verify = verify;
     client->context = context;
-    client->configuration = client_configuration(certificate_pem, key_pem);
+    client->configuration = client_configuration(certificate_pem, key_pem, supports_mldsa);
     if (!client->configuration || QUIC_FAILED(api->ConnectionOpen(registration, client_callback, client, &client->handle)) ||
         QUIC_FAILED(api->ConnectionStart(client->handle, client->configuration, QUIC_ADDRESS_FAMILY_UNSPEC, host, port))) {
         snprintf(error, error_length, "The connection could not be started.");
@@ -601,6 +612,13 @@ int nq_client_is_closed(nq_client *client) {
     int ending = client->ending;
     pthread_mutex_unlock(&client->lock);
     return ending;
+}
+
+uint16_t nq_client_tls_group(nq_client *client) {
+    QUIC_HANDSHAKE_INFO info = {0};
+    uint32_t size = sizeof info;
+    return QUIC_SUCCEEDED(api->GetParam(client->handle, QUIC_PARAM_TLS_HANDSHAKE_INFO, &size, &info))
+        && size >= sizeof info ? (uint16_t)info.TlsGroup : 0;
 }
 
 nq_stream *nq_client_open(nq_client *client, const uint8_t *bytes, size_t length, int finish) {

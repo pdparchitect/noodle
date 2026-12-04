@@ -2,8 +2,14 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Linux and Windows connections prefer hybrid post-quantum key exchange while accepting older devices. Linux downloads include their connection library, and setup no longer installs system MsQuic. Existing pairings keep working.
+- Updated Linux and Windows peers authenticate each other with ML-DSA-65 and select P-256 for older apps during migration. After a peer upgrades, subsequent connections require its saved post-quantum key.
+
 ### Fixed
 
+- The Hub reports an unreadable pairing identity at startup and keeps its listener closed until the identity is restored.
 - Claude Code profile status follows the renewed access token used by bots and reports an expired token as signed out.
 
 ## [0.10.1] - 2026-12-03

@@ -16,7 +16,7 @@ let package = Package(
         // The wire types Noodle Push takes, which need nothing but swift-crypto.
         .package(path: "../../Push/Wire"),
         // CryptoKit's API where there is no CryptoKit; Push/Wire already takes it.
-        .package(url: "https://github.com/apple/swift-crypto.git", "3.0.0" ..< "6.0.0"),
+        .package(url: "https://github.com/apple/swift-crypto.git", "4.5.2" ..< "6.0.0"),
     ],
     targets: [
         .target(name: "CLinkNetwork", linkerSettings: [.linkedLibrary("ws2_32", .when(platforms: [.windows])),
@@ -29,7 +29,7 @@ let package = Package(
                                  .linkedLibrary("ws2_32", .when(platforms: [.windows]))]),
         /// msquic, loaded when first used, behind the little the link needs: Linux's and Windows's QUIC,
         /// where Apple platforms use Network.framework. Its headers are vendored in `msquic/`, under their MIT
-        /// licence, since Ubuntu's package carries only the library.
+        /// licence. scripts/build-msquic.cmake builds the private TLS dependency for both hosts.
         .target(name: "CNoodleQUIC", exclude: ["msquic/LICENSE"],
                 linkerSettings: [.linkedLibrary("bcrypt", .when(platforms: [.windows]))]),
         .target(name: "HubLink", dependencies: ["HubWire", .product(name: "X509", package: "swift-certificates"),

@@ -38,7 +38,7 @@ import XCTest
 
     private func device(_ name: String, of user: HubUser, root: URL, link: HubLinkService) async throws -> HubPairing {
         let device = HubPairing(directory: root.appendingPathComponent("Devices/\(UUID())"), deviceName: name)
-        await device.join(link.invite(user).url().absoluteString)
+        await device.join(try link.invite(user).url().absoluteString)
         XCTAssertNil(device.error)
         return device
     }

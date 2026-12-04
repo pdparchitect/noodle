@@ -33,7 +33,7 @@ import XCTest
         let ada = try hub.access.addUser(named: "Ada")
         hub.access.move(ada, to: family)
         let device = HubPairing(directory: root.appendingPathComponent("Device"), deviceName: "Mac")
-        await device.join(link.invite(ada).url().absoluteString)
+        await device.join(try link.invite(ada).url().absoluteString)
         XCTAssertNil(device.error)
         return Fixture(hub: hub, ada: ada, device: device, computer: computer)
     }

@@ -410,11 +410,11 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Install msquic for the Hub's link
+      - name: Build Noodle QUIC for the Hub's link
         run: |
-          apt-get update && apt-get install -y --no-install-recommends curl ca-certificates
-          curl -fsSL https://packages.microsoft.com/config/ubuntu/24.04/packages-microsoft-prod.deb -o /tmp/microsoft.deb
-          dpkg -i /tmp/microsoft.deb && apt-get update && apt-get install -y --no-install-recommends libmsquic
+          apt-get update && apt-get install -y --no-install-recommends curl ca-certificates cmake build-essential perl git
+          cmake -DDESTINATION="$PWD/.build/msquic/bin" -P scripts/build-msquic.cmake
+          echo "LD_LIBRARY_PATH=$PWD/.build/msquic/bin${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
       - name: Test the terminal app on Linux
         run: swift test --package-path Terminal --scratch-path .build/terminal-linux --force-resolved-versions
 
@@ -460,11 +460,11 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Install SQLite's headers, msquic for the server's link, bubblewrap for its bots, and for ncomputerd openh264 and libjpeg-turbo for live views and what Containerization unpacks images with
+      - name: Install build dependencies, Noodle QUIC for the server's link, bubblewrap for its bots, and for ncomputerd openh264 and libjpeg-turbo for live views and what Containerization unpacks images with
         run: |
-          apt-get update && apt-get install -y --no-install-recommends libsqlite3-dev curl ca-certificates bubblewrap libopenh264-dev libturbojpeg0-dev libarchive-dev libbz2-dev liblzma-dev libssl-dev
-          curl -fsSL https://packages.microsoft.com/config/ubuntu/24.04/packages-microsoft-prod.deb -o /tmp/microsoft.deb
-          dpkg -i /tmp/microsoft.deb && apt-get update && apt-get install -y --no-install-recommends libmsquic
+          apt-get update && apt-get install -y --no-install-recommends libsqlite3-dev curl ca-certificates cmake build-essential perl git bubblewrap libopenh264-dev libturbojpeg0-dev libarchive-dev libbz2-dev liblzma-dev libssl-dev
+          cmake -DDESTINATION="$PWD/.build/msquic/bin" -P scripts/build-msquic.cmake
+          echo "LD_LIBRARY_PATH=$PWD/.build/msquic/bin${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
       - name: Test live views' wire on Linux
         run: swift test --package-path Shared/Surface --scratch-path .build/linux-surface --force-resolved-versions
       - name: Test the Hub link's wire on Linux

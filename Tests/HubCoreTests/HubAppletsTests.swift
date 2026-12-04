@@ -115,7 +115,7 @@ import XCTest
         addTeardownBlock { await MainActor.run { link.stop() } }
         guard case .listening = link.state else { throw XCTSkip("Could not listen: \(link.state)") }
         let device = HubPairing(directory: root.appendingPathComponent("Device"), deviceName: "Mac")
-        await device.join(link.invite(ada).url().absoluteString)
+        await device.join(try link.invite(ada).url().absoluteString)
         return Fixture(hub: hub, ada: ada, device: device, applet: applet, surfaces: surfaces, link: link, root: root)
     }
 
@@ -175,7 +175,7 @@ import XCTest
         let device = HubPairing(directory: FileManager.default.temporaryDirectory.appendingPathComponent("noodle-hub-grace-\(UUID())"),
                                 deviceName: "Grace")
         addTeardownBlock { try? FileManager.default.removeItem(at: device.directory) }
-        await device.join(f.link.invite(grace).url().absoluteString)
+        await device.join(try f.link.invite(grace).url().absoluteString)
 
         let noodlet = try post(made(in: folder(of: bot, f), f), in: graces, byBot: true, hub: f.hub)
         let (channel, packets) = try await device.firstSurfacePackets(.openSurface(conversationID: graces.conversationID, attachmentID: noodlet))
@@ -209,7 +209,7 @@ import XCTest
         let device = HubPairing(directory: FileManager.default.temporaryDirectory.appendingPathComponent("noodle-hub-grace-\(UUID())"),
                                 deviceName: "Grace")
         addTeardownBlock { try? FileManager.default.removeItem(at: device.directory) }
-        await device.join(f.link.invite(grace).url().absoluteString)
+        await device.join(try f.link.invite(grace).url().absoluteString)
 
         for cutOff in ["archive", "unshare"] {
             _ = try f.hub.bots.share(bot.id, with: [grace.id], for: f.ada)
@@ -457,7 +457,7 @@ import XCTest
         else { return XCTFail("no noodlet") }
         let bob = try f.hub.access.addUser(named: "Bob")
         let other = HubPairing(directory: FileManager.default.temporaryDirectory.appendingPathComponent("noodle-bob-\(UUID())"), deviceName: "Phone")
-        await other.join(f.link.invite(bob).url().absoluteString)
+        await other.join(try f.link.invite(bob).url().absoluteString)
         for request: LinkRequest in [.noodletArchive(grant: readied.grant, offset: 0),
                                      .noodletCall(LinkNoodletCall(grant: readied.grant, id: UUID(), offset: 0, total: 2, data: Data("{}".utf8)))] {
             do {
