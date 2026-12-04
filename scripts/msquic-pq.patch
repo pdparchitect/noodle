@@ -229,3 +229,21 @@
                  TPBuf);
          QuicTraceLogConnVerbose(
              EncodeTPTimestamp,
+--- a/src/inc/quic_platform_winuser.h
++++ b/src/inc/quic_platform_winuser.h
+@@ -697,7 +697,6 @@
+ 
+         } else {
+             __fastfail(FAST_FAIL_INVALID_REFERENCE_COUNT);
+-            return FALSE;
+         }
+     }
+ }
+@@ -731,7 +730,6 @@
+     }
+ 
+     __fastfail(FAST_FAIL_INVALID_REFERENCE_COUNT);
+-    return FALSE;
+ }
+ 
+ //
