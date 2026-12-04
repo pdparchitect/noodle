@@ -216,16 +216,26 @@ public enum RestrictedHarnessStorage {
         try? FileManager.default.removeItem(at: folder)
     }
 
+    /// Identifies the prepared login without reading credentials. A turn may finish after a newer login arrives.
+    public static func claudeLoginStamp(workspace: URL) -> Data? {
+        guard let runtime = try? WorkspaceMailbox(workspace: AgentStorageLayout(workspace: workspace).package, path: "runtime") else { return nil }
+        return try? runtime.read(SharedLogin.stamp(.claudeCode, ".credentials.json"), limit: 256)
+    }
+
     /// Notes that the login the bot holds was refused. Starting again on it at once
     /// would only show the bot as ready, so `prepare` refuses it for a while: five
     /// minutes, twice as long after each further refusal of the same login, up to
     /// four hours, and never past the moment its access token expires, when it is
     /// renewed. A new sign-in or a renewal ends that at once.
-    public static func loginFailed(provider: HarnessProvider, workspace: URL, now: Date = Date()) throws {
+    /// Returns false if the login has changed since the turn began and deserves its own try.
+    @discardableResult
+    public static func loginFailed(provider: HarnessProvider, workspace: URL, matching turnLogin: Data? = nil,
+                                   now: Date = Date()) throws -> Bool {
         let runtime = try WorkspaceMailbox(workspace: AgentStorageLayout(workspace: workspace).package, path: "runtime")
         let expiry = provider == .claudeCode ? claudeExpiry(workspace: workspace) : nil
         for name in loginNames(provider) where runtime.contains(SharedLogin.stamp(provider, name)) {
             let login = try runtime.read(SharedLogin.stamp(provider, name), limit: 256)
+            if let turnLogin, turnLogin != login { return false }
             let previous = RefusedLogin(runtime, provider, name)
             let refusals = previous?.login == login ? (previous?.refusals ?? 0) + 1 : 1
             var until = now.addingTimeInterval(min(5 * 60 * pow(2, Double(min(refusals, 16) - 1)), 4 * 60 * 60))
@@ -235,6 +245,7 @@ public enum RestrictedHarnessStorage {
             let countdown = seconds.map { "\($0)s" } ?? "unknown"
             HarnessLoginLog.logger.error("login-refused bot=\(HarnessLoginLog.bot(workspace), privacy: .public) harness=\(provider.rawValue, privacy: .public) login=\(HarnessLoginLog.fingerprint(stamp: login), privacy: .public) refusals=\(refusals) expires-in=\(countdown, privacy: .public)")
         }
+        return true
     }
 
     /// Whether the next start would hand the bot the login it was refused with, while
@@ -263,9 +274,10 @@ public enum RestrictedHarnessStorage {
     }
 
     /// Lets the next start use the refused login: the person asked to retry, or the login worked after all.
-    public static func forgetRefusedLogin(provider: HarnessProvider, workspace: URL) {
+    public static func forgetRefusedLogin(provider: HarnessProvider, workspace: URL, matching turnLogin: Data? = nil) {
         guard let runtime = try? WorkspaceMailbox(workspace: AgentStorageLayout(workspace: workspace).package, path: "runtime") else { return }
         for name in loginNames(provider) where runtime.contains(failedStamp(provider, name)) {
+            if let turnLogin, RefusedLogin(runtime, provider, name)?.login != turnLogin { continue }
             runtime.remove(failedStamp(provider, name))
         }
     }

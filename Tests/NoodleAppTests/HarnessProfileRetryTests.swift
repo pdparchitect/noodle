@@ -19,6 +19,62 @@ import XCTest
         return runtime
     }
 
+    func testLateClaude401RecoversOnTheRenewedLoginBeforeUsingCodex() async throws {
+        let f = try fixture(), agent = try f.agent(harness: .claudeCode)
+        let workspace = f.repository.directory(for: agent)
+        let profiles = f.repository.harnessProfiles
+        let profile = try profiles.defaultProfile(.claudeCode)
+        let home = profiles.loginHome(profile)
+        let old = Data(#"{"claudeAiOauth":{"accessToken":"old"}}"#.utf8)
+        let fresh = Data(#"{"claudeAiOauth":{"accessToken":"fresh"}}"#.utf8)
+        try RestrictedHarnessStorage.prepare(provider: .claudeCode, workspace: workspace, loginHome: home, secret: { _, _ in old })
+        let selection = HarnessSelection(defaults: f.defaults)
+        selection.setFallbacks([.codex])
+        selection.setFallback(on: true)
+        var launches: [HarnessProvider] = [], wires: [HarnessWire] = []
+        let runtime = AgentRuntimeCoordinator(discovery: f.discovery, defaults: f.defaults, harnesses: selection,
+            makeProcess: { launch in
+                launches.append(launch.provider)
+                guard launch.provider == .claudeCode else { return f.factory.make(launch) }
+                let wire = HarnessWire()
+                wires.append(wire)
+                return launch.makeProcess(connect: { wire })
+            }, inspectHost: { _ in throw CancellationError() }, sleep: { try await f.clock.sleep($0) }, now: { f.clock.date })
+        defer { runtime.stopAll() }
+        let state = AgentStorageLayout(workspace: workspace).sessionState(provider: .claudeCode, extendedAccess: false)
+        var turn = AgentTurnRecovery(sessionStateURL: state)
+        try turn.begin()
+        runtime.start(agent: agent, repository: f.repository)
+        try await f.clock.waitUntil { wires.first?.count("user") == 1 }
+        try RestrictedHarnessStorage.exchange(provider: .claudeCode, workspace: workspace, loginHome: home, secret: { _, _ in fresh })
+        let result = ["type": "result", "is_error": true, "result": "API Error: 401 OAuth access token has expired."] as [String: Any]
+        wires[0].emit(result)
+        try await f.clock.waitUntil { launches.count > 1 || f.clock.waits.contains { $0.0 == .seconds(1) } }
+        XCTAssertFalse(RestrictedHarnessStorage.refusedAgain(provider: .claudeCode, workspace: workspace, loginHome: home,
+                                                           secret: { _, _ in fresh }))
+        XCTAssertTrue(turn.hasUnfinishedTurn)
+        XCTAssertEqual(launches, [.claudeCode])
+        guard launches == [.claudeCode] else { return }
+        try await f.clock.next(.seconds(1)).resolve(.success(()))
+        try await f.clock.waitUntil { wires.count == 2 && wires[1].count("user") == 1 }
+        let request = try XCTUnwrap(try wires[1].last("user")["message"] as? [String: Any])
+        let content = try XCTUnwrap(request["content"] as? [[String: String]])
+        XCTAssertTrue(content.first?["text"]?.contains(AgentWakeReason.runtimeRecovered.eventText) == true)
+        wires[1].emit(["type": "result", "is_error": false, "result": "done"])
+        try await f.clock.waitUntil { runtime.snapshot(for: agent.id).phase == .ready }
+        XCTAssertFalse(turn.hasUnfinishedTurn)
+        XCTAssertEqual(launches, [.claudeCode, .claudeCode])
+
+        // A 401 from a turn that actually started on the replacement still follows normal fallback.
+        runtime.notify([agent], repository: f.repository)
+        try await f.clock.waitUntil { wires[1].count("user") == 2 }
+        wires[1].emit(result)
+        try await f.clock.waitUntil { launches.count == 3 }
+        XCTAssertEqual(launches.last, .codex)
+        XCTAssertTrue(RestrictedHarnessStorage.refusedAgain(provider: .claudeCode, workspace: workspace, loginHome: home,
+                                                          secret: { _, _ in fresh }))
+    }
+
     func testEligibleProfileRetriesOnTheSameHarnessWhileHarnessFallbackIsOff() throws {
         let f = try fixture()
         let backup = try f.repository.harnessProfiles.create(provider: .codex, named: "Backup")
