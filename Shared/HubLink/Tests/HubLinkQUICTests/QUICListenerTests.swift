@@ -46,7 +46,7 @@ final class QUICListenerTests: XCTestCase {
         let peer = Unmanaged.passRetained(Peer())
         defer { peer.release() }
         var answered: Int32 = 0, error = [CChar](repeating: 0, count: 256)
-        guard let client = nq_connect("127.0.0.1", listener.port!, pem.certificate, pem.key, { context, bytes, length in
+        guard let client = nq_connect("127.0.0.1", listener.port!, pem.certificate, pem.key, (identity ?? device).postQuantumPrivateKey == nil ? 0 : 1, { context, bytes, length in
             Unmanaged<Peer>.fromOpaque(context!).takeUnretainedValue().certificate = Array(UnsafeBufferPointer(start: bytes, count: length))
             return 1
         }, peer.toOpaque(), 5_000, &answered, &error, error.count) else {
@@ -98,7 +98,7 @@ final class QUICListenerTests: XCTestCase {
         let peer = Unmanaged.passRetained(Peer())
         defer { peer.release() }
         var answered: Int32 = 0, error = [CChar](repeating: 0, count: 256)
-        let client = nq_connect("127.0.0.1", listener.port!, pem.certificate, pem.key, { context, bytes, length in
+        let client = nq_connect("127.0.0.1", listener.port!, pem.certificate, pem.key, 1, { context, bytes, length in
             Unmanaged<Peer>.fromOpaque(context!).takeUnretainedValue().certificate = Array(UnsafeBufferPointer(start: bytes, count: length))
             return 1
         }, peer.toOpaque(), 5_000, &answered, &error, error.count)

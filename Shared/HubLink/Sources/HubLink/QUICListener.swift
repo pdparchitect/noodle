@@ -21,6 +21,7 @@ public final class QUICListener: LinkListening, @unchecked Sendable {
     private let handler: @Sendable (LinkPublicKey, Data) async -> LinkReply
     private let lock = NSLock()
     private var listener: OpaquePointer?
+    private let supportsMLDSA: Bool
     private let peerTrust: LinkPeerTrust
     private var pending: [OpaquePointer: LinkCertificatePeer] = [:]
     private var authenticated: [OpaquePointer: LinkCertificatePeer] = [:]
@@ -33,6 +34,7 @@ public final class QUICListener: LinkListening, @unchecked Sendable {
         identityFiles = (folder.appendingPathComponent("link-certificate.pem"), folder.appendingPathComponent("link-key.pem"))
         try Data(pem.certificate.utf8).write(to: identityFiles.certificate, options: .atomic)
         FileManager.default.createFile(atPath: identityFiles.key.path, contents: Data(pem.key.utf8), attributes: [.posixPermissions: 0o600])
+        supportsMLDSA = identity.postQuantumPrivateKey != nil
         peerTrust = identity.peerTrust
         requestedPort = port
         self.admits = admits
@@ -47,6 +49,7 @@ public final class QUICListener: LinkListening, @unchecked Sendable {
 
     public func start() async throws {
         var callbacks = nq_callbacks()
+        callbacks.supports_mldsa = supportsMLDSA ? 1 : 0
         callbacks.context = Unmanaged.passUnretained(self).toOpaque()
         callbacks.admit = { context, connection, bytes, length in
             QUICListener.from(context).admit(connection!, Array(UnsafeBufferPointer(start: bytes, count: length))) ? 1 : 0

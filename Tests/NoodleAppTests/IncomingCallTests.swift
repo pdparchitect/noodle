@@ -161,7 +161,7 @@ import XCTest
         personal.bots.voiceGuesser = VoiceGuesserFake(nil)
         personal.bots.makeCallPeer = { VoiceCallPeerFake() }
         let phone = HubPairing(directory: root.appendingPathComponent("Phone"), deviceName: "iPhone")
-        await phone.join(personal.link.invite(personal.owner).url().absoluteString)
+        await phone.join(try personal.link.invite(personal.owner).url().absoluteString)
         XCTAssertNil(phone.error)
         let events = try await phone.subscribe()
         _ = try await phone.request(.status)

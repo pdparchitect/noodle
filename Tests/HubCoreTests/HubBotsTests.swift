@@ -55,7 +55,7 @@ import XCTest
         let ada = try hub.access.addUser(named: "Ada")
         hub.access.move(ada, to: family)
         let device = HubPairing(directory: root.appendingPathComponent("Device"), deviceName: "Mac")
-        await device.join(link.invite(ada).url().absoluteString)
+        await device.join(try link.invite(ada).url().absoluteString)
         XCTAssertNil(device.error)
         return Fixture(hub: hub, link: link, ada: ada, device: device,
                        uploads: root.appendingPathComponent("Hub/Uploads", isDirectory: true))
@@ -383,7 +383,7 @@ import XCTest
         XCTAssertNil(bot.pinnedAt)
         let phone = HubPairing(directory: FileManager.default.temporaryDirectory.appendingPathComponent("noodle-hub-phone-\(UUID())"),
                                deviceName: "Phone")
-        await phone.join(f.link.invite(f.ada).url().absoluteString)
+        await phone.join(try f.link.invite(f.ada).url().absoluteString)
         let events = try await phone.subscribe()
 
         let answer = try await f.device.request(.pin(LinkPin(conversationID: group.id, pinned: true)))
@@ -411,7 +411,7 @@ import XCTest
         let grace = try f.hub.access.addUser(named: "Grace")
         let other = HubPairing(directory: FileManager.default.temporaryDirectory.appendingPathComponent("noodle-hub-other-\(UUID())"),
                                deviceName: "Other")
-        await other.join(f.link.invite(grace).url().absoluteString)
+        await other.join(try f.link.invite(grace).url().absoluteString)
         do {
             _ = try await other.request(.pin(LinkPin(conversationID: bot.conversationID, pinned: true)))
             XCTFail("Pinned another user's conversation")
@@ -432,7 +432,7 @@ import XCTest
         }
         let phone = HubPairing(directory: FileManager.default.temporaryDirectory.appendingPathComponent("noodle-hub-phone-\(UUID())"),
                                deviceName: "Phone")
-        await phone.join(f.link.invite(f.ada).url().absoluteString)
+        await phone.join(try f.link.invite(f.ada).url().absoluteString)
         let events = try await phone.subscribe()
 
         let read = LinkReadMark(conversationID: bot.conversationID, messageID: reply.id)
@@ -456,7 +456,7 @@ import XCTest
         let grace = try f.hub.access.addUser(named: "Grace")
         let other = HubPairing(directory: FileManager.default.temporaryDirectory.appendingPathComponent("noodle-hub-other-\(UUID())"),
                                deviceName: "Other")
-        await other.join(f.link.invite(grace).url().absoluteString)
+        await other.join(try f.link.invite(grace).url().absoluteString)
         do {
             _ = try await other.request(.markRead(read))
             XCTFail("Read another user's conversation")
@@ -575,7 +575,7 @@ import XCTest
         let grace = try f.hub.access.addUser(named: "Grace")
         let other = HubPairing(directory: FileManager.default.temporaryDirectory.appendingPathComponent("noodle-hub-other-\(UUID())"),
                                deviceName: "Other")
-        await other.join(f.link.invite(grace).url().absoluteString)
+        await other.join(try f.link.invite(grace).url().absoluteString)
         do {
             _ = try await other.request(.setNotifications(LinkNotificationsChange(conversationID: group.id, notifications: .muted)))
             XCTFail("Muted another user's group")
@@ -801,7 +801,7 @@ import XCTest
         let grace = try f.hub.access.addUser(named: "Grace")
         let other = HubPairing(directory: FileManager.default.temporaryDirectory.appendingPathComponent("noodle-hub-other-\(UUID())"),
                                deviceName: "Other")
-        await other.join(f.link.invite(grace).url().absoluteString)
+        await other.join(try f.link.invite(grace).url().absoluteString)
         let listed = try await other.request(.bots)
         XCTAssertEqual(listed, .bots([]))
         do {
@@ -897,7 +897,7 @@ import XCTest
         let grace = try f.hub.access.addUser(named: "Grace")
         let other = HubPairing(directory: FileManager.default.temporaryDirectory.appendingPathComponent("noodle-hub-other-\(UUID())"),
                                deviceName: "Other")
-        await other.join(f.link.invite(grace).url().absoluteString)
+        await other.join(try f.link.invite(grace).url().absoluteString)
         for id in [alfred.id, group.id] {
             do {
                 _ = try await other.request(.archive(LinkArchiveChange(id: id, archived: true)))
@@ -975,7 +975,7 @@ import XCTest
         f.hub.access.move(grace, to: f.hub.access.plans.first { $0.name == "Family" }!)
         let other = HubPairing(directory: FileManager.default.temporaryDirectory.appendingPathComponent("noodle-hub-other-\(UUID())"),
                                deviceName: "Other")
-        await other.join(f.link.invite(grace).url().absoluteString)
+        await other.join(try f.link.invite(grace).url().absoluteString)
         guard case .bot(let hers) = try await other.request(.createBot(LinkBotDraft(name: "Marvin", provider: "claude-code"))) else {
             return XCTFail("no bot")
         }
@@ -1295,7 +1295,7 @@ import XCTest
         let device = HubPairing(directory: FileManager.default.temporaryDirectory.appendingPathComponent("noodle-hub-\(name)-\(UUID())"),
                                 deviceName: name)
         addTeardownBlock { try? FileManager.default.removeItem(at: device.directory) }
-        await device.join(f.link.invite(user).url().absoluteString)
+        await device.join(try f.link.invite(user).url().absoluteString)
         XCTAssertNil(device.error)
         return (user, device)
     }
@@ -1413,7 +1413,7 @@ import XCTest
         let phone = HubPairing(directory: FileManager.default.temporaryDirectory.appendingPathComponent("noodle-hub-phone-\(UUID())"),
                                deviceName: "iPhone")
         addTeardownBlock { try? FileManager.default.removeItem(at: phone.directory) }
-        await phone.join(f.link.invite(f.ada).url().absoluteString)
+        await phone.join(try f.link.invite(f.ada).url().absoluteString)
         let phoneEvents = try await phone.subscribe()
         try await expect("the call ringing on a device that subscribed later", in: phoneEvents, where: rang)
 
@@ -1574,7 +1574,7 @@ import XCTest
         let phone = HubPairing(directory: FileManager.default.temporaryDirectory.appendingPathComponent("noodle-hub-phone-\(UUID())"),
                                deviceName: "Phone")
         addTeardownBlock { try? FileManager.default.removeItem(at: phone.directory) }
-        await phone.join(f.link.invite(f.ada).url().absoluteString)
+        await phone.join(try f.link.invite(f.ada).url().absoluteString)
         await phone.refresh()
         XCTAssertEqual(phone.avatar?.image, photo)
 
@@ -1621,7 +1621,7 @@ import XCTest
         let phone = HubPairing(directory: FileManager.default.temporaryDirectory.appendingPathComponent("noodle-hub-phone-\(UUID())"),
                                deviceName: "iPhone")
         addTeardownBlock { try? FileManager.default.removeItem(at: phone.directory) }
-        await phone.join(f.link.invite(f.ada).url().absoluteString)
+        await phone.join(try f.link.invite(f.ada).url().absoluteString)
         let grace = try await person("Grace", f)
         let events = try await f.device.subscribe()
         _ = try await f.device.request(.status)

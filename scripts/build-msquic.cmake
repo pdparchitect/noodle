@@ -29,7 +29,9 @@ set(msquic_sha256 08dac7af2cebb41460d0b716dce82c9c923149b8f29ea6d32321c8794c4409
 set(openssl_sha256 809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03)
 file(SHA256 "${CMAKE_CURRENT_LIST_FILE}" script_hash)
 file(SHA256 "${CMAKE_CURRENT_LIST_DIR}/msquic-pq.patch" patch_hash)
-string(SHA256 build_key "${script_hash};${patch_hash}")
+set(protocols "${root}/Shared/HubLink/Sources/CNoodleQUIC/include/NoodleQUICProtocols.h")
+file(SHA256 "${protocols}" protocols_hash)
+string(SHA256 build_key "${script_hash};${patch_hash};${protocols_hash}")
 string(SUBSTRING "${build_key}" 0 16 build_key)
 set(cache "${root}/.build/msquic/${CMAKE_HOST_SYSTEM_NAME}-${ARCH}-${build_key}")
 file(MAKE_DIRECTORY "${cache}")
@@ -73,6 +75,7 @@ if(NOT EXISTS "${cache}/complete")
         "https://github.com/openssl/openssl/releases/download/openssl-${openssl_version}/openssl-${openssl_version}.tar.gz" "${openssl_sha256}")
     file(REMOVE_RECURSE "${source}/submodules/openssl")
     file(RENAME "${cache}/openssl-${openssl_version}" "${source}/submodules/openssl")
+    file(COPY_FILE "${protocols}" "${source}/src/platform/NoodleQUICProtocols.h")
     execute_process(COMMAND "${git}" apply "${CMAKE_CURRENT_LIST_DIR}/msquic-pq.patch"
                     WORKING_DIRECTORY "${source}" COMMAND_ERROR_IS_FATAL ANY)
     set(options -DCMAKE_BUILD_TYPE=Release -DQUIC_TLS_LIB=openssl -DQUIC_USE_EXTERNAL_OPENSSL=OFF

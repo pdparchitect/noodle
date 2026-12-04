@@ -42,8 +42,8 @@ private struct ThisMacRows: View {
             ForEach(hub.access.devices) { device in deviceRow(device, hub: hub) }
             HStack {
                 Spacer()
-                Button("Add Device…") { inviting = hub.link.invite(hub.owner) }
-                    .disabled(hub.link.state == .stopped || hub.link.state == .starting)
+                Button("Add Device…") { inviting = try? hub.link.invite(hub.owner) }
+                    .disabled((try? hub.link.key) == nil || hub.link.state == .stopped || hub.link.state == .starting)
             }
             .sheet(isPresented: Binding(get: { inviting != nil }, set: { if !$0 { inviting = nil } })) {
                 if let inviting { HubInvitationSheet(access: hub.access, user: hub.owner, invitation: inviting, title: "Add a Device") }

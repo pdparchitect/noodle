@@ -395,7 +395,7 @@ enum LinkSessions {
                     defer { pin.release() }
                     var answered: Int32 = 0
                     var error = [CChar](repeating: 0, count: 256)
-                    let handle = nq_connect(endpoint.host, endpoint.port, pem.certificate, pem.key, { context, bytes, length in
+                    let handle = nq_connect(endpoint.host, endpoint.port, pem.certificate, pem.key, identity.postQuantumPrivateKey == nil ? 0 : 1, { context, bytes, length in
                         guard let context, let bytes else { return 0 }
                         let pin = Unmanaged<Pin>.fromOpaque(context).takeUnretainedValue()
                         return pin.verify(Array(UnsafeBufferPointer(start: bytes, count: length))) ? 1 : 0

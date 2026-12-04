@@ -86,7 +86,7 @@ import XCTest
 
         let ada = try XCTUnwrap(hub.access.users.first { $0.name == "Ada" })
         let device = HubPairing(directory: root.appendingPathComponent("Device"), deviceName: "Mac")
-        await device.join(hub.link.invite(ada).url().absoluteString)
+        await device.join(try hub.link.invite(ada).url().absoluteString)
         XCTAssertNil(device.error)
         guard case .computerTemplates(let templates) = try await device.request(.computerTemplates) else { return XCTFail("no templates") }
         XCTAssertEqual(templates.map(\.id), ["windows"], "Only the kinds Ada's plan allows")
@@ -94,6 +94,27 @@ import XCTest
         XCTAssertEqual(computers, [])
     }
     #endif
+
+    func testCorruptIdentityStopsTheHubBeforeOpeningAListener() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent("Link/hub.key")
+        _ = try LinkIdentity.loadOrCreate(at: file)
+        let sidecar = file.appendingPathExtension("mldsa65")
+        try Data([1]).write(to: sidecar)
+        let configuration = try ServerConfiguration(yaml: "data: \(root.path)\n")
+        let hub = try ServerHub(configuration: configuration) { _, _, _, _ in
+            XCTFail("A Hub with unreadable credentials opened a listener")
+            throw LinkError("Listener was called")
+        }
+        await hub.link.start()
+        guard case .failed(let reason) = hub.link.state else { return XCTFail("Missing identity error") }
+        XCTAssertTrue(reason.contains("hub.key"), reason)
+        XCTAssertThrowsError(try hub.link.key)
+        let user = try hub.add("Ada")
+        XCTAssertThrowsError(try hub.link.invite(user))
+        XCTAssertEqual(try Data(contentsOf: sidecar), Data([1]))
+    }
 
     /// No address is advertised until all configured listeners have started successfully.
     func testAnUnstartedServerAdvertisesNoAddresses() throws {
@@ -112,7 +133,7 @@ import XCTest
             return host.hasPrefix("127.") || host == "::1" || host == "localhost" || host.hasPrefix("::ffff:127.")
         }
 
-        let invitation = hub.link.invite(ada)
+        let invitation = try hub.link.invite(ada)
 
         XCTAssertTrue(invitation.endpoints.isEmpty, "\(invitation.endpoints)")
         XCTAssertFalse(ServerAddresses.local(port: configuration.port).contains(where: isLoopback))
@@ -141,7 +162,7 @@ import XCTest
 
         // What the server does itself, as `noodlectl user invite` does, is the server's, not a Mac's.
         let ada = try XCTUnwrap(hub.access.users.first { $0.name == "Ada" })
-        let invitation = hub.link.invite(ada)
+        let invitation = try hub.link.invite(ada)
         XCTAssertEqual(hub.access.log?.entries.last?.who, "The server")
         try await lines.wait(for: "access notice: The server: Invited a device for Ada")
 
@@ -235,7 +256,7 @@ import XCTest
 
         let ada = try XCTUnwrap(hub.access.users.first { $0.name == "Ada" })
         let device = HubPairing(directory: root.appendingPathComponent("Device"), deviceName: "Mac")
-        await device.join(hub.link.invite(ada).url().absoluteString)
+        await device.join(try hub.link.invite(ada).url().absoluteString)
         XCTAssertNil(device.error)
 
         guard case .bot(let bot) = try await device.request(.createBot(LinkBotDraft(name: "Alfred", provider: "claude-code"))) else {

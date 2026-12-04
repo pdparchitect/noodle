@@ -9,9 +9,11 @@ All notable changes to Noodle are documented here, following
 ### Changed
 
 - Linux and Windows Hub connections prefer hybrid post-quantum key exchange, with classical compatibility for older peers. Downloads include their own connection library; existing pairings keep working.
-- Updated Linux and Windows peers authenticate each other with ML-DSA-65. After a peer upgrades, subsequent connections require its saved post-quantum key.
+- Updated Linux and Windows peers authenticate each other with ML-DSA-65 and select P-256 for older apps during migration. After a peer upgrades, subsequent connections require its saved post-quantum key.
 
 ### Fixed
+
+- The Hub reports an unreadable pairing identity at startup and keeps its listener closed until the identity is restored.
 
 - Deleting a bot on Windows waits for its harness to end, instead of failing with a permission error while it still uses the bot's folder.
 - Bots whose saved harness login expires try their allowed retry profiles and fallback harnesses before asking for sign-in, preserving unfinished work.

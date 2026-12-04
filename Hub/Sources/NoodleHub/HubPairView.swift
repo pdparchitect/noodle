@@ -81,7 +81,11 @@ struct HubPairView: View {
                 if let user, let invitation {
                     heading("Pair \(user.name)’s Device", "Scan the code with Noodle on the device, or send it the link.")
                     HubInvitationView(access: access, user: user, invitation: invitation) {
-                        self.invitation = hub.link.invite(user)
+                        do { self.invitation = try hub.link.invite(user) }
+                        catch {
+                            self.invitation = nil
+                            self.error = error.localizedDescription
+                        }
                     }
                     .id(invitation.joinKey)
                 } else {
@@ -221,10 +225,11 @@ struct HubPairView: View {
             case nil:
                 return
             }
+            let newInvitation = try hub.link.invite(chosen)
             error = nil
             withAnimation(.easeInOut(duration: 0.25)) {
                 user = chosen
-                invitation = hub.link.invite(chosen)
+                invitation = newInvitation
             }
         } catch {
             self.error = error.localizedDescription

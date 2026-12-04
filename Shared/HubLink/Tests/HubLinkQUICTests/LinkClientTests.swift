@@ -39,6 +39,23 @@ final class LinkClientTests: XCTestCase {
         try await LinkClient.exchange(request, identity: device, hubKey: hubKey ?? hub.publicKey, endpoints: endpoints, timeout: timeout)
     }
 
+    func testCertificateChoiceHonorsTheOlderApplicationInEitherRole() async throws {
+        for legacyClient in [true, false] {
+            let client = legacyClient ? LinkIdentity(postQuantumPrivateKey: nil) : LinkIdentity()
+            let server = legacyClient ? LinkIdentity() : LinkIdentity(postQuantumPrivateKey: nil)
+            let listener = try QUICListener.listen(certificates: folder)(server, 0, { $0 == client.publicKey },
+                                                                        { _, bytes in .response(bytes) })
+            try await listener.start()
+            defer { listener.stop() }
+            let reply = try await LinkClient.exchange(Data([7]), identity: client, hubKey: server.publicKey,
+                endpoints: [LinkEndpoint(host: "127.0.0.1", port: try XCTUnwrap(listener.port))])
+            XCTAssertEqual(reply.response, Data([7]))
+            // A legacy application can parse only a classical leaf even on a PQ-capable TLS stack.
+            XCTAssertTrue(client.peerTrust.allows(server.publicKey, postQuantumKey: nil))
+            XCTAssertTrue(server.peerTrust.allows(client.publicKey, postQuantumKey: nil))
+        }
+    }
+
     func testBothPeersPinTheTLSAuthenticationKeyAfterAnExchange() async throws {
         let endpoint = try await listen { _, request in .response(request) }
         let reply = try await exchange(Data("paired".utf8), endpoints: [endpoint])

@@ -136,7 +136,7 @@ public struct HubPersonDraft: Codable, Equatable, Sendable {
         let user = try managed(user)
         guard !user.isSuspended else { throw LinkError("\(user.name) is suspended; resume them first.") }
         guard let link else { throw LinkError("This Hub is not taking devices.") }
-        return link.invite(user)
+        return try link.invite(user)
     }
 
     // MARK: Plans

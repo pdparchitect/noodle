@@ -59,7 +59,7 @@ import WinSDK
         let invitation = try LinkInvitation(text: try await invite("Ada"))
         XCTAssertEqual(invitation.userName, "Ada")
         XCTAssertEqual(invitation.hubName, "Test Server")
-        XCTAssertEqual(invitation.hubKey, hub.link.key)
+        XCTAssertEqual(invitation.hubKey, try hub.link.key)
         XCTAssertTrue(invitation.endpoints.isEmpty, "No addresses before the listener starts")
     }
 
