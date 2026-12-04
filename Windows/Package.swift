@@ -54,7 +54,7 @@ let package = Package(
                                           .when(configuration: .release))]
                 + (FileManager.default.fileExists(atPath: resources) ? [.unsafeFlags(["-Xlinker", resources])] : [])
                 // Windows sockets, for the loopback a tool connection's sign-in comes back to, and its sounds.
-                + [.linkedLibrary("ws2_32"), .linkedLibrary("winmm")]
+                + [.linkedLibrary("ws2_32"), .linkedLibrary("winmm"), .linkedLibrary("crypt32")]
         ),
     ]
 )
