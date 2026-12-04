@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Running bots now receive updated credentials while another profile is waiting for renewal. A queued Codex renewal that times out can no longer overwrite a later sign-in.
 - Bots can start on an available login while another profile is waiting for its credentials to renew.
 - Replacing a Claude Code or Codex login after a failed renewal lets bots renew the replacement immediately.
 - Claude Code now retries an eligible login and keeps the interrupted turn when it reports an expired OAuth access token without its usual sign-in prefix.

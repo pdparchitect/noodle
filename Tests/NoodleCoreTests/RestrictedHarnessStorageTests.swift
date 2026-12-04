@@ -517,6 +517,52 @@ final class RestrictedHarnessStorageTests: XCTestCase {
         XCTAssertEqual(outcome, .completed)
     }
 
+    func testRunningBotReceivesChangedCredentialsWhileAnotherProfileIsBlocked() throws {
+        let (home, first, second) = try fixture()
+        let profiles = HarnessProfileStore(root: home.deletingLastPathComponent().appendingPathComponent("Noodle"))
+        let slow = try profiles.create(provider: .claudeCode, named: "Slow")
+        let ready = try profiles.create(provider: .claudeCode, named: "Ready")
+        let slowHome = profiles.loginHome(slow), readyHome = profiles.loginHome(ready)
+        let old = Data(#"{"claudeAiOauth":{"accessToken":"old","expiresAt":4102444800000}}"#.utf8)
+        let new = Data(#"{"claudeAiOauth":{"accessToken":"new","expiresAt":4102444800000}}"#.utf8)
+        try RestrictedHarnessStorage.prepare(provider: .claudeCode, workspace: first, loginHome: slowHome) { _, _ in old }
+        try RestrictedHarnessStorage.prepare(provider: .claudeCode, workspace: second, loginHome: readyHome) { _, _ in old }
+        let logins = SharedLogins(updateInterval: .milliseconds(20))
+        let slowOwner = NSObject(), readyOwner = NSObject()
+        let entered = DispatchSemaphore(value: 0)
+        let release = DispatchGroup()
+        release.enter()
+        defer {
+            logins.remove(slowOwner)
+            logins.remove(readyOwner)
+            release.leave()
+        }
+        let account = try WorkspaceMailbox(workspace: second, path: ".noodle/home/.claude")
+        let changed = expectation(description: "Running bot received its profile's new sign-in")
+        changed.assertForOverFulfill = false
+        let changes = try account.observeChanges(on: .global()) {
+            if let data = try? account.read(".credentials.json", limit: 4096), data == new { changed.fulfill() }
+        }
+        defer { changes.cancel() }
+        let readyItem = home.deletingLastPathComponent().appendingPathComponent("ready-login")
+        try old.write(to: readyItem, options: .atomic)
+        let readyRead = DispatchSemaphore(value: 0)
+        logins.add(readyOwner, provider: .claudeCode, workspace: second, loginHome: readyHome,
+                   secret: { _, _ in
+                       let item = try Data(contentsOf: readyItem)
+                       readyRead.signal()
+                       return item
+                   }, writeSecret: nil, restricted: true, executable: home, environment: [:])
+        XCTAssertEqual(readyRead.wait(timeout: .now() + 5), .success)
+        logins.add(slowOwner, provider: .claudeCode, workspace: first, loginHome: slowHome,
+                   secret: { _, _ in entered.signal(); release.wait(); return old }, writeSecret: nil,
+                   restricted: true, executable: home, environment: [:])
+        XCTAssertEqual(entered.wait(timeout: .now() + 5), .success)
+        try new.write(to: readyItem, options: .atomic)
+        wait(for: [changed], timeout: 5)
+        XCTAssertEqual(try claudeOAuth(account.read(".credentials.json", limit: 4096))["accessToken"] as? String, "new")
+    }
+
     func testConcurrentStartsOnOneClaudeProfileSpendTheRefreshTokenOnce() throws {
         let (home, first, second) = try fixture()
         let root = home.deletingLastPathComponent()

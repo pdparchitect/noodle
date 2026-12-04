@@ -8,6 +8,7 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- Running bots now receive updated credentials while another profile is waiting for renewal. A queued Codex renewal that times out can no longer overwrite a later sign-in.
 - Bots can start on an available login while another profile is waiting for its credentials to renew.
 - Signing in to a Claude Code profile during renewal now preserves the new sign-in for running bots. Replacement Claude Code and Codex logins can renew immediately after a previous login failed.
 - Claude Code now retries an eligible login and keeps the interrupted turn when it reports an expired OAuth access token without its usual sign-in prefix.

@@ -271,6 +271,70 @@ final class HarnessSetupTests: XCTestCase {
         return executable
     }
 
+    @MainActor func testCodexRenewalThatTimedOutBeforeStartingCannotSpendAReplacementLogin() async throws {
+        let home = try XCTUnwrap(root)
+        let files = try WorkspaceMailbox(workspace: home, path: ".codex", create: true)
+        let executable = home.appendingPathComponent("codex")
+        try Data("""
+        #!/bin/sh
+        echo launched > "$CODEX_HOME/attempt"
+        echo '{}' > "$CODEX_HOME/auth.json"
+        """.utf8).write(to: executable)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        let due = Data(#"{"tokens":{"refresh_token":"expired"},"last_refresh":"2000-01-01T00:00:00Z"}"#.utf8)
+        try files.writeData(due, named: "auth.json")
+        var completion: DispatchSemaphore?
+        let logins = SharedLogins(waitForCodex: { done in completion = done; return .timedOut })
+        // Hold the main actor until the calling thread has run out of time and the user has signed in again.
+        logins.refreshCodexIfDue(loginHome: home, executable: executable, environment: ["HOME": home.path])
+        let replacement = Data(#"{"tokens":{"refresh_token":"replacement"},"last_refresh":"2099-01-01T00:00:00Z"}"#.utf8)
+        try files.writeData(replacement, named: "auth.json")
+        let done = try XCTUnwrap(completion)
+        let settled = await withCheckedContinuation { continuation in
+            DispatchQueue.global().async {
+                continuation.resume(returning: done.wait(timeout: .now() + 5) == .success)
+            }
+        }
+        XCTAssertTrue(settled)
+        XCTAssertFalse(files.contains("attempt"))
+        XCTAssertEqual(try files.read("auth.json", limit: 4096), replacement)
+    }
+
+    func testCodexTimeoutStopsAnAlreadyRunningRenewal() async throws {
+        let home = try XCTUnwrap(root)
+        let files = try WorkspaceMailbox(workspace: home, path: ".codex", create: true)
+        let executable = home.appendingPathComponent("codex")
+        try Data(#"""
+        #!/bin/sh
+        trap 'touch "$CODEX_HOME/stopped"; exit' TERM
+        while IFS= read -r line; do
+          case "$line" in
+            *'"id":1'*) echo '{"id":1,"result":{}}' ;;
+            *'"refreshToken":true'*) touch "$CODEX_HOME/refreshing" ;;
+          esac
+        done
+        touch "$CODEX_HOME/stopped"
+        """#.utf8).write(to: executable)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        let due = Data(#"{"tokens":{"refresh_token":"due"},"last_refresh":"2000-01-01T00:00:00Z"}"#.utf8)
+        try files.writeData(due, named: "auth.json")
+        let refreshing = DispatchSemaphore(value: 0)
+        let stopped = expectation(description: "Codex process terminates after the caller times out")
+        stopped.assertForOverFulfill = false
+        let changes = try files.observeChanges(on: .global()) {
+            if files.contains("refreshing") { refreshing.signal() }
+            if files.contains("stopped") { stopped.fulfill() }
+        }
+        defer { changes.cancel() }
+        let logins = SharedLogins(waitForCodex: { _ in
+            XCTAssertEqual(refreshing.wait(timeout: .now() + 5), .success)
+            return .timedOut
+        })
+        await Task.detached {
+            logins.refreshCodexIfDue(loginHome: home, executable: executable, environment: ["HOME": home.path])
+        }.value
+        await fulfillment(of: [stopped], timeout: 5)
+    }
 
     func testCodexRenewsAReplacementLoginDuringTheFailedLoginsCooldown() async throws {
         let home = try XCTUnwrap(root)
