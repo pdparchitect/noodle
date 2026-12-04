@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.64.1] - 2026-12-04
+
+### Fixed
+
+- When a paired Hub requires a post-quantum authentication key, Mobile checks that requirement before sending another request over an existing connection.
+
+### What to Test
+
+- Update Mobile on an iPhone or iPad already paired with a Hub. Open a chat and send a message. After updating the Hub, send another message using the same pairing.
+
 ## [0.64.0] - 2026-12-02
 
 ### Changed
