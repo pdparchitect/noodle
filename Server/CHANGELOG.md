@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Restricted Claude Code starts record the selected profile and the credential file’s fingerprint and expiry for troubleshooting. Out-of-range expiry timestamps no longer crash the credential countdown.
 - Running bots now receive updated credentials while another profile is waiting for renewal. A queued Codex renewal that times out can no longer overwrite a later sign-in.
 - Bots can start on an available login while another profile is waiting for its credentials to renew.
 - Replacing a Claude Code or Codex login after a failed renewal lets bots renew the replacement immediately.

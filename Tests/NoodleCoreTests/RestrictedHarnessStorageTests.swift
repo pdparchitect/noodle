@@ -1,7 +1,79 @@
+import ProductIdentity
 import XCTest
 @testable import NoodleCore
 
 final class RestrictedHarnessStorageTests: XCTestCase {
+    func testClaudePreparationLogsTheSelectedProfileAndPreparedFileOnEveryStart() throws {
+        let (home, workspace, _) = try fixture()
+        let profile = UUID(), bot = HarnessLoginLog.bot(workspace)
+        let now = Date(timeIntervalSince1970: 1_000)
+        let source = Data(#"{"claudeAiOauth":{"accessToken":"private-access","expiresAt":990000,"refreshToken":"private-refresh"}}"#.utf8)
+        let lock = NSLock()
+        nonisolated(unsafe) var lines: [String] = []
+        let previous = ProductLog.sink
+        defer { ProductLog.sink = previous }
+        ProductLog.sink = { entry in
+            guard entry.line.hasPrefix("login-prepared bot=" + bot + " ") else { return }
+            XCTAssertEqual(entry.line, entry.shown)
+            lock.withLock { lines.append(entry.line) }
+        }
+        func prepare() throws {
+            try RestrictedHarnessStorage.prepare(provider: .claudeCode, workspace: workspace, loginHome: home,
+                                                 profileID: profile, now: now, secret: { _, _ in source })
+        }
+        func expectedLine(seconds: Int) throws -> String {
+            let file = try WorkspaceMailbox(workspace: workspace, path: ".noodle/home/.claude").read(".credentials.json", limit: 4096)
+            let fingerprint = HarnessLoginLog.fingerprint(file)
+            return "login-prepared bot=\(bot) harness=claude-code profile=\(profile.uuidString) expected=\(fingerprint) file=\(fingerprint) expected-expires-in=\(seconds)s file-expires-in=\(seconds)s"
+        }
+        try prepare()
+        let initial = try expectedLine(seconds: -10)
+        try prepare() // A restart with exactly the same login still needs its own record.
+        let fresh = Data(#"{"claudeAiOauth":{"accessToken":"renewed-private","expiresAt":1120000,"refreshToken":"renewed-refresh"}}"#.utf8)
+        XCTAssertTrue(try RestrictedHarnessStorage.refreshLogin(provider: .claudeCode, workspace: workspace, loginHome: home,
+                                                               secret: { _, _ in source }, refresh: { _ in fresh }))
+        try prepare() // The source item still has the old credentials; the bot gets Noodle's renewal.
+        let renewed = try expectedLine(seconds: 120)
+        try RestrictedHarnessStorage.loginFailed(provider: .claudeCode, workspace: workspace, now: now)
+        XCTAssertThrowsError(try prepare())
+        XCTAssertEqual(lock.withLock { lines }, [initial, initial, renewed])
+    }
+
+    func testClaudePreparationReportsWhenTheFileChangedAfterHandoff() throws {
+        let (home, workspace, _) = try fixture()
+        let expected = Data(#"{"claudeAiOauth":{"accessToken":"intended","expiresAt":1200000}}"#.utf8)
+        let changed = Data(#"{"claudeAiOauth":{"accessToken":"replaced","expiresAt":900000}}"#.utf8)
+        let bot = HarnessLoginLog.bot(workspace)
+        let folder = try WorkspaceMailbox(workspace: workspace, path: ".noodle/home/.claude", create: true)
+        let recorded = expectation(description: "Prepared login read back from the workspace")
+        let previous = ProductLog.sink
+        defer { ProductLog.sink = previous }
+        ProductLog.sink = { entry in
+            if entry.line.hasPrefix("login-handed bot=" + bot + " ") {
+                do { try folder.writeData(changed, named: ".credentials.json") }
+                catch { XCTFail("Replacing the fixture login failed: " + error.localizedDescription) }
+            }
+            if entry.line.hasPrefix("login-prepared bot=" + bot + " ") {
+                XCTAssertTrue(entry.shown.hasSuffix("expected=\(HarnessLoginLog.fingerprint(expected)) file=\(HarnessLoginLog.fingerprint(changed)) expected-expires-in=200s file-expires-in=-100s"))
+                recorded.fulfill()
+            }
+        }
+        try RestrictedHarnessStorage.prepare(provider: .claudeCode, workspace: workspace, loginHome: home,
+                                             now: Date(timeIntervalSince1970: 1_000), secret: { _, _ in expected })
+        wait(for: [recorded], timeout: 1)
+    }
+
+    func testClaudeExpiryOutsideTheIntegerRangeHasNoDiagnosticCountdown() throws {
+        let beyondRange = Data(#"{"claudeAiOauth":{"accessToken":"fixture","expiresAt":1e30}}"#.utf8)
+        XCTAssertNil(ClaudeLoginRefresh.expiresIn(beyondRange))
+        let (home, workspace, _) = try fixture()
+        let now = Date(timeIntervalSince1970: 1_000)
+        try RestrictedHarnessStorage.prepare(provider: .claudeCode, workspace: workspace, loginHome: home,
+                                             now: now, secret: { _, _ in beyondRange })
+        try RestrictedHarnessStorage.loginFailed(provider: .claudeCode, workspace: workspace, now: now)
+        XCTAssertEqual(RestrictedHarnessStorage.refusedUntil(provider: .claudeCode, workspace: workspace), now + 300)
+    }
+
     func testClaudeCopiesOnlyOAuthFromItsExactKeychainItemWithoutTheRefreshToken() throws {
         let (home, first, second) = try fixture()
         // A Keychain login does not need a shared config directory to exist.

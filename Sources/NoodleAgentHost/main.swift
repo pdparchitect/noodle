@@ -233,7 +233,7 @@ if CommandLine.arguments.count == 13, CommandLine.arguments[1] == "--harness-chi
             // A bot on the default login keeps the person's own Codex model routing.
             let settingsHome = harnessProfile?.id == HarnessProfileStore.defaultID(provider) ? HostPaths.home : nil
             try RestrictedHarnessStorage.prepare(provider: provider, workspace: workspace, loginHome: loginHome,
-                                                 settingsHome: settingsHome,
+                                                 settingsHome: settingsHome, profileID: harnessProfile?.id,
                                                  secret: HostPaths.loginSecret(harnessProfile))
             let privateHome = RestrictedHarnessStorage.home(workspace: workspace)
             let codexHome = privateHome.appendingPathComponent(".codex", isDirectory: true)

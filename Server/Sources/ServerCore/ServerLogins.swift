@@ -101,7 +101,7 @@ public struct ServerLogins: Sendable {
     public func prepare(_ provider: HarnessProvider, login: HarnessProfile, workspace: URL) throws {
         guard isSignedIn(login) else { throw RestrictedHarnessStorage.missingLogin(unsigned(provider, profile: name(of: login))) }
         try RestrictedHarnessStorage.prepare(provider: provider, workspace: workspace, loginHome: profiles.loginHome(login),
-                                             secret: { _, _ in nil })
+                                             profileID: login.id, secret: { _, _ in nil })
     }
 
     /// What a harness working on `login` itself runs with, such as to sign in or renew it: the login's
