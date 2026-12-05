@@ -776,6 +776,22 @@ import XCTest
         } catch {}
     }
 
+    func testLiveGroupMessageStillReachesTheBotWhenItsDeviceImportsOverlappingHistory() async throws {
+        let f = try await fixture()
+        let copy = try await group(LinkGroupDraft(name: "Build", botIDs: [f.jeeves], keptAs: UUID()), from: f.mac)
+        let live = UUID(), earlier = UUID()
+        _ = try await f.mac.request(.send(LinkOutgoingMessage(conversationID: copy.id, id: live, body: "Check staging")))
+        _ = try await f.mac.request(.importToKeptGroup(id: copy.id, messages: [
+            LinkImportedMessage(id: earlier, author: .you, body: "Yesterday", createdAt: Date(timeIntervalSince1970: 1_000)),
+            LinkImportedMessage(id: live, author: .you, body: "Earlier copy", createdAt: Date(timeIntervalSince1970: 2_000))
+        ]))
+        let stored = try f.hub.repository.loadMessages(conversationID: copy.id)
+        XCTAssertEqual(stored.filter { $0.id == live }.map(\.body), ["Check staging"])
+        XCTAssertEqual(stored.filter { $0.imported == true }.map(\.id), [earlier])
+        let unread = try f.hub.repository.latestMessages(for: f.jeeves, in: copy.id)
+        XCTAssertEqual(unread.filter { $0.message.author == .user }.map(\.message.id), [live])
+    }
+
     /// When the Hub's copy of a group kept on the Mac begins, the Mac gives it the group's latest messages, marked as
     /// imported, with their authors and times. The Hub's bots are not woken by them and read on from after them; the
     /// copy takes them once, and only from the Mac that keeps it.

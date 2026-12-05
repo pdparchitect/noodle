@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Importing group history preserves unread live messages. Overlapping or retried imports keep one copy of each message.
 - On macOS, changing a bot’s saved profile during startup now takes effect on the next launch. The launch already in progress uses the profile whose credentials were checked.
 - If a restricted Claude Code bot receives a new login during a turn, a late authentication error retries the interrupted turn on that login before switching harnesses. A launch that never reaches Claude leaves the previous login eligible.
 - Restricted Claude Code starts record the selected profile and the credential file’s fingerprint and expiry for troubleshooting. Out-of-range expiry timestamps no longer crash the credential countdown.

@@ -1657,30 +1657,29 @@ public struct WorkspaceRepository: Sendable {
         return message
     }
 
-    /// Adds messages written before the conversation was here, marked as imported, and moves each of its bots' reading
-    /// on past them, so none is woken by them; each can still read back through them.
+    /// Adds earlier conversation history once. Imported rows can be read back without consuming anyone’s live inbox.
     public func importMessages(_ messages: [ChatMessage], into conversationID: UUID, now: Date = Date()) throws {
-        guard var conversation = try loadConversations().first(where: { $0.id == conversationID }) else {
+        guard messages.allSatisfy({ $0.conversationID == conversationID }) else { throw CocoaError(.coderInvalidValue) }
+        guard FileManager.default.fileExists(atPath: conversationDirectory(id: conversationID).path) else {
             throw WorkspaceError.missingConversation(conversationID)
         }
-        for var message in messages {
-            message.imported = true
-            try append(message)
+        try withConversationLock(conversationID) {
+            var conversation = try loadConversation(id: conversationID)
+            var stored = try loadMessages(conversationID: conversationID)
+            let originalCount = stored.count
+            var ids = Set(stored.map(\.id))
+            for var message in messages where ids.insert(message.id).inserted {
+                message.imported = true
+                stored.append(message)
+            }
+            if stored.count != originalCount {
+                try write(stored, to: conversationDirectory(id: conversationID).appendingPathComponent("messages.json"))
+            }
+            if let latest = stored.map(\.createdAt).max(), latest > conversation.updatedAt {
+                conversation.updatedAt = latest
+                try updateConversation(conversation)
+            }
         }
-        let count = try loadMessages(conversationID: conversationID).count
-        let key = conversationID.uuidString.lowercased()
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        for agentID in conversation.participantIDs {
-            var inbox = try loadInbox(for: agentID)
-            inbox.conversationOffsets[key] = max(inbox.conversationOffsets[key] ?? 0, count)
-            let file = inboxURL(for: agentID)
-            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try encoder.encode(inbox).write(to: file, options: .atomic)
-        }
-        conversation.updatedAt = max(conversation.updatedAt, messages.map(\.createdAt).max() ?? conversation.updatedAt)
-        try updateConversation(conversation)
     }
 
     private func inboxURL(for agentID: UUID) -> URL {
@@ -1776,6 +1775,7 @@ public struct WorkspaceRepository: Sendable {
             }
 
             for message in messages.dropFirst(offset) {
+                if !includingRead, message.imported == true { continue }
                 if !includingRead, case .agent(let authorID) = message.author, authorID == agentID { continue }
                 // The bot was on the call; its card is the person's record of it.
                 if !includingRead, message.call != nil { continue }
@@ -1785,7 +1785,10 @@ public struct WorkspaceRepository: Sendable {
             let changes = messages.flatMap { $0.reactionChanges ?? [] }
             let reactionOffset = inbox.reactionOffsets?[key] ?? 0
             if !includingRead {
-                let byMessageID = Dictionary(uniqueKeysWithValues: messages.map { ($0.id, $0) })
+                // Older history imports could repeat a live row. Reactions belong to the live copy.
+                let byMessageID = Dictionary(messages.map { ($0.id, $0) }, uniquingKeysWith: { first, next in
+                    first.imported == true ? next : first
+                })
                 for change in changes.sorted(by: { $0.sequence < $1.sequence }) where change.sequence > reactionOffset {
                     if change.author == .agent(agentID) { continue }
                     guard let message = byMessageID[change.messageID] else { continue }

@@ -2,6 +2,67 @@ import XCTest
 @testable import NoodleCore
 
 final class MessageDeliveryTests: XCTestCase {
+    func testImportingGroupHistoryPreservesEachBotsUnreadLiveMessages() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = WorkspaceRepository(rootURL: root)
+        let first = try repository.createAgent(named: "First").agent
+        let second = try repository.createAgent(named: "Second").agent
+        let group = try repository.createGroup(named: "Build", participantIDs: [first.id, second.id], existingAgents: [first, second])
+        let one = try repository.sendUserMessage(conversationID: group.id, body: "Check the build")
+        _ = try repository.latestMessages(for: first.id, in: group.id)
+        let two = try repository.sendUserMessage(conversationID: group.id, body: "Check staging too")
+        let history = ChatMessage(conversationID: group.id, author: .user, body: "Yesterday's build", delivery: .delivered)
+        try repository.importMessages([history], into: group.id)
+        XCTAssertEqual(try repository.latestMessages(for: first.id, in: group.id).map(\.message.id), [two.id])
+        XCTAssertEqual(try repository.latestMessages(for: second.id, in: group.id).map(\.message.id), [one.id, two.id])
+        XCTAssertTrue(try repository.latestMessages(for: second.id, in: group.id).isEmpty)
+        let transcript = try repository.latestMessages(for: first.id, in: group.id, includingRead: true)
+        XCTAssertEqual(transcript.filter { $0.message.imported == true }.map(\.message.id), [history.id])
+        try repository.togglePersonReaction("👍", on: history)
+        let reactions = try repository.latestMessages(for: first.id, in: group.id)
+        XCTAssertEqual(reactions.map(\.message.id), [history.id])
+        XCTAssertEqual(reactions.first?.reactionChange?.emoji, "👍")
+    }
+
+    func testRetriedHistoryImportKeepsEachMessageOnceAndPreservesTheLiveCopy() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = WorkspaceRepository(rootURL: root)
+        let bot = try repository.createAgent(named: "Builder")
+        let conversation = bot.conversation.id
+        let originalDate = try repository.loadConversation(id: conversation).updatedAt
+        try repository.importMessages([], into: conversation, now: originalDate.addingTimeInterval(3_600))
+        XCTAssertEqual(try repository.loadConversation(id: conversation).updatedAt, originalDate)
+        let live = try repository.sendUserMessage(conversationID: conversation, body: "Live")
+        let overlap = ChatMessage(id: live.id, conversationID: conversation, author: .user, body: "Earlier copy", delivery: .delivered)
+        let history = ChatMessage(conversationID: conversation, author: .user, body: "Earlier message", delivery: .delivered)
+        for _ in 0..<2 { try repository.importMessages([history, overlap, history], into: conversation) }
+        let stored = try repository.loadMessages(conversationID: conversation)
+        XCTAssertEqual(stored.map(\.id), [live.id, history.id])
+        XCTAssertEqual(stored.first?.body, live.body)
+        XCTAssertNil(stored.first?.imported)
+        let wrongConversation = ChatMessage(conversationID: UUID(), author: .user, body: "Other chat", delivery: .delivered)
+        let valid = ChatMessage(conversationID: conversation, author: .user, body: "In this chat", delivery: .delivered)
+        XCTAssertThrowsError(try repository.importMessages([valid, wrongConversation], into: conversation))
+        XCTAssertEqual(try repository.loadMessages(conversationID: conversation).map(\.id), [live.id, history.id])
+    }
+
+    func testInboxCanReadAStoredTranscriptWithAnOverlappingHistoryCopy() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = WorkspaceRepository(rootURL: root)
+        let bot = try repository.createAgent(named: "Builder")
+        let live = try repository.sendUserMessage(conversationID: bot.conversation.id, body: "Please review")
+        var duplicate = live
+        duplicate.imported = true
+        try repository.append(duplicate)
+        let unread = try repository.latestMessages(for: bot.agent.id, in: bot.conversation.id)
+        XCTAssertEqual(unread.map(\.message.id), [live.id])
+        XCTAssertNil(unread.first?.message.imported)
+        XCTAssertTrue(try repository.latestMessages(for: bot.agent.id, in: bot.conversation.id).isEmpty)
+    }
+
     func testDefaultAndStoredMode() {
         let suite = "MessageDeliveryTests.\(UUID())"
         let defaults = UserDefaults(suiteName: suite)!
