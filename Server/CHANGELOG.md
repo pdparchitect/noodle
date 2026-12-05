@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Repeated Codex token reports during a session no longer inflate recorded usage or trigger spending limits early.
 - Removing a tool connection preserves other pending sign-in deletions. Cleanup checks which connections are still saved before deleting credentials.
 - When a bot restarts, it is notified of wakes that fired before it could read them.
 - Importing group history preserves unread live messages. Overlapping or retried imports keep one copy of each message.
