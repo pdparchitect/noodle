@@ -30,26 +30,6 @@ extension Mission {
     var severityColor: Color { severity?.color ?? .secondary }
 }
 
-extension AgentRuntimePhase {
-    var color: Color {
-        switch self {
-        case .working: .green
-        case .ready, .starting, .offline: .secondary
-        case .failed: .red
-        }
-    }
-
-    var title: String {
-        switch self {
-        case .working: "Working"
-        case .ready: "Ready"
-        case .starting: "Starting"
-        case .failed: "Stopped"
-        case .offline: "Offline"
-        }
-    }
-}
-
 /// A severity as a small bar of up to four steps, readable at a glance in a list; all empty while unassessed.
 struct SeverityGlyph: View {
     let severity: Mission.Severity?
@@ -89,42 +69,6 @@ struct Tag: View {
         .foregroundStyle(color == .secondary ? Color.secondary : color)
         .background(color == .secondary ? Color.primary.opacity(0.07) : color.opacity(0.14), in: .capsule)
         .fixedSize()
-    }
-}
-
-/// An agent's mark: its generated sigil.
-/// As Noodle's bot pictures: circled while the agent works, with a red dot once stopped, greyed while offline.
-struct AgentMark: View {
-    let agent: AgentRecord?
-    var size: CGFloat = 22
-    var phase: AgentRuntimePhase?
-
-    var body: some View {
-        let ring = max(1, size * 0.07)
-        disc
-            .opacity(phase == .offline ? 0.45 : 1)
-            .overlay {
-                if phase == .working { WorkingRing(lineWidth: ring, color: .workingRing).padding(-(ring / 2 + max(1, size * 0.06))) }
-            }
-            .overlay(alignment: .bottomTrailing) {
-                if phase == .failed {
-                    Circle().fill(.red).frame(width: max(6, size * 0.3), height: max(6, size * 0.3))
-                        .overlay(Circle().stroke(Color(nsColor: .windowBackgroundColor), lineWidth: 1.5))
-                        .offset(x: 1, y: 1)
-                }
-            }
-            .accessibilityLabel(phase.map { "\(agent?.displayName ?? "Agent"), \($0.title)" } ?? agent?.displayName ?? "Agent")
-    }
-
-    private var disc: some View {
-        AgentSigil(seed: agent?.id, size: size)
-    }
-}
-
-extension NSColor {
-    /// Rook's working ring: black on light, white on dark.
-    static let workingRing = NSColor(name: nil) { appearance in
-        (appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor.white : .black).withAlphaComponent(0.85)
     }
 }
 

@@ -6,6 +6,10 @@
 
 - SecurityContext in Settings › Tools, with nothing to set up: agents read the security context of open-source repositories, packages, libraries, NVD products and CVEs, and search them, through ProjectDiscovery's free MCP server.
 
+### Changed
+
+- Agent and group pictures are quieter: each chess piece is now a simple shape (the pawn a sphere, the knight an L, the bishop a diamond, the rook a cube, the queen a pyramid, the king a cone) on a faint, see-through disc of Pion's blue.
+
 ## [0.18.0] - 2026-12-05
 
 ### Added

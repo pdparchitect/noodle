@@ -1,6 +1,7 @@
 import ComputerEngine
 import HubLink
 import NoodleCore
+import NoodleRuntimeSettings
 import SwiftUI
 
 /// The shared creation forms opened by the File and sidebar menus.
