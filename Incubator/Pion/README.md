@@ -158,7 +158,7 @@ Many built-in tools can also check their access and tell you what is missing.
 | | |
 | --- | --- |
 | **Reputation and intel** | VirusTotal, Shodan, Censys, GreyNoise, CrowdSec CTI, AbuseIPDB, AlienVault OTX, urlscan.io, Hunt.io Detection, Hunt.io, Have I Been Pwned, Cloudflare Radar |
-| **Attack surface** | crt.sh, DNS, NVD, cve.now, Tenable |
+| **Attack surface** | crt.sh, DNS, NVD, cve.now, SecurityContext, Tenable |
 | **Identity** | Okta Detection, Okta Containment, Microsoft Entra ID Detection, Microsoft Entra ID Containment, Google Workspace Detection, Google Workspace Containment, Duo Detection, Duo Containment |
 | **Endpoint and email** | CrowdStrike Falcon Detection, CrowdStrike Falcon Containment, Microsoft Defender XDR Detection, Microsoft Defender XDR Containment, SentinelOne Detection, SentinelOne Containment, Proofpoint TAP |
 | **Logs and monitoring** | Splunk, Elastic, Microsoft Sentinel, Sumo Logic, Grafana, Sentry |

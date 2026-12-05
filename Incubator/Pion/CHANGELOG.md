@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- SecurityContext in Settings › Tools, with nothing to set up: agents read the security context of open-source repositories, packages, libraries, NVD products and CVEs, and search them, through ProjectDiscovery's free MCP server.
+
 ## [0.18.0] - 2026-12-05
 
 ### Added

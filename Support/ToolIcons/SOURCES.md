@@ -115,6 +115,7 @@ under a uniform `.icon` extension. They are bundled, never remotely fetched by t
 | revenuecat.icon | https://www.revenuecat.com/favicon/favicon-96x96.png |
 | runway.icon | https://runwayml.com/icon.png?icon.35ps9bmugbe1e.png |
 | sanity.icon | https://www.sanity.io/_astro/android-icon-192x192.BtdmbFTD.png |
+| securitycontext.icon (2026-12-05) | https://securitycontext.com/apple-touch-icon.png |
 | semgrep.icon (2026-10-06) | https://semgrep.dev/build/assets/favicon-32x32.png |
 | sentinel.icon (2026-11-18) | https://azure.microsoft.com/favicon.ico?v2 |
 | sentinelone.icon (2026-11-18) | https://www.sentinelone.com/apple-touch-icon.png |
