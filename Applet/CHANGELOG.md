@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.34.8] - 2026-12-05
+
 ### Fixed
 
 - Noodle Applet opens in each macOS account with Fast User Switching.

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-05
+
 ### Fixed
 
 - Saving a Hub file now waits for the download to finish before choosing its name. An interrupted save leaves other files in the Downloads folder intact.

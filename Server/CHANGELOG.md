@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.10.3] - 2026-12-05
+
 ### Fixed
 
 - Changing a bot’s harness saves its provider and login together. A configuration that exceeds the size limit leaves the previous settings readable.

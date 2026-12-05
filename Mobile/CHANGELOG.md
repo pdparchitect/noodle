@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.64.2] - 2026-12-05
+
 ### Changed
 
 - The conversation list shows tasks waiting on you by default.

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.37.2] - 2026-12-05
+
 ### Fixed
 
 - On Linux hosts with less than 16 GiB of memory, Noodle Computer gives new Windows guests and their installer 4 GiB of RAM, matching the Mac default.

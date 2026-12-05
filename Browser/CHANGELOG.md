@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.23.1] - 2026-12-05
+
 ### Fixed
 
 - Noodle Browser opens in each macOS account with Fast User Switching.
