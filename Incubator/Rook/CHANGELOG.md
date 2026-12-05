@@ -10,6 +10,7 @@
 
 ### Changed
 
+- In Harness settings, the Profiles link shows how many additional profiles you’ve configured for each harness.
 - The sidebar shows tasks waiting on you by default.
 
 ### Fixed
