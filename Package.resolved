@@ -24,8 +24,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/ml-explore/mlx-swift-lm",
       "state" : {
-        "revision" : "ca661dc6885f8603e911746838b60d312439a368",
-        "version" : "3.33.0"
+        "revision" : "a390d50b532a628a51de88fafb1c2b34579b139b"
       }
     },
     {

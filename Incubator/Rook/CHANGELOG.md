@@ -4,6 +4,8 @@
 
 ### Added
 
+- Local Models offers Qwen4 35B-A3B and its OpenUncensored edition for text and tool calls on Macs with at least 48 GB of memory.
+
 - Launch a separate local Rook instance with its own data alongside Rook Dev.
 
 ### Fixed

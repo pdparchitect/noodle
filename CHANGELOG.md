@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Added
+
+- Local Models offers Qwen4 35B-A3B and its OpenUncensored edition for text and tool calls on Macs with at least 48 GB of memory.
+
 ### Fixed
 
 - Mobile cache cleanup keeps unsent files available and included in backups.

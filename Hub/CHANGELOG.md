@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Local Models offers Qwen4 35B-A3B and its OpenUncensored edition for text and tool calls on Macs with at least 48 GB of memory.
+
 ### Fixed
 
 - JSON attachments keep their original contents when sent or downloaded. Files with the same attachment ID in different conversations open the correct copy.

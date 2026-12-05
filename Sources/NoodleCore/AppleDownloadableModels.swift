@@ -20,6 +20,12 @@ public struct AppleDownloadableModel: Identifiable, Sendable {
         let name: String
         let byteCount: Int64
         let digest: Digest
+        var usesCompatibilityTokenizer = false
+
+        func url(relativeTo revision: URL) -> URL {
+            let directory = usesCompatibilityTokenizer ? revision.appendingPathComponent("tokenizer-compat") : revision
+            return directory.appendingPathComponent(name)
+        }
     }
 
     enum Digest: Sendable {
@@ -187,6 +193,70 @@ public struct AppleDownloadableModel: Identifiable, Sendable {
                 .init(name: "model-00001-of-00004.safetensors", byteCount: 5288196018, digest: .sha256("09f3e6ecb0b7af6e6a38bc8169a134c821b0924c2679b2bb8f4426ad38d032b8")),
                 .init(name: "model-00003-of-00004.safetensors", byteCount: 5368324139, digest: .sha256("3e66de06a1f03dade16a612a368cfce4a4c9caa4efd7d28185454384082cec03")),
                 .init(name: "model-00002-of-00004.safetensors", byteCount: 5368472749, digest: .sha256("31dcdb1c49eebdb1505bd14e3cb33f9cf900bd2546b638f2464694ae763a033f")),
+              ]),
+        .init(name: "Qwen4 35B-A3B", summary: "Qwen4 for text, reasoning and tool calls. Best with 48 GB of memory.", memory: 48,
+              repository: "mlx-community/Qwen4-35B-A3B-4bit-text",
+              revision: "a273992c21ffb7ce7fdfd67c360a6497d5bb364f", files: [
+                .init(name: "generation_config.json", byteCount: 201, digest: .gitSHA1("8fd7f7dbbded6006f8dd45e83fca0bafe48f4a04")),
+                .init(name: "config.json", byteCount: 4273, digest: .gitSHA1("4813ff67f9faf09512acf2812ec7a1a9d3c8d188")),
+                .init(name: "tokenizer_config.json", byteCount: 8645, digest: .gitSHA1("3d4cff7c4b6ccdd4b1eecebdd23568b6508997ca")),
+                .init(name: "chat_template.jinja", byteCount: 11897, digest: .gitSHA1("b197b4ac286fe3d94b5958305738eb4467f7fd0c")),
+                .init(name: "model.safetensors.index.json", byteCount: 220793, digest: .gitSHA1("34f9ff21ffbba6ba95b63d584bb7a738b7683334")),
+                .init(name: "merges.txt", byteCount: 3600846, digest: .gitSHA1("082fa0b34cdf962184f3a67d538477c5dc2ee7d8")),
+                .init(name: "vocab.json", byteCount: 6970804, digest: .gitSHA1("c36b3f76fb349636411f482a284d25df1bf7fdd1")),
+                .init(name: "tokenizer.json", byteCount: 13305274, digest: .sha256("acfb8b5f1aefe5b6705cb33f4bd82e0525efcd6c26658f26a15397696983262e")),
+                .init(name: "model-00007-of-00007.safetensors", byteCount: 286064946, digest: .sha256("e67148039afee90972be78f4b73f0adcdbfc5d78d30561e8c5d018380d0ce8f9")),
+                .init(name: "model-00001-of-00007.safetensors", byteCount: 4840536296, digest: .sha256("5e92b2bce2d6d16b1109e88368a5a9719742e28a30ff00ebe3d8fa8715ffaa46")),
+                .init(name: "model-00002-of-00007.safetensors", byteCount: 5040107375, digest: .sha256("6394247eb54b945dd0d29cd29fc77a26573575d419c73c8b8075d63b89e89cbd")),
+                .init(name: "model-00006-of-00007.safetensors", byteCount: 5249237216, digest: .sha256("b5d7e2e6108abaa40c663dda2b61ea10a34e82e9e82387db1c611dddbe5213cd")),
+                .init(name: "model-00005-of-00007.safetensors", byteCount: 5266925558, digest: .sha256("cce33105d02b5ce64e8d4d45ddda0e90c760be25c1c683255510d903691ba8c2")),
+                .init(name: "model-00004-of-00007.safetensors", byteCount: 5269865294, digest: .sha256("cab1e494c925968c31be7502034576f4046c26e71fc23ee6f59a40063317c229")),
+                .init(name: "model-00003-of-00007.safetensors", byteCount: 5309039490, digest: .sha256("677267e5808516df50aacf7ea9b388156901aac6b70c77a781708c6fe4c421bd")),
+              ]),
+        .init(name: "Qwen4 35B-A3B Uncensored", summary: "The OpenUncensored edition of Qwen4 for text and tool calls. Best with 48 GB of memory.", memory: 48,
+              repository: "Chungulus/Qwen4-35B-A3B-Uncensored-MLX-4bit",
+              revision: "13ee798ba1488205301c5f06346740f759552671", files: [
+                .init(name: "generation_config.json", byteCount: 201, digest: .gitSHA1("8fd7f7dbbded6006f8dd45e83fca0bafe48f4a04")),
+                .init(name: "tokenizer_config.json", byteCount: 8645, digest: .gitSHA1("3d4cff7c4b6ccdd4b1eecebdd23568b6508997ca"), usesCompatibilityTokenizer: true),
+                .init(name: "chat_template.jinja", byteCount: 11897, digest: .gitSHA1("b197b4ac286fe3d94b5958305738eb4467f7fd0c"), usesCompatibilityTokenizer: true),
+                .init(name: "config.json", byteCount: 24285, digest: .gitSHA1("d464df551503dac03bfa1179dc39fc24c1be538f")),
+                .init(name: "model.safetensors.index.json", byteCount: 351862, digest: .gitSHA1("e4b6edb219df29f2739b3890cad1bb2d4877fe87")),
+                .init(name: "merges.txt", byteCount: 3600846, digest: .gitSHA1("082fa0b34cdf962184f3a67d538477c5dc2ee7d8"), usesCompatibilityTokenizer: true),
+                .init(name: "vocab.json", byteCount: 6970804, digest: .gitSHA1("c36b3f76fb349636411f482a284d25df1bf7fdd1"), usesCompatibilityTokenizer: true),
+                .init(name: "tokenizer.json", byteCount: 13305274, digest: .sha256("acfb8b5f1aefe5b6705cb33f4bd82e0525efcd6c26658f26a15397696983262e"), usesCompatibilityTokenizer: true),
+                .init(name: "model-00033-of-00033.safetensors", byteCount: 712130893, digest: .sha256("7e32fce95bba0529c430331cfbca624eb56798f8d5bf40db1685c6c15cc2f64c")),
+                .init(name: "model-00031-of-00033.safetensors", byteCount: 801327229, digest: .sha256("a2fb0417a66e33af8129ddabc67398d5b6e7d61a6ae3dfc5abbe4c45578ae145")),
+                .init(name: "model-00015-of-00033.safetensors", byteCount: 905972175, digest: .sha256("f103da3f4d35040f00a3953f54310edea7459646932b886473559b22fb6ccf1b")),
+                .init(name: "model-00013-of-00033.safetensors", byteCount: 905972187, digest: .sha256("0a3525ce6b938014322a9233c74b1c9365c0c766e0032811471d21d354cb1068")),
+                .init(name: "model-00014-of-00033.safetensors", byteCount: 905972187, digest: .sha256("75ecb70acd99e97bf50e88f87e97ab544f9212bd8884c8124ff968925050f25f")),
+                .init(name: "model-00016-of-00033.safetensors", byteCount: 905972192, digest: .sha256("e1f61f6da16ac4e2088fea094b851215340c5a5b116681d0a6c001cca890242d")),
+                .init(name: "model-00018-of-00033.safetensors", byteCount: 905972205, digest: .sha256("4969ff54faf88f55bd76f11f41c20e0c661d44720ead2e457f6b21d1d8cffd48")),
+                .init(name: "model-00022-of-00033.safetensors", byteCount: 905972205, digest: .sha256("f6427eea60b4a69a132b06742fe7091b289f51009bc916fce35142d62ed45abd")),
+                .init(name: "model-00024-of-00033.safetensors", byteCount: 905972205, digest: .sha256("6498be6ca910869a2a527001562578cf1f1cb41d9ccb3b40e22b0bd96655a1b2")),
+                .init(name: "model-00026-of-00033.safetensors", byteCount: 905972205, digest: .sha256("ff1175afa1dddbe35b2375c05f03a403ba5da3a9259590407d17ca51913ce011")),
+                .init(name: "model-00023-of-00033.safetensors", byteCount: 905988719, digest: .sha256("29b68a80eb815b16a2a5d38e61714e11c818d09da6be258abff8ffcf95bd2b46")),
+                .init(name: "model-00030-of-00033.safetensors", byteCount: 905988724, digest: .sha256("e78a7dada3ef86162a3c9c3f385ec0802c452fafacca3472262fb9fb04ba5efb")),
+                .init(name: "model-00029-of-00033.safetensors", byteCount: 905991090, digest: .sha256("145cc6ee36fbd007a241c760c9c3188a2287cc7a8d9f684a28ce669c4df601a6")),
+                .init(name: "model-00017-of-00033.safetensors", byteCount: 906037865, digest: .sha256("7109aaf607bab0104723bd3ae49019511baea7bb714d91aba12f23d5354b9f3e")),
+                .init(name: "model-00025-of-00033.safetensors", byteCount: 906529609, digest: .sha256("9b134074d830662812bcf927de494929e913de00d6f20549e0c82dd4ae4b305e")),
+                .init(name: "model-00028-of-00033.safetensors", byteCount: 906562432, digest: .sha256("140c6dd9f0fb86390baee77ab3408f80c5f65547884e4c9888861694cbcd77eb")),
+                .init(name: "model-00020-of-00033.safetensors", byteCount: 906581323, digest: .sha256("088dd4c5b7ff17394bbdd904090bd35e9bdfac213eb8d36eba13f57dc074a0c1")),
+                .init(name: "model-00021-of-00033.safetensors", byteCount: 907152286, digest: .sha256("f72e801a9d35577e7d2b2fee4a2667c303ff55da8c64c9cd9de566d048cdd3f2")),
+                .init(name: "model-00019-of-00033.safetensors", byteCount: 910691199, digest: .sha256("fb55c7b4154639886babcdbda348a075f0cb87cccb0ad6bd77c6f31d14144320")),
+                .init(name: "model-00027-of-00033.safetensors", byteCount: 926027459, digest: .sha256("be04328f262d09105efd0fe55553fcc175f4c16e5d94fac988dbcc14915c5c65")),
+                .init(name: "model-00011-of-00033.safetensors", byteCount: 1043058739, digest: .sha256("e8ca20e2ef46539b3fe690bfd85cee3f01abbc26cf8c5b8764732cf37126280a")),
+                .init(name: "model-00012-of-00033.safetensors", byteCount: 1056967545, digest: .sha256("b358843375271b2bde35782553a3e913b4cfa437d32fb154dde71bf6766f134c")),
+                .init(name: "model-00001-of-00033.safetensors", byteCount: 1080029840, digest: .sha256("0a4da64e7f3ea1f23faa19f7ea1adbcb3b32cc0344088826dd2f1807b84aca3e")),
+                .init(name: "model-00002-of-00033.safetensors", byteCount: 1080029872, digest: .sha256("0bc68a2b48f1311d3380fecd5032418fe77a9e8a82f4b8464d7305fb3003ade8")),
+                .init(name: "model-00006-of-00033.safetensors", byteCount: 1080029872, digest: .sha256("0086f05356e1f4686cd93ff279ee968087e094ca5c8166e69a4b5bce7052673f")),
+                .init(name: "model-00003-of-00033.safetensors", byteCount: 1080029874, digest: .sha256("570589f33152245c47b1fd8675463cb0f641789e036287cd5093b21088826a62")),
+                .init(name: "model-00005-of-00033.safetensors", byteCount: 1080029874, digest: .sha256("244bb01d702a3cc0c3f1fa56e71e36719e1ef2ce85c4303d8fcb22f6c17466f6")),
+                .init(name: "model-00008-of-00033.safetensors", byteCount: 1080029874, digest: .sha256("244cb9e5a216225c65f3eafb7740d438be348d5a2f62bc2018c503c2379fb1aa")),
+                .init(name: "model-00004-of-00033.safetensors", byteCount: 1080029876, digest: .sha256("8fc78efa997b84eeb1509b8c6449fb2ecb44ee53992a9725b60f417eaff6d99b")),
+                .init(name: "model-00007-of-00033.safetensors", byteCount: 1080029880, digest: .sha256("532cc340f46fe570ca8c1ca959c2ecd000d449b4e3597f08747ef03e812f4e47")),
+                .init(name: "model-00009-of-00033.safetensors", byteCount: 1080029896, digest: .sha256("5796c77209dbd40bb924b6f5d04e6fd70b29c20c8bfe061ca28d2c789f267207")),
+                .init(name: "model-00010-of-00033.safetensors", byteCount: 1080029912, digest: .sha256("63feac4eb590db09bc423778a71cb9e31e67af16c445cc8e2ed1db31d24b5ee7")),
+                .init(name: "model-00032-of-00033.safetensors", byteCount: 1386390561, digest: .sha256("62250de55221be1ef6f874f692ee308df2f575899e21487a3d583311b107a046")),
               ]),
         .init(name: "Qwen3 Coder Next", summary: "Built for long agentic tasks and code, and quick for its size. Best with 64 GB of memory.", memory: 64,
               repository: "mlx-community/Qwen3-Coder-Next-4bit",

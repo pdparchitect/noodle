@@ -89,7 +89,9 @@ let package = Package(
         .package(path: "Applet/Protocol"),
         .package(path: "Browser/BrowserProtocol"),
         .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.9.4"),
-        .package(url: "https://github.com/ml-explore/mlx-swift-lm", exact: "3.33.0"),
+        // TODO(#574): Switch to upstream main when its default model factory loads
+        // both qwen4_moe checkpoints directly. This revision provides qwen4_exp.
+        .package(url: "https://github.com/ml-explore/mlx-swift-lm", revision: "a390d50b532a628a51de88fafb1c2b34579b139b"),
         .package(url: "https://github.com/ml-explore/mlx-swift", .upToNextMinor(from: "0.33.0")),
         .package(url: "https://github.com/huggingface/swift-transformers", exact: "1.3.4"),
         .package(path: "Shared/Product"),

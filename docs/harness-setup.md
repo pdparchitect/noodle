@@ -255,16 +255,16 @@ only.
    size and links to the model's details and license. **Cancel** removes partial
    files; choose **Download** again to retry.
 3. Or choose **Import Model** and select an MLX Qwen2, Qwen3, Qwen3-Next,
-   Qwen3.5, gpt-oss, Llama, or Gemma 4 chat or instruct model folder you have
-   already downloaded. The folder must contain real files, not links, so copy a
-   Hugging Face cache snapshot into a folder first. Qwen3.5 and Gemma 4 are used
-   for text only.
+   Qwen3.5, Qwen4 MoE, gpt-oss, Llama, or Gemma 4 chat or instruct model folder
+   you have already downloaded. The folder must contain real files, not links, so copy a
+   Hugging Face cache snapshot into a folder first. Qwen3.5, Qwen4 MoE and Gemma 4 support
+   text only.
 4. Edit a bot, choose Apple Intelligence, and select the model.
 
 The Available list offers, smallest first: Qwen3 1.7B, Qwen3 4B Instruct (2507),
 Qwen3 8B, Gemma 4 E4B, Qwen3.5 9B, Qwen3 14B, gpt-oss 20B, Qwen3.8 27B,
-Qwen3.6 35B-A3B, Qwen3 Coder Next, gpt-oss 120B, Qwen3 235B Instruct, Qwen3.5 397B
-and Qwen3 Coder 480B. Each says what it suits and how much memory it needs; the
+Qwen3.6 35B-A3B, Qwen4 35B-A3B, Qwen4 35B-A3B Uncensored, Qwen3 Coder Next,
+gpt-oss 120B, Qwen3 235B Instruct, Qwen3.5 397B and Qwen3 Coder 480B. Each says what it suits and how much memory it needs; the
 largest want a Mac Studio with 192 GB or 512 GB. The list shows only the models
 your Mac has the memory to run, and suggests the most capable of them. Gemma 4 is offered under
 Google's Gemma terms, linked from **Details**.
