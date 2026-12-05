@@ -95,7 +95,8 @@ extension HubList {
         public var id: UUID { task.id }
     }
 
-    /// The tasks the filter shows across every Hub: those waiting on the person first, then the most recently changed.
+    /// The tasks the filter shows across every Hub: those waiting on the person first, then by priority, then the most
+    /// recently changed.
     public func tasks(_ filter: TaskListFilter) -> [TaskRow] {
         guard filter != .hidden else { return [] }
         let all = shownChats.flatMap { chats in
@@ -106,7 +107,7 @@ extension HubList {
         let shown = filter == .waitingOnMe ? all.filter { Self.waitsOnYou($0.task) } : all
         return shown.sorted { lhs, rhs in
             let left = Self.waitsOnYou(lhs.task), right = Self.waitsOnYou(rhs.task)
-            return left != right ? left : lhs.task.updatedAt > rhs.task.updatedAt
+            return left != right ? left : LinkTask.precedes(lhs.task, rhs.task)
         }
     }
 

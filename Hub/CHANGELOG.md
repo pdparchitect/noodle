@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Paired devices receive each task’s priority and creation time. Devices that haven’t been updated still list tasks as before.
+
 ## [0.66.0] - 2026-12-05
 
 ### Added

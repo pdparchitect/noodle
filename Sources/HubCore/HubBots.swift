@@ -2442,7 +2442,8 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
             }
             return LinkTask(id: task.id, title: task.title, state: state, waitingOn: waitingOn, note: task.note,
                             conversationID: task.conversationID.flatMap { threads.contains($0) ? $0 : nil } ?? direct,
-                            updatedAt: task.updatedAt)
+                            updatedAt: task.updatedAt, priority: task.priority.flatMap { LinkTask.Priority(rawValue: $0.rawValue) },
+                            createdAt: task.createdAt)
         }
     }
 
