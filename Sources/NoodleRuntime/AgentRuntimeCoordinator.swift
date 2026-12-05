@@ -843,7 +843,8 @@ public final class AgentRuntimeCoordinator {
             let alreadyOwed = owedWakes.remove(id) != nil
             changeWakes(of: id) { coordinator in
                 let (fired, next) = await Task.detached {
-                    ((try? repository.takeDueWakes(agentID: id, at: date)) == true, repository.nextWakeDate(agentID: id))
+                    // A failed read or write leaves the wake pending. Retry without polling disk every tick.
+                    (try? repository.takeDueWakesAndNextDate(agentID: id, at: date)) ?? (false, date.addingTimeInterval(60))
                 }.value
                 if fired || alreadyOwed {
                     if let process = coordinator.processes[id], process.canReceiveHeartbeat { process.wake() }

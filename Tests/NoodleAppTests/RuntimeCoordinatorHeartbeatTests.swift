@@ -129,6 +129,67 @@ import XCTest
         XCTAssertEqual(try f.repository.listWakes(agentID: agent.id).due.map(\.note), ["Check the build"])
     }
 
+    func testOverdueRecurringWakeSurvivesAnUnreadableSchedule() async throws {
+        let f = try fixture(), agent = try f.agent(), process = try f.start(agent)
+        let wake = try f.repository.scheduleWake(agentID: agent.id, every: "0 * * * *", note: "Check the build", now: f.clock.date)
+        f.runtime.refreshWakes(for: agent.id, repository: f.repository)
+        await f.runtime.settleWakes()
+        let file = f.repository.storage(for: agent.id).package.appendingPathComponent("wakes.json")
+        let saved = try Data(contentsOf: file)
+        let unreadable = Data("incomplete schedule".utf8)
+        try unreadable.write(to: file, options: .atomic)
+        process.canReceiveHeartbeat = true
+        f.clock.date = wake.dueAt
+        f.runtime.checkWakes(repository: f.repository)
+        await f.runtime.settleWakes()
+        XCTAssertEqual(process.wakes, 0)
+        XCTAssertEqual(try Data(contentsOf: file), unreadable)
+
+        try saved.write(to: file, options: .atomic)
+        f.clock.date += 60
+        f.runtime.checkWakes(repository: f.repository)
+        await f.runtime.settleWakes()
+        f.runtime.checkWakes(repository: f.repository)
+        await f.runtime.settleWakes()
+        XCTAssertEqual(process.wakes, 1)
+        let list = try f.repository.listWakes(agentID: agent.id)
+        XCTAssertEqual(list.due.map(\.id), [wake.id])
+        XCTAssertEqual(list.pending.map(\.id), [wake.id])
+        let next = try XCTUnwrap(list.pending.first?.dueAt)
+        XCTAssertGreaterThan(next, f.clock.date)
+        f.clock.date = next
+        f.runtime.checkWakes(repository: f.repository)
+        await f.runtime.settleWakes()
+        XCTAssertEqual(process.wakes, 2)
+    }
+
+    func testRetryAfterStorageFailureHonoursCancellationAndTheNextDeadline() async throws {
+        let f = try fixture(), agent = try f.agent(), process = try f.start(agent)
+        let start = f.clock.date
+        let withdrawn = try f.repository.scheduleWake(agentID: agent.id, at: start + 300, note: "Withdraw", now: start)
+        let later = try f.repository.scheduleWake(agentID: agent.id, at: start + 900, note: "Keep", now: start)
+        f.runtime.refreshWakes(for: agent.id, repository: f.repository)
+        await f.runtime.settleWakes()
+        let file = f.repository.storage(for: agent.id).package.appendingPathComponent("wakes.json")
+        let saved = try Data(contentsOf: file)
+        try Data("unreadable".utf8).write(to: file, options: .atomic)
+        process.canReceiveHeartbeat = true
+        f.clock.date = withdrawn.dueAt
+        f.runtime.checkWakes(repository: f.repository)
+        await f.runtime.settleWakes()
+        try saved.write(to: file, options: .atomic)
+        _ = try f.repository.cancelWake(agentID: agent.id, id: withdrawn.id)
+        f.clock.date += 60
+        f.runtime.checkWakes(repository: f.repository)
+        await f.runtime.settleWakes()
+        XCTAssertEqual(process.wakes, 0)
+        f.clock.date = later.dueAt
+        f.runtime.checkWakes(repository: f.repository)
+        await f.runtime.settleWakes()
+        XCTAssertEqual(process.wakes, 1)
+        XCTAssertEqual(try f.repository.listWakes(agentID: agent.id).due.map(\.id), [later.id])
+    }
+
     func testStartingWithAFiredUnreadWakeNotifiesOnceAndKeepsTheNextWakeScheduled() async throws {
         let f = try fixture(), agent = try f.agent()
         let start = f.clock.date

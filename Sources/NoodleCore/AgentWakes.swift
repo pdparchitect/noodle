@@ -240,9 +240,14 @@ extension WorkspaceRepository {
     /// Moves wakes that are due to the ones the bot is shown and puts recurring ones back for
     /// their next time. Returns whether any were due.
     public func takeDueWakes(agentID: UUID, at now: Date) throws -> Bool {
+        try takeDueWakesAndNextDate(agentID: agentID, at: now).fired
+    }
+
+    /// The next deadline and the firing decision come from the same saved schedule.
+    public func takeDueWakesAndNextDate(agentID: UUID, at now: Date) throws -> (fired: Bool, next: Date?) {
         try updateWakes(agentID: agentID) { state in
             let due = state.pending.filter { $0.dueAt <= now }
-            guard !due.isEmpty else { return false }
+            guard !due.isEmpty else { return (false, state.pending.first?.dueAt) }
             state.pending.removeAll { $0.dueAt <= now }
             state.due += due
             for wake in due {
@@ -253,7 +258,7 @@ extension WorkspaceRepository {
             state.pending.sort { $0.dueAt < $1.dueAt }
             // A recurring wake was asked for once, so only one-off wakes count as waking in a row.
             if due.contains(where: { $0.schedule == nil }) { state.fired.append(now) }
-            return true
+            return (true, state.pending.first?.dueAt)
         }
     }
 
