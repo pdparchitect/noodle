@@ -349,7 +349,14 @@ import XCTest
             let owner = try hub.access.addUser(named: "Ada")
             hub.access.move(owner, to: plan)
             bot = try hub.bots.create(LinkBotDraft(name: "Alfred", provider: "claude-code"), for: owner)
-            try hub.bots.receive(bytes, at: 0, of: file, in: bot.conversationID, for: owner)
+            let split = 3
+            try hub.bots.receive(bytes.prefix(split), at: 0, of: file, in: bot.conversationID, for: owner)
+            try hub.bots.receive(bytes.suffix(from: split), at: split, of: file, in: bot.conversationID, for: owner)
+            // The final chunk reached the Hub, but its acknowledgement never reached the client.
+            try hub.bots.receive(bytes.suffix(from: split), at: split, of: file, in: bot.conversationID, for: owner)
+            let uploaded = try hub.repository.loadAttachments(conversationID: bot.conversationID)
+            XCTAssertEqual(uploaded.map(\.id), [file.id])
+            XCTAssertEqual(try Data(contentsOf: hub.repository.attachmentFileURL(try XCTUnwrap(uploaded.first))), bytes)
             // The Hub persisted the send, but the client never received its reply.
             _ = try hub.bots.send("Please review", id: message, attachmentIDs: [file.id], in: bot.conversationID, for: owner)
         }
