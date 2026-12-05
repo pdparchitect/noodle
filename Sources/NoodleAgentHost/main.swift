@@ -328,6 +328,9 @@ private final class HostSession: NSObject, AgentHostService {
     private var codexAccount: Task<Void, Never>?
     private var input: ProcessInputWriter?
     private var stopping = false
+    /// The running harness's lines in the log, and why it is being ended, once it is.
+    private var lifecycle: HarnessLifecycleLog?
+    private var stopReason: HarnessLifecycleLog.Stop?
     private var stopReplies: [(Bool) -> Void] = []
     private var groupID: Int32?
     private var loginText = ""
@@ -473,9 +476,14 @@ private final class HostSession: NSObject, AgentHostService {
                 child.standardInput = stdinPipe
                 child.standardOutput = stdoutPipe
                 child.standardError = stderrPipe
+                let name = AgentStorageLayout(workspace: workspace).displayName
+                let lifecycle = HarnessLifecycleLog(bot: agentID.lowercased(), name: name, harness: provider)
                 child.terminationHandler = { [weak self] child in
+                    let status = child.terminationStatus, signaled = child.terminationReason == .uncaughtSignal
+                    // Why it was being ended, if it was, is kept on the session's queue.
+                    self?.queue.async { lifecycle.exited(status: status, signaled: signaled, stopped: self?.stopReason) }
                     self?.client?.terminated(child.terminationStatus)
-                    self?.stop { _ in }
+                    self?.end(nil) { _ in }
                 }
                 try child.run()
                 // Read once it runs; its exit ends the reading, as on every host.
@@ -490,11 +498,13 @@ private final class HostSession: NSObject, AgentHostService {
                 self.process = child
                 self.activity = HostActivity.shared.hold()
                 self.groupID = child.processIdentifier
-                let audit = HarnessProcessAudit(bot: agentID.lowercased(), name: AgentStorageLayout(workspace: workspace).displayName,
+                let audit = HarnessProcessAudit(bot: agentID.lowercased(), name: name,
                                                 harness: provider.rawValue, group: child.processIdentifier)
                 audit.start()
                 self.audit = audit
                 self.input = ProcessInputWriter(handle: stdinPipe.fileHandleForWriting)
+                self.lifecycle = lifecycle
+                lifecycle.started(profile: profile, restricted: restricted, process: child.processIdentifier)
                 reply(child.processIdentifier, nil)
             } catch { reply(0, error.localizedDescription) }
         }
@@ -516,16 +526,23 @@ private final class HostSession: NSObject, AgentHostService {
     func write(_ data: Data) {
         queue.async { [self] in
             guard !self.stopping, data.count <= 16 * 1_024 * 1_024 else { return }
-            self.input?.write(data) { [weak self] _ in self?.stop { _ in } }
+            self.input?.write(data) { [weak self] _ in self?.end(.inputClosed) { _ in } }
         }
     }
 
-    func stop(withReply reply: @escaping (Bool) -> Void) {
+    func stop(withReply reply: @escaping (Bool) -> Void) { end(.requested, reply: reply) }
+
+    /// Ends the harness and everything it started, logging why while it still runs; `nil` once it exited.
+    func end(_ reason: HarnessLifecycleLog.Stop?, reply: @escaping (Bool) -> Void) {
         queue.async {
             if self.stopping, self.groupID == nil { reply(true); return }
             self.stopReplies.append(reply)
             guard !self.stopping else { return }
             self.stopping = true
+            if let reason, self.process?.isRunning == true {
+                self.stopReason = reason
+                self.lifecycle?.stopping(reason)
+            }
             SharedLogins.shared.remove(self)
             self.accountProcess?.terminationHandler = nil
             if self.accountProcess?.isRunning == true { self.accountProcess?.terminate() }
@@ -979,8 +996,8 @@ private final class HostDelegate: NSObject, NSXPCListenerDelegate {
         connection.remoteObjectInterface = NSXPCInterface(with: AgentHostClient.self)
         let session = HostSession(connection: connection)
         connection.exportedObject = session
-        connection.invalidationHandler = { session.stop { _ in } }
-        connection.interruptionHandler = { session.stop { _ in } }
+        connection.invalidationHandler = { session.end(.disconnected) { _ in } }
+        connection.interruptionHandler = { session.end(.disconnected) { _ in } }
         connection.resume()
         return true
     }
