@@ -275,6 +275,7 @@ extension HubChats {
     }
 
     static func saveDownload(named name: String, into folder: URL, by app: String,
+                             move: (URL, URL) throws -> Void = FileManager.default.moveItem(at:to:),
                              transfer: (URL) async throws -> Void) async throws -> URL {
         let files = FileManager.default
         let staging = folder.appendingPathComponent(".noodle-\(UUID().uuidString)")
@@ -289,9 +290,12 @@ extension HubChats {
         while true {
             let destination = folder.appendingPathComponent(candidate)
             do {
-                try files.moveItem(at: staging, to: destination)
+                try move(staging, destination)
                 return destination
-            } catch CocoaError.fileWriteFileExists {
+            } catch let error as CocoaError {
+                // Windows Foundation can report an occupied destination as an unknown write error.
+                guard error.code == .fileWriteFileExists ||
+                        (error.code == .fileWriteUnknown && files.fileExists(atPath: destination.path)) else { throw error }
                 candidate = ext.isEmpty ? "\(base) \(number)" : "\(base) \(number).\(ext)"
                 number += 1
             }

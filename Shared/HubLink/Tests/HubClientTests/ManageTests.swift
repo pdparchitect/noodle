@@ -367,6 +367,28 @@ extension ChatsTests {
 }
 
 @MainActor final class DownloadSaveTests: XCTestCase {
+    func testUnknownMoveErrorRetriesOnlyAnOccupiedDestination() async throws {
+        let files = FileManager.default
+        let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? files.removeItem(at: folder) }
+        let existing = folder.appendingPathComponent("report.pdf")
+        var attempted: [String] = []
+        do {
+            _ = try await HubChats.saveDownload(named: "report.pdf", into: folder, by: "Noodle Terminal", move: { _, destination in
+                attempted.append(destination.lastPathComponent)
+                if attempted.count > 2 { throw CocoaError(.fileNoSuchFile) }
+                throw CocoaError(.fileWriteUnknown)
+            }) { staging in
+                try Data([1]).write(to: existing)
+                try Data([2]).write(to: staging)
+            }
+            XCTFail("The second move failed on a free name")
+        } catch let error as CocoaError { XCTAssertEqual(error.code, .fileWriteUnknown) }
+        XCTAssertEqual(attempted, ["report.pdf", "report 2.pdf"])
+        XCTAssertEqual(try Data(contentsOf: existing), Data([1]))
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: folder.path), ["report.pdf"])
+    }
+
     func testAnInterruptedSaveLeavesBothTheExistingFileAndItsReplacementAlone() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }

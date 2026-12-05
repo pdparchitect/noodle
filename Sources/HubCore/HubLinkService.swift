@@ -217,7 +217,7 @@ import ProductIdentity
                 self.server = server
                 do {
                     try await server.start()
-                } catch let error as POSIXError where error.code == .EADDRINUSE && networkPolicy == nil && candidate != 0 {
+                } catch LinkListenError.addressInUse where networkPolicy == nil && candidate != 0 {
                     guard listenerGeneration == ticket else { return }
                     candidate = 0
                     continue

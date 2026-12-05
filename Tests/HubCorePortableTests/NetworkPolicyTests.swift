@@ -23,7 +23,7 @@ import XCTest
         var bound: String?
         var stopped = false
         var gate: Gate?
-        var failure: POSIXError?
+        var failure: LinkListenError?
         init(_ port: UInt16) { self.port = port }
         func bind(to host: String?) throws { bound = host }
         func start() async throws {
@@ -43,7 +43,7 @@ import XCTest
             requested.append(port)
             let result = Listener(port == 0 ? availablePort : port)
             result.gate = gate
-            if port == occupiedPort { result.failure = POSIXError(.EADDRINUSE) }
+            if port == occupiedPort { result.failure = .addressInUse }
             made.append(result)
             return result
         }

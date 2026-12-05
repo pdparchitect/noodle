@@ -297,7 +297,7 @@ public final class LinkServer: LinkListening, @unchecked Sendable {
                 listener.start(queue: LinkQUIC.queue)
             }
         } catch NWError.posix(.EADDRINUSE) {
-            throw POSIXError(.EADDRINUSE)
+            throw LinkListenError.addressInUse
         }
     }
 

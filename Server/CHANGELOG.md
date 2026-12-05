@@ -6,6 +6,7 @@
 
 ### Fixed
 
+- Fixed the Windows Server build and its handling of an occupied listening port.
 - Changing a bot’s harness saves its provider and login together. A configuration that exceeds the size limit leaves the previous settings readable.
 - Hub bots on token-limited plans wait when usage history is unavailable. Once spending can be verified, bots with tokens left resume automatically. Unlimited plans keep running.
 - Retrying computer creation after a registry write fails no longer leaves a duplicate when the provider can undo the first creation.

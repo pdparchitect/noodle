@@ -38,7 +38,7 @@ All notable changes to Noodle are documented here, following
 - Queued mobile messages stay available after a restart or changes in another chat window. If the saved outbox is unreadable, a new send leaves it intact.
 - Opening Hub files with the same attachment ID in different conversations now returns each conversation’s own file.
 - The Mac counts the currently open Hub file against the download cache limit when clearing older files.
-- Saving a Hub file now waits for the download to finish before choosing its name. An interrupted save leaves other files in the Downloads folder intact.
+- Saving a Hub file now waits for the download to finish before choosing its name. Windows also picks a free name when another file already exists. An interrupted save leaves other files in the Downloads folder intact.
 - Opening Hub attachment thumbnails in two conversations at once now shows the correct picture in each.
 - Hub attachment uploads stop with an error if the source file shrinks. Downloads report an error if the bytes received do not match the promised file size.
 - JSON attachments keep their original contents when sent or downloaded. Files with the same attachment ID in different conversations open the correct copy.

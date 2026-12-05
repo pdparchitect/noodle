@@ -1,5 +1,5 @@
 {
-  "originHash" : "3779b6a04be3ca3874c82098bc378b844b9deee248a390f6cd7ac3aaf0bbf443",
+  "originHash" : "4b58eb9f1a42e4664b0dbc065bb3c569abd05d9967d5b3dcadd695234d3784f9",
   "pins" : [
     {
       "identity" : "async-http-client",
@@ -68,8 +68,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/ml-explore/mlx-swift-lm",
       "state" : {
-        "revision" : "ca661dc6885f8603e911746838b60d312439a368",
-        "version" : "3.33.0"
+        "revision" : "a390d50b532a628a51de88fafb1c2b34579b139b"
       }
     },
     {

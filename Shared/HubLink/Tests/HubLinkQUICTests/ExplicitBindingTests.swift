@@ -9,8 +9,10 @@ final class ExplicitBindingTests: XCTestCase {
     func testTheNativeBridgeRejectsInvalidAddressesBeforeLoadingMsquic() {
         var error = [CChar](repeating: 0, count: 256)
         for host in ["not-an-ip", "127.0.0.1:9999", "[::1]:9999"] {
-            let listener = nq_listen_at("unused", "unused", host, 38415, 30, nq_callbacks(), &error, error.count)
+            var addressInUse: CInt = 1
+            let listener = nq_listen_at("unused", "unused", host, 38415, 30, nq_callbacks(), &addressInUse, &error, error.count)
             XCTAssertNil(listener)
+            XCTAssertEqual(addressInUse, 0)
             XCTAssertTrue(String(cString: error).contains("numeric IP"), host)
         }
     }

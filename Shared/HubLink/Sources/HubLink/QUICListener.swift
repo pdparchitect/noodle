@@ -64,8 +64,10 @@ public final class QUICListener: LinkListening, @unchecked Sendable {
         callbacks.stream_closed = { context, stream in QUICListener.from(context).closed(stream!) }
         callbacks.connection_closed = { context, connection in QUICListener.from(context).forget(connection!) }
         var error = [CChar](repeating: 0, count: 256)
+        var addressInUse: CInt = 0
         guard let opened = nq_listen_at(identityFiles.certificate.path, identityFiles.key.path, binding, requestedPort,
-                                     UInt16(LinkLimits.idleTimeout), callbacks, &error, error.count) else {
+                                     UInt16(LinkLimits.idleTimeout), callbacks, &addressInUse, &error, error.count) else {
+            if addressInUse != 0 { throw LinkListenError.addressInUse }
             throw LinkError(String(cString: error))
         }
         lock.withLock { listener = opened }

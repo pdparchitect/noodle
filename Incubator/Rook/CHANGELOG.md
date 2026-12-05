@@ -17,6 +17,7 @@
 
 ### Fixed
 
+- Fixed a package conflict that prevented the Mac app from building with built-in computers.
 - JSON attachments keep their original contents when sent or downloaded. Files with the same attachment ID in different conversations open the correct copy.
 - Messenger confirms saved messages and keeps their files if the inbox check or conversation timestamp update fails. An interrupted file import can be retried with the same ID.
 - Recording a delayed voice call or shared message keeps the conversation’s most recent activity time.

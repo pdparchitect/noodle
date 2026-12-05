@@ -341,11 +341,12 @@ static HQUIC configuration(const char *certificate, const char *key, uint16_t id
 
 nq_listener *nq_listen(const char *certificate, const char *key, uint16_t port, uint16_t idle_seconds,
                        nq_callbacks callbacks, char *error, size_t error_length) {
-    return nq_listen_at(certificate, key, NULL, port, idle_seconds, callbacks, error, error_length);
+    return nq_listen_at(certificate, key, NULL, port, idle_seconds, callbacks, NULL, error, error_length);
 }
 
 nq_listener *nq_listen_at(const char *certificate, const char *key, const char *host, uint16_t port, uint16_t idle_seconds,
-                         nq_callbacks callbacks, char *error, size_t error_length) {
+                         nq_callbacks callbacks, int *address_in_use, char *error, size_t error_length) {
+    if (address_in_use) *address_in_use = 0;
     QUIC_ADDR address = {0};
     if (host) {
         if (inet_pton(AF_INET, host, &address.Ipv4.sin_addr) == 1) QuicAddrSetFamily(&address, QUIC_ADDRESS_FAMILY_INET);
@@ -376,6 +377,7 @@ nq_listener *nq_listen_at(const char *certificate, const char *key, const char *
     if (QUIC_SUCCEEDED(status)) {
         const QUIC_BUFFER *offered = callbacks.supports_mldsa ? protocols : &protocols[1];
         status = api->ListenerStart(listener->handle, offered, callbacks.supports_mldsa ? 2 : 1, &address);
+        if (address_in_use) *address_in_use = status == QUIC_STATUS_ADDRESS_IN_USE;
     }
     if (QUIC_FAILED(status)) {
 #ifdef _WIN32

@@ -1,6 +1,13 @@
 // swift-tools-version: 6.0
 import PackageDescription
 
+// Apple builds use CryptoKit for ML-DSA. Containerization in the Mac apps requires swift-crypto 3.x.
+#if os(macOS)
+let cryptoVersions: Range<Version> = "3.0.0" ..< "6.0.0"
+#else
+let cryptoVersions: Range<Version> = "4.5.2" ..< "6.0.0"
+#endif
+
 let package = Package(
     name: "HubLink",
     platforms: [.macOS("26.0"), .iOS("26.0")],
@@ -16,7 +23,7 @@ let package = Package(
         // The wire types Noodle Push takes, which need nothing but swift-crypto.
         .package(path: "../../Push/Wire"),
         // CryptoKit's API where there is no CryptoKit; Push/Wire already takes it.
-        .package(url: "https://github.com/apple/swift-crypto.git", "4.5.2" ..< "6.0.0"),
+        .package(url: "https://github.com/apple/swift-crypto.git", cryptoVersions),
     ],
     targets: [
         .target(name: "CLinkNetwork", linkerSettings: [.linkedLibrary("ws2_32", .when(platforms: [.windows])),
