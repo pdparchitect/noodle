@@ -169,7 +169,7 @@ extension HubChats {
 
     /// Shared links use the same metadata as their cards, without starting their live views.
     func sharedAttachment(_ attachment: LinkAttachment, in conversation: some HubConversation) async -> LinkAttachment {
-        if let known = knownCards.object(forKey: attachment.id as NSUUID), known.isFresh {
+        if let known = knownCards.object(forKey: cardURL(for: attachment, in: conversation) as NSURL), known.isFresh {
             var resolved = attachment
             resolved.card = known.card
             return resolved
@@ -181,23 +181,23 @@ extension HubChats {
             resolved.card?.image = image
         }
         if let card = resolved.card {
-            remember(KnownCard(card, isFresh: true), for: attachment)
-            keep(card, for: attachment)
+            remember(KnownCard(card, isFresh: true), for: attachment, in: conversation)
+            keep(card, for: attachment, in: conversation)
         }
         return resolved
     }
 
     /// The card as this phone last had it, kept across launches, so its picture shows at once while it
     /// is asked for again.
-    func keptCard(for attachment: LinkAttachment) -> LinkCardInfo? {
-        if let known = knownCards.object(forKey: attachment.id as NSUUID) { return known.card }
-        let card = (try? Data(contentsOf: cardURL(for: attachment))).flatMap { try? JSONDecoder().decode(LinkCardInfo.self, from: $0) }
-        remember(KnownCard(card, isFresh: false), for: attachment)
+    func keptCard(for attachment: LinkAttachment, in conversation: some HubConversation) -> LinkCardInfo? {
+        if let known = knownCards.object(forKey: cardURL(for: attachment, in: conversation) as NSURL) { return known.card }
+        let card = (try? Data(contentsOf: cardURL(for: attachment, in: conversation))).flatMap { try? JSONDecoder().decode(LinkCardInfo.self, from: $0) }
+        remember(KnownCard(card, isFresh: false), for: attachment, in: conversation)
         return card
     }
 
-    private func remember(_ known: KnownCard, for attachment: LinkAttachment) {
-        knownCards.setObject(known, forKey: attachment.id as NSUUID, cost: (known.card?.image?.count ?? 0) + (known.card?.icon?.count ?? 0))
+    private func remember(_ known: KnownCard, for attachment: LinkAttachment, in conversation: some HubConversation) {
+        knownCards.setObject(known, forKey: cardURL(for: attachment, in: conversation) as NSURL, cost: (known.card?.image?.count ?? 0) + (known.card?.icon?.count ?? 0))
     }
 
     /// Where this Hub's noodlets are kept on this phone.

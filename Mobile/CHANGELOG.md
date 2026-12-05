@@ -4,11 +4,14 @@
 
 ### Fixed
 
+- Opening Hub files with the same attachment ID in different conversations now returns each conversation’s own file.
+- Shared cards keep their own titles and pictures in each chat after relaunch. A failed outbox write keeps the draft available, and deleting one queued message preserves files another still needs.
 - Opening Hub attachment thumbnails in two conversations at once now shows the correct picture in each.
 - Hub attachment uploads stop with an error if the source file shrinks. Downloads report an error if the bytes received do not match the promised file size.
 
 ### What to Test
 
+- Open files and shared cards in two chats, then reopen both after relaunch. Queue two messages with the same file and delete one before editing the other.
 - Open pictures in two Hub conversations, then reopen both chats after relaunch and check their thumbnails.
 - Send an empty attachment and a file larger than 512 KB to a Hub conversation. Open both on another device and check their contents.
 

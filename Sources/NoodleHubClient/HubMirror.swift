@@ -1585,9 +1585,6 @@ import Observation
     /// How much room files downloaded from each Hub take on this Mac before the least recently opened go.
     nonisolated public static let keptFilesLimit: Int64 = 2 << 30
 
-    /// Downloads under way, which everyone asking meanwhile waits for.
-    @ObservationIgnored private var downloading: [UUID: Task<URL, Error>] = [:]
-
     /// The file of an attachment here, downloaded from the Hub the first time it is opened. Files downloaded
     /// before go past `keptFilesLimit`, the least recently opened first; the Hub still has them.
     public func file(for attachment: ConversationAttachment) async throws -> URL {
@@ -1598,20 +1595,10 @@ import Observation
             return url
         }
         guard let thread = thread(local: attachment.conversationID) else { throw LinkError("That conversation is not on this Hub.") }
-        if let download = downloading[attachment.id] { return try await download.value }
-        let pairing = pairing, repository = repository, remote = thread.remote
-        let download = Task<URL, Error> {
-            let staging = FileManager.default.temporaryDirectory.appendingPathComponent("noodle-hub-\(UUID().uuidString)")
-            defer { try? FileManager.default.removeItem(at: staging) }
-            try await pairing.download(LinkAttachment(id: attachment.id, filename: attachment.originalFilename,
-                                                      mediaType: attachment.mediaType, byteCount: Int(attachment.byteCount)),
-                                       from: remote, to: staging)
-            return try repository.keepAttachmentFile(attachment, from: staging)
-        }
-        downloading[attachment.id] = download
-        defer { downloading[attachment.id] = nil }
-        let kept = try await download.value
-        dropOldFiles(keeping: attachment.id)
+        let remote = LinkAttachment(id: attachment.id, filename: attachment.originalFilename, mediaType: attachment.mediaType,
+                                    byteCount: Int(attachment.byteCount))
+        let kept = try await pairing.cachedFile(remote, from: thread.remote, savingTo: url)
+        dropOldFiles(keeping: attachment.id, in: attachment.conversationID)
         return kept
     }
 
@@ -1638,25 +1625,22 @@ import Observation
 
     /// Drops the least recently opened files downloaded from the Hub past the limit; they come down
     /// again when opened. Files of messages the bot has not taken yet, and those still being written, stay.
-    public func dropOldFiles(over limit: Int64 = HubMirror.keptFilesLimit, keeping kept: UUID? = nil) {
-        var files: [(url: URL, size: Int64, opened: Date)] = []
+    public func dropOldFiles(over limit: Int64 = HubMirror.keptFilesLimit, keeping kept: UUID? = nil, in conversationID: UUID? = nil) {
+        var files: [(url: URL, size: Int64, used: Date, keep: Bool)] = []
         for thread in threads {
             guard let messages = try? repository.loadMessages(conversationID: thread.local),
                   let attachments = try? repository.loadAttachments(conversationID: thread.local) else { continue }
             let waiting = Set(messages.filter { $0.author == .user && $0.delivery == .queued }.flatMap { $0.attachmentIDs ?? [] })
             let sent = Set(messages.flatMap { $0.attachmentIDs ?? [] }).subtracting(waiting)
-            for attachment in attachments where attachment.id != kept && sent.contains(attachment.id) && Self.comesWhenOpened(attachment) {
+            for attachment in attachments where sent.contains(attachment.id) && Self.comesWhenOpened(attachment) {
                 let url = repository.attachmentFileURL(attachment)
                 guard let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]),
                       let size = values.fileSize else { continue }
-                files.append((url, Int64(size), values.contentModificationDate ?? .distantPast))
+                let keep = attachment.id == kept && (conversationID == nil || conversationID == thread.local)
+                files.append((url, Int64(size), values.contentModificationDate ?? .distantPast, keep))
             }
         }
-        var total = files.reduce(0) { $0 + $1.size }
-        for file in files.sorted(by: { $0.opened < $1.opened }) where total > limit {
-            try? FileManager.default.removeItem(at: file.url)
-            total -= file.size
-        }
+        HubPairing.trimCachedFiles(files, over: limit)
     }
 
     /// Files, not links, voice messages or comments on files, which come with their messages.

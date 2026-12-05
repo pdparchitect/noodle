@@ -1402,13 +1402,13 @@ private actor RecordedSubscriptions: PushSubscriptions {
 
         // The Hub has the downloads; a message not yet sent is the only copy of its files.
         #expect(Self.isBackedUp(kept) == false)
-        #expect(Self.isBackedUp(try #require(chats.downloadedFile(for: unsent))) == true)
+        #expect(Self.isBackedUp(try #require(chats.downloadedFile(for: unsent, in: scout))) == true)
 
         chats.dropOldFiles(over: 2500)
-        #expect(chats.downloadedFile(for: older) != nil)
-        #expect(chats.downloadedFile(for: unsent) != nil)
-        #expect(chats.downloadedFile(for: old) == nil)
-        #expect(chats.downloadedFile(for: recent) == nil)
+        #expect(chats.downloadedFile(for: older, in: scout) != nil)
+        #expect(chats.downloadedFile(for: unsent, in: scout) != nil)
+        #expect(chats.downloadedFile(for: old, in: scout) == nil)
+        #expect(chats.downloadedFile(for: recent, in: scout) == nil)
     }
 
     /// Files an earlier version kept without leaving them out of backups are left out at the next launch.
@@ -1467,11 +1467,154 @@ private actor RecordedSubscriptions: PushSubscriptions {
         #expect(try await chats.preview(of: attachment, in: scout) == preview)
         #expect(await hub.previewFetches == 1)
         #expect(await hub.downloads == 0)
-        #expect(chats.downloadedFile(for: attachment) == nil)
+        #expect(chats.downloadedFile(for: attachment, in: scout) == nil)
         #expect(Self.isBackedUp(preview) == false)
 
         let relaunched = HubChats(pairing: HubPairing(directory: directory, deviceName: "iPhone"))
         #expect(relaunched.keptPreview(for: attachment, in: scout) == preview)
+    }
+
+    @Test func deletingAQueuedFileKeepsAnotherConversationsPreview() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let chats = HubChats(pairing: HubPairing(directory: directory, deviceName: "iPhone"))
+        chats.retryPauses = []
+        let owner = LinkBot(id: UUID(), conversationID: UUID(), draft: .init(name: "Owner", provider: "codex"), createdAt: Date())
+        let other = LinkBot(id: UUID(), conversationID: UUID(), draft: .init(name: "Other", provider: "codex"), createdAt: Date())
+        let picked = directory.appendingPathComponent("draft.txt")
+        try Data([1]).write(to: picked)
+        try await chats.send("Draft", files: [OutgoingFile(url: picked, filename: "draft.txt", mediaType: "text/plain")], to: owner)
+        let queued = try #require(chats.messages(of: owner).first)
+        let file = try #require(queued.attachments.first)
+        let preview = chats.previewURL(for: file, in: other)
+        try FileManager.default.createDirectory(at: preview.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data([2]).write(to: preview)
+
+        let reopened = HubChats(pairing: HubPairing(directory: directory, deviceName: "iPhone"))
+        #expect(try Data(contentsOf: try await reopened.file(for: file, in: owner)) == Data([1]))
+        #expect(reopened.downloadedFile(for: file, in: other) == nil)
+        try reopened.delete(queued, in: owner)
+        #expect(reopened.downloadedFile(for: file, in: owner) == nil)
+        let stillKept = try #require(reopened.keptPreview(for: file, in: other))
+        #expect(try Data(contentsOf: stillKept) == Data([2]))
+    }
+
+    @Test func removingOneQueuedMessageKeepsAFileAnotherMessageStillNeeds() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let chats = HubChats(pairing: HubPairing(directory: directory, deviceName: "iPhone"))
+        chats.retryPauses = []
+        let room = LinkBot(id: UUID(), conversationID: UUID(), draft: .init(name: "Owner", provider: "codex"), createdAt: Date())
+        let picked = directory.appendingPathComponent("notes.txt")
+        try Data([5]).write(to: picked)
+        let file = OutgoingFile(url: picked, filename: "notes.txt", mediaType: "text/plain")
+        for text in ["First", "Second"] { try await chats.send(text, files: [file], to: room) }
+        let messages = chats.messages(of: room)
+        let first = try #require(messages.first), second = try #require(messages.last)
+        try chats.delete(first, in: room)
+        let editing = try chats.takeBack(second, in: room)
+        let editedFile = try #require(editing.files.first).url
+        defer { try? FileManager.default.removeItem(at: editedFile.deletingLastPathComponent().deletingLastPathComponent()) }
+        #expect(try Data(contentsOf: editedFile) == Data([5]))
+    }
+
+    @Test func aFailedOutboxDeletionKeepsTheDraftAndItsOnlyFile() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let chats = HubChats(pairing: HubPairing(directory: directory, deviceName: "iPhone"))
+        chats.retryPauses = []
+        let room = LinkBot(id: UUID(), conversationID: UUID(), draft: .init(name: "Owner", provider: "codex"), createdAt: Date())
+        let picked = directory.appendingPathComponent("notes.txt")
+        try Data([1]).write(to: picked)
+        try await chats.send("Notes", files: [.init(url: picked, filename: "notes.txt", mediaType: "text/plain")], to: room)
+        let message = try #require(chats.messages(of: room).first)
+        let attachment = try #require(message.attachments.first)
+        let copy = try #require(chats.downloadedFile(for: attachment, in: room))
+        let journal = directory.appendingPathComponent("unsent.json")
+        let persisted = try Data(contentsOf: journal)
+        try FileManager.default.removeItem(at: journal)
+        try FileManager.default.createDirectory(at: journal, withIntermediateDirectories: false)
+        #expect(throws: (any Error).self) { try chats.delete(message, in: room) }
+        #expect(chats.isUnsent(message))
+        #expect(chats.messages(of: room).contains(message))
+        #expect(try Data(contentsOf: copy) == Data([1]))
+        try FileManager.default.removeItem(at: journal)
+        try persisted.write(to: journal)
+        try chats.delete(message, in: room)
+        #expect(!FileManager.default.fileExists(atPath: copy.path))
+        let reopened = HubChats(pairing: HubPairing(directory: directory, deviceName: "iPhone"))
+        #expect(!reopened.isUnsent(message))
+    }
+
+    @Test func aMessageWhoseOutboxWriteFailsCanBeQueuedAgain() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let journal = directory.appendingPathComponent("unsent.json")
+        try FileManager.default.createDirectory(at: journal, withIntermediateDirectories: true)
+        let chats = HubChats(pairing: HubPairing(directory: directory, deviceName: "iPhone"))
+        chats.retryPauses = []
+        let room = LinkBot(id: UUID(), conversationID: UUID(), draft: .init(name: "Owner", provider: "codex"), createdAt: Date())
+        let picked = directory.appendingPathComponent("notes.txt")
+        try Data([3]).write(to: picked)
+        let file = OutgoingFile(url: picked, filename: "notes.txt", mediaType: "text/plain")
+        await #expect(throws: (any Error).self) { try await chats.send("Save me", files: [file], to: room) }
+        #expect(chats.messages(of: room).isEmpty)
+        // The person can correct the file before trying again.
+        try Data([4]).write(to: picked)
+        try FileManager.default.removeItem(at: journal)
+        try await chats.send("Save me", files: [file], to: room)
+        let messages = chats.messages(of: room)
+        #expect(messages.count == 1)
+        let queued = try #require(messages.last)
+        let attachment = try #require(queued.attachments.first)
+        let reopened = HubChats(pairing: HubPairing(directory: directory, deviceName: "iPhone"))
+        #expect(reopened.isUnsent(queued))
+        #expect(try Data(contentsOf: try await reopened.file(for: attachment, in: room)) == Data([4]))
+    }
+
+    @Test func originalFilesBelongToTheirConversationAfterRelaunch() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let chats = HubChats(pairing: HubPairing(directory: directory, deviceName: "iPhone"))
+        let file = LinkAttachment(id: UUID(), filename: "report.txt", mediaType: "text/plain", byteCount: 1)
+        let rooms = ["A", "B"].map { LinkBot(id: UUID(), conversationID: UUID(),
+            draft: LinkBotDraft(name: $0, provider: "codex"), createdAt: Date(timeIntervalSince1970: 0)) }
+        let unscoped = directory.appendingPathComponent("Files/\(file.id.uuidString)/report.txt")
+        try FileManager.default.createDirectory(at: unscoped.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data([0]).write(to: unscoped)
+        for room in rooms {
+            #expect(chats.downloadedFile(for: file, in: room) == nil)
+            let url = chats.cachedFileURL(for: file, in: room.conversationID)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(room.name.utf8).write(to: url)
+        }
+        let reopened = HubChats(pairing: HubPairing(directory: directory, deviceName: "iPhone"))
+        for room in rooms {
+            let url = try await reopened.file(for: file, in: room)
+            #expect(url == reopened.downloadedFile(for: file, in: room))
+            #expect(try Data(contentsOf: url) == Data(room.name.utf8))
+        }
+    }
+
+    @Test func sameIDSharedCardsKeepTheirOwnTitlesAndImages() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let chats = HubChats(pairing: HubPairing(directory: directory, deviceName: "iPhone"))
+        let rooms = ["A", "B"].map { LinkBot(id: UUID(), conversationID: UUID(),
+            draft: LinkBotDraft(name: $0, provider: "codex"), createdAt: Date(timeIntervalSince1970: 0)) }
+        var file = LinkAttachment(id: UUID(), filename: "Card", mediaType: "text/plain", byteCount: 0)
+        for room in rooms {
+            file.card = LinkCardInfo(title: room.name, image: Data(room.name.utf8))
+            let shown = await chats.sharedAttachment(file, in: room)
+            #expect(shown.card == file.card)
+        }
+        let reopened = HubChats(pairing: HubPairing(directory: directory, deviceName: "iPhone"))
+        for room in rooms {
+            #expect(reopened.keptCard(for: file, in: room) == LinkCardInfo(title: room.name, image: Data(room.name.utf8)))
+        }
     }
 
     @Test func storedThumbnailsBelongToTheirConversationAfterRelaunch() async throws {
@@ -1532,7 +1675,7 @@ private actor RecordedSubscriptions: PushSubscriptions {
         #expect(card.image == Data("racer picture".utf8))
 
         let relaunched = HubChats(pairing: HubPairing(directory: directory, deviceName: "iPhone"))
-        #expect(relaunched.keptCard(for: racer) == card)
+        #expect(relaunched.keptCard(for: racer, in: scout) == card)
         #expect(await hub.cardFetches == 1)
     }
 
@@ -2437,7 +2580,7 @@ private actor RecordedSubscriptions: PushSubscriptions {
         let hi = try #require(chats.messages(of: scout).first { $0.body == "Hi" })
 
         let (text, files) = try chats.takeBack(look, in: scout)
-        chats.delete(hi, in: scout)
+        try chats.delete(hi, in: scout)
 
         #expect(text == "Look")
         #expect(files.map(\.filename) == ["notes.txt"])
@@ -2633,7 +2776,12 @@ private actor RecordedSubscriptions: PushSubscriptions {
         let fieldBottom = field.convert(field.bounds, to: window).maxY
         let end = conversation.convert(conversation.bounds, to: window).maxY - conversation.adjustedContentInset.bottom
 
-        #expect(abs(fieldBottom - searchBottom) < 1, "The field ends at \(fieldBottom), search at \(searchBottom)")
+        let bottom = window.bounds.maxY - ChatView.composerGap(homeBar: window.safeAreaInsets.bottom)
+        #expect(abs(fieldBottom - bottom) < 1, "The field ends at \(fieldBottom), its bottom margin puts it at \(bottom)")
+        // In a wide window UIKit puts search in the navigation bar. Only a bottom search field measures the same edge.
+        if searchBottom > list.bounds.midY {
+            #expect(abs(fieldBottom - searchBottom) < 1, "The field ends at \(fieldBottom), search at \(searchBottom)")
+        }
         #expect(abs(fieldBottom - ChatView.controlHeight - end - 16) < 1, "The field ends at \(fieldBottom), the conversation at \(end)")
     }
 

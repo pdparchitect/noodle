@@ -37,6 +37,49 @@ import XCTest
         XCTAssertEqual(requests, [first: 1, second: 1])
     }
 
+    func testOverlappingOriginalDownloadsKeepBothConversationsFilesAndAllowRetry() async throws {
+        let root = file()
+        let pairing = HubPairing(directory: root, deviceName: "Test")
+        let attachment = LinkAttachment(id: UUID(), filename: "report.txt", mediaType: "text/plain", byteCount: 36)
+        let first = UUID(), second = UUID()
+        var requests: [UUID: Int] = [:]
+        func start(_ room: UUID, fail: Bool = false) -> Task<URL, Error> {
+            let url = root.appendingPathComponent(room.uuidString).appendingPathComponent(attachment.filename)
+            return pairing.cachedFileTask(attachment, from: room, savingTo: url) { _, source, staging in
+                requests[source, default: 0] += 1
+                try Data(source.uuidString.utf8).write(to: staging)
+                if fail { throw FixtureError.repeatedOffset }
+            }
+        }
+        do {
+            _ = try await start(first, fail: true).value
+            XCTFail("Expected the interrupted download to fail")
+        } catch FixtureError.repeatedOffset {}
+        let incomplete = root.appendingPathComponent(first.uuidString).appendingPathComponent(attachment.filename)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: incomplete.path))
+        let one = start(first), duplicate = start(first), two = start(second)
+        for (room, download) in [(first, one), (first, duplicate), (second, two)] {
+            let result = try await download.value
+            XCTAssertEqual(result.deletingLastPathComponent().lastPathComponent, room.uuidString)
+            XCTAssertEqual(try Data(contentsOf: result), Data(room.uuidString.utf8))
+        }
+        XCTAssertEqual(requests, [first: 2, second: 1])
+    }
+
+    func testCacheTrimmingCountsProtectedBytesAndOnlyDropsWhatIsNeeded() throws {
+        let root = file()
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let files = try [("queued", true), ("first", false), ("second", false)].enumerated().map { index, item in
+            let url = root.appendingPathComponent(item.0)
+            try Data([1, 2]).write(to: url)
+            return (url: url, size: Int64(2), used: Date(timeIntervalSince1970: Double(index)), keep: item.1)
+        }
+        XCTAssertTrue(HubPairing.trimCachedFiles(files, over: 6).isEmpty)
+        XCTAssertEqual(HubPairing.trimCachedFiles(files, over: 4), [files[1].url])
+        XCTAssertEqual(HubPairing.trimCachedFiles([files[0], files[2]], over: 1), [files[2].url])
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), ["queued"])
+    }
+
     func testMissingAndFailedPreviewsCanBeRequestedAgain() async throws {
         let root = file(), url = root.appendingPathComponent("thumbnail")
         let pairing = HubPairing(directory: root, deviceName: "Test")

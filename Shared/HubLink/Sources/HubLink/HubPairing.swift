@@ -294,6 +294,47 @@ import Observation
         return task
     }
 
+    /// Keeps the newest cached files within the limit. A protected file uses space but stays even if it alone exceeds the limit.
+    @discardableResult public nonisolated static func trimCachedFiles(
+        _ files: [(url: URL, size: Int64, used: Date, keep: Bool)], over limit: Int64
+    ) -> [URL] {
+        var total = files.reduce(Int64(0)) { $0 + $1.size }
+        guard total > limit else { return [] }
+        var dropped: [URL] = []
+        for file in files.sorted(by: { $0.used < $1.used }) where total > limit && !file.keep {
+            guard (try? FileManager.default.removeItem(at: file.url)) != nil else { continue }
+            dropped.append(file.url)
+            total -= file.size
+        }
+        return dropped
+    }
+
+    @ObservationIgnored private var downloading: [URL: Task<URL, Error>] = [:]
+
+    /// Opens a file in the client's cache once its download is complete.
+    public func cachedFile(_ attachment: LinkAttachment, from conversationID: UUID, savingTo url: URL) async throws -> URL {
+        try await cachedFileTask(attachment, from: conversationID, savingTo: url, download: download(_:from:to:)).value
+    }
+
+    func cachedFileTask(_ attachment: LinkAttachment, from conversationID: UUID, savingTo url: URL,
+                        download: @escaping @MainActor (LinkAttachment, UUID, URL) async throws -> Void) -> Task<URL, Error> {
+        if let task = downloading[url] { return task }
+        let task = Task<URL, Error> {
+            defer { downloading[url] = nil }
+            let files = FileManager.default
+            let staging = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? files.removeItem(at: staging) }
+            try await download(attachment, conversationID, staging)
+            if !files.fileExists(atPath: url.path) {
+                try files.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try files.moveItem(at: staging, to: url)
+            }
+            return url
+        }
+        downloading[url] = task
+        return task
+    }
+
     /// Sends a file to one of this user's conversations on the Hub, piece by piece.
     public func upload(_ file: URL, as attachment: LinkAttachment, to conversationID: UUID) async throws {
         try await Self.upload(file, byteCount: attachment.byteCount) { offset, data in

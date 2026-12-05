@@ -221,13 +221,11 @@ final class ChatsCacheFile: @unchecked Sendable {
     @ObservationIgnored private var start: [UUID: Int] = [:]
     /// Shared cards with their pictures, as fetched when they come into view or read back from this
     /// phone. Dropped under memory pressure, a card is read back again.
-    @ObservationIgnored let knownCards: NSCache<NSUUID, KnownCard> = {
-        let cache = NSCache<NSUUID, KnownCard>()
+    @ObservationIgnored let knownCards: NSCache<NSURL, KnownCard> = {
+        let cache = NSCache<NSURL, KnownCard>()
         cache.totalCostLimit = 16 * 1024 * 1024
         return cache
     }()
-    /// Files coming down from the Hub, so a file asked for twice at once comes down once.
-    @ObservationIgnored private var downloading: [UUID: Task<URL, Error>] = [:]
     /// Messages in one page: small enough to come quickly, however long the conversation.
     private static let pageSize = 50
 
@@ -1447,16 +1445,32 @@ final class ChatsCacheFile: @unchecked Sendable {
     }
 
     /// Shows a message at once and keeps it, files included, until it is delivered.
-    private func queue(_ body: String, files: [OutgoingFile], to conversation: some HubConversation,
+    fileprivate func queue(_ body: String, files: [OutgoingFile], to conversation: some HubConversation,
                        task: LinkTaskReference? = nil, interrupt: Bool = false) throws -> UUID {
         var (outgoing, attachments) = try OutgoingMessages.make(body, files: files, to: conversation.conversationID)
         outgoing.taskID = task?.id
         outgoing.interrupt = interrupt ? true : nil
         let text = outgoing.body
         // Kept first, files included, so a message that does not go through can go later.
-        for (file, attachment) in zip(files, attachments) { try keep(file.url, as: attachment) }
-        unsent[outgoing.id] = UnsentMessage(outgoing: outgoing, attachments: attachments, typed: body)
-        saveUnsent()
+        var added: [URL] = []
+        do {
+            for (file, attachment) in zip(files, attachments) {
+                let copy = outgoingFileURL(for: attachment)
+                guard !FileManager.default.fileExists(atPath: copy.path) else { continue }
+                try prepareFolder(for: copy)
+                added.append(copy)
+                try FileManager.default.copyItem(at: file.url, to: copy)
+            }
+            unsent[outgoing.id] = UnsentMessage(outgoing: outgoing, attachments: attachments, typed: body)
+            try saveUnsent(unsent)
+        } catch {
+            unsent[outgoing.id] = nil
+            for copy in added {
+                try? FileManager.default.removeItem(at: copy)
+                removeEmptyFolder(of: copy)
+            }
+            throw error
+        }
         // Shown at once; the Hub's copy replaces it.
         merge([LinkMessage(id: outgoing.id, conversationID: conversation.conversationID, author: .you, body: text,
                            createdAt: Date(), delivered: false, attachments: attachments, task: task)], into: conversation.conversationID)
@@ -1483,7 +1497,7 @@ final class ChatsCacheFile: @unchecked Sendable {
             do {
                 // Files first: the Hub refuses a message that points at a file it lacks.
                 for attachment in message.attachments {
-                    try await pairing.upload(fileURL(for: attachment), as: attachment, to: conversationID)
+                    try await pairing.upload(outgoingFileURL(for: attachment), as: attachment, to: conversationID)
                 }
                 guard case .message(let sent) = try await pairing.request(.send(message.outgoing)) else {
                     throw LinkError("The Hub sent an unexpected answer.")
@@ -1498,17 +1512,36 @@ final class ChatsCacheFile: @unchecked Sendable {
                 return
             } catch {
                 unsent[id]?.reason = error.localizedDescription
-                saveUnsent()
+                try? saveUnsent(unsent)
             }
         }
     }
 
     /// Your messages the Hub now has, as when it took one whose answer was lost, need no sending again.
     private func settle(_ messages: [LinkMessage]) {
-        let arrived = messages.map(\.id).filter { unsent[$0] != nil }
+        let arrived = messages.filter { unsent[$0.id]?.outgoing.conversationID == $0.conversationID }
         guard !arrived.isEmpty else { return }
-        for id in arrived { unsent[id] = nil }
-        saveUnsent()
+        var remaining = unsent
+        for message in arrived { remaining[message.id] = nil }
+        guard (try? saveUnsent(remaining)) != nil else { return }
+        for message in arrived {
+            guard let sent = unsent.removeValue(forKey: message.id) else { continue }
+            let stillQueued = unsentFileIDs
+            for attachment in sent.attachments {
+                let source = outgoingFileURL(for: attachment)
+                let cached = cachedFileURL(for: attachment, in: message.conversationID)
+                do {
+                    try prepareFolder(for: cached)
+                    if stillQueued.contains(attachment.id.uuidString) {
+                        try FileManager.default.copyItem(at: source, to: cached)
+                    } else {
+                        try FileManager.default.moveItem(at: source, to: cached)
+                        removeEmptyFolder(of: source)
+                    }
+                    leaveOutOfBackups(cached.deletingLastPathComponent())
+                } catch { continue } // The Hub has the file and can supply it when opened.
+            }
+        }
     }
 
     /// A message that did not go through, taken off the conversation to be edited: what was typed,
@@ -1516,29 +1549,41 @@ final class ChatsCacheFile: @unchecked Sendable {
     func takeBack(_ message: LinkMessage, in conversation: some HubConversation) throws -> (text: String, files: [OutgoingFile]) {
         guard let kept = unsent[message.id], hasFailed(message) else { throw LinkError("The message is being sent.") }
         let staging = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        var takenBack = false
+        defer { if !takenBack { try? FileManager.default.removeItem(at: staging) } }
         let files = try kept.attachments.map { attachment in
             let url = staging.appendingPathComponent(attachment.id.uuidString, isDirectory: true)
-                .appendingPathComponent(fileURL(for: attachment).lastPathComponent)
+                .appendingPathComponent(outgoingFileURL(for: attachment).lastPathComponent)
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try FileManager.default.copyItem(at: fileURL(for: attachment), to: url)
+            try FileManager.default.copyItem(at: outgoingFileURL(for: attachment), to: url)
             return OutgoingFile(url: url, filename: attachment.filename, mediaType: attachment.mediaType, voice: attachment.voice,
                                 annotation: attachment.annotation)
         }
-        delete(message, in: conversation)
+        try delete(message, in: conversation)
+        takenBack = true
         return (kept.typed, files)
     }
 
     /// Removes a message that did not go through, and the copies of its files kept to send it.
-    func delete(_ message: LinkMessage, in conversation: some HubConversation) {
-        guard hasFailed(message), let kept = unsent.removeValue(forKey: message.id) else { return }
-        for attachment in kept.attachments { try? FileManager.default.removeItem(at: fileURL(for: attachment).deletingLastPathComponent()) }
+    func delete(_ message: LinkMessage, in conversation: some HubConversation) throws {
+        guard hasFailed(message), let kept = unsent[message.id], kept.outgoing.conversationID == conversation.conversationID else { return }
+        var remaining = unsent
+        remaining[message.id] = nil
+        try saveUnsent(remaining)
+        unsent = remaining
+        let stillQueued = unsentFileIDs
+        for attachment in kept.attachments where !stillQueued.contains(attachment.id.uuidString) {
+            let file = outgoingFileURL(for: attachment)
+            try? FileManager.default.removeItem(at: file)
+            removeEmptyFolder(of: file)
+        }
         setMessages(conversations[conversation.conversationID]?.filter { $0.id != message.id }, of: conversation.conversationID)
-        saveUnsent()
         saveCache()
     }
 
-    private func saveUnsent() {
-        try? JSONEncoder().encode(unsent).write(to: unsentURL, options: .atomic)
+    private func saveUnsent(_ messages: [UUID: UnsentMessage]) throws {
+        try prepareFolder(for: unsentURL)
+        try JSONEncoder().encode(messages).write(to: unsentURL, options: .atomic)
     }
 
     /// A recording, sent as the Mac sends one: the audio with its transcript, under "Voice message".
@@ -1549,24 +1594,14 @@ final class ChatsCacheFile: @unchecked Sendable {
 
     /// The file on this phone, downloaded from the Hub the first time it is asked for.
     func file(for attachment: LinkAttachment, in conversation: some HubConversation) async throws -> URL {
-        let url = fileURL(for: attachment)
-        if FileManager.default.fileExists(atPath: url.path) {
-            markUsed(attachment)
-            return url
+        if let kept = downloadedFile(for: attachment, in: conversation) {
+            markUsed(cacheFolder(for: attachment, in: conversation.conversationID))
+            return kept
         }
-        if let download = downloading[attachment.id] { return try await download.value }
-        let pairing = pairing, conversationID = conversation.conversationID
-        let download = Task {
-            let staging = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-            defer { try? FileManager.default.removeItem(at: staging) }
-            try await pairing.download(attachment, from: conversationID, to: staging)
-            try keep(staging, as: attachment)
-            leaveOutOfBackups(url.deletingLastPathComponent())
-            return url
-        }
-        downloading[attachment.id] = download
-        defer { downloading[attachment.id] = nil }
-        return try await download.value
+        let url = cachedFileURL(for: attachment, in: conversation.conversationID)
+        let kept = try await pairing.cachedFile(attachment, from: conversation.conversationID, savingTo: url)
+        leaveOutOfBackups(url.deletingLastPathComponent())
+        return kept
     }
 
     /// How much room downloaded files take on this phone for each Hub before the least recently shown go.
@@ -1582,29 +1617,22 @@ final class ChatsCacheFile: @unchecked Sendable {
     /// The folders of the files of messages not yet sent.
     private var unsentFileIDs: Set<String> { Set(unsent.values.flatMap { $0.attachments.map(\.id.uuidString) }) }
 
-    /// Touches nothing of the chats, so it runs off the main thread. The IDs of the files dropped.
-    nonisolated private static func dropOldFiles(in filesFolder: URL, keeping unsentIDs: Set<String>, over limit: Int) -> [UUID] {
+    /// Touches nothing of the chats, so it runs off the main thread. Returns the folders dropped.
+    nonisolated private static func dropOldFiles(in filesFolder: URL, keeping unsentIDs: Set<String>, over limit: Int) -> [URL] {
         let keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey]
-        var folders = ((try? FileManager.default.contentsOfDirectory(at: filesFolder, includingPropertiesForKeys: keys)) ?? []).map { folder in
+        let folders = ((try? FileManager.default.contentsOfDirectory(at: filesFolder, includingPropertiesForKeys: keys)) ?? []).map { folder in
             let size = (FileManager.default.enumerator(at: folder, includingPropertiesForKeys: keys)?.allObjects as? [URL] ?? [])
                 .reduce(0) { $0 + ((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
             let used = (try? folder.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-            return (folder: folder, size: size, used: used)
+            let keep = unsentIDs.contains(folder.lastPathComponent)
+            if !keep { leaveOutOfBackups(folder) }
+            return (url: folder, size: Int64(size), used: used, keep: keep)
         }
-        for entry in folders where !unsentIDs.contains(entry.folder.lastPathComponent) { leaveOutOfBackups(entry.folder) }
-        var total = folders.reduce(0) { $0 + $1.size }
-        folders.sort { $0.used < $1.used }
-        var dropped: [UUID] = []
-        for entry in folders where total > limit && !unsentIDs.contains(entry.folder.lastPathComponent) {
-            try? FileManager.default.removeItem(at: entry.folder)
-            if let id = UUID(uuidString: entry.folder.lastPathComponent) { dropped.append(id) }
-            total -= entry.size
-        }
-        return dropped
+        return HubPairing.trimCachedFiles(folders, over: Int64(limit))
     }
 
-    private func forgetCards(of attachments: [UUID]) {
-        for id in attachments { knownCards.removeObject(forKey: id as NSUUID) }
+    private func forgetCards(of folders: [URL]) {
+        for folder in folders { knownCards.removeObject(forKey: folder.appendingPathComponent(".card.json") as NSURL) }
     }
 
     /// Pixels on the long side of the Hub's previews, enough for a picture's bubble.
@@ -1614,7 +1642,7 @@ final class ChatsCacheFile: @unchecked Sendable {
     /// this phone where the file would go. Nil when the Hub has nothing to show for it.
     func preview(of attachment: LinkAttachment, in conversation: some HubConversation) async throws -> URL? {
         if let kept = keptPreview(for: attachment, in: conversation) {
-            markUsed(attachment)
+            markUsed(cacheFolder(for: attachment, in: conversation.conversationID))
             return kept
         }
         let url = previewURL(for: attachment, in: conversation)
@@ -1630,9 +1658,7 @@ final class ChatsCacheFile: @unchecked Sendable {
     }
 
     func previewURL(for attachment: LinkAttachment, in conversation: some HubConversation) -> URL {
-        filesFolder.appendingPathComponent(attachment.id.uuidString, isDirectory: true)
-            .appendingPathComponent(".previews", isDirectory: true)
-            .appendingPathComponent("\(conversation.conversationID.uuidString)-\(Self.previewPixels)")
+        cacheFolder(for: attachment, in: conversation.conversationID).appendingPathComponent(".preview-\(Self.previewPixels)")
     }
 
     func viewedPatchFiles(_ attachment: LinkAttachment, in conversation: some HubConversation) -> Set<String> {
@@ -1644,30 +1670,50 @@ final class ChatsCacheFile: @unchecked Sendable {
     }
 
     /// The file on this phone if it is already downloaded.
-    func downloadedFile(for attachment: LinkAttachment) -> URL? {
-        let url = fileURL(for: attachment)
-        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    func downloadedFile(for attachment: LinkAttachment, in conversation: some HubConversation) -> URL? {
+        let url = cachedFileURL(for: attachment, in: conversation.conversationID)
+        if FileManager.default.fileExists(atPath: url.path) { return url }
+        // Only the owning conversation can open a file that is still waiting to be sent.
+        let outgoing = outgoingFileURL(for: attachment)
+        guard FileManager.default.fileExists(atPath: outgoing.path),
+              unsent.values.contains(where: { $0.outgoing.conversationID == conversation.conversationID
+                  && $0.outgoing.attachmentIDs.contains(attachment.id) }) else { return nil }
+        return outgoing
+    }
+
+    private func cacheFolder(for attachment: LinkAttachment, in conversationID: UUID) -> URL {
+        filesFolder.appendingPathComponent("\(conversationID.uuidString)-\(attachment.id.uuidString)", isDirectory: true)
+    }
+
+    func cachedFileURL(for attachment: LinkAttachment, in conversationID: UUID) -> URL {
+        cacheFolder(for: attachment, in: conversationID).appendingPathComponent("content", isDirectory: true)
+            .appendingPathComponent(outgoingFileURL(for: attachment).lastPathComponent)
     }
 
     private var filesFolder: URL { pairing.directory.appendingPathComponent("Files", isDirectory: true) }
 
     /// Files live under their ID, keeping their name so Quick Look and sharing show it.
-    private func fileURL(for attachment: LinkAttachment) -> URL {
+    private func outgoingFileURL(for attachment: LinkAttachment) -> URL {
         let name = URL(fileURLWithPath: attachment.filename).lastPathComponent
         return filesFolder.appendingPathComponent(attachment.id.uuidString, isDirectory: true)
             .appendingPathComponent(name.isEmpty ? "Attachment" : name)
     }
 
     /// A shared card's last picture, kept beside its attachment's file so both go together.
-    func cardURL(for attachment: LinkAttachment) -> URL {
-        filesFolder.appendingPathComponent(attachment.id.uuidString, isDirectory: true).appendingPathComponent(".card.json")
+    func cardURL(for attachment: LinkAttachment, in conversation: some HubConversation) -> URL {
+        cacheFolder(for: attachment, in: conversation.conversationID).appendingPathComponent(".card.json")
     }
 
-    func keep(_ card: LinkCardInfo, for attachment: LinkAttachment) {
-        let url = cardURL(for: attachment)
+    func keep(_ card: LinkCardInfo, for attachment: LinkAttachment, in conversation: some HubConversation) {
+        let url = cardURL(for: attachment, in: conversation)
         guard (try? prepareFolder(for: url)) != nil else { return }
         try? JSONEncoder().encode(card).write(to: url, options: .atomic)
         leaveOutOfBackups(url.deletingLastPathComponent())
+    }
+
+    private func removeEmptyFolder(of file: URL) {
+        // rmdir succeeds only for an empty folder, even if another file is added meanwhile.
+        _ = rmdir(file.deletingLastPathComponent().path)
     }
 
     private func prepareFolder(for url: URL) throws {
@@ -1685,16 +1731,9 @@ final class ChatsCacheFile: @unchecked Sendable {
     }
 
     /// Notes a file as just shown, so it is among the last to go past the limit.
-    private func markUsed(_ attachment: LinkAttachment) {
+    private func markUsed(_ folder: URL) {
         try? FileManager.default.setAttributes([.modificationDate: Date()],
-                                               ofItemAtPath: fileURL(for: attachment).deletingLastPathComponent().path)
-    }
-
-    private func keep(_ source: URL, as attachment: LinkAttachment) throws {
-        let url = fileURL(for: attachment)
-        guard !FileManager.default.fileExists(atPath: url.path) else { return }
-        try prepareFolder(for: url)
-        try FileManager.default.copyItem(at: source, to: url)
+                                               ofItemAtPath: folder.path)
     }
 
     /// The first time, the newest page only; after that, what is new, a page at a time. A message
@@ -4031,7 +4070,10 @@ struct ChatView: View {
                                      problem = error.localizedDescription
                                  }
                              },
-                             delete: { chats.delete(message, in: thread) })
+                             delete: {
+                                 do { try chats.delete(message, in: thread) }
+                                 catch { problem = error.localizedDescription }
+                             })
     }
 
     private func send() { send(interrupt: false) }
@@ -4041,19 +4083,16 @@ struct ChatView: View {
         guard !body.isEmpty || !files.isEmpty || !notes.isEmpty, let thread = chats.thread(threadID) else { return }
         // Waiting comments go with the message, after its files.
         let comments = chats.annotationDrafts.take(in: thread.conversationID)
-        let sending = files + comments
-        draft = ""
-        files = []
-        problem = nil
-        Task {
-            do {
-                try await chats.send(body, files: sending, to: thread, interrupt: interrupt)
-                // The message keeps copies of its files from the start, to send again if it has to.
-                chats.annotationDrafts.discard(comments)
-            } catch {
-                chats.annotationDrafts.restore(comments, in: thread.conversationID)
-                problem = error.localizedDescription
-            }
+        do {
+            let id = try chats.queue(body, files: files + comments, to: thread, interrupt: interrupt)
+            draft = ""
+            files = []
+            problem = nil
+            chats.annotationDrafts.discard(comments)
+            Task { await chats.deliver(id) }
+        } catch {
+            chats.annotationDrafts.restore(comments, in: thread.conversationID)
+            problem = error.localizedDescription
         }
     }
 }

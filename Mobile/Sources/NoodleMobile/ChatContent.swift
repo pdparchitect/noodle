@@ -149,7 +149,7 @@ struct AttachmentView: View {
     }
 
     /// The card as the Hub resolved it this time, else as this phone kept it, else as shared.
-    private var shownCard: LinkCardInfo? { liveCard ?? chats.keptCard(for: attachment) ?? attachment.card }
+    private var shownCard: LinkCardInfo? { liveCard ?? chats.keptCard(for: attachment, in: thread) ?? attachment.card }
 
     /// A browser tab, computer or noodlet a bot shared: its last picture, opening live on the Hub's Mac.
     private var live: some View {
@@ -283,7 +283,7 @@ struct AttachmentView: View {
         Task {
             if url == nil {
                 let others = LinkAttachment.previewGallery(opening: attachment, among: group).filter { $0.id != attachment.id }
-                for other in others where chats.downloadedFile(for: other) == nil {
+                for other in others where chats.downloadedFile(for: other, in: thread) == nil {
                     Task { _ = try? await chats.file(for: other, in: thread) }
                 }
                 opening = true
@@ -302,7 +302,7 @@ struct AttachmentView: View {
             }
             if let previewAttachments {
                 let items = LinkAttachment.previewGallery(opening: attachment, among: group).compactMap { other in
-                    (other.id == attachment.id ? url : chats.downloadedFile(for: other))
+                    (other.id == attachment.id ? url : chats.downloadedFile(for: other, in: thread))
                         .map { AttachmentPreviewRequest.Item(attachment: other, url: $0) }
                 }
                 previewAttachments(AttachmentPreviewRequest(items: items, start: items.firstIndex { $0.attachment.id == attachment.id } ?? 0,
@@ -310,7 +310,7 @@ struct AttachmentView: View {
                 return
             }
             gallery = LinkAttachment.previewGallery(opening: attachment, among: group).compactMap {
-                $0.id == attachment.id ? url : chats.downloadedFile(for: $0)
+                $0.id == attachment.id ? url : chats.downloadedFile(for: $0, in: thread)
             }
             previewing = url
         }
@@ -331,7 +331,7 @@ struct AttachmentView: View {
 
     /// The picture as decoded the last time this bubble was drawn, so it shows at once when it comes back.
     private var shownImage: UIImage? {
-        image ?? (chats.downloadedFile(for: attachment) ?? chats.keptPreview(for: attachment, in: thread))
+        image ?? (chats.downloadedFile(for: attachment, in: thread) ?? chats.keptPreview(for: attachment, in: thread))
             .flatMap { DecodedImages.shown($0, at: shownPixels) }
     }
 
@@ -339,7 +339,7 @@ struct AttachmentView: View {
     /// coming down only when opened; anything else comes down to be shown.
     private func load() async {
         do {
-            if let file = chats.downloadedFile(for: attachment) {
+            if let file = chats.downloadedFile(for: attachment, in: thread) {
                 url = file
                 if await readPatch(file) { return }
                 image = await shown(file, isPreview: false)
@@ -1211,7 +1211,7 @@ private struct SharedAttachmentRow: View {
     private var shown: LinkAttachment {
         if let resolved { return resolved }
         var shown = attachment
-        if let kept = chats.keptCard(for: attachment) { shown.card = kept }
+        if let kept = chats.keptCard(for: attachment, in: thread) { shown.card = kept }
         return shown
     }
 

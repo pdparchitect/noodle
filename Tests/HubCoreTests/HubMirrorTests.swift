@@ -696,6 +696,27 @@ import XCTest
         XCTAssertEqual(try Data(contentsOf: again), Data(repeating: 1, count: 1000))
     }
 
+    func testOpenedFileCountsTowardsTheMirrorCacheLimit() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let repository = WorkspaceRepository(rootURL: folder)
+        let bot = try repository.createAgent(named: "Alfred")
+        let room = bot.conversation.id
+        let files = try ["old", "opened"].map { name in
+            try repository.importAttachment(data: Data(repeating: 7, count: 100), originalFilename: name,
+                                            into: room, mediaType: "application/octet-stream")
+        }
+        _ = try repository.sendAgentMessage(agentID: bot.agent.id, conversationID: room, body: "Reports", attachmentIDs: files.map(\.id))
+        let entry: [String: Any] = ["remote": UUID().uuidString, "remoteConversation": UUID().uuidString,
+                                    "agent": bot.agent.id.uuidString, "conversation": room.uuidString, "synced": 1]
+        try JSONSerialization.data(withJSONObject: [entry]).write(to: folder.appendingPathComponent("mirror.json"))
+        let mirror = HubMirror(pairing: HubPairing(directory: folder, deviceName: "Mac"), repository: repository, directory: folder)
+        XCTAssertEqual(mirror.localConversationIDs, [room])
+        mirror.dropOldFiles(over: 100, keeping: files[1].id)
+        XCTAssertTrue(mirror.isOnHubOnly(files[0]))
+        XCTAssertEqual(try Data(contentsOf: repository.attachmentFileURL(files[1])), Data(repeating: 7, count: 100))
+    }
+
     private func redPicture(width: Int, height: Int) throws -> Data {
         let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                                               space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
