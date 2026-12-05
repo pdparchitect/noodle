@@ -23,16 +23,30 @@ import XCTest
         var bound: String?
         var stopped = false
         var gate: Gate?
+        var failure: POSIXError?
         init(_ port: UInt16) { self.port = port }
         func bind(to host: String?) throws { bound = host }
-        func start() async throws { await gate?.pause() }
+        func start() async throws {
+            await gate?.pause()
+            if let failure { throw failure }
+        }
         func stop() { stopped = true }
         func disconnectRefused() {}
     }
     final class Factory: @unchecked Sendable {
         var made: [Listener] = []
         var gate: Gate?
-        func make(_ port: UInt16) -> Listener { let result = Listener(port); result.gate = gate; made.append(result); return result }
+        var requested: [UInt16] = []
+        var occupiedPort: UInt16?
+        let availablePort: UInt16 = 51_000
+        func make(_ port: UInt16) -> Listener {
+            requested.append(port)
+            let result = Listener(port == 0 ? availablePort : port)
+            result.gate = gate
+            if port == occupiedPort { result.failure = POSIXError(.EADDRINUSE) }
+            made.append(result)
+            return result
+        }
     }
     actor Mapper: RouterPortMapper {
         var ports: [UInt16] = []
@@ -50,16 +64,48 @@ import XCTest
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     }
     override func tearDown() async throws { try? FileManager.default.removeItem(at: root) }
-    private func service(_ policy: LinkNetwork, factory: Factory, mapper: Mapper) -> HubLinkService {
+    private func service(_ policy: LinkNetwork?, factory: Factory, mapper: Mapper) -> HubLinkService {
         HubLinkService(hubName: "Fixture", directory: root.appendingPathComponent("Link"),
             access: HubAccess(url: root.appendingPathComponent("access.json")),
             profiles: HarnessProfilesController(store: HarnessProfileStore(root: root)),
-            listen: { _, port, _, _ in factory.make(port) }, network: nil,
+            listen: { _, port, _, _ in factory.make(port) }, network: nil, router: mapper,
             networkPolicy: policy,
             interfaces: { [.init(interface: "lo", address: "127.0.0.1"), .init(interface: "lo", address: "::1"),
                            .init(interface: "lan", address: "192.168.1.20"), .init(interface: "vpn", address: "100.64.0.20")] },
             makeRouter: { _ in mapper })
     }
+    func testAnOccupiedDefaultPortUsesAndRemembersAnAvailablePort() async throws {
+        let factory = Factory(), mapper = Mapper()
+        let defaultPort = LinkEndpoint.defaultPort
+        factory.occupiedPort = defaultPort
+        let link = service(nil, factory: factory, mapper: mapper)
+        await link.start()
+        XCTAssertEqual(factory.requested, [defaultPort, 0])
+        XCTAssertEqual(factory.made.first?.stopped, true)
+        XCTAssertEqual(link.state, .listening(port: factory.availablePort))
+        XCTAssertEqual(Set(link.endpoints.map(\.port)), [factory.availablePort])
+        let mapped = await mapper.ports
+        XCTAssertEqual(mapped, [factory.availablePort])
+        link.stop()
+
+        let next = Factory(), relaunched = service(nil, factory: next, mapper: Mapper())
+        await relaunched.start()
+        XCTAssertEqual(next.requested, [factory.availablePort])
+        XCTAssertEqual(relaunched.state, .listening(port: factory.availablePort))
+        relaunched.stop()
+    }
+
+    func testAnOccupiedExplicitBindingDoesNotSelectAnotherPort() async {
+        let factory = Factory(), mapper = Mapper()
+        let defaultPort = LinkEndpoint.defaultPort
+        factory.occupiedPort = defaultPort
+        let link = service(LinkNetwork(bindings: [.init(interface: "lan", port: defaultPort)]), factory: factory, mapper: mapper)
+        await link.start()
+        guard case .failed = link.state else { return XCTFail("An occupied explicit binding did not fail") }
+        XCTAssertEqual(factory.requested, [defaultPort])
+        XCTAssertTrue(link.endpoints.isEmpty)
+    }
+
     func testDefaultPolicyBindsOnlyLoopbackAndIgnoresOldPersistedRouterSettings() async throws {
         let factory = Factory(), mapper = Mapper(), link = service(.localOnly, factory: factory, mapper: mapper)
         link.manualAddress = "old.example.com"

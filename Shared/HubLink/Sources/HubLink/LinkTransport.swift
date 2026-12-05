@@ -279,21 +279,25 @@ public final class LinkServer: LinkListening, @unchecked Sendable {
     }
 
     public func start() async throws {
-        let listener = try NWListener(using: parameters, on: requestedPort)
-        self.listener = listener
-        listener.newConnectionHandler = { [weak self] stream in self?.accept(stream) }
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            let once = Once()
-            listener.stateUpdateHandler = { state in
-                switch state {
-                case .ready: once.run { continuation.resume() }
-                case .failed(let error): once.run { continuation.resume(throwing: error) }
-                case .waiting(let error): once.run { continuation.resume(throwing: error) }
-                case .cancelled: once.run { continuation.resume(throwing: LinkError("The Hub stopped listening.")) }
-                default: break
+        do {
+            let listener = try NWListener(using: parameters, on: requestedPort)
+            self.listener = listener
+            listener.newConnectionHandler = { [weak self] stream in self?.accept(stream) }
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                let once = Once()
+                listener.stateUpdateHandler = { state in
+                    switch state {
+                    case .ready: once.run { continuation.resume() }
+                    case .failed(let error): once.run { continuation.resume(throwing: error) }
+                    case .waiting(let error): once.run { continuation.resume(throwing: error) }
+                    case .cancelled: once.run { continuation.resume(throwing: LinkError("The Hub stopped listening.")) }
+                    default: break
+                    }
                 }
+                listener.start(queue: LinkQUIC.queue)
             }
-            listener.start(queue: LinkQUIC.queue)
+        } catch NWError.posix(.EADDRINUSE) {
+            throw POSIXError(.EADDRINUSE)
         }
     }
 

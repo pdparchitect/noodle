@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Noodle Computer opens in each macOS account with Fast User Switching.
+
 ## [0.37.1] - 2026-12-03
 
 ### Fixed

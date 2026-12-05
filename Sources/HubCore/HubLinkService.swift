@@ -79,6 +79,8 @@ import ProductIdentity
     /// Open event streams, by the key of the device holding each.
     @ObservationIgnored private var streams: [ObjectIdentifier: any LinkServerStream] = [:]
     @ObservationIgnored private let port: UInt16
+    /// Keep an alternate port once paired devices have been told where to find this Hub.
+    @ObservationIgnored private var alternatePort: UInt16?
     @ObservationIgnored private let localEndpoints: (UInt16) -> [LinkEndpoint]
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private let listen: LinkListen
@@ -116,6 +118,7 @@ import ProductIdentity
         var opensRouterPort: Bool?
         var uploadLimit: Int?
         var name: String?
+        var alternatePort: UInt16?
     }
 
     public init(hubName: String, directory: URL, access: HubAccess, profiles: HarnessProfilesController,
@@ -169,6 +172,7 @@ import ProductIdentity
         opensRouterPort = settings?.opensRouterPort ?? true
         uploadLimit = settings?.uploadLimit ?? Self.defaultUploadLimit
         customName = settings?.name ?? ""
+        alternatePort = settings?.alternatePort
         bots?.placeName = hubName
         bots?.onChange = { [weak self] user, event in
             self?.push(event, to: user)
@@ -202,16 +206,32 @@ import ProductIdentity
         for user in access.users { pushedApprovals[user.id] = bots?.pendingApprovalIDs(of: user.id) ?? [] }
         do {
             let identity = try identity.get()
-            let policy = networkPolicy ?? LinkNetwork(bindings: [.init(interface: "all", port: port)])
-            let bindings = try policy.resolve(interfaces: interfaces())
-            let server = LinkListenerSet(identity: identity, bindings: bindings, listen: listen, admits: gate.admits) { [weak self] key, request in
-                await self?.reply(to: request, from: key) ?? .response(Data())
+            let preferredPort = alternatePort ?? port
+            var candidate = preferredPort
+            while true {
+                let policy = networkPolicy ?? LinkNetwork(bindings: [.init(interface: "all", port: candidate)])
+                let bindings = try policy.resolve(interfaces: interfaces())
+                let server = LinkListenerSet(identity: identity, bindings: bindings, listen: listen, admits: gate.admits) { [weak self] key, request in
+                    await self?.reply(to: request, from: key) ?? .response(Data())
+                }
+                self.server = server
+                do {
+                    try await server.start()
+                } catch let error as POSIXError where error.code == .EADDRINUSE && networkPolicy == nil && candidate != 0 {
+                    guard listenerGeneration == ticket else { return }
+                    candidate = 0
+                    continue
+                }
+                guard listenerGeneration == ticket else { server.stop(); return }
+                let boundPort = server.port ?? candidate
+                if networkPolicy == nil, candidate != preferredPort, boundPort != 0 {
+                    alternatePort = boundPort
+                    saveSettings()
+                }
+                state = .listening(port: boundPort)
+                watchNetwork()
+                break
             }
-            self.server = server
-            try await server.start()
-            guard listenerGeneration == ticket else { server.stop(); return }
-            state = .listening(port: server.port ?? port)
-            watchNetwork()
         } catch {
             guard listenerGeneration == ticket else { return }
             server?.stop()
@@ -254,7 +274,7 @@ import ProductIdentity
     public var manualEndpoint: LinkEndpoint? { LinkEndpoint(text: manualAddress, defaultPort: listeningPort) }
 
     private var listeningPort: UInt16 {
-        if case .listening(let port) = state { port } else { port }
+        if case .listening(let port) = state { port } else { alternatePort ?? port }
     }
 
     /// Noodle checks in every minute while it runs, so a device quiet for longer is gone.
@@ -1263,7 +1283,8 @@ import ProductIdentity
     private func saveSettings() {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try? JSONEncoder().encode(Settings(manualAddress: manualAddress, opensRouterPort: opensRouterPort,
-                                                  uploadLimit: uploadLimit, name: customName)).write(to: directory.appendingPathComponent("link.json"), options: .atomic)
+                                                  uploadLimit: uploadLimit, name: customName, alternatePort: alternatePort))
+            .write(to: directory.appendingPathComponent("link.json"), options: .atomic)
     }
 }
 

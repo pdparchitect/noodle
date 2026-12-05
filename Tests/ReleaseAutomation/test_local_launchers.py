@@ -6,12 +6,20 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parents[2]
 APPS = ['Noodle', 'Computer', 'Applet', 'Browser', 'Hub']
 
 
 class LocalLauncherTests(unittest.TestCase):
+    def test_mac_apps_allow_launches_in_separate_login_sessions(self):
+        for app_name in APPS:
+            with self.subTest(app=app_name):
+                product = ROOT if app_name == 'Noodle' else ROOT / app_name
+                info = ElementTree.parse(product / 'Support/Info.plist')
+                self.assertNotIn('LSMultipleInstancesProhibited', [key.text for key in info.findall('dict/key')])
+
     def run_fixture(self, app_name, expected_id, produced_id, arguments=(), running=False, refused=None):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
