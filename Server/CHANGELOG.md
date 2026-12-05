@@ -4,6 +4,10 @@
 
 ### Fixed
 
+- JSON attachments keep their original contents when sent or downloaded. Files with the same attachment ID in different conversations open the correct copy.
+- Messenger confirms saved messages and keeps their files if the inbox check or conversation timestamp update fails. An interrupted file import can be retried with the same ID.
+- Recording a delayed voice call or shared message keeps the conversation’s most recent activity time.
+- Reactions on a message that also appears in imported history now update the visible copy.
 - Bots can read a large Messenger inbox in batches. Messages and reactions stay unread until their batch is collected.
 - Bots can page through older Messenger history even when an earlier import duplicated a message. Messenger reports an error if the requested page boundary is missing.
 - Importing group history preserves the 12-wake limit and lets a bot schedule follow-ups when someone writes to it.

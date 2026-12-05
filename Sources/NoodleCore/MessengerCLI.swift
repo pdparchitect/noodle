@@ -129,6 +129,7 @@ public enum MessengerCLI {
                 // Check membership before importing anything, including URLs.
                 _ = try repository.participantRoster(for: agentID, conversationID: conversationID)
                 var importedAttachments: [ConversationAttachment] = []
+                let message: ChatMessage
                 do {
                     for sourceURL in attachmentURLs {
                         let mediaType = Pictures.mediaType(forFilenameExtension: sourceURL.pathExtension)
@@ -147,20 +148,21 @@ public enum MessengerCLI {
                             importedAttachments.append(try repository.importAttachment(from: sourceURL, into: conversationID, mediaType: mediaType))
                         }
                     }
-                    let message = try repository.sendAgentMessage(
+                    message = try repository.sendAgentMessage(
                         agentID: agentID,
                         conversationID: conversationID,
                         body: body,
                         attachmentIDs: importedAttachments.map(\.id)
                     )
-                    let unread = try repository.latestMessages(for: agentID, consuming: false)
-                    return .json(MessengerSendReceipt(message: message, unread: unread))
                 } catch {
                     for attachment in importedAttachments {
                         try? repository.removeAttachment(attachment)
                     }
                     throw error
                 }
+                // The send is committed. Reading the inbox only supplies the next-step hint.
+                let unread = try? repository.latestMessages(for: agentID, consuming: false)
+                return .json(MessengerSendReceipt(message: message, unread: unread))
 
             case .scheduleWake(let dueAt, let delay, let note):
                 let now = Date()
@@ -264,12 +266,12 @@ public enum MessengerCLI {
     private static func project(_ deliveries: [MessengerDelivery], repository: WorkspaceRepository,
                                 agentID: UUID) throws -> [MessengerDelivery] {
         let workspace = repository.directory(forAgentID: agentID)
-        var copies: [UUID: String] = [:]
+        var copies: [UUID: [UUID: String]] = [:]
         return try deliveries.map { original in
             var delivery = original
             delivery.attachments = try original.attachments.map { attachment in
                 var item = attachment
-                if let path = copies[item.id] { item.absolutePath = path; return item }
+                if let path = copies[item.conversationID]?[item.id] { item.absolutePath = path; return item }
                 let folder = try WorkspaceMailbox(workspace: workspace,
                     path: ".noodle/messenger-attachments/" + item.conversationID.uuidString.lowercased(), create: true)
                 let source = repository.attachmentsDirectory(conversationID: item.conversationID).appendingPathComponent(item.storedFilename)
@@ -277,7 +279,7 @@ public enum MessengerCLI {
                       source.resolvingSymlinksInPath() == source.standardizedFileURL else { throw WorkspaceError.invalidAttachment }
                 try folder.copyUnlessPresent(from: source, named: item.storedFilename)
                 item.absolutePath = folder.url.appendingPathComponent(item.storedFilename).path
-                copies[item.id] = item.absolutePath
+                copies[item.conversationID, default: [:]][item.id] = item.absolutePath
                 return item
             }
             return delivery
@@ -599,8 +601,12 @@ private struct MessengerSendReceipt: Encodable {
     let message: ChatMessage
     let next: String
 
-    init(message: ChatMessage, unread: [MessengerDelivery]) {
+    init(message: ChatMessage, unread: [MessengerDelivery]?) {
         self.message = message
+        guard let unread else {
+            next = "Message sent. The inbox could not be checked. Run --get-latest before finishing."
+            return
+        }
         let here = unread.filter { $0.conversation.id == message.conversationID }.count
         let conversations = Set(unread.map(\.conversation.id)).count
         next = unread.isEmpty

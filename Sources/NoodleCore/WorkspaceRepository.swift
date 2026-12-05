@@ -1277,7 +1277,7 @@ public struct WorkspaceRepository: Sendable {
             at: sourceURL,
             to: directory.appendingPathComponent(attachment.storedFilename)
         )
-        try write(attachment, to: directory.appendingPathComponent("\(attachment.id.uuidString.lowercased()).json"))
+        try finishAttachmentImport(attachment)
         return attachment
     }
 
@@ -1386,13 +1386,19 @@ public struct WorkspaceRepository: Sendable {
             to: directory.appendingPathComponent(attachment.storedFilename),
             options: .atomic
         )
+        try finishAttachmentImport(attachment)
+        return attachment
+    }
+
+    /// A copied file belongs to the conversation once its record has been published.
+    private func finishAttachmentImport(_ attachment: ConversationAttachment) throws {
+        let directory = attachmentsDirectory(conversationID: attachment.conversationID)
         do {
             try write(attachment, to: directory.appendingPathComponent("\(attachment.id.uuidString.lowercased()).json"))
         } catch {
-            try? FileManager.default.removeItem(at: directory.appendingPathComponent(attachment.storedFilename))
+            try? FileManager.default.removeItem(at: attachmentFileURL(attachment))
             throw error
         }
-        return attachment
     }
 
     /// A web link, or a link to a companion's browser tab, computer or noodlet with its card.
@@ -1462,12 +1468,19 @@ public struct WorkspaceRepository: Sendable {
         let directory = attachmentsDirectory(conversationID: conversationID)
         guard FileManager.default.fileExists(atPath: directory.path) else { return [] }
         let folder = directory.path
-        let entries = try FileManager.default.contentsOfDirectory(
+        let files = try FileManager.default.contentsOfDirectory(
             at: directory,
             includingPropertiesForKeys: nil,
             options: [.skipsHiddenFiles]
         )
-        .filter { $0.pathExtension == "json" }
+        let names = Set(files.map(\.lastPathComponent))
+        let entries = files.filter { url in
+            guard url.pathExtension.lowercased() == "json", UUID(uuidString: url.deletingPathExtension().lastPathComponent) != nil else { return false }
+            if url.pathExtension == "json" { return true }
+            // A case-insensitive volume can retain the payload's spelling when metadata replaces it.
+            let metadata = url.deletingPathExtension().appendingPathExtension("json")
+            return !names.contains(metadata.lastPathComponent) && FileManager.default.fileExists(atPath: metadata.path)
+        }
         let attachments = try entries.map { metadataURL in
             let metadata = metadataURL.path
             if let cached = attachmentRecords.value(at: metadata, matching: { [folder] in
@@ -1478,7 +1491,12 @@ public struct WorkspaceRepository: Sendable {
             let metadataStamp = FileRecordCache<ConversationAttachment>.stamp(directories: [folder], files: [metadata])
             attachmentRecords.read()
             let record = try read(ConversationAttachment.self, from: metadataURL)
-            let attachment = Self.listed(record)
+            // Never offer the record itself as file contents. A separate uppercase JSON file can exist on a case-sensitive volume.
+            let name = metadataURL.lastPathComponent
+            let sharesRecord = record.storedFilename.caseInsensitiveCompare(name) == .orderedSame
+                && (record.storedFilename == name || !names.contains(record.storedFilename))
+            let payloadName = sharesRecord ? storedAttachmentName(id: record.id, originalFilename: record.storedFilename) : record.storedFilename
+            let attachment = Self.listed(record, storedFilename: payloadName)
             let fileStamp = FileRecordCache<ConversationAttachment>.stamp(directories: [], files: [folder + "/" + attachment.storedFilename])
             let remember = { if let metadataStamp, let fileStamp { attachmentRecords.store(attachment, at: metadata, stamp: metadataStamp + fileStamp) } }
             if attachment.url != nil { remember(); return attachment }
@@ -1507,11 +1525,13 @@ public struct WorkspaceRepository: Sendable {
     }
 
     /// An attachment as listed: its card without the picture, which `cardImage` reads when the card is shown.
-    private static func listed(_ attachment: ConversationAttachment) -> ConversationAttachment {
-        guard var card = attachment.card, card.image != nil else { return attachment }
-        card.image = nil
+    private static func listed(_ attachment: ConversationAttachment, storedFilename: String? = nil) -> ConversationAttachment {
+        let name = storedFilename ?? attachment.storedFilename
+        guard attachment.card?.image != nil || name != attachment.storedFilename else { return attachment }
+        var card = attachment.card
+        card?.image = nil
         return ConversationAttachment(id: attachment.id, conversationID: attachment.conversationID,
-            originalFilename: attachment.originalFilename, storedFilename: attachment.storedFilename,
+            originalFilename: attachment.originalFilename, storedFilename: name,
             mediaType: attachment.mediaType, byteCount: attachment.byteCount, createdAt: attachment.createdAt,
             url: attachment.url, voice: attachment.voice, card: card, annotation: attachment.annotation)
     }
@@ -1559,16 +1579,30 @@ public struct WorkspaceRepository: Sendable {
 
     private func storedAttachmentName(id: UUID, originalFilename: String) -> String {
         let suffix = URL(fileURLWithPath: originalFilename).pathExtension
+        if suffix.lowercased() == "json" { return id.uuidString.lowercased() + ".file." + suffix }
         return id.uuidString.lowercased() + (suffix.isEmpty ? "" : ".\(suffix)")
     }
 
     public func append(_ message: ChatMessage) throws {
+        try append(message, updatingActivity: false)
+    }
+
+    private func append(_ message: ChatMessage, updatingActivity: Bool) throws {
         let file = conversationDirectory(id: message.conversationID).appendingPathComponent("messages.json")
         try withConversationLock(message.conversationID) {
             var messages = try loadMessages(conversationID: message.conversationID)
             messages.append(message)
             try write(messages, to: file)
+            if updatingActivity { recordActivity(of: message) }
         }
+    }
+
+    /// Called under the conversation lock after the transcript is saved. A failed timestamp update cannot undo delivery.
+    private func recordActivity(of message: ChatMessage) {
+        guard var conversation = try? loadConversation(id: message.conversationID),
+              message.createdAt > conversation.updatedAt else { return }
+        conversation.updatedAt = message.createdAt
+        try? updateConversation(conversation)
     }
 
     /// Says in the bot's own conversation with its owner that they stopped it. The bot finds it unread when it
@@ -1776,10 +1810,7 @@ public struct WorkspaceRepository: Sendable {
                 return delivery
             }
 
-            // Older imports could repeat an ID. History cursors and reactions should identify the same live row.
-            let indexByMessageID = Dictionary(messages.indices.map { (messages[$0].id, $0) }, uniquingKeysWith: { first, next in
-                messages[first].imported == true ? next : first
-            })
+            let indexByMessageID = Self.messageIndicesByID(messages)
             var readThrough = offset
             for index in messages.indices.dropFirst(offset) {
                 if deliveries.count >= deliveryLimit { break }
@@ -1910,7 +1941,8 @@ public struct WorkspaceRepository: Sendable {
 
     /// The person's reaction, picked again, comes off; otherwise it goes on.
     public func togglePersonReaction(_ emoji: String, on message: ChatMessage) throws {
-        let latest = try loadMessages(conversationID: message.conversationID).first { $0.id == message.id }
+        let messages = try loadMessages(conversationID: message.conversationID)
+        let latest = Self.messageIndicesByID(messages)[message.id].map { messages[$0] }
         let present = latest?.reactions?.contains { $0.author == .user && $0.emoji == emoji } ?? false
         try setReaction(conversationID: message.conversationID, messageID: message.id, author: .user, emoji: emoji, present: !present)
     }
@@ -1948,7 +1980,7 @@ public struct WorkspaceRepository: Sendable {
         }
         return try withConversationLock(conversationID) {
             var messages = try loadMessages(conversationID: conversationID)
-            guard let index = messages.firstIndex(where: { $0.id == messageID }) else {
+            guard let index = Self.messageIndicesByID(messages)[messageID] else {
                 throw WorkspaceError.missingMessage(messageID)
             }
             var reactions = messages[index].reactions ?? []
@@ -1970,6 +2002,13 @@ public struct WorkspaceRepository: Sendable {
             try write(messages, to: conversationDirectory(id: conversationID).appendingPathComponent("messages.json"))
             return messages[index]
         }
+    }
+
+    /// Older imports could repeat an ID. Reads and reactions must identify the same live row.
+    private static func messageIndicesByID(_ messages: [ChatMessage]) -> [UUID: Int] {
+        Dictionary(messages.indices.map { (messages[$0].id, $0) }, uniquingKeysWith: { first, next in
+            messages[first].imported == true ? next : first
+        })
     }
 
     public func sendAgentMessage(
@@ -2004,11 +2043,7 @@ public struct WorkspaceRepository: Sendable {
             delivery: .delivered,
             attachmentIDs: attachmentIDs
         )
-        try append(message)
-        var updated = conversation
-        // A message written earlier and kept only now does not take the conversation back in time.
-        updated.updatedAt = max(conversation.updatedAt, now)
-        try updateConversation(updated)
+        try append(message, updatingActivity: true)
         return message
     }
 
@@ -2042,7 +2077,7 @@ public struct WorkspaceRepository: Sendable {
         interrupt: Bool = false
     ) throws -> ChatMessage {
         let text = try validatedName(body)
-        guard var conversation = try loadConversations().first(where: { $0.id == conversationID }) else {
+        guard let conversation = try loadConversations().first(where: { $0.id == conversationID }) else {
             throw WorkspaceError.missingConversation(conversationID)
         }
         try requireActive(conversation)
@@ -2057,15 +2092,13 @@ public struct WorkspaceRepository: Sendable {
         )
         message.task = task
         message.interrupt = interrupt ? true : nil
-        try append(message)
-        conversation.updatedAt = max(conversation.updatedAt, now)
-        try updateConversation(conversation)
+        try append(message, updatingActivity: true)
         return message
     }
 
     /// The call's card in the person's conversation with the bot they called.
     public func recordVoiceCall(agentID: UUID, conversationID: UUID, now: Date = Date()) throws -> ChatMessage {
-        guard var conversation = try loadConversations().first(where: { $0.id == conversationID }),
+        guard let conversation = try loadConversations().first(where: { $0.id == conversationID }),
               conversation.participantIDs.contains(agentID) else {
             throw WorkspaceError.missingConversation(conversationID)
         }
@@ -2073,9 +2106,7 @@ public struct WorkspaceRepository: Sendable {
         var message = ChatMessage(conversationID: conversationID, author: .user, body: "Voice call",
                                   createdAt: now, delivery: .delivered)
         message.call = VoiceCallRecord(agentID: agentID)
-        try append(message)
-        conversation.updatedAt = now
-        try updateConversation(conversation)
+        try append(message, updatingActivity: true)
         return message
     }
 
@@ -2094,7 +2125,7 @@ public struct WorkspaceRepository: Sendable {
 
     /// Queue retries reuse the request UUID, so restarting after delivery never sends twice.
     public func sendSharedMessage(_ request: SharedRequest, files: [URL]) throws -> ChatMessage {
-        guard var conversation = try loadConversations().first(where: { $0.id == request.conversationID }),
+        guard let conversation = try loadConversations().first(where: { $0.id == request.conversationID }),
               request.filenames.count == files.count else { throw SharedInboxError.invalidRequest }
         try requireActive(conversation)
         return try withConversationLock(conversation.id) {
@@ -2111,8 +2142,7 @@ public struct WorkspaceRepository: Sendable {
                     delivery: .queued, attachmentIDs: imported.map(\.id))
                 messages.append(message)
                 try write(messages, to: conversationDirectory(id: conversation.id).appendingPathComponent("messages.json"))
-                conversation.updatedAt = message.createdAt
-                try? updateConversation(conversation)
+                recordActivity(of: message)
                 return message
             } catch {
                 for attachment in imported { try? removeAttachment(attachment) }
