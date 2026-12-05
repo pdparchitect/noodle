@@ -22,8 +22,6 @@ Over-engineering is a hard no. Use the simplest existing pattern; do not add unn
 
 Never install software or download a third-party tool, script, or executable to run it without the user's explicit permission for that software on the intended machine. This applies to local and remote machines, VMs, and containers, including user-local and temporary installs. Before proceeding, tell the user what you need, where it comes from, where it will run, and why. Wait for their approval.
 
-Permission to build, test, or use SSH does not authorize an installation. An automatic sandbox approval does not count as user permission. If a tool is missing, use an already installed alternative or ask.
-
 ## One business logic
 
 This rule cannot be broken. Noodle is one coherent system: each piece of business logic exists once, in shared code, and every product and host uses that one implementation. Never fork it into a copy per app, platform or host.
