@@ -316,6 +316,7 @@ public struct HubCallPush: Codable, Hashable, Sendable {
         users.append(user)
         save()
         note("Added \(user.name)", about: [user.id])
+        if tokenLimit(for: user) != nil { onTokenLimitsChange?() }
         return user
     }
 

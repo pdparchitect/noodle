@@ -6,8 +6,9 @@ import Observation
 /// Who used up the tokens their plan allows, and until when. Their bots take no new turn until enough
 /// of those tokens are older than the plan's period; a turn under way finishes.
 @MainActor @Observable public final class HubTokenLimits {
-    /// When each user out of tokens can use their bots again.
+    /// The last verified resumption date for each user who ran out of tokens.
     public private(set) var holds: [UUID: Date] = [:]
+    private var awaitingUsage: Set<UUID> = []
     /// Runs when someone runs out of tokens or can use their bots again.
     @ObservationIgnored public var onChange: (() -> Void)?
     /// The time now; tests set their own.
@@ -31,18 +32,19 @@ import Observation
     /// Works out again who is out of tokens: after a bot used some, or a plan or someone's plan changed.
     public func check() {
         var held: [UUID: Date] = [:]
-        retryAfter = nil
+        var awaiting: Set<UUID> = []
         for user in access.users {
             guard let limit = access.tokenLimit(for: user) else { continue }
             do {
                 held[user.id] = Self.resumption(of: try spending(of: user.id, limit), limit: limit)
             } catch {
                 held[user.id] = holds[user.id]
-                retryAfter = now().addingTimeInterval(60)
+                awaiting.insert(user.id)
             }
         }
         defer { checked = true }
-        guard held != holds else { return }
+        retryAfter = awaiting.isEmpty ? nil : now().addingTimeInterval(60)
+        guard held != holds || awaiting != awaitingUsage else { return }
         // Those held when the Hub opens were noted when they ran out.
         for (id, until) in held where holds[id] == nil && checked {
             guard let user = access.users.first(where: { $0.id == id }) else { continue }
@@ -50,6 +52,7 @@ import Observation
                         + "as they used the tokens their plan allows", about: [id])
         }
         holds = held
+        awaitingUsage = awaiting
         onChange?()
     }
 
@@ -62,8 +65,14 @@ import Observation
         }
     }
 
+    /// A failed read gives no reliable time for the next turn, including on the first check after launch.
+    public func verificationWait(for owner: UUID) -> String? {
+        awaitingUsage.contains(owner) ? "Waiting for the Hub to read usage history." : nil
+    }
+
     /// Why the user cannot call one of their own bots or have it organize now, or nil when they can.
     public func refusal(for user: HubUser) -> String? {
+        if let wait = verificationWait(for: user.id) { return wait }
         guard let until = holds[user.id], let limit = access.tokenLimit(for: user) else { return nil }
         return "You have used the \(limit.tokens.formatted()) tokens your plan allows per \(limit.periodName). "
             + "Your bots can continue \(relative(until))."
@@ -71,6 +80,7 @@ import Observation
 
     /// Why someone a bot is shared with cannot call it now, or nil when they can.
     public func refusal(forGuestOf bot: String, ownedBy owner: UUID) -> String? {
+        if let wait = verificationWait(for: owner) { return wait }
         guard let until = holds[owner] else { return nil }
         return "\(bot) has used the tokens its owner’s plan allows. It can continue \(relative(until))."
     }

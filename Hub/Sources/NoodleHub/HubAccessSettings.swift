@@ -103,6 +103,7 @@ struct HubUsersSettingsView: View {
     private func tokens(of user: HubUser) -> String? {
         _ = host.hub.usage.revision
         let limits = host.hub.tokenLimits
+        if let wait = limits.verificationWait(for: user.id) { return wait }
         if let until = limits.holds[user.id] {
             return "Token limit reached until \(until.formatted(date: .abbreviated, time: .shortened))"
         }

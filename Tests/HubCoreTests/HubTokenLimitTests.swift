@@ -60,6 +60,9 @@ import XCTest
         let grace = try f.hub.access.addUser(named: "Grace")
         f.hub.access.move(grace, to: plan)
         let second = try f.hub.bots.create(LinkBotDraft(name: "Alfred", provider: "codex"), for: grace)
+        let sam = try f.hub.access.addUser(named: "Sam")
+        f.hub.access.move(sam, to: f.plan)
+        let third = try f.hub.bots.create(LinkBotDraft(name: "Bo", provider: "codex"), for: sam)
 
         let root = f.hub.repository.rootURL.appendingPathComponent("Reopened")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
@@ -74,15 +77,26 @@ import XCTest
         try FileManager.default.createDirectory(at: live, withIntermediateDirectories: false)
         let (runtime, processes) = try fakeRuntime()
         let reopened = Hub(root: root, messenger: nil, runtime: runtime)
+        reopened.bots.watch()
+        defer { reopened.bots.stopWatching() }
         let limits = reopened.tokenLimits
         limits.now = { self.now }
-        limits.check()
         XCTAssertNil(limits.used(by: f.ada), "Unavailable history cannot establish zero usage")
-        let unlimited = try XCTUnwrap(reopened.repository.loadAgents().first { $0.id == second.id })
+        let agents = try reopened.repository.loadAgents()
+        let unlimited = try XCTUnwrap(agents.first { $0.id == second.id })
+        let underBudget = try XCTUnwrap(agents.first { $0.id == third.id })
         runtime.start(agent: unlimited, repository: reopened.repository)
-        XCTAssertEqual(processes().map(\.configuration.id), [unlimited.id])
-        // Attempt a limited launch during the outage, then verify recovery with that request already made.
         runtime.start(agent: f.kai, repository: reopened.repository)
+        runtime.start(agent: underBudget, repository: reopened.repository)
+        XCTAssertEqual(processes().map(\.configuration.id), [unlimited.id], "No limited harness launches before verification")
+        let pause = reopened.bots.pause(of: f.kai)
+        XCTAssertTrue(pause?.detail?.contains("usage history") == true)
+        XCTAssertNil(pause?.until)
+        XCTAssertEqual(reopened.bots.pause(of: f.kai, forOwner: false)?.detail, pause?.detail)
+        XCTAssertEqual(limits.refusal(forGuestOf: f.kai.displayName, ownedBy: f.ada.id), pause?.detail)
+        XCTAssertEqual(runtime.snapshot(for: f.kai.id).detail, pause?.detail)
+        XCTAssertNotNil(limits.refusal(for: sam))
+        limits.check()
 
         try FileManager.default.removeItem(at: live)
         try FileManager.default.moveItem(at: saved, to: live)
@@ -90,7 +104,10 @@ import XCTest
         limits.checkExpired()
         XCTAssertEqual(limits.holds[f.ada.id], start.addingTimeInterval(86_400))
         XCTAssertEqual(limits.used(by: f.ada)?.tokens, 125)
-        XCTAssertEqual(processes().filter(\.isAlive).map(\.configuration.id), [unlimited.id])
+        XCTAssertEqual(processes().map(\.configuration.id), [unlimited.id, underBudget.id])
+        XCTAssertTrue(processes().allSatisfy(\.isAlive))
+        XCTAssertNil(limits.refusal(for: sam))
+        XCTAssertEqual(reopened.bots.pause(of: f.kai)?.until, start.addingTimeInterval(86_400))
         let launches = processes().count
         runtime.start(agent: f.kai, repository: reopened.repository)
         XCTAssertEqual(processes().count, launches)
@@ -104,11 +121,39 @@ import XCTest
         limits.checkExpired()
         XCTAssertNotNil(limits.holds[f.ada.id])
         XCTAssertNil(limits.used(by: f.ada))
+        XCTAssertNil(reopened.bots.pause(of: f.kai)?.until)
+        XCTAssertEqual(processes().filter(\.isAlive).map(\.configuration.id), [unlimited.id])
         XCTAssertEqual(sqlite3_exec(db, "ALTER TABLE unavailable RENAME TO usage", nil, nil, nil), SQLITE_OK)
         now = now.addingTimeInterval(60)
         limits.checkExpired()
         XCTAssertNil(limits.holds[f.ada.id])
         XCTAssertEqual(limits.used(by: f.ada)?.tokens, 0)
+        let active = processes().filter(\.isAlive)
+        XCTAssertEqual(active.count, 3)
+        XCTAssertEqual(Set(active.map(\.configuration.id)), [unlimited.id, underBudget.id, f.kai.id])
+    }
+
+    func testBotCreatedOnALimitedDefaultPlanDuringTheOutageAlsoWaits() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let ledger = root.appendingPathComponent("usage.sqlite")
+        try FileManager.default.createDirectory(at: ledger, withIntermediateDirectories: true)
+        let (runtime, processes) = try fakeRuntime()
+        let hub = Hub(root: root, messenger: nil, runtime: runtime)
+        try hub.repository.prepare()
+        hub.tokenLimits.now = { self.now }
+        let plan = try XCTUnwrap(hub.access.plans.first(where: \.isDefault))
+        hub.access.set(HubHarness(provider: .codex, profile: nil), included: true, in: plan)
+        hub.access.setTokenLimit(HubTokenLimit(tokens: 100, length: 1, unit: .days), in: plan)
+        try hub.bots.start()
+        defer { hub.bots.stop() }
+        let user = try hub.access.addUser(named: "Ada")
+        let bot = try hub.bots.create(LinkBotDraft(name: "Kai", provider: "codex"), for: user)
+        XCTAssertTrue(processes().isEmpty)
+        try FileManager.default.removeItem(at: ledger)
+        now = now.addingTimeInterval(60)
+        hub.tokenLimits.checkExpired()
+        XCTAssertEqual(processes().map(\.configuration.id), [bot.id])
     }
 
     func testABotFinishesItsTurnThenWaitsUntilItsOwnersTokensLeaveThePeriod() async throws {

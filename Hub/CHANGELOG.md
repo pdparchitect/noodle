@@ -13,7 +13,7 @@
 ### Fixed
 
 - Changing a bot’s harness saves its provider and login together. A configuration that exceeds the size limit leaves the previous settings readable.
-- Hub rechecks plan limits when usage history becomes readable after startup. A failed spending check preserves an existing hold.
+- Hub bots on token-limited plans wait when usage history is unavailable. Once spending can be verified, bots with tokens left resume automatically. Unlimited plans keep running.
 - Retrying computer creation after a registry write fails no longer leaves a duplicate when the provider can undo the first creation.
 
 - JSON attachments keep their original contents when sent or downloaded. Files with the same attachment ID in different conversations open the correct copy.

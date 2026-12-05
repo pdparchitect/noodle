@@ -314,8 +314,8 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         guard let tokenLimits, let agents = try? repository.loadAgents() else { return }
         var held: [UUID: String] = [:]
         for agent in agents where access.host(ofBot: agent.id) == nil {
-            guard let until = access.owner(ofBot: agent.id).flatMap({ tokenLimits.holds[$0] }) else { continue }
-            held[agent.id] = HubTokenLimits.status(until: until)
+            guard let owner = access.owner(ofBot: agent.id) else { continue }
+            held[agent.id] = tokenLimits.verificationWait(for: owner) ?? tokenLimits.holds[owner].map(HubTokenLimits.status(until:))
         }
         let released = runtime.hold(held, for: .planLimit)
         guard running || watching else { return }
@@ -1196,6 +1196,9 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
             let summary = AgentRecord.suspension(until: until)
             return LinkBotPause(summary: summary, until: until == AgentRecord.indefinitely ? nil : until,
                                 detail: forOwner ? "\(summary). Messages wait for it until then, or until you unsuspend it." : nil)
+        }
+        if let wait = tokenLimits?.verificationWait(for: owner.id) {
+            return LinkBotPause(summary: "Waiting for usage history", detail: wait)
         }
         if let tokenLimits, let until = tokenLimits.holds[owner.id] {
             let detail = forOwner ? tokenLimits.refusal(for: owner) : tokenLimits.refusal(forGuestOf: agent.displayName, ownedBy: owner.id)
