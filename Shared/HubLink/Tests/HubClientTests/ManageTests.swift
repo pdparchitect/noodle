@@ -365,3 +365,39 @@ extension ChatsTests {
         XCTAssertFalse(chats.canStop(bot))
     }
 }
+
+@MainActor final class DownloadSaveTests: XCTestCase {
+    func testAnInterruptedSaveLeavesBothTheExistingFileAndItsReplacementAlone() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let existing = folder.appendingPathComponent("report.pdf")
+        let next = folder.appendingPathComponent("report 2.pdf")
+        try Data([1]).write(to: existing)
+        do {
+            _ = try await HubChats.saveDownload(named: "report.pdf", into: folder, by: "Noodle Terminal") { partial in
+                try Data([2]).write(to: partial)
+                XCTAssertFalse(FileManager.default.fileExists(atPath: next.path), "The incomplete download is already visible")
+                try Data([3]).write(to: next, options: .atomic)
+                throw CocoaError(.fileReadUnknown)
+            }
+            XCTFail("The transfer was interrupted")
+        } catch let error as CocoaError { XCTAssertEqual(error.code, .fileReadUnknown) }
+        XCTAssertEqual(try Data(contentsOf: existing), Data([1]))
+        XCTAssertEqual(try Data(contentsOf: next), Data([3]))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted(), ["report 2.pdf", "report.pdf"])
+    }
+
+    func testASaveKeepsTheNameAnotherFileTookDuringItsDownload() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let wanted = folder.appendingPathComponent("report.pdf")
+        let saved = try await HubChats.saveDownload(named: "report.pdf", into: folder, by: "Noodle Terminal") { partial in
+            try Data([4]).write(to: partial)
+            try Data([5]).write(to: wanted, options: .atomic)
+        }
+        XCTAssertEqual(saved.lastPathComponent, "report 2.pdf")
+        XCTAssertEqual(try Data(contentsOf: saved), Data([4]))
+        XCTAssertEqual(try Data(contentsOf: wanted), Data([5]))
+    }
+}

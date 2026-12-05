@@ -269,28 +269,33 @@ extension HubChats {
     /// Saves a message's file from the Hub into `folder`, under a name no other file there has, and returns where.
     /// The file is marked as downloaded by `app`, as the system shows it.
     public func download(_ attachment: LinkAttachment, of message: LinkMessage, into folder: URL, by app: String) async throws -> URL {
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let destination = Self.freeName(for: attachment.filename, in: folder)
-        do {
+        try await Self.saveDownload(named: attachment.filename, into: folder, by: app) { destination in
             try await pairing.download(attachment, from: message.conversationID, to: destination)
-            try DownloadedAttachment.mark(destination, by: app)
-        } catch {
-            try? FileManager.default.removeItem(at: destination)
-            throw error
         }
-        return destination
     }
 
-    /// `name` in `folder`, or with a number before its extension when that is taken, as Finder does.
-    static func freeName(for name: String, in folder: URL) -> URL {
+    static func saveDownload(named name: String, into folder: URL, by app: String,
+                             transfer: (URL) async throws -> Void) async throws -> URL {
+        let files = FileManager.default
+        let staging = folder.appendingPathComponent(".noodle-\(UUID().uuidString)")
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: staging) }
+        try await transfer(staging)
+        try DownloadedAttachment.mark(staging, by: app)
         let safe = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
-        let base = (safe as NSString).deletingPathExtension, ext = (safe as NSString).pathExtension
-        var candidate = folder.appendingPathComponent(safe.isEmpty ? "File" : safe), number = 2
-        while FileManager.default.fileExists(atPath: candidate.path) {
-            candidate = folder.appendingPathComponent(ext.isEmpty ? "\(base) \(number)" : "\(base) \(number).\(ext)")
-            number += 1
+        let filename = safe.isEmpty ? "File" : safe
+        let base = (filename as NSString).deletingPathExtension, ext = (filename as NSString).pathExtension
+        var candidate = filename, number = 2
+        while true {
+            let destination = folder.appendingPathComponent(candidate)
+            do {
+                try files.moveItem(at: staging, to: destination)
+                return destination
+            } catch CocoaError.fileWriteFileExists {
+                candidate = ext.isEmpty ? "\(base) \(number)" : "\(base) \(number).\(ext)"
+                number += 1
+            }
         }
-        return candidate
     }
 
     /// A small picture of a file, scaled down by the Hub: a picture, a video's first frame or a PDF's first page.
