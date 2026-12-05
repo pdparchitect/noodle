@@ -12,6 +12,7 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- Annotation cards in Mac chats keep the same visible gap below a text bubble as grouped text bubbles.
 - Noodle Server keeps a bot paused when its selected harness profile is missing and rejects incomplete login names in plans and sign-in commands.
 - Starting or stopping Noodle Server on Linux and macOS preserves other files at the control socket path and leaves an existing server reachable.
 - Mobile cache cleanup keeps unsent files available and included in backups.
