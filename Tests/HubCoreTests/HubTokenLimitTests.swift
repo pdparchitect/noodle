@@ -81,6 +81,8 @@ import XCTest
         let unlimited = try XCTUnwrap(reopened.repository.loadAgents().first { $0.id == second.id })
         runtime.start(agent: unlimited, repository: reopened.repository)
         XCTAssertEqual(processes().map(\.configuration.id), [unlimited.id])
+        // Attempt a limited launch during the outage, then verify recovery with that request already made.
+        runtime.start(agent: f.kai, repository: reopened.repository)
 
         try FileManager.default.removeItem(at: live)
         try FileManager.default.moveItem(at: saved, to: live)
@@ -88,9 +90,10 @@ import XCTest
         limits.checkExpired()
         XCTAssertEqual(limits.holds[f.ada.id], start.addingTimeInterval(86_400))
         XCTAssertEqual(limits.used(by: f.ada)?.tokens, 125)
+        XCTAssertEqual(processes().filter(\.isAlive).map(\.configuration.id), [unlimited.id])
+        let launches = processes().count
         runtime.start(agent: f.kai, repository: reopened.repository)
-        XCTAssertEqual(processes().map(\.configuration.id), [unlimited.id])
-        XCTAssertTrue(try XCTUnwrap(processes().first).isAlive)
+        XCTAssertEqual(processes().count, launches)
 
         // A later read failure must keep a known hold even if its original deadline passes.
         var db: OpaquePointer?
