@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Bots can page through older Messenger history even when an earlier import duplicated a message. Messenger reports an error if the requested page boundary is missing.
 - Repeated Codex token reports during a session no longer inflate recorded usage or trigger spending limits early.
 - Reloading after a bot’s spending budget is reset no longer counts usage from just before the reset and pauses the bot again.
 - Removing a tool connection preserves other pending sign-in deletions. Cleanup checks which connections are still saved before deleting credentials.

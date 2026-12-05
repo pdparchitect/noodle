@@ -157,6 +157,52 @@ final class MessengerBridgeTests: XCTestCase {
         XCTAssertFalse(earlier.contains { $0.message.id == oldest })
     }
 
+    func testPagingOlderGroupHistoryKeepsTheLiveCopyAtThePageBoundary() throws {
+        let group = try repository.createGroup(named: "Build", participantIDs: [agent.id], existingAgents: [agent])
+        func post(_ body: String, at second: Int) throws -> ChatMessage {
+            let message = ChatMessage(conversationID: group.id, author: .user, body: body,
+                                      createdAt: Date(timeIntervalSince1970: TimeInterval(second)), delivery: .queued)
+            try repository.append(message)
+            return message
+        }
+        let first = try post("Initial request", at: 1)
+        let live = try post("Updated instructions", at: 2)
+        // An earlier Hub could append an imported copy of a live message with the device's timestamp.
+        var copy = ChatMessage(id: live.id, conversationID: group.id, author: .user, body: "Earlier copy",
+                               createdAt: Date(timeIntervalSince1970: 0), delivery: .delivered)
+        copy.imported = true
+        try repository.append(copy)
+        var expected = [live.id]
+        for index in 1..<MessengerCLI.messagePageSize {
+            expected.append(try post("Update \(index)", at: 2 + index).id)
+        }
+
+        let command = ["messenger", "--agent-directory", workspace.path, "--list-messages", "--conversation", group.id.uuidString]
+        let page = try decode(MessengerCLI.run(arguments: command), as: [MessengerDelivery].self)
+        XCTAssertEqual(page.map(\.message.id), expected)
+        let boundary = try XCTUnwrap(page.first?.message)
+        XCTAssertEqual(boundary.body, live.body)
+        let earlier = try decode(MessengerCLI.run(arguments: command + ["--before", boundary.id.uuidString]), as: [MessengerDelivery].self)
+        XCTAssertEqual(earlier.map(\.message.id), [first.id])
+        XCTAssertEqual(try repository.latestMessages(for: agent.id, in: group.id).map(\.message.id), [first.id] + expected)
+    }
+
+    func testPagingWithAMessageFromAnotherConversationReportsAMissingCursor() throws {
+        let elsewhere = try repository.sendUserMessage(conversationID: privateConversation.id, body: "Separate conversation")
+        _ = try repository.sendUserMessage(conversationID: conversation.id, body: "Current conversation")
+        let result = try call(.listMessages(conversationID: conversation.id, before: elsewhere.id))
+        XCTAssertNotEqual(result.exitCode, 0)
+        XCTAssertTrue(result.standardError.contains(WorkspaceError.missingMessage(elsewhere.id).localizedDescription), result.standardError)
+        XCTAssertTrue(result.standardOutput.isEmpty)
+    }
+
+    func testListingWithAnEmptyBeforeArgumentDoesNotReturnTheNewestPage() {
+        let result = MessengerCLI.run(arguments: ["messenger", "--agent-directory", workspace.path, "--list-messages",
+            "--conversation", conversation.id.uuidString, "--before"])
+        XCTAssertNotEqual(result.exitCode, 0)
+        XCTAssertTrue(result.standardOutput.isEmpty)
+    }
+
     func testAttachmentCannotReadAnotherBotOrFollowALink() throws {
         let source = repository.directory(for: other).appendingPathComponent("private.txt")
         try Data("private".utf8).write(to: source)

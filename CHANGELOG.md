@@ -8,6 +8,7 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- Bots can page through older Messenger history even when an earlier import duplicated a message. Messenger reports an error if the requested page boundary is missing.
 - Noodle opens in each macOS account with Fast User Switching. Device sharing can use a separate port for each account.
 - Importing group history preserves the 12-wake limit and lets a bot schedule follow-ups when someone writes to it.
 - Repeated Codex token reports during a session no longer inflate recorded usage or trigger spending limits early.

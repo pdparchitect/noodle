@@ -128,7 +128,11 @@ public enum MessengerCLI {
                     for: agentID, consuming: false, in: conversationID, includingRead: true
                 )
                 // One page, ending before the given message or at the newest. Only its attachments are copied.
-                let end = before.flatMap { id in all.firstIndex { $0.message.id == id } } ?? all.count
+                var end = all.endIndex
+                if let before {
+                    guard let index = all.firstIndex(where: { $0.message.id == before }) else { throw WorkspaceError.missingMessage(before) }
+                    end = index
+                }
                 let deliveries = Array(all[max(0, end - messagePageSize)..<end])
                 return .json(try brokered ? project(deliveries, repository: repository, agentID: agentID) : deliveries)
 
@@ -330,8 +334,9 @@ public enum MessengerCLI {
                 guard let raw = Self.option("--conversation", in: values),
                       let id = UUID(uuidString: raw) else { throw MessengerCLIError.invalidArguments }
                 var before: UUID?
-                if let rawBefore = Self.option("--before", in: values) {
-                    guard let id = UUID(uuidString: rawBefore) else { throw MessengerCLIError.invalidArguments }
+                if values.contains("--before") {
+                    guard let rawBefore = Self.option("--before", in: values),
+                          let id = UUID(uuidString: rawBefore) else { throw MessengerCLIError.invalidArguments }
                     before = id
                 }
                 action = .listMessages(conversationID: id, before: before)

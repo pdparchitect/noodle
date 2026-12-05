@@ -1774,7 +1774,13 @@ public struct WorkspaceRepository: Sendable {
                 return delivery
             }
 
-            for message in messages.dropFirst(offset) {
+            // Older imports could repeat an ID. History cursors and reactions should identify the same live row.
+            let indexByMessageID = Dictionary(messages.indices.map { (messages[$0].id, $0) }, uniquingKeysWith: { first, next in
+                messages[first].imported == true ? next : first
+            })
+            for index in messages.indices.dropFirst(offset) {
+                let message = messages[index]
+                if includingRead, indexByMessageID[message.id] != index { continue }
                 if !includingRead, message.imported == true { continue }
                 if !includingRead, case .agent(let authorID) = message.author, authorID == agentID { continue }
                 // The bot was on the call; its card is the person's record of it.
@@ -1785,14 +1791,10 @@ public struct WorkspaceRepository: Sendable {
             let changes = messages.flatMap { $0.reactionChanges ?? [] }
             let reactionOffset = inbox.reactionOffsets?[key] ?? 0
             if !includingRead {
-                // Older history imports could repeat a live row. Reactions belong to the live copy.
-                let byMessageID = Dictionary(messages.map { ($0.id, $0) }, uniquingKeysWith: { first, next in
-                    first.imported == true ? next : first
-                })
                 for change in changes.sorted(by: { $0.sequence < $1.sequence }) where change.sequence > reactionOffset {
                     if change.author == .agent(agentID) { continue }
-                    guard let message = byMessageID[change.messageID] else { continue }
-                    var item = delivery(for: message)
+                    guard let index = indexByMessageID[change.messageID] else { continue }
+                    var item = delivery(for: messages[index])
                     item.reactionChange = MessengerReactionChange(
                         id: change.id, emoji: change.emoji, removed: change.removed,
                         sender: identity(for: change.author, in: conversation), createdAt: change.createdAt
