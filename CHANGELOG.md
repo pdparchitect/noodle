@@ -17,6 +17,7 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- Retrying a failed switch between harnesses preserves unfinished work. A restarted bot can check its login while the previous runtime is still waiting for a reply.
 - On Mac, signing out, replacing a harness, or starting Terminal sign-in now discards pending checks of the previous default login.
 - Noodle Server keeps bots paused when their harness cannot verify a saved login. The harness list reports that the sign-in status is unavailable.
 - On Mac, a named harness profile shows its sign-in status as unknown when its latest check fails. A successful check restores the signed-in indicator.

@@ -323,7 +323,8 @@ public final class AgentRuntimeCoordinator {
     @ObservationIgnored public var checkSignIn: (@MainActor (AgentRecord) async -> Bool?)?
     /// The app's harness logins; the model lists come from the default ones, which bots without a profile use.
     @ObservationIgnored public var harnessProfiles: HarnessProfileStore?
-    @ObservationIgnored private var signInChecks: Set<UUID> = []
+    /// Bot ID to the runtime whose login is being checked. A replaced runtime may still be waiting for its reply.
+    @ObservationIgnored private var signInChecks: [UUID: UUID] = [:]
     @ObservationIgnored private var nextSignInCheck: [UUID: Date] = [:]
     /// Restarts since the bot was last seen signed out or finished a turn.
     @ObservationIgnored private var signInRetries: [UUID: Int] = [:]
@@ -1948,16 +1949,16 @@ public final class AgentRuntimeCoordinator {
     /// Where the refusal of a login is noted, the host refuses starts on it until that note
     /// lapses, which spaces out the real tries, so the restarts go on.
     private func retryOnceSignedIn(_ agent: AgentRecord, repository: WorkspaceRepository) {
-        guard let checkSignIn, !signInChecks.contains(agent.id), let runtimeID = runtimeIDs[agent.id],
+        guard let checkSignIn, let runtimeID = runtimeIDs[agent.id], signInChecks[agent.id] != runtimeID,
               processes[agent.id]?.runs(runningAgent(agent)) == true else { return }
         if let next = nextSignInCheck[agent.id], now() < next { return }
         nextSignInCheck[agent.id] = now().addingTimeInterval(Self.signInCheckInterval)
-        signInChecks.insert(agent.id)
+        signInChecks[agent.id] = runtimeID
         let lifecycle = lifecycleID, running = runningAgent(agent)
         Task { [weak self] in
             let signedIn = await checkSignIn(running)
-            guard let self else { return }
-            self.signInChecks.remove(agent.id)
+            guard let self, self.signInChecks[agent.id] == runtimeID else { return }
+            self.signInChecks[agent.id] = nil
             guard !self.isStoppingAll, self.lifecycleID == lifecycle, self.runtimeIDs[agent.id] == runtimeID,
                   self.snapshot(for: agent.id).failure == .authenticationRequired else { return }
             if signedIn == false { self.signInRetries[agent.id] = nil }

@@ -77,14 +77,21 @@ public struct HarnessHandoff {
         let previous = (try? String(contentsOf: inUse, encoding: .utf8)).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
         guard previous != name else { return }
         try files.createDirectory(at: runtime, withIntermediateDirectories: true)
+        var copiedMarker: URL?
         // Bots first started before this was recorded have no previous session to hand off from.
         if let previous, !previous.isEmpty, !previous.contains("/") {
             let unfinished = sessionState.appendingPathExtension("unfinished")
             let carried = runtime.appendingPathComponent(previous).appendingPathExtension("unfinished")
             for stale in [sessionState, unfinished] where files.fileExists(atPath: stale.path) { try files.removeItem(at: stale) }
-            if files.fileExists(atPath: carried.path) { try files.moveItem(at: carried, to: unfinished) }
+            if files.fileExists(atPath: carried.path) {
+                // A retry still uses the previous session until session-in-use is written.
+                try files.copyItem(at: carried, to: unfinished)
+                copiedMarker = carried
+            }
             try Data().write(to: HarnessHandoff(sessionStateURL: sessionState).url, options: .atomic)
         }
         try Data(name.utf8).write(to: inUse, options: .atomic)
+        // The destination now owns the turn. Re-entering the old session also clears its stale marker.
+        if let copiedMarker { try? files.removeItem(at: copiedMarker) }
     }
 }
