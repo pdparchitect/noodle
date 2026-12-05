@@ -15,25 +15,31 @@ import Observation
     @ObservationIgnored private let access: HubAccess
     @ObservationIgnored public let usage: UsageHistory
     @ObservationIgnored private var checked = false
+    @ObservationIgnored private var retryAfter: Date?
 
     public init(access: HubAccess, usage: UsageHistory) {
         self.access = access
         self.usage = usage
     }
 
-    /// The tokens the user's bots used in their plan's period up to now, and that limit; nil when their plan has none.
+    /// The tokens the user's bots used in their plan's period up to now, and that limit, when both are available.
     public func used(by user: HubUser) -> (tokens: Int, limit: HubTokenLimit)? {
-        guard let limit = access.tokenLimit(for: user) else { return nil }
-        return (spending(of: user.id, limit).reduce(0) { $0 + $1.tokens }, limit)
+        guard let limit = access.tokenLimit(for: user), let rows = try? spending(of: user.id, limit) else { return nil }
+        return (rows.reduce(0) { $0 + $1.tokens }, limit)
     }
 
     /// Works out again who is out of tokens: after a bot used some, or a plan or someone's plan changed.
     public func check() {
         var held: [UUID: Date] = [:]
+        retryAfter = nil
         for user in access.users {
-            guard let limit = access.tokenLimit(for: user),
-                  let until = Self.resumption(of: spending(of: user.id, limit), limit: limit) else { continue }
-            held[user.id] = until
+            guard let limit = access.tokenLimit(for: user) else { continue }
+            do {
+                held[user.id] = Self.resumption(of: try spending(of: user.id, limit), limit: limit)
+            } catch {
+                held[user.id] = holds[user.id]
+                retryAfter = now().addingTimeInterval(60)
+            }
         }
         defer { checked = true }
         guard held != holds else { return }
@@ -49,7 +55,11 @@ import Observation
 
     /// Lets go whoever has waited long enough. It only compares dates, so it can run every second.
     public func checkExpired() {
-        if holds.values.contains(where: { $0 <= now() }) { check() }
+        if let retryAfter {
+            if now() >= retryAfter { check() }
+        } else if holds.values.contains(where: { $0 <= now() }) {
+            check()
+        }
     }
 
     /// Why the user cannot call one of their own bots or have it organize now, or nil when they can.
@@ -82,8 +92,8 @@ import Observation
         #endif
     }
 
-    private func spending(of user: UUID, _ limit: HubTokenLimit) -> [UsageSpend] {
-        usage.spending(owner: user, after: now().addingTimeInterval(-limit.period))
+    private func spending(of user: UUID, _ limit: HubTokenLimit) throws -> [UsageSpend] {
+        try usage.verifiedSpending(owner: user, after: now().addingTimeInterval(-limit.period))
     }
 
     /// When the oldest tokens leaving the period take the rest below the limit; nil while already below it.

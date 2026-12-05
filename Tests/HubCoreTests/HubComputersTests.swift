@@ -20,6 +20,7 @@ import XCTest
     final class FakeComputer: @unchecked Sendable {
         private let lock = NSLock()
         private var computers: [RemoteComputer] = []
+        var canDelete = true
         private(set) var revoked: [(UUID, UUID)] = []
 
         func call(_ request: ComputerRequest) throws -> ComputerResponse {
@@ -41,6 +42,7 @@ import XCTest
                     if let description = request.computer?.description { computers[index].description = description.isEmpty ? nil : description }
                     response.computers = [computers[index]]
                 case .delete:
+                    guard canDelete else { throw ComputerBridgeError("Computer is busy.") }
                     computers.removeAll { $0.id == request.computerID }
                 case .revoke:
                     revoked.append((try XCTUnwrap(request.computerID), try XCTUnwrap(request.agentID)))
@@ -119,6 +121,51 @@ import XCTest
 
         let renamed = try await f.hub.computers.update(made.id, with: ComputerDraft(name: "Bench"), for: f.ada)
         XCTAssertEqual(renamed.name, "Bench")
+    }
+
+    func testRetryAfterAComputerRegistryWriteFailsCreatesOnlyOneComputer() async throws {
+        let f = try fixture()
+        let draft = ComputerDraft(template: "ubuntu", name: "Workbench")
+        let other = try await f.hub.computers.create(draft, for: f.bob)
+        let root = f.hub.repository.rootURL
+        let registry = root.appendingPathComponent("computers.json")
+        let backup = root.appendingPathComponent("computers.backup")
+        try FileManager.default.moveItem(at: registry, to: backup)
+        try FileManager.default.createDirectory(at: registry, withIntermediateDirectories: false)
+        do {
+            _ = try await f.hub.computers.create(draft, for: f.ada)
+            XCTFail("Create reported success while the registry could not be saved")
+        } catch {
+            XCTAssertEqual(try f.computer.call(ComputerRequest(.list)).computers?.map(\.id), [other.id])
+        }
+        try FileManager.default.removeItem(at: registry)
+        try FileManager.default.moveItem(at: backup, to: registry)
+        let reopened = Hub(root: root, messenger: nil, computer: { try f.computer.call($0) })
+        let made = try await reopened.computers.create(draft, for: f.ada)
+        await reopened.computers.refresh()
+        XCTAssertEqual(reopened.computers.computers(for: f.ada).map(\.id), [made.id])
+        XCTAssertEqual(reopened.computers.computers(for: f.bob).map(\.id), [other.id])
+        XCTAssertEqual(try f.computer.call(ComputerRequest(.list)).computers?.map(\.id), [other.id, made.id])
+    }
+
+    func testComputerRemainsRecoverableIfTheProviderCannotUndoCreation() async throws {
+        let f = try fixture()
+        let root = f.hub.repository.rootURL
+        let registry = root.appendingPathComponent("computers.json")
+        try FileManager.default.createDirectory(at: registry, withIntermediateDirectories: false)
+        f.computer.canDelete = false
+        var failure: Error?
+        do {
+            _ = try await f.hub.computers.create(ComputerDraft(template: "ubuntu", name: "Workbench"), for: f.ada)
+        } catch { failure = error }
+        let made = try XCTUnwrap(try f.computer.call(ComputerRequest(.list)).computers?.first)
+        XCTAssertTrue(try XCTUnwrap(failure).localizedDescription.contains(made.id.uuidString),
+                      "Identify the computer to check before retrying when the provider could not confirm removal")
+        try FileManager.default.removeItem(at: registry)
+        let reopened = Hub(root: root, messenger: nil, computer: { try f.computer.call($0) })
+        await reopened.computers.refresh()
+        XCTAssertEqual(reopened.computers.computers(for: f.ada).map(\.id), [made.id])
+        XCTAssertTrue(reopened.computers.computers(for: f.bob).isEmpty)
     }
 
     func testAPlanLimitsHowManyComputersEachUserKeeps() async throws {

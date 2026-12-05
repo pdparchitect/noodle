@@ -1698,11 +1698,14 @@ final class NoodleStore {
             if let reminderListIDs { try reminders.validate(reminderListIDs) }
             previousBackstory = try repository.loadAgentBackstory(agent)
             checkpoint = try AgentSettingsCheckpoint(repository: repository, agent: agent, conversations: conversations)
+            // Nil keeps the saved profile, unless the harness no longer matches it.
+            let savedProfile = try repository.loadAgentHarnessProfile(agent)
+            let profile = validHarnessProfile(harnessProfile ?? savedProfile, harnessIdentifier: harnessIdentifier)
             updated = try repository.updateAgent(
                 agent, displayName: name, harnessIdentifier: harnessIdentifier,
                 modelIdentifier: modelIdentifier, reasoningEffort: reasoningEffort,
                 publicDescription: publicDescription, avatarSymbolName: avatarSymbolName,
-                avatarColorIndex: avatarColorIndex, avatarImageData: avatarImageData
+                avatarColorIndex: avatarColorIndex, avatarImageData: avatarImageData, harnessProfile: .some(profile)
             )
             for index in updatedConversations.indices where updatedConversations[index].kind == .direct &&
                 updatedConversations[index].participantIDs == [agent.id] {
@@ -1712,10 +1715,6 @@ final class NoodleStore {
             }
             try repository.updateAgentBackstory(updated, backstory: backstory)
             if let folders { try repository.updateAgentFolders(updated, folders: folders) }
-            // Nil keeps the saved profile, unless the harness no longer matches it.
-            let savedProfile = try repository.loadAgentHarnessProfile(updated)
-            let profile = validHarnessProfile(harnessProfile ?? savedProfile, harnessIdentifier: harnessIdentifier)
-            if profile != savedProfile { try repository.updateAgentHarnessProfile(updated, profile: profile) }
             if let voice { try repository.updateAgentVoice(updated, voice: validVoice(voice, harnessIdentifier: harnessIdentifier)) }
             if let mcpConnectionIDs { try connectionsController.assign(mcpConnectionIDs, to: updated, synchronizeWorkspace: false) }
             if let computerIDs { try computers.assign(computerIDs, to: updated, synchronizeWorkspace: false) }

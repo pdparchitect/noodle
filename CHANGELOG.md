@@ -17,6 +17,10 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- Changing a bot’s harness saves its provider and login together. A configuration that exceeds the size limit leaves the previous settings readable.
+- Hub rechecks plan limits when usage history becomes readable after startup. A failed spending check preserves an existing hold.
+- Retrying computer creation after a registry write fails no longer leaves a duplicate when the provider can undo the first creation.
+
 - A notice that arrives while a bot’s wake schedule is unreadable no longer makes the bot miss an existing follow-up.
 - Mobile keeps updates and read positions from different chat windows when conversations reopen offline.
 - On Mobile, deleting a queued message from another window during an attachment upload now stops it from being sent.

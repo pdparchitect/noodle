@@ -328,6 +328,7 @@ public struct WorkspaceRepository: Sendable {
         )
     }
 
+    /// Omitting the profile keeps the current login. Passing .some(nil) selects the harness default.
     public func updateAgent(
         _ agent: AgentRecord,
         displayName rawName: String,
@@ -338,6 +339,7 @@ public struct WorkspaceRepository: Sendable {
         avatarSymbolName: String? = nil,
         avatarColorIndex: Int? = nil,
         avatarImageData: Data? = nil,
+        harnessProfile: UUID?? = nil,
         now: Date = Date()
     ) throws -> AgentRecord {
         var renamed = agent
@@ -350,7 +352,7 @@ public struct WorkspaceRepository: Sendable {
         renamed.avatarSymbolName = avatarSymbolName
         renamed.avatarColorIndex = avatarColorIndex
         renamed.avatarImageData = avatarImageData
-        try saveAgentRecord(renamed)
+        try saveAgentRecord(renamed, harnessProfile: harnessProfile)
         return renamed
     }
 
@@ -659,7 +661,7 @@ public struct WorkspaceRepository: Sendable {
                 setAside.sorted { ($0.displayName ?? "", $0.id?.uuidString ?? "") < ($1.displayName ?? "", $1.id?.uuidString ?? "") })
     }
 
-    private func saveAgentRecord(_ agent: AgentRecord) throws {
+    private func saveAgentRecord(_ agent: AgentRecord, harnessProfile: UUID?? = nil) throws {
         let layout = storage(for: agent.id)
         var configuration = try AgentConfiguration.load(from: layout)
         // Only the bot sets its status, so an edit from an older copy keeps the one it has now.
@@ -670,6 +672,7 @@ public struct WorkspaceRepository: Sendable {
         configuration.agent.status = status
         configuration.agent.statusSetAt = statusSetAt
         configuration.agent.archivedAt = archivedAt
+        if let harnessProfile { configuration.harnessProfile = harnessProfile }
         try configuration.save(to: layout)
     }
 

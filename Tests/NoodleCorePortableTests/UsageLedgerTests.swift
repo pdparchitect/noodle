@@ -81,6 +81,33 @@ final class UsageLedgerTests: XCTestCase {
         XCTAssertEqual(try ledger.spending(owner: UUID(), after: start), [])
     }
 
+    func testSpendingReportsAReadErrorInsteadOfBillingForAPartialResult() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("usage.sqlite")
+        let ledger = try UsageLedger(url: url)
+        let owner = UUID()
+        let sample = UsageSample(date: Date(), agentID: UUID(), agentName: "Kai", harness: "codex", model: "gpt-5",
+                                 tokens: UsageTokens(input: 125), costUSD: nil, owner: owner)
+        try ledger.record(sample)
+        var later = sample
+        later.date = sample.date.addingTimeInterval(60)
+        later.tokens.input = 0
+        try ledger.record(later)
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(url.path, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        // The statement prepares normally. SQLite raises an integer overflow when it reads the second sample.
+        XCTAssertEqual(sqlite3_exec(db, """
+            ALTER TABLE usage RENAME TO saved_usage;
+            CREATE VIEW usage AS SELECT time, owner, agent_id,
+                CASE WHEN input = 0 THEN abs(-9223372036854775808) ELSE input END AS input,
+                cache_write, output FROM saved_usage;
+            """, nil, nil, nil), SQLITE_OK)
+        XCTAssertThrowsError(try ledger.spending(owner: owner, after: .distantPast))
+        XCTAssertThrowsError(try ledger.spending(agent: sample.agentID, after: .distantPast))
+    }
+
     /// The Hub's Usage window groups by person, so a bot's day keeps whose it was apart.
     func testDaysKeepEachOwnerApart() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)

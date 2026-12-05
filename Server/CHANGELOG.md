@@ -4,6 +4,10 @@
 
 ### Fixed
 
+- Changing a bot’s harness saves its provider and login together. A configuration that exceeds the size limit leaves the previous settings readable.
+- Hub rechecks plan limits when usage history becomes readable after startup. A failed spending check preserves an existing hold.
+- Retrying computer creation after a registry write fails no longer leaves a duplicate when the provider can undo the first creation.
+
 - A notice that arrives while a bot’s wake schedule is unreadable no longer makes the bot miss an existing follow-up.
 - Bots retry overdue wakes when their saved schedule becomes readable again, including when the first read after a restart fails. Recurring follow-ups keep their next deadline.
 - Retrying a failed switch between harnesses preserves unfinished work. A restarted bot can check its login while the previous runtime is still waiting for a reply.

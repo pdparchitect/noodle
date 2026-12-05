@@ -4,6 +4,7 @@ import HubLink
 import HubMac
 import NoodleCore
 import NoodleRuntime
+import SQLite3
 import XCTest
 
 /// A plan's token limit holds its users' bots once they used it up, until the tokens are older than its period.
@@ -49,6 +50,62 @@ import XCTest
 
     private func send(_ f: Fixture, _ body: String) throws {
         _ = try f.hub.bots.send(body, id: UUID(), in: f.conversation, for: f.ada)
+    }
+
+    func testPlanRechecksSpendingWhenTheStartupLedgerBecomesReadable() throws {
+        let f = try fixture()
+        f.hub.access.setTokenLimit(HubTokenLimit(tokens: 100, length: 1, unit: .days), in: f.plan)
+        let plan = try f.hub.access.addPlan(named: "Unlimited")
+        f.hub.access.set(HubHarness(provider: .codex, profile: nil), included: true, in: plan)
+        let grace = try f.hub.access.addUser(named: "Grace")
+        f.hub.access.move(grace, to: plan)
+        let second = try f.hub.bots.create(LinkBotDraft(name: "Alfred", provider: "codex"), for: grace)
+
+        let root = f.hub.repository.rootURL.appendingPathComponent("Reopened")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        for name in ["access.json", "Agents", "Conversations"] {
+            try FileManager.default.copyItem(at: f.hub.repository.rootURL.appendingPathComponent(name),
+                                             to: root.appendingPathComponent(name))
+        }
+        let saved = root.appendingPathComponent("saved.sqlite")
+        let live = root.appendingPathComponent("usage.sqlite")
+        try UsageLedger(url: saved).record(UsageSample(date: start, agentID: f.kai.id, agentName: "Kai",
+            harness: "codex", model: "gpt-5", tokens: UsageTokens(input: 125), costUSD: nil, owner: f.ada.id))
+        try FileManager.default.createDirectory(at: live, withIntermediateDirectories: false)
+        let (runtime, processes) = try fakeRuntime()
+        let reopened = Hub(root: root, messenger: nil, runtime: runtime)
+        let limits = reopened.tokenLimits
+        limits.now = { self.now }
+        limits.check()
+        XCTAssertNil(limits.used(by: f.ada), "Unavailable history cannot establish zero usage")
+        let unlimited = try XCTUnwrap(reopened.repository.loadAgents().first { $0.id == second.id })
+        runtime.start(agent: unlimited, repository: reopened.repository)
+        XCTAssertEqual(processes().map(\.configuration.id), [unlimited.id])
+
+        try FileManager.default.removeItem(at: live)
+        try FileManager.default.moveItem(at: saved, to: live)
+        now = start.addingTimeInterval(3600)
+        limits.checkExpired()
+        XCTAssertEqual(limits.holds[f.ada.id], start.addingTimeInterval(86_400))
+        XCTAssertEqual(limits.used(by: f.ada)?.tokens, 125)
+        runtime.start(agent: f.kai, repository: reopened.repository)
+        XCTAssertEqual(processes().map(\.configuration.id), [unlimited.id])
+        XCTAssertTrue(try XCTUnwrap(processes().first).isAlive)
+
+        // A later read failure must keep a known hold even if its original deadline passes.
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(live.path, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        XCTAssertEqual(sqlite3_exec(db, "ALTER TABLE usage RENAME TO unavailable", nil, nil, nil), SQLITE_OK)
+        now = start.addingTimeInterval(86_400)
+        limits.checkExpired()
+        XCTAssertNotNil(limits.holds[f.ada.id])
+        XCTAssertNil(limits.used(by: f.ada))
+        XCTAssertEqual(sqlite3_exec(db, "ALTER TABLE unavailable RENAME TO usage", nil, nil, nil), SQLITE_OK)
+        now = now.addingTimeInterval(60)
+        limits.checkExpired()
+        XCTAssertNil(limits.holds[f.ada.id])
+        XCTAssertEqual(limits.used(by: f.ada)?.tokens, 0)
     }
 
     func testABotFinishesItsTurnThenWaitsUntilItsOwnersTokensLeaveThePeriod() async throws {

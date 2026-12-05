@@ -12,6 +12,10 @@
 
 ### Fixed
 
+- Changing a bot’s harness saves its provider and login together. A configuration that exceeds the size limit leaves the previous settings readable.
+- Hub rechecks plan limits when usage history becomes readable after startup. A failed spending check preserves an existing hold.
+- Retrying computer creation after a registry write fails no longer leaves a duplicate when the provider can undo the first creation.
+
 - JSON attachments keep their original contents when sent or downloaded. Files with the same attachment ID in different conversations open the correct copy.
 - Messenger confirms saved messages and keeps their files if the inbox check or conversation timestamp update fails. An interrupted file import can be retried with the same ID.
 - Recording a delayed voice call or shared message keeps the conversation’s most recent activity time.

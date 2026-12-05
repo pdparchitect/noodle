@@ -69,6 +69,46 @@ import XCTest
         return bot
     }
 
+    func testRejectedHarnessProfileWriteKeepsThePreviousLaunchConfiguration() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let (runtime, processes) = try fakeRuntime()
+        let hub = Hub(root: root, messenger: nil, runtime: runtime)
+        try hub.repository.prepare()
+        let plan = try hub.access.addPlan(named: "Family")
+        let named = HubHarness(provider: .claudeCode, profile: UUID())
+        hub.access.set(HubHarness(provider: .codex, profile: nil), included: true, in: plan)
+        hub.access.set(named, included: true, in: plan)
+        let owner = try hub.access.addUser(named: "Ada")
+        hub.access.move(owner, to: plan)
+        let bot = try hub.bots.create(LinkBotDraft(name: "Kai", provider: "codex", backstory: "x"), for: owner)
+        let agent = try XCTUnwrap(hub.repository.loadAgents().first)
+        let file = hub.repository.storage(for: bot.id).configuration
+        // The provider change alone fits in the readable package. Adding the named profile exceeds its limit.
+        let room = 32 * 1_048_576 - (try Data(contentsOf: file).count) - 10
+        try hub.repository.updateAgentBackstory(agent, backstory: String(repeating: "x", count: room))
+        let before = try Data(contentsOf: file)
+        XCTAssertThrowsError(try hub.bots.changeHarness(of: bot.id, to: named, model: nil, reasoningEffort: nil))
+        XCTAssertTrue(try Data(contentsOf: file) == before, "A rejected change must preserve the whole launch configuration")
+        let reopened = WorkspaceRepository(rootURL: root)
+        let kept = try XCTUnwrap(reopened.loadAgents().first)
+        XCTAssertEqual(kept.harnessIdentifier, "codex")
+        XCTAssertNil(try reopened.loadAgentHarnessProfile(kept))
+        runtime.start(agent: kept, repository: reopened)
+        XCTAssertEqual(processes().first?.launch.provider, .codex)
+        runtime.stop(agentID: kept.id)
+        try reopened.updateAgentBackstory(kept, backstory: "x")
+        try hub.bots.changeHarness(of: bot.id, to: named, model: nil, reasoningEffort: nil)
+        let updated = try XCTUnwrap(reopened.loadAgents().first)
+        XCTAssertEqual(updated.harnessIdentifier, "claude-code")
+        XCTAssertEqual(try reopened.loadAgentHarnessProfile(updated), named.profile)
+
+        _ = try hub.bots.update(bot.id, with: LinkBotDraft(name: "Kai", provider: "codex"), for: owner)
+        let restored = try XCTUnwrap(reopened.loadAgents().first)
+        XCTAssertEqual(restored.harnessIdentifier, "codex")
+        XCTAssertNil(try reopened.loadAgentHarnessProfile(restored))
+    }
+
     func testAwayModeIsScopedToThePairedOwnerAndTheirBots() async throws {
         let f = try await fixture()
         let other = try f.hub.access.addUser(named: "Grace")

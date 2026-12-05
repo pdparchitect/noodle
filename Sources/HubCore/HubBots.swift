@@ -542,9 +542,9 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
             reasoningEffort: draft.reasoningEffort, publicDescription: draft.publicDescription,
             avatarSymbolName: draft.avatarSymbolName, avatarColorIndex: draft.avatarColorIndex,
             // A digest without the picture keeps the one the bot has.
-            avatarImageData: draft.avatarImageData ?? (draft.avatarImageDigest == nil ? nil : agent.avatarImageData))
+            avatarImageData: draft.avatarImageData ?? (draft.avatarImageDigest == nil ? nil : agent.avatarImageData),
+            harnessProfile: .some(draft.profile))
         try repository.updateAgentBackstory(updated, backstory: draft.backstory)
-        try repository.updateAgentHarnessProfile(updated, profile: draft.profile)
         // A device from before voices sends none, which keeps the one the bot has.
         if draft.voice != nil { try repository.updateAgentVoice(updated, voice: provider.validVoice(draft.voice)) }
         try imageGeneration?.assign(draft.imageGeneration, to: updated.id)
@@ -2204,8 +2204,8 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         let updated = try repository.updateAgent(
             agent, displayName: agent.displayName, harnessIdentifier: harness.provider.rawValue, modelIdentifier: model,
             reasoningEffort: reasoningEffort, publicDescription: agent.publicDescription,
-            avatarSymbolName: agent.avatarSymbolName, avatarColorIndex: agent.avatarColorIndex, avatarImageData: agent.avatarImageData)
-        try repository.updateAgentHarnessProfile(updated, profile: harness.profile)
+            avatarSymbolName: agent.avatarSymbolName, avatarColorIndex: agent.avatarColorIndex, avatarImageData: agent.avatarImageData,
+            harnessProfile: .some(harness.profile))
         // A voice belongs to its harness; on another, the Hub picks one for its name.
         if agent.harnessIdentifier != harness.provider.rawValue {
             try repository.updateAgentVoice(updated, voice: harness.provider.validVoice(try repository.loadAgentVoice(agent)))
