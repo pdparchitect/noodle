@@ -54,6 +54,22 @@ extension ChatsTests {
         XCTAssertEqual(hubs.tasks(.hidden).count, 0)
     }
 
+    func testTasksWaitingOnYouStayFirstAndEachGroupRanksByPriorityThenTheMostRecentChange() async throws {
+        func task(_ title: String, waiting: Bool = false, _ priority: LinkTask.Priority?, _ updated: TimeInterval) -> LinkTask {
+            LinkTask(id: UUID(), title: title, state: waiting ? .waiting : .open, waitingOn: waiting ? .you : nil,
+                     conversationID: hub.conversationID, updatedAt: Date(timeIntervalSince1970: updated), priority: priority)
+        }
+        let listed = bot(tasks: [task("Tidy up", .low, 6), task("Write the notes", nil, 5), task("Fix the build", .high, 1),
+                                 task("Approve the plan", waiting: true, nil, 4), task("Sign the form", waiting: true, .high, 2)])
+        hub.answering = { request in if case .bots = request { .bots([listed]) } else { nil } }
+        let hubs = try await joined()
+        try await hubs.chats[0].reload()
+
+        XCTAssertEqual(hubs.tasks(.allOpen).map(\.task.title),
+                       ["Sign the form", "Approve the plan", "Fix the build", "Write the notes", "Tidy up"])
+        XCTAssertEqual(hubs.tasks(.waitingOnMe).map(\.task.title), ["Sign the form", "Approve the plan"])
+    }
+
     func testConnectionsAreAddedFromTheCatalogAndDeleted() async throws {
         let preset = LinkToolPreset(id: "mail", name: "Mail", summary: "Your mail", instructions: "Use it kindly",
                                     endpoint: URL(string: "https://mail.example.com/mcp")!)
