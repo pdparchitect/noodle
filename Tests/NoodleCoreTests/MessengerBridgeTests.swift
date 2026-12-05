@@ -92,6 +92,69 @@ final class MessengerBridgeTests: XCTestCase {
         XCTAssertFalse(try repository.loadMessages(conversationID: group.id).contains { $0.body == "after removal" })
     }
 
+    func testOversizedInboxDrainsMessagesAndReactionsWithoutSkippingUnreadWork() throws {
+        let group = try repository.createGroup(named: "Build", participantIDs: [agent.id], existingAgents: [agent])
+        let body = String(repeating: "x", count: 5_000)
+        let first = try repository.sendUserMessage(conversationID: conversation.id, body: body)
+        let second = try repository.sendUserMessage(conversationID: conversation.id, body: body)
+        let third = try repository.sendUserMessage(conversationID: group.id, body: body)
+        try repository.togglePersonReaction("👍", on: first)
+        try repository.togglePersonReaction("💚", on: first)
+        let limit = 10_000 // One delivery fits, including its metadata and the broker envelope.
+        func read(consuming: Bool) throws -> [MessengerDelivery] {
+            let response = try MessengerCLI.readInbox(for: agent.id, repository: repository, consuming: consuming,
+                                                       brokered: true, responseLimit: limit)
+            XCTAssertLessThanOrEqual(try JSONEncoder().encode(response).count, limit)
+            return try decode(response, as: [MessengerDelivery].self)
+        }
+        let peek = try read(consuming: false)
+        XCTAssertEqual(peek.count, 1)
+        XCTAssertEqual(try read(consuming: false), peek)
+        var messageIDs: [UUID] = [], reactionIDs: [UUID] = []
+        for index in 0..<5 {
+            let page = try read(consuming: true)
+            if index == 0 { XCTAssertEqual(page, peek) }
+            let delivery = try XCTUnwrap(page.first)
+            XCTAssertEqual(page.count, 1)
+            if let reaction = delivery.reactionChange { reactionIDs.append(reaction.id) }
+            else { messageIDs.append(delivery.message.id) }
+            let stored = try [conversation.id, group.id].flatMap { try repository.loadMessages(conversationID: $0) }
+            XCTAssertEqual(Set(stored.filter { $0.delivery == .delivered }.map(\.id)), Set(messageIDs))
+        }
+        XCTAssertEqual(Set(messageIDs), [first.id, second.id, third.id])
+        XCTAssertEqual(Set(reactionIDs).count, 2)
+        XCTAssertTrue(try read(consuming: true).isEmpty)
+    }
+
+    func testASingleDeliveryThatCannotFitStaysUnread() throws {
+        let message = try repository.sendUserMessage(conversationID: conversation.id, body: String(repeating: "x", count: 2_000))
+        XCTAssertThrowsError(try MessengerCLI.readInbox(for: agent.id, repository: repository, consuming: true,
+                                                        brokered: true, responseLimit: 1_000))
+        XCTAssertEqual(try repository.loadMessages(conversationID: conversation.id).first?.delivery, .queued)
+        XCTAssertEqual(try decode(call(.getLatest(consumes: true)), as: [MessengerDelivery].self).map(\.message.id), [message.id])
+    }
+
+    func testPartialInboxNoticeDoesNotPreventDeliveryOfAMessageThatFitsExactly() throws {
+        let body = String(repeating: "x", count: 2_000)
+        let first = try repository.sendUserMessage(conversationID: conversation.id, body: body)
+        let one = try MessengerCLI.readInbox(for: agent.id, repository: repository, consuming: false,
+                                             brokered: true, responseLimit: MessengerBridgeClient.maxResponseBytes)
+        let limit = try JSONEncoder().encode(one).count
+        let second = try repository.sendUserMessage(conversationID: conversation.id, body: body)
+        for (expected, partial) in [(first.id, true), (second.id, false)] {
+            let response: MessengerCommandResult
+            do {
+                response = try MessengerCLI.readInbox(for: agent.id, repository: repository, consuming: true,
+                                                      brokered: true, responseLimit: limit)
+            } catch {
+                return XCTFail("An individually deliverable message failed at the \(limit)-byte boundary: \(error)")
+            }
+            XCTAssertLessThanOrEqual(try JSONEncoder().encode(response).count, limit)
+            XCTAssertEqual(response.standardError.contains("--get-latest"), partial)
+            XCTAssertEqual(try decode(response, as: [MessengerDelivery].self).map(\.message.id), [expected])
+        }
+    }
+
     func testAnotherBotsTokenCannotAuthorizeRequestsFromCallerWorkspace() throws {
         let otherMailbox = try WorkspaceMailbox(workspace: repository.directory(for: other), path: MessengerBridgeClient.path)
         let otherSession = try JSONDecoder().decode(MCPBridgeSession.self, from: otherMailbox.read("session.json", limit: 4096))

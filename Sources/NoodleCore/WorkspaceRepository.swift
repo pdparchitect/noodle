@@ -1707,6 +1707,7 @@ public struct WorkspaceRepository: Sendable {
         consuming: Bool = true,
         in conversationID: UUID? = nil,
         includingRead: Bool = false,
+        deliveryLimit: Int = .max,
         preparing: (([MessengerDelivery]) throws -> Void)? = nil
     ) throws -> [MessengerDelivery] {
         let agents = try loadAgents()
@@ -1739,6 +1740,7 @@ public struct WorkspaceRepository: Sendable {
         }
 
         for conversation in conversations {
+            if deliveries.count >= deliveryLimit { break }
             let messages = try loadMessages(conversationID: conversation.id)
             let key = conversation.id.uuidString.lowercased()
             let offset = includingRead ? 0 : min(inbox.conversationOffsets[key, default: 0], messages.count)
@@ -1778,7 +1780,10 @@ public struct WorkspaceRepository: Sendable {
             let indexByMessageID = Dictionary(messages.indices.map { (messages[$0].id, $0) }, uniquingKeysWith: { first, next in
                 messages[first].imported == true ? next : first
             })
+            var readThrough = offset
             for index in messages.indices.dropFirst(offset) {
+                if deliveries.count >= deliveryLimit { break }
+                readThrough = index + 1
                 let message = messages[index]
                 if includingRead, indexByMessageID[message.id] != index { continue }
                 if !includingRead, message.imported == true { continue }
@@ -1790,8 +1795,11 @@ public struct WorkspaceRepository: Sendable {
 
             let changes = messages.flatMap { $0.reactionChanges ?? [] }
             let reactionOffset = inbox.reactionOffsets?[key] ?? 0
+            var reactionsReadThrough = min(reactionOffset, changes.map(\.sequence).max() ?? 0)
             if !includingRead {
                 for change in changes.sorted(by: { $0.sequence < $1.sequence }) where change.sequence > reactionOffset {
+                    if deliveries.count >= deliveryLimit { break }
+                    reactionsReadThrough = change.sequence
                     if change.author == .agent(agentID) { continue }
                     guard let index = indexByMessageID[change.messageID] else { continue }
                     var item = delivery(for: messages[index])
@@ -1803,11 +1811,11 @@ public struct WorkspaceRepository: Sendable {
                 }
             }
             if consuming && !includingRead {
-                inbox.conversationOffsets[key] = messages.count
+                inbox.conversationOffsets[key] = readThrough
                 if inbox.reactionOffsets == nil { inbox.reactionOffsets = [:] }
-                inbox.reactionOffsets?[key] = changes.map(\.sequence).max() ?? 0
-                if messages.contains(where: { $0.author == .user && $0.delivery == .queued }) {
-                    fetched.append((conversation.id, messages.count))
+                inbox.reactionOffsets?[key] = reactionsReadThrough
+                if messages.prefix(readThrough).contains(where: { $0.author == .user && $0.delivery == .queued }) {
+                    fetched.append((conversation.id, readThrough))
                 }
             }
         }

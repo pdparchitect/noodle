@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Bots can read a large Messenger inbox in batches. Messages and reactions stay unread until their batch is collected.
 - Bots can page through older Messenger history even when an earlier import duplicated a message. Messenger reports an error if the requested page boundary is missing.
 - Importing group history preserves the 12-wake limit and lets a bot schedule follow-ups when someone writes to it.
 - Repeated Codex token reports during a session no longer inflate recorded usage or trigger spending limits early.

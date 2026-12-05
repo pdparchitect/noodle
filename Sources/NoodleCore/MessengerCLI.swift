@@ -92,25 +92,8 @@ public enum MessengerCLI {
                 return .json(MessengerEffectReceipt(effect: event))
 
             case .getLatest(let consumes):
-                var response = MessengerCommandResult.json([MessengerDelivery]())
-                do {
-                    let deliveries = try repository.latestMessages(for: agentID, consuming: consumes, preparing: { original in
-                        let visible = try brokered ? project(original, repository: repository, agentID: agentID) : original
-                        response = .json(visible)
-                        // Encoding escapes at most every other character, so only a reply near the limit is encoded again to measure it.
-                        if brokered, response.standardOutput.utf8.count * 2 + 1024 > MessengerBridgeClient.maxResponseBytes,
-                           try JSONEncoder().encode(response).count > MessengerBridgeClient.maxResponseBytes {
-                            throw HarnessSetupError("The inbox is too large. Read individual conversations with --list-messages; no inbox offsets were advanced.")
-                        }
-                    })
-                    RuntimeDiagnostics.inboxRead(agentID: agentID, workspace: repository.directory(forAgentID: agentID),
-                                                 count: deliveries.count, consuming: consumes)
-                    return response
-                } catch {
-                    RuntimeDiagnostics.inboxRead(agentID: agentID, workspace: repository.directory(forAgentID: agentID),
-                                                 count: nil, consuming: consumes)
-                    throw error
-                }
+                return try readInbox(for: agentID, repository: repository, consuming: consumes, brokered: brokered,
+                                     responseLimit: MessengerBridgeClient.maxResponseBytes)
 
             case .listConversations:
                 let conversations = try repository.loadConversations()
@@ -234,6 +217,48 @@ public enum MessengerCLI {
                 throw HarnessSetupError("Tool commands use \(ProductIdentity.current.name)'s tool bridge, not the Messenger broker.")
             }
         } catch { return .init(exitCode: 2, standardError: "messenger: \(error.localizedDescription)\n") }
+    }
+
+    static func readInbox(for agentID: UUID, repository: WorkspaceRepository, consuming consumes: Bool,
+                          brokered: Bool, responseLimit: Int) throws -> MessengerCommandResult {
+        struct OversizedBatch: Error { let count: Int }
+        var limit = Int.max
+        var partial = false
+        var delivered: Int?
+        defer {
+            RuntimeDiagnostics.inboxRead(agentID: agentID, workspace: repository.directory(forAgentID: agentID),
+                                         count: delivered, consuming: consumes)
+        }
+        while true {
+            var response = MessengerCommandResult.json([MessengerDelivery]())
+            do {
+                let deliveries = try repository.latestMessages(for: agentID, consuming: consumes, deliveryLimit: limit) { original in
+                    let visible = try brokered ? project(original, repository: repository, agentID: agentID) : original
+                    response = .json(visible, prettyPrinted: limit == .max)
+                    guard response.exitCode == 0 else { throw HarnessSetupError(response.standardError) }
+                    if partial {
+                        response = MessengerCommandResult(exitCode: 0, standardOutput: response.standardOutput,
+                            standardError: "Partial inbox. Run --get-latest to read the remaining deliveries.\n")
+                    }
+                    if brokered {
+                        let bytes = response.standardOutput.utf8.count
+                        if bytes * 2 + 1024 > responseLimit,
+                           try bytes > responseLimit || JSONEncoder().encode(response).count > responseLimit {
+                            throw OversizedBatch(count: original.count)
+                        }
+                    }
+                }
+                delivered = deliveries.count
+                return response
+            } catch let batch as OversizedBatch {
+                guard limit > 1, batch.count > 0 else {
+                    throw HarnessSetupError("A single inbox delivery exceeds the Messenger response limit. It remains unread.")
+                }
+                // The failed preparation advanced no cursors. Retry a smaller prefix of the stored messages and reactions.
+                partial = partial || batch.count > 1
+                limit = max(1, batch.count / 2)
+            }
+        }
     }
 
     private static func project(_ deliveries: [MessengerDelivery], repository: WorkspaceRepository,
@@ -611,11 +636,12 @@ private enum MessengerCLIError: LocalizedError {
 }
 
 extension MessengerCommandResult {
-    static func json<Value: Encodable>(_ value: Value) -> MessengerCommandResult {
+    static func json<Value: Encodable>(_ value: Value, prettyPrinted: Bool = true) -> MessengerCommandResult {
         do {
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .iso8601
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+            encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+            if prettyPrinted { encoder.outputFormatting.insert(.prettyPrinted) }
             let data = try encoder.encode(value)
             return MessengerCommandResult(
                 exitCode: 0,
