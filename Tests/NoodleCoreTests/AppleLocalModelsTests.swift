@@ -91,7 +91,8 @@ final class AppleLocalModelsTests: XCTestCase {
         XCTAssertFalse(AppleDownloadableModel.offered(forPhysicalMemory: 32 << 30).contains { $0.name.hasPrefix("Qwen4 ") })
         let offered = AppleDownloadableModel.offered(forPhysicalMemory: 48 << 30)
         let models = offered.filter { $0.name.hasPrefix("Qwen4 ") }
-        XCTAssertEqual(models.map(\.name), ["Qwen4 35B-A3B", "Qwen4 35B-A3B Uncensored"])
+        XCTAssertEqual(models.map(\.name), ["Qwen4 35B-A3B OBLITERATED", "Qwen4 35B-A3B", "Qwen4 35B-A3B Uncensored"])
+        XCTAssertEqual(models.first?.repository, "alexcovo/Qwen4-35B-A3B-OBLITERATED-MLX-4bit-text")
         try fixture { source, store in
             let config = #"{"model_type":"qwen4_moe","text_config":{"max_position_embeddings":1048576}}"#
             try Data(config.utf8).write(to: source.appendingPathComponent("config.json"))

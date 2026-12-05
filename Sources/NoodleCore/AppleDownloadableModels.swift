@@ -9,6 +9,7 @@ public struct AppleDownloadableModel: Identifiable, Sendable {
     public let summary: String
     /// Physical memory, in GiB, the model runs comfortably with.
     public let memory: Int
+    var eligibleForRecommendation = true
     public let repository: String
     public let revision: String
     let files: [File]
@@ -40,9 +41,10 @@ public struct AppleDownloadableModel: Identifiable, Sendable {
     }
 
     /// The most capable model that runs comfortably in this much physical memory.
-    /// Among models wanting the same memory, the first listed is the reviewed default.
+    /// Among models wanting the same memory, the first eligible entry is the reviewed default.
     public static func recommended(forPhysicalMemory bytes: UInt64 = ProcessInfo.processInfo.physicalMemory) -> Self? {
         offered(forPhysicalMemory: bytes)
+            .filter(\.eligibleForRecommendation)
             .reduce(nil) { best, next in best.map { next.memory > $0.memory ? next : $0 } ?? next }
     }
 
@@ -193,6 +195,25 @@ public struct AppleDownloadableModel: Identifiable, Sendable {
                 .init(name: "model-00001-of-00004.safetensors", byteCount: 5288196018, digest: .sha256("09f3e6ecb0b7af6e6a38bc8169a134c821b0924c2679b2bb8f4426ad38d032b8")),
                 .init(name: "model-00003-of-00004.safetensors", byteCount: 5368324139, digest: .sha256("3e66de06a1f03dade16a612a368cfce4a4c9caa4efd7d28185454384082cec03")),
                 .init(name: "model-00002-of-00004.safetensors", byteCount: 5368472749, digest: .sha256("31dcdb1c49eebdb1505bd14e3cb33f9cf900bd2546b638f2464694ae763a033f")),
+              ]),
+        .init(name: "Qwen4 35B-A3B OBLITERATED", summary: "The OBLITERATUS edition of Qwen4 for text and tool calls. Best with 48 GB of memory.", memory: 48,
+              eligibleForRecommendation: false, repository: "alexcovo/Qwen4-35B-A3B-OBLITERATED-MLX-4bit-text",
+              revision: "faa0c28ff739a7f2aca4642b141c76f4fbf611fa", files: [
+                .init(name: "chat_template.jinja", byteCount: 11897, digest: .gitSHA1("b197b4ac286fe3d94b5958305738eb4467f7fd0c")),
+                .init(name: "config.json", byteCount: 4481, digest: .gitSHA1("5b2c54e070bb80a7202957cf72855d92770318d5")),
+                .init(name: "generation_config.json", byteCount: 219, digest: .gitSHA1("45476614f69f7ab4cb6c5d9be44cb4611f4203ce")),
+                .init(name: "merges.txt", byteCount: 3600846, digest: .gitSHA1("082fa0b34cdf962184f3a67d538477c5dc2ee7d8")),
+                .init(name: "model-00001-of-00007.safetensors", byteCount: 4840536346, digest: .sha256("af78da5ea59690c4a72d6f0761f95bf0ae9080875087cde416f28dfb677c6edf")),
+                .init(name: "model-00002-of-00007.safetensors", byteCount: 5040107373, digest: .sha256("1fbac6f8b14f0adc6a1768aa6ad9d99dd7cbad901178013cd9e3113ab0efc212")),
+                .init(name: "model-00003-of-00007.safetensors", byteCount: 5309039340, digest: .sha256("a877daec1c2fd0fadc9d65b0c00898ed53ae561c95a17240811f069025b71037")),
+                .init(name: "model-00004-of-00007.safetensors", byteCount: 5269865088, digest: .sha256("a724ff14a7a5d70af7de59c84a5f1493ea46638eceda08b1c02f0cb9972fa9b2")),
+                .init(name: "model-00005-of-00007.safetensors", byteCount: 5266925414, digest: .sha256("04d2ddaad82da433e8bd1cc6dbd578d0541cefa0fcdde50e629b237be3712762")),
+                .init(name: "model-00006-of-00007.safetensors", byteCount: 5249237164, digest: .sha256("dec1b6c2219432254eb743692cd6ba9e85a36ad902f311ca3e40cd608232f0dd")),
+                .init(name: "model-00007-of-00007.safetensors", byteCount: 286064942, digest: .sha256("e1b5b0cd6f1402644f7d5a8dc8cb5d8b58ff139e242256bcddb3bad1cd4a8fe0")),
+                .init(name: "model.safetensors.index.json", byteCount: 220793, digest: .gitSHA1("34f9ff21ffbba6ba95b63d584bb7a738b7683334")),
+                .init(name: "tokenizer.json", byteCount: 13305274, digest: .sha256("acfb8b5f1aefe5b6705cb33f4bd82e0525efcd6c26658f26a15397696983262e")),
+                .init(name: "tokenizer_config.json", byteCount: 8645, digest: .gitSHA1("3d4cff7c4b6ccdd4b1eecebdd23568b6508997ca")),
+                .init(name: "vocab.json", byteCount: 6970804, digest: .gitSHA1("c36b3f76fb349636411f482a284d25df1bf7fdd1")),
               ]),
         .init(name: "Qwen4 35B-A3B", summary: "Qwen4 for text, reasoning and tool calls. Best with 48 GB of memory.", memory: 48,
               repository: "mlx-community/Qwen4-35B-A3B-4bit-text",

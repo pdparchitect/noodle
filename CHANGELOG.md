@@ -8,7 +8,7 @@ All notable changes to Noodle are documented here, following
 
 ### Added
 
-- Local Models offers Qwen4 35B-A3B and its OpenUncensored edition for text and tool calls on Macs with at least 48 GB of memory.
+- Local Models offers Qwen4 35B-A3B and its OpenUncensored and OBLITERATED editions for text and tool calls on Macs with at least 48 GB of memory.
 
 ### Changed
 

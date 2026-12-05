@@ -145,7 +145,10 @@ final class AppleModelDownloaderTests: XCTestCase {
         XCTAssertEqual(offered(512), AppleDownloadableModel.available.map(\.name))
         for model in AppleDownloadableModel.available {
             XCTAssertNotNil(model.revision.range(of: "^[0-9a-f]{40}$", options: .regularExpression))
-            XCTAssertTrue(model.repository.hasPrefix("mlx-community/") || model.repository == "Chungulus/Qwen4-35B-A3B-Uncensored-MLX-4bit")
+            XCTAssertTrue(model.repository.hasPrefix("mlx-community/") || [
+                "Chungulus/Qwen4-35B-A3B-Uncensored-MLX-4bit",
+                "alexcovo/Qwen4-35B-A3B-OBLITERATED-MLX-4bit-text",
+            ].contains(model.repository))
             XCTAssertFalse(model.summary.isEmpty)
             XCTAssertLessThanOrEqual(model.summary.count, 120)
             let names = Set(model.files.map(\.name))
