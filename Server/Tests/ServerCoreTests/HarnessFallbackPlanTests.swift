@@ -21,9 +21,9 @@ import XCTest
             self.launch = launch
             snapshot = .init(agentID: launch.agent.id, phase: .offline, detail: "Stand-in")
         }
-        func runOutOfUsage() {
+        func fail(_ failure: AgentRuntimeFailure) {
             snapshot.phase = .failed
-            snapshot.failure = .usageLimit
+            snapshot.failure = failure
             launch.onSnapshot(snapshot)
         }
         func start() {
@@ -46,7 +46,7 @@ import XCTest
 
     /// A Hub whose fallback list is Claude Code, and Ada's bot on Codex; her plan lends Codex, and Claude Code
     /// when `lendsClaude`.
-    private func hub(lendsClaude: Bool) throws -> (bots: HubBots, runtime: AgentRuntimeCoordinator, repository: WorkspaceRepository, bot: AgentRecord) {
+    private func hub(lendsClaude: Bool, primary: HarnessProvider = .codex) throws -> (bots: HubBots, runtime: AgentRuntimeCoordinator, repository: WorkspaceRepository, bot: AgentRecord) {
         try FileManager.default.createDirectory(at: root.appendingPathComponent("bin"), withIntermediateDirectories: true)
         addTeardownBlock { [root] in try? FileManager.default.removeItem(at: root) }
         var harnesses: [HarnessProvider: String] = [:]
@@ -74,7 +74,7 @@ import XCTest
         if lendsClaude { access.set(HubHarness(provider: .claudeCode, profile: nil), included: true, in: plan) }
         let ada = try access.addUser(named: "Ada")
         access.move(ada, to: plan)
-        let bot = try repository.createAgent(named: "Alfred", harnessIdentifier: HarnessProvider.codex.rawValue).agent
+        let bot = try repository.createAgent(named: "Alfred", harnessIdentifier: primary.rawValue).agent
         access.setOwner(ada, ofBot: bot.id)
         let tools = ToolProviderRegistry(), assignments = ToolAssignmentStore()
         let bots = HubBots(repository: repository, runtime: runtime, access: access,
@@ -88,7 +88,7 @@ import XCTest
     func testABotDoesNotFallBackToALoginItsOwnersPlanDoesNotLend() throws {
         let (bots, runtime, repository, bot) = try hub(lendsClaude: false)
         runtime.start(agent: bot, repository: repository)
-        try XCTUnwrap(processes.last).runOutOfUsage()
+        try XCTUnwrap(processes.last).fail(.usageLimit)
 
         XCTAssertNil(runtime.runningHarness(for: bot.id), "Ada's plan lends no Claude Code, so her bot waits for Codex")
         XCTAssertFalse(processes.contains { $0.launch.provider == .claudeCode })
@@ -98,7 +98,7 @@ import XCTest
     func testABotFallsBackToALoginItsOwnersPlanLends() throws {
         let (bots, runtime, repository, bot) = try hub(lendsClaude: true)
         runtime.start(agent: bot, repository: repository)
-        try XCTUnwrap(processes.last).runOutOfUsage()
+        try XCTUnwrap(processes.last).fail(.usageLimit)
 
         XCTAssertEqual(runtime.runningHarness(for: bot.id), .claudeCode)
         XCTAssertEqual(processes.last?.launch.provider, .claudeCode)
@@ -114,7 +114,7 @@ import XCTest
         let plan = try XCTUnwrap(access.plans.first { $0.name == "Codex" })
         access.setFallback([HubHarness(provider: .claudeCode, profile: nil)], in: plan)
         runtime.start(agent: bot, repository: repository)
-        try XCTUnwrap(processes.last).runOutOfUsage()
+        try XCTUnwrap(processes.last).fail(.usageLimit)
         XCTAssertEqual(runtime.runningHarness(for: bot.id), .claudeCode, "The plan's list, though the Hub's is off")
 
         runtime.harnesses.setFallback(on: true)
@@ -122,7 +122,7 @@ import XCTest
         let other = try repository.createAgent(named: "Jeeves", harnessIdentifier: HarnessProvider.codex.rawValue).agent
         access.setOwner(try XCTUnwrap(access.users.first { $0.name == "Ada" }), ofBot: other.id)
         runtime.start(agent: other, repository: repository)
-        try XCTUnwrap(processes.last).runOutOfUsage()
+        try XCTUnwrap(processes.last).fail(.usageLimit)
         XCTAssertNil(runtime.runningHarness(for: other.id), "An empty list falls back nowhere, whatever the Hub's says")
         withExtendedLifetime(bots) {}
     }
@@ -137,11 +137,39 @@ import XCTest
         access.setFallback([HubHarness(provider: .claudeCode, profile: nil), HubHarness(provider: .codex, profile: work.id)],
                            in: try XCTUnwrap(access.plans.first { $0.name == "Codex" }))
         runtime.start(agent: bot, repository: repository)
-        try XCTUnwrap(processes.last).runOutOfUsage()
+        try XCTUnwrap(processes.last).fail(.usageLimit)
 
         XCTAssertEqual(runtime.runningHarness(for: bot.id), .codex, "Codex's Work login comes before Claude Code")
         XCTAssertEqual(processes.last?.launch.profileOverride, work.id)
         withExtendedLifetime(bots) {}
+    }
+
+    func testRefusedClaudeAccountsTryBothPlanProfilesBeforeCodex() throws {
+        let (bots, runtime, repository, bot) = try hub(lendsClaude: true, primary: .claudeCode)
+        defer { withExtendedLifetime(bots) {} }
+        let configuration = try ServerConfiguration(yaml: """
+        harnesses:
+          claude-code: { path: /bin/sh, profiles: [First, Second] }
+          codex: /bin/sh
+        plans:
+          Codex:
+            harnesses: [claude-code, claude-code/First, claude-code/Second, codex]
+            fallback: [codex, claude-code/First, claude-code/Second]
+        """)
+        let profiles = repository.harnessProfiles
+        try ServerAccess.apply(configuration, to: access, profiles: profiles)
+        runtime.harnessProfiles = profiles
+        let logins = ServerLogins(configuration: configuration, profiles: profiles)
+        runtime.start(agent: bot, repository: repository)
+        for name in ["First", "Second"] {
+            try XCTUnwrap(processes.last).fail(.authenticationRequired)
+            let launch = try XCTUnwrap(processes.last?.launch)
+            XCTAssertEqual(launch.provider, .claudeCode)
+            XCTAssertEqual(launch.profileOverride, try logins.login(.claudeCode, profile: name).id)
+        }
+        XCTAssertEqual(processes.map(\.launch.provider), [.claudeCode, .claudeCode, .claudeCode])
+        try XCTUnwrap(processes.last).fail(.authenticationRequired)
+        XCTAssertEqual(processes.map(\.launch.provider), [.claudeCode, .claudeCode, .claudeCode, .codex])
     }
 
     /// noodled fills each plan's list from its file, each entry the Hub's login for the harness or profile it names;

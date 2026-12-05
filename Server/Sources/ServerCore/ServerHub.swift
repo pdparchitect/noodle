@@ -87,8 +87,8 @@ import NoodleRuntime
         let signIns = ServerLogins(configuration: configuration, profiles: repository.harnessProfiles)
         runtime.checkSignIn = { [weak runtime, repository] agent in
             guard let runtime, let provider = agent.harnessIdentifier.flatMap(HarnessProvider.init(rawValue:)) else { return nil }
-            guard let login = runtime.runningProfile(for: agent, repository: repository).flatMap({ try? repository.harnessProfiles.profile($0) })
-                ?? (try? signIns.login(provider, profile: nil)) else { return nil }
+            let id = runtime.runningProfile(for: agent, repository: repository) ?? HarnessProfileStore.defaultID(provider)
+            guard let login = try? repository.harnessProfiles.validated(id, for: provider) else { return false }
             // As the harness says, as on the Mac: an expired login's files are still there.
             return await signIns.status(login).signedIn
         }

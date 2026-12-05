@@ -98,6 +98,15 @@ public struct ServerConfiguration: Equatable, Sendable {
         public var provider: HarnessProvider
         public var profile: String?
         public init(provider: HarnessProvider, profile: String?) { self.provider = provider; self.profile = profile }
+        init(_ written: String, at path: String, allowClaudeAlias: Bool = false) throws {
+            let parts = written.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false)
+            guard let first = parts.first, !first.isEmpty, parts.last?.isEmpty == false else {
+                throw ServerConfigurationError("\(path): expected a harness or a harness/profile login.")
+            }
+            let name = allowClaudeAlias && first == "claude" ? "claude-code" : String(first)
+            provider = try ServerConfiguration.harness(name, at: path)
+            profile = parts.count == 2 ? String(parts[1]) : nil
+        }
         public var written: String { profile.map { "\(provider.rawValue)/\($0)" } ?? provider.rawValue }
     }
     /// The harnesses the server knows how to run in its sandbox.
@@ -185,17 +194,15 @@ public struct ServerConfiguration: Equatable, Sendable {
             }
             var own: [HarnessProvider] = [], lent: [HarnessProvider: [String]] = [:]
             for entry in try plan["harnesses"].map({ try Self.list($0, at: "\(path).harnesses") }) ?? [] {
-                let parts = entry.split(separator: "/", maxSplits: 1).map(String.init)
-                let provider = try Self.harness(parts[0], at: "\(path).harnesses")
-                if parts.count == 2 { lent[provider, default: []].append(parts[1]) } else { own.append(provider) }
+                let login = try Login(entry, at: "\(path).harnesses")
+                if let profile = login.profile { lent[login.provider, default: []].append(profile) } else { own.append(login.provider) }
             }
             return Plan(name: name, harnesses: own, profiles: lent, models: models,
                         tokens: try plan["tokens"].map { try Self.tokens($0, at: "\(path).tokens") },
                         limits: try plan["limits"].map { try Self.limits($0, at: "\(path).limits") },
                         computers: try plan["computers"].map { try Self.computerAllowance($0, at: "\(path).computers") },
                         fallback: try (plan["fallback"].map { try Self.list($0, at: "\(path).fallback") } ?? []).map { entry in
-                            let parts = entry.split(separator: "/", maxSplits: 1).map(String.init)
-                            return Login(provider: try Self.harness(parts[0], at: "\(path).fallback"), profile: parts.count == 2 ? parts[1] : nil)
+                            try Login(entry, at: "\(path).fallback")
                         })
         }
     }

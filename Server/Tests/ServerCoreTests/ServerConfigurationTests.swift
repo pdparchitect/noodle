@@ -6,6 +6,16 @@ import TrustedFiles
 import XCTest
 
 final class ServerConfigurationTests: XCTestCase {
+    func testIncompletePlanLoginCannotSelectTheDefaultAccount() throws {
+        for key in ["harnesses", "fallback"] {
+            for entry in ["codex/", "/codex", "/"] {
+                XCTAssertThrowsError(try ServerConfiguration(yaml: "plans:\n  Family:\n    \(key): ['\(entry)']")) {
+                    XCTAssertTrue($0.localizedDescription.contains("plans.Family.\(key)"))
+                }
+            }
+        }
+    }
+
     private let example = """
     name: Home Server
     data: /srv/noodled

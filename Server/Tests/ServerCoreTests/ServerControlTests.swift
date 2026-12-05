@@ -7,6 +7,10 @@ import NoodleRuntime
 import XCTest
 #if os(Windows)
 import WinSDK
+#elseif os(Linux)
+import Glibc
+#else
+import Darwin
 #endif
 
 /// `noodlectl user invite` asks the running server, through a socket only its own account can open, for a link
@@ -46,6 +50,63 @@ import WinSDK
     }
 
     #if !os(Windows)
+    func testServerCanRestartOnItsStaleSocket() async throws {
+        let path = root.appendingPathComponent("stale.sock")
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: path.path.utf8) }
+        #if os(Linux)
+        let fd = socket(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0)
+        let bindSocket = Glibc.bind
+        #else
+        address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        let bindSocket = Darwin.bind
+        #endif
+        XCTAssertGreaterThanOrEqual(fd, 0)
+        let bound = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bindSocket(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+        }
+        close(fd)
+        XCTAssertEqual(bound, 0)
+
+        let control = ServerControl(hub: hub, socket: path)
+        try control.start()
+        defer { control.stop() }
+        let invitation = try await invite("Ada", socket: path)
+        XCTAssertFalse(invitation.isEmpty)
+    }
+
+    func testControlSocketCannotReplaceAnExistingFile() throws {
+        let path = root.appendingPathComponent("existing")
+        let contents = Data("keep this file".utf8)
+        try contents.write(to: path)
+        let control = ServerControl(hub: hub, socket: path)
+        XCTAssertThrowsError(try control.start())
+        control.stop()
+        XCTAssertEqual(try Data(contentsOf: path), contents)
+    }
+
+    func testStoppingASecondControlLeavesTheRunningServerReachable() async throws {
+        let socket = root.appendingPathComponent("noodled.sock")
+        let second = ServerControl(hub: hub, socket: socket)
+        XCTAssertThrowsError(try second.start())
+        second.stop()
+        let invitation = try await invite("Ada")
+        XCTAssertFalse(invitation.isEmpty)
+    }
+
+    func testStoppingAfterTheSocketWasReplacedPreservesItsReplacement() throws {
+        let path = root.appendingPathComponent("other.sock")
+        let control = ServerControl(hub: hub, socket: path)
+        try control.start()
+        try FileManager.default.removeItem(at: path)
+        let contents = Data("replacement".utf8)
+        try contents.write(to: path)
+        control.stop()
+        XCTAssertEqual(try Data(contentsOf: path), contents)
+    }
+
     /// Whoever can reach the socket, only noodled's own account and root are answered, as ncomputerd answers only
     /// those it serves: where the socket is no longer decides who may ask.
     func testOnlyTheServersOwnAccountAndRootAreAnswered() {

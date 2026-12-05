@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- A bot waiting for a missing harness profile now stays paused even when the default account is signed in. Incomplete login names in plans and sign-in commands report an error.
+- On Linux and macOS, starting or stopping Noodle Server preserves other files at the control socket path. Starting a second server leaves the first one reachable.
 - JSON attachments keep their original contents when sent or downloaded. Files with the same attachment ID in different conversations open the correct copy.
 - Messenger confirms saved messages and keeps their files if the inbox check or conversation timestamp update fails. An interrupted file import can be retried with the same ID.
 - Recording a delayed voice call or shared message keeps the conversation’s most recent activity time.

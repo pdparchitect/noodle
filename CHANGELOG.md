@@ -12,6 +12,8 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- Noodle Server keeps a bot paused when its selected harness profile is missing and rejects incomplete login names in plans and sign-in commands.
+- Starting or stopping Noodle Server on Linux and macOS preserves other files at the control socket path and leaves an existing server reachable.
 - Mobile cache cleanup keeps unsent files available and included in backups.
 - Queued mobile messages stay available after a restart or changes in another chat window. If the saved outbox is unreadable, a new send leaves it intact.
 - Opening Hub files with the same attachment ID in different conversations now returns each conversation’s own file.

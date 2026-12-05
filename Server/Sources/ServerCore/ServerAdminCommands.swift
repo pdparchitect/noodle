@@ -75,19 +75,17 @@ public enum ServerAdminCommands {
         var options = arguments
         var profile: String?
         if let index = options.firstIndex(of: "--profile") {
-            guard index + 1 < options.count else { return nil }
+            guard index + 1 < options.count, !options[index + 1].isEmpty else { return nil }
             profile = options[index + 1]
             options.removeSubrange(index...index + 1)
         }
-        guard options.count == 1 else { return nil }
-        let parts = options[0].split(separator: "/", maxSplits: 1).map(String.init)
-        if parts.count == 2 {
-            guard profile == nil else { return nil }
-            profile = parts[1]
+        guard options.count == 1, var login = try? ServerConfiguration.Login(options[0], at: "login", allowClaudeAlias: true),
+              ServerConfiguration.supported.contains(login.provider) else { return nil }
+        if let profile {
+            guard login.profile == nil else { return nil }
+            login.profile = profile
         }
-        guard let provider = HarnessProvider(rawValue: parts[0] == "claude" ? "claude-code" : parts[0]),
-              ServerConfiguration.supported.contains(provider) else { return nil }
-        return ServerConfiguration.Login(provider: provider, profile: profile)
+        return login
     }
 
     /// `harness login <harness>[/<profile>]`, or with `--profile <name>`, as the account the server runs as, so it
