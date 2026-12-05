@@ -8,6 +8,8 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- Mobile cache cleanup keeps unsent files available and included in backups.
+- Queued mobile messages stay available after a restart or changes in another chat window. If the saved outbox is unreadable, a new send leaves it intact.
 - Opening Hub files with the same attachment ID in different conversations now returns each conversation’s own file.
 - The Mac counts the currently open Hub file against the download cache limit when clearing older files.
 - Saving a Hub file now waits for the download to finish before choosing its name. An interrupted save leaves other files in the Downloads folder intact.

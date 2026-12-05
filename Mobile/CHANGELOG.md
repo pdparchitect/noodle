@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- Mobile cache cleanup keeps unsent files available and included in backups.
+- Queued mobile messages stay available after a restart or changes in another chat window. If the saved outbox is unreadable, a new send leaves it intact.
 - Opening Hub files with the same attachment ID in different conversations now returns each conversation’s own file.
 - Shared cards keep their own titles and pictures in each chat after relaunch. A failed outbox write keeps the draft available, and deleting one queued message preserves files another still needs.
 - Opening Hub attachment thumbnails in two conversations at once now shows the correct picture in each.
@@ -11,6 +13,7 @@
 
 ### What to Test
 
+- Queue a message with a file while offline. Reopen the app and check that the message and file are available to edit or retry.
 - Open files and shared cards in two chats, then reopen both after relaunch. Queue two messages with the same file and delete one before editing the other.
 - Open pictures in two Hub conversations, then reopen both chats after relaunch and check their thumbnails.
 - Send an empty attachment and a file larger than 512 KB to a Hub conversation. Open both on another device and check their contents.

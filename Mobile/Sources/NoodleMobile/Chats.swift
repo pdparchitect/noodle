@@ -272,7 +272,6 @@ final class ChatsCacheFile: @unchecked Sendable {
         pinned = Set((try? JSONDecoder().decode([UUID].self, from: Data(contentsOf: pairing.directory.appendingPathComponent("pins.json")))) ?? [])
         seen = try? JSONDecoder().decode([UUID: Date].self, from: Data(contentsOf: seenURL))
         drafts = (try? JSONDecoder().decode([UUID: String].self, from: Data(contentsOf: draftsURL))) ?? [:]
-        unsent = (try? JSONDecoder().decode([UUID: UnsentMessage].self, from: Data(contentsOf: unsentURL))) ?? [:]
         fetchedBackgrounds = Set((try? FileManager.default.contentsOfDirectory(atPath: backgroundsFolder.path)) ?? [])
         if let cache = cacheFile.load() {
             agents = cache.agents
@@ -282,13 +281,9 @@ final class ChatsCacheFile: @unchecked Sendable {
             start = cache.start ?? [:]
             isLoaded = true
         }
+        try? refreshUnsent()
         indexThreads()
-        // Once a launch, after the conversations first show, off the main thread: it walks every file kept.
-        let files = filesFolder, unsentFiles = unsentFileIDs, limit = Self.keptFilesLimit
-        Task.detached(priority: .utility) { [weak self] in
-            let dropped = Self.dropOldFiles(in: files, keeping: unsentFiles, over: limit)
-            await self?.forgetCards(of: dropped)
-        }
+        dropOldFiles()
     }
 
     private var seenURL: URL { pairing.directory.appendingPathComponent("read.json") }
@@ -1379,11 +1374,14 @@ final class ChatsCacheFile: @unchecked Sendable {
     /// The pauses before each try at sending a message. It is tried again only while nothing newer has come.
     var retryPauses: [Duration] = [.zero, .seconds(2), .seconds(5), .seconds(15)]
 
-    private struct UnsentMessage: Codable {
+    private struct UnsentMessage: Codable, Equatable {
         var outgoing: LinkOutgoingMessage
         var attachments: [LinkAttachment]
         /// What was typed, without the words a message of files alone gets.
         var typed: String
+        /// Restores the queued bubble even if the phone stopped before the conversation cache was written.
+        var createdAt: Date?
+        var task: LinkTaskReference?
         /// Why the last try failed.
         var reason: String?
     }
@@ -1445,12 +1443,13 @@ final class ChatsCacheFile: @unchecked Sendable {
     }
 
     /// Shows a message at once and keeps it, files included, until it is delivered.
-    fileprivate func queue(_ body: String, files: [OutgoingFile], to conversation: some HubConversation,
-                       task: LinkTaskReference? = nil, interrupt: Bool = false) throws -> UUID {
+    func queue(_ body: String, files: [OutgoingFile], to conversation: some HubConversation,
+               task: LinkTaskReference? = nil, interrupt: Bool = false) throws -> UUID {
+        try refreshUnsent()
         var (outgoing, attachments) = try OutgoingMessages.make(body, files: files, to: conversation.conversationID)
         outgoing.taskID = task?.id
         outgoing.interrupt = interrupt ? true : nil
-        let text = outgoing.body
+        let entry = UnsentMessage(outgoing: outgoing, attachments: attachments, typed: body, createdAt: Date(), task: task)
         // Kept first, files included, so a message that does not go through can go later.
         var added: [URL] = []
         do {
@@ -1461,7 +1460,7 @@ final class ChatsCacheFile: @unchecked Sendable {
                 added.append(copy)
                 try FileManager.default.copyItem(at: file.url, to: copy)
             }
-            unsent[outgoing.id] = UnsentMessage(outgoing: outgoing, attachments: attachments, typed: body)
+            unsent[outgoing.id] = entry
             try saveUnsent(unsent)
         } catch {
             unsent[outgoing.id] = nil
@@ -1472,8 +1471,7 @@ final class ChatsCacheFile: @unchecked Sendable {
             throw error
         }
         // Shown at once; the Hub's copy replaces it.
-        merge([LinkMessage(id: outgoing.id, conversationID: conversation.conversationID, author: .you, body: text,
-                           createdAt: Date(), delivered: false, attachments: attachments, task: task)], into: conversation.conversationID)
+        showIfMissing(entry)
         saveCache()
         return outgoing.id
     }
@@ -1491,8 +1489,8 @@ final class ChatsCacheFile: @unchecked Sendable {
         defer { sending.remove(id) }
         for pause in pauses {
             try? await Task.sleep(for: pause)
-            guard let message = unsent[id], let shown = conversations[message.outgoing.conversationID]?.first(where: { $0.id == id }),
-                  isNewest(shown) else { return }
+            guard (try? refreshUnsent()) != nil, let message = unsent[id],
+                  let shown = conversations[message.outgoing.conversationID]?.first(where: { $0.id == id }), isNewest(shown) else { return }
             let conversationID = message.outgoing.conversationID
             do {
                 // Files first: the Hub refuses a message that points at a file it lacks.
@@ -1511,6 +1509,7 @@ final class ChatsCacheFile: @unchecked Sendable {
                 }
                 return
             } catch {
+                guard (try? refreshUnsent()) != nil, unsent[id] != nil else { return }
                 unsent[id]?.reason = error.localizedDescription
                 try? saveUnsent(unsent)
             }
@@ -1519,6 +1518,7 @@ final class ChatsCacheFile: @unchecked Sendable {
 
     /// Your messages the Hub now has, as when it took one whose answer was lost, need no sending again.
     private func settle(_ messages: [LinkMessage]) {
+        guard !messages.isEmpty, (try? refreshUnsent()) != nil else { return }
         let arrived = messages.filter { unsent[$0.id]?.outgoing.conversationID == $0.conversationID }
         guard !arrived.isEmpty else { return }
         var remaining = unsent
@@ -1547,7 +1547,10 @@ final class ChatsCacheFile: @unchecked Sendable {
     /// A message that did not go through, taken off the conversation to be edited: what was typed,
     /// and its files as if picked again.
     func takeBack(_ message: LinkMessage, in conversation: some HubConversation) throws -> (text: String, files: [OutgoingFile]) {
-        guard let kept = unsent[message.id], hasFailed(message) else { throw LinkError("The message is being sent.") }
+        try refreshUnsent()
+        guard let kept = unsent[message.id], kept.outgoing.conversationID == conversation.conversationID, hasFailed(message) else {
+            throw LinkError("The message is being sent.")
+        }
         let staging = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         var takenBack = false
         defer { if !takenBack { try? FileManager.default.removeItem(at: staging) } }
@@ -1566,6 +1569,7 @@ final class ChatsCacheFile: @unchecked Sendable {
 
     /// Removes a message that did not go through, and the copies of its files kept to send it.
     func delete(_ message: LinkMessage, in conversation: some HubConversation) throws {
+        try refreshUnsent()
         guard hasFailed(message), let kept = unsent[message.id], kept.outgoing.conversationID == conversation.conversationID else { return }
         var remaining = unsent
         remaining[message.id] = nil
@@ -1579,6 +1583,31 @@ final class ChatsCacheFile: @unchecked Sendable {
         }
         setMessages(conversations[conversation.conversationID]?.filter { $0.id != message.id }, of: conversation.conversationID)
         saveCache()
+    }
+
+    /// All writers run on the main actor. Read the latest outbox before changing it, including after a Hub request.
+    private func refreshUnsent() throws {
+        let saved = try readUnsent()
+        guard saved != unsent else { return }
+        unsent = saved
+        for entry in saved.values { showIfMissing(entry) }
+    }
+
+    private func showIfMissing(_ entry: UnsentMessage) {
+        let outgoing = entry.outgoing
+        guard let createdAt = entry.createdAt,
+              conversations[outgoing.conversationID]?.contains(where: { $0.id == outgoing.id }) != true else { return }
+        let message = LinkMessage(id: outgoing.id, conversationID: outgoing.conversationID, author: .you, body: outgoing.body,
+                                  createdAt: createdAt, delivered: false, attachments: entry.attachments, task: entry.task)
+        merge([message], into: outgoing.conversationID)
+    }
+
+    private func readUnsent() throws -> [UUID: UnsentMessage] {
+        do {
+            return try JSONDecoder().decode([UUID: UnsentMessage].self, from: Data(contentsOf: unsentURL))
+        } catch CocoaError.fileReadNoSuchFile {
+            return [:]
+        }
     }
 
     private func saveUnsent(_ messages: [UUID: UnsentMessage]) throws {
@@ -1610,25 +1639,49 @@ final class ChatsCacheFile: @unchecked Sendable {
     /// Drops the least recently shown files past the limit; the Hub still has them, so they come down
     /// again if shown. Files of messages not yet sent are the only copies: they stay, and stay in the
     /// phone's backups, which every other file is left out of, including those kept by earlier versions.
-    func dropOldFiles(over limit: Int = HubChats.keptFilesLimit) {
-        forgetCards(of: Self.dropOldFiles(in: filesFolder, keeping: unsentFileIDs, over: limit))
+    @discardableResult func dropOldFiles(over limit: Int = HubChats.keptFilesLimit) -> Task<Void, Never> {
+        let files = filesFolder
+        return Task {
+            let folders = await Task.detached(priority: .utility) { Self.measureFolders(in: files) }.value
+            trimMeasuredFolders(folders, over: limit)
+        }
     }
 
-    /// The folders of the files of messages not yet sent.
-    private var unsentFileIDs: Set<String> { Set(unsent.values.flatMap { $0.attachments.map(\.id.uuidString) }) }
-
-    /// Touches nothing of the chats, so it runs off the main thread. Returns the folders dropped.
-    nonisolated private static func dropOldFiles(in filesFolder: URL, keeping unsentIDs: Set<String>, over limit: Int) -> [URL] {
-        let keys: [URLResourceKey] = [.contentModificationDateKey, .fileSizeKey]
-        let folders = ((try? FileManager.default.contentsOfDirectory(at: filesFolder, includingPropertiesForKeys: keys)) ?? []).map { folder in
-            let size = (FileManager.default.enumerator(at: folder, includingPropertiesForKeys: keys)?.allObjects as? [URL] ?? [])
-                .reduce(0) { $0 + ((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
-            let used = (try? folder.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-            let keep = unsentIDs.contains(folder.lastPathComponent)
-            if !keep { leaveOutOfBackups(folder) }
-            return (url: folder, size: Int64(size), used: used, keep: keep)
+    func trimMeasuredFolders(_ folders: [(url: URL, size: Int64)], over limit: Int) {
+        guard !folders.isEmpty else { return }
+        // Queueing and deletion run on the main actor. Consult the current journal here as another
+        // chat model can share it, then finish without yielding between checking ownership and eviction.
+        let saved = (try? readUnsent()).map(Self.fileIDs)
+        let pending = unsentFileIDs
+        let candidates = folders.compactMap { folder -> (url: URL, size: Int64, used: Date, keep: Bool)? in
+            // Folders can be removed or opened again while the scan is away.
+            var url = folder.url
+            url.removeAllCachedResourceValues()
+            guard let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .isExcludedFromBackupKey]),
+                  let used = values.contentModificationDate else { return nil }
+            let name = url.lastPathComponent
+            // Only the bare attachment-ID folders can hold outgoing files. Keep those if the journal is unreadable.
+            let keep = pending.contains(name) || (saved?.contains(name) ?? (UUID(uuidString: name) != nil))
+            if values.isExcludedFromBackup != !keep { setBackupExclusion(!keep, for: url) }
+            return (url, folder.size, used, keep)
         }
-        return HubPairing.trimCachedFiles(folders, over: Int64(limit))
+        forgetCards(of: HubPairing.trimCachedFiles(candidates, over: Int64(limit)))
+    }
+
+    private static func fileIDs(in messages: [UUID: UnsentMessage]) -> Set<String> {
+        Set(messages.values.flatMap { $0.attachments.map(\.id.uuidString) })
+    }
+
+    private var unsentFileIDs: Set<String> { Self.fileIDs(in: unsent) }
+
+    nonisolated private static func measureFolders(in filesFolder: URL) -> [(url: URL, size: Int64)] {
+        let keys: [URLResourceKey] = [.fileSizeKey]
+        let folders = (try? FileManager.default.contentsOfDirectory(at: filesFolder, includingPropertiesForKeys: [])) ?? []
+        return folders.map { folder in
+            let size = (FileManager.default.enumerator(at: folder, includingPropertiesForKeys: keys)?.allObjects as? [URL] ?? [])
+                .reduce(Int64(0)) { $0 + Int64((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
+            return (folder, size)
+        }
     }
 
     private func forgetCards(of folders: [URL]) {
@@ -1721,13 +1774,13 @@ final class ChatsCacheFile: @unchecked Sendable {
     }
 
     /// A copy the Hub has stays out of the phone's backups; restored, it downloads again when shown.
-    private func leaveOutOfBackups(_ folder: URL) { Self.leaveOutOfBackups(folder) }
+    private func leaveOutOfBackups(_ folder: URL) { setBackupExclusion(true, for: folder) }
 
-    nonisolated private static func leaveOutOfBackups(_ folder: URL) {
-        var folder = folder
+    private func setBackupExclusion(_ excluded: Bool, for folder: URL) {
+        var url = folder
         var values = URLResourceValues()
-        values.isExcludedFromBackup = true
-        try? folder.setResourceValues(values)
+        values.isExcludedFromBackup = excluded
+        try? url.setResourceValues(values)
     }
 
     /// Notes a file as just shown, so it is among the last to go past the limit.
