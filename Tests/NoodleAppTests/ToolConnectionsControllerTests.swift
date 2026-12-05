@@ -208,6 +208,27 @@ import XCTest
         XCTAssertNil(f.controller.errorMessage)
     }
 
+    func testCleanupUsesTheSavedRegistryWhenAnotherHostHasFinishedARemoval() async throws {
+        let f = try fixture(), removed = try f.account(), kept = try f.account(name: "Keep")
+        try f.controller.save(removed)
+        let keychain = RefusingControllerCredentials()
+        let service = ToolConnectionService(credentials: keychain, oauth: MCPOAuth(), httpConfiguration: { .ephemeral })
+        let store = ToolConnections(root: f.root, service: service)
+        // The other host adds a connection, then commits only the first of two scheduled removals.
+        try f.controller.save(kept)
+        let url = f.root.appendingPathComponent("MCP/removed-sign-ins.json")
+        try DeletionJournal<UUID>(url: url).schedule([removed.id, kept.id])
+        var disk = try ToolConnectionRegistry.load(root: f.root)
+        disk.remove(removed.id)
+        try disk.save(root: f.root)
+        let checked = expectation(description: "Startup checked sign-ins after draining pending removals")
+        store.onActivity = { id, _, _ in if id == removed.id { checked.fulfill() } }
+        store.start()
+        await fulfillment(of: [checked], timeout: 5)
+        XCTAssertEqual(keychain.removed, [removed.id])
+        XCTAssertTrue(DeletionJournal<UUID>(url: url).scheduled.isEmpty)
+    }
+
     func testASignInThatFailsToDeleteIsDeletedWhenNoodleNextStarts() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("noodle-mcp-deletions-\(UUID())").resolvingSymlinksInPath()
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }

@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Removing a tool connection preserves other pending sign-in deletions. Cleanup checks which connections are still saved before deleting credentials.
 - When a bot restarts, it is notified of wakes that fired before it could read them.
 - A damaged item in the Share queue no longer blocks delivery of other items.
 - The Activity window’s scrollbar thumb has fully rounded ends.
