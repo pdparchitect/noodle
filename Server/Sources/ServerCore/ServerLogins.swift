@@ -47,23 +47,21 @@ public struct ServerLogins: Sendable {
     }
 
     /// What a login's harness says of it: whether it works, whose it is and, where the harness says, how much of its
-    /// subscription is used. Asked as Noodle on the Mac asks, through the shared checks; where the harness cannot be
-    /// asked, signed in means its login is there.
+    /// subscription is used. A failed probe leaves sign-in unknown until the harness can answer.
     public struct Reading: Sendable {
-        public var signedIn: Bool
+        public var signedIn: Bool?
         public var account: String?
         public var usage: SubscriptionUsage?
     }
 
     @MainActor public func status(_ login: HarnessProfile) async -> Reading {
-        let fallback = Reading(signedIn: isSignedIn(login))
-        guard let program = configuration.harnesses[login.provider], [.claudeCode, .codex].contains(login.provider) else { return fallback }
         // No login to copy is no login, whatever files are left.
         guard let copy = HarnessLoginInspection(provider: login.provider, loginHome: profiles.loginHome(login),
                                                storageRoot: profiles.directory.deletingLastPathComponent()) else {
             return Reading(signedIn: false)
         }
         defer { copy.discard() }
+        guard let program = configuration.harnesses[login.provider] else { return Reading() }
         let environment = environment(login).merging(copy.environment) { _, copy in copy }
         switch login.provider {
         case .claudeCode:
@@ -74,16 +72,16 @@ public struct ServerLogins: Sendable {
                     answer.resume(returning: status.map { Reading(signedIn: $0.loggedIn, account: $0.email) })
                 }.start()
             }
-            return read ?? fallback
+            return read ?? Reading()
         case .codex:
             let setup = CodexSetupProvider(codexHome: copy.account, environment: environment)
             var name: String?, usage: SubscriptionUsage?
             setup.onAccount = { name = $0 }
             setup.onUsage = { usage = $0 }
-            guard let status = try? await setup.status(for: HarnessInstallation(provider: .codex, executablePath: program)) else { return fallback }
+            guard let status = try? await setup.status(for: HarnessInstallation(provider: .codex, executablePath: program)) else { return Reading() }
             return Reading(signedIn: status == .authenticated, account: name, usage: usage)
         default:
-            return fallback
+            return Reading()
         }
     }
 

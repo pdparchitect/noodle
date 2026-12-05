@@ -93,6 +93,31 @@ import XCTest
         XCTAssertEqual(controller.errors[kept.id], "current error")
     }
 
+    func testFailedProfileCheckStopsShowingSignedInUntilConfirmedAgain() async throws {
+        let first = ProfileAccountReply(), retry = ProfileAccountReply()
+        let recovered = ProfileAccountReply(), refresh = ProfileAccountReply()
+        let (controller, profile) = try fixture([first, retry, recovered, refresh])
+        first.answer.resolve(.success(.authenticated))
+        await controller.refresh(installation)
+        XCTAssertEqual(controller.authentication[profile.id], .authenticated)
+
+        retry.answer.resolve(.failure(HarnessSetupError("host unavailable")))
+        let result = await controller.signedIn(profile.id, installation: installation)
+        XCTAssertNil(result)
+        XCTAssertNil(controller.authentication[profile.id])
+        XCTAssertEqual(controller.errors[profile.id], "host unavailable")
+
+        recovered.answer.resolve(.success(.authenticated))
+        await controller.refresh(installation)
+        XCTAssertEqual(controller.authentication[profile.id], .authenticated)
+        XCTAssertNil(controller.errors[profile.id])
+
+        refresh.answer.resolve(.failure(HarnessSetupError("status unavailable")))
+        await controller.refresh(installation)
+        XCTAssertNil(controller.authentication[profile.id])
+        XCTAssertEqual(controller.errors[profile.id], "status unavailable")
+    }
+
     func testLosingInstallationClearsConfirmedAccountAndDeletingProfileClearsExistingError() async throws {
         let signedIn = ProfileAccountReply(), failed = ProfileAccountReply()
         let (controller, profile) = try fixture([signedIn, failed])

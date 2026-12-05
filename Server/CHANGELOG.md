@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- When Claude Code or Codex cannot report its sign-in status, `noodlectl harness` shows that the status is unavailable and bots waiting for sign-in stay paused.
 - A bot waiting for a missing harness profile now stays paused even when the default account is signed in. Incomplete login names in plans and sign-in commands report an error.
 - On Linux and macOS, starting or stopping Noodle Server preserves other files at the control socket path. Starting a second server leaves the first one reachable.
 - JSON attachments keep their original contents when sent or downloaded. Files with the same attachment ID in different conversations open the correct copy.

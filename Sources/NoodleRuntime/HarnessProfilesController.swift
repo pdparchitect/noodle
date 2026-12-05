@@ -107,7 +107,7 @@ public final class HarnessProfilesController {
         operations[id] = (token, task)
     }
 
-    private func record(_ id: UUID, _ status: HarnessAuthenticationStatus) {
+    private func record(_ id: UUID, _ status: HarnessAuthenticationStatus?) {
         authentication[id] = status
         let reported = reportedAccounts.removeValue(forKey: id)
         accounts[id] = status == .authenticated ? reported ?? accounts[id] : nil
@@ -124,11 +124,7 @@ public final class HarnessProfilesController {
         }
         for profile in candidates where statusChecks[profile.id] == token {
             do { _ = try await check(profile, installation: installation, token: token) }
-            catch is CancellationError { return }
-            catch {
-                guard !Task.isCancelled, statusChecks[profile.id] == token, self.profile(profile.id) != nil else { continue }
-                errors[profile.id] = error.localizedDescription
-            }
+            catch { return } // A cancelled refresh leaves the last completed check alone.
         }
     }
 
@@ -148,13 +144,20 @@ public final class HarnessProfilesController {
         let id = profile.id
         try Task.checkCancellation()
         guard installation.isAvailable, let provider = setupProvider(for: profile, token: token) else {
-            authentication[id] = nil
-            accounts[id] = nil
-            reportedAccounts[id] = nil
+            record(id, nil)
             terminalSignIns[id] = nil
             return nil
         }
-        let status = try await provider.status(for: installation)
+        let status: HarnessAuthenticationStatus
+        do { status = try await provider.status(for: installation) }
+        catch is CancellationError { throw CancellationError() }
+        catch {
+            try Task.checkCancellation()
+            guard statusChecks[id] == token, self.profile(id) != nil else { return nil }
+            record(id, nil)
+            errors[id] = error.localizedDescription
+            return nil
+        }
         try Task.checkCancellation()
         guard statusChecks[id] == token, self.profile(id) != nil else { return nil }
         record(id, status)

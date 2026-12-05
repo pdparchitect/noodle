@@ -1,5 +1,6 @@
 #if os(Linux) || os(macOS)
 import Foundation
+import HubLink
 import NoodleCore
 @testable import ServerCore
 import XCTest
@@ -46,7 +47,7 @@ import XCTest
             try Data(text.utf8).write(to: home.appendingPathComponent(name))
         }
         let expired = await logins.status(claudeLogin)
-        XCTAssertFalse(expired.signedIn)
+        XCTAssertEqual(expired.signedIn, false)
         XCTAssertNil(expired.account)
         let repository = WorkspaceRepository(rootURL: configuration.data)
         let workspace = repository.directory(for: try repository.createAgent(named: "Diego").agent)
@@ -55,7 +56,7 @@ import XCTest
             Data(#"{"claudeAiOauth":{"accessToken":"renewed","refreshToken":"next","expiresAt":4102444800000}}"#.utf8)
         })
         let claudeStatus = await logins.status(claudeLogin)
-        XCTAssertTrue(claudeStatus.signedIn)
+        XCTAssertEqual(claudeStatus.signedIn, true)
         XCTAssertEqual(claudeStatus.account, "ada@example.com")
 
         let codexStatus = await logins.status(codexLogin)
@@ -73,10 +74,44 @@ import XCTest
         let login = try logins.login(.claudeCode, profile: nil)
         let home = logins.profiles.accountHome(login)
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
-        try Data("{}".utf8).write(to: home.appendingPathComponent(".credentials.json"))  // expired, or revoked
+        try Data(#"{"claudeAiOauth":{"accessToken":"revoked","expiresAt":4102444800000}}"#.utf8)
+            .write(to: home.appendingPathComponent(".credentials.json"))
         let status = await logins.status(login)
         XCTAssertEqual(status.signedIn, false)
         XCTAssertNil(status.account)
+    }
+
+    func testFailedClaudeProbeReportsUnknownWithoutPromptingForSignIn() async throws {
+        addTeardownBlock { [root] in try? FileManager.default.removeItem(at: root) }
+        let response = root.appendingPathComponent("status.json")
+        let claude = try program("claude", "#!/bin/sh\nexec /bin/cat '\(response.path)'\n")
+        let config = try ServerConfiguration(yaml: "data: \(root.path)/data\nharnesses:\n  claude-code: \(claude)\n")
+        let hub = try ServerHub(configuration: config, listen: { _, _, _, _ in throw LinkError("not listening") })
+        let bot = try hub.repository.createAgent(named: "Diego", harnessIdentifier: "claude-code").agent
+        let check = try XCTUnwrap(hub.runtime.checkSignIn)
+        let logins = ServerLogins(configuration: config, profiles: hub.repository.harnessProfiles)
+        let login = try logins.login(.claudeCode, profile: nil)
+        try Data(#"{"claudeAiOauth":{"accessToken":"saved","expiresAt":4102444800000}}"#.utf8)
+            .write(to: logins.profiles.accountHome(login).appendingPathComponent(".credentials.json"))
+        try Data(#"{"loggedIn":true}"#.utf8).write(to: response)
+        let verified = await check(bot)
+        XCTAssertEqual(verified, true)
+        try hub.repository.updateAgentHarnessProfile(bot, profile: UUID())
+        let missingProfile = await check(bot)
+        XCTAssertEqual(missingProfile, false, "A missing named profile cannot borrow the verified default login")
+        try hub.repository.updateAgentHarnessProfile(bot, profile: nil)
+        try Data("unreadable response".utf8).write(to: response)
+        let unknown = await check(bot)
+        XCTAssertNil(unknown)
+        let listed = try await ServerHarnesses.statuses(configuration: config, logins: logins, returns: nil)
+        XCTAssertEqual(ServerHarnesses.text(listed), "claude-code  sign-in status unavailable")
+        let record = try XCTUnwrap(listed.first)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(record)) as? [String: Any])
+        XCTAssertEqual(json["signedIn"] as? Bool, false)
+        XCTAssertEqual(json["statusUnavailable"] as? Bool, true)
+        try Data(#"{"loggedIn":false}"#.utf8).write(to: response)
+        let refused = await check(bot)
+        XCTAssertEqual(refused, false)
     }
 
     /// Asking Claude Code about a login never lets it change the login: it may renew or sign out what it runs on, and
