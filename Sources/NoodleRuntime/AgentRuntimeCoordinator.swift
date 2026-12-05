@@ -365,6 +365,8 @@ public final class AgentRuntimeCoordinator {
     @ObservationIgnored private var heartbeatScheduler: AgentHeartbeatScheduler
     /// Each bot's soonest scheduled wake, read from its package when it starts or Messenger changes it.
     @ObservationIgnored private var wakeDates: [UUID: Date] = [:]
+    /// A failed startup read still needs to recover notes the previous process left unread.
+    @ObservationIgnored private var unreadWakeChecks: Set<UUID> = []
     /// Wakes taken from storage whose turn could not start, because the bot became busy meanwhile.
     @ObservationIgnored private var owedWakes: Set<UUID> = []
     /// Wake storage is read and written off the main thread, one change per bot at a time.
@@ -810,8 +812,14 @@ public final class AgentRuntimeCoordinator {
     }
 
     public func refreshWakes(for agentID: UUID, repository: WorkspaceRepository) {
-        changeWakes(of: agentID) { _ in
-            await Task.detached { repository.nextWakeDate(agentID: agentID) }.value
+        changeWakes(of: agentID) { coordinator in
+            let schedule = await Task.detached { try? repository.readWakeSchedule(agentID: agentID) }.value
+            guard !Task.isCancelled else { return nil }
+            guard let schedule else { return coordinator.now().addingTimeInterval(60) }
+            if coordinator.unreadWakeChecks.remove(agentID) != nil, schedule.hasUnread {
+                coordinator.owedWakes.insert(agentID)
+            }
+            return schedule.next
         }
     }
 
@@ -839,6 +847,10 @@ public final class AgentRuntimeCoordinator {
         for (id, due) in wakeDates where due <= date {
             guard let process = processes[id], process.canReceiveHeartbeat else { continue }
             wakeDates[id] = nil
+            if unreadWakeChecks.contains(id) {
+                refreshWakes(for: id, repository: repository)
+                continue
+            }
             // The bot reads all due notes together, including any left unread before it restarted.
             let alreadyOwed = owedWakes.remove(id) != nil
             changeWakes(of: id) { coordinator in
@@ -1195,11 +1207,8 @@ public final class AgentRuntimeCoordinator {
                 detail: "Could not prepare the bot's workspace. Check its managed skill directories before retrying.")
             return
         }
-        changeWakes(of: agent.id) { coordinator in
-            let schedule = await Task.detached { repository.wakeSchedule(agentID: agent.id) }.value
-            if schedule.hasUnread, !Task.isCancelled { coordinator.owedWakes.insert(agent.id) }
-            return schedule.next
-        }
+        unreadWakeChecks.insert(agent.id)
+        refreshWakes(for: agent.id, repository: repository)
         guard let installation = installation(for: agent),
               let executablePath = installation.executablePath else {
             snapshots[agent.id] = AgentRuntimeSnapshot(
@@ -1652,6 +1661,7 @@ public final class AgentRuntimeCoordinator {
         lastActiveDates.removeValue(forKey: agentID)
         saveLastActiveDates()
         wakeDates.removeValue(forKey: agentID)
+        unreadWakeChecks.remove(agentID)
         owedWakes.remove(agentID)
         wakeTasks.removeValue(forKey: agentID)?.cancel()
     }

@@ -70,6 +70,21 @@ struct ChatsCache: Codable, Sendable {
     var read: [UUID: Int]
     var start: [UUID: Int]?
 
+    /// Apply only this window's edits to the shared copy. Messages and their paging positions belong together.
+    func applyingChanges(since previous: ChatsCache, to latest: ChatsCache) -> ChatsCache {
+        var result = latest
+        if agents != previous.agents { result.agents = agents }
+        if groups != previous.groups { result.groups = groups }
+        for id in Set(previous.conversations.keys).union(conversations.keys)
+        where previous.conversations[id] != conversations[id] || previous.read[id] != read[id] || previous.start?[id] != start?[id] {
+            result.conversations[id] = conversations[id]
+            result.read[id] = read[id]
+            if result.start == nil { result.start = [:] }
+            result.start?[id] = start?[id]
+        }
+        return result
+    }
+
     /// The messages kept of each conversation; earlier ones load again as the person scrolls back.
     static let keptMessages = 200
 
@@ -94,12 +109,11 @@ final class ChatsCacheFile: @unchecked Sendable {
     static let delay: TimeInterval = 2
     let url: URL
     private let queue = DispatchQueue(label: "Noodle chats cache", qos: .utility)
-    /// Guards the three below, which the main thread sets and the queue takes.
-    private let lock = NSLock()
     private var waiting: ChatsCache?
     private var scheduled = false
-    /// What `preload` read, until taken; nil when not read.
     private var preloaded: ChatsCache??
+    private var lastWriter: UUID?
+    private var hasMultipleWriters = false
 
     private init(url: URL) { self.url = url }
 
@@ -119,9 +133,8 @@ final class ChatsCacheFile: @unchecked Sendable {
     /// Starts reading at once, off the main thread, so the chats are ready by the time the list asks for them.
     func preload() {
         queue.async { [self] in
-            guard lock.withLock({ preloaded == nil && waiting == nil }) else { return }
-            let read = Self.read(url)
-            lock.withLock { if preloaded == nil && waiting == nil { preloaded = .some(read) } }
+            guard preloaded == nil, waiting == nil else { return }
+            preloaded = .some(Self.read(url))
         }
     }
 
@@ -129,23 +142,26 @@ final class ChatsCacheFile: @unchecked Sendable {
     func load() -> ChatsCache? {
         queue.sync {
             writeWaiting()
-            let taken = lock.withLock { () -> ChatsCache?? in
-                defer { preloaded = nil }
-                return preloaded
-            }
-            if let taken { return taken }
+            defer { preloaded = nil }
+            if let preloaded { return preloaded }
             return Self.read(url)
         }
     }
 
-    func save(_ chats: ChatsCache) {
-        let schedules = lock.withLock { () -> Bool in
-            waiting = chats
+    func save(_ chats: ChatsCache, since previous: ChatsCache? = nil, writer: UUID? = nil) {
+        queue.async { [self] in
+            if let lastWriter, lastWriter != writer { hasMultipleWriters = true }
+            lastWriter = writer
+            if hasMultipleWriters, let previous, let latest = waiting ?? Self.read(url) {
+                waiting = chats.applyingChanges(since: previous, to: latest)
+            } else {
+                waiting = chats
+            }
             preloaded = nil
-            defer { scheduled = true }
-            return !scheduled
+            guard !scheduled else { return }
+            scheduled = true
+            queue.asyncAfter(deadline: .now() + Self.delay) { [self] in writeWaiting() }
         }
-        if schedules { queue.asyncAfter(deadline: .now() + Self.delay) { [self] in writeWaiting() } }
     }
 
     /// Writes a copy still waiting now, as when the app goes to the background.
@@ -155,16 +171,11 @@ final class ChatsCacheFile: @unchecked Sendable {
 
     /// On the queue.
     private func writeWaiting() {
-        let chats = lock.withLock { () -> ChatsCache? in
-            defer {
-                waiting = nil
-                scheduled = false
-            }
-            return waiting
-        }
-        guard let chats else { return }
+        guard let chats = waiting else { return }
+        waiting = nil
+        scheduled = false
         try? JSONEncoder().encode(chats.trimmed()).write(to: url, options: .atomic)
-        lock.withLock { preloaded = nil }
+        preloaded = nil
     }
 
     private static func read(_ url: URL) -> ChatsCache? {
@@ -232,6 +243,9 @@ final class ChatsCacheFile: @unchecked Sendable {
     /// The last sync, shown at launch while the Hub is asked again.
     @ObservationIgnored private let cacheFile: ChatsCacheFile
 
+    @ObservationIgnored private let cacheWriter = UUID()
+    @ObservationIgnored private var previousCache = ChatsCache(agents: [], groups: [], conversations: [:], read: [:])
+
     /// Voice calls with this Hub's bots, which the Hub runs.
     @ObservationIgnored private(set) lazy var calls = PhoneCalls(open: { [pairing] start in
         try await pairing.channel(.startCall(start))
@@ -274,6 +288,7 @@ final class ChatsCacheFile: @unchecked Sendable {
         drafts = (try? JSONDecoder().decode([UUID: String].self, from: Data(contentsOf: draftsURL))) ?? [:]
         fetchedBackgrounds = Set((try? FileManager.default.contentsOfDirectory(atPath: backgroundsFolder.path)) ?? [])
         if let cache = cacheFile.load() {
+            previousCache = cache
             agents = cache.agents
             groups = cache.groups ?? []
             conversations = cache.conversations
@@ -611,7 +626,7 @@ final class ChatsCacheFile: @unchecked Sendable {
         let messages = messages(of: conversation)
         guard let latest = messages.last?.createdAt, (seen?[conversation.conversationID] ?? .distantPast) < latest else { return }
         seen = (seen ?? [:]).merging([conversation.conversationID: latest]) { $1 }
-        saveSeen()
+        saveSeen(updating: conversation.conversationID)
         // Off the icon at once, connected or not.
         AppBadge.read(conversation.conversationID, in: pairing.directory)
         let hubs = pairing.directory.deletingLastPathComponent()
@@ -636,12 +651,20 @@ final class ChatsCacheFile: @unchecked Sendable {
         guard var seen, (seen[conversationID] ?? .distantPast) < upTo else { return }
         seen[conversationID] = upTo
         self.seen = seen
-        saveSeen()
+        saveSeen(updating: conversationID)
     }
 
-    private func saveSeen() {
+    private func saveSeen(updating id: UUID? = nil) {
         guard let seen else { return }
-        try? JSONEncoder().encode(seen).write(to: seenURL, options: .atomic)
+        var saved = (try? JSONDecoder().decode([UUID: Date].self, from: Data(contentsOf: seenURL))) ?? seen
+        if let id {
+            if let mark = seen[id] { saved[id] = max(saved[id] ?? .distantPast, mark) }
+            else { saved[id] = nil }
+        } else {
+            saved.merge(seen, uniquingKeysWith: max)
+        }
+        self.seen = saved
+        try? JSONEncoder().encode(saved).write(to: seenURL, options: .atomic)
     }
 
     /// Starts reading a Hub's last sync off the main thread as the app launches, before its chats are made.
@@ -654,7 +677,9 @@ final class ChatsCacheFile: @unchecked Sendable {
 
     /// Cheap enough for every change: the file is written a moment later, once for a burst, off the main thread.
     private func saveCache() {
-        cacheFile.save(ChatsCache(agents: agents, groups: groups, conversations: conversations, read: read, start: start))
+        let snapshot = ChatsCache(agents: agents, groups: groups, conversations: conversations, read: read, start: start)
+        cacheFile.save(snapshot, since: previousCache, writer: cacheWriter)
+        previousCache = snapshot
         let targets = shareTargets
         guard targets != savedShareTargets else { return }
         ShareTargets.save(targets, in: pairing.directory)
@@ -922,7 +947,7 @@ final class ChatsCacheFile: @unchecked Sendable {
         setMessages(nil, of: conversation.conversationID)
         read[conversation.conversationID] = nil
         linkPreviews.forget(conversation.conversationID)
-        if seen?.removeValue(forKey: conversation.conversationID) != nil { saveSeen() }
+        if seen?.removeValue(forKey: conversation.conversationID) != nil { saveSeen(updating: conversation.conversationID) }
         if pinned.remove(conversation.id) != nil { savePins() }
     }
 

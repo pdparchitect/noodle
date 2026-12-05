@@ -233,7 +233,11 @@ extension WorkspaceRepository {
 
     /// Reading the schedule leaves fired notes available for Messenger to collect.
     public func wakeSchedule(agentID: UUID) -> (next: Date?, hasUnread: Bool) {
-        guard let state = try? readWakes(agentID: agentID) else { return (nil, false) }
+        (try? readWakeSchedule(agentID: agentID)) ?? (nil, false)
+    }
+
+    public func readWakeSchedule(agentID: UUID) throws -> (next: Date?, hasUnread: Bool) {
+        let state = try readWakes(agentID: agentID)
         return (state.pending.first?.dueAt, !state.due.isEmpty)
     }
 

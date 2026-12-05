@@ -163,6 +163,55 @@ import XCTest
         XCTAssertEqual(process.wakes, 2)
     }
 
+    func testStartingWithAnUnreadableScheduleRetriesWithoutAnotherRefresh() async throws {
+        let f = try fixture(), agent = try f.agent()
+        let wake = try f.repository.scheduleWake(agentID: agent.id, every: "0 * * * *", note: "Check again", now: f.clock.date)
+        let file = f.repository.storage(for: agent.id).package.appendingPathComponent("wakes.json")
+        let saved = try Data(contentsOf: file)
+        try Data("temporarily unreadable".utf8).write(to: file, options: .atomic)
+        f.clock.date = wake.dueAt
+        let process = try f.start(agent)
+        await f.runtime.settleWakes()
+        process.canReceiveHeartbeat = true
+        XCTAssertEqual(process.wakes, 0)
+        try saved.write(to: file, options: .atomic)
+
+        f.clock.date += 60
+        for _ in 0..<2 {
+            f.runtime.checkWakes(repository: f.repository)
+            await f.runtime.settleWakes()
+        }
+        XCTAssertEqual(process.wakes, 1)
+        let listed = try f.repository.listWakes(agentID: agent.id)
+        XCTAssertEqual(listed.due, [wake])
+        XCTAssertEqual(listed.pending.map(\.id), [wake.id])
+        XCTAssertGreaterThan(try XCTUnwrap(listed.pending.first?.dueAt), f.clock.date)
+    }
+
+    func testStartupRetryFindsAnUnreadNoteWithoutAPendingDeadline() async throws {
+        let f = try fixture(), agent = try f.agent()
+        try f.repository.deliverWake(agentID: agent.id, note: "Still unread", at: f.clock.date)
+        let file = f.repository.storage(for: agent.id).package.appendingPathComponent("wakes.json")
+        let saved = try Data(contentsOf: file)
+        try Data("incomplete".utf8).write(to: file, options: .atomic)
+        let process = try f.start(agent)
+        await f.runtime.settleWakes()
+        process.canReceiveHeartbeat = true
+        f.clock.date += 60
+        f.runtime.checkWakes(repository: f.repository)
+        await f.runtime.settleWakes()
+        XCTAssertEqual(process.wakes, 0)
+
+        try saved.write(to: file, options: .atomic)
+        f.clock.date += 60
+        for _ in 0..<3 {
+            f.runtime.checkWakes(repository: f.repository)
+            await f.runtime.settleWakes()
+        }
+        XCTAssertEqual(process.wakes, 1)
+        XCTAssertEqual(try f.repository.listWakes(agentID: agent.id).due.map(\.note), ["Still unread"])
+    }
+
     func testRetryAfterStorageFailureHonoursCancellationAndTheNextDeadline() async throws {
         let f = try fixture(), agent = try f.agent(), process = try f.start(agent)
         let start = f.clock.date

@@ -124,6 +124,67 @@ import Darwin
         XCTAssertTrue(invitation.endpoints.isEmpty, "No addresses before the listener starts")
     }
 
+    func testInviteCommandOnlyCreatesAPictureForAKnownPerson() async throws {
+        let picture = root.appendingPathComponent("person.png")
+        let socket = root.appendingPathComponent("noodled.sock")
+        func issue(to person: String) async -> Int32 {
+            await Task.detached {
+                ServerInviteCommand.run([person, "--png", picture.path], socket: socket, command: "noodlectl user")
+            }.value
+        }
+        let missing = await issue(to: "Nobody")
+        XCTAssertNotEqual(missing, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: picture.path))
+        let issued = await issue(to: "Ada")
+        XCTAssertEqual(issued, 0)
+        XCTAssertTrue(try Data(contentsOf: picture).starts(with: [137, 80, 78, 71, 13, 10, 26, 10]))
+    }
+
+    func testInviteCommandWritesTheAdvertisedPictureAndReportsOutputErrors() async throws {
+        let config = root.appendingPathComponent("config.yaml")
+        try Data("data: \(root.path)\nsocket: \(root.path)/noodled.sock\n".utf8).write(to: config)
+        #if os(macOS)
+        let tool = Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appendingPathComponent("noodlectl")
+        #elseif os(Windows)
+        let tool = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent().appendingPathComponent("noodlectl.exe")
+        #else
+        let tool = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent().appendingPathComponent("noodlectl")
+        #endif
+        func inviteCommand(_ options: [String]) async throws -> (Int32, Data, Data) {
+            try await Task.detached {
+                let process = Process(), output = Pipe(), errors = Pipe()
+                process.executableURL = tool
+                process.arguments = ["--config", config.path, "--json", "user", "invite", "Ada", "--png"] + options
+                process.standardOutput = output
+                process.standardError = errors
+                try process.run()
+                process.waitUntilExit()
+                return (process.terminationStatus, output.fileHandleForReading.readDataToEndOfFile(),
+                        errors.fileHandleForReading.readDataToEndOfFile())
+            }.value
+        }
+        let picture = root.appendingPathComponent("invite.png")
+        let (status, data, errors) = try await inviteCommand([picture.path])
+        XCTAssertEqual(status, 0, String(decoding: errors, as: UTF8.self))
+        let document = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let link = try XCTUnwrap(document["link"] as? String)
+        XCTAssertEqual(try LinkInvitation(text: link).userName, "Ada")
+        XCTAssertEqual(document["picture"] as? String, picture.path)
+        XCTAssertEqual(try Data(contentsOf: picture), try InvitationCode(link: link).png())
+        #if !os(Windows)
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: picture.path)[.posixPermissions] as? Int, 0o600)
+        #endif
+        for (options, expectedStatus, code) in [([], Int32(64), "invalid"), ([root.path], 1, "refused")] {
+            let (status, output, error) = try await inviteCommand(options)
+            XCTAssertEqual(status, expectedStatus)
+            XCTAssertTrue(output.isEmpty)
+            // The Swift runtime can write startup diagnostics to stderr before noodlectl runs.
+            let start = try XCTUnwrap(error.firstIndex(of: UInt8(ascii: "{")), String(decoding: error, as: UTF8.self))
+            let failure = try XCTUnwrap(JSONSerialization.jsonObject(with: error[start...]) as? [String: Any])
+            XCTAssertEqual(failure["code"] as? String, code)
+        }
+    }
+
     func testOnlyTheServersOwnAccountCanAsk() throws {
         #if os(Windows)
         // A named pipe there, which only this account, SYSTEM and Administrators may open.

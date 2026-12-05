@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- Bots retry overdue wakes when their saved schedule becomes readable again, including recurring follow-ups.
+- Bots retry overdue wakes when their saved schedule becomes readable again, including when the first read after a restart fails. Recurring follow-ups keep their next deadline.
 - Retrying a failed switch between harnesses preserves unfinished work. A restarted bot can check its login while the previous runtime is still waiting for a reply.
 - When Claude Code or Codex cannot report its sign-in status, `noodlectl harness` shows that the status is unavailable and bots waiting for sign-in stay paused.
 - A bot waiting for a missing harness profile now stays paused even when the default account is signed in. Incomplete login names in plans and sign-in commands report an error.

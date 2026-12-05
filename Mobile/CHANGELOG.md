@@ -8,6 +8,7 @@
 
 ### Fixed
 
+- Mobile keeps updates and read positions from different chat windows when conversations reopen offline.
 - Deleting a queued message in another window while its attachment uploads now stops the message from being sent. A message already received by the Hub stays visible.
 - Mobile cache cleanup keeps unsent files available and included in backups.
 - Queued mobile messages stay available after a restart or changes in another chat window. If the saved outbox is unreadable, a new send leaves it intact.
@@ -18,6 +19,7 @@
 
 ### What to Test
 
+- Read new replies in two different chats in separate windows, then reopen offline. Check that both replies are visible and both chats stay read.
 - Open the same chat in two windows. While one uploads a queued attachment, delete the message in the other. Reopen the chat and check that the message stays gone.
 - On a fresh install, open a Hub with a task waiting on you and an open task. Only the task waiting on you should appear in the conversation list.
 - Queue a message with a file while offline. Reopen the app and check that the message and file are available to edit or retry.

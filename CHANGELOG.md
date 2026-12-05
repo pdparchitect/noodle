@@ -17,8 +17,9 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- Mobile keeps updates and read positions from different chat windows when conversations reopen offline.
 - On Mobile, deleting a queued message from another window during an attachment upload now stops it from being sent.
-- Bots retry overdue wakes when their saved schedule becomes readable again, including recurring follow-ups.
+- Bots retry overdue wakes when their saved schedule becomes readable again, including when the first read after a restart fails. Recurring follow-ups keep their next deadline.
 - Retrying a failed switch between harnesses preserves unfinished work. A restarted bot can check its login while the previous runtime is still waiting for a reply.
 - On Mac, signing out, replacing a harness, or starting Terminal sign-in now discards pending checks of the previous default login.
 - Noodle Server keeps bots paused when their harness cannot verify a saved login. The harness list reports that the sign-in status is unavailable.

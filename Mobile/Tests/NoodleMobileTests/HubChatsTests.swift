@@ -1064,6 +1064,31 @@ private actor RecordedSubscriptions: PushSubscriptions {
         #expect(relaunched.latestMessage(of: scout)?.body == "Hello")
     }
 
+    @Test func distinctWindowsKeepBothConversationsAndReadMarksWhenReopenedOffline() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let hub = FakeHub()
+        let group = await hub.addGroup(named: "Garden", saying: "Earlier")
+        let (first, server) = try await paired(to: hub, directory: directory)
+        defer { server.stop() }
+        let bot = await hub.bot
+        try await first.reload()
+        let second = HubChats(pairing: first.pairing)
+        for (window, thread, body) in [(first, HubThread.bot(bot), "Update for Scout"), (second, .group(group), "Update for Garden")] {
+            let id = thread.conversationID
+            await hub.botSays(body, in: id)
+            try await window.apply(.conversationChanged(conversationID: id, count: 2))
+            let message = try #require(window.latestMessage(of: thread))
+            #expect(message.body == body)
+            try await window.apply(.readChanged(conversationID: id, upTo: message.createdAt))
+        }
+        let reopened = HubChats(pairing: HubPairing(directory: directory, deviceName: "iPad"))
+        #expect(reopened.latestMessage(of: bot)?.body == "Update for Scout")
+        #expect(reopened.latestMessage(of: group)?.body == "Update for Garden")
+        #expect(!reopened.isUnread(bot))
+        #expect(!reopened.isUnread(group))
+    }
+
     /// The phone keeps each conversation's latest messages for the next launch, not all it ever loaded; earlier ones
     /// load again as the person scrolls back.
     @Test func aRelaunchKeepsTheLatestMessagesOfALongConversation() async throws {
