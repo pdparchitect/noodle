@@ -97,6 +97,7 @@ let project = Project(
     settings: .settings(
         base: [
             "DEVELOPMENT_TEAM": "S8VNVK39LH",
+            "PION_PRODUCT_BUNDLE_ID": "com.pdparchitect.pion",
             "MACOSX_DEPLOYMENT_TARGET": "26.0",
             "ARCHS": "arm64",
             // Noodle's sources are Swift 5.
@@ -328,6 +329,7 @@ let project = Project(
                 "CFBundleVersion": "$(CURRENT_PROJECT_VERSION)",
                 "XPCService": ["ServiceType": "Application", "JoinExistingSession": true],
                 "NoodleSigningTeam": "$(DEVELOPMENT_TEAM)",
+                "NoodleProductIdentifier": "$(PION_PRODUCT_BUNDLE_ID)",
                 "NoodleApplicationIdentifier": "$(PION_APP_BUNDLE_ID)",
                 "NoodleAgentHostService": "$(PION_APP_BUNDLE_ID).agent-host",
             ]),

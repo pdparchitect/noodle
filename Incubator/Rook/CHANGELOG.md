@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Launch a separate local Rook instance with its own data alongside Rook Dev.
+
 ### Fixed
 
 - Bots can read a large Messenger inbox in batches. Messages and reactions stay unread until their batch is collected.

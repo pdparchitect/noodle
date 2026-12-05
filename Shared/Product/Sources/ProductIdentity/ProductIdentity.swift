@@ -3,9 +3,8 @@ import Foundation
 /// The product an app belongs to, for code more than one product shares: what it calls itself, and the
 /// identifier its own identifiers derive from, such as log subsystems and folders outside its container.
 ///
-/// An app is recognised by its Bundle ID, which its code signature seals, so the product cannot change
-/// while it runs. Each product's apps and helpers share its identifier as their prefix: Noodle, Noodle
-/// Hub, Noodle Computer and their helpers are all Noodle.
+/// An app declares its product in its signed Info.plist or uses its product's Bundle ID prefix.
+/// The declared product lets a local instance use a different Bundle ID and data container.
 public struct ProductIdentity: Equatable, Hashable, Sendable {
     /// What the product calls itself to people and to its bots.
     public let name: String
@@ -23,13 +22,15 @@ public struct ProductIdentity: Equatable, Hashable, Sendable {
 
     /// The product a Bundle ID belongs to. Anything else, such as a test runner or a command-line build
     /// without a bundle, is Noodle, as all of this code was before it was shared.
-    public static func identify(_ bundleIdentifier: String?) -> ProductIdentity {
+    public static func identify(_ bundleIdentifier: String?, productIdentifier: String? = nil) -> ProductIdentity {
+        if let product = known.first(where: { $0.identifier == productIdentifier }) { return product }
         guard let bundleIdentifier else { return .noodle }
         return known.first { bundleIdentifier == $0.identifier || bundleIdentifier.hasPrefix($0.identifier + ".") } ?? .noodle
     }
 
     /// The product of this process.
-    public static let current = identify(Bundle.main.bundleIdentifier)
+    public static let current = identify(Bundle.main.bundleIdentifier,
+        productIdentifier: Bundle.main.object(forInfoDictionaryKey: "NoodleProductIdentifier") as? String)
 
     /// An identifier of this product's own, such as a log subsystem: the product's identifier, then `suffix`.
     public func identifier(_ suffix: String) -> String { identifier + "." + suffix }

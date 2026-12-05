@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Launch a separate local Pion instance with its own data alongside Pion Dev.
+
 ### Changed
 
 - Built-in computers use independently released Ubuntu images, so image updates no longer require a Pion app release.

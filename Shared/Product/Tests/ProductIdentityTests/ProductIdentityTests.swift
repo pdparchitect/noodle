@@ -21,6 +21,11 @@ final class ProductIdentityTests: XCTestCase {
         XCTAssertEqual(ProductIdentity.pion.identifier("runtime"), "com.pdparchitect.pion.runtime")
     }
 
+    func testAnInstanceCanDeclareItsProductIndependentlyOfItsBundleID() {
+        XCTAssertEqual(ProductIdentity.identify("com.example.customer", productIdentifier: ProductIdentity.pion.identifier), .pion)
+        XCTAssertEqual(ProductIdentity.identify("com.pdparchitect.pion.local", productIdentifier: "unknown"), .pion)
+    }
+
     /// Only the whole identifier, or one followed by a dot, belongs to a product.
     func testALookalikeIsNotPion() {
         XCTAssertEqual(ProductIdentity.identify("com.pdparchitect.pionx"), .noodle)
