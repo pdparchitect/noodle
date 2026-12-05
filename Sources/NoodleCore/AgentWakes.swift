@@ -290,7 +290,7 @@ extension WorkspaceRepository {
 
     private func lastOutsideMessageDate(agentID: UUID) throws -> Date? {
         try loadConversations().filter { $0.participantIDs.contains(agentID) }.compactMap { conversation in
-            try loadMessages(conversationID: conversation.id).last { $0.author != .agent(agentID) }?.createdAt
+            try loadMessages(conversationID: conversation.id).last { $0.imported != true && $0.author != .agent(agentID) }?.createdAt
         }.max()
     }
 }

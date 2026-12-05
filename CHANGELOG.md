@@ -8,6 +8,7 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- Importing group history preserves the 12-wake limit and lets a bot schedule follow-ups when someone writes to it.
 - Repeated Codex token reports during a session no longer inflate recorded usage or trigger spending limits early.
 - Reloading after a bot’s spending budget is reset no longer counts usage from just before the reset and pauses the bot again.
 - Removing a tool connection preserves other pending sign-in deletions. Cleanup checks which connections are still saved before deleting credentials.
