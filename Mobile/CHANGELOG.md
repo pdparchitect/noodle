@@ -8,6 +8,7 @@
 
 ### Fixed
 
+- Deleting a queued message in another window while its attachment uploads now stops the message from being sent. A message already received by the Hub stays visible.
 - Mobile cache cleanup keeps unsent files available and included in backups.
 - Queued mobile messages stay available after a restart or changes in another chat window. If the saved outbox is unreadable, a new send leaves it intact.
 - Opening Hub files with the same attachment ID in different conversations now returns each conversation’s own file.
@@ -17,6 +18,7 @@
 
 ### What to Test
 
+- Open the same chat in two windows. While one uploads a queued attachment, delete the message in the other. Reopen the chat and check that the message stays gone.
 - On a fresh install, open a Hub with a task waiting on you and an open task. Only the task waiting on you should appear in the conversation list.
 - Queue a message with a file while offline. Reopen the app and check that the message and file are available to edit or retry.
 - Open files and shared cards in two chats, then reopen both after relaunch. Queue two messages with the same file and delete one before editing the other.

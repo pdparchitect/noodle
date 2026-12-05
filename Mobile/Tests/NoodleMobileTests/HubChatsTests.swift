@@ -40,6 +40,7 @@ private actor FakeHub {
     /// Sends answered with a timeout. When `keepsFailedSends`, the message is taken all the same, as when only the answer is lost.
     var failingSends = 0
     var keepsFailedSends = false
+    var acceptedSendRequests = 0
 
     func listen(at endpoint: LinkEndpoint) { endpoints = [endpoint] }
 
@@ -163,7 +164,17 @@ private actor FakeHub {
         mostPagesInFlight = 0
     }
 
+    private var uploaded: (@MainActor @Sendable () async throws -> Void)?
+
+    func afterNextUpload(_ action: @escaping @MainActor @Sendable () async throws -> Void) { uploaded = action }
+
     func answer(_ data: Data) async -> LinkResponse {
+        if let uploaded, case .success(.upload) = LinkProtocol.decode(data) {
+            self.uploaded = nil
+            let response = reply(to: data)
+            do { try await uploaded() } catch { Issue.record(error) }
+            return response
+        }
         guard pageDelay > .zero, case .success(.messagePage(let page)) = LinkProtocol.decode(data) else { return reply(to: data) }
         pageOrder.append(page.conversationID)
         pagesInFlight += 1
@@ -266,6 +277,7 @@ private actor FakeHub {
             failingSends -= 1
             return .failure("The Hub did not answer in time.")
         case .success(.send(let outgoing)):
+            acceptedSendRequests += 1
             if messages.contains(where: { $0.id == outgoing.id }) { return .message(messages.first { $0.id == outgoing.id }!) }
             let attachments = outgoing.attachmentIDs.compactMap { files[$0]?.attachment }
             guard attachments.count == outgoing.attachmentIDs.count else { return .failure("A file is missing.") }
@@ -1623,6 +1635,65 @@ private actor RecordedSubscriptions: PushSubscriptions {
         let attachment = try #require(two.attachments.first)
         let remaining = try #require(afterDeleting.downloadedFile(for: attachment, in: room))
         #expect(try Data(contentsOf: remaining) == Data([7]))
+    }
+
+    @Test func deletingFromAnotherWindowDuringUploadPreventsTheMessageFromBeingSent() async throws {
+        let hub = FakeHub()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (sender, server) = try await paired(to: hub, directory: directory)
+        defer { server.stop() }
+        let room = await hub.bot
+        let file = directory.appendingPathComponent("note.txt"), bytes = Data("note".utf8)
+        try bytes.write(to: file)
+        let id = try sender.queue("Withdraw this", files: [.init(url: file, filename: "note.txt", mediaType: "text/plain")], to: room)
+        let message = try #require(sender.messages(of: room).first { $0.id == id })
+        let attachment = try #require(message.attachments.first)
+        let other = HubChats(pairing: sender.pairing)
+        await hub.afterNextUpload {
+            try sender.delete(message, in: room)
+            #expect(sender.isUnsent(message), "The sending window keeps an active send")
+            try other.delete(message, in: room)
+            #expect(!other.isUnsent(message))
+        }
+        await sender.deliver(id)
+        #expect(await hub.data(of: attachment.id) == bytes)
+        #expect(await hub.bodies(saying: message.body) == 0)
+        #expect(!sender.messages(of: room).contains { $0.id == id })
+        let reopened = HubChats(pairing: sender.pairing)
+        #expect(!reopened.isUnsent(message))
+        #expect(!reopened.messages(of: room).contains { $0.id == id })
+    }
+
+    @Test func aDeliveryConfirmedInAnotherWindowDuringUploadStaysVisible() async throws {
+        let hub = FakeHub()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let (sender, server) = try await paired(to: hub, directory: directory)
+        defer { server.stop() }
+        let room = await hub.bot
+        let file = directory.appendingPathComponent("note.txt")
+        try Data("note".utf8).write(to: file)
+        let id = try sender.queue("Keep this", files: [.init(url: file, filename: "note.txt", mediaType: "text/plain")], to: room)
+        let message = try #require(sender.messages(of: room).first { $0.id == id })
+        let other = HubChats(pairing: sender.pairing)
+        await hub.afterNextUpload {
+            let outgoing = LinkOutgoingMessage(conversationID: room.conversationID, id: id, body: message.body,
+                                               attachmentIDs: message.attachments.map(\.id))
+            guard case .message(let confirmed) = await hub.reply(to: try LinkProtocol.encode(.send(outgoing))) else {
+                Issue.record("The test Hub did not accept the message")
+                return
+            }
+            try await other.apply(.messageChanged(confirmed))
+        }
+        await sender.deliver(id)
+        #expect(await hub.acceptedSendRequests == 1)
+        for model in [sender, HubChats(pairing: sender.pairing)] {
+            let matching = model.messages(of: room).filter { $0.id == id }
+            #expect(matching.count == 1)
+            #expect(matching.first?.delivered == true)
+            #expect(!model.isUnsent(message))
+        }
     }
 
     @Test func retryFromAnOlderChatModelCannotResurrectADeletedMessage() async throws {

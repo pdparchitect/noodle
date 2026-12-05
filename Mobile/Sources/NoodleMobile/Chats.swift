@@ -1496,6 +1496,8 @@ final class ChatsCacheFile: @unchecked Sendable {
                 // Files first: the Hub refuses a message that points at a file it lacks.
                 for attachment in message.attachments {
                     try await pairing.upload(outgoingFileURL(for: attachment), as: attachment, to: conversationID)
+                    try refreshUnsent()
+                    guard unsent[id] != nil else { return }
                 }
                 guard case .message(let sent) = try await pairing.request(.send(message.outgoing)) else {
                     throw LinkError("The Hub sent an unexpected answer.")
@@ -1589,7 +1591,19 @@ final class ChatsCacheFile: @unchecked Sendable {
     private func refreshUnsent() throws {
         let saved = try readUnsent()
         guard saved != unsent else { return }
+        let removed = unsent.filter { saved[$0.key] == nil }
         unsent = saved
+        if !removed.isEmpty, let latest = cacheFile.load() {
+            // Another window may have deleted the draft or received its message from the Hub.
+            for (id, entry) in removed {
+                let conversationID = entry.outgoing.conversationID
+                if let message = latest.conversations[conversationID]?.first(where: { $0.id == id }) {
+                    merge([message], into: conversationID)
+                } else {
+                    setMessages(conversations[conversationID]?.filter { $0.id != id }, of: conversationID)
+                }
+            }
+        }
         for entry in saved.values { showIfMissing(entry) }
     }
 
