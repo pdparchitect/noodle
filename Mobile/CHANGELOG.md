@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- The conversation list shows tasks waiting on you by default.
+
 ### Fixed
 
 - Mobile cache cleanup keeps unsent files available and included in backups.
@@ -13,6 +17,7 @@
 
 ### What to Test
 
+- On a fresh install, open a Hub with a task waiting on you and an open task. Only the task waiting on you should appear in the conversation list.
 - Queue a message with a file while offline. Reopen the app and check that the message and file are available to edit or retry.
 - Open files and shared cards in two chats, then reopen both after relaunch. Queue two messages with the same file and delete one before editing the other.
 - Open pictures in two Hub conversations, then reopen both chats after relaunch and check their thumbnails.

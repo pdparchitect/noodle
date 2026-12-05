@@ -90,8 +90,9 @@ Assign it to an agent in the agent’s **Computers** tab.
 <summary><b>Investigations, groups and agents</b></summary>
 
 The sidebar lists your Investigations, most severe first, then your groups and your agents.
-**View → Sidebar** can also list the tasks waiting on you, closed Investigations and your
-tools, with a red dot on any that needs you to sign in.
+Tasks waiting on you appear by default. In **View → Sidebar**, you can hide tasks or show
+all open tasks. You can also show closed Investigations and your tools, with a red dot on
+any tool that needs you to sign in.
 
 An Investigation is a conversation with its team, with an objective, a status, a severity
 and a case record. One agent leads it; you own it. It starts unassessed until the lead sets

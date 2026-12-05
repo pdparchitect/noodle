@@ -8,6 +8,10 @@
 
 - Launch a separate local Rook instance with its own data alongside Rook Dev.
 
+### Changed
+
+- The sidebar shows tasks waiting on you by default.
+
 ### Fixed
 
 - JSON attachments keep their original contents when sent or downloaded. Files with the same attachment ID in different conversations open the correct copy.

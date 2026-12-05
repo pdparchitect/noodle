@@ -10,6 +10,7 @@
 
 ### Changed
 
+- The sidebar shows tasks waiting on you by default.
 - Built-in computers use independently released Ubuntu images, so image updates no longer require a Pion app release.
 
 ### Fixed

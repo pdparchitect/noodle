@@ -10,6 +10,10 @@ All notable changes to Noodle are documented here, following
 
 - Local Models offers Qwen4 35B-A3B and its OpenUncensored edition for text and tool calls on Macs with at least 48 GB of memory.
 
+### Changed
+
+- The sidebar shows tasks waiting on you by default.
+
 ### Fixed
 
 - Annotation cards in Mac chats keep the same visible gap below a text bubble as grouped text bubbles.
