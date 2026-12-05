@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- The Hub writes to the Mac's log each time a bot's harness starts, is stopped and exits: the bot, its harness and profile, why it was stopped, and the exit status or signal, as a warning when the harness ended by itself. Read them with `log stream --predicate 'subsystem ENDSWITH ".runtime" AND category == "lifecycle"'`. A profile's name shows as `<private>`; logins and what bots say are never written.
+
 ## [0.66.0] - 2026-12-05
 
 ### Added
