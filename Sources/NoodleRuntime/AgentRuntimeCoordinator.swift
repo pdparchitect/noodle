@@ -827,11 +827,14 @@ public final class AgentRuntimeCoordinator {
     public func wake(_ agentID: UUID, note: String, repository: WorkspaceRepository) {
         let date = now()
         changeWakes(of: agentID) { coordinator in
-            let (delivered, next) = await Task.detached {
-                ((try? repository.deliverWake(agentID: agentID, note: note, at: date)) != nil, repository.nextWakeDate(agentID: agentID))
+            let (delivered, schedule) = await Task.detached {
+                ((try? repository.deliverWake(agentID: agentID, note: note, at: date)) != nil,
+                 try? repository.readWakeSchedule(agentID: agentID))
             }.value
             if delivered { coordinator.owedWakes.insert(agentID) }
-            return next
+            // If the schedule could not be read, keep the deadline (or retry) already armed for this bot.
+            guard let schedule else { return coordinator.wakeDates[agentID] }
+            return schedule.next
         }
     }
 

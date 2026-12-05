@@ -17,6 +17,7 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- A notice that arrives while a bot’s wake schedule is unreadable no longer makes the bot miss an existing follow-up.
 - Mobile keeps updates and read positions from different chat windows when conversations reopen offline.
 - On Mobile, deleting a queued message from another window during an attachment upload now stops it from being sent.
 - Bots retry overdue wakes when their saved schedule becomes readable again, including when the first read after a restart fails. Recurring follow-ups keep their next deadline.

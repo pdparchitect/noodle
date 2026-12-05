@@ -291,6 +291,42 @@ import XCTest
         XCTAssertEqual(try f.repository.listWakes(agentID: agent.id).due.map(\.note), ["Follow up", "Check the build"])
     }
 
+    func testFailedNoticeDoesNotDisarmAnExistingWake() async throws {
+        let f = try fixture(), agent = try f.agent()
+        let start = f.clock.date
+        let withdrawn = try f.repository.scheduleWake(agentID: agent.id, at: start + 300, note: "Withdraw", now: start)
+        let kept = try f.repository.scheduleWake(agentID: agent.id, at: start + 310, note: "Check the build", now: start)
+        let process = try f.start(agent)
+        await f.runtime.settleWakes()
+        process.canReceiveHeartbeat = true
+
+        let file = f.repository.storage(for: agent.id).package.appendingPathComponent("wakes.json")
+        let saved = try Data(contentsOf: file)
+        let unreadable = Data("temporarily unreadable".utf8)
+        try unreadable.write(to: file, options: .atomic)
+        f.clock.date = withdrawn.dueAt - 1
+        f.runtime.wake(agent.id, note: "Skills changed", repository: f.repository)
+        await f.runtime.settleWakes()
+        f.runtime.checkWakes(repository: f.repository)
+        await f.runtime.settleWakes()
+        XCTAssertEqual(process.wakes, 0)
+        XCTAssertEqual(try Data(contentsOf: file), unreadable)
+
+        try saved.write(to: file, options: .atomic)
+        _ = try f.repository.cancelWake(agentID: agent.id, id: withdrawn.id)
+        f.clock.date = withdrawn.dueAt
+        f.runtime.checkWakes(repository: f.repository)
+        await f.runtime.settleWakes()
+        XCTAssertEqual(process.wakes, 0)
+        f.clock.date = kept.dueAt
+        for _ in 0..<2 {
+            f.runtime.checkWakes(repository: f.repository)
+            await f.runtime.settleWakes()
+        }
+        XCTAssertEqual(process.wakes, 1)
+        XCTAssertEqual(try f.repository.listWakes(agentID: agent.id).due, [kept])
+    }
+
     func testANoteFromNoodleWakesTheBotOnceItIsFree() async throws {
         let f = try fixture(), agent = try f.agent(), process = try f.start(agent)
         process.canReceiveHeartbeat = false
