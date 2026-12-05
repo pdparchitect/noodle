@@ -8,6 +8,7 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- Reloading after a bot’s spending budget is reset no longer counts usage from just before the reset and pauses the bot again.
 - Removing a tool connection preserves other pending sign-in deletions. Cleanup checks which connections are still saved before deleting credentials.
 - When a bot restarts, it is notified of wakes that fired before it could read them.
 - Importing group history preserves unread live messages. Overlapping or retried imports keep one copy of each message.

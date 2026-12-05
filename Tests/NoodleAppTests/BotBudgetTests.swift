@@ -104,4 +104,30 @@ import XCTest
         XCTAssertTrue(processes(f).isEmpty, "A bot out of budget does not start")
         XCTAssertFalse(f.runtime.factory.processes.filter { $0.configuration.id == f.b.id }.isEmpty)
     }
+
+    func testReloadCountsOnlyUsageAfterASubsecondBudgetReset() throws {
+        let f = try fixture()
+        f.store.setBudget(TokenLimit(tokens: 100), for: f.a)
+        use(f, input: 100, at: 0.25)
+        XCTAssertNotNil(f.store.budgets.holds[f.a.id])
+        now = start.addingTimeInterval(0.5)
+        f.store.resetBudget(for: f.a)
+        now = start.addingTimeInterval(0.75)
+        use(f, input: 20, at: 0.75)
+        XCTAssertEqual(f.store.budgets.used(by: f.a.id), 20)
+        f.store.reload()
+        XCTAssertEqual(f.store.budgets.used(by: f.a.id), 20)
+        XCTAssertNil(f.store.budgets.holds[f.a.id])
+    }
+
+    func testBudgetsSavedWithWholeSecondOrMissingResetDatesStillLoad() throws {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let saved = Data(#"{"limit":{"tokens":100,"length":1,"unit":"days"},"resetAt":"2026-01-01T00:00:00Z"}"#.utf8)
+        let budget = try decoder.decode(BotBudget.self, from: saved)
+        XCTAssertEqual(budget.limit, TokenLimit(tokens: 100, unit: .days))
+        XCTAssertEqual(budget.resetAt, Date(timeIntervalSince1970: 1_767_225_600))
+        let neverReset = Data(#"{"limit":{"tokens":100,"length":1,"unit":"days"}}"#.utf8)
+        XCTAssertNil(try decoder.decode(BotBudget.self, from: neverReset).resetAt)
+    }
 }
