@@ -8,6 +8,7 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- Opening Hub attachment thumbnails in two conversations at once now shows the correct picture in each.
 - Hub attachment uploads stop with an error if the source file shrinks. Downloads report an error if the bytes received do not match the promised file size.
 - JSON attachments keep their original contents when sent or downloaded. Files with the same attachment ID in different conversations open the correct copy.
 - Messenger confirms saved messages and keeps their files if the inbox check or conversation timestamp update fails. An interrupted file import can be retried with the same ID.

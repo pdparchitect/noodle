@@ -228,8 +228,6 @@ final class ChatsCacheFile: @unchecked Sendable {
     }()
     /// Files coming down from the Hub, so a file asked for twice at once comes down once.
     @ObservationIgnored private var downloading: [UUID: Task<URL, Error>] = [:]
-    /// Previews being asked of the Hub, so one asked for twice at once is asked once.
-    @ObservationIgnored private var previewing: [UUID: Task<URL?, Error>] = [:]
     /// Messages in one page: small enough to come quickly, however long the conversation.
     private static let pageSize = 50
 
@@ -1615,33 +1613,26 @@ final class ChatsCacheFile: @unchecked Sendable {
     /// The Hub's small picture of a file, so its bubble shows without the file coming down; kept on
     /// this phone where the file would go. Nil when the Hub has nothing to show for it.
     func preview(of attachment: LinkAttachment, in conversation: some HubConversation) async throws -> URL? {
-        if let kept = keptPreview(for: attachment) {
+        if let kept = keptPreview(for: attachment, in: conversation) {
             markUsed(attachment)
             return kept
         }
-        if let asking = previewing[attachment.id] { return try await asking.value }
-        let pairing = pairing, conversationID = conversation.conversationID, url = previewURL(for: attachment)
-        let asking = Task<URL?, Error> {
-            let request = LinkRequest.attachmentPreview(conversationID: conversationID, attachmentID: attachment.id, pixels: Self.previewPixels)
-            guard case .picture(let data) = try await pairing.request(request) else { throw LinkError("The Hub sent an unexpected answer.") }
-            guard let data else { return nil }
-            try prepareFolder(for: url)
-            try data.write(to: url, options: .atomic)
-            leaveOutOfBackups(url.deletingLastPathComponent())
-            return url
-        }
-        previewing[attachment.id] = asking
-        defer { previewing[attachment.id] = nil }
-        return try await asking.value
+        let url = previewURL(for: attachment, in: conversation)
+        let preview = try await pairing.preview(of: attachment.id, in: conversation.conversationID, pixels: Self.previewPixels,
+                                                savingTo: url)
+        if preview != nil { leaveOutOfBackups(url.deletingLastPathComponent()) }
+        return preview
     }
 
-    func keptPreview(for attachment: LinkAttachment) -> URL? {
-        let url = previewURL(for: attachment)
+    func keptPreview(for attachment: LinkAttachment, in conversation: some HubConversation) -> URL? {
+        let url = previewURL(for: attachment, in: conversation)
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
-    private func previewURL(for attachment: LinkAttachment) -> URL {
-        filesFolder.appendingPathComponent(attachment.id.uuidString, isDirectory: true).appendingPathComponent(".preview")
+    func previewURL(for attachment: LinkAttachment, in conversation: some HubConversation) -> URL {
+        filesFolder.appendingPathComponent(attachment.id.uuidString, isDirectory: true)
+            .appendingPathComponent(".previews", isDirectory: true)
+            .appendingPathComponent("\(conversation.conversationID.uuidString)-\(Self.previewPixels)")
     }
 
     func viewedPatchFiles(_ attachment: LinkAttachment, in conversation: some HubConversation) -> Set<String> {

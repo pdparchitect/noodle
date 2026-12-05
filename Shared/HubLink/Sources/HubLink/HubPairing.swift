@@ -271,6 +271,29 @@ import Observation
         return invitation
     }
 
+    @ObservationIgnored private var loadingPreviews: [URL: Task<URL?, Error>] = [:]
+
+    /// Views waiting for the same cached thumbnail share one transfer. Its destination includes the conversation, attachment and size.
+    public func preview(of attachmentID: UUID, in conversationID: UUID, pixels: Int, savingTo url: URL) async throws -> URL? {
+        try await previewTask(of: attachmentID, in: conversationID, pixels: pixels, savingTo: url, request: request).value
+    }
+
+    func previewTask(of attachmentID: UUID, in conversationID: UUID, pixels: Int, savingTo url: URL,
+                     request: @escaping @MainActor (LinkRequest) async throws -> LinkResponse) -> Task<URL?, Error> {
+        if let task = loadingPreviews[url] { return task }
+        let task = Task<URL?, Error> {
+            defer { loadingPreviews[url] = nil }
+            let query = LinkRequest.attachmentPreview(conversationID: conversationID, attachmentID: attachmentID, pixels: pixels)
+            guard case .picture(let data) = try await request(query) else { throw LinkError("The Hub sent an unexpected answer.") }
+            guard let data else { return nil }
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: url, options: .atomic)
+            return url
+        }
+        loadingPreviews[url] = task
+        return task
+    }
+
     /// Sends a file to one of this user's conversations on the Hub, piece by piece.
     public func upload(_ file: URL, as attachment: LinkAttachment, to conversationID: UUID) async throws {
         try await Self.upload(file, byteCount: attachment.byteCount) { offset, data in

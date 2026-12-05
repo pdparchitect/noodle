@@ -1585,9 +1585,8 @@ import Observation
     /// How much room files downloaded from each Hub take on this Mac before the least recently opened go.
     nonisolated public static let keptFilesLimit: Int64 = 2 << 30
 
-    /// Downloads and pictures under way, which everyone asking meanwhile waits for.
+    /// Downloads under way, which everyone asking meanwhile waits for.
     @ObservationIgnored private var downloading: [UUID: Task<URL, Error>] = [:]
-    @ObservationIgnored private var previewing: [UUID: Task<URL?, Error>] = [:]
 
     /// The file of an attachment here, downloaded from the Hub the first time it is opened. Files downloaded
     /// before go past `keptFilesLimit`, the least recently opened first; the Hub still has them.
@@ -1627,19 +1626,8 @@ import Observation
     public func preview(of attachment: ConversationAttachment) async throws -> URL? {
         if let kept = keptPreview(of: attachment) { return kept }
         guard Self.hasPreview(attachment), let thread = thread(local: attachment.conversationID) else { return nil }
-        if let asking = previewing[attachment.id] { return try await asking.value }
-        let pairing = pairing, remote = thread.remote, url = repository.attachmentPreviewURL(attachment, pixels: Self.previewPixels)
-        let asking = Task<URL?, Error> {
-            let request = LinkRequest.attachmentPreview(conversationID: remote, attachmentID: attachment.id, pixels: Self.previewPixels)
-            guard case .picture(let data) = try await pairing.request(request) else { throw LinkError("The Hub sent an unexpected answer.") }
-            guard let data else { return nil }
-            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try data.write(to: url, options: .atomic)
-            return url
-        }
-        previewing[attachment.id] = asking
-        defer { previewing[attachment.id] = nil }
-        return try await asking.value
+        let url = repository.attachmentPreviewURL(attachment, pixels: Self.previewPixels)
+        return try await pairing.preview(of: attachment.id, in: thread.remote, pixels: Self.previewPixels, savingTo: url)
     }
 
     /// The Hub's picture of a file here, when it was fetched before.

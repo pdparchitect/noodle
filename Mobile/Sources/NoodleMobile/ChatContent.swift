@@ -331,7 +331,7 @@ struct AttachmentView: View {
 
     /// The picture as decoded the last time this bubble was drawn, so it shows at once when it comes back.
     private var shownImage: UIImage? {
-        image ?? (chats.downloadedFile(for: attachment) ?? chats.keptPreview(for: attachment))
+        image ?? (chats.downloadedFile(for: attachment) ?? chats.keptPreview(for: attachment, in: thread))
             .flatMap { DecodedImages.shown($0, at: shownPixels) }
     }
 

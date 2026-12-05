@@ -1471,7 +1471,26 @@ private actor RecordedSubscriptions: PushSubscriptions {
         #expect(Self.isBackedUp(preview) == false)
 
         let relaunched = HubChats(pairing: HubPairing(directory: directory, deviceName: "iPhone"))
-        #expect(relaunched.keptPreview(for: attachment) == preview)
+        #expect(relaunched.keptPreview(for: attachment, in: scout) == preview)
+    }
+
+    @Test func storedThumbnailsBelongToTheirConversationAfterRelaunch() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let chats = HubChats(pairing: HubPairing(directory: directory, deviceName: "iPhone"))
+        let attachment = LinkAttachment(id: UUID(), filename: "chart.png", mediaType: "image/png", byteCount: 10)
+        let rooms = ["First", "Second"].map { LinkBot(id: UUID(), conversationID: UUID(),
+            draft: LinkBotDraft(name: $0, provider: "codex"), createdAt: Date(timeIntervalSince1970: 0)) }
+        for room in rooms {
+            let url = chats.previewURL(for: attachment, in: room)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(room.draft.name.utf8).write(to: url)
+        }
+        let reopened = HubChats(pairing: HubPairing(directory: directory, deviceName: "iPhone"))
+        for room in rooms {
+            let url = try #require(try await reopened.preview(of: attachment, in: room))
+            #expect(try Data(contentsOf: url) == Data(room.draft.name.utf8))
+        }
     }
 
     /// A bubble drawn again shows the Hub's preview at once, as it does a downloaded picture.

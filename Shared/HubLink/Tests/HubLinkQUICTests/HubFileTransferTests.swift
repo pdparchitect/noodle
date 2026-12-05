@@ -11,6 +11,51 @@ import XCTest
         return url
     }
 
+    func testOverlappingPreviewsReturnTheBytesForEachConversation() async throws {
+        let root = file()
+        let pairing = HubPairing(directory: root, deviceName: "Test")
+        let first = UUID(), second = UUID(), attachment = UUID()
+        var requests: [UUID: Int] = [:]
+        func start(_ conversation: UUID) -> Task<URL?, Error> {
+            let destination = root.appendingPathComponent(conversation.uuidString).appendingPathComponent("thumbnail")
+            return pairing.previewTask(of: attachment, in: conversation, pixels: 720, savingTo: destination) { query in
+                guard case .attachmentPreview(let room, let id, let pixels) = query,
+                      id == attachment, pixels == 720 else { throw FixtureError.repeatedOffset }
+                requests[room, default: 0] += 1
+                return .picture(Data(room.uuidString.utf8))
+            }
+        }
+
+        // All three registrations run on the main actor before any transfer can finish.
+        let one = start(first), duplicate = start(first), two = start(second)
+        for (room, task) in [(first, one), (first, duplicate), (second, two)] {
+            let result = try await task.value
+            let url = try XCTUnwrap(result)
+            XCTAssertEqual(url.deletingLastPathComponent().lastPathComponent, room.uuidString)
+            XCTAssertEqual(try Data(contentsOf: url), Data(room.uuidString.utf8))
+        }
+        XCTAssertEqual(requests, [first: 1, second: 1])
+    }
+
+    func testMissingAndFailedPreviewsCanBeRequestedAgain() async throws {
+        let root = file(), url = root.appendingPathComponent("thumbnail")
+        let pairing = HubPairing(directory: root, deviceName: "Test")
+        let conversation = UUID(), attachment = UUID()
+        func ask(_ reply: LinkResponse) async throws -> URL? {
+            try await pairing.previewTask(of: attachment, in: conversation, pixels: 720, savingTo: url) { _ in reply }.value
+        }
+        let absent = try await ask(.picture(nil))
+        XCTAssertNil(absent)
+        do {
+            _ = try await ask(.done)
+            XCTFail("An unexpected reply was accepted as a preview")
+        } catch is LinkError {}
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        let result = try await ask(.picture(Data([3, 4])))
+        XCTAssertEqual(result, url)
+        XCTAssertEqual(try Data(contentsOf: url), Data([3, 4]))
+    }
+
     func testUploadStopsWhenTheSourceShrinksDuringTheTransfer() async throws {
         let url = file()
         let size = LinkProtocol.chunkSize + 2
