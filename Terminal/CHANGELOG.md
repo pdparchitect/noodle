@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Hub attachment uploads stop with an error if the source file shrinks. Downloads report an error if the bytes received do not match the promised file size.
+
 ## [0.4.1] - 2026-12-04
 
 ### Changed

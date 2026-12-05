@@ -273,36 +273,44 @@ import Observation
 
     /// Sends a file to one of this user's conversations on the Hub, piece by piece.
     public func upload(_ file: URL, as attachment: LinkAttachment, to conversationID: UUID) async throws {
-        let handle = try FileHandle(forReadingFrom: file)
-        defer { try? handle.close() }
-        var offset = 0
-        repeat {
-            let data = try handle.read(upToCount: LinkProtocol.chunkSize) ?? Data()
-            _ = try await request(.upload(conversationID: conversationID, attachment: attachment, offset: offset, data: data))
-            offset += data.count
-        } while offset < attachment.byteCount
+        try await Self.upload(file, byteCount: attachment.byteCount) { offset, data in
+            try await request(.upload(conversationID: conversationID, attachment: attachment, offset: offset, data: data))
+        }
     }
 
     /// Saves one of a conversation's files from the Hub to `destination`.
     public func download(_ attachment: LinkAttachment, from conversationID: UUID, to destination: URL) async throws {
-        try await download(to: destination) { .download(conversationID: conversationID, attachmentID: attachment.id, offset: $0) }
+        try await Self.download(to: destination, byteCount: attachment.byteCount) { offset in
+            try await request(.download(conversationID: conversationID, attachmentID: attachment.id, offset: offset))
+        }
     }
 
     /// Sends a file for the reply of a bot this device hosts, piece by piece.
     public func upload(_ file: URL, as attachment: LinkAttachment, toHosted conversationID: UUID) async throws {
+        try await Self.upload(file, byteCount: attachment.byteCount) { offset, data in
+            try await request(.host(.upload(conversationID: conversationID, attachment: attachment, offset: offset, data: data)))
+        }
+    }
+
+    static func upload(_ file: URL, byteCount: Int, send: (Int, Data) async throws -> LinkResponse) async throws {
         let handle = try FileHandle(forReadingFrom: file)
         defer { try? handle.close() }
         var offset = 0
         repeat {
             let data = try handle.read(upToCount: LinkProtocol.chunkSize) ?? Data()
-            _ = try await request(.host(.upload(conversationID: conversationID, attachment: attachment, offset: offset, data: data)))
+            guard data.count <= byteCount - offset, !data.isEmpty || byteCount == 0 else {
+                throw LinkError("The file size changed during upload. Send the file again.")
+            }
+            guard case .done = try await send(offset, data) else { throw LinkError("The Hub sent an unexpected answer.") }
             offset += data.count
-        } while offset < attachment.byteCount
+        } while offset < byteCount
     }
 
     /// Saves a file someone sent a bot this device hosts to `destination`.
     public func download(_ attachment: LinkAttachment, fromHosted conversationID: UUID, to destination: URL) async throws {
-        try await download(to: destination) { .host(.download(conversationID: conversationID, attachmentID: attachment.id, offset: $0)) }
+        try await Self.download(to: destination, byteCount: attachment.byteCount) { offset in
+            try await request(.host(.download(conversationID: conversationID, attachmentID: attachment.id, offset: offset)))
+        }
     }
 
     /// Sends a picture or video to be a conversation's background on the Hub, piece by piece.
@@ -326,23 +334,30 @@ import Observation
 
     /// Saves a conversation's background file from the Hub to `destination`: as the Hub keeps it, or its small copy.
     public func downloadBackground(_ media: String, of conversationID: UUID, compact: Bool, to destination: URL) async throws {
-        try await download(to: destination) {
-            .backgroundMedia(LinkBackgroundFetch(conversationID: conversationID, media: media, compact: compact, offset: $0))
+        try await Self.download(to: destination, byteCount: nil) {
+            try await request(.backgroundMedia(LinkBackgroundFetch(conversationID: conversationID, media: media, compact: compact, offset: $0)))
         }
     }
 
-    private func download(to destination: URL, piece: (Int) -> LinkRequest) async throws {
+    static func download(to destination: URL, byteCount: Int?, chunk: (Int) async throws -> LinkResponse) async throws {
         FileManager.default.createFile(atPath: destination.path, contents: nil)
         let handle = try FileHandle(forWritingTo: destination)
         defer { try? handle.close() }
+        var expected = byteCount
         var offset = 0
         while true {
-            guard case .chunk(let data, let total) = try await request(piece(offset)) else {
+            guard case .chunk(let data, let total) = try await chunk(offset) else {
                 throw LinkError("The Hub sent an unexpected answer.")
             }
+            // Backgrounds get their size from the first piece. Attachments already have it in their listing.
+            guard expected == nil || expected == total, total >= offset, data.count <= total - offset,
+                  !data.isEmpty || offset == total else {
+                throw LinkError("The downloaded file does not match the size reported by the Hub.")
+            }
+            expected = total
             try handle.write(contentsOf: data)
             offset += data.count
-            if offset >= total || data.isEmpty { break }
+            if offset == total { break }
         }
     }
 

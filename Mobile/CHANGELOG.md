@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Hub attachment uploads stop with an error if the source file shrinks. Downloads report an error if the bytes received do not match the promised file size.
+
+### What to Test
+
+- Send an empty attachment and a file larger than 512 KB to a Hub conversation. Open both on another device and check their contents.
+
 ## [0.64.1] - 2026-12-04
 
 ### Fixed
