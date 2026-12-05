@@ -129,6 +129,58 @@ import XCTest
         XCTAssertEqual(try f.repository.listWakes(agentID: agent.id).due.map(\.note), ["Check the build"])
     }
 
+    func testStartingWithAFiredUnreadWakeNotifiesOnceAndKeepsTheNextWakeScheduled() async throws {
+        let f = try fixture(), agent = try f.agent()
+        let start = f.clock.date
+        let first = try f.repository.scheduleWake(agentID: agent.id, at: start.addingTimeInterval(300), note: "Check the build", now: start)
+        let later = try f.repository.scheduleWake(agentID: agent.id, at: start.addingTimeInterval(900), note: "Check deployment", now: start)
+        f.clock.date = first.dueAt
+        // The previous host saved the fired wake and exited before the bot read it.
+        XCTAssertTrue(try f.repository.takeDueWakes(agentID: agent.id, at: f.clock.date))
+        let process = try f.start(agent)
+        await f.runtime.settleWakes()
+        process.canReceiveHeartbeat = false
+        f.runtime.checkWakes(repository: f.repository)
+        XCTAssertEqual(process.wakes, 0)
+        process.canReceiveHeartbeat = true
+        f.runtime.checkWakes(repository: f.repository)
+        f.runtime.refreshWakes(for: agent.id, repository: f.repository)
+        await f.runtime.settleWakes()
+        f.runtime.checkWakes(repository: f.repository)
+        XCTAssertEqual(process.wakes, 1)
+        let listed = try f.repository.listWakes(agentID: agent.id)
+        XCTAssertEqual(listed.due, [first])
+        XCTAssertEqual(listed.pending, [later])
+
+        f.runtime.stop(agentID: agent.id, revokeAccess: false)
+        let restarted = try f.start(agent)
+        await f.runtime.settleWakes()
+        restarted.canReceiveHeartbeat = true
+        f.runtime.checkWakes(repository: f.repository)
+        XCTAssertEqual(restarted.wakes, 0)
+        f.clock.date = later.dueAt
+        f.runtime.checkWakes(repository: f.repository)
+        await f.runtime.settleWakes()
+        XCTAssertEqual(restarted.wakes, 1)
+        XCTAssertEqual(try f.repository.listWakes(agentID: agent.id).due, [later])
+    }
+
+    func testUnreadAndOverdueWakesOnStartupReachTheBotTogether() async throws {
+        let f = try fixture(), agent = try f.agent()
+        let start = f.clock.date
+        try f.repository.deliverWake(agentID: agent.id, note: "Follow up", at: start)
+        let wake = try f.repository.scheduleWake(agentID: agent.id, at: start.addingTimeInterval(300), note: "Check the build", now: start)
+        f.clock.date = wake.dueAt
+        let process = try f.start(agent)
+        await f.runtime.settleWakes()
+        process.canReceiveHeartbeat = true
+        f.runtime.checkWakes(repository: f.repository)
+        await f.runtime.settleWakes()
+        f.runtime.checkWakes(repository: f.repository)
+        XCTAssertEqual(process.wakes, 1)
+        XCTAssertEqual(try f.repository.listWakes(agentID: agent.id).due.map(\.note), ["Follow up", "Check the build"])
+    }
+
     func testANoteFromNoodleWakesTheBotOnceItIsFree() async throws {
         let f = try fixture(), agent = try f.agent(), process = try f.start(agent)
         process.canReceiveHeartbeat = false

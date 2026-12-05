@@ -8,6 +8,7 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- When a bot restarts, it is notified of wakes that fired before it could read them.
 - Importing group history preserves unread live messages. Overlapping or retried imports keep one copy of each message.
 - A damaged item in the Share queue no longer blocks delivery of other items.
 - On macOS, changing a bot’s saved profile during startup now takes effect on the next launch. The launch already in progress uses the profile whose credentials were checked.

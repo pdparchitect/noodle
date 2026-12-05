@@ -228,7 +228,13 @@ extension WorkspaceRepository {
     }
 
     public func nextWakeDate(agentID: UUID) -> Date? {
-        (try? readWakes(agentID: agentID))?.pending.first?.dueAt
+        wakeSchedule(agentID: agentID).next
+    }
+
+    /// Reading the schedule leaves fired notes available for Messenger to collect.
+    public func wakeSchedule(agentID: UUID) -> (next: Date?, hasUnread: Bool) {
+        guard let state = try? readWakes(agentID: agentID) else { return (nil, false) }
+        return (state.pending.first?.dueAt, !state.due.isEmpty)
     }
 
     /// Moves wakes that are due to the ones the bot is shown and puts recurring ones back for

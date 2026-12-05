@@ -834,25 +834,27 @@ public final class AgentRuntimeCoordinator {
     /// Wakes a bot whose scheduled wake is due once it can take a turn; a busy bot keeps it.
     /// Checking only reads dates held in memory, so it can run every second.
     public func checkWakes(repository: WorkspaceRepository) {
-        for id in owedWakes {
-            guard let process = processes[id], process.canReceiveHeartbeat else { continue }
-            owedWakes.remove(id)
-            process.wake()
-        }
         let date = now()
         for (id, due) in wakeDates where due <= date {
             guard let process = processes[id], process.canReceiveHeartbeat else { continue }
             wakeDates[id] = nil
+            // The bot reads all due notes together, including any left unread before it restarted.
+            let alreadyOwed = owedWakes.remove(id) != nil
             changeWakes(of: id) { coordinator in
                 let (fired, next) = await Task.detached {
                     ((try? repository.takeDueWakes(agentID: id, at: date)) == true, repository.nextWakeDate(agentID: id))
                 }.value
-                if fired {
+                if fired || alreadyOwed {
                     if let process = coordinator.processes[id], process.canReceiveHeartbeat { process.wake() }
                     else { coordinator.owedWakes.insert(id) }
                 }
                 return next
             }
+        }
+        for id in owedWakes {
+            guard let process = processes[id], process.canReceiveHeartbeat else { continue }
+            owedWakes.remove(id)
+            process.wake()
         }
     }
 
@@ -1191,7 +1193,11 @@ public final class AgentRuntimeCoordinator {
                 detail: "Could not prepare the bot's workspace. Check its managed skill directories before retrying.")
             return
         }
-        refreshWakes(for: agent.id, repository: repository)
+        changeWakes(of: agent.id) { coordinator in
+            let schedule = await Task.detached { repository.wakeSchedule(agentID: agent.id) }.value
+            if schedule.hasUnread, !Task.isCancelled { coordinator.owedWakes.insert(agent.id) }
+            return schedule.next
+        }
         guard let installation = installation(for: agent),
               let executablePath = installation.executablePath else {
             snapshots[agent.id] = AgentRuntimeSnapshot(
