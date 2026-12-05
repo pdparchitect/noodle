@@ -87,15 +87,21 @@ public struct SharedInbox: Sendable {
     }
 
     public func pending() throws -> [SharedRequest] {
+        try pendingIDs().map(request)
+    }
+
+    /// Enumerate first so a damaged manifest can be reported and retained without blocking the other items.
+    public func pendingIDs() throws -> [UUID] {
         try prepare()
         return try FileManager.default.contentsOfDirectory(at: rootURL.appendingPathComponent("Pending"),
-            includingPropertiesForKeys: nil).compactMap { directory in
-                guard let id = UUID(uuidString: directory.lastPathComponent) else { return nil }
-                let request = try JSONDecoder().decode(SharedRequest.self,
-                    from: Data(contentsOf: directory.appendingPathComponent("request.json")))
-                guard request.id == id else { throw SharedInboxError.invalidRequest }
-                return request
-            }
+            includingPropertiesForKeys: nil).compactMap { UUID(uuidString: $0.lastPathComponent) }
+    }
+
+    public func request(_ id: UUID) throws -> SharedRequest {
+        let manifest = pendingDirectory(id).appendingPathComponent("request.json")
+        let request = try JSONDecoder().decode(SharedRequest.self, from: Data(contentsOf: manifest))
+        guard request.id == id else { throw SharedInboxError.invalidRequest }
+        return request
     }
 
     public func files(for request: SharedRequest) throws -> [URL] {

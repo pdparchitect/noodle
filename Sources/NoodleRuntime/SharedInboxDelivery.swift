@@ -25,16 +25,17 @@ import ProductIdentity
         isDelivering = true
         defer { isDelivering = false }
         do {
-            let pending = try await Task.detached { try inbox.pending() }.value
-            for request in pending where !failed.contains(request.id) {
+            let pending = try await Task.detached { try inbox.pendingIDs() }.value
+            for id in pending where !failed.contains(id) {
                 do {
                     let message = try await Task.detached {
-                        try repository.sendSharedMessage(request, files: inbox.files(for: request))
+                        let request = try inbox.request(id)
+                        return try repository.sendSharedMessage(request, files: inbox.files(for: request))
                     }.value
                     delivered(message)
-                    try await Task.detached { try inbox.acknowledge(request.id) }.value
+                    try await Task.detached { try inbox.acknowledge(id) }.value
                 } catch {
-                    failed.insert(request.id)
+                    failed.insert(id)
                     problem("Could not deliver a shared item: \(error.localizedDescription) The item is retained for retry when \(ProductIdentity.current.name) restarts.")
                 }
             }

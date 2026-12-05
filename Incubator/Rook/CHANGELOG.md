@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- A damaged item in the Share queue no longer blocks delivery of other items.
 - The Activity window’s scrollbar thumb has fully rounded ends.
 
 ## [0.11.1] - 2026-12-03
