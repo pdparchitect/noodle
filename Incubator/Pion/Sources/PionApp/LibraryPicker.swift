@@ -63,7 +63,8 @@ struct LibraryPickerSheet: View {
                 }
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(visibleItems) { item in
+                        let results = visibleItems
+                        ForEach(results) { item in
                             Toggle(isOn: Binding(get: { draft.contains { $0.id == item.id } }, set: { selected in
                                 draft.removeAll { $0.id == item.id }
                                 if selected { draft.append(item) }
@@ -76,9 +77,9 @@ struct LibraryPickerSheet: View {
                             }
                             .toggleStyle(.switch)
                             .padding(12)
-                            Divider()
+                            if item.id != results.last?.id { Divider() }
                         }
-                        if visibleItems.isEmpty { Text("No matching items.").foregroundStyle(.secondary).padding(20) }
+                        if results.isEmpty { Text("No matching items.").foregroundStyle(.secondary).padding(20) }
                     }
                 }
                 .frame(height: 320)
