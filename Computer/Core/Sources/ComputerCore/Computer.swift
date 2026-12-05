@@ -53,6 +53,9 @@ public enum DefaultLinuxInstaller {
 public struct Computer: Codable, Identifiable, Equatable, Sendable {
     public static var desktopImage: String { ComputerTemplate.desktop.imageReference }
     public static var shellImage: String { ComputerTemplate.shell.imageReference }
+    public static func defaultWindowsMemoryGiB(hostMemory: UInt64 = ProcessInfo.processInfo.physicalMemory) -> Int {
+        hostMemory >= 16 << 30 ? 8 : 4
+    }
     public var hasDesktop: Bool { template?.type == .desktop }
     public var hasDisplay: Bool { hasDesktop || kind == .localMac || kind == .windows }
     /// Its screen can follow the window's size.

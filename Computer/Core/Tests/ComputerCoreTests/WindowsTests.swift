@@ -6,6 +6,12 @@ import FoundationXML
 @testable import ComputerCore
 
 final class WindowsTests: XCTestCase {
+    func testWindowsMemoryDefaultsLeaveRoomForTheHost() {
+        XCTAssertEqual(Computer.defaultWindowsMemoryGiB(hostMemory: 6 << 30), 4)
+        XCTAssertEqual(Computer.defaultWindowsMemoryGiB(hostMemory: (16 << 30) - 1), 4)
+        XCTAssertEqual(Computer.defaultWindowsMemoryGiB(hostMemory: 16 << 30), 8)
+    }
+
     func testWindowsKindNeedsRoomForWindows() throws {
         var computer = Computer(name: "Windows", kind: .windows, cpuCount: 4, memoryGiB: 8, diskGiB: 64)
         XCTAssertEqual(computer.kind.title, "Windows")

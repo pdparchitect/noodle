@@ -92,7 +92,8 @@ import Glibc
         }
         try? FileManager.default.removeItem(at: base.staging)
         try FileManager.default.createDirectory(at: base.staging, withIntermediateDirectories: true)
-        let machine = WindowsMachine(folder: base.staging, firmware: firmware, cpus: min(6, max(2, ProcessInfo.processInfo.activeProcessorCount)), memoryGiB: 8)
+        let machine = WindowsMachine(folder: base.staging, firmware: firmware, cpus: min(6, max(2, ProcessInfo.processInfo.activeProcessorCount)),
+                                     memoryGiB: Computer.defaultWindowsMemoryGiB())
         for directory in [machine.run, machine.tpm] { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
         _ = try? await Self.run("chattr", ["+C", base.folder.path])
         try FileManager.default.copyItem(at: firmware.variables, to: machine.variables)

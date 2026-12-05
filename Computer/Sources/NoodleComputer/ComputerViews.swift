@@ -623,7 +623,7 @@ struct NewWindowsView: View {
   @AppStorage("StartNewComputersAutomatically") private var startNewComputersAutomatically = true
   @State private var name = "Windows"
   @State private var cpus = min(4, max(2, ProcessInfo.processInfo.processorCount))
-  @State private var memory = ProcessInfo.processInfo.physicalMemory >= 16 << 30 ? 8 : 4
+  @State private var memory = Computer.defaultWindowsMemoryGiB()
   @State private var disk = 64
   @State private var network = true
   @State private var advanced = false

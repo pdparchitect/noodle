@@ -321,15 +321,15 @@ import XCTest
         let computers = try LinuxComputers(data: data, containers: host)
         let made = try await create(computers)
         var change = ComputerRequest(.update, computerID: made.id)
-        change.computer = ComputerDraft(name: "Tools", cpus: 3, memoryGiB: 6, networkEnabled: false)
+        change.computer = ComputerDraft(name: "Tools", cpus: 1, memoryGiB: 1, networkEnabled: false)
         do {
             _ = try await computers.handle(change, peer: "uid:4242")
             XCTFail("Someone else changed its resources")
         } catch { XCTAssertEqual(error.localizedDescription, "Only ncomputerd's administrator changes a computer's resources, with ncomputerctl set.") }
         _ = try await computers.handle(change, peer: peer)
         let saved = try XCTUnwrap(try computers.library.load().first)
-        XCTAssertEqual(saved.cpuCount, 3)
-        XCTAssertEqual(saved.memoryGiB, 6)
+        XCTAssertEqual(saved.cpuCount, 1)
+        XCTAssertEqual(saved.memoryGiB, 1)
         XCTAssertFalse(saved.networkEnabled)
 
         var start = ComputerRequest(.start, computerID: made.id)
@@ -360,7 +360,7 @@ import XCTest
             _ = try await computers.handle(change, peer: peer)
             XCTFail("Gave it no memory")
         } catch {}
-        XCTAssertEqual(try computers.library.load().first?.cpuCount, 3, "A refused change changes nothing")
+        XCTAssertEqual(try computers.library.load().first?.cpuCount, 1, "A refused change changes nothing")
     }
 
     /// An edit changes what it names; a description it leaves out stays, as on the Mac.

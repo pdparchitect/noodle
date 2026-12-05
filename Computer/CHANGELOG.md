@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- On Linux hosts with less than 16 GiB of memory, Noodle Computer gives new Windows guests and their installer 4 GiB of RAM, matching the Mac default.
 - Noodle Computer opens in each macOS account with Fast User Switching.
 
 ## [0.37.1] - 2026-12-03
