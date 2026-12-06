@@ -123,6 +123,39 @@ import XCTest
         XCTAssertEqual(renamed.name, "Bench")
     }
 
+    /// A tool whose list takes a while, so the bots' skills are written some time after a grant changes.
+    private struct SlowListing: ToolProvider {
+        let kind = ToolProviderKind.builtIn
+        let manifest = ToolProviderManifest(id: "slow", title: "Slow", summary: "")
+        func tools(context: ToolCallContext) async throws -> Data {
+            try await Task.sleep(for: .milliseconds(500))
+            return Data(#"{"tools":[]}"#.utf8)
+        }
+        func call(_ tool: String, arguments: Data, files: [ToolFile], context: ToolCallContext) async throws -> Data { Data("{}".utf8) }
+    }
+
+    /// A bot given a computer is woken only once its computer skill is written, so the turn it takes can use it (#455).
+    func testABotGivenAComputerIsWokenOnlyOnceItsSkillIsWritten() async throws {
+        let f = try fixture()
+        let alfred = try f.hub.bots.create(LinkBotDraft(name: "Alfred", provider: "claude-code"), for: f.ada)
+        try f.hub.connections.tools.register(SlowListing())
+        try f.hub.bots.startTools()
+        addTeardownBlock { await MainActor.run { f.hub.bots.stop() } }
+        let made = try await f.hub.computers.create(ComputerDraft(template: "ubuntu", name: "Workbench"), for: f.ada)
+        let agent = try XCTUnwrap(try f.hub.repository.loadAgents().first { $0.id == alfred.id })
+        let skill = f.hub.repository.directory(for: agent).appendingPathComponent(".agents/skills/computer/SKILL.md")
+        let before = try f.hub.repository.listWakes(agentID: alfred.id).due.count
+
+        try f.hub.computers.assign([made.id], to: alfred.id, for: f.ada)
+        var woken = false
+        for _ in 0..<250 where !woken {
+            woken = try f.hub.repository.listWakes(agentID: alfred.id).due.count > before
+            if !woken { try await Task.sleep(for: .milliseconds(10)) }
+        }
+        XCTAssertTrue(woken, "The bot was not woken to hear about its computer")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: skill.path), "The bot was woken before its computer skill was written")
+    }
+
     func testRetryAfterAComputerRegistryWriteFailsCreatesOnlyOneComputer() async throws {
         let f = try fixture()
         let draft = ComputerDraft(template: "ubuntu", name: "Workbench")
