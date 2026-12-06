@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- A bot given a computer or browser is woken only after it has the skill to use it, so the turn it takes can use what it was given.
+
 ## [0.66.0] - 2026-12-05
 
 ### Added
