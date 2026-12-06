@@ -809,6 +809,33 @@ import XCTest
         XCTAssertEqual(tasks.first?.waitingOn, .you)
         XCTAssertEqual(tasks.first?.note, "Pick one")
         XCTAssertEqual(tasks.first?.conversationID, bot.conversationID)
+        XCTAssertEqual(tasks.first?.createdAt, venue.createdAt)
+        XCTAssertNil(tasks.first?.priority, "A task the bot never ranked goes out as before priorities.")
+    }
+
+    /// A task's priority and when it began reach its owner's devices, and a new priority comes with the next list.
+    func testBotsCarryTheirTasksPriorityAndCreationTime() async throws {
+        let f = try await fixture()
+        let bot = try await createBot(f)
+        let events = try await f.device.subscribe()
+        _ = try await f.device.request(.bots)
+        let outage = try f.hub.repository.addTask(agentID: bot.id, title: "Fix the outage", priority: .high)
+        f.hub.bots.tasksChanged(of: bot.id)
+        try await expect("the new task", in: events) { if case .botsChanged = $0 { true } else { false } }
+
+        var first = try await bots(of: f.device).first
+        var listed = try XCTUnwrap(first?.tasks.first)
+        XCTAssertEqual(listed.priority, .high)
+        XCTAssertEqual(listed.createdAt, outage.createdAt)
+
+        _ = try f.hub.repository.updateTask(agentID: bot.id, id: outage.id, priority: .low)
+        f.hub.bots.tasksChanged(of: bot.id)
+        try await expect("the new priority", in: events) { if case .botsChanged = $0 { true } else { false } }
+
+        first = try await bots(of: f.device).first
+        listed = try XCTUnwrap(first?.tasks.first)
+        XCTAssertEqual(listed.priority, .low)
+        XCTAssertEqual(listed.createdAt, outage.createdAt)
     }
 
     /// A call a bot holds reaches its owner's devices with the bot, exactly as it will run; only the owner decides it,

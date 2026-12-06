@@ -1151,7 +1151,9 @@ import Observation
                               case .bot(let bot): .agent(entries.first { $0.remote == bot }?.agent ?? bot)
                               }
                           },
-                          note: task.note, createdAt: task.updatedAt)
+                          // A Hub that does not send when the task began leaves its last change in its place.
+                          note: task.note, createdAt: task.createdAt ?? task.updatedAt, updatedAt: task.updatedAt,
+                          priority: task.priority.flatMap { AgentTask.Priority(rawValue: $0.rawValue) })
             }
             if (try? repository.replaceTasks(agentID: entry.agent, with: tasks)) == true { changed = true }
             // The Hub runs a held call and keeps how it ended; here they show only while they wait.

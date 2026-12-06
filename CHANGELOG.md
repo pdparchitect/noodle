@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Fixed
+
+- Tasks of bots on a Hub show their priority and when they were created, once the Hub is updated.
+
 ## [0.105.0] - 2026-12-05
 
 ### Added
