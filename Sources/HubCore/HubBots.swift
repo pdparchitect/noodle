@@ -54,6 +54,8 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     public var imageModel: String? { imageGeneration?.currentModel?.name }
     /// Serves bots the tools their owners assigned them from the Hub's own connections.
     private var toolBroker: ToolBridgeBroker?
+    /// The bots' tool skills being written after their computers or browsers changed, which the note waits for.
+    private var toolSkillsWritten: Task<Void, Never>?
     private let messenger: MessengerBroker
     /// Files arriving in pieces, until the last one lands.
     private let uploads: URL
@@ -148,11 +150,12 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         runtime.fallbackAllowed = { [weak self] agent, target in self?.lendsFallback(target, to: agent) ?? false }
         // And along its owner's plan's list, where the plan has one (#457).
         runtime.fallbackTargets = { [weak self] agent in self?.planFallback(for: agent) }
-        computers?.onAssignmentsChange = { [weak self] in self?.toolBroker?.synchronizeSkills() }
-        browsers?.onAssignmentsChange = { [weak self] in self?.toolBroker?.synchronizeSkills() }
-        // A bot given a computer or browser, or losing one, is woken to hear it, as Noodle on the Mac does.
-        computers?.onNote = { [weak self] bot, note in self?.tell(bot, note) }
-        browsers?.onNote = { [weak self] bot, note in self?.tell(bot, note) }
+        computers?.onAssignmentsChange = { [weak self] in self?.toolSkillsWritten = self?.toolBroker?.synchronizeSkills() }
+        browsers?.onAssignmentsChange = { [weak self] in self?.toolSkillsWritten = self?.toolBroker?.synchronizeSkills() }
+        // A bot given a computer or browser, or losing one, is woken to hear it, as Noodle on the Mac does: once its
+        // skills are written, so the turn it takes can use what it was given (#455).
+        computers?.onNote = { [weak self] bot, note in self?.tellOnceToolSkillsWritten(bot, note) }
+        browsers?.onNote = { [weak self] bot, note in self?.tellOnceToolSkillsWritten(bot, note) }
         clearAbandonedUploads()
     }
 
@@ -230,6 +233,15 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         guard let host = access.host(ofBot: bot) else { return runtime.wake(bot, note: note, repository: repository) }
         heldNotes[bot, default: []].append(note)
         if isHostConnected(host) { passHeldNotes() }
+    }
+
+    /// Tells a bot that its computers or browsers changed once their skills are written.
+    private func tellOnceToolSkillsWritten(_ bot: UUID, _ note: String) {
+        guard let written = toolSkillsWritten else { return tell(bot, note) }
+        Task { [weak self] in
+            await written.value
+            self?.tell(bot, note)
+        }
     }
 
     /// Notes for bots that devices run, kept until their device is connected.
