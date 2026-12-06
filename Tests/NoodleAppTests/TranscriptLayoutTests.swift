@@ -58,8 +58,8 @@ import NoodleCore
     private func settle() async throws { try await Task.sleep(for: .milliseconds(250)) }
 
     /// Waits until a condition holds, for as long as a busy machine may need; the caller then asserts it.
-    private func waitUntil(_ condition: () throws -> Bool) async throws {
-        let end = ContinuousClock.now.advanced(by: .seconds(10))
+    private func waitUntil(within limit: Duration = .seconds(10), _ condition: () throws -> Bool) async throws {
+        let end = ContinuousClock.now.advanced(by: limit)
         while ContinuousClock.now < end, try !condition() { try await Task.sleep(for: .milliseconds(10)) }
     }
 
@@ -525,20 +525,36 @@ import NoodleCore
         try await body(BusyChat(store: store, repository: repository, bot: bot.agent, direct: bot.conversation, group: group))
     }
 
-    /// Whether the newest message of a conversation shows, at the transcript's end and not past it. Prints the geometry.
+    /// Whether the newest message of a conversation shows, at the transcript's end and not past it, once the transcript
+    /// has come to rest. Prints the geometry it found.
+    ///
+    /// Rows the lazy stack builds as it reaches the end are laid out on estimated heights first and measured on a later
+    /// update. A busy machine can outlast a fixed settle there, which then finds the newest message shown but the content
+    /// still taller than it will be, short of its end. So wait for the end (up to 2 s, so the eight switches of a
+    /// transcript that never gets there stay inside the watchdog), then settle and make sure it stays.
+    private func newestShowsOnceSettled(_ store: NoodleStore, _ conversation: BotConversation, in window: NSWindow,
+                                        _ scenario: String) async throws -> Bool {
+        try await waitUntil(within: .seconds(2)) { (try? newestShows(store, conversation, in: window)) ?? false }
+        try await settle()
+        return try newestShows(store, conversation, in: window, scenario)
+    }
+
+    /// Whether the newest message of a conversation shows, at the transcript's end and not past it. Prints the geometry
+    /// when given a scenario.
     private func newestShows(_ store: NoodleStore, _ conversation: BotConversation, in window: NSWindow,
-                             _ scenario: String) throws -> Bool {
+                             _ scenario: String? = nil) throws -> Bool {
         let scroll = try XCTUnwrap(findScroll(window.contentView!))
         let last = try XCTUnwrap(store.messages(for: conversation).last?.id)
         let shown = TranscriptRenderProbe.shownMessages.contains(last)
         let ids = Set(store.messages(for: conversation).map(\.id))
         let end = scroll.documentView!.frame.height + scroll.contentInsets.top + scroll.contentInsets.bottom - scroll.contentView.bounds.height
         let pastEnd = scroll.contentView.bounds.minY + scroll.contentInsets.top > end + 2
-        let report = "[transcript] \(scenario): newest shown=\(shown) pastEnd=\(pastEnd) rows shown=\(TranscriptRenderProbe.shownMessages.intersection(ids).count)"
-            + " atBottom=\(atBottom(scroll)) offset=\(scroll.contentView.bounds.minY) viewport=\(scroll.contentView.bounds.height)"
-            + " content=\(scroll.documentView!.frame.height) insets=\(scroll.contentInsets.top)/\(scroll.contentInsets.bottom)"
-            + " rows=\(TranscriptRenderProbe.transcriptRows) first=\(firstRowIndex(store, conversation) ?? -1)"
-        print(report)
+        if let scenario {
+            print("[transcript] \(scenario): newest shown=\(shown) pastEnd=\(pastEnd) rows shown=\(TranscriptRenderProbe.shownMessages.intersection(ids).count)"
+                + " atBottom=\(atBottom(scroll)) offset=\(scroll.contentView.bounds.minY) viewport=\(scroll.contentView.bounds.height)"
+                + " content=\(scroll.documentView!.frame.height) insets=\(scroll.contentInsets.top)/\(scroll.contentInsets.bottom)"
+                + " rows=\(TranscriptRenderProbe.transcriptRows) first=\(firstRowIndex(store, conversation) ?? -1)")
+        }
         return shown && atBottom(scroll) && !pastEnd
     }
 
@@ -551,13 +567,14 @@ import NoodleCore
             defer { window.close(); window.contentView = nil }
             try await settle()
             var failures: [String] = []
-            if try !newestShows(chat.store, chat.group, in: window, "opened") { failures.append("opened") }
+            if try await !newestShowsOnceSettled(chat.store, chat.group, in: window, "opened") { failures.append("opened") }
             for round in 0..<8 {
                 chat.store.selectedConversationID = chat.direct.id
                 try await Task.sleep(for: .milliseconds(round.isMultiple(of: 2) ? 300 : 40))
                 chat.store.selectedConversationID = chat.group.id
-                try await settle()
-                if try !newestShows(chat.store, chat.group, in: window, "switched \(round)") { failures.append("switched \(round)") }
+                if try await !newestShowsOnceSettled(chat.store, chat.group, in: window, "switched \(round)") {
+                    failures.append("switched \(round)")
+                }
             }
             XCTAssertTrue(failures.isEmpty, "The newest message did not show after: \(failures.joined(separator: ", "))")
         }
@@ -576,8 +593,8 @@ import NoodleCore
                     delivery: .delivered))
             }
             chat.store.refreshTranscripts()
-            try await settle()
-            XCTAssertTrue(try newestShows(chat.store, chat.group, in: window, "arrived"), "The newest message did not show")
+            let shows = try await newestShowsOnceSettled(chat.store, chat.group, in: window, "arrived")
+            XCTAssertTrue(shows, "The newest message did not show")
         }
     }
 
