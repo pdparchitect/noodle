@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Added
+
+- Opening a task from the Tasks window or the sidebar shows the message it’s about, such as the request it came from or the question it waits on, highlighted for a moment. Bots point a task to that message with `--message` when they add or update it.
+
 ### Fixed
 
 - Tasks of bots on a Hub show their priority and when they were created, once the Hub is updated.

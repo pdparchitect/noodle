@@ -19,20 +19,38 @@ extension AgentNotifications {
     }
 }
 
+/// How a message revealed from elsewhere, such as from a task, stands out in its conversation.
+enum TranscriptHighlight {
+    static let duration = Duration.seconds(2)
+    static let opacity = 0.16
+}
+
 extension NoodleStore {
     /// Shows a message in its conversation: a transcript mounted later restores the place, and one already on
-    /// screen scrolls to it. The latest message is the bottom, which keeps following new replies.
-    func revealMessage(_ messageID: UUID, in conversationID: UUID) {
+    /// screen scrolls to it. The latest message is the bottom, which keeps following new replies. `highlights` tints
+    /// the message for a moment, so it stands out among those around it.
+    func revealMessage(_ messageID: UUID, in conversationID: UUID, highlights: Bool = false) {
         guard let conversation = conversations.first(where: { $0.id == conversationID }),
               let viewport = TranscriptViewport.revealing(messageID, in: messages(for: conversation)) else { return }
         saveTranscriptViewport(viewport, for: conversationID)
         NotificationCenter.default.post(name: .revealTranscriptMessage, object: messageID)
+        if highlights { highlight(messageID) }
     }
 
-    /// Lands on the notified message, in whichever window shows its conversation.
-    func openNotification(conversationID: UUID, messageID: UUID?) {
+    /// Tints a message for `TranscriptHighlight.duration`, then fades it back.
+    private func highlight(_ messageID: UUID) {
+        highlightedMessageID = messageID
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: TranscriptHighlight.duration)
+            guard let self, highlightedMessageID == messageID else { return }
+            withAnimation(.easeOut(duration: 0.6)) { highlightedMessageID = nil }
+        }
+    }
+
+    /// Lands on the notified message, in whichever window shows its conversation; `highlights` as `revealMessage`.
+    func openNotification(conversationID: UUID, messageID: UUID?, highlights: Bool = false) {
         guard let conversation = conversations.first(where: { $0.id == conversationID }) else { return }
-        if let messageID { revealMessage(messageID, in: conversationID) }
+        if let messageID { revealMessage(messageID, in: conversationID, highlights: highlights) }
         guard !conversationWindows.focus(conversationID) else { return }
         // Also covers a closed main window and a launch from the notification, before any window exists.
         selectedConversationID = conversationID

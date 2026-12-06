@@ -3454,6 +3454,19 @@
       }
     }
   },
+  "task.anchored" : {
+    "conversationID" : "00000000-0000-0000-0000-000000000011",
+    "id" : "00000000-0000-0000-0000-000000000045",
+    "messageID" : "00000000-0000-0000-0000-000000000046",
+    "state" : "waiting",
+    "title" : "Answer the venue question",
+    "updatedAt" : 1700000060,
+    "waitingOn" : {
+      "you" : {
+
+      }
+    }
+  },
   "task.ranked" : {
     "conversationID" : "00000000-0000-0000-0000-000000000011",
     "createdAt" : 1700000005,

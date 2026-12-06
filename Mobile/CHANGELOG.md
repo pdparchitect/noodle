@@ -5,11 +5,13 @@
 ### Added
 
 - Tasks show an arrow for high or low priority, and the conversation list puts higher-priority tasks first within each group. A task’s details show when it was created, when the Hub provides it.
+- Open Conversation in a task’s details shows the message the task is about, highlighted for a moment, when the Hub provides it.
 
 ### What to Test
 
 - With an updated Hub, ask a bot to keep one high, one normal and one low priority task, and show all open tasks in the conversation list. Check that the conversation list shows them in that order with arrows on the high and low ones, and that each task’s details show when it was created.
 - With a Hub that hasn’t been updated, check that tasks still appear, most recently changed first, with no creation time.
+- With an updated Hub, ask a bot to take on a task from a message well back in a long conversation, then mark it waiting on your answer to a question. Tap the task in the conversation list and choose Open Conversation. Check that the conversation opens at the bot’s question, highlighted for a moment, and that new replies don’t pull it to the end until you scroll there.
 
 ## [0.64.2] - 2026-12-05
 

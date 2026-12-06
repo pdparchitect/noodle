@@ -72,7 +72,7 @@ struct RookApp: App {
         .restorationBehavior(.disabled)
         .windowResizability(.contentMinSize)
         .windowToolbarStyle(.unified(showsTitle: false))
-        TasksWindowScene(store: delegate.model, openConversation: delegate.showConversation)
+        TasksWindowScene(store: delegate.model) { id, _ in delegate.showConversation(id) }
         Window("Usage", id: UsageView.windowID) {
             // Editing stays in the main window and Settings, where its sheet is.
             UsageView(history: delegate.model.usage, agents: delegate.model.everyAgent, storage: delegate.storage,

@@ -40,13 +40,16 @@ public struct AgentTask: Codable, Hashable, Identifiable, Sendable {
     public var updatedAt: Date
     /// Nil for normal, so a task the bot never ranked is stored as before priorities.
     public var priority: Priority?
+    /// The message in its conversation the task is about, such as the request it came from or the question it waits
+    /// on, where opening the task lands. Nil when the bot points to none, as before tasks could.
+    public var messageID: UUID?
 
     public init(id: UUID = UUID(), title: String, state: State = .open, conversationID: UUID? = nil,
                 waitingOn: MessageAuthor? = nil, note: String? = nil, createdAt: Date, updatedAt: Date? = nil,
-                priority: Priority? = nil) {
+                priority: Priority? = nil, messageID: UUID? = nil) {
         self.id = id; self.title = title; self.state = state; self.conversationID = conversationID
         self.waitingOn = waitingOn; self.note = note; self.createdAt = createdAt; self.updatedAt = updatedAt ?? createdAt
-        self.priority = priority == .normal ? nil : priority
+        self.priority = priority == .normal ? nil : priority; self.messageID = messageID
     }
 
     /// Normal when the bot never ranked it.
@@ -90,18 +93,19 @@ struct AgentTaskError: LocalizedError {
 }
 
 extension WorkspaceRepository {
-    public func addTask(agentID: UUID, title rawTitle: String, conversationID: UUID? = nil,
+    public func addTask(agentID: UUID, title rawTitle: String, conversationID: UUID? = nil, messageID: UUID? = nil,
                         note rawNote: String? = nil, priority: AgentTask.Priority? = nil, now: Date = Date()) throws -> AgentTask {
         let title = try Self.taskTitle(rawTitle)
         let note = try Self.taskNote(rawNote)
         // Also checks the bot is in the thread.
         if let conversationID { _ = try participantRoster(for: agentID, conversationID: conversationID) }
+        try checkMessage(messageID, in: conversationID)
         return try updateTasks(agentID: agentID, now: now) { tasks in
             guard tasks.filter({ !$0.state.isFinished }).count < AgentTaskLimits.open else {
                 throw AgentTaskError("You already have \(AgentTaskLimits.open) open tasks. Mark finished ones done or dropped with --update-task first.")
             }
             let task = AgentTask(title: title, conversationID: conversationID, note: note, createdAt: Self.wholeSeconds(now),
-                                 priority: priority)
+                                 priority: priority, messageID: messageID)
             tasks.append(task)
             return task
         }
@@ -109,10 +113,10 @@ extension WorkspaceRepository {
 
     /// Giving a state or `waitingOn` sets who the task waits on afresh: `waitingOn` goes only with
     /// `.waiting`, and leaving waiting forgets it. A nil `note` keeps the note, an empty one removes it; a nil
-    /// `priority` keeps the priority.
+    /// `priority` or `messageID` keeps the one the task has.
     public func updateTask(agentID: UUID, id: UUID, state: AgentTask.State? = nil, waitingOn: MessageAuthor? = nil,
                            title rawTitle: String? = nil, note rawNote: String? = nil, priority: AgentTask.Priority? = nil,
-                           now: Date = Date()) throws -> AgentTask {
+                           messageID: UUID? = nil, now: Date = Date()) throws -> AgentTask {
         let title = try rawTitle.map(Self.taskTitle)
         let note = try rawNote.map { try Self.taskNote($0) ?? "" }
         let current = try loadTasks(agentID: agentID).first { $0.id == id }
@@ -122,6 +126,7 @@ extension WorkspaceRepository {
             guard newState == .waiting else { throw AgentTaskError("--on names who a waiting task waits on; use it with --state waiting.") }
             try checkWaitingOn(waitingOn, agentID: agentID, conversationID: current.conversationID)
         }
+        try checkMessage(messageID, in: current.conversationID)
         return try updateTasks(agentID: agentID, now: now) { tasks in
             guard let index = tasks.firstIndex(where: { $0.id == id }) else {
                 throw AgentTaskError("You have no task with that ID. Use --list-tasks to see your tasks.")
@@ -130,6 +135,7 @@ extension WorkspaceRepository {
             if let title { task.title = title }
             if let note { task.note = note.isEmpty ? nil : note }
             if let priority { task.priority = priority == .normal ? nil : priority }
+            if let messageID { task.messageID = messageID }
             if state != nil || waitingOn != nil { task.waitingOn = newState == .waiting ? waitingOn : nil }
             task.state = newState
             task.updatedAt = Self.wholeSeconds(now)
@@ -180,6 +186,17 @@ extension WorkspaceRepository {
             }
         } else {
             guard try loadAgents().contains(where: { $0.id == other }) else { throw WorkspaceError.missingAgent(other) }
+        }
+    }
+
+    /// A task points only to a message in its own conversation.
+    private func checkMessage(_ messageID: UUID?, in conversationID: UUID?) throws {
+        guard let messageID else { return }
+        guard let conversationID else {
+            throw AgentTaskError("--message points to a message in the task's conversation; this task has none. Add the task with --conversation.")
+        }
+        guard try loadMessages(conversationID: conversationID).contains(where: { $0.id == messageID }) else {
+            throw AgentTaskError("That message is not in this task's conversation. Use --list-messages to find it.")
         }
     }
 
