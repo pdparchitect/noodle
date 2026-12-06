@@ -271,6 +271,9 @@ final class ChatsCacheFile: @unchecked Sendable {
     @ObservationIgnored private let backoff: HubBackoff
     /// The conversation on screen, which loads first when everything syncs.
     @ObservationIgnored var shownConversation: UUID?
+    /// The message each conversation is to show when it opens, as a task's, until it has. Observed, so a conversation
+    /// already open goes there too.
+    private var landings: [UUID: UUID] = [:]
     /// Wakes `follow` to connect at once. Only a wait under way hears it.
     @ObservationIgnored private let wakes = Wakes()
 
@@ -1937,6 +1940,24 @@ final class ChatsCacheFile: @unchecked Sendable {
         do { return .success(try await fetch(conversationID)) } catch { return .failure(error) }
     }
 
+    /// Opens the conversation at a message, as opening a task does: the next time it shows, or now if it is open.
+    func land(on messageID: UUID, in conversation: some HubConversation) { landings[conversation.conversationID] = messageID }
+
+    /// The message the conversation is to show, until `landed(in:)`.
+    func landing(in conversation: some HubConversation) -> UUID? { landings[conversation.conversationID] }
+
+    func landed(in conversation: some HubConversation) { landings[conversation.conversationID] = nil }
+
+    /// Loads earlier pages until this phone has the message, so the conversation can show it, at most `pages` of them.
+    /// Whether it has it.
+    func loadUntil(_ messageID: UUID, in conversation: some HubConversation, pages: Int = 20) async -> Bool {
+        for _ in 0..<pages {
+            if messages(of: conversation).contains(where: { $0.id == messageID }) { return true }
+            guard hasEarlier(conversation), (try? await loadEarlier(conversation)) != nil else { return false }
+        }
+        return messages(of: conversation).contains { $0.id == messageID }
+    }
+
     /// Whether earlier messages wait on the Hub, to load as the person scrolls back.
     func hasEarlier(_ conversation: some HubConversation) -> Bool {
         _ = observedMessages(of: conversation.conversationID)
@@ -2485,6 +2506,7 @@ struct AgentsView: View {
             .sheet(isPresented: $showingSettings) { SettingsView(chats: chats).formSheetSizing() }
             .sheet(item: $feedbackTask) { entry in
                 TaskFeedbackSheet(entry: entry) {
+                    entry.landOnItsMessage()
                     navigation.open(ChatLink(hub: CurrentHub.name(of: entry.chats.pairing), thread: entry.thread.id), in: layout)
                 }
             }
@@ -3308,6 +3330,8 @@ enum ConversationScroll {
 /// Its rows carry their messages' IDs.
 struct ConversationScrolling: ViewModifier {
     let latest: LinkMessage?
+    /// A message to go to, as on opening at a task's; the latest is the end, which keeps following.
+    var landing: UUID? = nil
     /// Starts with no place of its own and leaves the opening to the initial-offset anchor: one starting
     /// at the bottom edge lands past the end and to the side, until first scrolled.
     @State private var position = ScrollPosition(idType: UUID.self)
@@ -3375,6 +3399,12 @@ struct ConversationScrolling: ViewModifier {
                 guard bounds.viewport.height > 0, bounds.content.height > 0 else { return }
                 end = bounds.end
                 if following.atBottom { scrollToEnd() }
+            }
+            .onChange(of: landing) { _, id in
+                guard let id, id != latest?.id else { return }
+                // Reading there now, so new replies no longer pull the conversation to the end.
+                following.atBottom = false
+                position.scrollTo(id: id, anchor: .center)
             }
             // Read before the new row is laid out, so atBottom still says where the person was.
             .onChange(of: latest?.id) { _, _ in
@@ -3589,6 +3619,8 @@ struct ChatView: View {
     @State private var profile: LinkBot?
     @State private var profileChoice: (action: AgentProfile.Action, bot: LinkBot)?
     @State private var editingBot: LinkBot?
+    /// The message the conversation went to on opening, as a task's, tinted for a moment.
+    @State private var landedOn: UUID?
     @Environment(\.openThread) private var openThread
     @Environment(\.dismiss) private var dismiss
 
@@ -3662,6 +3694,11 @@ struct ChatView: View {
                         // What was said on a call after this message and before the next.
                         if let block = blocks[message.id] { CallBlockRow(name: thread.name, block: block) }
                     }
+                    .background {
+                        if message.id == landedOn {
+                            RoundedRectangle(cornerRadius: 16).fill(Color.accentColor.opacity(0.16))
+                        }
+                    }
                     // Keep each scroll target as wide as the viewport. Padding the target layout itself
                     // lets a programmatic scroll adopt its 12-point horizontal origin until the next drag.
                     .padding(.horizontal, 12)
@@ -3672,8 +3709,21 @@ struct ChatView: View {
             .scrollTargetLayout()
             .padding(.vertical, 8)
         }
-        .modifier(ConversationScrolling(latest: messages.last))
+        .modifier(ConversationScrolling(latest: messages.last, landing: landedOn))
         .scrollDismissesKeyboard(.interactively)
+        // Opened at a message, as from a task: earlier pages load until it is here, then it shows, tinted for a moment.
+        // One no longer in the conversation leaves it at the end.
+        .task(id: chats.landing(in: thread)) {
+            guard let target = chats.landing(in: thread) else { return }
+            if await chats.loadUntil(target, in: thread) { landedOn = target }
+            chats.landed(in: thread)
+        }
+        .task(id: landedOn) {
+            guard landedOn != nil else { return }
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.6)) { landedOn = nil }
+        }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .background { ConversationBackdrop(background: chats.background(for: thread), imageURL: chats.backgroundImageURL(for: thread)) }
         // Open means read, including replies that arrive while it is open.

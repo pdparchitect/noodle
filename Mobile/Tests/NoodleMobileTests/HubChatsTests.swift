@@ -845,6 +845,40 @@ private actor RecordedSubscriptions: PushSubscriptions {
         #expect(listed.first { $0.task.title == "Tidy up" }?.task.rank == .low)
     }
 
+    /// Opening a task the bot pointed to a message lands on that message: earlier pages load until the phone has it. A task
+    /// pointing to none opens at the end, as one pointing to a message no longer there does.
+    @Test func openingATaskLandsOnTheMessageItIsAbout() async throws {
+        let hub = FakeHub()
+        for index in 1..<120 { await hub.botSays("Message \(index)") }
+        let asked = try #require((await hub.messages).first { $0.body == "Message 3" })
+        let conversationID = await hub.bot.conversationID
+        await hub.give(LinkTask(id: UUID(), title: "Book the venue", state: .waiting, waitingOn: .you, conversationID: conversationID,
+                                updatedAt: Date(timeIntervalSince1970: 1_700_000_000), messageID: asked.id))
+        await hub.give(LinkTask(id: UUID(), title: "Tidy the notes", state: .open, conversationID: conversationID,
+                                updatedAt: Date(timeIntervalSince1970: 1_600_000_000)))
+        let (chats, server) = try await paired(to: hub)
+        defer { server.stop() }
+        try await chats.reload()
+
+        let listed = TaskEntry.listed(in: chats.threads.map { (chats: chats, thread: $0) }, filter: .allOpen)
+        let venue = try #require(listed.first { $0.task.title == "Book the venue" })
+        #expect(venue.task.messageID == asked.id)
+        #expect(!chats.messages(of: venue.thread).contains { $0.id == asked.id }, "It is before the newest page.")
+        venue.landOnItsMessage()
+        #expect(chats.landing(in: venue.thread) == asked.id)
+        #expect(await chats.loadUntil(asked.id, in: venue.thread))
+        #expect(chats.messages(of: venue.thread).contains { $0.id == asked.id })
+        chats.landed(in: venue.thread)
+        #expect(chats.landing(in: venue.thread) == nil)
+
+        let notes = try #require(listed.first { $0.task.title == "Tidy the notes" })
+        #expect(notes.task.messageID == nil)
+        notes.landOnItsMessage()
+        #expect(chats.landing(in: notes.thread) == nil)
+        #expect(await chats.loadUntil(UUID(), in: notes.thread) == false)
+        #expect(!chats.hasEarlier(notes.thread), "It looked through the whole conversation.")
+    }
+
     @Test func sendingShowsMyMessageAndTheReply() async throws {
         let hub = FakeHub()
         let (chats, server) = try await paired(to: hub)

@@ -50,7 +50,8 @@ extension TaskBoardHost {
 
 struct TasksWindowScene: Scene {
     let store: any TaskBoardHost
-    let openConversation: (UUID) -> Void
+    /// Opens a task's conversation, at the message the task is about when it has one.
+    let openConversation: (_ conversationID: UUID, _ messageID: UUID?) -> Void
 
     var body: some Scene {
         Window("Tasks", id: TasksView.windowID) {
@@ -80,7 +81,7 @@ struct TasksView: View {
     private static let agentKey = "tasksWindowBot"
 
     let store: any TaskBoardHost
-    let openConversation: (UUID) -> Void
+    let openConversation: (_ conversationID: UUID, _ messageID: UUID?) -> Void
     @AppStorage(TaskGrouping.key) private var grouping = TaskGrouping.conversation
     @AppStorage(TaskStateFilter.key) private var state = TaskStateFilter.allOpen
     @AppStorage(Self.agentKey) private var agentFilter = ""
@@ -209,7 +210,7 @@ struct TasksView: View {
             // Return and a double click open the conversation, as they open a file in Finder.
             .contextMenu(forSelectionType: UUID.self) { ids in
                 if let entry = ids.first.flatMap({ id in store.taskBoardEntries.first { $0.id == id } }) {
-                    Button("Open Conversation") { if let id = entry.conversationID { openConversation(id) } }
+                    Button("Open Conversation") { entry.open(with: openConversation) }
                         .disabled(entry.conversationID == nil)
                     Button("Copy Title") {
                         NSPasteboard.general.clearContents()
@@ -218,7 +219,7 @@ struct TasksView: View {
                 }
             } primaryAction: { ids in
                 if let entry = ids.first.flatMap({ id in store.taskBoardEntries.first { $0.id == id } }) {
-                    if let id = entry.conversationID { openConversation(id) }
+                    entry.open(with: openConversation)
                 }
             }
         }
@@ -330,7 +331,7 @@ private struct TaskPriorityMark: View {
 /// field for writing to its bot about it.
 private struct TaskBoardDetail: View {
     let store: any TaskBoardHost
-    let openConversation: (UUID) -> Void
+    let openConversation: (_ conversationID: UUID, _ messageID: UUID?) -> Void
     let entry: TaskBoardEntry
 
     private var conversation: BotConversation? {
@@ -361,7 +362,7 @@ private struct TaskBoardDetail: View {
                 messages
                 Divider()
                 TaskComposer(store: store, agent: entry.agent, task: task) {
-                    Button("Open Conversation") { if let id = entry.conversationID { openConversation(id) } }
+                    Button("Open Conversation") { entry.open(with: openConversation) }
                         .buttonStyle(.accentLink)
                         .disabled(entry.conversationID == nil)
                 }

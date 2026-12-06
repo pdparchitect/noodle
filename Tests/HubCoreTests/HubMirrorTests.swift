@@ -337,9 +337,10 @@ import XCTest
         let agent = try await mirror.createBot(LinkBotDraft(name: "Alfred", provider: "claude-code"))
         let remoteBot = try XCTUnwrap(f.hub.repository.loadAgents().first)
         let remote = try conversation(of: remoteBot.id, in: f.hub.repository)
+        let question = try f.hub.repository.sendAgentMessage(agentID: remoteBot.id, conversationID: remote.id, body: "Which venue?")
         let task = try f.hub.repository.addTask(agentID: remoteBot.id, title: "Find a venue", conversationID: remote.id, priority: .high,
                                                 now: Date(timeIntervalSinceNow: -3600))
-        _ = try f.hub.repository.updateTask(agentID: remoteBot.id, id: task.id, state: .waiting, waitingOn: .user)
+        _ = try f.hub.repository.updateTask(agentID: remoteBot.id, id: task.id, state: .waiting, waitingOn: .user, messageID: question.id)
         await mirror.sync()
 
         let local = try conversation(of: agent.id, in: f.local)
@@ -350,6 +351,8 @@ import XCTest
         XCTAssertEqual(copy.priority, .high)
         XCTAssertEqual(copy.createdAt, task.createdAt, "It began when the bot took it on, not when it last changed.")
         XCTAssertGreaterThan(copy.updatedAt, copy.createdAt)
+        XCTAssertEqual(copy.messageID, question.id, "Opening it lands on the bot's question, which keeps its ID here.")
+        XCTAssertTrue(try f.local.loadMessages(conversationID: local.id).contains { $0.id == question.id })
 
         _ = try f.local.sendUserMessage(conversationID: local.id, body: "The second one", task: TaskReference(copy, agentID: agent.id))
         await mirror.pushPending()

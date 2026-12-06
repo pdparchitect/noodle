@@ -2425,7 +2425,8 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         }
     }
 
-    /// The bot's open and waiting tasks, each with the conversation to write about it in.
+    /// The bot's open and waiting tasks, each with the conversation to write about it in, and the message there it is
+    /// about when that conversation is its own.
     private func tasks(of agent: AgentRecord, direct: UUID, conversations: [BotConversation]) -> [LinkTask] {
         let threads = Set(conversations.filter { $0.guest == nil }.map(\.id))
         return ((try? repository.currentTasks(agentID: agent.id)) ?? []).compactMap { task in
@@ -2440,10 +2441,11 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
             case .agent(let id): .bot(id)
             case .system, nil: nil
             }
+            let own = task.conversationID.flatMap { threads.contains($0) ? $0 : nil }
             return LinkTask(id: task.id, title: task.title, state: state, waitingOn: waitingOn, note: task.note,
-                            conversationID: task.conversationID.flatMap { threads.contains($0) ? $0 : nil } ?? direct,
+                            conversationID: own ?? direct,
                             updatedAt: task.updatedAt, priority: task.priority.flatMap { LinkTask.Priority(rawValue: $0.rawValue) },
-                            createdAt: task.createdAt)
+                            createdAt: task.createdAt, messageID: own == nil ? nil : task.messageID)
         }
     }
 

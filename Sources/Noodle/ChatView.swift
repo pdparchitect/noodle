@@ -464,6 +464,7 @@ private struct ConversationTranscript: View {
         let spoken = VoiceCallLayout.spokenLines(in: all, live: store.liveCallCardID(in: conversation.id).map {
             ($0, store.voiceCalls.call?.lines ?? [])
         })
+        let highlighted = store.highlightedMessageID
         TranscriptScrollView(
             initialViewport: initialViewport,
             lastMessageID: messages.last?.id,
@@ -503,6 +504,12 @@ private struct ConversationTranscript: View {
                         showAgentProfile: showAgentProfile,
                         spokenBlock: spoken[message.id]
                     )
+                    // Revealed from a task, it stands out for a moment.
+                    .background {
+                        if message.id == highlighted {
+                            RoundedRectangle(cornerRadius: 12).fill(Color.accentColor.opacity(TranscriptHighlight.opacity))
+                        }
+                    }
                 }
                 .transition(MessageBubble.insertion(for: message))
                 .id(TranscriptScrollTarget.message(message.id))

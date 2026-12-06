@@ -26,6 +26,12 @@ struct TaskBoardEntry: Identifiable, Hashable {
 
     var id: UUID { task.id }
     var isWaitingOnMe: Bool { task.state == .waiting && task.waitingOn == .user }
+
+    /// Opens its conversation at the message the task is about; that message is only in the task's own conversation.
+    func open(with openConversation: (_ conversationID: UUID, _ messageID: UUID?) -> Void) {
+        guard let conversationID else { return }
+        openConversation(conversationID, conversationID == task.conversationID ? task.messageID : nil)
+    }
 }
 
 enum TaskGrouping: String, CaseIterable, Identifiable {
@@ -180,18 +186,18 @@ struct TaskBoard: Equatable {
     }
 }
 
-/// The messages the Tasks window shows with a task: a few on each side of the latest one written about it, or the
-/// conversation's last few when none was.
+/// The messages the Tasks window shows with a task: a few on each side of the one its bot pointed it to, which opening
+/// it lands on, or else of the latest one written about it, or the conversation's last few when there is neither.
 struct TaskMessageExcerpt: Equatable {
     static let before = 2, after = 3, latest = 4
 
     let messages: [ChatMessage]
-    /// The latest message about the task, shown set apart from the others; nil when the conversation has none.
+    /// The message the task is about, shown set apart from the others; nil when the conversation has none.
     let pinnedID: UUID?
 
     init(task: AgentTask, in conversation: [ChatMessage]) {
         let shown = conversation.filter { $0.author != .system }
-        if let index = shown.lastIndex(where: { $0.task?.id == task.id }) {
+        if let index = shown.lastIndex(where: { $0.id == task.messageID }) ?? shown.lastIndex(where: { $0.task?.id == task.id }) {
             messages = Array(shown[max(0, index - Self.before)...min(shown.count - 1, index + Self.after)])
             pinnedID = shown[index].id
         } else {
