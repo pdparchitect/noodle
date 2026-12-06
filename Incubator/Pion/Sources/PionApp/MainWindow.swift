@@ -177,7 +177,7 @@ struct Sidebar: View {
         .modifier(SidebarToolDialogs(controller: model.connectionsController))
         .environment(\.sidebarItemDensity, .compact)
         // As in Noodle: Tab in the list goes to the message field, and Shift-Tab there comes back.
-        .modifier(ConversationListKeyboardNavigation(hasSelection: model.selection != nil, searchIsFocused: searchFocused,
+        .modifier(ConversationListKeyboardNavigation(hasSelection: model.selection != nil, selection: window.sidebarItem(in: model), searchIsFocused: searchFocused,
             focusComposer: { window.composerFocusRequest = UUID() }, focusRequest: window.sidebarFocusRequest))
         // As Noodle's: the list draws no background of its own, so the window's backdrop carries on under it, a
         // little darker.
