@@ -715,3 +715,45 @@ final class HubHarnessChoiceTests: XCTestCase {
         for id in levels.keys { XCTAssertNil(relaunched.chosenNotifications(of: id)) }
     }
 }
+
+/// What a bot of this Mac's says in a group kept here, with a joined Hub's bot in it, reaches the Hub's copy of the group
+/// as soon as Noodle sees it, as in a group kept on the Hub, not only at the next sync.
+@MainActor final class KeptGroupRelayStoreTests: XCTestCase {
+    func testWhatThisMacsBotSaysInAGroupKeptHereReachesTheHubAtOnce() async throws {
+        let f = try StoreFixture()
+        defer { f.cleanUp() }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("noodle-kept-group-relay-\(UUID())")
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let studio = Hub(root: root.appendingPathComponent("Studio"), messenger: nil)
+        try studio.repository.prepare()
+        let link = HubLinkService(hubName: "Studio", directory: root.appendingPathComponent("Studio/Link"),
+                                  access: studio.access, profiles: studio.harnessProfiles, bots: studio.bots,
+                                  connections: studio.connections, computers: studio.computers, browsers: studio.browsers, port: 0,
+                                  localEndpoints: { [LinkEndpoint(host: "::1", port: $0)] })
+        await link.start()
+        addTeardownBlock { await MainActor.run { link.stop() } }
+        guard case .listening = link.state else { throw XCTSkip("Could not listen: \(link.state)") }
+        let plan = try studio.access.addPlan(named: "Family")
+        studio.access.set(HubHarness(provider: .claudeCode, profile: nil), included: true, in: plan)
+        let ada = try studio.access.addUser(named: "Ada")
+        studio.access.move(ada, to: plan)
+        await f.store.joinHub(try link.invite(ada).url().absoluteString)
+        let mirror = try XCTUnwrap(f.store.hubMirrors.first)
+        await mirror.sync()
+        let alfred = try await mirror.createBot(LinkBotDraft(name: "Alfred", provider: "claude-code"))
+        XCTAssertNil(mirror.error)
+        f.store.reload()
+        let release = try f.group([f.b.id, alfred.id], name: "Release")
+        for _ in 0..<50 where !mirror.relays(conversation: release.id) { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertFalse(mirror.owns(conversation: release.id), "The group stays this Mac's")
+        let copy = try XCTUnwrap(mirror.remoteConversation(local: release.id))
+        f.store.refreshTranscripts()
+
+        // Grace, who runs here, answers in the group, as `messenger` writes it; nothing syncs with Studio meanwhile.
+        let said = try f.repository.sendAgentMessage(agentID: f.b.id, conversationID: release.id, body: "The notes are drafted.")
+        f.store.refreshTranscripts()
+        func onStudio() throws -> Bool { try studio.repository.loadMessages(conversationID: copy).contains { $0.id == said.id } }
+        for _ in 0..<50 where try !onStudio() { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertTrue(try onStudio(), "Grace's message reached Studio's copy of the group")
+    }
+}

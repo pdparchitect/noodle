@@ -2860,12 +2860,12 @@ final class NoodleStore {
         }
         registerUnreadMessages(arrivals.messages)
         postNotifications(for: arrivals.messages)
-        // What this Mac's own bots said in a Hub's group goes to the Hub.
+        // What this Mac's own bots said in a group the Hub has goes to the Hub: one kept there, or its copy of one kept here.
         let posted = Set(arrivals.messages.compactMap { message -> UUID? in
             guard case .agent(let id) = message.author, runsHere(id) else { return nil }
             return message.conversationID
         })
-        for mirror in hubMirrors where posted.contains(where: { mirror.owns(conversation: $0) }) { Task { await mirror.pushPending() } }
+        for mirror in hubMirrors where posted.contains(where: { mirror.relays(conversation: $0) }) { Task { await mirror.pushPending() } }
     }
 
     func participants(for conversation: BotConversation) -> [AgentRecord] {
