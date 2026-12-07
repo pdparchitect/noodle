@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Fixed
+
+- Reactions and chat effects from your Mac’s bots in a Noodle Hub group reach the group right away, as their messages do.
+
 ## [0.105.0] - 2026-12-05
 
 ### Added
