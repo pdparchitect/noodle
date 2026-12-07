@@ -1028,7 +1028,8 @@ import Observation
     public func run() async {
         // This Mac's own bots take part through the same stream.
         let hosted = Task { await hosting.run() }
-        defer { hosted.cancel() }
+        let relayed = Task { await relayOwnReactionsAndEffects() }
+        defer { hosted.cancel(); relayed.cancel() }
         var delay: Duration = .seconds(1)
         while !Task.isCancelled {
             do {
@@ -1478,6 +1479,44 @@ import Observation
                 setGroup(thread.local) { $0.effectsSentUpTo = effect.createdAt }
             }
         }
+    }
+
+    /// Sends this Mac's own bots' reactions and chat effects in groups here once their files change, looking each second
+    /// while connected, as `HubHosting` does for a bot's own conversations: neither is a new message, which is all the app
+    /// sends on.
+    private func relayOwnReactionsAndEffects() async {
+        var sentFrom: [String: String]?
+        while !Task.isCancelled {
+            if isConnected, !hosting.groupMembers.isEmpty {
+                let stamps = groupFileStamps()
+                if stamps != sentFrom {
+                    do {
+                        try await sendOwnReactionsAndEffects()
+                        sentFrom = stamps
+                    } catch {
+                        self.error = error.localizedDescription
+                    }
+                }
+            } else {
+                // Reconnecting syncs everything anyway; what changes after that is looked for again.
+                sentFrom = nil
+            }
+            try? await Task.sleep(for: .seconds(1))
+        }
+    }
+
+    /// When each group's messages and chat effects here last changed, and their sizes: one `stat` per file, not a read.
+    private func groupFileStamps() -> [String: String] {
+        var stamps: [String: String] = [:]
+        for entry in groups {
+            let directory = repository.conversationDirectory(id: entry.conversation)
+            for name in ["messages.json", "effects.json"] {
+                let file = directory.appendingPathComponent(name)
+                let values = try? file.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+                stamps[file.path] = "\(values?.contentModificationDate?.timeIntervalSince1970 ?? 0) \(values?.fileSize ?? -1)"
+            }
+        }
+        return stamps
     }
 
     /// Marks taken on the Hub the person's messages in groups here that this Mac's own bots took, which the Hub's bots
