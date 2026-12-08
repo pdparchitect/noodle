@@ -40,6 +40,12 @@ final class PionLibraryTests: XCTestCase {
             XCTAssertFalse(try String(contentsOf: folder.appendingPathComponent("GUIDE.md"), encoding: .utf8).isEmpty)
             XCTAssertFalse(try String(contentsOf: folder.appendingPathComponent("report-template.md"), encoding: .utf8).isEmpty)
         }
+        for id in ["soc2", "iso27001"] {
+            let questionnaire = library.root.appendingPathComponent(id).appendingPathComponent("QUESTIONNAIRE.md")
+            XCTAssertTrue(try String(contentsOf: library.root.appendingPathComponent(id).appendingPathComponent("GUIDE.md"), encoding: .utf8)
+                .contains("QUESTIONNAIRE.md"))
+            XCTAssertFalse(try String(contentsOf: questionnaire, encoding: .utf8).isEmpty)
+        }
     }
 
     func testSelectedFilterDefaultsToAllAndCombinesWithSearchAndCategory() throws {
