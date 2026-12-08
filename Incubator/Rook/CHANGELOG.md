@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- File › Export Agents… and Import Agent…, as in Noodle: exporting packs agents to move to another Mac and archives them here, and importing brings one in under its own ID, with its memory and its conversation.
+
 ### Changed
 
 - Agent and group pictures are quieter: each chess piece is now a simple shape (the pawn a sphere, the knight an L, the bishop a diamond, the rook a cube, the queen a pyramid, the king a cone) on a faint, see-through disc of Rook's red.

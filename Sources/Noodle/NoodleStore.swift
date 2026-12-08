@@ -1435,25 +1435,16 @@ final class NoodleStore {
     /// Packs these bots into `folder` to move to another machine, and archives each here, marked as moved: a bot then
     /// shows up from a Hub under its own ID and takes its place in its groups here.
     func moveOut(_ ids: [UUID], into folder: URL) throws -> [URL] {
-        let access = folder.startAccessingSecurityScopedResource()
-        defer { if access { folder.stopAccessingSecurityScopedResource() } }
-        var bundles: [URL] = []
-        for id in ids {
-            runtime.stop(agentID: id)
-            bundles.append(try repository.moveOut(id, into: folder))
-        }
-        reload()
-        return bundles
+        defer { reload() }
+        return try runtime.moveOut(ids, into: folder, repository: repository)
     }
 
     /// Takes a bot packed on another machine here, under its own ID.
     func importBot(from bundle: URL) {
-        let access = bundle.startAccessingSecurityScopedResource()
-        defer { if access { bundle.stopAccessingSecurityScopedResource() } }
         do {
-            let agent = try repository.importBot(from: bundle)
+            let agent = try runtime.importBot(from: bundle, repository: repository)
             reload()
-            if agentsStarted, let saved = agents.first(where: { $0.id == agent.id }) { runtime.start(agent: saved, repository: repository) }
+            if agentsStarted { runtime.start(agent: agent, repository: repository) }
         } catch {
             errorMessage = error.localizedDescription
         }

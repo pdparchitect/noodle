@@ -552,6 +552,28 @@ import UniformTypeIdentifiers
         } catch { problem = error.localizedDescription }
     }
 
+    /// As in Noodle: packs these agents into `folder` to move to another Mac, and archives each here, so none runs in
+    /// two places.
+    func moveOut(_ ids: [UUID], into folder: URL) throws -> [URL] {
+        let directs = conversations.filter { $0.kind == .direct && $0.participantIDs.count == 1 && ids.contains($0.participantIDs[0]) }
+        defer { reload() }
+        let bundles = try runtime.moveOut(ids, into: folder, repository: repository)
+        for direct in directs { leave(direct.id) }
+        return bundles
+    }
+
+    /// As in Noodle: takes an agent packed on another Mac here, under its own ID.
+    func importAgent(from bundle: URL) {
+        do {
+            let agent = try runtime.importBot(from: bundle, repository: repository)
+            reload()
+            if running {
+                restartBrokers()
+                runtime.start(agent: agent, repository: repository)
+            }
+        } catch { problem = error.localizedDescription }
+    }
+
     /// Archives a group, taking it out of the sidebar and the window it was open in, or brings it back. Its
     /// members lose or regain its shared folders.
     func setGroupArchived(_ archived: Bool, id: UUID) {

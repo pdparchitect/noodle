@@ -2196,6 +2196,25 @@ extension AgentRuntimeCoordinator {
 
 #if canImport(AppKit)
 extension AgentRuntimeCoordinator {
+    /// Packs these bots into `folder`, a folder the person chose, to move to another machine, and archives each here,
+    /// marked as moved, so none runs in two places.
+    public func moveOut(_ ids: [UUID], into folder: URL, repository: WorkspaceRepository) throws -> [URL] {
+        let access = folder.startAccessingSecurityScopedResource()
+        defer { if access { folder.stopAccessingSecurityScopedResource() } }
+        return try ids.map { id in
+            stop(agentID: id)
+            return try repository.moveOut(id, into: folder)
+        }
+    }
+
+    /// Takes a bot packed on another machine here, under its own ID, from a bundle the person chose. The app starts
+    /// it, if its bots are running.
+    public func importBot(from bundle: URL, repository: WorkspaceRepository) throws -> AgentRecord {
+        let access = bundle.startAccessingSecurityScopedResource()
+        defer { if access { bundle.stopAccessingSecurityScopedResource() } }
+        return try repository.importBot(from: bundle)
+    }
+
     /// Starts again, as soon as the Mac wakes, the agents that sleep stopped, rather than waiting out their backoff.
     /// Keep the observer for as long as it should watch.
     public func reconcileOnWake(agents: @escaping @MainActor () -> [AgentRecord],

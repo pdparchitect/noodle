@@ -82,6 +82,16 @@ struct PionApp: App {
         .windowResizability(.contentMinSize)
         // Opened from the app menu, next to Settings.
         .commandsRemoved()
+        Window("Export Agents", id: "export-agents") {
+            ExportBotsView(agents: delegate.model.agents, kind: "agent",
+                           afterward: "These agents are archived here. On the other Mac, import each with File › Import Agent.",
+                           picture: { AnyView(AgentMark(agent: $0, size: 24)) },
+                           export: { [model = delegate.model] in try model.moveOut($0, into: $1) })
+                .frame(minWidth: 420, minHeight: 420)
+        }
+        .defaultSize(width: 460, height: 520)
+        .windowResizability(.contentMinSize)
+        .commandsRemoved()
         Settings {
             PionSettingsView(host: delegate.settings, computerStore: delegate.computerHost?.store)
                 .environment(delegate.calls)
@@ -370,6 +380,11 @@ struct PionCommands: Commands {
                     window.creatingComputer = kind
                 }
                 .disabled(!hasComputers || model.showsWelcome || !OrganisationStatus.shared.allows(.computers) || window.sheet != nil)
+            }
+            Divider()
+            Button("Export Agents…") { openWindow(id: "export-agents") }
+            Button("Import Agent…") {
+                if let url = ImportBotPanel.choose() { model.importAgent(from: url) }
             }
         }
         CommandGroup(after: .windowArrangement) {

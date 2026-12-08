@@ -191,12 +191,7 @@ struct NoodleApp: App {
 
                 Button("Export Bots…") { store.openExportLink(URL(string: "noodle://\(NoodleStore.exportBotsHost)")!) }
                 Button("Import Bot…") {
-                    let panel = NSOpenPanel()
-                    panel.canChooseDirectories = true
-                    panel.canChooseFiles = false
-                    panel.prompt = "Import"
-                    panel.message = "Choose a .\(BotBundle.fileExtension) bundle."
-                    if panel.runModal() == .OK, let url = panel.url { store.importBot(from: url) }
+                    if let url = ImportBotPanel.choose() { store.importBot(from: url) }
                 }
             }
 

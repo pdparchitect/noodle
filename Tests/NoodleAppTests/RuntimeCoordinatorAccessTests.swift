@@ -75,6 +75,25 @@ import XCTest
                        "Its agent.json, with the grant, goes with it")
     }
 
+    /// File › Export and Import in Noodle, Pion and Rook: a bot moving out stops and is archived here, marked as moved,
+    /// so it never runs in two places; its bundle brings it back under its own ID, running again where it lands.
+    func testMovingABotOutStopsAndArchivesItAndItsBundleImportsUnderItsOwnID() throws {
+        let f = try fixture(), agent = try f.agent("Diego"), process = try f.start(agent)
+        let folder = f.root.appendingPathComponent("Bundles")
+
+        let bundles = try f.runtime.moveOut([agent.id], into: folder, repository: f.repository)
+
+        XCTAssertEqual(bundles.map(\.lastPathComponent), ["Diego.\(BotBundle.fileExtension)"])
+        XCTAssertEqual(process.stops, 1)
+        XCTAssertTrue(f.repository.isMovedOut(agent.id))
+        XCTAssertThrowsError(try f.runtime.importBot(from: bundles[0], repository: f.repository), "It is here already")
+
+        try f.repository.deleteAgent(agent)
+        let imported = try f.runtime.importBot(from: bundles[0], repository: f.repository)
+        XCTAssertEqual(imported.id, agent.id)
+        XCTAssertNil(imported.archivedAt)
+    }
+
     func testUnrestrictedAccessStaysOffUntilTurnedOnOutsideTheApp() throws {
         let f = try fixture(), agent = try f.agent()
         f.defaults.removeObject(forKey: "AllowUnrestrictedAccess")
