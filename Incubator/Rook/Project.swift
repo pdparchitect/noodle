@@ -291,7 +291,7 @@ let project = Project(
             // Test the model without launching the app or starting anyone's harnesses.
             sources: ["Tests/RookAppTests/**", "Sources/RookApp/RookModel.swift", "Sources/RookApp/MessageBodyRenderer.swift",
                       "../../Sources/Noodle/MessageMarkdownCache.swift",
-                      "Sources/RookApp/WindowState.swift", "../../Sources/Noodle/SheetControls.swift", "Sources/RookApp/BackdropGames.swift",
+                      "Sources/RookApp/WindowState.swift", "../../Sources/Noodle/SheetControls.swift", "../Shared/BackdropGames.swift",
                       "Sources/RookApp/MissionGraphView.swift",
                       "../../Sources/Noodle/AgentSettingsCheckpoint.swift"],
             dependencies: [.package(product: "NoodleCore"), .package(product: "NoodleRuntime"), .package(product: "RookCore"),
