@@ -87,19 +87,20 @@ private struct FindingRow: View {
     let finding: CaseRecord.Finding
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 6) {
                 Text(finding.id).font(.caption.monospaced()).foregroundStyle(.secondary)
                 Tag(text: finding.confidence.title + " confidence", color: .secondary)
                 Spacer()
-                Text(model.name(of: finding.recordedBy)).font(.caption).foregroundStyle(.secondary)
+                Text(model.name(of: finding.recordedBy)).font(.caption).foregroundStyle(.tertiary)
             }
-            Text(finding.claim).font(.callout).textSelection(.enabled)
-            Text("Evidence: " + finding.evidence.joined(separator: ", ")).font(.caption.monospaced()).foregroundStyle(.secondary)
+            // Spaced and a little softer than the headings, so a column of long claims reads as text, not a wall.
+            Text(finding.claim).font(.callout).lineSpacing(2.5).foregroundStyle(.primary.opacity(0.88)).textSelection(.enabled)
+            Text("Evidence  " + finding.evidence.joined(separator: ", ")).font(.caption.monospaced()).foregroundStyle(.tertiary)
         }
-        .padding(8)
-        .background(Color.secondary.opacity(0.06), in: .rect(cornerRadius: 8, style: .continuous))
-        .contentShape(.rect(cornerRadius: 8))
+        .padding(12)
+        .background(Color.secondary.opacity(0.06), in: .rect(cornerRadius: 10, style: .continuous))
+        .contentShape(.rect(cornerRadius: 10))
         .contextMenu {
             Button("Copy", systemImage: "doc.on.doc") {
                 copyText("\(finding.id) (\(finding.confidence.rawValue) confidence): \(finding.claim)\nEvidence: \(finding.evidence.joined(separator: ", "))")
