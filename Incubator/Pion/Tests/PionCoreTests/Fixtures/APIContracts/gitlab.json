@@ -1,0 +1,1357 @@
+{
+  "dialect": "openapi-3",
+  "source": "Pion's own, written from GitLab's REST API documentation on 2026-12-08: https://docs.gitlab.com/api/groups/, https://docs.gitlab.com/api/merge_request_approval_settings/, https://docs.gitlab.com/api/group_members/, https://docs.gitlab.com/api/protected_branches/, https://docs.gitlab.com/api/merge_request_approvals/, https://docs.gitlab.com/api/merge_requests/, https://docs.gitlab.com/api/audit_events/, https://docs.gitlab.com/api/rest/#keyset-based-pagination, https://docs.gitlab.com/api/personal_access_tokens/ and https://docs.gitlab.com/api/metadata/ (GitLab 19.7); not GitLab's specification. Types the pages do not state were taken from GitLab's published OpenAPI document (doc/api/openapi/openapi_v3.yaml, CC BY-SA 4.0), of which nothing is copied. Where the two disagree the documentation is followed: members' access_level is an integer, and the group approval settings are objects of value, locked and inherited_from, as the documentation's examples give them. It covers only the reads Pion sends and the fields it reads; GitLab answers with more, and promises none of them.",
+  "openapi": "3.0.1",
+  "info": {
+    "title": "GitLab REST API v4 reads Pion sends",
+    "version": "2026-12-08"
+  },
+  "servers": [
+    {
+      "url": "https://gitlab.com/api/v4"
+    }
+  ],
+  "paths": {
+    "/groups/{id}": {
+      "get": {
+        "summary": "One group's details.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The group's numeric ID, or a top-level group's path.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "with_projects",
+            "in": "query",
+            "required": false,
+            "description": "false leaves the group's projects out.",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Group"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing, wrong, expired or revoked."
+          },
+          "403": {
+            "description": "The token may not read this: its scope, its role or the group's plan."
+          },
+          "404": {
+            "description": "No such group, project or merge request, or none the token can see."
+          }
+        }
+      }
+    },
+    "/groups/{id}/merge_request_approval_setting": {
+      "get": {
+        "summary": "The group's merge request approval settings, each with its value, whether it is locked and where it is inherited from.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The group's numeric ID, or a top-level group's path.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupApprovalSettings"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing, wrong, expired or revoked."
+          },
+          "403": {
+            "description": "The token may not read this: its scope, its role or the group's plan."
+          },
+          "404": {
+            "description": "No such group, project or merge request, or none the token can see."
+          }
+        },
+        "description": "Premium or Ultimate."
+      }
+    },
+    "/groups/{id}/members/all": {
+      "get": {
+        "summary": "The group's members, inherited and invited ones included.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The group's numeric ID, or a top-level group's path.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "description": "Which page, from 1.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "required": false,
+            "description": "Items per page, at most 100.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Member"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing, wrong, expired or revoked."
+          },
+          "403": {
+            "description": "The token may not read this: its scope, its role or the group's plan."
+          },
+          "404": {
+            "description": "No such group, project or merge request, or none the token can see."
+          }
+        }
+      }
+    },
+    "/groups/{id}/members/all/{user_id}": {
+      "get": {
+        "summary": "One member of the group, inherited ones included.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The group's numeric ID, or a top-level group's path.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "description": "The user's numeric ID.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Member"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing, wrong, expired or revoked."
+          },
+          "403": {
+            "description": "The token may not read this: its scope, its role or the group's plan."
+          },
+          "404": {
+            "description": "No such group, project or merge request, or none the token can see."
+          }
+        }
+      }
+    },
+    "/groups/{id}/projects": {
+      "get": {
+        "summary": "The group's projects.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The group's numeric ID, or a top-level group's path.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "include_subgroups",
+            "in": "query",
+            "required": false,
+            "description": "true includes the subgroups' projects.",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "archived",
+            "in": "query",
+            "required": false,
+            "description": "Only archived, or only unarchived, projects.",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "with_shared",
+            "in": "query",
+            "required": false,
+            "description": "false leaves out projects shared into the group.",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "order_by",
+            "in": "query",
+            "required": false,
+            "description": "The order.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "id",
+                "name",
+                "path",
+                "created_at",
+                "updated_at",
+                "similarity",
+                "star_count",
+                "last_activity_at"
+              ]
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "description": "The direction.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ]
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "description": "Only projects matching this.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "description": "Which page, from 1.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "required": false,
+            "description": "Items per page, at most 100.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Project"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing, wrong, expired or revoked."
+          },
+          "403": {
+            "description": "The token may not read this: its scope, its role or the group's plan."
+          },
+          "404": {
+            "description": "No such group, project or merge request, or none the token can see."
+          }
+        }
+      }
+    },
+    "/projects/{id}/protected_branches": {
+      "get": {
+        "summary": "A project's protected branches.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The project's numeric ID.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "description": "Which page, from 1.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "required": false,
+            "description": "Items per page, at most 100.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ProtectedBranch"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing, wrong, expired or revoked."
+          },
+          "403": {
+            "description": "The token may not read this: its scope, its role or the group's plan."
+          },
+          "404": {
+            "description": "No such group, project or merge request, or none the token can see."
+          }
+        }
+      }
+    },
+    "/projects/{id}/approvals": {
+      "get": {
+        "summary": "A project's merge request approval settings.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The project's numeric ID.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectApprovals"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing, wrong, expired or revoked."
+          },
+          "403": {
+            "description": "The token may not read this: its scope, its role or the group's plan."
+          },
+          "404": {
+            "description": "No such group, project or merge request, or none the token can see."
+          }
+        },
+        "description": "Premium or Ultimate."
+      }
+    },
+    "/projects/{id}/approval_rules": {
+      "get": {
+        "summary": "A project's merge request approval rules.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The project's numeric ID.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "description": "Which page, from 1.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "required": false,
+            "description": "Items per page, at most 100.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ApprovalRule"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing, wrong, expired or revoked."
+          },
+          "403": {
+            "description": "The token may not read this: its scope, its role or the group's plan."
+          },
+          "404": {
+            "description": "No such group, project or merge request, or none the token can see."
+          }
+        },
+        "description": "Premium or Ultimate."
+      }
+    },
+    "/groups/{id}/merge_requests": {
+      "get": {
+        "summary": "The group's merge requests.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The group's numeric ID, or a top-level group's path.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "description": "Only merge requests in this state.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "opened",
+                "closed",
+                "locked",
+                "merged",
+                "all"
+              ]
+            }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "required": false,
+            "description": "Whose merge requests.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "created_by_me",
+                "assigned_to_me",
+                "reviews_for_me",
+                "all"
+              ]
+            }
+          },
+          {
+            "name": "merged_after",
+            "in": "query",
+            "required": false,
+            "description": "Merged at or after this time.",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "merged_before",
+            "in": "query",
+            "required": false,
+            "description": "Merged at or before this time.",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "order_by",
+            "in": "query",
+            "required": false,
+            "description": "The order.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "created_at",
+                "updated_at",
+                "merged_at",
+                "label_priority",
+                "priority",
+                "milestone_due",
+                "popularity",
+                "title"
+              ]
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "description": "The direction.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ]
+            }
+          },
+          {
+            "name": "target_branch",
+            "in": "query",
+            "required": false,
+            "description": "Only merge requests into this branch.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "description": "Which page, from 1.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "required": false,
+            "description": "Items per page, at most 100.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/MergeRequest"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing, wrong, expired or revoked."
+          },
+          "403": {
+            "description": "The token may not read this: its scope, its role or the group's plan."
+          },
+          "404": {
+            "description": "No such group, project or merge request, or none the token can see."
+          }
+        }
+      }
+    },
+    "/projects/{id}/merge_requests/{merge_request_iid}/approvals": {
+      "get": {
+        "summary": "Who approved one merge request.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The project's numeric ID.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "merge_request_iid",
+            "in": "path",
+            "required": true,
+            "description": "The merge request's number in its project.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MergeRequestApprovals"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing, wrong, expired or revoked."
+          },
+          "403": {
+            "description": "The token may not read this: its scope, its role or the group's plan."
+          },
+          "404": {
+            "description": "No such group, project or merge request, or none the token can see."
+          }
+        }
+      }
+    },
+    "/groups/{id}/audit_events": {
+      "get": {
+        "summary": "The group's audit events.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The group's numeric ID, or a top-level group's path.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "created_after",
+            "in": "query",
+            "required": false,
+            "description": "Created at or after this time.",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "created_before",
+            "in": "query",
+            "required": false,
+            "description": "Created at or before this time.",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "pagination",
+            "in": "query",
+            "required": false,
+            "description": "keyset pages by cursor; offset paging by page number is deprecated for this list.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "keyset"
+              ]
+            }
+          },
+          {
+            "name": "order_by",
+            "in": "query",
+            "required": false,
+            "description": "With keyset paging, id only.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "id"
+              ]
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "description": "With keyset paging, desc only.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "desc"
+              ]
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "The next page's cursor, from the previous page's Link header.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "required": false,
+            "description": "Items per page, at most 100.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AuditEvent"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing, wrong, expired or revoked."
+          },
+          "403": {
+            "description": "The token may not read this: its scope, its role or the group's plan."
+          },
+          "404": {
+            "description": "No such group, project or merge request, or none the token can see."
+          }
+        },
+        "description": "Premium or Ultimate. With keyset paging, the Link header's rel=\"next\" link carries the next page's cursor; at the end there is none."
+      }
+    },
+    "/personal_access_tokens/self": {
+      "get": {
+        "summary": "The token making the request.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonalAccessToken"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing, wrong, expired or revoked."
+          },
+          "403": {
+            "description": "The token may not read this: its scope, its role or the group's plan."
+          },
+          "404": {
+            "description": "No such group, project or merge request, or none the token can see."
+          }
+        }
+      }
+    },
+    "/metadata": {
+      "get": {
+        "summary": "The instance's version.",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Metadata"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The token is missing, wrong, expired or revoked."
+          },
+          "403": {
+            "description": "The token may not read this: its scope, its role or the group's plan."
+          },
+          "404": {
+            "description": "No such group, project or merge request, or none the token can see."
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "UserBasic": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "username": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "web_url": {
+            "type": "string"
+          }
+        }
+      },
+      "BranchDefaultAccess": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "access_level": {
+            "type": "integer"
+          }
+        }
+      },
+      "Group": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "full_path": {
+            "type": "string"
+          },
+          "web_url": {
+            "type": "string"
+          },
+          "visibility": {
+            "type": "string",
+            "enum": [
+              "private",
+              "internal",
+              "public"
+            ]
+          },
+          "parent_id": {
+            "type": "integer",
+            "nullable": true
+          },
+          "require_two_factor_authentication": {
+            "type": "boolean"
+          },
+          "require_two_factor_authentication_from_ancestor": {
+            "type": "boolean"
+          },
+          "two_factor_grace_period": {
+            "type": "integer"
+          },
+          "project_creation_level": {
+            "type": "string"
+          },
+          "subgroup_creation_level": {
+            "type": "string"
+          },
+          "request_access_enabled": {
+            "type": "boolean"
+          },
+          "membership_lock": {
+            "type": "boolean"
+          },
+          "share_with_group_lock": {
+            "type": "boolean"
+          },
+          "prevent_sharing_groups_outside_hierarchy": {
+            "type": "boolean"
+          },
+          "prevent_forking_outside_group": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "ip_restriction_ranges": {
+            "type": "string",
+            "nullable": true
+          },
+          "allowed_email_domains_list": {
+            "type": "string",
+            "nullable": true
+          },
+          "default_branch_protection_defaults": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "allowed_to_push": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/BranchDefaultAccess"
+                }
+              },
+              "allow_force_push": {
+                "type": "boolean"
+              },
+              "allowed_to_merge": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/BranchDefaultAccess"
+                }
+              }
+            }
+          }
+        }
+      },
+      "ApprovalSettingValue": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "value": {
+            "type": "boolean"
+          },
+          "locked": {
+            "type": "boolean"
+          },
+          "inherited_from": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "GroupApprovalSettings": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "allow_author_approval": {
+            "$ref": "#/components/schemas/ApprovalSettingValue"
+          },
+          "allow_committer_approval": {
+            "$ref": "#/components/schemas/ApprovalSettingValue"
+          },
+          "allow_overrides_to_approver_list_per_merge_request": {
+            "$ref": "#/components/schemas/ApprovalSettingValue"
+          },
+          "retain_approvals_on_push": {
+            "$ref": "#/components/schemas/ApprovalSettingValue"
+          },
+          "require_reauthentication_to_approve": {
+            "$ref": "#/components/schemas/ApprovalSettingValue"
+          }
+        }
+      },
+      "Member": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "username": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "access_level": {
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "two_factor_enabled": {
+            "type": "boolean"
+          },
+          "created_by": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/UserBasic"
+              }
+            ],
+            "nullable": true
+          }
+        }
+      },
+      "Project": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "path_with_namespace": {
+            "type": "string"
+          },
+          "default_branch": {
+            "type": "string",
+            "nullable": true
+          },
+          "web_url": {
+            "type": "string"
+          },
+          "empty_repo": {
+            "type": "boolean"
+          },
+          "only_allow_merge_if_pipeline_succeeds": {
+            "type": "boolean"
+          },
+          "only_allow_merge_if_all_discussions_are_resolved": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "BranchAccess": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "access_level": {
+            "type": "integer"
+          },
+          "access_level_description": {
+            "type": "string"
+          },
+          "user_id": {
+            "type": "integer",
+            "nullable": true
+          },
+          "group_id": {
+            "type": "integer",
+            "nullable": true
+          },
+          "deploy_key_id": {
+            "type": "integer",
+            "nullable": true
+          }
+        }
+      },
+      "ProtectedBranch": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "push_access_levels": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BranchAccess"
+            }
+          },
+          "merge_access_levels": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BranchAccess"
+            }
+          },
+          "allow_force_push": {
+            "type": "boolean"
+          },
+          "code_owner_approval_required": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "ProjectApprovals": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "reset_approvals_on_push": {
+            "type": "boolean"
+          },
+          "disable_overriding_approvers_per_merge_request": {
+            "type": "boolean"
+          },
+          "merge_requests_author_approval": {
+            "type": "boolean"
+          },
+          "merge_requests_disable_committers_approval": {
+            "type": "boolean"
+          },
+          "require_reauthentication_to_approve": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ApprovalRule": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "rule_type": {
+            "type": "string"
+          },
+          "approvals_required": {
+            "type": "integer"
+          },
+          "eligible_approvers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UserBasic"
+            }
+          },
+          "applies_to_all_protected_branches": {
+            "type": "boolean"
+          },
+          "protected_branches": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "MergeRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "iid": {
+            "type": "integer"
+          },
+          "project_id": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "author": {
+            "$ref": "#/components/schemas/UserBasic"
+          },
+          "merge_user": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/UserBasic"
+              }
+            ],
+            "nullable": true
+          },
+          "merged_by": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/UserBasic"
+              }
+            ],
+            "nullable": true
+          },
+          "merged_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "target_branch": {
+            "type": "string"
+          },
+          "web_url": {
+            "type": "string"
+          },
+          "references": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "full": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "required": [
+          "iid",
+          "project_id"
+        ]
+      },
+      "MergeRequestApprovals": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "approved_by": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "user": {
+                  "$ref": "#/components/schemas/UserBasic"
+                },
+                "approved_at": {
+                  "type": "string",
+                  "nullable": true
+                }
+              }
+            }
+          }
+        }
+      },
+      "AuditEvent": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "author_id": {
+            "type": "integer"
+          },
+          "entity_id": {
+            "type": "integer"
+          },
+          "entity_type": {
+            "type": "string"
+          },
+          "event_name": {
+            "type": "string"
+          },
+          "details": {
+            "type": "object",
+            "description": "Free-form: what changed, who did it and from where, varying by event."
+          },
+          "created_at": {
+            "type": "string"
+          }
+        }
+      },
+      "PersonalAccessToken": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "expires_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "user_id": {
+            "type": "integer"
+          },
+          "active": {
+            "type": "boolean"
+          }
+        }
+      },
+      "Metadata": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "version": {
+            "type": "string"
+          },
+          "enterprise": {
+            "type": "boolean"
+          },
+          "plan": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      }
+    }
+  }
+}

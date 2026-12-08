@@ -881,6 +881,38 @@ final class ToolConnectionServiceTests: XCTestCase {
         XCTAssertEqual(FixtureProtocol.state.mcpHeaders.first?["Authorization"], "SSWS org-token")
     }
 
+    /// PagerDuty's keys go as `Token token=<key>`: a scheme ending in a parameter's name takes the token straight after it.
+    func testATokenFollowsASchemeEndingInAParameterNameWithNoSpace() async throws {
+        let record = try ToolConnection(name: "On-call", endpoint: endpoint, tokenHeader: "Authorization", tokenScheme: "Token token=")
+        let client = service(vault: TestVault())
+        try await client.saveToken("rest-key", for: record)
+        _ = try await client.perform(MCPBridgeRequest(session: "", connectionID: record.id, action: .tools, tool: nil, arguments: nil),
+                                     connection: record)
+        XCTAssertEqual(FixtureProtocol.state.mcpHeaders.first?["Authorization"], "Token token=rest-key")
+        for bad in ["Token token", "Token  token=", "Token token=x", "token= Token", "A b= c="] {
+            XCTAssertThrowsError(try ToolConnection.validatedTokenScheme(bad), bad)
+        }
+    }
+
+    /// Vanta's token server takes the exchange only as JSON, and refuses it as a form.
+    func testAClientWhoseTokenServerTakesJSONAsksInJSON() async throws {
+        let exchange = ConnectionClientCredentials(tokenEndpoint: URL(string: "https://service.example/client-token")!, scope: "read",
+                                                   jsonBody: true)
+        let record = try ToolConnection(name: "Compliance", endpoint: endpoint, clientCredentials: exchange, adapter: "primitive")
+        XCTAssertEqual(record.clientCredentials?.jsonBody, true)
+        let client = service(vault: TestVault())
+        await client.useAdapters(["primitive": CredentialPrimitiveAdapter()])
+        try await client.saveClientCredentials(clientID: "app-id", secret: "app-secret", for: record)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("json-client-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        _ = try await client.perform(MCPBridgeRequest(session: "", connectionID: record.id, action: .call, tool: "oauth", arguments: nil),
+                                     connection: record, workspace: root)
+        let sent = try XCTUnwrap(FixtureProtocol.state.clientExchanges.last)
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(sent.utf8)) as? [String: String], sent)
+        XCTAssertEqual(body, ["grant_type": "client_credentials", "client_id": "app-id", "client_secret": "app-secret", "scope": "read"])
+    }
+
     func testATokenCanGoInTheAddressForServicesThatOnlyTakeItThere() async throws {
         let keyed = try ToolConnection(name: "Scanner", endpoint: URL(string: "https://service.example/v3")!, tokenParameter: "key",
                                             adapter: "lookup")

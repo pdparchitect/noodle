@@ -184,8 +184,10 @@ public struct ClientCredentialsPreset: Equatable, Sendable {
     public let scope: String?
     /// Fields the service wants in the exchange besides the standard ones, such as an audience.
     public let parameters: [String: String]
-    public init(tokenEndpointTemplate: String, scope: String? = nil, parameters: [String: String] = [:]) {
-        self.tokenEndpointTemplate = tokenEndpointTemplate; self.scope = scope; self.parameters = parameters
+    /// Whether the token server takes the exchange as JSON rather than a form, as Vanta's does.
+    public let jsonBody: Bool
+    public init(tokenEndpointTemplate: String, scope: String? = nil, parameters: [String: String] = [:], jsonBody: Bool = false) {
+        self.tokenEndpointTemplate = tokenEndpointTemplate; self.scope = scope; self.parameters = parameters; self.jsonBody = jsonBody
     }
 }
 
@@ -325,7 +327,7 @@ public struct ToolConnectionConfiguration: Equatable, Sendable {
         }
         let client = try clientCredentials.map {
             ConnectionClientCredentials(tokenEndpoint: try ToolConnection.validatedEndpoint(address($0.tokenEndpointTemplate)),
-                                        scope: $0.scope, parameters: $0.parameters)
+                                        scope: $0.scope, parameters: $0.parameters, jsonBody: $0.jsonBody)
         }
         return (try endpointTemplate.map(address) ?? endpoint, fields.isEmpty ? nil : settings, client)
     }

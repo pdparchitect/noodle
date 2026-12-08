@@ -315,6 +315,24 @@ public final class XMLNode: @unchecked Sendable {
 
 /// Checks for the values operations take, each refusing with a reason the bot can act on.
 public enum ServiceInput {
+    /// An OS version such as 15.6.1 as its numbers, a Rapid Security Response's letter, as in 16.5.1 (a), left out;
+    /// nil when it is not one.
+    public static func version(_ text: String?) -> [Int]? {
+        guard let text = text?.replacingOccurrences(of: #"\s*\([a-z]\)$"#, with: "", options: .regularExpression), !text.isEmpty else { return nil }
+        let parts = text.split(separator: ".", omittingEmptySubsequences: false).map { Int($0) }
+        guard parts.count <= 4, parts.allSatisfy({ $0 != nil }) else { return nil }
+        return parts.compactMap { $0 }
+    }
+
+    /// Whether `version` comes before `minimum`, a missing part counting as 0.
+    public static func below(_ version: [Int], _ minimum: [Int]) -> Bool {
+        for index in 0..<max(version.count, minimum.count) {
+            let have = index < version.count ? version[index] : 0, need = index < minimum.count ? minimum[index] : 0
+            if have != need { return have < need }
+        }
+        return false
+    }
+
     /// An IPv4 or IPv6 address, as given.
     public static func ip(_ value: String) throws -> String {
         let value = value.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -780,5 +798,9 @@ public enum PionAdapters {
                                                                   "tenable": Tenable.adapter, "censys": Censys.adapter, "grafana": Grafana.adapter, "sentry": Sentry.adapter,
                                                                   "vercel": Vercel.adapter, "vercel-containment": Vercel.containmentAdapter,
                                                                   "duo": Duo.adapter, "duo-containment": Duo.containmentAdapter,
-                                                                  "huntio": HuntIO.adapter]
+                                                                  "huntio": HuntIO.adapter,
+                                                                  "jira": Jira.adapter, "confluence": Confluence.adapter, "linear": Linear.adapter, "servicenow": ServiceNow.adapter,
+                                                                  "notion": Notion.adapter, "jamf": Jamf.adapter, "kandji": Kandji.adapter, "vanta": Vanta.adapter, "drata": Drata.adapter,
+                                                                  "datadog": Datadog.adapter, "pagerduty": PagerDuty.adapter, "opsgenie": Opsgenie.adapter, "onepassword": OnePassword.adapter,
+                                                                  "gitlab": GitLab.adapter, "bitbucket": Bitbucket.adapter]
 }

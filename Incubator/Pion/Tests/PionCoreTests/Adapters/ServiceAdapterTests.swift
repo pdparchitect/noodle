@@ -31,6 +31,17 @@ final class ServiceAdapterTests: XCTestCase {
         return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
 
+    /// Jamf and Kandji flag a device whose OS is older than the minimum asked for, the same way.
+    func testOSVersionsCompareByTheirNumbers() {
+        XCTAssertEqual(ServiceInput.version("16.5.1 (a)"), [16, 5, 1], "a Rapid Security Response's letter is left out")
+        XCTAssertNil(ServiceInput.version("15.x"))
+        XCTAssertNil(ServiceInput.version(""))
+        XCTAssertFalse(ServiceInput.below([15, 6, 0], [15, 6]), "a missing part counts as 0")
+        XCTAssertFalse(ServiceInput.below([15, 10], [15, 9]), "by number, not as text")
+        XCTAssertTrue(ServiceInput.below([14, 6, 1], [15, 6]))
+        XCTAssertTrue(ServiceInput.below([16, 5], [16, 5, 1]))
+    }
+
     func testAnAdapterListsItsOperationsWithTheirSchemas() async throws {
         let list = try JSONSerialization.jsonObject(with: try await adapter.tools(for: connection)) as! [String: Any]
         let tool = try XCTUnwrap((list["tools"] as? [[String: Any]])?.first)

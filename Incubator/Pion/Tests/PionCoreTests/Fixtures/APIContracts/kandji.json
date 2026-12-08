@@ -1,0 +1,949 @@
+{
+ "openapi": "3.0.3",
+ "dialect": "openapi-3",
+ "source": "Pion's own, written from https://api-docs.iru.com/ (the Iru Endpoint Management API reference, formerly api-docs.kandji.io), https://docs.iru.com/openapi/iru-endpoint-openapi.json (version 1.0.0, read for parameters only; it carries no licence) and https://docs.iru.com/en/endpoint/api/iru-api-overview on 2026-12-08; not Iru's or Kandji's specification. It covers only the operations, parameters and response fields Pion uses. The reference promises none of these fields, so none is required; a device's assigned user is an object, or an empty string when no one is assigned, as the reference's Apple TV example shows.",
+ "info": {
+  "title": "Iru Endpoint (Kandji) API: the reads Pion makes",
+  "version": "1.0.0"
+ },
+ "servers": [
+  {
+   "url": "https://{subdomain}.api.kandji.io/api/v1",
+   "variables": {
+    "subdomain": {
+     "default": "your-subdomain"
+    }
+   }
+  },
+  {
+   "url": "https://{subdomain}.api.eu.kandji.io/api/v1",
+   "variables": {
+    "subdomain": {
+     "default": "your-subdomain"
+    }
+   }
+  }
+ ],
+ "paths": {
+  "/devices": {
+   "get": {
+    "summary": "The tenant's devices, filtered by the parameters given, at most 300 a request.",
+    "parameters": [
+     {
+      "name": "limit",
+      "in": "query",
+      "required": true,
+      "description": "How many devices to return; a hard upper limit of 300 a request.",
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 300
+      }
+     },
+     {
+      "name": "offset",
+      "in": "query",
+      "required": false,
+      "description": "The first record to return, for pagination.",
+      "schema": {
+       "type": "integer",
+       "minimum": 0
+      }
+     },
+     {
+      "name": "platform",
+      "in": "query",
+      "required": false,
+      "description": "Only devices of this platform.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "Mac",
+        "iPad",
+        "iPhone",
+        "AppleTV",
+        "Android",
+        "Windows"
+       ]
+      }
+     },
+     {
+      "name": "filevault_enabled",
+      "in": "query",
+      "required": false,
+      "description": "Only Macs with FileVault on (true) or off (false); an empty list when none.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "true",
+        "false"
+       ]
+      }
+     },
+     {
+      "name": "serial_number",
+      "in": "query",
+      "required": false,
+      "description": "Devices whose serial number contains this.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "device_name",
+      "in": "query",
+      "required": false,
+      "description": "Devices with this name.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "The devices",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "$ref": "#/components/schemas/Device"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/devices/{device_id}/details": {
+   "get": {
+    "summary": "One device's details; the sections differ by platform.",
+    "parameters": [
+     {
+      "name": "device_id",
+      "in": "path",
+      "required": true,
+      "description": "The device's ID.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "The device's details",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/DeviceDetails"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/devices/{device_id}/library-items": {
+   "get": {
+    "summary": "The Library Items on one device and their status.",
+    "parameters": [
+     {
+      "name": "device_id",
+      "in": "path",
+      "required": true,
+      "description": "The device's ID.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "The device's Library Items",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "library_items": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/DeviceLibraryItem"
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/devices/{device_id}/parameters": {
+   "get": {
+    "summary": "The Parameters on one device and their status; only applicable to Mac.",
+    "parameters": [
+     {
+      "name": "device_id",
+      "in": "path",
+      "required": true,
+      "description": "The device's ID.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "The device's Parameters",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "parameters": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+             "name": {
+              "type": "string"
+             },
+             "category": {
+              "type": "string"
+             },
+             "status": {
+              "type": "string",
+              "description": "A Parameter's status on a device: ERROR (audit failure), INCOMPATIBLE, PASS, PENDING (not yet run), REMEDIATED, WARNING (muted alert).",
+              "enum": [
+               "ERROR",
+               "INCOMPATIBLE",
+               "PASS",
+               "PENDING",
+               "REMEDIATED",
+               "WARNING"
+              ]
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/blueprints": {
+   "get": {
+    "summary": "The tenant's Blueprints.",
+    "parameters": [
+     {
+      "name": "name",
+      "in": "query",
+      "required": false,
+      "description": "Blueprints whose name contains this.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "How many to return a page.",
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 1000
+      }
+     },
+     {
+      "name": "offset",
+      "in": "query",
+      "required": false,
+      "description": "The first to return.",
+      "schema": {
+       "type": "integer",
+       "minimum": 0
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "The Blueprints",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "count": {
+           "type": "integer"
+          },
+          "next": {
+           "type": "string",
+           "nullable": true
+          },
+          "previous": {
+           "type": "string",
+           "nullable": true
+          },
+          "results": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+             "id": {
+              "type": "string"
+             },
+             "name": {
+              "type": "string"
+             },
+             "computers_count": {
+              "type": "integer",
+              "description": "How many devices are on the Blueprint."
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/blueprints/{blueprint_id}/list-library-items": {
+   "get": {
+    "summary": "The Library Items assigned to a Blueprint, classic or map.",
+    "parameters": [
+     {
+      "name": "blueprint_id",
+      "in": "path",
+      "required": true,
+      "description": "The Blueprint's ID.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "The Blueprint's Library Items",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "count": {
+           "type": "integer"
+          },
+          "next": {
+           "type": "string",
+           "nullable": true
+          },
+          "previous": {
+           "type": "string",
+           "nullable": true
+          },
+          "results": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+             "id": {
+              "type": "string"
+             },
+             "name": {
+              "type": "string"
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/library/library-items/{library_item_id}/status": {
+   "get": {
+    "summary": "A Library Item's status on each device it is assigned to, at most 300 a request.",
+    "parameters": [
+     {
+      "name": "library_item_id",
+      "in": "path",
+      "required": true,
+      "description": "The Library Item's ID.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "How many devices to return; a hard upper limit of 300 a request.",
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 300
+      }
+     },
+     {
+      "name": "offset",
+      "in": "query",
+      "required": false,
+      "description": "The first record to return.",
+      "schema": {
+       "type": "integer",
+       "minimum": 0
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "The Library Item's statuses",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "count": {
+           "type": "integer"
+          },
+          "next": {
+           "type": "string",
+           "nullable": true
+          },
+          "previous": {
+           "type": "string",
+           "nullable": true
+          },
+          "results": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+             "computer": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+               "id": {
+                "type": "string"
+               },
+               "name": {
+                "type": "string"
+               }
+              }
+             },
+             "blueprint": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+               "id": {
+                "type": "string"
+               },
+               "name": {
+                "type": "string"
+               }
+              }
+             },
+             "status": {
+              "type": "string",
+              "description": "A Library Item's status on a device. Library Items: AVAILABLE (in Self Service), CACHED (downloaded for install but not yet installed), CHANGE_PENDING (a Recovery Password item's changes not yet applied), DOWNLOADING, ERROR (audit failure), EXCLUDED (not in scope for an assignment rule), INCOMPATIBLE (not for this device or OS version), INSTALLING, PASS (meets requirements), PENDING (waiting on the device); configuration profiles: failed, pending, success.",
+              "enum": [
+               "AVAILABLE",
+               "CACHED",
+               "CHANGE_PENDING",
+               "DOWNLOADING",
+               "ERROR",
+               "EXCLUDED",
+               "INCOMPATIBLE",
+               "INSTALLING",
+               "PASS",
+               "PENDING",
+               "failed",
+               "pending",
+               "success"
+              ]
+             },
+             "reported_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_audit_log": {
+              "type": "string",
+              "nullable": true
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/audit/events": {
+   "get": {
+    "summary": "The Activity module's audit events: Blueprint and Library Item changes, access to sensitive data such as FileVault keys, device lifecycle, directory, vulnerability and EDR events.",
+    "parameters": [
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "How many events to return; at most 500 a request.",
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 500
+      }
+     },
+     {
+      "name": "sort_by",
+      "in": "query",
+      "required": false,
+      "description": "Sort by occurred_at or id; a leading dash sorts descending.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "occurred_at",
+        "-occurred_at",
+        "id",
+        "-id"
+       ]
+      }
+     },
+     {
+      "name": "start_date",
+      "in": "query",
+      "required": false,
+      "description": "Only events from this datetime or date (2024-11-26) on.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "end_date",
+      "in": "query",
+      "required": false,
+      "description": "Only events up to this datetime or date.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "description": "The cursor from a previous page's next.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "The events",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "next": {
+           "type": "string",
+           "nullable": true
+          },
+          "previous": {
+           "type": "string",
+           "nullable": true
+          },
+          "results": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+             "id": {
+              "type": "string"
+             },
+             "action": {
+              "type": "string",
+              "description": "Such as create, update or delete."
+             },
+             "occurred_at": {
+              "type": "string"
+             },
+             "actor_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "actor_type": {
+              "type": "string"
+             },
+             "target_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "target_type": {
+              "type": "string",
+              "description": "Such as blueprint, library_item or api_token."
+             },
+             "target_component": {
+              "type": "string"
+             },
+             "new_state": {
+              "type": "object",
+              "description": "What the target became; its fields depend on the target.",
+              "nullable": true
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/admins": {
+   "get": {
+    "summary": "The tenant's admins; each id is an actor_id in audit events. 25 a page unless sizePerPage says, at most 300; cursor pagination.",
+    "parameters": [
+     {
+      "name": "sizePerPage",
+      "in": "query",
+      "required": false,
+      "description": "How many a page.",
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 300
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "description": "The cursor from a previous page's next.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "The admins",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "next": {
+           "type": "string",
+           "nullable": true
+          },
+          "previous": {
+           "type": "string",
+           "nullable": true
+          },
+          "results": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+             "id": {
+              "type": "string"
+             },
+             "email": {
+              "type": "string"
+             },
+             "first_name": {
+              "type": "string"
+             },
+             "last_name": {
+              "type": "string"
+             },
+             "role": {
+              "type": "string"
+             },
+             "is_active": {
+              "type": "boolean"
+             },
+             "created_at": {
+              "type": "string"
+             },
+             "updated_at": {
+              "type": "string"
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "components": {
+  "schemas": {
+   "AssignedUser": {
+    "oneOf": [
+     {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "id": {
+        "type": "string"
+       },
+       "name": {
+        "type": "string"
+       },
+       "email": {
+        "type": "string"
+       }
+      }
+     },
+     {
+      "type": "string",
+      "description": "An empty string when no one is assigned."
+     }
+    ]
+   },
+   "Device": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "device_id": {
+      "type": "string"
+     },
+     "device_name": {
+      "type": "string"
+     },
+     "model": {
+      "type": "string"
+     },
+     "serial_number": {
+      "type": "string"
+     },
+     "platform": {
+      "type": "string",
+      "description": "Such as Mac, iPad, iPhone, AppleTV, Android or Windows."
+     },
+     "os_version": {
+      "type": "string"
+     },
+     "last_check_in": {
+      "type": "string",
+      "description": "When the device last checked in: the agent for a Mac."
+     },
+     "user": {
+      "$ref": "#/components/schemas/AssignedUser"
+     },
+     "asset_tag": {
+      "type": "string"
+     },
+     "blueprint_id": {
+      "type": "string"
+     },
+     "blueprint_name": {
+      "type": "string"
+     },
+     "mdm_enabled": {
+      "type": "boolean"
+     },
+     "agent_installed": {
+      "type": "boolean"
+     },
+     "is_missing": {
+      "type": "boolean"
+     },
+     "first_enrollment": {
+      "type": "string"
+     },
+     "lost_mode_status": {
+      "type": "string",
+      "description": "Lost Mode's status, for iOS and iPadOS; blank for other platforms."
+     }
+    }
+   },
+   "DeviceDetails": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "general": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "first_enrollment": {
+        "type": "string"
+       },
+       "last_enrollment": {
+        "type": "string"
+       },
+       "last_user": {
+        "type": "string"
+       },
+       "assigned_user": {
+        "$ref": "#/components/schemas/AssignedUser"
+       }
+      }
+     },
+     "mdm": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "mdm_enabled": {
+        "type": "string",
+        "description": "True or False, as text."
+       },
+       "supervised": {
+        "type": "string",
+        "description": "True or False, as text."
+       },
+       "last_check_in": {
+        "type": "string"
+       }
+      }
+     },
+     "filevault": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "filevault_enabled": {
+        "type": "boolean",
+        "nullable": true
+       },
+       "filevault_recoverykey_type": {
+        "type": "string"
+       },
+       "filevault_prk_escrowed": {
+        "type": "boolean"
+       }
+      }
+     },
+     "kandji_agent": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "agent_installed": {
+        "type": "string",
+        "description": "True or False, as text."
+       },
+       "last_check_in": {
+        "type": "string"
+       },
+       "agent_version": {
+        "type": "string"
+       }
+      }
+     },
+     "users": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "regular_users": {
+        "type": "array",
+        "items": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "username": {
+           "type": "string"
+          },
+          "admin": {
+           "type": "string",
+           "description": "Yes or No."
+          }
+         }
+        }
+       }
+      }
+     },
+     "installed_profiles": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "name": {
+         "type": "string"
+        },
+        "identifier": {
+         "type": "string"
+        },
+        "install_date": {
+         "type": "string"
+        }
+       }
+      }
+     }
+    }
+   },
+   "DeviceLibraryItem": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "name": {
+      "type": "string"
+     },
+     "type": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string",
+      "description": "A Library Item's status on a device. Library Items: AVAILABLE (in Self Service), CACHED (downloaded for install but not yet installed), CHANGE_PENDING (a Recovery Password item's changes not yet applied), DOWNLOADING, ERROR (audit failure), EXCLUDED (not in scope for an assignment rule), INCOMPATIBLE (not for this device or OS version), INSTALLING, PASS (meets requirements), PENDING (waiting on the device); configuration profiles: failed, pending, success.",
+      "enum": [
+       "AVAILABLE",
+       "CACHED",
+       "CHANGE_PENDING",
+       "DOWNLOADING",
+       "ERROR",
+       "EXCLUDED",
+       "INCOMPATIBLE",
+       "INSTALLING",
+       "PASS",
+       "PENDING",
+       "failed",
+       "pending",
+       "success"
+      ]
+     },
+     "reported_at": {
+      "type": "string",
+      "nullable": true
+     },
+     "last_audit_log": {
+      "type": "string",
+      "nullable": true
+     }
+    }
+   }
+  }
+ }
+}

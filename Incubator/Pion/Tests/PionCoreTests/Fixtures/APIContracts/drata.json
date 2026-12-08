@@ -1,0 +1,1826 @@
+{
+ "openapi": "3.0.3",
+ "dialect": "openapi-3",
+ "source": "Pion's own, written from https://developers.drata.com/openapi/reference/v2/overview/ (Drata API V2 reference, the default version) and https://help.drata.com/en/articles/6695964 on 2026-12-08; not Drata's specification. Drata publishes its reference without a licence that allows redistribution, so only the reads Pion makes, their parameters and the fields it uses are described here, in Pion's words.",
+ "info": {
+  "title": "Drata API V2, the reads Pion makes",
+  "version": "V2"
+ },
+ "servers": [
+  {
+   "url": "https://public-api.drata.com/public/v2"
+  },
+  {
+   "url": "https://public-api.eu.drata.com/public/v2"
+  },
+  {
+   "url": "https://public-api.apac.drata.com/public/v2"
+  }
+ ],
+ "security": [
+  {
+   "bearer": []
+  }
+ ],
+ "paths": {
+  "/workspaces": {
+   "get": {
+    "summary": "List workspaces",
+    "description": "Needs the key's Workspaces: List Workspaces permission.",
+    "parameters": [
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "description": "Where the next page starts: the pagination.cursor of the page before. Left out for the first page.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "size",
+      "in": "query",
+      "required": false,
+      "description": "How many results a page holds; 50 when left out.",
+      "schema": {
+       "type": "number",
+       "minimum": 1,
+       "maximum": 500
+      }
+     },
+     {
+      "name": "includeTotalCount",
+      "in": "query",
+      "required": false,
+      "description": "Asks for pagination.totalCount, the number of all matching records; honoured on the first page only.",
+      "schema": {
+       "type": "boolean"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "The page asked for.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Workspaces"
+        }
+       }
+      }
+     },
+     "400": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "description": "The request's values are not valid."
+     },
+     "401": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "description": "The key is missing, wrong, expired or revoked."
+     },
+     "403": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "description": "The key's scopes do not include this read, or the account lacks the feature."
+     },
+     "412": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "description": "The account has not accepted the API's terms."
+     }
+    }
+   }
+  },
+  "/workspaces/{workspaceId}/controls": {
+   "get": {
+    "summary": "List a workspace's controls",
+    "description": "Needs the key's Controls: List Controls permission.",
+    "parameters": [
+     {
+      "name": "workspaceId",
+      "in": "path",
+      "required": true,
+      "description": "The workspace's numeric ID.",
+      "schema": {
+       "type": "number",
+       "minimum": 1
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "description": "Where the next page starts: the pagination.cursor of the page before. Left out for the first page.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "size",
+      "in": "query",
+      "required": false,
+      "description": "How many results a page holds; 50 when left out.",
+      "schema": {
+       "type": "number",
+       "minimum": 1,
+       "maximum": 500
+      }
+     },
+     {
+      "name": "includeTotalCount",
+      "in": "query",
+      "required": false,
+      "description": "Asks for pagination.totalCount, the number of all matching records; honoured on the first page only.",
+      "schema": {
+       "type": "boolean"
+      }
+     },
+     {
+      "name": "expand[]",
+      "in": "query",
+      "required": false,
+      "description": "Related objects to include with each control.",
+      "schema": {
+       "type": "array",
+       "items": {
+        "type": "string",
+        "enum": [
+         "customFields",
+         "evidenceIds",
+         "flags",
+         "frameworkTags",
+         "owners",
+         "requirements",
+         "testIds",
+         "topics"
+        ]
+       }
+      }
+     },
+     {
+      "name": "isReady",
+      "in": "query",
+      "required": false,
+      "description": "Only controls that are, or are not, ready.",
+      "schema": {
+       "type": "boolean"
+      }
+     },
+     {
+      "name": "isArchived",
+      "in": "query",
+      "required": false,
+      "description": "Only controls that are, or are not, archived.",
+      "schema": {
+       "type": "boolean"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "The page asked for.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Controls"
+        }
+       }
+      }
+     },
+     "400": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "description": "The request's values are not valid."
+     },
+     "401": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "description": "The key is missing, wrong, expired or revoked."
+     },
+     "403": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "description": "The key's scopes do not include this read, or the account lacks the feature."
+     },
+     "412": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "description": "The account has not accepted the API's terms."
+     }
+    }
+   }
+  },
+  "/workspaces/{workspaceId}/monitoring-tests": {
+   "get": {
+    "summary": "List a workspace's monitoring tests",
+    "description": "Needs the key's Monitoring: List Monitors permission.",
+    "parameters": [
+     {
+      "name": "workspaceId",
+      "in": "path",
+      "required": true,
+      "description": "The workspace's numeric ID.",
+      "schema": {
+       "type": "number",
+       "minimum": 1
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "description": "Where the next page starts: the pagination.cursor of the page before. Left out for the first page.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "size",
+      "in": "query",
+      "required": false,
+      "description": "How many results a page holds; 50 when left out.",
+      "schema": {
+       "type": "number",
+       "minimum": 1,
+       "maximum": 500
+      }
+     },
+     {
+      "name": "includeTotalCount",
+      "in": "query",
+      "required": false,
+      "description": "Asks for pagination.totalCount, the number of all matching records; honoured on the first page only.",
+      "schema": {
+       "type": "boolean"
+      }
+     },
+     {
+      "name": "expand[]",
+      "in": "query",
+      "required": false,
+      "description": "Related objects to include with each test.",
+      "schema": {
+       "type": "array",
+       "items": {
+        "type": "string",
+        "enum": [
+         "controls",
+         "monitorInstances",
+         "disablingUser"
+        ]
+       }
+      }
+     },
+     {
+      "name": "checkResultStatus",
+      "in": "query",
+      "required": false,
+      "description": "Only tests with this latest result.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "READY",
+        "PASSED",
+        "FAILED",
+        "ERROR",
+        "PREAUDIT"
+       ]
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "The page asked for.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MonitoringTests"
+        }
+       }
+      }
+     },
+     "400": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "description": "The request's values are not valid."
+     },
+     "401": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "description": "The key is missing, wrong, expired or revoked."
+     },
+     "403": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "description": "The key's scopes do not include this read, or the account lacks the feature."
+     },
+     "412": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "description": "The account has not accepted the API's terms."
+     }
+    }
+   }
+  },
+  "/personnel": {
+   "get": {
+    "summary": "List personnel",
+    "description": "Needs the key's Personnel & Users: List Personnel permission.",
+    "parameters": [
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "description": "Where the next page starts: the pagination.cursor of the page before. Left out for the first page.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "size",
+      "in": "query",
+      "required": false,
+      "description": "How many results a page holds; 50 when left out.",
+      "schema": {
+       "type": "number",
+       "minimum": 1,
+       "maximum": 500
+      }
+     },
+     {
+      "name": "includeTotalCount",
+      "in": "query",
+      "required": false,
+      "description": "Asks for pagination.totalCount, the number of all matching records; honoured on the first page only.",
+      "schema": {
+       "type": "boolean"
+      }
+     },
+     {
+      "name": "expand[]",
+      "in": "query",
+      "required": false,
+      "description": "Related objects to include with each person.",
+      "schema": {
+       "type": "array",
+       "items": {
+        "type": "string",
+        "enum": [
+         "customFields",
+         "complianceChecks",
+         "reasonProvider",
+         "user"
+        ]
+       }
+      }
+     },
+     {
+      "name": "employmentStatus[]",
+      "in": "query",
+      "required": false,
+      "description": "Only personnel with one of these employment statuses.",
+      "schema": {
+       "type": "array",
+       "items": {
+        "type": "string",
+        "enum": [
+         "CURRENT_EMPLOYEE",
+         "FORMER_EMPLOYEE",
+         "CURRENT_CONTRACTOR",
+         "FORMER_CONTRACTOR",
+         "OUT_OF_SCOPE",
+         "UNKNOWN",
+         "SPECIAL_FORMER_EMPLOYEE",
+         "SPECIAL_FORMER_CONTRACTOR",
+         "FUTURE_HIRE",
+         "SERVICE_ACCOUNT"
+        ]
+       }
+      }
+     },
+     {
+      "name": "complianceStatus[]",
+      "in": "query",
+      "required": false,
+      "description": "Only personnel whose overall compliance is one of these.",
+      "schema": {
+       "type": "array",
+       "items": {
+        "type": "string",
+        "enum": [
+         "MISCONFIGURED",
+         "PASS",
+         "FAIL",
+         "EXCLUDED",
+         "NOT_ASSESSED"
+        ]
+       }
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "The page asked for.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Personnel"
+        }
+       }
+      }
+     },
+     "400": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "description": "The request's values are not valid."
+     },
+     "401": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "description": "The key is missing, wrong, expired or revoked."
+     },
+     "403": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "description": "The key's scopes do not include this read, or the account lacks the feature."
+     },
+     "412": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "description": "The account has not accepted the API's terms."
+     }
+    }
+   }
+  },
+  "/workspaces/{workspaceId}/evidence": {
+   "get": {
+    "summary": "List a workspace's evidence",
+    "description": "Needs the key's Evidence Library: List Evidence permission.",
+    "parameters": [
+     {
+      "name": "workspaceId",
+      "in": "path",
+      "required": true,
+      "description": "The workspace's numeric ID.",
+      "schema": {
+       "type": "number",
+       "minimum": 1
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "description": "Where the next page starts: the pagination.cursor of the page before. Left out for the first page.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "size",
+      "in": "query",
+      "required": false,
+      "description": "How many results a page holds; 50 when left out.",
+      "schema": {
+       "type": "number",
+       "minimum": 1,
+       "maximum": 500
+      }
+     },
+     {
+      "name": "expand[]",
+      "in": "query",
+      "required": false,
+      "description": "Related objects to include with each item.",
+      "schema": {
+       "type": "array",
+       "items": {
+        "type": "string",
+        "enum": [
+         "owners",
+         "artifacts",
+         "controls"
+        ]
+       }
+      }
+     },
+     {
+      "name": "evidenceStatuses[]",
+      "in": "query",
+      "required": false,
+      "description": "Only evidence with one of these statuses.",
+      "schema": {
+       "type": "array",
+       "items": {
+        "type": "string",
+        "enum": [
+         "NEEDS_ARTIFACT",
+         "EXPIRED",
+         "EXPIRING_SOON",
+         "TEST_ERROR",
+         "TEST_FAILED",
+         "READY",
+         "TEST_PASSED",
+         "TEST_UNUSED",
+         "TEST_DISABLED",
+         "TEST_DELETED"
+        ]
+       }
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "The page asked for.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/EvidenceList"
+        }
+       }
+      }
+     },
+     "400": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "description": "The request's values are not valid."
+     },
+     "401": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "description": "The key is missing, wrong, expired or revoked."
+     },
+     "403": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "description": "The key's scopes do not include this read, or the account lacks the feature."
+     },
+     "412": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "description": "The account has not accepted the API's terms."
+     }
+    }
+   }
+  },
+  "/vendors": {
+   "get": {
+    "summary": "List vendors",
+    "description": "Needs the key's Vendors: List Vendors permission, and the account's Third Party Risk Management feature.",
+    "parameters": [
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "description": "Where the next page starts: the pagination.cursor of the page before. Left out for the first page.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "size",
+      "in": "query",
+      "required": false,
+      "description": "How many results a page holds; 50 when left out.",
+      "schema": {
+       "type": "number",
+       "minimum": 1,
+       "maximum": 500
+      }
+     },
+     {
+      "name": "includeTotalCount",
+      "in": "query",
+      "required": false,
+      "description": "Asks for pagination.totalCount, the number of all matching records; honoured on the first page only.",
+      "schema": {
+       "type": "boolean"
+      }
+     },
+     {
+      "name": "expand[]",
+      "in": "query",
+      "required": false,
+      "description": "Related objects to include with each vendor.",
+      "schema": {
+       "type": "array",
+       "items": {
+        "type": "string",
+        "enum": [
+         "customFields",
+         "documents",
+         "integrations",
+         "lastQuestionnaire",
+         "latestSecurityReviews",
+         "reviews",
+         "vendorUser",
+         "vendorRelationshipContact",
+         "dataAccessedOrProcessed",
+         "scheduleConfiguration",
+         "customVendorType",
+         "inherentRiskLevel",
+         "residualRiskLevel"
+        ]
+       }
+      }
+     },
+     {
+      "name": "statuses[]",
+      "in": "query",
+      "required": false,
+      "description": "Only vendors with one of these statuses; CURRENT stands for every vendor in use.",
+      "schema": {
+       "type": "array",
+       "items": {
+        "type": "string",
+        "enum": [
+         "PROSPECTIVE",
+         "ACTIVE",
+         "ARCHIVED",
+         "APPROVED",
+         "REJECTED",
+         "FLAGGED",
+         "ON_HOLD",
+         "OFFBOARDED",
+         "UNDER_REVIEW",
+         "NONE",
+         "CURRENT"
+        ]
+       }
+      }
+     },
+     {
+      "name": "nextReviewDeadlineStatus[]",
+      "in": "query",
+      "required": false,
+      "description": "Only vendors whose next review is in one of these states.",
+      "schema": {
+       "type": "array",
+       "items": {
+        "type": "string",
+        "enum": [
+         "NO_RENEWAL",
+         "DUE_SOON",
+         "OVERDUE"
+        ]
+       }
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "The page asked for.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Vendors"
+        }
+       }
+      }
+     },
+     "400": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "description": "The request's values are not valid."
+     },
+     "401": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "description": "The key is missing, wrong, expired or revoked."
+     },
+     "402": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "description": "The account's plan lacks Third Party Risk Management (TPRM Standard, Third Party Risk Management Pro or TPRM Pro Max), which vendors need."
+     },
+     "403": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "description": "The key's scopes do not include this read."
+     },
+     "412": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "description": "The account has not accepted the API's terms."
+     }
+    }
+   }
+  },
+  "/risks-search": {
+   "get": {
+    "summary": "Search risks in every register",
+    "description": "Needs the key's Risk Management: List Risks permission.",
+    "parameters": [
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "description": "Where the next page starts: the pagination.cursor of the page before. Left out for the first page.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "size",
+      "in": "query",
+      "required": false,
+      "description": "How many results a page holds; 50 when left out.",
+      "schema": {
+       "type": "number",
+       "minimum": 1,
+       "maximum": 500
+      }
+     },
+     {
+      "name": "includeTotalCount",
+      "in": "query",
+      "required": false,
+      "description": "Asks for pagination.totalCount, the number of all matching records; honoured on the first page only.",
+      "schema": {
+       "type": "boolean"
+      }
+     },
+     {
+      "name": "sort",
+      "in": "query",
+      "required": false,
+      "description": "The field to sort by.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "residualScore",
+        "inherentScore",
+        "anticipatedCompletionDate",
+        "completedDate",
+        "title",
+        "riskId",
+        "status",
+        "vendorName",
+        "createdAt",
+        "updatedAt"
+       ]
+      }
+     },
+     {
+      "name": "sortDir",
+      "in": "query",
+      "required": false,
+      "description": "The direction to sort in.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "ASC",
+        "DESC"
+       ]
+      }
+     },
+     {
+      "name": "expand[]",
+      "in": "query",
+      "required": false,
+      "description": "Related objects to include with each risk.",
+      "schema": {
+       "type": "array",
+       "items": {
+        "type": "string",
+        "enum": [
+         "owners",
+         "reviewers",
+         "controls",
+         "categories",
+         "documents",
+         "notes",
+         "tickets",
+         "tasks",
+         "customFields"
+        ]
+       }
+      }
+     },
+     {
+      "name": "status[]",
+      "in": "query",
+      "required": false,
+      "description": "Only risks with one of these statuses.",
+      "schema": {
+       "type": "array",
+       "items": {
+        "type": "string",
+        "enum": [
+         "ACTIVE",
+         "ARCHIVED",
+         "CLOSED"
+        ]
+       }
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "The page asked for.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Risks"
+        }
+       }
+      }
+     },
+     "400": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "description": "The request's values are not valid."
+     },
+     "401": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "description": "The key is missing, wrong, expired or revoked."
+     },
+     "403": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "description": "The key's scopes do not include this read, or the account lacks the feature."
+     },
+     "412": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      },
+      "description": "The account has not accepted the API's terms."
+     }
+    }
+   }
+  }
+ },
+ "components": {
+  "securitySchemes": {
+   "bearer": {
+    "type": "http",
+    "scheme": "bearer",
+    "description": "An API key from Settings › API Keys."
+   }
+  },
+  "schemas": {
+   "Error": {
+    "type": "object",
+    "required": [
+     "statusCode",
+     "message",
+     "code"
+    ],
+    "properties": {
+     "statusCode": {
+      "type": "number"
+     },
+     "message": {
+      "type": "string"
+     },
+     "code": {
+      "type": "number"
+     },
+     "debugInfo": {
+      "type": "object",
+      "required": [
+       "name",
+       "message"
+      ],
+      "properties": {
+       "name": {
+        "type": "string"
+       },
+       "message": {
+        "type": "string"
+       },
+       "stack": {
+        "type": "string"
+       }
+      }
+     }
+    }
+   },
+   "Pagination": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "cursor"
+    ],
+    "properties": {
+     "cursor": {
+      "type": "string",
+      "nullable": true
+     }
+    }
+   },
+   "PaginationWithCount": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "cursor"
+    ],
+    "properties": {
+     "cursor": {
+      "type": "string",
+      "nullable": true
+     },
+     "totalCount": {
+      "type": "number",
+      "nullable": true
+     }
+    }
+   },
+   "User": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "id",
+     "email",
+     "firstName",
+     "lastName"
+    ],
+    "properties": {
+     "id": {
+      "type": "number"
+     },
+     "email": {
+      "type": "string"
+     },
+     "firstName": {
+      "type": "string",
+      "nullable": true
+     },
+     "lastName": {
+      "type": "string",
+      "nullable": true
+     }
+    }
+   },
+   "Owners": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "data",
+     "totalCount"
+    ],
+    "properties": {
+     "data": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/User"
+      }
+     },
+     "totalCount": {
+      "type": "number"
+     }
+    }
+   },
+   "ControlSummary": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "id",
+     "code",
+     "name"
+    ],
+    "properties": {
+     "id": {
+      "type": "number"
+     },
+     "code": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "isReady": {
+      "type": "boolean"
+     }
+    }
+   },
+   "LinkedControls": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "data",
+     "totalCount"
+    ],
+    "properties": {
+     "data": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/ControlSummary"
+      }
+     },
+     "totalCount": {
+      "type": "number"
+     }
+    }
+   },
+   "Workspace": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "id",
+     "primary",
+     "name"
+    ],
+    "properties": {
+     "id": {
+      "type": "number"
+     },
+     "primary": {
+      "type": "boolean"
+     },
+     "name": {
+      "type": "string"
+     }
+    }
+   },
+   "Workspaces": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "data",
+     "pagination"
+    ],
+    "properties": {
+     "data": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Workspace"
+      }
+     },
+     "pagination": {
+      "$ref": "#/components/schemas/PaginationWithCount"
+     }
+    }
+   },
+   "ControlFlags": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "hasEvidence",
+     "hasPolicy",
+     "isReady",
+     "hasOwner",
+     "isMonitored"
+    ],
+    "properties": {
+     "hasEvidence": {
+      "type": "boolean",
+      "nullable": true
+     },
+     "hasPolicy": {
+      "type": "boolean",
+      "nullable": true
+     },
+     "isReady": {
+      "type": "boolean",
+      "nullable": true
+     },
+     "hasOwner": {
+      "type": "boolean"
+     },
+     "isMonitored": {
+      "type": "boolean"
+     }
+    }
+   },
+   "Control": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "id",
+     "code",
+     "name",
+     "updatedAt"
+    ],
+    "properties": {
+     "id": {
+      "type": "number"
+     },
+     "code": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "updatedAt": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "frameworkTags": {
+      "type": "array",
+      "items": {
+       "type": "string",
+       "enum": [
+        "NONE",
+        "SOC_2",
+        "ISO27001",
+        "CCPA",
+        "GDPR",
+        "HIPAA",
+        "PCI",
+        "SCF",
+        "NIST80053",
+        "NISTCSF",
+        "CMMC",
+        "NIST800171",
+        "MSSSPA",
+        "FFIEC",
+        "ISO27701",
+        "COBIT",
+        "SOX_ITGC",
+        "ISO270012022",
+        "CCM",
+        "CYBER_ESSENTIALS",
+        "ISO270172015",
+        "ISO270182019",
+        "FEDRAMP",
+        "NISTAI",
+        "PCI4",
+        "NISTCSF2",
+        "NIS2",
+        "DORA",
+        "ISO420012023",
+        "DRATA_ESSENTIALS",
+        "NIST800171R3",
+        "CIS8",
+        "CYBER_ESSENTIALS_32",
+        "FEDRAMP20X",
+        "HITRUST",
+        "MSSSPA11",
+        "ESSENTIAL_EIGHT",
+        "NYDFS",
+        "TISAX",
+        "ISO270182025",
+        "CCPA2026",
+        "ISO277012025",
+        "CPS230",
+        "CYFUN",
+        "AIUC_1",
+        "EU_CRA",
+        "AIUC_1_26Q3",
+        "AIUC_1_26Q4",
+        "ISO270172026",
+        "CUSTOM",
+        "ALL"
+       ]
+      }
+     },
+     "flags": {
+      "$ref": "#/components/schemas/ControlFlags"
+     },
+     "owners": {
+      "$ref": "#/components/schemas/Owners"
+     }
+    }
+   },
+   "Controls": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "data",
+     "pagination"
+    ],
+    "properties": {
+     "data": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Control"
+      }
+     },
+     "pagination": {
+      "$ref": "#/components/schemas/PaginationWithCount"
+     }
+    }
+   },
+   "MonitoringTest": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "id",
+     "testId",
+     "name",
+     "checkResultStatus",
+     "checkStatus",
+     "lastPassedAt",
+     "failedSince"
+    ],
+    "properties": {
+     "id": {
+      "type": "number"
+     },
+     "testId": {
+      "type": "number"
+     },
+     "name": {
+      "type": "string"
+     },
+     "checkResultStatus": {
+      "type": "string",
+      "enum": [
+       "READY",
+       "PASSED",
+       "FAILED",
+       "ERROR",
+       "PREAUDIT"
+      ]
+     },
+     "checkStatus": {
+      "type": "string",
+      "enum": [
+       "UNUSED",
+       "NEW",
+       "ENABLED",
+       "DISABLED",
+       "TESTING"
+      ]
+     },
+     "lastPassedAt": {
+      "type": "string",
+      "format": "date-time",
+      "nullable": true
+     },
+     "failedSince": {
+      "type": "string",
+      "format": "date-time",
+      "nullable": true
+     },
+     "controls": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/ControlSummary"
+      }
+     }
+    }
+   },
+   "MonitoringTests": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "data",
+     "pagination"
+    ],
+    "properties": {
+     "data": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/MonitoringTest"
+      }
+     },
+     "pagination": {
+      "$ref": "#/components/schemas/PaginationWithCount"
+     }
+    }
+   },
+   "ComplianceCheck": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "type",
+     "status"
+    ],
+    "properties": {
+     "type": {
+      "type": "string",
+      "enum": [
+       "FULL_COMPLIANCE",
+       "ACCEPTED_POLICIES",
+       "IDENTITY_MFA",
+       "BG_CHECK",
+       "AGENT_INSTALLED",
+       "PASSWORD_MANAGER",
+       "HDD_ENCRYPTION",
+       "ANTIVIRUS",
+       "AUTO_UPDATES",
+       "LOCK_SCREEN",
+       "SECURITY_TRAINING",
+       "LOCATION_SERVICES",
+       "HIPAA_TRAINING",
+       "OFFBOARDING",
+       "NIST_AI_TRAINING"
+      ]
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "MISCONFIGURED",
+       "PASS",
+       "FAIL",
+       "EXCLUDED",
+       "NOT_ASSESSED"
+      ]
+     },
+     "expiresAt": {
+      "type": "string",
+      "format": "date-time",
+      "nullable": true
+     },
+     "lastCheckedAt": {
+      "type": "string",
+      "format": "date-time",
+      "nullable": true
+     },
+     "completionDate": {
+      "type": "string",
+      "format": "date-time",
+      "nullable": true
+     }
+    }
+   },
+   "Person": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "id",
+     "employmentStatus",
+     "startedAt"
+    ],
+    "properties": {
+     "id": {
+      "type": "number"
+     },
+     "user": {
+      "$ref": "#/components/schemas/User"
+     },
+     "employmentStatus": {
+      "type": "string",
+      "enum": [
+       "CURRENT_EMPLOYEE",
+       "FORMER_EMPLOYEE",
+       "CURRENT_CONTRACTOR",
+       "FORMER_CONTRACTOR",
+       "OUT_OF_SCOPE",
+       "UNKNOWN",
+       "SPECIAL_FORMER_EMPLOYEE",
+       "SPECIAL_FORMER_CONTRACTOR",
+       "FUTURE_HIRE",
+       "SERVICE_ACCOUNT"
+      ]
+     },
+     "startedAt": {
+      "type": "string",
+      "format": "date-time",
+      "nullable": true
+     },
+     "separatedAt": {
+      "type": "string",
+      "format": "date-time",
+      "nullable": true
+     },
+     "complianceChecks": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/ComplianceCheck"
+      }
+     }
+    }
+   },
+   "Personnel": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "data",
+     "pagination"
+    ],
+    "properties": {
+     "data": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Person"
+      }
+     },
+     "pagination": {
+      "$ref": "#/components/schemas/PaginationWithCount"
+     }
+    }
+   },
+   "Evidence": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "id",
+     "name",
+     "status",
+     "renewalDate",
+     "renewalScheduleType",
+     "updatedAt"
+    ],
+    "properties": {
+     "id": {
+      "type": "number"
+     },
+     "name": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "NEEDS_ARTIFACT",
+       "ERROR",
+       "READY",
+       "EXPIRING_SOON",
+       "EXPIRED",
+       "NEEDS_SOURCE",
+       "NEEDS_ATTENTION"
+      ]
+     },
+     "renewalDate": {
+      "type": "string",
+      "nullable": true
+     },
+     "renewalScheduleType": {
+      "type": "string",
+      "enum": [
+       "ONE_MONTH",
+       "TWO_MONTHS",
+       "THREE_MONTHS",
+       "SIX_MONTHS",
+       "ONE_YEAR",
+       "CUSTOM",
+       "NONE"
+      ],
+      "nullable": true
+     },
+     "updatedAt": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "owners": {
+      "$ref": "#/components/schemas/Owners"
+     },
+     "controls": {
+      "$ref": "#/components/schemas/LinkedControls"
+     }
+    }
+   },
+   "EvidenceList": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "data",
+     "pagination"
+    ],
+    "properties": {
+     "data": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Evidence"
+      }
+     },
+     "pagination": {
+      "$ref": "#/components/schemas/Pagination"
+     }
+    }
+   },
+   "Vendor": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "id",
+     "name",
+     "risk",
+     "critical",
+     "status",
+     "impactLevel",
+     "hasPii",
+     "isSubProcessor",
+     "passwordMfaEnabled",
+     "renewalDate",
+     "renewalDateStatus",
+     "confirmedAt"
+    ],
+    "properties": {
+     "id": {
+      "type": "number"
+     },
+     "name": {
+      "type": "string"
+     },
+     "risk": {
+      "type": "string",
+      "enum": [
+       "NONE",
+       "LOW",
+       "MODERATE",
+       "HIGH"
+      ],
+      "nullable": true
+     },
+     "critical": {
+      "type": "boolean",
+      "nullable": true
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "PROSPECTIVE",
+       "ACTIVE",
+       "ARCHIVED",
+       "APPROVED",
+       "REJECTED",
+       "FLAGGED",
+       "ON_HOLD",
+       "OFFBOARDED",
+       "UNDER_REVIEW",
+       "NONE"
+      ],
+      "nullable": true
+     },
+     "impactLevel": {
+      "type": "string",
+      "enum": [
+       "INSIGNIFICANT",
+       "MINOR",
+       "MODERATE",
+       "MAJOR",
+       "CRITICAL",
+       "UNSCORED"
+      ],
+      "nullable": true
+     },
+     "hasPii": {
+      "type": "boolean"
+     },
+     "isSubProcessor": {
+      "type": "boolean"
+     },
+     "passwordMfaEnabled": {
+      "type": "boolean"
+     },
+     "renewalDate": {
+      "type": "string",
+      "nullable": true
+     },
+     "renewalDateStatus": {
+      "type": "string",
+      "nullable": true
+     },
+     "confirmedAt": {
+      "type": "string",
+      "format": "date-time",
+      "nullable": true
+     },
+     "user": {
+      "oneOf": [
+       {
+        "$ref": "#/components/schemas/User"
+       }
+      ],
+      "nullable": true
+     }
+    }
+   },
+   "Vendors": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "data",
+     "pagination"
+    ],
+    "properties": {
+     "data": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Vendor"
+      }
+     },
+     "pagination": {
+      "$ref": "#/components/schemas/PaginationWithCount"
+     }
+    }
+   },
+   "Risk": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "id",
+     "riskId",
+     "title",
+     "treatmentPlan",
+     "score",
+     "residualScore",
+     "anticipatedCompletionDate",
+     "completionDate",
+     "status"
+    ],
+    "properties": {
+     "id": {
+      "type": "number"
+     },
+     "riskId": {
+      "type": "string"
+     },
+     "title": {
+      "type": "string"
+     },
+     "treatmentPlan": {
+      "type": "string",
+      "enum": [
+       "UNTREATED",
+       "ACCEPT",
+       "TRANSFER",
+       "AVOID",
+       "MITIGATE"
+      ]
+     },
+     "score": {
+      "type": "number",
+      "nullable": true
+     },
+     "residualScore": {
+      "type": "number",
+      "nullable": true
+     },
+     "anticipatedCompletionDate": {
+      "type": "string",
+      "format": "date-time",
+      "nullable": true
+     },
+     "completionDate": {
+      "type": "string",
+      "format": "date-time",
+      "nullable": true
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "ACTIVE",
+       "ARCHIVED",
+       "CLOSED"
+      ]
+     },
+     "owners": {
+      "$ref": "#/components/schemas/Owners"
+     },
+     "controls": {
+      "$ref": "#/components/schemas/LinkedControls"
+     }
+    }
+   },
+   "Risks": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "data",
+     "pagination"
+    ],
+    "properties": {
+     "data": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Risk"
+      }
+     },
+     "pagination": {
+      "$ref": "#/components/schemas/PaginationWithCount"
+     }
+    }
+   }
+  }
+ }
+}

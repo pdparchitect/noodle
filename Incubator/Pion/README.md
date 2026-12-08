@@ -161,8 +161,11 @@ Many built-in tools can also check their access and tell you what is missing.
 | **Attack surface** | crt.sh, DNS, NVD, cve.now, SecurityContext, Tenable |
 | **Identity** | Okta Detection, Okta Containment, Microsoft Entra ID Detection, Microsoft Entra ID Containment, Google Workspace Detection, Google Workspace Containment, Duo Detection, Duo Containment |
 | **Endpoint and email** | CrowdStrike Falcon Detection, CrowdStrike Falcon Containment, Microsoft Defender XDR Detection, Microsoft Defender XDR Containment, SentinelOne Detection, SentinelOne Containment, Proofpoint TAP |
-| **Logs and monitoring** | Splunk, Elastic, Microsoft Sentinel, Sumo Logic, Grafana, Sentry |
-| **Cloud and code** | AWS Detection, AWS Containment, Google Cloud Detection, Google Cloud Containment, Microsoft Azure Detection, Microsoft Azure Containment, Cloudflare Detection, Cloudflare Containment, Vercel Detection, Vercel Containment, Vercel, Wiz, GitHub Detection, GitHub Containment |
+| **Logs and monitoring** | Splunk, Elastic, Microsoft Sentinel, Sumo Logic, Grafana, Sentry, Datadog Audit |
+| **Tickets, on-call and policies** | Jira, Linear Audit, ServiceNow, PagerDuty, Opsgenie, Confluence, Notion Audit |
+| **Devices and passwords** | Jamf Pro, Kandji, 1Password |
+| **Compliance platforms** | Vanta, Drata |
+| **Cloud and code** | AWS Detection, AWS Containment, Google Cloud Detection, Google Cloud Containment, Microsoft Azure Detection, Microsoft Azure Containment, Cloudflare Detection, Cloudflare Containment, Vercel Detection, Vercel Containment, Vercel, Wiz, GitHub Detection, GitHub Containment, GitLab, Bitbucket |
 
 You can also connect any MCP server. For services with separate detection and containment
 connections, set each up with its own account or credentials and the access its Setup Steps

@@ -1,0 +1,742 @@
+{
+ "dialect": "graphql",
+ "source": {
+  "license": "MIT",
+  "licenseSHA256": "6d01159ad48e1c4a2c053ec32a97afc658786aa69362ead7d3adc912f9a10ce2",
+  "licenseUrl": "https://raw.githubusercontent.com/linear/linear/63a5eabc37c5798436cbd002e93a989bbd3a6c2b/LICENSE",
+  "notice": "Derived from linear/linear's SDK schema (packages/sdk/src/schema.graphql), trimmed to the types, fields and arguments Pion's Linear tool uses, keeping Linear's descriptions; see the bundled upstream license.",
+  "retrieved": "2026-12-08",
+  "revision": "63a5eabc37c5798436cbd002e93a989bbd3a6c2b",
+  "sha256": "675d9fc67f5db74acbbb0f5d41c0d6f55becbfd6ee5959fd3860eab423514eef",
+  "url": "https://raw.githubusercontent.com/linear/linear/63a5eabc37c5798436cbd002e93a989bbd3a6c2b/packages/sdk/src/schema.graphql"
+ },
+ "types": {
+  "Attachment": {
+   "kind": "object",
+   "description": "A link from an issue to an external resource, such as a pull request, support ticket, design, or web page. The same URL can be attached to several issues, but only once per issue. Integration-created attachments can carry source-specific metadata and sync behavior beyond a basic link.",
+   "fields": {
+    "title": {
+     "type": "String!",
+     "description": "Title displayed for the attachment."
+    },
+    "url": {
+     "type": "String!",
+     "description": "Resource URL, unique among attachments on the same issue."
+    },
+    "sourceType": {
+     "type": "String",
+     "description": "Raw source type from source.type, such as github, slack, or oauthClient. Returns unknown when no source is recorded."
+    },
+    "createdAt": {
+     "type": "DateTime!",
+     "description": "The resource’s recorded creation time, in UTC. Imports may preserve an earlier creation time."
+    },
+    "creator": {
+     "type": "User",
+     "description": "The Linear user who created the attachment. Null if no user is recorded or the account was deleted."
+    }
+   }
+  },
+  "AttachmentConnection": {
+   "kind": "object",
+   "description": "A page of results. Read `nodes` for the resources, or `edges` if you also need a cursor for each result. Use `pageInfo` to fetch further pages; a connection may contain fewer results than the requested page size.",
+   "fields": {
+    "nodes": {
+     "type": "[Attachment!]!",
+     "description": "The resources on this page, in the same order as `edges`. Empty when no results match or no more results remain in the requested direction."
+    }
+   }
+  },
+  "Boolean": {
+   "kind": "scalar"
+  },
+  "BooleanComparator": {
+   "kind": "input",
+   "description": "Filters a boolean field. Use `{ eq: true }` to require it to be enabled, or `{ eq: false }` to require it to be disabled. A missing value does not match either condition.",
+   "fields": {
+    "eq": {
+     "type": "Boolean",
+     "description": "Matches this boolean value."
+    }
+   }
+  },
+  "Comment": {
+   "kind": "object",
+   "description": "A message in a discussion on an issue, document, project, initiative, or update. A thread consists of a root comment and replies whose parent points to that root. Resolution belongs to the root comment; replies do not form additional nested threads.",
+   "fields": {
+    "createdAt": {
+     "type": "DateTime!",
+     "description": "The resource’s recorded creation time, in UTC. Imports may preserve an earlier creation time."
+    },
+    "body": {
+     "type": "String!",
+     "description": "The comment’s content as Markdown. This is the message text; quotedText, when present, identifies the separate passage being discussed."
+    },
+    "user": {
+     "type": "User",
+     "description": "The Linear user who wrote the comment. Null if no user is recorded or the account was deleted."
+    }
+   }
+  },
+  "CommentConnection": {
+   "kind": "object",
+   "description": "A page of results. Read `nodes` for the resources, or `edges` if you also need a cursor for each result. Use `pageInfo` to fetch further pages; a connection may contain fewer results than the requested page size.",
+   "fields": {
+    "nodes": {
+     "type": "[Comment!]!",
+     "description": "The resources on this page, in the same order as `edges`. Empty when no results match or no more results remain in the requested direction."
+    }
+   }
+  },
+  "DateComparator": {
+   "kind": "input",
+   "description": "Compares timestamps at millisecond precision. Accepts ISO 8601 timestamps or durations relative to when the filter runs; `{ gte: \"-P7D\" }` includes times from seven days ago onward. Combine `gte` and `lt` for a time window. A YYYY-MM-DD value means midnight in `timezone`, or UTC by default, so equality with a date does not match the whole day. Use `today` to match the whole current day.",
+   "fields": {
+    "gte": {
+     "type": "DateTimeOrDuration",
+     "description": "Matches values greater than or equal to the given value."
+    },
+    "lte": {
+     "type": "DateTimeOrDuration",
+     "description": "Matches values less than or equal to the given value."
+    }
+   }
+  },
+  "DateTime": {
+   "kind": "scalar",
+   "description": "An ISO 8601 timestamp string, returned in UTC, such as `2026-11-06T14:30:00.000Z`. Include `Z` or a timezone offset when supplying a timestamp. Inputs also accept ISO 8601 durations relative to the request time: `-P7D` is seven days ago and `PT2H` is two hours ahead."
+  },
+  "DateTimeOrDuration": {
+   "kind": "scalar",
+   "description": "An ISO 8601 timestamp, a YYYY-MM-DD date, or a relative ISO 8601 duration such as `-P7D`. Durations are resolved when the filter runs, so saved filters keep their relative meaning. A date without a time means midnight UTC; use a range to match an entire day."
+  },
+  "Float": {
+   "kind": "scalar"
+  },
+  "ID": {
+   "kind": "scalar"
+  },
+  "Int": {
+   "kind": "scalar"
+  },
+  "Issue": {
+   "kind": "object",
+   "description": "An issue is a work item owned by a team, with a title and a status in that team’s workflow. Use projects to group related work, cycles to plan when to work on it, and parent issues to organize sub-issues. The UUID stays the same when an issue moves between teams; its human-readable identifier changes.",
+   "fields": {
+    "id": {
+     "type": "ID!",
+     "description": "The resource's unique UUID. This stays unchanged when the resource is renamed or moved; use it for stored references and mutations."
+    },
+    "identifier": {
+     "type": "String!",
+     "description": "The issue’s current human-readable identifier, such as ENG-123. It changes when the issue moves to another team; use id when you need a stable identifier."
+    },
+    "title": {
+     "type": "String!",
+     "description": "The issue title."
+    },
+    "url": {
+     "type": "String!",
+     "description": "The URL for opening this issue in Linear. Access to the page still depends on the viewer’s workspace and issue permissions."
+    },
+    "priorityLabel": {
+     "type": "String!",
+     "description": "Display name for priority: No priority, Urgent, High, Medium, or Low."
+    },
+    "createdAt": {
+     "type": "DateTime!",
+     "description": "The resource’s recorded creation time, in UTC. Imports may preserve an earlier creation time."
+    },
+    "updatedAt": {
+     "type": "DateTime!",
+     "description": "When the resource was last meaningfully updated, in UTC. Some background or housekeeping changes do not advance this timestamp."
+    },
+    "startedAt": {
+     "type": "DateTime",
+     "description": "Time the issue entered a started status. Cleared when moved back to triage, backlog, or an unstarted status."
+    },
+    "completedAt": {
+     "type": "DateTime",
+     "description": "Time the issue entered a completed status. Null when it is not completed."
+    },
+    "canceledAt": {
+     "type": "DateTime",
+     "description": "Time the issue entered a canceled or duplicate status. Cleared when it leaves those status types."
+    },
+    "state": {
+     "type": "WorkflowState!",
+     "description": "The issue’s current status in its team’s workflow. The status name is customizable; its type identifies the workflow category, such as started or completed."
+    },
+    "team": {
+     "type": "Team!",
+     "description": "The team that owns the issue. Its settings determine the available statuses, estimation scale, and cycle schedule."
+    },
+    "creator": {
+     "type": "User",
+     "description": "The user who created the issue. Null if the creator's account has been deleted or if the issue was created by an integration or system process."
+    },
+    "assignee": {
+     "type": "User",
+     "description": "The user to whom the issue is assigned. Null if the issue is unassigned."
+    },
+    "parent": {
+     "type": "Issue",
+     "description": "The parent issue. Null if this is a top-level issue or the parent is inaccessible."
+    },
+    "labels": {
+     "type": "IssueLabelConnection!",
+     "description": "Labels associated with this issue.",
+     "args": {
+      "first": {
+       "type": "Int",
+       "description": "The maximum number of results to return, starting after `after` if supplied. Between 1 and 250. Defaults to 50 when neither `first` nor `last` is supplied. Cannot be combined with `last` or `before`."
+      }
+     }
+    },
+    "children": {
+     "type": "IssueConnection!",
+     "description": "The issue’s direct sub-issues that you can access. Use each child’s children field to read deeper levels of the hierarchy; this connection does not flatten the full tree.",
+     "args": {
+      "first": {
+       "type": "Int",
+       "description": "The maximum number of results to return, starting after `after` if supplied. Between 1 and 250. Defaults to 50 when neither `first` nor `last` is supplied. Cannot be combined with `last` or `before`."
+      },
+      "includeArchived": {
+       "type": "Boolean",
+       "description": "Includes archived resources alongside active ones. Defaults to false, which returns only active resources. This does not include deleted resources."
+      }
+     }
+    },
+    "attachments": {
+     "type": "AttachmentConnection!",
+     "description": "Attachments associated with the issue.",
+     "args": {
+      "first": {
+       "type": "Int",
+       "description": "The maximum number of results to return, starting after `after` if supplied. Between 1 and 250. Defaults to 50 when neither `first` nor `last` is supplied. Cannot be combined with `last` or `before`."
+      }
+     }
+    },
+    "comments": {
+     "type": "CommentConnection!",
+     "description": "Comments associated with the issue, including replies and inline comments on its description. Use each comment’s parent and children fields to reconstruct discussion threads.",
+     "args": {
+      "last": {
+       "type": "Int",
+       "description": "The maximum number of results to return, ending before `before` if supplied. Between 1 and 250. Cannot be combined with `first` or `after`."
+      }
+     }
+    },
+    "history": {
+     "type": "IssueHistoryConnection!",
+     "description": "Changes recorded for this issue, including updates to its properties and relations. Each entry contains only the changes it records, with previous and new values where available.",
+     "args": {
+      "first": {
+       "type": "Int",
+       "description": "The maximum number of results to return, starting after `after` if supplied. Between 1 and 250. Defaults to 50 when neither `first` nor `last` is supplied. Cannot be combined with `last` or `before`."
+      }
+     }
+    }
+   }
+  },
+  "IssueConnection": {
+   "kind": "object",
+   "description": "A page of results. Read `nodes` for the resources, or `edges` if you also need a cursor for each result. Use `pageInfo` to fetch further pages; a connection may contain fewer results than the requested page size.",
+   "fields": {
+    "nodes": {
+     "type": "[Issue!]!",
+     "description": "The resources on this page, in the same order as `edges`. Empty when no results match or no more results remain in the requested direction."
+    },
+    "pageInfo": {
+     "type": "PageInfo!",
+     "description": "Cursors and availability of pages before and after this one."
+    }
+   }
+  },
+  "IssueFilter": {
+   "kind": "input",
+   "description": "Conditions used to select issues. Supplied fields are combined with AND; use `or` to accept alternatives and `and` to group conditions.",
+   "fields": {
+    "team": {
+     "type": "TeamFilter",
+     "description": "Filters that the issues team must satisfy."
+    },
+    "labels": {
+     "type": "IssueLabelCollectionFilter",
+     "description": "Conditions on assigned labels. Use some for at least one matching label, every to constrain all labels, or length: { eq: 0 } for unlabeled issues. Separate some conditions in and can require different labels on the same issue."
+    },
+    "state": {
+     "type": "WorkflowStateFilter",
+     "description": "Conditions on the issue’s current status. Filter by type, such as started or completed, to match the same workflow category across teams with different status names and IDs."
+    },
+    "createdAt": {
+     "type": "DateComparator",
+     "description": "Filters by creation time. Use a fixed timestamp or a relative duration, such as `{ gte: \"-P7D\" }` for resources created in the last seven days."
+    },
+    "updatedAt": {
+     "type": "DateComparator",
+     "description": "Filters by the last meaningful update time. Some background changes do not advance it. Use `gte` and `lt` together to select a time window."
+    },
+    "completedAt": {
+     "type": "NullableDateComparator",
+     "description": "Conditions on the recorded completion time. Use null: false to require a completion time, or a date range to find issues completed during that period."
+    }
+   }
+  },
+  "IssueHistory": {
+   "kind": "object",
+   "description": "A recorded change to an issue. Nearby changes can be grouped into one entry, and each from/to pair describes the previous and new value of a changed property. These entries are not full issue snapshots: null can mean the property did not change or that one side of a change was unset. Related records may also be unavailable after deletion.",
+   "fields": {
+    "createdAt": {
+     "type": "DateTime!",
+     "description": "The resource’s recorded creation time, in UTC. Imports may preserve an earlier creation time."
+    },
+    "actor": {
+     "type": "User",
+     "description": "The user who made the change. Null for some automated or integration changes, or if the user was deleted."
+    },
+    "fromState": {
+     "type": "WorkflowState",
+     "description": "The issue status before this change. Null if this entry does not record that change or the recorded resource is no longer available to you."
+    },
+    "toState": {
+     "type": "WorkflowState",
+     "description": "The issue status after this change. Null if this entry does not record that change or the recorded resource is no longer available to you."
+    },
+    "fromAssignee": {
+     "type": "User",
+     "description": "The assignee before this change. Null when none was set, the property did not change, or the recorded resource is no longer available to you."
+    },
+    "toAssignee": {
+     "type": "User",
+     "description": "The assignee after this change. Null when the assignment was cleared, the property did not change, or the recorded resource is no longer available to you."
+    },
+    "addedLabels": {
+     "type": "[IssueLabel!]",
+     "description": "The label records added by this change. Deleted or inaccessible labels may be absent; addedLabelIds preserves the recorded identifiers."
+    },
+    "removedLabels": {
+     "type": "[IssueLabel!]",
+     "description": "The label records removed by this change, where they are still available. Use removedLabelIds if you need the recorded identifiers even after a label is deleted."
+    },
+    "fromPriority": {
+     "type": "Float",
+     "description": "The priority before this change: 0 = No priority, 1 = Urgent, 2 = High, 3 = Medium, 4 = Low. Null if this entry does not record a priority change."
+    },
+    "toPriority": {
+     "type": "Float",
+     "description": "The priority after this change: 0 = No priority, 1 = Urgent, 2 = High, 3 = Medium, 4 = Low. Null if this entry does not record a priority change."
+    }
+   }
+  },
+  "IssueHistoryConnection": {
+   "kind": "object",
+   "description": "A page of results. Read `nodes` for the resources, or `edges` if you also need a cursor for each result. Use `pageInfo` to fetch further pages; a connection may contain fewer results than the requested page size.",
+   "fields": {
+    "nodes": {
+     "type": "[IssueHistory!]!",
+     "description": "The resources on this page, in the same order as `edges`. Empty when no results match or no more results remain in the requested direction."
+    },
+    "pageInfo": {
+     "type": "PageInfo!",
+     "description": "Cursors and availability of pages before and after this one."
+    }
+   }
+  },
+  "IssueLabel": {
+   "kind": "object",
+   "description": "A label for categorizing issues, such as Bug or Customer request. Labels can be available across the workspace or limited to a team, and can belong to groups that control whether one or several labels may be selected. Inherited labels are managed at their workspace or parent-team source.",
+   "fields": {
+    "name": {
+     "type": "String!",
+     "description": "The label's name."
+    }
+   }
+  },
+  "IssueLabelCollectionFilter": {
+   "kind": "input",
+   "description": "Conditions on a collection of labels. Use some to require a matching item, every to check the whole collection, or length to check its size. Direct label fields act as some only when no and, or, some, every, or length clause is supplied.",
+   "fields": {
+    "some": {
+     "type": "IssueLabelFilter",
+     "description": "Matches at least one assigned label against these conditions. A filter made only of exclusions, such as id.nin, also matches an empty label list. Add length: { gt: 0 } when a label must be present."
+    }
+   }
+  },
+  "IssueLabelConnection": {
+   "kind": "object",
+   "description": "A page of results. Read `nodes` for the resources, or `edges` if you also need a cursor for each result. Use `pageInfo` to fetch further pages; a connection may contain fewer results than the requested page size.",
+   "fields": {
+    "nodes": {
+     "type": "[IssueLabel!]!",
+     "description": "The resources on this page, in the same order as `edges`. Empty when no results match or no more results remain in the requested direction."
+    }
+   }
+  },
+  "IssueLabelFilter": {
+   "kind": "input",
+   "description": "Conditions used to select labels. Supplied fields are combined with AND; use `or` to accept alternatives and `and` to group conditions.",
+   "fields": {
+    "name": {
+     "type": "StringComparator",
+     "description": "Conditions on the label or label-group name."
+    }
+   }
+  },
+  "JSONObject": {
+   "kind": "scalar",
+   "description": "JSON embedded directly in the response, with no extra decoding needed. Inputs accept an object, array, or JSON-encoded string. The field using this scalar defines the expected structure and allowed keys."
+  },
+  "NullableDateComparator": {
+   "kind": "input",
+   "description": "Compares optional timestamps at millisecond precision. Accepts ISO 8601 timestamps or durations relative to when the filter runs, such as `-P7D`. Combine `gte` and `lt` for a time window. Use `{ null: true }` for missing timestamps; `nin` also includes missing values, while `neq` and range comparisons do not.",
+   "fields": {
+    "gte": {
+     "type": "DateTimeOrDuration",
+     "description": "Matches values greater than or equal to the given value."
+    },
+    "lte": {
+     "type": "DateTimeOrDuration",
+     "description": "Matches values less than or equal to the given value."
+    }
+   }
+  },
+  "Organization": {
+   "kind": "object",
+   "description": "Your Linear workspace, named Organization in the API. It contains teams, members, projects, and shared configuration such as security settings, integrations, and update schedules. The organization query returns the workspace associated with your credentials.",
+   "fields": {
+    "name": {
+     "type": "String!",
+     "description": "The workspace's name."
+    },
+    "urlKey": {
+     "type": "String!",
+     "description": "The workspace's unique URL key, used in URLs to identify the workspace."
+    },
+    "createdAt": {
+     "type": "DateTime!",
+     "description": "The resource’s recorded creation time, in UTC. Imports may preserve an earlier creation time."
+    },
+    "userCount": {
+     "type": "Int!",
+     "description": "The number of active (non-deactivated) users in the workspace."
+    },
+    "samlEnabled": {
+     "type": "Boolean!",
+     "description": "Whether SAML-based single sign-on authentication is enabled for the workspace."
+    },
+    "scimEnabled": {
+     "type": "Boolean!",
+     "description": "Whether SCIM provisioning is enabled for the workspace, allowing automated user and team management from an identity provider."
+    },
+    "allowedAuthServices": {
+     "type": "[String!]!",
+     "description": "Allowed authentication providers, empty array means all are allowed.",
+     "deprecated": "Use authSettings.allowedAuthServices instead."
+    },
+    "authSettings": {
+     "type": "JSONObject!",
+     "description": "Authentication settings, including allowed providers, administrator bypass rules, and workspace visibility during signup."
+    }
+   }
+  },
+  "PageInfo": {
+   "kind": "object",
+   "description": "Cursors and continuation flags for this page. To paginate forward, pass `endCursor` as `after` with `first` until `hasNextPage` is false. Use `hasPreviousPage` when paginating backward with `last`; connections do not always calculate availability in the opposite direction.",
+   "fields": {
+    "hasNextPage": {
+     "type": "Boolean!",
+     "description": "Whether more results are available in the forward direction when using `first`. If true, request the next page with this page's `endCursor` as `after`."
+    },
+    "endCursor": {
+     "type": "String",
+     "description": "Cursor of the last result. Use with `after` to fetch the next page. Null for an empty page."
+    }
+   }
+  },
+  "Query": {
+   "kind": "object",
+   "fields": {
+    "issues": {
+     "type": "IssueConnection!",
+     "description": "Lists issues you can access. Use filter to narrow the results by team, assignee, status, labels, project, or cycle, and cursor arguments to fetch subsequent pages. Archived issues are excluded unless includeArchived is true.",
+     "args": {
+      "filter": {
+       "type": "IssueFilter",
+       "description": "Filter returned issues."
+      },
+      "first": {
+       "type": "Int",
+       "description": "The maximum number of results to return, starting after `after` if supplied. Between 1 and 250. Defaults to 50 when neither `first` nor `last` is supplied. Cannot be combined with `last` or `before`."
+      },
+      "after": {
+       "type": "String",
+       "description": "Returns results after this cursor. Pair with `first` and the previous page's `endCursor` to fetch the next page. Keep the filters and ordering unchanged between pages. Cannot be combined with `last` or `before`."
+      },
+      "includeArchived": {
+       "type": "Boolean",
+       "description": "Includes archived resources alongside active ones. Defaults to false, which returns only active resources. This does not include deleted resources."
+      }
+     }
+    },
+    "issue": {
+     "type": "Issue!",
+     "description": "Finds an issue by UUID or a human-readable identifier such as ENG-123. Archived issues can also be returned. The query fails if the issue does not exist or you cannot access it.",
+     "args": {
+      "id": {
+       "type": "String!",
+       "description": "Issue UUID or identifier, such as ENG-123."
+      }
+     }
+    },
+    "teams": {
+     "type": "TeamConnection!",
+     "description": "All teams whose issues the user can access. This includes public teams and private teams the user is a member of. This may differ from `administrableTeams`, which returns teams whose settings the user can change but whose issues they don't necessarily have access to.",
+     "args": {
+      "first": {
+       "type": "Int",
+       "description": "The maximum number of results to return, starting after `after` if supplied. Between 1 and 250. Defaults to 50 when neither `first` nor `last` is supplied. Cannot be combined with `last` or `before`."
+      },
+      "after": {
+       "type": "String",
+       "description": "Returns results after this cursor. Pair with `first` and the previous page's `endCursor` to fetch the next page. Keep the filters and ordering unchanged between pages. Cannot be combined with `last` or `before`."
+      }
+     }
+    },
+    "users": {
+     "type": "UserConnection!",
+     "description": "Users in the workspace, with filtering and pagination. Disabled accounts are excluded unless includeDisabled is true.",
+     "args": {
+      "filter": {
+       "type": "UserFilter",
+       "description": "Filter returned users."
+      },
+      "first": {
+       "type": "Int",
+       "description": "The maximum number of results to return, starting after `after` if supplied. Between 1 and 250. Defaults to 50 when neither `first` nor `last` is supplied. Cannot be combined with `last` or `before`."
+      },
+      "after": {
+       "type": "String",
+       "description": "Returns results after this cursor. Pair with `first` and the previous page's `endCursor` to fetch the next page. Keep the filters and ordering unchanged between pages. Cannot be combined with `last` or `before`."
+      },
+      "includeDisabled": {
+       "type": "Boolean",
+       "description": "Include disabled and suspended accounts. Defaults to false."
+      }
+     }
+    },
+    "organization": {
+     "type": "Organization!",
+     "description": "Returns the workspace associated with the credentials used for this request. Its ID and URL key identify the workspace, and its fields expose shared settings and resources."
+    },
+    "viewer": {
+     "type": "User!",
+     "description": "The account making this request. For OAuth applications using actor=app, this is the application account."
+    }
+   }
+  },
+  "String": {
+   "kind": "scalar"
+  },
+  "StringComparator": {
+   "kind": "input",
+   "description": "Compares text literally, with all supplied conditions combined with AND. Matching is case-sensitive unless the operator says otherwise; `%` and `_` are ordinary characters, not wildcards. Use `eq` to match a full string or `containsIgnoreCase` to find text anywhere in it. Prefix, suffix, substring, and case-insensitive operators ignore empty strings.",
+   "fields": {
+    "eqIgnoreCase": {
+     "type": "String",
+     "description": "Matches the full string, ignoring case."
+    },
+    "in": {
+     "type": "[String!]",
+     "description": "Values to include in the match. For scalar comparisons, matches any listed value. An empty list matches nothing."
+    }
+   }
+  },
+  "Team": {
+   "kind": "object",
+   "description": "A group within a workspace that owns issues and defines their workflow. Teams have members, issue statuses, cycles, and settings, and can share projects with other teams. Sub-teams can inherit resources from a parent, while team visibility controls access.",
+   "fields": {
+    "id": {
+     "type": "ID!",
+     "description": "The resource's unique UUID. This stays unchanged when the resource is renamed or moved; use it for stored references and mutations."
+    },
+    "key": {
+     "type": "String!",
+     "description": "The team's unique key, used as a prefix in issue identifiers (e.g., 'ENG' in 'ENG-123') and in URLs."
+    },
+    "name": {
+     "type": "String!",
+     "description": "The team's name."
+    },
+    "private": {
+     "type": "Boolean!",
+     "description": "Whether the team is private. Private teams are only visible to their members and require an explicit invitation to join.",
+     "deprecated": "Use `Team.visibility` instead."
+    },
+    "createdAt": {
+     "type": "DateTime!",
+     "description": "The resource’s recorded creation time, in UTC. Imports may preserve an earlier creation time."
+    },
+    "states": {
+     "type": "WorkflowStateConnection!",
+     "description": "Issue statuses available to the team, including inherited statuses.",
+     "args": {
+      "first": {
+       "type": "Int",
+       "description": "The maximum number of results to return, starting after `after` if supplied. Between 1 and 250. Defaults to 50 when neither `first` nor `last` is supplied. Cannot be combined with `last` or `before`."
+      }
+     }
+    },
+    "visibility": {
+     "type": "TeamVisibility!",
+     "description": "The visibility of the team. Returns public for teams visible to all workspace members, private for teams visible only to members, and restricted for non-private teams inside a private-team boundary."
+    }
+   }
+  },
+  "TeamConnection": {
+   "kind": "object",
+   "description": "A page of results. Read `nodes` for the resources, or `edges` if you also need a cursor for each result. Use `pageInfo` to fetch further pages; a connection may contain fewer results than the requested page size.",
+   "fields": {
+    "nodes": {
+     "type": "[Team!]!",
+     "description": "The resources on this page, in the same order as `edges`. Empty when no results match or no more results remain in the requested direction."
+    },
+    "pageInfo": {
+     "type": "PageInfo!",
+     "description": "Cursors and availability of pages before and after this one."
+    }
+   }
+  },
+  "TeamFilter": {
+   "kind": "input",
+   "description": "Filters teams by name, key, visibility, retirement, people, hierarchy, issues, or release pipelines. Supplied conditions must match together; use and and or to combine nested filters.",
+   "fields": {
+    "key": {
+     "type": "StringComparator",
+     "description": "The team key used as the prefix of its issue identifiers, such as ENG in ENG-123."
+    }
+   }
+  },
+  "TeamVisibility": {
+   "kind": "enum",
+   "description": "The visibility of a team. A team can be public, private, or restricted within an enclosing private-team boundary.",
+   "values": [
+    "private",
+    "public",
+    "restricted"
+   ]
+  },
+  "User": {
+   "kind": "object",
+   "description": "A person or application account in a workspace. Workspace roles and team memberships determine which data the account can access; guests are limited to teams they join. Use viewer to identify the account making the current request, including application accounts.",
+   "fields": {
+    "id": {
+     "type": "ID!",
+     "description": "The resource's unique UUID. This stays unchanged when the resource is renamed or moved; use it for stored references and mutations."
+    },
+    "name": {
+     "type": "String!",
+     "description": "The user's full name."
+    },
+    "email": {
+     "type": "String!",
+     "description": "The user's email address."
+    },
+    "admin": {
+     "type": "Boolean!",
+     "description": "Whether the user is a workspace administrator. On Free plans, all members are treated as admins."
+    },
+    "owner": {
+     "type": "Boolean!",
+     "description": "Whether the user is a workspace owner, which is the highest permission level."
+    },
+    "guest": {
+     "type": "Boolean!",
+     "description": "Whether the user is a guest in the workspace and limited to accessing a subset of teams."
+    },
+    "app": {
+     "type": "Boolean!",
+     "description": "Whether this account represents an installed application rather than a person."
+    },
+    "active": {
+     "type": "Boolean!",
+     "description": "Whether the account is currently active in the workspace. False for suspended or otherwise disabled accounts; disableReason explains the recorded reason. Inactive user records can still appear on historical work."
+    },
+    "createdAt": {
+     "type": "DateTime!",
+     "description": "The resource’s recorded creation time, in UTC. Imports may preserve an earlier creation time."
+    },
+    "lastSeen": {
+     "type": "DateTime",
+     "description": "The last time the user was seen online. Updated based on user activity. Null if the user has never been seen."
+    }
+   }
+  },
+  "UserConnection": {
+   "kind": "object",
+   "description": "A page of results. Read `nodes` for the resources, or `edges` if you also need a cursor for each result. Use `pageInfo` to fetch further pages; a connection may contain fewer results than the requested page size.",
+   "fields": {
+    "nodes": {
+     "type": "[User!]!",
+     "description": "The resources on this page, in the same order as `edges`. Empty when no results match or no more results remain in the requested direction."
+    },
+    "pageInfo": {
+     "type": "PageInfo!",
+     "description": "Cursors and availability of pages before and after this one."
+    }
+   }
+  },
+  "UserFilter": {
+   "kind": "input",
+   "description": "Filters users by identity, workspace role, active or invited state, or assigned issues. Supplied conditions must match together; use and and or to combine nested filters.",
+   "fields": {
+    "admin": {
+     "type": "BooleanComparator",
+     "description": "Whether the user has the workspace admin role. Workspace owners have a separate role; use owner to test for them."
+    },
+    "owner": {
+     "type": "BooleanComparator",
+     "description": "Whether the user has the workspace owner role. This does not test ownership of a team."
+    },
+    "or": {
+     "type": "[UserFilter!]",
+     "description": "At least one of these nested filters must match, in addition to the other conditions on this filter. An empty list is ignored."
+    }
+   }
+  },
+  "WorkflowState": {
+   "kind": "object",
+   "description": "An issue status in a team’s workflow, such as Backlog, In Progress, or Done. Names and colors can be customized, while the status type determines behavior such as whether an issue is open or completed. Each team has its own status IDs, including when its workflow is inherited from a parent team.",
+   "fields": {
+    "name": {
+     "type": "String!",
+     "description": "The state's human-readable name (e.g., 'In Progress', 'Done', 'Backlog')."
+    },
+    "type": {
+     "type": "String!",
+     "description": "The type of the state. One of \"triage\", \"backlog\", \"unstarted\", \"started\", \"completed\", \"canceled\", \"duplicate\"."
+    }
+   }
+  },
+  "WorkflowStateConnection": {
+   "kind": "object",
+   "description": "A page of results. Read `nodes` for the resources, or `edges` if you also need a cursor for each result. Use `pageInfo` to fetch further pages; a connection may contain fewer results than the requested page size.",
+   "fields": {
+    "nodes": {
+     "type": "[WorkflowState!]!",
+     "description": "The resources on this page, in the same order as `edges`. Empty when no results match or no more results remain in the requested direction."
+    }
+   }
+  },
+  "WorkflowStateFilter": {
+   "kind": "input",
+   "description": "Conditions used to select issue statuses. Supplied fields are combined with AND; use `or` to accept alternatives and `and` to group conditions.",
+   "fields": {
+    "type": {
+     "type": "StringComparator",
+     "description": "Comparator for the workflow state type. Possible values are \"triage\", \"backlog\", \"unstarted\", \"started\", \"completed\", \"canceled\", \"duplicate\"."
+    }
+   }
+  }
+ }
+}

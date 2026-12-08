@@ -1,0 +1,336 @@
+{
+  "dialect": "openapi-3",
+  "source": "Pion's own, written from https://developer.vanta.com/reference/manage-vanta/overview.md, the endpoint reference at https://developer.vanta.com/reference/manage-vanta/overview, https://developer.vanta.com/docs/guides/query-test-results-and-filter-for-failing-resources.md and https://developer.vanta.com/docs/guides/list-users-with-overdue-security-tasks.md on 2026-12-08; not Vanta's specification. It covers only the reads Pion sends and the fields it reads.",
+  "openapi": "3.0.3",
+  "info": { "title": "Vanta Manage API, as Pion reads it", "version": "2026-12-08" },
+  "servers": [{ "url": "https://api.vanta.com/v1" }],
+  "paths": {
+    "/organization": {
+      "get": {
+        "responses": { "200": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Organization" } } } } }
+      }
+    },
+    "/frameworks": {
+      "get": {
+        "parameters": [{ "$ref": "#/components/parameters/pageSize" }, { "$ref": "#/components/parameters/pageCursor" }],
+        "responses": { "200": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/FrameworkPage" } } } } }
+      }
+    },
+    "/frameworks/{frameworkId}/controls": {
+      "get": {
+        "parameters": [
+          { "name": "frameworkId", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "$ref": "#/components/parameters/pageSize" }, { "$ref": "#/components/parameters/pageCursor" }
+        ],
+        "responses": { "200": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ControlPage" } } } } }
+      }
+    },
+    "/tests": {
+      "get": {
+        "parameters": [
+          { "$ref": "#/components/parameters/pageSize" }, { "$ref": "#/components/parameters/pageCursor" },
+          { "name": "statusFilter", "in": "query", "schema": { "$ref": "#/components/schemas/TestStatus" } },
+          { "name": "frameworkFilter", "in": "query", "schema": { "type": "string" } }
+        ],
+        "responses": { "200": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TestPage" } } } } }
+      }
+    },
+    "/tests/{testId}/entities": {
+      "get": {
+        "parameters": [
+          { "name": "testId", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "entityStatus", "in": "query", "schema": { "type": "string", "enum": ["FAILING", "DEACTIVATED"] } },
+          { "$ref": "#/components/parameters/pageSize" }, { "$ref": "#/components/parameters/pageCursor" }
+        ],
+        "responses": { "200": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EntityPage" } } } } }
+      }
+    },
+    "/people": {
+      "get": {
+        "parameters": [
+          { "$ref": "#/components/parameters/pageSize" }, { "$ref": "#/components/parameters/pageCursor" },
+          { "name": "employmentStatus", "in": "query", "schema": { "$ref": "#/components/schemas/EmploymentStatus" } }
+        ],
+        "responses": { "200": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PersonPage" } } } } }
+      }
+    },
+    "/policies": {
+      "get": {
+        "parameters": [{ "$ref": "#/components/parameters/pageSize" }, { "$ref": "#/components/parameters/pageCursor" }],
+        "responses": { "200": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PolicyPage" } } } } }
+      }
+    },
+    "/documents": {
+      "get": {
+        "parameters": [
+          { "$ref": "#/components/parameters/pageSize" }, { "$ref": "#/components/parameters/pageCursor" },
+          { "name": "frameworkMatchesAny", "in": "query", "schema": { "type": "array", "items": { "type": "string" } } }
+        ],
+        "responses": { "200": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DocumentPage" } } } } }
+      }
+    },
+    "/vendors": {
+      "get": {
+        "parameters": [
+          { "$ref": "#/components/parameters/pageSize" }, { "$ref": "#/components/parameters/pageCursor" },
+          { "name": "statusMatchesAny", "in": "query", "schema": { "type": "array", "items": { "$ref": "#/components/schemas/VendorStatus" } } }
+        ],
+        "responses": { "200": { "content": { "application/json": { "schema": { "$ref": "#/components/schemas/VendorPage" } } } } }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "pageSize": { "name": "pageSize", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100 } },
+      "pageCursor": { "name": "pageCursor", "in": "query", "schema": { "type": "string" } }
+    },
+    "schemas": {
+      "PageInfo": {
+        "type": "object", "additionalProperties": false,
+        "required": ["endCursor", "hasNextPage"],
+        "properties": {
+          "endCursor": { "type": "string", "nullable": true },
+          "hasNextPage": { "type": "boolean" },
+          "hasPreviousPage": { "type": "boolean" },
+          "startCursor": { "type": "string", "nullable": true }
+        }
+      },
+      "Owner": {
+        "type": "object", "additionalProperties": false,
+        "required": ["id", "displayName"],
+        "properties": { "id": { "type": "string" }, "displayName": { "type": "string" }, "emailAddress": { "type": "string" } }
+      },
+      "Organization": {
+        "type": "object", "additionalProperties": false,
+        "required": ["id", "displayName", "region"],
+        "properties": { "id": { "type": "string" }, "displayName": { "type": "string" }, "region": { "type": "string" } }
+      },
+      "Framework": {
+        "type": "object", "additionalProperties": false,
+        "required": ["id", "displayName", "shorthandName", "numControlsCompleted", "numControlsTotal", "numDocumentsPassing", "numDocumentsTotal", "numTestsPassing", "numTestsTotal", "isPurchased"],
+        "properties": {
+          "id": { "type": "string" },
+          "displayName": { "type": "string" },
+          "shorthandName": { "type": "string" },
+          "status": { "type": "string", "nullable": true, "enum": ["ACTIVE", "DRAFT", "SNOOZED", "ARCHIVED", "NEW_UPGRADE"] },
+          "numControlsCompleted": { "type": "number" },
+          "numControlsTotal": { "type": "number" },
+          "numDocumentsPassing": { "type": "number" },
+          "numDocumentsTotal": { "type": "number" },
+          "numTestsPassing": { "type": "number" },
+          "numTestsTotal": { "type": "number" },
+          "isPurchased": { "type": "boolean" }
+        }
+      },
+      "FrameworkPage": {
+        "type": "object", "additionalProperties": false, "required": ["results"],
+        "properties": { "results": { "type": "object", "additionalProperties": false, "required": ["data", "pageInfo"],
+          "properties": { "data": { "type": "array", "items": { "$ref": "#/components/schemas/Framework" } }, "pageInfo": { "$ref": "#/components/schemas/PageInfo" } } } }
+      },
+      "Control": {
+        "type": "object", "additionalProperties": false,
+        "required": ["id", "externalId", "name", "domains", "owner"],
+        "properties": {
+          "id": { "type": "string" },
+          "externalId": { "type": "string", "nullable": true },
+          "name": { "type": "string" },
+          "domains": { "type": "array", "items": { "type": "string" } },
+          "owner": { "nullable": true, "anyOf": [{ "$ref": "#/components/schemas/Owner" }] }
+        }
+      },
+      "ControlPage": {
+        "type": "object", "additionalProperties": false, "required": ["results"],
+        "properties": { "results": { "type": "object", "additionalProperties": false, "required": ["data", "pageInfo"],
+          "properties": { "data": { "type": "array", "items": { "$ref": "#/components/schemas/Control" } }, "pageInfo": { "$ref": "#/components/schemas/PageInfo" } } } }
+      },
+      "TestStatus": { "type": "string", "enum": ["OK", "DEACTIVATED", "NEEDS_ATTENTION", "IN_PROGRESS", "INVALID", "NOT_APPLICABLE"] },
+      "Test": {
+        "type": "object", "additionalProperties": false,
+        "required": ["id", "name", "lastTestRunDate", "category", "integrations", "status", "remediationStatusInfo", "owner"],
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "lastTestRunDate": { "type": "string" },
+          "category": { "type": "string" },
+          "integrations": { "type": "array", "items": { "type": "string" } },
+          "status": { "$ref": "#/components/schemas/TestStatus" },
+          "remediationStatusInfo": {
+            "type": "object", "additionalProperties": false,
+            "required": ["status", "soonestRemediateByDate", "itemCount"],
+            "properties": {
+              "status": { "type": "string", "enum": ["DISABLED", "DUE_SOON", "INVALID", "IN_PROGRESS", "NA", "NEEDS_WORK", "OVERDUE", "PASS"] },
+              "soonestRemediateByDate": { "type": "string", "nullable": true },
+              "itemCount": { "type": "number" }
+            }
+          },
+          "owner": { "nullable": true, "anyOf": [{ "$ref": "#/components/schemas/Owner" }] }
+        }
+      },
+      "TestPage": {
+        "type": "object", "additionalProperties": false, "required": ["results"],
+        "properties": { "results": { "type": "object", "additionalProperties": false, "required": ["data", "pageInfo"],
+          "properties": { "data": { "type": "array", "items": { "$ref": "#/components/schemas/Test" } }, "pageInfo": { "$ref": "#/components/schemas/PageInfo" } } } }
+      },
+      "Entity": {
+        "type": "object", "additionalProperties": false,
+        "required": ["id", "entityStatus", "displayName", "responseType", "lastUpdatedDate", "createdDate"],
+        "properties": {
+          "id": { "type": "string" },
+          "entityStatus": { "type": "string", "enum": ["FAILING", "DEACTIVATED"] },
+          "displayName": { "type": "string" },
+          "responseType": { "type": "string" },
+          "lastUpdatedDate": { "type": "string" },
+          "createdDate": { "type": "string" }
+        }
+      },
+      "EntityPage": {
+        "type": "object", "additionalProperties": false, "required": ["results"],
+        "properties": { "results": { "type": "object", "additionalProperties": false, "required": ["data", "pageInfo"],
+          "properties": { "data": { "type": "array", "items": { "$ref": "#/components/schemas/Entity" } }, "pageInfo": { "$ref": "#/components/schemas/PageInfo" } } } }
+      },
+      "EmploymentStatus": { "type": "string", "enum": ["UPCOMING", "CURRENT", "ON_LEAVE", "INACTIVE", "FORMER"] },
+      "TaskStatus": { "type": "string", "enum": ["COMPLETE", "DUE_SOON", "OVERDUE", "NONE"] },
+      "Disabled": {
+        "type": "object", "nullable": true, "additionalProperties": false, "required": ["date", "reason"],
+        "properties": { "date": { "type": "string" }, "reason": { "type": "string", "nullable": true } }
+      },
+      "Named": { "type": "object", "additionalProperties": false, "required": ["name"], "properties": { "name": { "type": "string" } } },
+      "Task": {
+        "type": "object", "additionalProperties": false,
+        "required": ["status", "dueDate", "completionDate", "disabled"],
+        "properties": {
+          "status": { "$ref": "#/components/schemas/TaskStatus" },
+          "dueDate": { "type": "string", "nullable": true },
+          "completionDate": { "type": "string", "nullable": true },
+          "disabled": { "$ref": "#/components/schemas/Disabled" }
+        }
+      },
+      "TrainingTask": {
+        "type": "object", "additionalProperties": false,
+        "required": ["status", "dueDate", "completionDate", "disabled", "incompleteTrainings"],
+        "properties": {
+          "status": { "$ref": "#/components/schemas/TaskStatus" },
+          "dueDate": { "type": "string", "nullable": true },
+          "completionDate": { "type": "string", "nullable": true },
+          "disabled": { "$ref": "#/components/schemas/Disabled" },
+          "incompleteTrainings": { "type": "array", "items": { "$ref": "#/components/schemas/Named" } }
+        }
+      },
+      "PolicyTask": {
+        "type": "object", "additionalProperties": false,
+        "required": ["status", "dueDate", "completionDate", "disabled", "unacceptedPolicies"],
+        "properties": {
+          "status": { "$ref": "#/components/schemas/TaskStatus" },
+          "dueDate": { "type": "string", "nullable": true },
+          "completionDate": { "type": "string", "nullable": true },
+          "disabled": { "$ref": "#/components/schemas/Disabled" },
+          "unacceptedPolicies": { "type": "array", "items": { "$ref": "#/components/schemas/Named" } }
+        }
+      },
+      "Person": {
+        "type": "object", "additionalProperties": false,
+        "required": ["id", "emailAddress", "employment", "name", "tasksSummary"],
+        "properties": {
+          "id": { "type": "string" },
+          "emailAddress": { "type": "string" },
+          "name": {
+            "type": "object", "additionalProperties": false, "required": ["display"],
+            "properties": { "display": { "type": "string" } }
+          },
+          "employment": {
+            "type": "object", "additionalProperties": false, "required": ["status", "startDate", "jobTitle", "endDate"],
+            "properties": {
+              "status": { "$ref": "#/components/schemas/EmploymentStatus" },
+              "startDate": { "type": "string" },
+              "jobTitle": { "type": "string", "nullable": true },
+              "endDate": { "type": "string", "nullable": true }
+            }
+          },
+          "tasksSummary": {
+            "type": "object", "nullable": true, "additionalProperties": false,
+            "required": ["details", "status", "dueDate"],
+            "properties": {
+              "status": { "type": "string", "enum": ["COMPLETE", "DUE_SOON", "NONE", "OFFBOARDING_COMPLETE", "OFFBOARDING_DUE_SOON", "OFFBOARDING_OVERDUE", "OVERDUE", "PAUSED"] },
+              "dueDate": { "type": "string", "nullable": true },
+              "details": {
+                "type": "object", "additionalProperties": false,
+                "properties": {
+                  "completeTrainings": { "$ref": "#/components/schemas/TrainingTask" },
+                  "acceptPolicies": { "$ref": "#/components/schemas/PolicyTask" },
+                  "completeCustomTasks": { "$ref": "#/components/schemas/Task" },
+                  "completeOffboardingCustomTasks": { "$ref": "#/components/schemas/Task" },
+                  "installDeviceMonitoring": { "$ref": "#/components/schemas/Task" },
+                  "completeBackgroundChecks": { "$ref": "#/components/schemas/Task" }
+                }
+              }
+            }
+          }
+        }
+      },
+      "PersonPage": {
+        "type": "object", "additionalProperties": false, "required": ["results"],
+        "properties": { "results": { "type": "object", "additionalProperties": false, "required": ["data", "pageInfo"],
+          "properties": { "data": { "type": "array", "items": { "$ref": "#/components/schemas/Person" } }, "pageInfo": { "$ref": "#/components/schemas/PageInfo" } } } }
+      },
+      "Policy": {
+        "type": "object", "additionalProperties": false,
+        "required": ["id", "name", "status", "approvedAtDate", "latestVersion"],
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "status": { "type": "string", "enum": ["OK", "NEEDS_REMEDIATION"] },
+          "approvedAtDate": { "type": "string", "nullable": true },
+          "latestVersion": {
+            "type": "object", "additionalProperties": false, "required": ["status"],
+            "properties": { "status": { "type": "string", "enum": ["NOT_STARTED", "DRAFT", "PENDING_APPROVAL", "APPROVED", "RENEW_SOON", "EXPIRED"] } }
+          }
+        }
+      },
+      "PolicyPage": {
+        "type": "object", "additionalProperties": false, "required": ["results"],
+        "properties": { "results": { "type": "object", "additionalProperties": false, "required": ["data", "pageInfo"],
+          "properties": { "data": { "type": "array", "items": { "$ref": "#/components/schemas/Policy" } }, "pageInfo": { "$ref": "#/components/schemas/PageInfo" } } } }
+      },
+      "Document": {
+        "type": "object", "additionalProperties": false,
+        "required": ["id", "ownerId", "category", "title", "uploadStatus", "uploadStatusDate", "url"],
+        "properties": {
+          "id": { "type": "string" },
+          "ownerId": { "type": "string", "nullable": true },
+          "category": { "type": "string" },
+          "title": { "type": "string" },
+          "uploadStatus": { "type": "string", "enum": ["Needs document", "Needs update", "Not relevant", "OK"] },
+          "uploadStatusDate": { "type": "string", "nullable": true },
+          "url": { "type": "string", "nullable": true }
+        }
+      },
+      "DocumentPage": {
+        "type": "object", "additionalProperties": false, "required": ["results"],
+        "properties": { "results": { "type": "object", "additionalProperties": false, "required": ["data", "pageInfo"],
+          "properties": { "data": { "type": "array", "items": { "$ref": "#/components/schemas/Document" } }, "pageInfo": { "$ref": "#/components/schemas/PageInfo" } } } }
+      },
+      "VendorStatus": { "type": "string", "enum": ["MANAGED", "ARCHIVED", "IN_PROCUREMENT"] },
+      "VendorRiskLevel": { "type": "string", "enum": ["CRITICAL", "HIGH", "LOW", "MEDIUM", "UNSCORED"] },
+      "Vendor": {
+        "type": "object", "additionalProperties": false,
+        "required": ["id", "name", "websiteUrl", "securityOwnerUserId", "nextSecurityReviewDueDate", "lastSecurityReviewCompletionDate", "status", "inherentRiskLevel", "residualRiskLevel"],
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "websiteUrl": { "type": "string", "nullable": true },
+          "securityOwnerUserId": { "type": "string", "nullable": true },
+          "nextSecurityReviewDueDate": { "type": "string", "nullable": true },
+          "lastSecurityReviewCompletionDate": { "type": "string", "nullable": true },
+          "status": { "$ref": "#/components/schemas/VendorStatus" },
+          "inherentRiskLevel": { "$ref": "#/components/schemas/VendorRiskLevel" },
+          "residualRiskLevel": { "$ref": "#/components/schemas/VendorRiskLevel" }
+        }
+      },
+      "VendorPage": {
+        "type": "object", "additionalProperties": false, "required": ["results"],
+        "properties": { "results": { "type": "object", "additionalProperties": false, "required": ["data", "pageInfo"],
+          "properties": { "data": { "type": "array", "items": { "$ref": "#/components/schemas/Vendor" } }, "pageInfo": { "$ref": "#/components/schemas/PageInfo" } } } }
+      }
+    }
+  }
+}

@@ -1,0 +1,1262 @@
+{
+ "openapi": "3.0.3",
+ "dialect": "openapi-3",
+ "source": "Pion's own, written from PagerDuty's REST API reference (https://docs.pagerduty.com/developer/api/reference/rest/incidents/list-incidents, https://docs.pagerduty.com/developer/api/reference/rest/incidents/get-incident, https://docs.pagerduty.com/developer/api/reference/rest/incidents/list-incident-log-entries, https://docs.pagerduty.com/developer/api/reference/rest/incidents/list-incident-notes, https://docs.pagerduty.com/developer/api/reference/rest/services/list-services, https://docs.pagerduty.com/developer/api/reference/rest/escalation-policies/list-escalation-policies, https://docs.pagerduty.com/developer/api/reference/rest/on-calls/list-on-calls, https://docs.pagerduty.com/developer/api/reference/rest/users/list-users, https://docs.pagerduty.com/developer/api/reference/rest/users/get-current-user), https://docs.pagerduty.com/developer/pagination and https://docs.pagerduty.com/developer/authentication on 2026-12-08; not PagerDuty's specification, whose repository, github.com/PagerDuty/api-schema, carries no licence. Only the reads, parameters and fields Pion uses.",
+ "info": {
+  "title": "PagerDuty REST API v2, the reads Pion makes",
+  "version": "2"
+ },
+ "servers": [
+  {
+   "url": "https://api.pagerduty.com",
+   "description": "US service region; the EU region is https://api.eu.pagerduty.com."
+  }
+ ],
+ "security": [
+  {
+   "api_key": []
+  }
+ ],
+ "paths": {
+  "/incidents": {
+   "get": {
+    "summary": "List incidents",
+    "description": "From https://docs.pagerduty.com/developer/api/reference/rest/incidents/list-incidents",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/Accept"
+     },
+     {
+      "$ref": "#/components/parameters/limit"
+     },
+     {
+      "$ref": "#/components/parameters/offset"
+     },
+     {
+      "name": "since",
+      "in": "query",
+      "schema": {
+       "type": "string"
+      },
+      "description": "Start of the range searched. The range is at most 6 months; 1 month when left out."
+     },
+     {
+      "name": "until",
+      "in": "query",
+      "schema": {
+       "type": "string"
+      },
+      "description": "End of the range searched."
+     },
+     {
+      "$ref": "#/components/parameters/time_zone"
+     },
+     {
+      "name": "sort_by",
+      "in": "query",
+      "schema": {
+       "type": "array",
+       "maxItems": 2,
+       "items": {
+        "type": "string",
+        "enum": [
+         "incident_number",
+         "incident_number:asc",
+         "incident_number:desc",
+         "created_at",
+         "created_at:asc",
+         "created_at:desc",
+         "resolved_at",
+         "resolved_at:asc",
+         "resolved_at:desc",
+         "urgency",
+         "urgency:asc",
+         "urgency:desc"
+        ]
+       }
+      },
+      "description": "Field and direction, separated by a colon; up to two, separated by a comma."
+     },
+     {
+      "name": "urgencies[]",
+      "in": "query",
+      "schema": {
+       "type": "array",
+       "items": {
+        "type": "string",
+        "enum": [
+         "high",
+         "low"
+        ]
+       }
+      },
+      "description": "Repeated for each urgency."
+     },
+     {
+      "name": "statuses[]",
+      "in": "query",
+      "schema": {
+       "type": "array",
+       "items": {
+        "type": "string",
+        "enum": [
+         "triggered",
+         "acknowledged",
+         "resolved"
+        ]
+       }
+      },
+      "description": "Repeated for each status."
+     },
+     {
+      "name": "service_ids[]",
+      "in": "query",
+      "schema": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "description": "Repeated for each service ID."
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "One page of the list.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "incidents": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/Incident"
+           }
+          },
+          "limit": {
+           "type": "integer"
+          },
+          "offset": {
+           "type": "integer"
+          },
+          "more": {
+           "type": "boolean",
+           "description": "Whether more records match than this page holds."
+          },
+          "total": {
+           "type": "integer",
+           "nullable": true,
+           "description": "Null unless total=true is asked for."
+          }
+         },
+         "required": [
+          "incidents"
+         ]
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "401": {
+      "$ref": "#/components/responses/Error"
+     },
+     "403": {
+      "$ref": "#/components/responses/Error"
+     },
+     "429": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   }
+  },
+  "/incidents/{id}": {
+   "get": {
+    "summary": "Get an incident",
+    "description": "From https://docs.pagerduty.com/developer/api/reference/rest/incidents/get-incident",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/Accept"
+     },
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      },
+      "description": "The incident's ID or its number."
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "The incident.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "incident": {
+           "$ref": "#/components/schemas/Incident"
+          }
+         },
+         "required": [
+          "incident"
+         ]
+        }
+       }
+      }
+     },
+     "404": {
+      "$ref": "#/components/responses/Error"
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "401": {
+      "$ref": "#/components/responses/Error"
+     },
+     "403": {
+      "$ref": "#/components/responses/Error"
+     },
+     "429": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   }
+  },
+  "/incidents/{id}/log_entries": {
+   "get": {
+    "summary": "List log entries for an incident",
+    "description": "From https://docs.pagerduty.com/developer/api/reference/rest/incidents/list-incident-log-entries",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/Accept"
+     },
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "$ref": "#/components/parameters/limit"
+     },
+     {
+      "$ref": "#/components/parameters/offset"
+     },
+     {
+      "$ref": "#/components/parameters/time_zone"
+     },
+     {
+      "name": "is_overview",
+      "in": "query",
+      "schema": {
+       "type": "boolean",
+       "default": false
+      },
+      "description": "Only the most important changes to the incident."
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "One page of the list.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "log_entries": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/LogEntry"
+           }
+          },
+          "limit": {
+           "type": "integer"
+          },
+          "offset": {
+           "type": "integer"
+          },
+          "more": {
+           "type": "boolean",
+           "description": "Whether more records match than this page holds."
+          },
+          "total": {
+           "type": "integer",
+           "nullable": true,
+           "description": "Null unless total=true is asked for."
+          }
+         },
+         "required": [
+          "log_entries"
+         ]
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "401": {
+      "$ref": "#/components/responses/Error"
+     },
+     "403": {
+      "$ref": "#/components/responses/Error"
+     },
+     "429": {
+      "$ref": "#/components/responses/Error"
+     },
+     "404": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   }
+  },
+  "/incidents/{id}/notes": {
+   "get": {
+    "summary": "List notes for an incident",
+    "description": "From https://docs.pagerduty.com/developer/api/reference/rest/incidents/list-incident-notes",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/Accept"
+     },
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "The incident's notes.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "notes": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/Note"
+           }
+          }
+         },
+         "required": [
+          "notes"
+         ]
+        }
+       }
+      }
+     },
+     "404": {
+      "$ref": "#/components/responses/Error"
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "401": {
+      "$ref": "#/components/responses/Error"
+     },
+     "403": {
+      "$ref": "#/components/responses/Error"
+     },
+     "429": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   }
+  },
+  "/services": {
+   "get": {
+    "summary": "List services",
+    "description": "From https://docs.pagerduty.com/developer/api/reference/rest/services/list-services",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/Accept"
+     },
+     {
+      "$ref": "#/components/parameters/limit"
+     },
+     {
+      "$ref": "#/components/parameters/offset"
+     },
+     {
+      "name": "query",
+      "in": "query",
+      "schema": {
+       "type": "string"
+      },
+      "description": "Only services whose name matches."
+     },
+     {
+      "$ref": "#/components/parameters/time_zone"
+     },
+     {
+      "name": "sort_by",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "name",
+        "name:asc",
+        "name:desc"
+       ],
+       "default": "name"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "One page of the list.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "services": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/Service"
+           }
+          },
+          "limit": {
+           "type": "integer"
+          },
+          "offset": {
+           "type": "integer"
+          },
+          "more": {
+           "type": "boolean",
+           "description": "Whether more records match than this page holds."
+          },
+          "total": {
+           "type": "integer",
+           "nullable": true,
+           "description": "Null unless total=true is asked for."
+          }
+         },
+         "required": [
+          "services"
+         ]
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "401": {
+      "$ref": "#/components/responses/Error"
+     },
+     "403": {
+      "$ref": "#/components/responses/Error"
+     },
+     "429": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   }
+  },
+  "/escalation_policies": {
+   "get": {
+    "summary": "List escalation policies",
+    "description": "From https://docs.pagerduty.com/developer/api/reference/rest/escalation-policies/list-escalation-policies",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/Accept"
+     },
+     {
+      "$ref": "#/components/parameters/limit"
+     },
+     {
+      "$ref": "#/components/parameters/offset"
+     },
+     {
+      "name": "sort_by",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "name",
+        "name:asc",
+        "name:desc"
+       ],
+       "default": "name"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "One page of the list.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "escalation_policies": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/EscalationPolicy"
+           }
+          },
+          "limit": {
+           "type": "integer"
+          },
+          "offset": {
+           "type": "integer"
+          },
+          "more": {
+           "type": "boolean",
+           "description": "Whether more records match than this page holds."
+          },
+          "total": {
+           "type": "integer",
+           "nullable": true,
+           "description": "Null unless total=true is asked for."
+          }
+         },
+         "required": [
+          "escalation_policies"
+         ]
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "401": {
+      "$ref": "#/components/responses/Error"
+     },
+     "403": {
+      "$ref": "#/components/responses/Error"
+     },
+     "429": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   }
+  },
+  "/oncalls": {
+   "get": {
+    "summary": "List all of the on-calls",
+    "description": "From https://docs.pagerduty.com/developer/api/reference/rest/on-calls/list-on-calls",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/Accept"
+     },
+     {
+      "$ref": "#/components/parameters/limit"
+     },
+     {
+      "$ref": "#/components/parameters/offset"
+     },
+     {
+      "$ref": "#/components/parameters/time_zone"
+     },
+     {
+      "name": "since",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "format": "date-time"
+      },
+      "description": "Start of the range; on-calls overlapping it are listed. The current time when left out."
+     },
+     {
+      "name": "until",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "format": "date-time"
+      },
+      "description": "End of the range, not before since. The current time when left out."
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "One page of the list.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "oncalls": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/Oncall"
+           }
+          },
+          "limit": {
+           "type": "integer"
+          },
+          "offset": {
+           "type": "integer"
+          },
+          "more": {
+           "type": "boolean",
+           "description": "Whether more records match than this page holds."
+          },
+          "total": {
+           "type": "integer",
+           "nullable": true,
+           "description": "Null unless total=true is asked for."
+          }
+         },
+         "required": [
+          "oncalls"
+         ]
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "401": {
+      "$ref": "#/components/responses/Error"
+     },
+     "403": {
+      "$ref": "#/components/responses/Error"
+     },
+     "429": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   }
+  },
+  "/users": {
+   "get": {
+    "summary": "List users",
+    "description": "From https://docs.pagerduty.com/developer/api/reference/rest/users/list-users",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/Accept"
+     },
+     {
+      "$ref": "#/components/parameters/limit"
+     },
+     {
+      "$ref": "#/components/parameters/offset"
+     },
+     {
+      "name": "query",
+      "in": "query",
+      "schema": {
+       "type": "string"
+      },
+      "description": "Only users whose name matches."
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "One page of the list.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "users": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/User"
+           }
+          },
+          "limit": {
+           "type": "integer"
+          },
+          "offset": {
+           "type": "integer"
+          },
+          "more": {
+           "type": "boolean",
+           "description": "Whether more records match than this page holds."
+          },
+          "total": {
+           "type": "integer",
+           "nullable": true,
+           "description": "Null unless total=true is asked for."
+          }
+         },
+         "required": [
+          "users"
+         ]
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error"
+     },
+     "401": {
+      "$ref": "#/components/responses/Error"
+     },
+     "403": {
+      "$ref": "#/components/responses/Error"
+     },
+     "429": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   }
+  },
+  "/users/me": {
+   "get": {
+    "summary": "Get the current user",
+    "description": "From https://docs.pagerduty.com/developer/api/reference/rest/users/get-current-user",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/Accept"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "The user whose token made the request.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "user": {
+           "$ref": "#/components/schemas/User"
+          }
+         },
+         "required": [
+          "user"
+         ]
+        }
+       }
+      }
+     },
+     "400": {
+      "$ref": "#/components/responses/Error",
+      "description": "An account's general access key has no user."
+     },
+     "429": {
+      "$ref": "#/components/responses/Error"
+     }
+    }
+   }
+  }
+ },
+ "components": {
+  "securitySchemes": {
+   "api_key": {
+    "type": "apiKey",
+    "in": "header",
+    "name": "Authorization",
+    "description": "Token token=<key>, exactly so."
+   }
+  },
+  "parameters": {
+   "Accept": {
+    "name": "Accept",
+    "in": "header",
+    "schema": {
+     "type": "string",
+     "default": "application/vnd.pagerduty+json;version=2"
+    }
+   },
+   "limit": {
+    "name": "limit",
+    "in": "query",
+    "schema": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 100
+    },
+    "description": "Results per page; 25 when left out, at most 100."
+   },
+   "offset": {
+    "name": "offset",
+    "in": "query",
+    "schema": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "description": "Where the page starts; offset and limit together at most 10000."
+   },
+   "time_zone": {
+    "name": "time_zone",
+    "in": "query",
+    "schema": {
+     "type": "string"
+    },
+    "description": "The time zone results are given in."
+   }
+  },
+  "responses": {
+   "Error": {
+    "description": "The request was refused; the body says why.",
+    "content": {
+     "application/json": {
+      "schema": {
+       "$ref": "#/components/schemas/Error"
+      }
+     }
+    }
+   }
+  },
+  "schemas": {
+   "Error": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "error": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "code": {
+        "type": "integer"
+       },
+       "message": {
+        "type": "string"
+       },
+       "errors": {
+        "type": "array",
+        "items": {
+         "type": "string"
+        }
+       }
+      }
+     }
+    }
+   },
+   "Reference": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "type": {
+      "type": "string"
+     },
+     "summary": {
+      "type": "string",
+      "nullable": true
+     },
+     "self": {
+      "type": "string",
+      "nullable": true
+     },
+     "html_url": {
+      "type": "string",
+      "nullable": true
+     }
+    },
+    "required": [
+     "id",
+     "type"
+    ]
+   },
+   "Priority": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "type": {
+      "type": "string"
+     },
+     "summary": {
+      "type": "string",
+      "nullable": true
+     },
+     "name": {
+      "type": "string"
+     }
+    }
+   },
+   "Incident": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "type": {
+      "type": "string",
+      "enum": [
+       "incident"
+      ]
+     },
+     "summary": {
+      "type": "string",
+      "nullable": true
+     },
+     "html_url": {
+      "type": "string",
+      "nullable": true
+     },
+     "incident_number": {
+      "type": "integer"
+     },
+     "title": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "triggered",
+       "acknowledged",
+       "resolved"
+      ]
+     },
+     "urgency": {
+      "type": "string",
+      "enum": [
+       "high",
+       "low"
+      ]
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "resolved_at": {
+      "type": "string",
+      "format": "date-time",
+      "nullable": true
+     },
+     "service": {
+      "$ref": "#/components/schemas/Reference"
+     },
+     "escalation_policy": {
+      "$ref": "#/components/schemas/Reference"
+     },
+     "priority": {
+      "nullable": true,
+      "oneOf": [
+       {
+        "$ref": "#/components/schemas/Priority"
+       }
+      ]
+     },
+     "last_status_change_by": {
+      "$ref": "#/components/schemas/Reference"
+     }
+    }
+   },
+   "LogEntry": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "type": {
+      "type": "string",
+      "enum": [
+       "acknowledge_log_entry",
+       "annotate_log_entry",
+       "assign_log_entry",
+       "delegate_log_entry",
+       "escalate_log_entry",
+       "exhaust_escalation_path_log_entry",
+       "notify_log_entry",
+       "reach_ack_limit_log_entry",
+       "reach_trigger_limit_log_entry",
+       "repeat_escalation_path_log_entry",
+       "resolve_log_entry",
+       "snooze_log_entry",
+       "trigger_log_entry",
+       "unacknowledge_log_entry",
+       "urgency_change_log_entry",
+       "field_value_change_log_entry",
+       "custom_field_value_change_log_entry"
+      ]
+     },
+     "summary": {
+      "type": "string",
+      "nullable": true
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "agent": {
+      "allOf": [
+       {
+        "$ref": "#/components/schemas/Reference"
+       },
+       {
+        "type": "object",
+        "properties": {
+         "type": {
+          "type": "string",
+          "enum": [
+           "user_reference",
+           "service_reference",
+           "integration_reference"
+          ]
+         }
+        }
+       }
+      ]
+     },
+     "channel": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "type": {
+        "type": "string"
+       }
+      },
+      "description": "How the action came, such as website, api, auto, email or timeout."
+     },
+     "note": {
+      "type": "string"
+     },
+     "incident": {
+      "$ref": "#/components/schemas/Reference"
+     },
+     "service": {
+      "$ref": "#/components/schemas/Reference"
+     }
+    }
+   },
+   "Note": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "user": {
+      "$ref": "#/components/schemas/Reference"
+     },
+     "content": {
+      "type": "string"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time"
+     }
+    },
+    "required": [
+     "content"
+    ]
+   },
+   "Service": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "type": {
+      "type": "string",
+      "enum": [
+       "service"
+      ]
+     },
+     "summary": {
+      "type": "string",
+      "nullable": true
+     },
+     "name": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "active",
+       "warning",
+       "critical",
+       "maintenance",
+       "disabled"
+      ]
+     },
+     "escalation_policy": {
+      "$ref": "#/components/schemas/Reference"
+     },
+     "teams": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Reference"
+      }
+     },
+     "last_incident_timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "nullable": true
+     }
+    },
+    "required": [
+     "escalation_policy",
+     "type"
+    ]
+   },
+   "EscalationRule": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "escalation_delay_in_minutes": {
+      "type": "integer"
+     },
+     "targets": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 10,
+      "items": {
+       "$ref": "#/components/schemas/Reference"
+      }
+     }
+    },
+    "required": [
+     "escalation_delay_in_minutes",
+     "targets"
+    ]
+   },
+   "EscalationPolicy": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "type": {
+      "type": "string",
+      "enum": [
+       "escalation_policy"
+      ]
+     },
+     "summary": {
+      "type": "string",
+      "nullable": true
+     },
+     "name": {
+      "type": "string"
+     },
+     "num_loops": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "escalation_rules": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/EscalationRule"
+      }
+     }
+    },
+    "required": [
+     "escalation_rules",
+     "name",
+     "type"
+    ]
+   },
+   "Oncall": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "escalation_policy": {
+      "$ref": "#/components/schemas/Reference"
+     },
+     "user": {
+      "$ref": "#/components/schemas/Reference"
+     },
+     "schedule": {
+      "nullable": true,
+      "oneOf": [
+       {
+        "$ref": "#/components/schemas/Reference"
+       }
+      ]
+     },
+     "escalation_level": {
+      "type": "integer"
+     },
+     "start": {
+      "type": "string",
+      "format": "date-time",
+      "nullable": true
+     },
+     "end": {
+      "type": "string",
+      "format": "date-time",
+      "nullable": true
+     }
+    },
+    "description": "start and end are null for a permanent on-call, and schedule for one that is not from a schedule."
+   },
+   "User": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "type": {
+      "type": "string",
+      "enum": [
+       "user"
+      ]
+     },
+     "summary": {
+      "type": "string",
+      "nullable": true
+     },
+     "name": {
+      "type": "string"
+     },
+     "email": {
+      "type": "string"
+     },
+     "role": {
+      "type": "string",
+      "enum": [
+       "admin",
+       "limited_user",
+       "observer",
+       "owner",
+       "read_only_user",
+       "restricted_access",
+       "read_only_limited_user",
+       "user"
+      ]
+     },
+     "job_title": {
+      "type": "string",
+      "nullable": true
+     },
+     "invitation_sent": {
+      "type": "boolean"
+     },
+     "teams": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Reference"
+      }
+     }
+    },
+    "required": [
+     "email",
+     "name",
+     "type"
+    ]
+   }
+  }
+ }
+}

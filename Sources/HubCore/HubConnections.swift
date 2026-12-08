@@ -295,7 +295,8 @@ extension HubConnections {
                     throw LinkError("Client authentication needs --token-url.")
                 }
                 exchange = ConnectionClientCredentials(tokenEndpoint: tokenEndpoint, scope: settings.scope ?? previous?.clientCredentials?.scope,
-                    parameters: settings.parameters ?? previous?.clientCredentials?.parameters)
+                    parameters: settings.parameters ?? previous?.clientCredentials?.parameters,
+                    jsonBody: previous?.clientCredentials?.jsonBody == true)
             } else { exchange = nil }
             let parameter = token ? settings.tokenParameter ?? (settings.tokenHeader == nil ? previous?.tokenParameter : nil) : nil
             let header = token && parameter == nil ? settings.tokenHeader ?? previous?.tokenHeader ?? "Authorization" : nil
