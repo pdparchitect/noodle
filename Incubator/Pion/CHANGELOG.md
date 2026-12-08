@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-08
+
 ### Added
 
 - Window › Assets: every host, identity and service the Investigations recorded, gathered across them, with the severity of the open Investigations each is in, how many findings name it and when it was last seen; select one to see each Investigation it came up in with those findings and their evidence. Filter by kind, open or any Investigation, severity and when last seen, sort, and search by name or Investigation.

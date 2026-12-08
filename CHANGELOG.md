@@ -6,6 +6,8 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+## [0.105.1] - 2026-12-08
+
 ### Changed
 
 - The Tasks window opens with its first task selected.

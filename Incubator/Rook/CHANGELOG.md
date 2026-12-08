@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-08
+
 ### Added
 
 - File › Export Agents… and Import Agent…, as in Noodle: exporting packs agents to move to another Mac and archives them here, and importing brings one in under its own ID, with its memory and its conversation.

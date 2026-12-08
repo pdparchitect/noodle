@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.66.1] - 2026-12-08
+
 ### Fixed
 
 - Agents no longer wait about two seconds each time they run python3, git or another of macOS's developer tools from /usr/bin.
