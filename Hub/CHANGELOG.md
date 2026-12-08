@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Saving a Hub group from an iPhone or Mac running an older version of Noodle no longer removes the bots that run on your Mac. A Mac bot that leads the group stays the lead.
+
 ## [0.66.0] - 2026-12-05
 
 ### Added

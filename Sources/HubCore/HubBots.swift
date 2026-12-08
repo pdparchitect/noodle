@@ -615,11 +615,20 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     }
 
     /// Changes a group. One a device keeps changes only from that device, or, with `byAdmin`, when an admin takes a
-    /// bot out of it.
+    /// bot out of it. Without `listsHostedMembers`, from a device from before bots a device runs could join groups,
+    /// such a bot the change leaves out stays, and stays the lead, unless `device` runs it and so knows it.
     public func updateGroup(_ id: UUID, with draft: LinkGroupDraft, for user: HubUser, on device: HubDevice? = nil,
-                            byAdmin: Bool = false) throws -> LinkGroup {
+                            byAdmin: Bool = false, listsHostedMembers: Bool = true) throws -> LinkGroup {
         let before = try ownedGroup(id, by: user)
         if !byAdmin { try checkKeeper(of: before, device) }
+        var draft = draft
+        if !listsHostedMembers {
+            let unlisted = before.participantIDs.filter { bot in
+                !draft.botIDs.contains(bot) && access.host(ofBot: bot).map { $0 != device?.id } == true
+            }
+            draft.botIDs += unlisted
+            if draft.leadID == nil, let lead = before.lead, unlisted.contains(lead) { draft.leadID = lead }
+        }
         // A bot one of the user's devices runs joins as one the Hub runs; only its owner adds it.
         let bots = try draft.botIDs.map { try owned($0, by: user) }
         try Self.checkLead(of: draft)

@@ -417,7 +417,8 @@ import ProductIdentity
         }
         var response: LinkResponse
         do {
-            response = try await handle(request, from: key, waitsWhilePacking: LinkProtocol.waitsWhilePacking(data))
+            response = try await handle(request, from: key, waitsWhilePacking: LinkProtocol.waitsWhilePacking(data),
+                                        listsHostedMembers: LinkProtocol.listsHostedMembers(data))
             // Lists stay small however many pictures they show; the device fetches each once.
             if LinkProtocol.fetchesPictures(data) {
                 switch response {
@@ -691,7 +692,8 @@ import ProductIdentity
         }
     }
 
-    private func handle(_ request: LinkRequest, from key: LinkPublicKey, waitsWhilePacking: Bool = true) async throws -> LinkResponse {
+    private func handle(_ request: LinkRequest, from key: LinkPublicKey, waitsWhilePacking: Bool = true,
+                        listsHostedMembers: Bool = true) async throws -> LinkResponse {
         // On the owner's own Mac these are Noodle's, which changes them too: read them as it left them.
         if access.isPersonal {
             switch request {
@@ -782,7 +784,8 @@ import ProductIdentity
         case .createGroup(let draft):
             return .group(try hubBots().createGroup(draft, for: try user(key), on: try paired(key)))
         case .updateGroup(let id, let draft):
-            return .group(try hubBots().updateGroup(id, with: draft, for: try user(key), on: try paired(key)))
+            return .group(try hubBots().updateGroup(id, with: draft, for: try user(key), on: try paired(key),
+                                                    listsHostedMembers: listsHostedMembers))
         case .importToKeptGroup(let id, let messages):
             try hubBots().importToKeptGroup(id, messages: messages, for: try user(key), on: try paired(key))
             return .done
