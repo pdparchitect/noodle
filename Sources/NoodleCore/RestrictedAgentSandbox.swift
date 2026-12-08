@@ -213,9 +213,13 @@ public enum RestrictedAgentSandbox {
     /// Unread, every call searches the developer tools again, which takes seconds. Writing it stays denied: it chooses
     /// the tools the user's own builds run.
     private static var xcrunCache: String? {
+        #if canImport(Darwin)
         var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
         guard confstr(_CS_DARWIN_USER_TEMP_DIR, &buffer, buffer.count) > 0 else { return nil }
         return URL(fileURLWithPath: String(cString: buffer)).appendingPathComponent("xcrun_db").path
+        #else
+        return nil
+        #endif
     }
 
     /// The developer tools /usr/bin's stubs run, found as xcode-select finds them: its choice when one was made,
