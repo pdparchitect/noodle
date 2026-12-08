@@ -63,15 +63,21 @@ static float noise(float2 p) {
 /// The 4 by 4 ordered-dither thresholds, in sixteenths.
 constant uchar bayer[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
 
-/// Slow clouds drawn as a one-bit picture is: each 3 point pixel on or off against an ordered-dither pattern, so the
-/// clouds' soft edges become fields of dots thinning out.
-static float dither(float2 position, float time) {
+/// Clouds drawn as a one-bit picture is: each 3 point pixel on or off against an ordered-dither pattern, so the clouds'
+/// soft edges become fields of dots thinning out. Two layers drift past each other, so the clouds change shape as they
+/// go, and a soft band sweeps diagonally across now and then, filling in the dots it passes.
+static float dither(float2 position, float2 size, float time) {
     const float pixel = 3;
     int2 cell = int2(floor(position / pixel));
     float2 centre = (float2(cell) + 0.5) * pixel;
-    float field = noise(centre / 220.0 + float2(time * 0.018, time * 0.011)) * 0.65
-                + noise(centre / 95.0 - float2(time * 0.026, -time * 0.017)) * 0.35;
+    float field = noise(centre / 220.0 + float2(time * 0.07, time * 0.04)) * 0.65
+                + noise(centre / 95.0 - float2(time * 0.11, -time * 0.06)) * 0.35;
     float level = smoothstep(0.38, 0.82, field) * 0.8;
+    // A fixed 14 seconds a sweep, from beyond one corner to beyond the other, so a resize moves it smoothly.
+    float along = dot(centre, float2(0.8, 0.6));
+    float reach = dot(size, float2(0.8, 0.6));
+    float band = fract(time / 14.0) * (reach + 600.0) - 300.0;
+    level = max(level, 0.55 * exp(-pow((along - band) / 90.0, 2.0)));
     float threshold = (float(bayer[(cell.y & 3) * 4 + (cell.x & 3)]) + 0.5) / 16.0;
     if (level <= threshold) return 0;
     float2 inside = abs(fract(position / pixel) - 0.5);
@@ -296,7 +302,7 @@ fragment half4 backdropFragment(BackdropVertex in [[stage_in]], constant Backdro
     float2 position = in.position.xy / uniforms.scale + uniforms.origin;
     float alpha = 0;
     switch (uniforms.effect) {
-    case 1: alpha = dither(position, uniforms.time); break;
+    case 1: alpha = dither(position, uniforms.size, uniforms.time); break;
     case 2: alpha = grid(position, uniforms.size, uniforms.time); break;
     case 3: alpha = scanlines(position, uniforms.size, uniforms.time); break;
     case 4: alpha = network(position, uniforms.time); break;

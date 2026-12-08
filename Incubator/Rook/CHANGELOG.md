@@ -9,7 +9,7 @@
 ### Changed
 
 - View › Background chooses the window's tint: Crimson, as before, or Black, each keeping the window dark whatever the Mac's appearance, or None, which follows the Mac. A tint turned off before is None.
-- View › Background's Glyphs effect is now Dither: slow clouds drawn in fine dots, as a one-bit picture is. Glyphs, if chosen, becomes Grid.
+- View › Background's Glyphs effect is now Dither: drifting clouds drawn in fine dots, as a one-bit picture is, with a soft band sweeping across them. It is the background a new window starts with, and the one Glyphs becomes if it was chosen.
 - Agent and group pictures are quieter: each chess piece is now a simple shape (the pawn a sphere, the knight an L, the bishop a diamond, the rook a cube, the queen a pyramid, the king a cone) on a faint, see-through disc of Rook's red.
 
 ### Fixed

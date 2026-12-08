@@ -13,7 +13,7 @@ enum BackdropEffect: String, CaseIterable, Identifiable {
     /// What View › Background offers, in its order. Scanlines, Chess and Chase are kept but not offered.
     static let offered: [BackdropEffect] = [.none, .grid, .network, .dither]
     /// What a new window starts with, until the person picks another effect. Scenarios set their own.
-    static let standard = BackdropEffect.grid
+    static let standard = BackdropEffect.dither
     var id: String { rawValue }
 
     var title: String {
@@ -235,8 +235,7 @@ final class BackdropRenderer: @unchecked Sendable {
     private func update(_ change: (inout State) -> Void) {
         lock.lock(); change(&state); let current = state; lock.unlock()
         queue.async { [self] in
-            // The dither's clouds drift slowly, so fifteen frames suffice; the others move smoothly.
-            let wanted = current.visible && current.moving && current.effect != .none ? (current.effect == .dither ? 1.0 / 15 : 1.0 / 30) : 0
+            let wanted = current.visible && current.moving && current.effect != .none ? 1.0 / 30 : 0
             if wanted != interval {
                 timer?.cancel(); timer = nil
                 interval = wanted
