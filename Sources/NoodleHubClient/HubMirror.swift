@@ -641,6 +641,28 @@ import Observation
         _ = try await pairing.request(.stop(botID: entry.remote))
     }
 
+    /// Whether the Hub shows its user their own bots' activity, as its last status said.
+    public var showsActivity: Bool { pairing.status?.showsActivity == true }
+
+    /// Follows what one of the person's own bots on the Hub does, while a window shows it: `show` gets each line added or
+    /// changed, first every line the Hub keeps. A channel that drops opens again from where it was, until cancelled.
+    public func followActivity(localAgentID: UUID, show: (HubActivityLine) -> Void) async {
+        guard let entry = entries.first(where: { $0.agent == localAgentID }), entry.owner == nil, showsActivity else { return }
+        var revision: Int?
+        while !Task.isCancelled {
+            do {
+                let channel = try await pairing.channel(.watchActivity(LinkActivityQuery(botID: entry.remote, after: revision)))
+                defer { channel.cancel() }
+                for try await frame in channel.frames {
+                    guard let activity = LinkActivity(frame: frame) else { continue }
+                    activity.lines.forEach(show)
+                    revision = activity.revision
+                }
+            } catch {}
+            try? await Task.sleep(for: .seconds(5))
+        }
+    }
+
     public func setArchived(_ archived: Bool, conversation: UUID) async throws {
         guard let entry = groups.first(where: { $0.conversation == conversation }) else { throw LinkError("This group is not on the Hub.") }
         _ = try await pairing.request(.archive(LinkArchiveChange(id: entry.remote, archived: archived)))

@@ -308,6 +308,58 @@ public enum LinkRequest: Codable, Equatable, Sendable {
     /// What bots used over a period: the user's own bots', or for an admin, everyone's or one person's. Answered
     /// with `usage`.
     case usage(LinkUsageQuery)
+    /// What one of this user's own bots has been doing since the Hub started, as Show Activity shows it: the lines new or
+    /// changed since a revision. Never for a bot shared with them. Answered with `activity`. Only a Hub whose status says
+    /// `showsActivity` knows it.
+    case activity(LinkActivityQuery)
+    /// The same as it happens, while a window shows it: opens a channel the Hub sends a `LinkActivity` frame down at once,
+    /// then each time the bot's activity changes, until the device closes it.
+    case watchActivity(LinkActivityQuery)
+}
+
+/// One line of a bot's activity: what happened, and any output under it, which grows while a harness streams it.
+public struct HubActivityLine: Codable, Equatable, Sendable {
+    public var id: UUID
+    public var date: Date
+    public var title: String
+    public var detail: String
+
+    public init(id: UUID, date: Date, title: String, detail: String) {
+        self.id = id; self.date = date; self.title = title; self.detail = detail
+    }
+}
+
+/// Which bot's activity a device asks for, and how much of it it has.
+public struct LinkActivityQuery: Codable, Equatable, Sendable {
+    public var botID: UUID
+    /// The `revision` of the last `LinkActivity` the device has; nil for every line the Hub keeps.
+    public var after: Int?
+
+    public init(botID: UUID, after: Int? = nil) {
+        self.botID = botID
+        self.after = after
+    }
+}
+
+/// A bot's activity since a revision: each line added or changed since, whole, so one the device has replaces its copy,
+/// and the revision that brings it up to now. The Hub keeps only the latest lines, and forgets them when it restarts; a
+/// revision ahead of its own gets every line it keeps.
+public struct LinkActivity: Codable, Equatable, Sendable {
+    public var lines: [HubActivityLine]
+    public var revision: Int
+
+    public init(lines: [HubActivityLine], revision: Int) {
+        self.lines = lines
+        self.revision = revision
+    }
+
+    /// As it travels down a `watchActivity` channel, one to a frame.
+    public var frame: Data { (try? LinkProtocol.encoder.encode(self)) ?? Data() }
+
+    public init?(frame: Data) {
+        guard let activity = try? LinkProtocol.decoder.decode(Self.self, from: frame) else { return nil }
+        self = activity
+    }
 }
 
 /// A chat effect a bot sent, waiting for its conversation to be seen. Its kind is a name; one an app does
@@ -748,6 +800,7 @@ public enum LinkResponse: Codable, Equatable, Sendable {
     case signInForm(LinkSignInForm)
     case hostedMembers([LinkHostedMember])
     case usage(LinkUsageSummary)
+    case activity(LinkActivity)
     case done
     case failure(String)
 }
@@ -1221,6 +1274,9 @@ public struct LinkStatus: Codable, Equatable, Sendable {
     /// Whether the user's groups here may hold bots their devices run, as `hostedMembers` lists them, so a Mac may
     /// offer its own bots for a group here.
     public var hostsGroupMembers: Bool
+    /// Whether the Hub shows its user their own bots' activity, with `activity` and `watchActivity`, so a device may offer
+    /// Show Activity for them.
+    public var showsActivity: Bool
 
     public init(hubName: String, userName: String, planName: String, harnesses: [LinkHarness], endpoints: [LinkEndpoint],
                 protocolVersion: Int = LinkProtocol.version, canPairDevices: Bool = false, isAdmin: Bool = false,
@@ -1228,7 +1284,7 @@ public struct LinkStatus: Codable, Equatable, Sendable {
                 keepsAnnotations: Bool = false, signsInToBrowsers: Bool = false, ringsThroughPush: Bool = false,
                 callPushExpiresAt: Date? = nil, explainsPauses: Bool = false, mutesGroups: Bool = false,
                 notifiesMentions: Bool = false, groupNotifications: LinkNotifications? = nil, suspendsBots: Bool = false,
-                stopsBots: Bool = false, hostsGroupMembers: Bool = false) {
+                stopsBots: Bool = false, hostsGroupMembers: Bool = false, showsActivity: Bool = false) {
         self.hubName = hubName
         self.userName = userName
         self.planName = planName
@@ -1252,12 +1308,13 @@ public struct LinkStatus: Codable, Equatable, Sendable {
         self.suspendsBots = suspendsBots
         self.stopsBots = stopsBots
         self.hostsGroupMembers = hostsGroupMembers
+        self.showsActivity = showsActivity
     }
 
     private enum CodingKeys: String, CodingKey {
         case hubName, userName, planName, harnesses, endpoints, protocolVersion, canPairDevices, isAdmin, canShareBots, userID, avatar, imageModel,
              keepsAnnotations, signsInToBrowsers, ringsThroughPush, callPushExpiresAt, explainsPauses, mutesGroups,
-             notifiesMentions, groupNotifications, suspendsBots, stopsBots, hostsGroupMembers
+             notifiesMentions, groupNotifications, suspendsBots, stopsBots, hostsGroupMembers, showsActivity
     }
 
     public init(from decoder: Decoder) throws {
@@ -1285,6 +1342,7 @@ public struct LinkStatus: Codable, Equatable, Sendable {
         suspendsBots = try c.decode(.suspendsBots, or: false)
         stopsBots = try c.decode(.stopsBots, or: false)
         hostsGroupMembers = try c.decode(.hostsGroupMembers, or: false)
+        showsActivity = try c.decode(.showsActivity, or: false)
     }
 }
 

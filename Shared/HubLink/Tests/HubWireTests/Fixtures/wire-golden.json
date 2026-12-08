@@ -1,4 +1,21 @@
 {
+  "activityFrame" : {
+    "lines" : [
+      {
+        "date" : 1700000030,
+        "detail" : "swift test\nBuilding…",
+        "id" : "00000000-0000-0000-0000-0000000000F5",
+        "title" : "Running command"
+      },
+      {
+        "date" : 1700000031,
+        "detail" : "",
+        "id" : "00000000-0000-0000-0000-0000000000F6",
+        "title" : "Reading files"
+      }
+    ],
+    "revision" : 12
+  },
   "callEvent.ended" : {
     "ended" : {
 
@@ -392,6 +409,31 @@
     "version" : 1
   },
   "publicKey" : "BG/wO5SSQc4drdQ1GeaWDgqFtBppoFwygQOqK84VlMoWPE91OlW/AdxT9sCwx+7ni0DG/30lqW4igrmJzvccFEo=",
+  "request.activity" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "activity" : {
+        "_0" : {
+          "after" : 7,
+          "botID" : "00000000-0000-0000-0000-000000000001"
+        }
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
+  "request.activity.all" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "activity" : {
+        "_0" : {
+          "botID" : "00000000-0000-0000-0000-000000000001"
+        }
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
   "request.addUser" : {
     "fetchesPictures" : true,
     "request" : {
@@ -2091,6 +2133,50 @@
     "version" : 1,
     "waitsWhilePacking" : true
   },
+  "request.watchActivity" : {
+    "fetchesPictures" : true,
+    "request" : {
+      "watchActivity" : {
+        "_0" : {
+          "after" : 7,
+          "botID" : "00000000-0000-0000-0000-000000000001"
+        }
+      }
+    },
+    "version" : 1,
+    "waitsWhilePacking" : true
+  },
+  "response.activity" : {
+    "activity" : {
+      "_0" : {
+        "lines" : [
+          {
+            "date" : 1700000030,
+            "detail" : "swift test\nBuilding…",
+            "id" : "00000000-0000-0000-0000-0000000000F5",
+            "title" : "Running command"
+          },
+          {
+            "date" : 1700000031,
+            "detail" : "",
+            "id" : "00000000-0000-0000-0000-0000000000F6",
+            "title" : "Reading files"
+          }
+        ],
+        "revision" : 12
+      }
+    }
+  },
+  "response.activity.none" : {
+    "activity" : {
+      "_0" : {
+        "lines" : [
+
+        ],
+        "revision" : 0
+      }
+    }
+  },
   "response.background" : {
     "background" : {
       "_0" : {
@@ -3309,6 +3395,7 @@
         "planName" : "Family",
         "protocolVersion" : 1,
         "ringsThroughPush" : true,
+        "showsActivity" : true,
         "signsInToBrowsers" : true,
         "stopsBots" : true,
         "suspendsBots" : true,
@@ -3338,6 +3425,7 @@
         "planName" : "",
         "protocolVersion" : 1,
         "ringsThroughPush" : false,
+        "showsActivity" : false,
         "signsInToBrowsers" : false,
         "stopsBots" : false,
         "suspendsBots" : false,

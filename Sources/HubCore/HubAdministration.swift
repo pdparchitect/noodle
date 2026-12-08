@@ -237,17 +237,8 @@ public struct HubBotSettings: Codable, Equatable, Sendable {
     public var isEmpty: Bool { self == HubBotSettings() }
 }
 
-/// One line of a bot's activity: what happened, and any output under it, which grows while a harness streams it.
-public struct HubActivityLine: Codable, Equatable, Sendable {
-    public var id: UUID
-    public var date: Date
-    public var title: String
-    public var detail: String
-
-    public init(id: UUID, date: Date, title: String, detail: String) {
-        self.id = id; self.date = date; self.title = title; self.detail = detail
-    }
-}
+/// A line of a bot's activity, as devices read it too; named here for what uses HubCore without the link's types.
+public typealias HubActivityLine = HubWire.HubActivityLine
 
 /// What an admin action did: a sentence for people, and the records it listed or changed.
 public struct HubAdminAnswer: Codable, Equatable, Sendable {

@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Added
+
+- Show Activity works for your bots kept on a Noodle Hub, with new lines as they come in. People you share a bot with don’t see its activity.
+
 ## [0.105.0] - 2026-12-05
 
 ### Added

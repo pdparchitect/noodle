@@ -2766,12 +2766,22 @@ extension HubBots {
         return summary(saved)
     }
 
-    /// What a bot has been doing since the Hub started, as Show Activity shows it on the Mac.
-    public func activity(of agent: AgentRecord, folded: Bool) -> [HubActivityLine] {
-        let entries = runtime.activity.log(for: agent.id).entries
+    /// What a bot has been doing since the Hub started, as Show Activity shows it on the Mac: the lines added or changed
+    /// after `revision`, all of them for 0.
+    public func activity(of agent: AgentRecord, folded: Bool, after revision: Int = 0) -> [HubActivityLine] {
+        let entries = runtime.activity.log(for: agent.id).entries.filter { $0.revision > revision }
         return (folded ? ActivityEntry.collapsingRepeats(entries) : entries).map {
             HubActivityLine(id: $0.id, date: $0.date, title: $0.title, detail: $0.detail)
         }
+    }
+
+    /// The same for the owner's devices, as their Show Activity shows it: only for one of their own bots that runs here,
+    /// never one shared with them. A revision ahead of the log's is from before the Hub started again: all of it is new.
+    public func activity(of id: UUID, after revision: Int?, for user: HubUser) throws -> LinkActivity {
+        let agent = try runHere(id, by: user)
+        let now = runtime.activity.log(for: agent.id).revision
+        let after = revision.map { $0 <= now ? $0 : 0 } ?? 0
+        return LinkActivity(lines: activity(of: agent, folded: false, after: after), revision: now)
     }
 
     /// Deletes a bot, as its owner would: its workspace and conversations go.
