@@ -5,6 +5,7 @@
 ### Added
 
 - The SOC 2 and ISO 27001 Library items include an evidence questionnaire covering every Trust Services criterion, every ISO 27001 clause and every Annex A control. Each entry gives the questions to ask, the typical evidence, who to ask and which tools can collect it. The questionnaires also give the common pitfalls, how recent evidence must be, and sample sizes. Their report templates add a list of requests to owners and a column for evidence that counts toward both frameworks.
+- A Cyber Essentials Readiness item in the Library, following the UK's Cyber Essentials requirements v3.3 (April 2026). It checks the scope and every requirement of the five technical controls, says who to ask and which tools can check each one, and lists the common reasons for failing and what a Cyber Essentials Plus assessor tests.
 - SecurityContext in Settings › Tools, with nothing to set up: agents read the security context of open-source repositories, packages, libraries, NVD products and CVEs, and search them, through ProjectDiscovery's free MCP server.
 
 ### Changed
