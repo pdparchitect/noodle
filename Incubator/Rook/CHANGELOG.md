@@ -8,6 +8,7 @@
 
 ### Changed
 
+- View › Background chooses the window's tint: Crimson, as before, Black, or None for the system's own window. A tint turned off before is None.
 - Agent and group pictures are quieter: each chess piece is now a simple shape (the pawn a sphere, the knight an L, the bishop a diamond, the rook a cube, the queen a pyramid, the king a cone) on a faint, see-through disc of Rook's red.
 
 ### Fixed

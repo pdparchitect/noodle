@@ -130,6 +130,8 @@ let project = Project(
             infoPlist: .file(path: "Support/Info.plist"),
             sources: [
                 "Sources/PionApp/**",
+                // The window background, the same in Pion and Rook.
+                "../Shared/**",
                 // Noodle's composer, @mention completion and dictation, the transcript's scrolling, the harness
                 // choosers, the Permissions pane, and attachments with their previews, capture and annotation.
                 // They depend on nothing else in Noodle's app; Pion's build fails if one ever does.

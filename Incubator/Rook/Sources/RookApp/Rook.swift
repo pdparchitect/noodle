@@ -426,53 +426,10 @@ struct RookCommands: Commands {
     }
 }
 
-/// View › Background › Frosted or Solid: whether the desktop shows through the window.
-enum WindowSurface: String {
-    case frosted, solid
-    static let key = "RookWindowSurface"
-    /// View › Background › Tint: whether the window carries the faint wash of the accent, on unless turned off.
-    static let tintKey = "RookWindowTint"
-}
-
-/// The window's background for the chosen surface: Solid is a normal window's own background, Frosted the system's
-/// frosted glass over the desktop behind the content. Not a SwiftUI container background for the window, which
-/// made every step of a resize several times slower.
-struct WindowSurfaceBackground: ViewModifier {
-    @AppStorage(WindowSurface.key) private var surface = WindowSurface.frosted
-    @AppStorage(WindowSurface.tintKey) private var tinted = true
-
-    func body(content: Content) -> some View {
-        content.background {
-            ZStack {
-                if surface == .frosted { FrostedWindowBackground() }
-                // A faint wash of the accent over either surface, so the window reads as Rook's red team.
-                if tinted { Color.windowWash }
-            }
-            .ignoresSafeArea()
-        }
-    }
-}
-
-extension Color {
-    /// The accent, faint enough to tint the window without colouring its text or controls; a touch stronger on a dark
-    /// window, where the same amount reads weaker.
-    static let windowWash = Color(nsColor: NSColor(name: nil) { appearance in
-        let accent = NSColor(named: "AccentColor") ?? .controlAccentColor
-        return accent.withAlphaComponent(appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? 0.16 : 0.07)
-    })
-}
-
-/// The desktop behind the window, blurred, as macOS draws translucent window backgrounds.
-struct FrostedWindowBackground: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.material = .underWindowBackground
-        view.blendingMode = .behindWindow
-        view.state = .followsWindowActiveState
-        return view
-    }
-
-    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
+/// What the window background shared with Pion (Incubator/Shared) names after this app.
+enum AppLook {
+    static let defaultsPrefix = "Rook"
+    static let accentTitle = "Crimson"
 }
 
 /// View › Background (Frosted or Solid, and the effect), View › Sidebar and View › Conversation, in Noodle's order, kept per
@@ -481,20 +438,11 @@ struct ViewOptions: View {
     @AppStorage(ConversationListStyle.key) private var sidebarStyle = ConversationListStyle.standard.rawValue
     @AppStorage(SidebarOptions.showsClosedKey) private var showsClosed = false
     @AppStorage(BackdropEffect.key) private var effect = BackdropEffect.standard.rawValue
-    @AppStorage(WindowSurface.key) private var surface = WindowSurface.frosted
-    @AppStorage(WindowSurface.tintKey) private var tinted = true
 
     var body: some View {
-        // Everything about the window's background in one submenu: the surface, then the effect over it.
+        // Everything about the window’s background in one submenu: the surface, the tint, then the effect over them.
         Menu("Background") {
-            Picker("Surface", selection: $surface) {
-                Text("Frosted").tag(WindowSurface.frosted)
-                Text("Solid").tag(WindowSurface.solid)
-            }
-            .pickerStyle(.inline)
-            .labelsHidden()
-            // The accent's wash, apart from the surface, for those who prefer the window plain.
-            Section { Toggle("Tint", isOn: $tinted) }
+            WindowBackgroundItems()
             // Checkmark items rather than an inline picker, which draws a separator of its own.
             Section {
                 ForEach(BackdropEffect.offered) { offered in
