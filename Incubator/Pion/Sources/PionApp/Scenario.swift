@@ -100,6 +100,8 @@ struct PionScenario: Decodable {
         var lead: String?
         var source: String?
         let opened: String
+        /// Identifiers of Library items, as catalogue.json lists them, attached as when the champion picks them.
+        var library: [String]?
         var `case`: Case?
     }
 
@@ -217,6 +219,10 @@ struct PionScenario: Decodable {
             if let investigation = conversation.investigation {
                 try require(conversation.group != nil, "\(conversation.key): only a group is an Investigation.")
                 if let lead = investigation.lead { try author(lead, conversation.key) }
+                if let library = investigation.library, !library.isEmpty {
+                    let known = Set(try PionLibrary.bundled().items.map(\.id))
+                    for id in library { try require(known.contains(id), "\(conversation.key) names an unknown Library item \(id).") }
+                }
             }
         }
         for agent in agents {
@@ -397,11 +403,15 @@ struct PionScenario: Decodable {
                 let number = record.number ?? 1
                 let lead = record.lead.flatMap { agentIDs[$0] }
                 let members = Set(group.members.compactMap { agentIDs[$0] }).union(lead.map { [$0] } ?? [])
+                // As PionModel.open attaches them: the items on the Investigation, their folders on its group.
+                let library = try PionLibrary.bundled()
+                let attached = try library.attach((record.library ?? []).compactMap { id in library.items.first { $0.id == id } })
                 id = try model.repository.createGroup(named: PionModel.groupName(number: number, title: record.title), publicDescription: record.objective,
-                                                      participantIDs: Array(members), existingAgents: agents, leadID: lead, now: opened).id
+                                                      participantIDs: Array(members), existingAgents: agents,
+                                                      folders: try PionLibrary.folders(working: [], attachments: attached), leadID: lead, now: opened).id
                 _ = try model.store.open(id: id, title: record.title, objective: record.objective ?? "",
                                          severity: record.severity, champion: model.champion,
-                                         source: record.source, number: number, now: opened)
+                                         source: record.source, libraryItems: attached, number: number, now: opened)
             } else if let group = conversation.group {
                 id = try model.repository.createGroup(named: group.name, publicDescription: group.description,
                                                       participantIDs: group.members.compactMap { agentIDs[$0] }, existingAgents: agents,
