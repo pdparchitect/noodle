@@ -95,6 +95,9 @@ struct MainWindow: View {
         .modifier(RecoveryConfirmations(window: window))
         .onAppear {
             window.openMain = { openWindow(id: "main") }
+            #if PION_DEV_HOOKS
+            ScenarioSession.openWindow = { openWindow(id: $0) }
+            #endif
             // As in Noodle: the conversations left in windows of their own open again, unless they float.
             PionWindows.conversations?.openMainWindow = { openWindow(id: "main") }
             PionWindows.conversations?.restoreWindows { id in

@@ -123,6 +123,9 @@ files, and the microphone (⌘⇧D) turns what you say into text to read over be
 - **A case record** beside each one: findings with the evidence they cite, evidence with the
   query that produced it, and the entities involved.
 - **An Audit Log** of every change to the case, only ever added to.
+- **Assets** in **Window → Assets**: every host, identity and service the investigations recorded,
+  across all of them, ranked by the severity of the open investigations they are in, with the
+  findings and evidence that name each one. Filter by kind, severity and when they were last seen.
 - **Groups** of agents for the work between incidents.
 - **Tasks** waiting on you in the sidebar, with search and follow-up in **Window → Tasks**.
 - **Linux computers and SSH connections**, built into Pion: open them from the sidebar

@@ -27,7 +27,7 @@ struct CaseInspector: View {
     }
 }
 
-private struct Heading: View {
+struct Heading: View {
     let title: String
     var count: Int?
     var body: some View {
@@ -82,7 +82,7 @@ struct CaseRecordView: View {
     }
 }
 
-private struct FindingRow: View {
+struct FindingRow: View {
     let model: PionModel
     let finding: CaseRecord.Finding
 
@@ -112,7 +112,7 @@ private struct FindingRow: View {
     }
 }
 
-private struct EvidenceRow: View {
+struct EvidenceRow: View {
     let model: PionModel
     let evidence: CaseRecord.Evidence
     @State private var expanded = false

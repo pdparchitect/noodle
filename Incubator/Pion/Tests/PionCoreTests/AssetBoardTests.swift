@@ -1,0 +1,94 @@
+import Foundation
+import PionCore
+import XCTest
+
+/// The Assets window: what Investigations recorded about each host, identity and service, gathered across them.
+final class AssetBoardTests: XCTestCase {
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+    private let agent = CaseActor.agent(UUID())
+
+    private func day(_ offset: Double) -> Date { now.addingTimeInterval(offset * 86_400) }
+
+    private func investigation(_ number: Int, _ title: String, severity: Investigation.Severity?, status: Investigation.Status = .open) -> Investigation {
+        Investigation(id: UUID(), number: number, title: title, objective: "", severity: severity, champion: "Ada",
+                      status: status, openedAt: day(-30))
+    }
+
+    /// Two Investigations that both name the laptop lt-0423, one closed; the first also names an account and an IP.
+    private func cases() throws -> [(Investigation, CaseRecord)] {
+        let phishing = investigation(1, "Phishing at finance", severity: .high)
+        var first = CaseRecord()
+        first.record(entity: .host, name: "LT-0423", detail: "Finance laptop", by: agent, at: day(-10))
+        first.record(entity: .identity, name: "j.doe@kestrel.example", detail: nil, by: agent, at: day(-11))
+        first.record(entity: .indicator, name: "203.0.113.7", detail: nil, by: agent, at: day(-9))
+        first.record(evidenceFrom: "Okta", method: "system-log", result: "sign-in from 203.0.113.7", by: agent, at: day(-9))
+        try first.record(finding: "j.doe signed in from a known bad address on lt-0423", evidence: ["V-1"], confidence: .high,
+                         entities: ["lt-0423", "E-2"], by: agent, at: day(-8))
+        try first.record(finding: "Nothing reached the file server", evidence: ["V-1"], confidence: .low,
+                         entities: ["fs-01"], by: agent, at: day(-8))
+
+        let malware = investigation(2, "Malware alert", severity: .critical, status: .closed)
+        var second = CaseRecord()
+        second.record(entity: .host, name: "lt-0423", detail: "Reimaged", by: agent, at: day(-40))
+        second.record(entity: .service, name: "payroll", detail: nil, by: agent, at: day(-2))
+        second.record(evidenceFrom: "Falcon", method: "detections", result: "quarantined", by: agent, at: day(-40))
+        try second.record(finding: "Malware ran on LT-0423", evidence: ["V-1"], confidence: .medium, entities: ["LT-0423"], by: agent, at: day(-40))
+        return [(phishing, first), (malware, second)]
+    }
+
+    func testAnAssetGathersEveryInvestigationThatNamesItWithTheFindingsThatNameIt() throws {
+        let assets = AssetBoard.assets(from: try cases())
+        let laptop = try XCTUnwrap(assets.first { $0.name.lowercased() == "lt-0423" })
+        XCTAssertEqual(assets.filter { $0.kind == .host }.count, 1, "the same name in another case is the same asset")
+        XCTAssertEqual(laptop.appearances.map(\.investigation.number), [1, 2], "most recently seen first")
+        XCTAssertEqual(laptop.name, "LT-0423", "named as most recently recorded")
+        XCTAssertEqual(laptop.detail, "Finance laptop")
+        XCTAssertEqual(laptop.firstSeen, day(-40))
+        XCTAssertEqual(laptop.lastSeen, day(-10))
+        XCTAssertEqual(laptop.appearances[0].findings.map(\.claim), ["j.doe signed in from a known bad address on lt-0423"],
+                       "a finding names it by name, its case ignored, and not one naming something else")
+        XCTAssertEqual(laptop.appearances[0].evidence.map(\.source), ["Okta"], "with the evidence those findings cite")
+        XCTAssertEqual(laptop.findingCount, 2)
+        XCTAssertEqual(laptop.highConfidenceFindings, 1)
+        XCTAssertEqual(laptop.openSeverity, .high, "the closed critical case no longer counts towards its open severity")
+        XCTAssertEqual(laptop.worstSeverity, .critical)
+
+        let account = try XCTUnwrap(assets.first { $0.kind == .identity })
+        XCTAssertEqual(account.findingCount, 1, "a finding may name an entity by its ID in that case")
+        XCTAssertNil(assets.first { $0.kind == .service }?.openSeverity, "only in a closed case")
+    }
+
+    func testFiltersNarrowAndOrderTheAssets() throws {
+        let assets = AssetBoard.assets(from: try cases())
+        func names(_ board: AssetBoard) -> [String] { board.shown(assets, now: now).map(\.name) }
+
+        XCTAssertEqual(names(AssetBoard()), ["LT-0423", "j.doe@kestrel.example"],
+                       "by default hosts, identities and services in open cases, the worst open severity first, then the latest seen")
+        XCTAssertEqual(names(AssetBoard(scope: .all)), ["payroll", "LT-0423", "j.doe@kestrel.example"],
+                       "across closed cases too, ranked by their worst severity")
+        XCTAssertEqual(names(AssetBoard(kinds: .indicators)), ["203.0.113.7"])
+        XCTAssertEqual(names(AssetBoard(kinds: .everything)).count, 3)
+        XCTAssertEqual(names(AssetBoard(scope: .all, minimumSeverity: .critical)), ["payroll", "LT-0423"])
+        XCTAssertEqual(names(AssetBoard(scope: .all, seenWithin: 7)), ["payroll"])
+        XCTAssertEqual(names(AssetBoard(scope: .all, order: .name)), ["j.doe@kestrel.example", "LT-0423", "payroll"])
+        XCTAssertEqual(names(AssetBoard(scope: .all, order: .findings)).first, "LT-0423")
+        XCTAssertEqual(names(AssetBoard(search: "laptop")), ["LT-0423"], "its detail matches")
+        XCTAssertEqual(names(AssetBoard(scope: .all, search: "INV-0002")), ["payroll", "LT-0423"], "an Investigation it is in matches")
+        XCTAssertEqual(names(AssetBoard(search: "malware")), [], "a closed case is outside the open scope")
+    }
+
+    func testAssetsAlikeInEveryOtherWayGoByName() {
+        var record = CaseRecord()
+        for name in ["web-02", "Web-01", "db-01"] { record.record(entity: .host, name: name, detail: nil, by: agent, at: day(-1)) }
+        let assets = AssetBoard.assets(from: [(investigation(3, "Scan", severity: .low), record)])
+        XCTAssertEqual(AssetBoard().shown(assets, now: now).map(\.name), ["db-01", "Web-01", "web-02"], "the same each time the window draws")
+    }
+
+    func testTheSummaryCountsWhatNeedsAttention() throws {
+        let summary = AssetBoard.summary(of: AssetBoard.assets(from: try cases()), now: now)
+        XCTAssertEqual(summary.assets, 3, "hosts, identities and services; not indicators")
+        XCTAssertEqual(summary.inOpenInvestigations, 2)
+        XCTAssertEqual(summary.highOrCritical, 2, "high or critical among open cases")
+        XCTAssertEqual(summary.seenThisWeek, 1)
+    }
+}

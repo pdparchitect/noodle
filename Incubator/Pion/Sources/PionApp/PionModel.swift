@@ -683,6 +683,16 @@ import UniformTypeIdentifiers
         return store.caseRecord(id)
     }
 
+    @ObservationIgnored private var assetCache: (revision: Int, assets: [Asset])?
+
+    /// What every Investigation recorded about each host, identity, service and indicator, read again when a case changes.
+    var assets: [Asset] {
+        if let assetCache, assetCache.revision == caseRevision { return assetCache.assets }
+        let assets = AssetBoard.assets(from: investigations.map { ($0, store.caseRecord($0.id)) })
+        assetCache = (caseRevision, assets)
+        return assets
+    }
+
     func audit(_ id: UUID) -> [AuditEntry] {
         _ = caseRevision
         return store.audit(id)

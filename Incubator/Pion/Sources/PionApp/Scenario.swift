@@ -123,6 +123,8 @@ struct PionScenario: Decodable {
         var inspector: String?
         /// edit, new-investigation, new-group, new-agent, or none to dismiss.
         var sheet: String?
+        /// A window to open over the main one, such as assets or tasks; the shots after it show that window.
+        var opens: String?
         struct Window: Decodable { let size: [Double] }
     }
 
@@ -276,6 +278,14 @@ struct PionScenario: Decodable {
 @MainActor final class ScenarioSession {
     static let bundleIdentifier = "com.pdparchitect.pion.scenarios"
     private(set) static var active: ScenarioSession?
+    /// Opens a window by its scene's ID, as the main window's openWindow does.
+    static var openWindow: ((String) -> Void)?
+    /// The window a step opened, which its shots show instead of the main one.
+    private var opened: String?
+    private var shotWindow: NSWindow? {
+        guard let opened else { return mainWindow }
+        return NSApp.windows.first { $0.isVisible && $0.identifier?.rawValue.hasPrefix(opened) == true } ?? mainWindow
+    }
 
     let scenario: PionScenario?
     let model: PionModel
@@ -617,14 +627,14 @@ struct PionScenario: Decodable {
         if let name = step.capture {
             model.refresh()
             try await Task.sleep(for: .milliseconds(450))
-            await announce("SCENARIO SHOT \(name) id=\(mainWindow?.windowNumber ?? 0) rect=\(ScenarioCue.region(stage: filmStage, window: mainWindow) ?? "none") drawn=\(drawn(name)?.path ?? "none")")
+            await announce("SCENARIO SHOT \(name) id=\(shotWindow?.windowNumber ?? 0) rect=\(ScenarioCue.region(stage: filmStage, window: shotWindow) ?? "none") drawn=\(drawn(name)?.path ?? "none")")
         }
     }
 
     /// The window as Pion draws it, for when the screen cannot be photographed, as while it is locked.
     /// Window materials such as the sidebar's draw blank, so it is a check of layout, not a picture to show.
     private func drawn(_ name: String) -> URL? {
-        guard let view = mainWindow?.contentView?.superview ?? mainWindow?.contentView,
+        guard let view = shotWindow?.contentView?.superview ?? shotWindow?.contentView,
               let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
         view.cacheDisplay(in: view.bounds, to: bitmap)
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(name).png")
@@ -646,6 +656,10 @@ struct PionScenario: Decodable {
             case "close": if let investigation = model.investigation(model.selection) { window.sheet = .close(investigation) }
             default: window.sheet = nil
             }
+        }
+        if let id = present.opens {
+            opened = id
+            Self.openWindow?(id)
         }
         if let inspector = present.inspector {
             window?.showsInspector = inspector != "hidden"
