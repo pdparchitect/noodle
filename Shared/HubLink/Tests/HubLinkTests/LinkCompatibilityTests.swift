@@ -124,6 +124,25 @@ final class LinkCompatibilityTests: XCTestCase {
         XCTAssertEqual(try LinkProtocol.decodeResponse(LinkProtocol.encode(.hostedMembers([member]))), .hostedMembers([member]))
     }
 
+    /// A Hub from before devices showed its bots' activity says nothing of it, so they do not offer Show Activity; what a
+    /// newer one sends reads back, and a device from before never asks.
+    func testBotActivityReadsAcrossAppVersions() throws {
+        let a = UUID(uuidString: "00000000-0000-0000-0000-00000000000A")!
+        XCTAssertFalse(try decode(LinkStatus.self, #"{"hubName":"Mac mini","stopsBots":true,"hostsGroupMembers":true}"#).showsActivity)
+        XCTAssertTrue(try decode(LinkStatus.self, #"{"hubName":"Mac mini","showsActivity":true}"#).showsActivity)
+
+        XCTAssertEqual(try decode(LinkRequest.self, #"{"activity":{"_0":{"botID":"\#(a)"}}}"#), .activity(LinkActivityQuery(botID: a)))
+        XCTAssertEqual(try decode(LinkRequest.self, #"{"watchActivity":{"_0":{"botID":"\#(a)","after":3}}}"#),
+                       .watchActivity(LinkActivityQuery(botID: a, after: 3)))
+        let activity = LinkActivity(lines: [HubActivityLine(id: a, date: Date(timeIntervalSince1970: 100), title: "Reply", detail: "Hi")],
+                                    revision: 4)
+        XCTAssertEqual(try decode(LinkActivity.self, #"{"lines":[{"id":"\#(a)","date":100,"title":"Reply","detail":"Hi"}],"revision":4}"#),
+                       activity)
+        XCTAssertEqual(LinkActivity(frame: activity.frame), activity)
+        XCTAssertNil(LinkActivity(frame: Data()), "A keep-alive is no activity")
+        XCTAssertEqual(try LinkProtocol.decodeResponse(LinkProtocol.encode(.activity(activity))), .activity(activity))
+    }
+
     /// What a phone sends its owner's Mac to share a bot there through the Hubs the Mac joined.
     func testSharingThroughTheMacsHubsReadsAsSent() throws {
         let a = UUID(uuidString: "00000000-0000-0000-0000-00000000000A")!
