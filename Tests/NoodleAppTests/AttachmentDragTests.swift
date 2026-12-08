@@ -143,6 +143,29 @@ final class AttachmentDragTests: XCTestCase {
         }
     }
 
+    /// In the App Sandbox, macOS quarantines every file the app writes, so the drag's copy arrives marked, and marking
+    /// it again is refused as not permitted rather than as already done. A locked file is refused the same way outside
+    /// the sandbox. The copy is already marked as downloaded, so the drag goes ahead.
+    @MainActor
+    func testAnAlreadyQuarantinedCopyExportsWhenMarkingItAgainIsRefused() throws {
+        let root = try directory(), source = root.appendingPathComponent("stored-file")
+        try Data("statement".utf8).write(to: source)
+        let mark = Array("0086;6936aa00;Noodle;".utf8)
+        XCTAssertEqual(mark.withUnsafeBytes { setxattr(source.path, "com.apple.quarantine", $0.baseAddress, $0.count, 0, 0) }, 0)
+        try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: source.path)
+        // Unlocked first, as teardown runs last-added first, so the folder can then be removed.
+        addTeardownBlock {
+            for file in (FileManager.default.subpaths(atPath: root.path) ?? []).map(root.appendingPathComponent) {
+                try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: file.path)
+            }
+        }
+
+        let exported = try AttachmentDrag.exportedFile(for: attachment("Statement of Work.docx"), fileURL: source,
+                                                       temporaryDirectory: root)
+        XCTAssertEqual(try Data(contentsOf: exported), Data("statement".utf8))
+        XCTAssertGreaterThan(getxattr(exported.path, "com.apple.quarantine", nil, 0, 0, XATTR_NOFOLLOW), 0)
+    }
+
     /// Copy on a shader in a conversation: its file, named as it was sent and apart from conversation storage,
     /// with its source under the Metal type, so it pastes into the Background sheet, Finder or another conversation.
     @MainActor func testShaderCopiesAsItsFileWithTheMetalType() throws {

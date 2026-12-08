@@ -8,6 +8,7 @@
 
 ### Fixed
 
+- Dragging an attachment out of a conversation no longer fails with “couldn't be saved in the folder NoodleAttachmentDrag…”.
 - Agents no longer wait about two seconds each time they run python3, git or another of macOS's developer tools from /usr/bin.
 
 ## [0.12.0] - 2026-12-05

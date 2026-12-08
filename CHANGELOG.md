@@ -8,6 +8,7 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- Dragging an attachment out of a conversation no longer fails with “couldn't be saved in the folder NoodleAttachmentDrag…”.
 - Agents no longer wait about two seconds each time they run python3, git or another of macOS's developer tools from /usr/bin.
 - The quick launcher finds bots by their description and groups by the bots in them, as the sidebar search does.
 

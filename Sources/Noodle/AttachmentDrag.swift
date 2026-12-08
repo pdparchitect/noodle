@@ -246,7 +246,9 @@ enum AttachmentDrag {
         if let restorePermissions {
             try manager.setAttributes([.posixPermissions: restorePermissions], ofItemAtPath: file.path)
         }
-        if failure != 0, failure != EEXIST {
+        // In the App Sandbox macOS has already quarantined the copy, and refuses a second mark as not permitted.
+        let marked = getxattr(file.path, "com.apple.quarantine", nil, 0, 0, XATTR_NOFOLLOW) > 0
+        if failure != 0, failure != EEXIST, !marked {
             throw CocoaError(.fileWriteUnknown, userInfo: [NSURLErrorKey: file])
         }
     }
