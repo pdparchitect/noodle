@@ -1,6 +1,7 @@
 import AppKit
 import ApplicationServices
 import Carbon.HIToolbox
+import HubLink
 import SwiftUI
 import Observation
 import NoodleContextFieldsTools
@@ -14,6 +15,11 @@ struct AgentPickerItem: Identifiable, Equatable {
     /// Already open as a floating window.
     let isFloating: Bool
     var hasUnread = false
+    var isGroup = false
+    /// The bot's or group's description, which the search also finds it by, as the sidebar's does.
+    var about = ""
+    /// A group's bots, which find it too.
+    var members: [String] = []
 
     var accessibilityValue: String {
         [hasUnread ? "Unread" : nil, isFloating ? "Floating" : nil].compactMap { $0 }.joined(separator: ", ")
@@ -22,15 +28,23 @@ struct AgentPickerItem: Identifiable, Equatable {
     @MainActor static func items(in store: NoodleStore, floating: Set<UUID>) -> [Self] {
         store.conversations.filter { !store.isArchived($0) }.map {
             Self(id: $0.id, title: store.title(for: $0), lastActivity: $0.updatedAt, isFloating: floating.contains($0.id),
-                hasUnread: store.hasUnreadMessages(in: $0))
+                hasUnread: store.hasUnreadMessages(in: $0), isGroup: $0.kind == .group, about: $0.publicDescription ?? "",
+                members: $0.kind == .group ? store.participants(for: $0).map(\.displayName) : [])
         }
     }
 
-    /// Open floats come first, so the grid doubles as a switcher between them.
+    /// What the sidebar's search finds, by name, description or a group's bots. Open floats come first, so the grid
+    /// doubles as a switcher between them.
     static func visible(_ items: [Self], filter: String) -> [Self] {
-        let query = filter.trimmingCharacters(in: .whitespaces)
-        return items.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) }
-            .sorted { $0.isFloating != $1.isFloating ? $0.isFloating : $0.lastActivity > $1.lastActivity }
+        var found = items
+        if let search = ConversationSearch(filter) {
+            let sections = search.sections(items.map {
+                ConversationSearch.Candidate(id: $0.id, isGroup: $0.isGroup, name: $0.title, about: $0.about, members: $0.members)
+            })
+            let matched = Set(sections.bots + sections.groups)
+            found = items.filter { matched.contains($0.id) }
+        }
+        return found.sorted { $0.isFloating != $1.isFloating ? $0.isFloating : $0.lastActivity > $1.lastActivity }
     }
 
     /// A move that would leave the grid keeps the selection where it is.

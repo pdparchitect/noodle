@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Fixed
+
+- The quick launcher finds bots by their description and groups by the bots in them, as the sidebar search does.
+
 ## [0.105.0] - 2026-12-05
 
 ### Added

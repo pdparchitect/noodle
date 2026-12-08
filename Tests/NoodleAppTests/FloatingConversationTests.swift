@@ -198,6 +198,17 @@ import NoodleCore
         XCTAssertEqual(AgentPickerItem.visible([old, recent, open], filter: "des").map(\.title), ["Designer"])
     }
 
+    /// As the sidebar's search: a bot is found by its description, and a group by a bot in it.
+    func testPickerFindsBotsByDescriptionAndGroupsByTheirBots() {
+        let lawyer = AgentPickerItem(id: UUID(), title: "Ines", lastActivity: Date(timeIntervalSince1970: 10), isFloating: false,
+                                     about: "Head of contracts")
+        let legal = AgentPickerItem(id: UUID(), title: "Legal", lastActivity: Date(timeIntervalSince1970: 20), isFloating: false,
+                                    isGroup: true, members: ["Ines", "Marco"])
+        let coder = AgentPickerItem(id: UUID(), title: "Coder", lastActivity: Date(timeIntervalSince1970: 30), isFloating: false)
+        XCTAssertEqual(AgentPickerItem.visible([lawyer, legal, coder], filter: "contract").map(\.title), ["Ines"])
+        XCTAssertEqual(AgentPickerItem.visible([lawyer, legal, coder], filter: "marco").map(\.title), ["Legal"])
+    }
+
     func testPickerCallsOrRecordsInThePickedConversationWithTheirShortcuts() throws {
         let bindings = KeyboardBindings(defaults: defaults())
         let panel = AgentPickerController.shared.makePanel()
