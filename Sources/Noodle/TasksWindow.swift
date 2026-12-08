@@ -221,6 +221,7 @@ struct TasksView: View {
                     if let id = entry.conversationID { openConversation(id) }
                 }
             }
+            .onAppear { if selection == nil { selection = sections.first?.entries.first?.id } }
         }
     }
 

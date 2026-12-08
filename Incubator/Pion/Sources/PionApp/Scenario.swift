@@ -626,6 +626,10 @@ struct PionScenario: Decodable {
         for (key, setting) in step.settings ?? [:] { UserDefaults.standard.set(setting.value, forKey: key) }
         if let name = step.capture {
             model.refresh()
+            // An opened window takes the main one's place, so its shots frame as the main window's do.
+            if let shown = shotWindow, let main = mainWindow, shown !== main, shown.frame != main.frame {
+                shown.setFrame(main.frame, display: true)
+            }
             try await Task.sleep(for: .milliseconds(450))
             await announce("SCENARIO SHOT \(name) id=\(shotWindow?.windowNumber ?? 0) rect=\(ScenarioCue.region(stage: filmStage, window: shotWindow) ?? "none") drawn=\(drawn(name)?.path ?? "none")")
         }
