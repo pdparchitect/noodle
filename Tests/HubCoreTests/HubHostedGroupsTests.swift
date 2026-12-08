@@ -109,6 +109,53 @@ import XCTest
         XCTAssertEqual(back.hostedMembers?.map(\.id), [theo])
     }
 
+    /// An iPhone from before bots on a Mac could join groups does not know Theo, so saving the group from Group Info
+    /// leaves it out, and its lead with it. The Hub keeps both. Theo still leaves when a device that knows such bots takes
+    /// it out, or the Mac that runs it does.
+    func testAnOlderPhoneSavingTheGroupKeepsTheBotOnTheMac() async throws {
+        let f = try await fixture()
+        let theo = try await publishTheo(f)
+        let made = try await group(LinkGroupDraft(name: "House", botIDs: [f.alfred, f.jeeves, theo], leadID: theo), from: f.mac)
+        let phone = try await device("iPhone", of: f.ada, root: f.root, link: f.link)
+
+        // Renamed, as that iPhone sends it: only the bots it knows, and no lead, since the lead was not one of them.
+        let renamedAnswer = try await olderRequest(.updateGroup(id: made.id, LinkGroupDraft(name: "Home", botIDs: [f.alfred, f.jeeves])),
+                                                   from: phone, f)
+        guard case .group(let renamed) = renamedAnswer else { return XCTFail("Not changed: \(renamedAnswer)") }
+        XCTAssertEqual(renamed.draft.name, "Home")
+        XCTAssertEqual(Set(renamed.draft.botIDs), [f.alfred, f.jeeves, theo], "The older iPhone dropped the bot on the Mac")
+        XCTAssertEqual(renamed.draft.leadID, theo)
+        XCTAssertEqual(renamed.hostedMembers?.map(\.id), [theo])
+
+        // A bot it knows still leaves when it takes it out.
+        let fewerAnswer = try await olderRequest(.updateGroup(id: made.id, LinkGroupDraft(name: "Home", botIDs: [f.alfred])), from: phone, f)
+        guard case .group(let fewer) = fewerAnswer else { return XCTFail("Not changed: \(fewerAnswer)") }
+        XCTAssertEqual(Set(fewer.draft.botIDs), [f.alfred, theo])
+
+        // A device that knows bots on a Mac takes Theo out.
+        guard case .group(let without) = try await phone.request(.updateGroup(id: made.id, LinkGroupDraft(name: "Home", botIDs: [f.alfred])))
+        else { return XCTFail("Not changed") }
+        XCTAssertEqual(without.draft.botIDs, [f.alfred])
+        XCTAssertNil(without.hostedMembers)
+
+        // So does the Mac that runs Theo, even from before: it knows its own bot.
+        guard case .group = try await f.mac.request(.updateGroup(id: made.id, LinkGroupDraft(name: "Home", botIDs: [f.alfred, theo])))
+        else { return XCTFail("Not changed") }
+        let leftAnswer = try await olderRequest(.updateGroup(id: made.id, LinkGroupDraft(name: "Home", botIDs: [f.alfred])), from: f.mac, f)
+        guard case .group(let left) = leftAnswer else { return XCTFail("Not changed: \(leftAnswer)") }
+        XCTAssertEqual(left.draft.botIDs, [f.alfred])
+    }
+
+    /// Sends `request` as a device from before bots on a Mac could join groups, which does not say it lists them.
+    private func olderRequest(_ request: LinkRequest, from device: HubPairing, _ f: Fixture) async throws -> LinkResponse {
+        var envelope = try JSONSerialization.jsonObject(with: LinkProtocol.encode(request)) as! [String: Any]
+        envelope["listsHostedMembers"] = nil
+        let identity = try LinkIdentity.loadOrCreate(at: device.directory.appendingPathComponent("device.key"))
+        let (answer, _) = try await LinkClient.exchange(try JSONSerialization.data(withJSONObject: envelope), identity: identity,
+                                                        hubKey: f.link.key, endpoints: f.link.endpoints, timeout: .seconds(10))
+        return try LinkProtocol.decodeResponse(answer)
+    }
+
     /// Only Theo's owner puts it in a group: not someone else on the Hub, nor whoever looks after the Hub.
     func testOnlyItsOwnerAddsABotFromTheirMacToAGroup() async throws {
         let f = try await fixture()

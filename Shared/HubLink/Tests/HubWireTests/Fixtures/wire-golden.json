@@ -394,6 +394,7 @@
   "publicKey" : "BG/wO5SSQc4drdQ1GeaWDgqFtBppoFwygQOqK84VlMoWPE91OlW/AdxT9sCwx+7ni0DG/30lqW4igrmJzvccFEo=",
   "request.addUser" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "addUser" : {
         "_0" : {
@@ -409,6 +410,7 @@
   },
   "request.addUser.minimal" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "addUser" : {
         "_0" : {
@@ -421,6 +423,7 @@
   },
   "request.archive" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "archive" : {
         "_0" : {
@@ -434,6 +437,7 @@
   },
   "request.assignBrowsers" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "assignBrowsers" : {
         "botID" : "00000000-0000-0000-0000-000000000001",
@@ -447,6 +451,7 @@
   },
   "request.assignComputers" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "assignComputers" : {
         "botID" : "00000000-0000-0000-0000-000000000001",
@@ -460,6 +465,7 @@
   },
   "request.assignConnections" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "assignConnections" : {
         "botID" : "00000000-0000-0000-0000-000000000001",
@@ -474,6 +480,7 @@
   },
   "request.attachmentPreview" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "attachmentPreview" : {
         "attachmentID" : "00000000-0000-0000-0000-000000000070",
@@ -486,6 +493,7 @@
   },
   "request.backgroundMedia" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "backgroundMedia" : {
         "_0" : {
@@ -501,6 +509,7 @@
   },
   "request.bots" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "bots" : {
 
@@ -511,6 +520,7 @@
   },
   "request.browsers" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "browsers" : {
 
@@ -521,6 +531,7 @@
   },
   "request.callPush" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "callPush" : {
         "_0" : {
@@ -540,6 +551,7 @@
   },
   "request.callPush.stop" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "callPush" : {
         "_0" : {
@@ -552,6 +564,7 @@
   },
   "request.computers" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "computers" : {
 
@@ -562,6 +575,7 @@
   },
   "request.computerTemplates" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "computerTemplates" : {
 
@@ -572,6 +586,7 @@
   },
   "request.confirmKick" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "confirmKick" : {
         "botID" : "00000000-0000-0000-0000-000000000001",
@@ -583,6 +598,7 @@
   },
   "request.connections" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "connections" : {
 
@@ -593,6 +609,7 @@
   },
   "request.createBot" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "createBot" : {
         "_0" : {
@@ -617,6 +634,7 @@
   },
   "request.createBot.minimal" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "createBot" : {
         "_0" : {
@@ -634,6 +652,7 @@
   },
   "request.createBrowser" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "createBrowser" : {
         "_0" : {
@@ -649,6 +668,7 @@
   },
   "request.createComputer" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "createComputer" : {
         "_1" : {
@@ -666,6 +686,7 @@
   },
   "request.createGroup" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "createGroup" : {
         "_0" : {
@@ -683,6 +704,7 @@
   },
   "request.createGroup.kept" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "createGroup" : {
         "_0" : {
@@ -701,6 +723,7 @@
   },
   "request.decideApproval" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "decideApproval" : {
         "_0" : {
@@ -715,6 +738,7 @@
   },
   "request.declineCall" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "declineCall" : {
         "id" : "00000000-0000-0000-0000-0000000000E9"
@@ -725,6 +749,7 @@
   },
   "request.deleteBot" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "deleteBot" : {
         "id" : "00000000-0000-0000-0000-000000000001"
@@ -735,6 +760,7 @@
   },
   "request.deleteBrowser" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "deleteBrowser" : {
         "id" : "00000000-0000-0000-0000-0000000000B0"
@@ -745,6 +771,7 @@
   },
   "request.deleteComputer" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "deleteComputer" : {
         "id" : "00000000-0000-0000-0000-0000000000A0"
@@ -755,6 +782,7 @@
   },
   "request.deleteConnection" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "deleteConnection" : {
         "id" : "00000000-0000-0000-0000-000000000090"
@@ -765,6 +793,7 @@
   },
   "request.deleteGroup" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "deleteGroup" : {
         "id" : "00000000-0000-0000-0000-000000000060"
@@ -775,6 +804,7 @@
   },
   "request.download" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "download" : {
         "attachmentID" : "00000000-0000-0000-0000-000000000070",
@@ -787,6 +817,7 @@
   },
   "request.enroll" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "enroll" : {
         "deviceKey" : "BFUPRxAD89+Xw99QaseX9nIfsaH7e49vg9IkSYplyI4kE2CT1wEuUJpzcVy9CwCjzA/0tcAbP/oZarH7MnA2uOY=",
@@ -799,6 +830,7 @@
   },
   "request.fillSignIn" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "fillSignIn" : {
         "_0" : {
@@ -818,6 +850,7 @@
   },
   "request.fillSignIn.minimal" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "fillSignIn" : {
         "_0" : {
@@ -833,6 +866,7 @@
   },
   "request.finishSignIn" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "finishSignIn" : {
         "callback" : "noodle://sign-in?code=abc&state=x%2Fy",
@@ -844,6 +878,7 @@
   },
   "request.groups" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "groups" : {
 
@@ -854,6 +889,7 @@
   },
   "request.host.bots" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "host" : {
         "_0" : {
@@ -868,6 +904,7 @@
   },
   "request.host.delivered" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "host" : {
         "_0" : {
@@ -886,6 +923,7 @@
   },
   "request.host.download" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "host" : {
         "_0" : {
@@ -902,6 +940,7 @@
   },
   "request.host.effect" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "host" : {
         "_0" : {
@@ -918,6 +957,7 @@
   },
   "request.host.effect.bot" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "host" : {
         "_0" : {
@@ -935,6 +975,7 @@
   },
   "request.host.messagePage" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "host" : {
         "_0" : {
@@ -953,6 +994,7 @@
   },
   "request.host.phase" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "host" : {
         "_0" : {
@@ -968,6 +1010,7 @@
   },
   "request.host.publish" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "host" : {
         "_0" : {
@@ -997,6 +1040,7 @@
   },
   "request.host.react" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "host" : {
         "_0" : {
@@ -1016,6 +1060,7 @@
   },
   "request.host.react.bot" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "host" : {
         "_0" : {
@@ -1036,6 +1081,7 @@
   },
   "request.host.reply" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "host" : {
         "_0" : {
@@ -1066,6 +1112,7 @@
   },
   "request.host.reply.bot" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "host" : {
         "_0" : {
@@ -1091,6 +1138,7 @@
   },
   "request.host.reply.minimal" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "host" : {
         "_0" : {
@@ -1115,6 +1163,7 @@
   },
   "request.host.reply.written" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "host" : {
         "_0" : {
@@ -1141,6 +1190,7 @@
   },
   "request.host.upload" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "host" : {
         "_0" : {
@@ -1163,6 +1213,7 @@
   },
   "request.hostedMembers" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "hostedMembers" : {
 
@@ -1173,6 +1224,7 @@
   },
   "request.hubSharing" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "hubSharing" : {
         "botID" : "00000000-0000-0000-0000-000000000001"
@@ -1183,6 +1235,7 @@
   },
   "request.importToKeptGroup" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "importToKeptGroup" : {
         "id" : "00000000-0000-0000-0000-000000000060",
@@ -1221,6 +1274,7 @@
   },
   "request.introduce" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "introduce" : {
         "conversationID" : "00000000-0000-0000-0000-000000000060"
@@ -1231,6 +1285,7 @@
   },
   "request.invite" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "invite" : {
 
@@ -1241,6 +1296,7 @@
   },
   "request.inviteUser" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "inviteUser" : {
         "id" : "00000000-0000-0000-0000-0000000000C1"
@@ -1251,6 +1307,7 @@
   },
   "request.kick" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "kick" : {
         "botID" : "00000000-0000-0000-0000-000000000001"
@@ -1261,6 +1318,7 @@
   },
   "request.leave" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "leave" : {
 
@@ -1271,6 +1329,7 @@
   },
   "request.linkCard" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "linkCard" : {
         "attachmentID" : "00000000-0000-0000-0000-000000000070",
@@ -1282,6 +1341,7 @@
   },
   "request.linkPreview" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "linkPreview" : {
         "attachmentID" : "00000000-0000-0000-0000-000000000070",
@@ -1293,6 +1353,7 @@
   },
   "request.markRead" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "markRead" : {
         "_0" : {
@@ -1306,6 +1367,7 @@
   },
   "request.messagePage" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "messagePage" : {
         "_0" : {
@@ -1320,6 +1382,7 @@
   },
   "request.messagePage.after" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "messagePage" : {
         "_0" : {
@@ -1334,6 +1397,7 @@
   },
   "request.messagePage.newest" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "messagePage" : {
         "_0" : {
@@ -1347,6 +1411,7 @@
   },
   "request.messages" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "messages" : {
         "after" : 10,
@@ -1358,6 +1423,7 @@
   },
   "request.newSession" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "newSession" : {
         "botID" : "00000000-0000-0000-0000-000000000001"
@@ -1368,6 +1434,7 @@
   },
   "request.noodlet" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "noodlet" : {
         "attachmentID" : "00000000-0000-0000-0000-000000000070",
@@ -1379,6 +1446,7 @@
   },
   "request.noodletArchive" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "noodletArchive" : {
         "grant" : "00000000-0000-0000-0000-0000000000AB",
@@ -1390,6 +1458,7 @@
   },
   "request.noodletCall" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "noodletCall" : {
         "_0" : {
@@ -1406,6 +1475,7 @@
   },
   "request.openSurface" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "openSurface" : {
         "attachmentID" : "00000000-0000-0000-0000-000000000070",
@@ -1417,6 +1487,7 @@
   },
   "request.organize" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "organize" : {
         "botID" : "00000000-0000-0000-0000-000000000001"
@@ -1427,6 +1498,7 @@
   },
   "request.people" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "people" : {
 
@@ -1437,6 +1509,7 @@
   },
   "request.picture.bot" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "picture" : {
         "_0" : {
@@ -1451,6 +1524,7 @@
   },
   "request.picture.browser" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "picture" : {
         "_0" : {
@@ -1465,6 +1539,7 @@
   },
   "request.picture.computer" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "picture" : {
         "_0" : {
@@ -1479,6 +1554,7 @@
   },
   "request.picture.connection" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "picture" : {
         "_0" : {
@@ -1493,6 +1569,7 @@
   },
   "request.picture.person" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "picture" : {
         "_0" : {
@@ -1507,6 +1584,7 @@
   },
   "request.pin" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "pin" : {
         "_0" : {
@@ -1520,6 +1598,7 @@
   },
   "request.pushTopic" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "pushTopic" : {
         "_0" : {
@@ -1532,6 +1611,7 @@
   },
   "request.pushTopic.stop" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "pushTopic" : {
         "_0" : {
@@ -1544,6 +1624,7 @@
   },
   "request.react" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "react" : {
         "_0" : {
@@ -1559,6 +1640,7 @@
   },
   "request.removeDevice" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "removeDevice" : {
         "id" : "00000000-0000-0000-0000-0000000000D1"
@@ -1569,6 +1651,7 @@
   },
   "request.removeUser" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "removeUser" : {
         "id" : "00000000-0000-0000-0000-0000000000C1"
@@ -1579,6 +1662,7 @@
   },
   "request.saveConnection" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "saveConnection" : {
         "_0" : {
@@ -1595,6 +1679,7 @@
   },
   "request.searchMessages" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "searchMessages" : {
         "_0" : {
@@ -1608,6 +1693,7 @@
   },
   "request.send" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "send" : {
         "_0" : {
@@ -1626,6 +1712,7 @@
   },
   "request.send.minimal" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "send" : {
         "_0" : {
@@ -1643,6 +1730,7 @@
   },
   "request.send.written" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "send" : {
         "_0" : {
@@ -1661,6 +1749,7 @@
   },
   "request.setAvatar" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "setAvatar" : {
         "_0" : {
@@ -1676,6 +1765,7 @@
   },
   "request.setAvatar.minimal" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "setAvatar" : {
         "_0" : {
@@ -1688,6 +1778,7 @@
   },
   "request.setAvatar.none" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "setAvatar" : {
 
@@ -1698,6 +1789,7 @@
   },
   "request.setBackground" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "setBackground" : {
         "_0" : {
@@ -1711,6 +1803,7 @@
   },
   "request.setBackground.none" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "setBackground" : {
         "_0" : {
@@ -1723,6 +1816,7 @@
   },
   "request.setGroupNotifications" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "setGroupNotifications" : {
         "_0" : "mentions"
@@ -1733,6 +1827,7 @@
   },
   "request.setNotifications" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "setNotifications" : {
         "_0" : {
@@ -1746,6 +1841,7 @@
   },
   "request.setNotifications.default" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "setNotifications" : {
         "_0" : {
@@ -1759,6 +1855,7 @@
   },
   "request.shareBot" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "shareBot" : {
         "id" : "00000000-0000-0000-0000-000000000001",
@@ -1773,6 +1870,7 @@
   },
   "request.shareOnHub" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "shareOnHub" : {
         "botID" : "00000000-0000-0000-0000-000000000001",
@@ -1787,6 +1885,7 @@
   },
   "request.signIn" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "signIn" : {
         "connectionID" : "00000000-0000-0000-0000-000000000090",
@@ -1798,6 +1897,7 @@
   },
   "request.signInForm" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "signInForm" : {
         "attachmentID" : "00000000-0000-0000-0000-000000000070",
@@ -1809,6 +1909,7 @@
   },
   "request.startCall" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "startCall" : {
         "_0" : {
@@ -1821,6 +1922,7 @@
   },
   "request.startCall.answering" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "startCall" : {
         "_0" : {
@@ -1834,6 +1936,7 @@
   },
   "request.status" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "status" : {
 
@@ -1844,6 +1947,7 @@
   },
   "request.stop" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "stop" : {
         "botID" : "00000000-0000-0000-0000-000000000001"
@@ -1854,6 +1958,7 @@
   },
   "request.subscribe" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "subscribe" : {
 
@@ -1864,6 +1969,7 @@
   },
   "request.suspend" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "suspend" : {
         "_0" : {
@@ -1877,6 +1983,7 @@
   },
   "request.suspend.lift" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "suspend" : {
         "_0" : {
@@ -1889,6 +1996,7 @@
   },
   "request.takeEffect" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "takeEffect" : {
         "conversationID" : "00000000-0000-0000-0000-000000000011"
@@ -1899,6 +2007,7 @@
   },
   "request.toolCatalog" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "toolCatalog" : {
 
@@ -1909,6 +2018,7 @@
   },
   "request.updateBot" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "updateBot" : {
         "_1" : {
@@ -1934,6 +2044,7 @@
   },
   "request.updateBrowser" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "updateBrowser" : {
         "_1" : {
@@ -1947,6 +2058,7 @@
   },
   "request.updateComputer" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "updateComputer" : {
         "_1" : {
@@ -1960,6 +2072,7 @@
   },
   "request.updateGroup" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "updateGroup" : {
         "_1" : {
@@ -1977,6 +2090,7 @@
   },
   "request.updateUser" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "updateUser" : {
         "_1" : {
@@ -1990,6 +2104,7 @@
   },
   "request.upload" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "upload" : {
         "attachment" : {
@@ -2048,6 +2163,7 @@
   },
   "request.upload.minimal" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "upload" : {
         "attachment" : {
@@ -2066,6 +2182,7 @@
   },
   "request.uploadBackground" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "uploadBackground" : {
         "_0" : {
@@ -2083,6 +2200,7 @@
   },
   "request.users" : {
     "fetchesPictures" : true,
+    "listsHostedMembers" : true,
     "request" : {
       "users" : {
 

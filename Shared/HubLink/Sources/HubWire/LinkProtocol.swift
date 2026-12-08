@@ -26,7 +26,14 @@ public enum LinkProtocol {
     public static let noodletForgotten = "Open this noodlet again."
 
     public static func encode(_ request: LinkRequest) throws -> Data {
-        try encoder.encode(Envelope(version: version, fetchesPictures: true, waitsWhilePacking: true, request: request))
+        try encoder.encode(Envelope(version: version, fetchesPictures: true, waitsWhilePacking: true, listsHostedMembers: true,
+                                    request: request))
+    }
+
+    /// Whether the device's group changes list the group's bots that a device of its user runs, so one it leaves out
+    /// leaves the group. Devices from before those bots could join groups leave them out unknowingly, and they stay.
+    public static func listsHostedMembers(_ data: Data) -> Bool {
+        (try? decoder.decode(Header.self, from: data))?.listsHostedMembers ?? false
     }
 
     /// Whether the device asks again for a noodlet's archive while the Hub still packs it, so
@@ -81,11 +88,13 @@ public enum LinkProtocol {
         var version: Int
         var fetchesPictures: Bool?
         var waitsWhilePacking: Bool?
+        var listsHostedMembers: Bool?
     }
     private struct Envelope: Codable {
         var version: Int
         var fetchesPictures: Bool?
         var waitsWhilePacking: Bool?
+        var listsHostedMembers: Bool?
         var request: LinkRequest
     }
 
