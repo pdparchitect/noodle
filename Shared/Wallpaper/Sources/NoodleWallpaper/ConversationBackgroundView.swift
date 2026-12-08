@@ -106,9 +106,31 @@ public struct ConversationBackgroundView: View {
     }
 }
 
+/// Light or dark as the Mac is set, whatever a window has chosen for itself, followed as it changes.
+@MainActor @Observable public final class SystemAppearance {
+    public static let shared = SystemAppearance()
+    public private(set) var isDark = false
+    @ObservationIgnored private var observation: NSKeyValueObservation?
+
+    private init() {
+        update(NSApplication.shared.effectiveAppearance)
+        observation = NSApplication.shared.observe(\.effectiveAppearance) { app, _ in
+            let appearance = app.effectiveAppearance
+            MainActor.assumeIsolated { SystemAppearance.shared.update(appearance) }
+        }
+    }
+
+    private func update(_ appearance: NSAppearance) {
+        let dark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        if dark != isDark { isDark = dark }
+    }
+}
+
 /// The default canvas in the system's appearance rather than the window's. A window that
 /// turns dark for a wallpaper keeps this colour beneath the wallpaper fading in, not black.
+/// Read again when the Mac changes between light and dark; it kept the first one's colour.
 @MainActor private var systemCanvas: Color {
+    _ = SystemAppearance.shared.isDark
     var color = NSColor.textBackgroundColor
     NSApplication.shared.effectiveAppearance.performAsCurrentDrawingAppearance {
         color = NSColor.textBackgroundColor.usingColorSpace(.sRGB) ?? color

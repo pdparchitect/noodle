@@ -125,6 +125,8 @@ struct PionScenario: Decodable {
         var sheet: String?
         /// A window to open over the main one, such as assets or tasks; the shots after it show that window.
         var opens: String?
+        /// light or dark: the Mac's appearance changing while Pion is open.
+        var appearance: String?
         struct Window: Decodable { let size: [Double] }
     }
 
@@ -374,7 +376,7 @@ struct PionScenario: Decodable {
         ScenarioClock.offset = clock.timeIntervalSinceNow
         model.scriptedChampion = scenario.champion ?? "Avery Lin"
         for (key, setting) in scenario.settings ?? [:] { UserDefaults.standard.set(setting.value, forKey: key) }
-        if scenario.appearance == "dark" { NSApp?.appearance = NSAppearance(named: .darkAqua) }
+        if let appearance = scenario.appearance { NSApp?.appearance = NSAppearance(named: appearance == "dark" ? .darkAqua : .aqua) }
         for agent in scenario.agents {
             let record = try model.createAgent(name: agent.name, description: agent.description, instructions: agent.backstory ?? "",
                                                provider: agent.harness.flatMap(HarnessProvider.init(rawValue:)), model: agent.model,
@@ -661,6 +663,7 @@ struct PionScenario: Decodable {
             default: window.sheet = nil
             }
         }
+        if let appearance = present.appearance { NSApp?.appearance = NSAppearance(named: appearance == "dark" ? .darkAqua : .aqua) }
         if let id = present.opens {
             opened = id
             Self.openWindow?(id)

@@ -1,4 +1,5 @@
 import AppKit
+import NoodleWallpaper
 import SwiftUI
 
 // The window's background, as Pion and Rook both draw it. Each app names its own settings and accent in `AppLook`.
@@ -10,7 +11,7 @@ enum WindowSurface: String {
 }
 
 /// View › Background's tint: the faint wash over the window, the app's accent unless the person picks black, or none,
-/// which leaves the system's own window.
+/// which leaves the system's own window. A tint keeps the window dark, the look it is made for; none follows the Mac.
 enum WindowTint: String, CaseIterable, Identifiable {
     case accent, black, none
     static let key = AppLook.defaultsPrefix + "WindowTintColour"
@@ -51,6 +52,7 @@ struct WindowWash: View {
 /// made every step of a resize several times slower.
 struct WindowSurfaceBackground: ViewModifier {
     @AppStorage(WindowSurface.key) private var surface = WindowSurface.frosted
+    @AppStorage(WindowTint.key) private var tint = WindowTint.standard
 
     func body(content: Content) -> some View {
         content.background {
@@ -60,6 +62,8 @@ struct WindowSurfaceBackground: ViewModifier {
             }
             .ignoresSafeArea()
         }
+        // Always a scheme, never nil: a window given none after it had one kept that one.
+        .preferredColorScheme(tint == .none ? (SystemAppearance.shared.isDark ? .dark : .light) : .dark)
     }
 }
 

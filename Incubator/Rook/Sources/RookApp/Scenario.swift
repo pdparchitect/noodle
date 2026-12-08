@@ -352,7 +352,7 @@ struct RookScenario: Decodable {
         ScenarioClock.offset = clock.timeIntervalSinceNow
         model.scriptedChampion = scenario.champion ?? "Avery Lin"
         for (key, setting) in scenario.settings ?? [:] { UserDefaults.standard.set(setting.value, forKey: key) }
-        if scenario.appearance == "dark" { NSApp?.appearance = NSAppearance(named: .darkAqua) }
+        if let appearance = scenario.appearance { NSApp?.appearance = NSAppearance(named: appearance == "dark" ? .darkAqua : .aqua) }
         for agent in scenario.agents {
             let record = try model.createAgent(name: agent.name, description: agent.description, instructions: agent.backstory ?? "",
                                                provider: agent.harness.flatMap(HarnessProvider.init(rawValue:)), model: agent.model,

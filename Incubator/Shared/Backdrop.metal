@@ -32,7 +32,7 @@ struct BackdropVertex {
 };
 
 /// One triangle that covers the whole layer.
-vertex BackdropVertex pionBackdropVertex(uint id [[vertex_id]]) {
+vertex BackdropVertex backdropVertex(uint id [[vertex_id]]) {
     float2 corner = float2((id << 1) & 2, id & 2);
     return { float4(corner * 2.0 - 1.0, 0, 1) };
 }
@@ -47,43 +47,36 @@ static uint hash(uint x) {
 
 static float unit(uint x) { return float(hash(x) & 0xffff) / 65535.0; }
 
-// MARK: Falling glyphs
+// MARK: Dither
 
-/// Hex digits on a 3 by 5 grid, top row first, the leftmost dot in the highest bit.
-constant uint hexFont[16] = {
-    0b111101101101111, 0b010110010010111, 0b111001111100111, 0b111001111001111,
-    0b101101111001001, 0b111100111001111, 0b111100111101111, 0b111001001001001,
-    0b111101111101111, 0b111101111001111, 0b010101111101101, 0b110101110101110,
-    0b011100100100011, 0b110101101101110, 0b111100111100111, 0b111100111100100,
-};
+/// Smooth noise in 0...1, from a value at each whole point eased between them.
+static float noise(float2 p) {
+    int2 i = int2(floor(p));
+    float2 f = fract(p), u = f * f * (3.0 - 2.0 * f);
+    float a = unit(uint(i.x) * 73856093u ^ uint(i.y) * 19349663u);
+    float b = unit(uint(i.x + 1) * 73856093u ^ uint(i.y) * 19349663u);
+    float c = unit(uint(i.x) * 73856093u ^ uint(i.y + 1) * 19349663u);
+    float d = unit(uint(i.x + 1) * 73856093u ^ uint(i.y + 1) * 19349663u);
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
 
-/// Columns of hex falling at their own pace, each with a brighter head and a fading trail.
-static float glyphs(float2 position, float2 size, float time) {
-    const float2 cell = float2(14, 18);
-    int column = int(position.x / cell.x), row = int(position.y / cell.y);
-    int rows = int(size.y / cell.y) + 1;
-    uint seed = hash(uint(column) * 2654435761u);
-    float speed = 2.0 + float(seed % 5);
-    int trail = 6 + int(seed % 14);
-    int span = rows + trail + 8 + int(seed % 23);
-    // A pass takes a fixed time, that of a window about 900 points tall, and resizing only stretches the path: had the
-    // window's height set the period, every column would leap to another row at each step of a resize.
-    float cycle = float(50 + trail + 8 + int(seed % 23)) / speed;
-    int head = int(fract(time / cycle + float(seed % 997) / 997.0) * float(span));
-    int offset = head - row;
-    if (offset < 0 || offset >= trail) return 0;
+/// The 4 by 4 ordered-dither thresholds, in sixteenths.
+constant uchar bayer[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
 
-    uint glyph = hexFont[hash(uint(row) * 31u + seed + uint(time * 2.0)) % 16u];
-    // A 6 by 10 point glyph in the middle of its cell, each dot a soft square of 2 points.
-    float2 local = position - float2(column, row) * cell - (cell - float2(6, 10)) / 2;
-    if (local.x < 0 || local.y < 0 || local.x >= 6 || local.y >= 10) return 0;
-    int2 dot = int2(local / 2);
-    if (((glyph >> (14 - (dot.y * 3 + dot.x))) & 1u) == 0) return 0;
-    float2 inside = abs(fract(local / 2) - 0.5);
-    float edge = 1.0 - smoothstep(0.3, 0.5, max(inside.x, inside.y));
-
-    float fade = 1.0 - float(offset) / float(trail);
-    return (offset == 0 ? 0.26 : 0.1) * fade * edge;
+/// Slow clouds drawn as a one-bit picture is: each 3 point pixel on or off against an ordered-dither pattern, so the
+/// clouds' soft edges become fields of dots thinning out.
+static float dither(float2 position, float time) {
+    const float pixel = 3;
+    int2 cell = int2(floor(position / pixel));
+    float2 centre = (float2(cell) + 0.5) * pixel;
+    float field = noise(centre / 220.0 + float2(time * 0.018, time * 0.011)) * 0.65
+                + noise(centre / 95.0 - float2(time * 0.026, -time * 0.017)) * 0.35;
+    float level = smoothstep(0.38, 0.82, field) * 0.8;
+    float threshold = (float(bayer[(cell.y & 3) * 4 + (cell.x & 3)]) + 0.5) / 16.0;
+    if (level <= threshold) return 0;
+    float2 inside = abs(fract(position / pixel) - 0.5);
+    float edge = 1.0 - smoothstep(0.28, 0.42, max(inside.x, inside.y));
+    return 0.12 * edge;
 }
 
 // MARK: Grid
@@ -297,13 +290,13 @@ static float maze(float2 position, float2 size, float time, constant GameUniform
 }
 
 /// The effect's ink, premultiplied, at a pixel.
-fragment half4 pionBackdropFragment(BackdropVertex in [[stage_in]], constant BackdropUniforms &uniforms [[buffer(0)]],
+fragment half4 backdropFragment(BackdropVertex in [[stage_in]], constant BackdropUniforms &uniforms [[buffer(0)]],
                                     constant GameUniforms &game [[buffer(1)]], constant uchar *cells [[buffer(2)]]) {
     // In window points, wherever in the window this piece of the backdrop is.
     float2 position = in.position.xy / uniforms.scale + uniforms.origin;
     float alpha = 0;
     switch (uniforms.effect) {
-    case 1: alpha = glyphs(position, uniforms.size, uniforms.time); break;
+    case 1: alpha = dither(position, uniforms.time); break;
     case 2: alpha = grid(position, uniforms.size, uniforms.time); break;
     case 3: alpha = scanlines(position, uniforms.size, uniforms.time); break;
     case 4: alpha = network(position, uniforms.time); break;

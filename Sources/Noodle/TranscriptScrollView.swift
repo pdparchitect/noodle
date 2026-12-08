@@ -91,6 +91,7 @@ struct TranscriptScrollView<Content: View>: View {
     /// Changes only when that distance is crossed, not for every scrolled pixel.
     @State private var farFromEnd: Bool
     @State private var isNarrow = false
+    @Environment(\.colorScheme) private var colorScheme
 
     init(initialViewport: TranscriptViewport, lastMessageID: UUID?, lastMessageIsFromUser: Bool,
          bottomOverlayHeight: CGFloat, saveViewport: @escaping (TranscriptViewport) -> Void,
@@ -123,6 +124,9 @@ struct TranscriptScrollView<Content: View>: View {
                     .id(TranscriptScrollTarget.bottom)
             }
             .scrollTargetLayout()
+            // Drawn again when the Mac changes between light and dark: rows kept the colours of the appearance they
+            // were first drawn in, white text on a light window.
+            .id(colorScheme)
             .padding(.horizontal, 15)
             .padding(.top, 30)
             .environment(\.isNarrowTranscript, isNarrow)
@@ -213,6 +217,14 @@ struct TranscriptScrollView<Content: View>: View {
             }
             // Only the button fades: animating the transcript with it would move its rows too.
             .animation(.easeOut(duration: 0.2), value: showsScrollToLatest)
+        }
+        .onChange(of: colorScheme) { _, _ in
+            // The rows drawn again, back to where the reader was.
+            let target = followsLatest ? TranscriptScrollTarget.bottom : position.viewID(type: TranscriptScrollTarget.self)
+            Task { @MainActor in
+                await Task.yield()
+                if let target { scroll(to: target, at: target == .bottom ? .bottom : .top) }
+            }
         }
         .onChange(of: lastMessageID) { _, _ in
             // Initial hydration isn't a newly sent message, even if the last

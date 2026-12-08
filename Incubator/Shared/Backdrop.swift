@@ -7,19 +7,19 @@ import SwiftUI
 /// monochrome and quiet enough to read over, and holds still when the person asks for less motion.
 enum BackdropEffect: String, CaseIterable, Identifiable {
     // The order is the shader's: each case's index picks its drawing.
-    case none, glyphs, grid, scanlines, network, chess, chase
+    case none, dither, grid, scanlines, network, chess, chase
 
-    static let key = "RookBackdropEffect"
+    static let key = AppLook.defaultsPrefix + "BackdropEffect"
     /// What View › Background offers, in its order. Scanlines, Chess and Chase are kept but not offered.
-    static let offered: [BackdropEffect] = [.none, .grid, .network, .glyphs]
-    /// What a new Rook starts with, until the person picks another effect. Scenarios set their own.
+    static let offered: [BackdropEffect] = [.none, .grid, .network, .dither]
+    /// What a new window starts with, until the person picks another effect. Scenarios set their own.
     static let standard = BackdropEffect.grid
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .none: "None"
-        case .glyphs: "Glyphs"
+        case .dither: "Dither"
         case .grid: "Grid"
         case .scanlines: "Scanlines"
         case .network: "Network"
@@ -194,7 +194,7 @@ final class BackdropRenderer: @unchecked Sendable {
 
     private let layer: CAMetalLayer
     private let frosted: Bool
-    private let queue = DispatchQueue(label: "Rook.backdrop", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "backdrop", qos: .userInitiated)
     private let commands: MTLCommandQueue
     private let pipeline: MTLRenderPipelineState
     private let lock = NSLock()
@@ -206,8 +206,8 @@ final class BackdropRenderer: @unchecked Sendable {
         guard let device = MTLCreateSystemDefaultDevice(), let commands = device.makeCommandQueue(),
               let library = try? device.makeDefaultLibrary(bundle: .main) else { return nil }
         let descriptor = MTLRenderPipelineDescriptor()
-        descriptor.vertexFunction = library.makeFunction(name: "rookBackdropVertex")
-        descriptor.fragmentFunction = library.makeFunction(name: "rookBackdropFragment")
+        descriptor.vertexFunction = library.makeFunction(name: "backdropVertex")
+        descriptor.fragmentFunction = library.makeFunction(name: "backdropFragment")
         descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
         guard let pipeline = try? device.makeRenderPipelineState(descriptor: descriptor) else { return nil }
         layer.device = device
@@ -235,8 +235,8 @@ final class BackdropRenderer: @unchecked Sendable {
     private func update(_ change: (inout State) -> Void) {
         lock.lock(); change(&state); let current = state; lock.unlock()
         queue.async { [self] in
-            // Glyphs step a row at a time, so a dozen frames suffice; the others move smoothly.
-            let wanted = current.visible && current.moving && current.effect != .none ? (current.effect == .glyphs ? 1.0 / 12 : 1.0 / 30) : 0
+            // The dither's clouds drift slowly, so fifteen frames suffice; the others move smoothly.
+            let wanted = current.visible && current.moving && current.effect != .none ? (current.effect == .dither ? 1.0 / 15 : 1.0 / 30) : 0
             if wanted != interval {
                 timer?.cancel(); timer = nil
                 interval = wanted

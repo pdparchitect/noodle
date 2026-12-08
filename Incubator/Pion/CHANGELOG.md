@@ -13,11 +13,13 @@
 
 ### Changed
 
-- View › Background chooses the window's tint: Blue, as before, Black, or None for the system's own window. A tint turned off before is None.
+- View › Background chooses the window's tint: Blue, as before, or Black, each keeping the window dark whatever the Mac's appearance, or None, which follows the Mac. A tint turned off before is None.
+- View › Background's Glyphs effect is now Dither: slow clouds drawn in fine dots, as a one-bit picture is. Glyphs, if chosen, becomes Grid.
 - Agent and group pictures are quieter: each chess piece is now a simple shape (the pawn a sphere, the knight an L, the bishop a diamond, the rook a cube, the queen a pyramid, the king a cone) on a faint, see-through disc of Pion's blue.
 
 ### Fixed
 
+- Switching the Mac between light and dark while the app is open redraws the conversation in the new appearance, rather than leaving white text on a light window.
 - Dragging an attachment out of a conversation no longer fails with “couldn't be saved in the folder NoodleAttachmentDrag…”.
 - Agents no longer wait about two seconds each time they run python3, git or another of macOS's developer tools from /usr/bin.
 
