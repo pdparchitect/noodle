@@ -152,7 +152,8 @@ public enum RestrictedAgentSandbox {
         let reads = ["/System", "/usr", "/bin", "/sbin", "/dev", "/Library/Apple",
                      "/Library/Preferences", "/private/etc", "/private/var/db/timezone"] + policy.readable
             + policy.folders.map(\.path) + (developerTools().map { [$0.path] } ?? [])
-        let readFiles = policy.readableFiles + (FileManager.default.fileExists(atPath: selectedDeveloperLink) ? [selectedDeveloperLink] : [])
+        let readFiles = policy.readableFiles + [selectedDeveloperLink, xcrunCache].compactMap { $0 }
+            .filter { FileManager.default.fileExists(atPath: $0) }
         let writes = policy.writable
         let workspace = policy.workspace
         // Unfiltered outbound would also reach every Unix socket on the Mac:
@@ -207,6 +208,15 @@ public enum RestrictedAgentSandbox {
 
     /// Where xcode-select keeps its choice, when one was made.
     private static let selectedDeveloperLink = "/private/var/db/xcode_select_link"
+
+    /// Where xcrun keeps the tool lookups /usr/bin's stubs make: the per-user temporary folder, whatever TMPDIR says.
+    /// Unread, every call searches the developer tools again, which takes seconds. Writing it stays denied: it chooses
+    /// the tools the user's own builds run.
+    private static var xcrunCache: String? {
+        var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
+        guard confstr(_CS_DARWIN_USER_TEMP_DIR, &buffer, buffer.count) > 0 else { return nil }
+        return URL(fileURLWithPath: String(cString: buffer)).appendingPathComponent("xcrun_db").path
+    }
 
     /// The developer tools /usr/bin's stubs run, found as xcode-select finds them: its choice when one was made,
     /// otherwise Xcode, otherwise the Command Line Tools; nil when there are none.

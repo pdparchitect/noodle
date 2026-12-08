@@ -225,6 +225,47 @@ final class RestrictedAgentSandboxTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: workspace.appendingPathComponent("answer.txt"), encoding: .utf8), "42\n")
     }
 
+    /// The stubs in /usr/bin ask xcrun where the tool is. Without its cache, in the per-user temporary folder whatever
+    /// TMPDIR says, each call asks xcodebuild instead, which takes seconds. Agents read the cache; writing it, which
+    /// would choose the tools the user's own builds run, stays denied, so an entry for the agent's own home still
+    /// cannot be saved and xcrun says so.
+    func testTheDeveloperToolStubsReadXcrunsCacheButCannotWriteIt() throws {
+        guard RestrictedAgentSandbox.developerDirectory() != nil else { throw XCTSkip("No developer tools are selected") }
+        var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
+        guard confstr(_CS_DARWIN_USER_TEMP_DIR, &buffer, buffer.count) > 0 else { throw XCTSkip("No per-user temporary folder") }
+        let cache = URL(fileURLWithPath: String(cString: buffer)).appendingPathComponent("xcrun_db").path
+        // Run once outside the sandbox, so the cache holds python3 as an agent's call would find it.
+        let priming = Process()
+        priming.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        priming.arguments = ["-c", "pass"]
+        try priming.run(); priming.waitUntilExit()
+        guard FileManager.default.fileExists(atPath: cache) else { throw XCTSkip("xcrun keeps no cache here") }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = WorkspaceRepository(rootURL: root.appendingPathComponent("Noodle"))
+        let workspace = repository.directory(for: try repository.createAgent(named: "Xcrun probe").agent)
+        let temp = workspace.appendingPathComponent(".noodle/tmp")
+        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
+        let policy = RestrictedAgentSandbox.profile(workspace: workspace, repository: repository.rootURL, codexHome: workspace,
+                                                    executableDirectory: workspace, application: workspace, temporary: temp)
+        let script = """
+        /usr/bin/python3 -c 'pass' || exit 10
+        if ( : >> "$1" ) 2> /dev/null; then exit 11; fi
+        """
+        let process = Process(), errors = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
+        process.arguments = ["-p", policy, "/bin/sh", "-c", script, "probe", cache]
+        process.environment = ["PATH": "/usr/bin:/bin", "HOME": workspace.path, "TMPDIR": temp.path, "xcrun_verbose": "1"]
+        process.currentDirectoryURL = workspace
+        process.standardOutput = FileHandle.nullDevice; process.standardError = errors
+        try process.run()
+        let details = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 0, details)
+        XCTAssertTrue(details.contains("lookup resolved in"), details)
+        XCTAssertFalse(details.contains("xcodebuild -find"), details)
+    }
+
     func testRealProcessCanWorkAndMessageButCannotChangeConfigurationOrRuntime() throws {
         try checkBoundary(provider: .codex)
     }
