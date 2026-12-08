@@ -342,12 +342,12 @@ struct MessageBubble: View {
                     .help(agent.displayName)
                     .accessibilityLabel("Show \(agent.displayName)'s profile")
                     .contextMenu {
-                        if store.runsHere(agent.id) { Button("Show Activity") { store.showActivity(for: agent) } }
+                        if store.canShowActivity(agent.id) { Button("Show Activity") { store.showActivity(for: agent) } }
                     }
                 } else {
                     BotAvatar(agent: agent, size: 27)
                         .contextMenu {
-                            if store.runsHere(agent.id) { Button("Show Activity") { store.showActivity(for: agent) } }
+                            if store.canShowActivity(agent.id) { Button("Show Activity") { store.showActivity(for: agent) } }
                         }
                 }
             case .departed:

@@ -22,6 +22,9 @@ public struct ActivityEntry: Equatable {
     public internal(set) var title: String
     public internal(set) var detail: String
     var streamID: String?
+    /// The log's revision when it was added or last changed, so a device that has the log up to a revision is sent
+    /// only what came after.
+    public internal(set) var revision = 0
 
     public var text: String {
         let time = date.formatted(.dateTime.hour().minute().second())
@@ -68,7 +71,7 @@ public final class ActivityLog {
     private let entryLimit: Int
     private let byteLimit: Int
 
-    init(entryLimit: Int = 500, byteLimit: Int = 256 * 1024) {
+    public init(entryLimit: Int = 500, byteLimit: Int = 256 * 1024) {
         self.entryLimit = max(1, entryLimit)
         self.byteLimit = max(1024, byteLimit)
     }
@@ -83,12 +86,32 @@ public final class ActivityLog {
             entries[index].detail = event.appending
                 ? Self.bounded(entries[index].detail + detail, bytes: min(16 * 1024, byteLimit - 768))
                 : detail
+            entries[index].revision = revision &+ 1
             byteCount += entries[index].byteCount
         } else {
-            let entry = ActivityEntry(id: UUID(), date: date, title: title, detail: detail, streamID: streamID)
+            let entry = ActivityEntry(id: UUID(), date: date, title: title, detail: detail, streamID: streamID, revision: revision &+ 1)
             entries.append(entry)
             byteCount += entry.byteCount
         }
+        trim()
+    }
+
+    /// Shows a line another host keeps, such as the Noodle Hub that runs the bot: it takes the place of the line with its
+    /// ID, or else comes last.
+    public func show(id: UUID, date: Date, title: String, detail: String) {
+        let entry = ActivityEntry(id: id, date: date, title: title, detail: detail, revision: revision &+ 1)
+        if let index = entries.firstIndex(where: { $0.id == id }) {
+            byteCount -= entries[index].byteCount
+            entries[index] = entry
+        } else {
+            entries.append(entry)
+        }
+        byteCount += entry.byteCount
+        trim()
+    }
+
+    /// Keeps the latest lines within the limits, and moves the revision on.
+    private func trim() {
         while entries.count > entryLimit || byteCount > byteLimit {
             byteCount -= entries.removeFirst().byteCount
         }

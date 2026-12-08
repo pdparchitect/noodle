@@ -240,6 +240,9 @@ private struct SidebarList: View {
                     showActivity: { store.showActivity(for: agent) }, filterUsage: { store.usage.agentFilter = agent.id },
                     revealWorkspace: { store.revealWorkspace(for: agent) }, kick: { kickRequest = $0 },
                     newSession: { newSessionAgent = agent })
+            } else if let agent = store.participants(for: conversation).first, store.canShowActivity(agent.id) {
+                Divider()
+                Button("Show Activity") { store.showActivity(for: agent) }
             }
         }
         switch conversation.kind {

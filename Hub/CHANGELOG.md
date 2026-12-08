@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- A bot’s owner can watch its activity from Noodle on their Mac, as it happens. People the bot is shared with can’t.
+
 ## [0.66.0] - 2026-12-05
 
 ### Added

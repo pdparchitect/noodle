@@ -279,6 +279,8 @@ import ProductIdentity
 
     /// Noodle checks in every minute while it runs, so a device quiet for longer is gone.
     public static let presenceWindow: TimeInterval = 90
+    /// How often a bot's activity a device watches is looked at for what changed.
+    static let activityInterval: Duration = .milliseconds(500)
 
     public func isConnected(_ device: HubDevice) -> Bool {
         if streams.values.contains(where: { $0.peer == device.key }) { return true }
@@ -345,6 +347,30 @@ import ProductIdentity
                             stream.send(LinkCallEvent.ended(error.localizedDescription).encoded)
                             stream.close()
                         }
+                    }
+                }
+            } catch {
+                return .response(LinkProtocol.encode(LinkResponse.failure(error.localizedDescription)))
+            }
+        }
+        if case .watchActivity(let query) = request {
+            do {
+                let user = try user(key), bots = try hubBots()
+                // Refused before the channel opens, as for a bot that is not theirs.
+                let first = try bots.activity(of: query.botID, after: query.after, for: user)
+                return .stream { stream in
+                    Task { @MainActor in
+                        // Sent even with nothing new, so the device knows the Hub took it on.
+                        stream.send(first.frame)
+                        var revision = first.revision
+                        // The log changes in memory, many times a second while output streams; what changed goes as one.
+                        while !stream.isClosed {
+                            try? await Task.sleep(for: Self.activityInterval)
+                            guard !stream.isClosed, let next = try? bots.activity(of: query.botID, after: revision, for: user) else { break }
+                            if !next.lines.isEmpty { stream.send(next.frame) }
+                            revision = next.revision
+                        }
+                        stream.close()
                     }
                 }
             } catch {
@@ -1028,6 +1054,10 @@ import ProductIdentity
             return .usage(try await hubBots().usage(query, only: only))
         case .shareOnHub(let botID, let hub, let people):
             return .hubSharing(try await sharingThroughHubs(botID, from: key).share(botID, hub, people))
+        case .activity(let query):
+            return .activity(try hubBots().activity(of: query.botID, after: query.after, for: try user(key)))
+        case .watchActivity:
+            throw LinkError("Activity opens a stream.")
         }
     }
 
@@ -1245,7 +1275,8 @@ import ProductIdentity
                           signsInToBrowsers: browsers != nil, ringsThroughPush: callPusher != nil && bots != nil,
                           callPushExpiresAt: device.callPush?.expiresAt, explainsPauses: bots != nil, mutesGroups: bots != nil,
                           notifiesMentions: bots != nil, groupNotifications: user.flatMap { bots?.groupNotifications(for: $0) },
-                          suspendsBots: bots != nil, stopsBots: bots != nil, hostsGroupMembers: !access.isPersonal && bots != nil)
+                          suspendsBots: bots != nil, stopsBots: bots != nil, hostsGroupMembers: !access.isPersonal && bots != nil,
+                          showsActivity: bots != nil)
     }
 
     /// Desktop settings and explicit server bindings use the same lease implementation.

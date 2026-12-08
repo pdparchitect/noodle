@@ -60,7 +60,8 @@ import XCTest
         XCTAssertThrowsError(try f.hub.bots.activity(of: f.kai.id, after: nil, for: f.grace), "Only its owner sees what it does")
 
         let query = LinkActivityQuery(botID: f.kai.id)
-        XCTAssertEqual(try await ask(.activity(query), from: f.adas, f), .activity(mine))
+        let answered = try await ask(.activity(query), from: f.adas, f)
+        XCTAssertEqual(answered, .activity(mine))
         guard case .failure = try await ask(.activity(query), from: f.graces, f) else {
             return XCTFail("Someone the bot is shared with read its activity")
         }
@@ -126,7 +127,7 @@ import XCTest
     }
 }
 
-/// A device's activity window as the Hub sees it: what was sent down it, until it closes.
+/// A device's activity window as the Hub sees it: everything sent down it, after it closed too.
 private final class WatchingStream: LinkServerStream, @unchecked Sendable {
     let peer: LinkPublicKey
     private let lock = NSLock()
@@ -143,7 +144,7 @@ private final class WatchingStream: LinkServerStream, @unchecked Sendable {
 
     func onFrame(_ handler: @escaping @Sendable (Data) -> Void) {}
     func onClose(_ handler: @escaping @Sendable () -> Void) { lock.withLock { closing.append(handler) } }
-    func send(_ payload: Data) { lock.withLock { if !closed { sent.append(payload) } } }
+    func send(_ payload: Data) { lock.withLock { sent.append(payload) } }
     func close() {
         let handlers = lock.withLock { () -> [@Sendable () -> Void] in
             guard !closed else { return [] }
