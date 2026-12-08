@@ -60,8 +60,11 @@ import XCTest
         XCTAssertThrowsError(try f.hub.bots.activity(of: f.kai.id, after: nil, for: f.grace), "Only its owner sees what it does")
 
         let query = LinkActivityQuery(botID: f.kai.id)
-        let answered = try await ask(.activity(query), from: f.adas, f)
-        XCTAssertEqual(answered, .activity(mine))
+        guard case .activity(let answered) = try await ask(.activity(query), from: f.adas, f) else { return XCTFail("No activity") }
+        // Times travel as seconds, so they come back rounded.
+        XCTAssertEqual(answered.lines.map(\.id), mine.lines.map(\.id))
+        XCTAssertEqual(answered.lines.map(\.detail), mine.lines.map(\.detail))
+        XCTAssertEqual(answered.revision, mine.revision)
         guard case .failure = try await ask(.activity(query), from: f.graces, f) else {
             return XCTFail("Someone the bot is shared with read its activity")
         }
