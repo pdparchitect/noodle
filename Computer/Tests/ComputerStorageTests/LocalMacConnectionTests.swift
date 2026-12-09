@@ -215,6 +215,32 @@ import XCTest
         runtime.close()
         try await helper.value
     }
+    /// A full-screen viewer showed a 1280-wide capture enlarged, too blurred to read.
+    func testTheDesktopIsCapturedForItsLargestViewer() async throws {
+        let desktop = try LocalMacTestDesktop(), log = RequestLog()
+        let helper = Task.detached {
+            while let request = try desktop.read() {
+                log.append(request)
+                try desktop.send(Self.reply(request, displayID: 99))
+            }
+        }
+        let runtime = LocalMacComputer(displayIDs: { [2] }, presentsWindows: false)
+        try await desktop.connect(runtime, protectedDisplays: [2])
+        try await waitUntil { log.streams.count == 1 }
+        XCTAssertNil(log.streams[0].width, "no viewer yet")
+        let large = NSView(), small = NSView()
+        runtime.showDesktop(in: small, pixels: CGSize(width: 800, height: 500))
+        runtime.showDesktop(in: large, pixels: CGSize(width: 3248, height: 1360))
+        try await waitUntil { log.streams.last?.width == 3248 }
+        XCTAssertEqual(log.streams.last?.height, 1360)
+        runtime.showDesktop(in: large, pixels: nil)
+        try await waitUntil { log.streams.last?.width == 800 }
+        runtime.showDesktop(in: small, pixels: nil)
+        try await waitUntil { log.streams.last.map { $0.width == nil && $0.enabled == true } == true }
+        XCTAssertEqual(log.streams.count, 4, "each change asked once")
+        runtime.close()
+        try await helper.value
+    }
     func testLockingTheMacPausesCaptureAndKeepsTheConnection() async throws {
         let desktop = try LocalMacTestDesktop(), log = RequestLog()
         let helper = Task.detached {

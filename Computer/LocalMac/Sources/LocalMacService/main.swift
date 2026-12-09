@@ -71,6 +71,15 @@ private enum Passwords {
         guard status == errSecSuccess else { throw LocalMacError("Cannot store the Local Mac credential (\(status)).") }
         return password
     }
+    /// An existing account's password, as the person gave it; it replaces one saved before.
+    static func store(_ id: UUID, _ password: String) throws {
+        let query = try query(id)
+        let removed = SecItemDelete(query as CFDictionary)
+        guard removed == errSecSuccess || removed == errSecItemNotFound else { throw LocalMacError("Cannot replace the saved account password (\(removed)).") }
+        var item = query; item[kSecValueData as String] = Data(password.utf8)
+        let status = SecItemAdd(item as CFDictionary, nil)
+        guard status == errSecSuccess else { throw LocalMacError("Cannot store the Local Mac credential (\(status)).") }
+    }
     static func remove(_ id: UUID) throws {
         let status = SecItemDelete(try query(id) as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else { throw LocalMacError("Cannot remove the Local Mac credential (\(status)).") }
@@ -154,12 +163,65 @@ private final class Accounts {
         }
         return try resume(account)
     }
+    /// Lends an account the person made. It is checked by its password and never changed: not its password,
+    /// its group or its files, apart from a `workspace` folder for terminals if it has none.
+    func adopt(_ id: UUID, owner: UInt32, name: String, password: String) throws -> LocalMacAccount {
+        if let account = try existing(id, owner: owner) {
+            guard let lent = account.existing, lent.name == name else { throw LocalMacError("This Local Mac uses another account.") }
+            try verify(record(account), password, name: name)
+            try Passwords.store(id, password)
+            return account
+        }
+        guard owner >= 501, (1...255).contains(name.utf8.count) else { throw LocalMacError("Enter the account's name.") }
+        let user: ODRecord
+        do { user = try node.record(withRecordType: kODRecordTypeUsers, name: name, attributes: kODAttributeTypeAllAttributes) }
+        catch { throw LocalMacError("This Mac has no account named \(name).") }
+        func one(_ attribute: String) -> String? { (try? user.values(forAttribute: attribute) as? [String])?.first }
+        // A full name or alias also finds the record; the account is known by its short name only.
+        guard one(kODAttributeTypeRecordName) == name else { throw LocalMacError("Enter the account's short name, as in its home folder.") }
+        guard let userID = one(kODAttributeTypeUniqueID).flatMap(UInt32.init), let guid = one(kODAttributeTypeGUID).flatMap(UUID.init(uuidString:)),
+              let home = one(kODAttributeTypeNFSHomeDirectory) else { throw LocalMacError("macOS did not describe the account \(name).") }
+        let admin = (try? node.record(withRecordType: kODRecordTypeGroups, name: "admin", attributes: kODAttributeTypeAllAttributes))
+            .map { (try? $0.isMemberRecord(user)) != nil } ?? true
+        try LocalMacExistingAccount.check(uid: userID, owner: owner, primaryGroup: one(kODAttributeTypePrimaryGroupID), admin: admin,
+            signedIn: sessions().contains { uid($0) == userID }, usedByOthers: Set(all().map(\.uid)))
+        var info = stat()
+        guard lstat(home, &info) == 0, info.st_mode & S_IFMT == S_IFDIR, info.st_uid == userID else {
+            throw LocalMacError("The account's home folder is missing or belongs to someone else.")
+        }
+        try verify(user, password, name: name)
+        var account = LocalMacAccount(computerID: id, ownerUID: owner, uid: userID, directoryID: guid, display: LocalMacDisplay(),
+                                      existing: LocalMacExistingAccount(name: name, home: home))
+        account.provisioned = true
+        try account.validate(owner: owner)
+        let workspace = home + "/workspace"
+        if lstat(workspace, &info) != 0 {
+            guard errno == ENOENT, mkdir(workspace, 0o700) == 0, chown(workspace, userID, 20) == 0 else {
+                throw LocalMacError("Cannot create the account's workspace folder.")
+            }
+        }
+        try Passwords.store(id, password)
+        guard FileManager.default.createFile(atPath: url(id).path, contents: try JSONEncoder().encode(account),
+                                             attributes: [.posixPermissions: 0o600]) else {
+            try? Passwords.remove(id)
+            throw LocalMacError("Cannot save Local Mac ownership.")
+        }
+        return account
+    }
+    private func verify(_ user: ODRecord, _ password: String, name: String) throws {
+        do { try user.verifyPassword(password) }
+        catch { throw LocalMacError("The password for \(name) is not correct.") }
+    }
     private func resume(_ account: LocalMacAccount) throws -> LocalMacAccount {
         let id = account.computerID, newUID = account.uid
         let exists = getpwnam(account.name) != nil
         if exists {
             let user = try record(account)
             let password = try Passwords.get(id)
+            if let lent = account.existing {
+                do { try user.verifyPassword(password); return account }
+                catch { throw LocalMacError("The password for \(lent.name) has changed. Enter the new one in this computer's settings.") }
+            }
             if account.provisioned { try user.verifyPassword(password); return account }
             guard !sessions().contains(where: { uid($0) == account.uid }) else { throw LocalMacError("Account setup is incomplete but a session is running. Stop it before resuming setup.") }
             do { try user.verifyPassword(password) }
@@ -207,6 +269,12 @@ private final class Accounts {
     }
     func remove(_ account: LocalMacAccount) throws {
         guard !sessions().contains(where: { uid($0) == account.uid }) else { throw LocalMacError("Stop this Local Mac before deleting its account.") }
+        // A lent account stays as it is; only what Noodle Computer kept about it goes.
+        if account.existing != nil {
+            try Passwords.remove(account.computerID)
+            try FileManager.default.removeItem(at: url(account.computerID))
+            return
+        }
         let user: ODRecord?
         if getpwnam(account.name) != nil { user = try record(account) }
         else {
@@ -350,7 +418,7 @@ private final class Service: NSObject, NSXPCListenerDelegate {
     }
     private func releaseOrphans() {
         guard !restarting else { return }
-        let owned = accounts.all()
+        let owned = LocalMacOrphanSweep.signsOut(accounts.all())
         let live = Set(sessions().compactMap(uid))
         let signedIn = Set(owned.filter { live.contains($0.uid) }.map(\.computerID))
         let helpers = desktopHelperUIDs()
@@ -603,6 +671,16 @@ private final class Client: NSObject, LocalMacLifecycle {
                 guard display.count < 1024 else { throw LocalMacError("Invalid display configuration.") }
                 let config = try JSONDecoder().decode(LocalMacDisplay.self, from: display)
                 let account = try self.service.accounts.prepare(id, owner: self.owner, display: config)
+                reply(try JSONEncoder().encode(account), nil)
+            } catch { reply(nil, error.localizedDescription) }
+        }
+    }
+    func adopt(_ id: UUID, name: String, password: String, reply: @escaping (Data?, String?) -> Void) {
+        service.queue.async {
+            do {
+                try self.service.requireAvailable()
+                guard name.utf8.count <= 255, !password.isEmpty, password.utf8.count <= 1024 else { throw LocalMacError("Enter the account's name and password.") }
+                let account = try self.service.accounts.adopt(id, owner: self.owner, name: name, password: password)
                 reply(try JSONEncoder().encode(account), nil)
             } catch { reply(nil, error.localizedDescription) }
         }

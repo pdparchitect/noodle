@@ -36,7 +36,7 @@ protocol ComputerKindBehavior {
     /// What the provider offers its clients for a computer of this kind; nil when it is not served.
     var clientService: ComputerClientService? { get }
     /// What deleting a computer of this kind is called and does, for its confirmation.
-    func deletion(of name: String) -> (title: String, action: String, message: String)
+    func deletion(of computer: Computer) -> (title: String, action: String, message: String)
     /// What its window says while there is nothing to show, before it starts or while it connects.
     func idleMessage(for computer: Computer, phase: ComputerPhase) -> String
 }
@@ -68,8 +68,8 @@ extension ComputerKindBehavior {
 
     var clientService: ComputerClientService? { nil }
 
-    func deletion(of name: String) -> (title: String, action: String, message: String) {
-        ("Move \(name) to Trash?", "Move to Trash", "The computer and its disks will be moved to the Trash.")
+    func deletion(of computer: Computer) -> (title: String, action: String, message: String) {
+        ("Move \(computer.name) to Trash?", "Move to Trash", "The computer and its disks will be moved to the Trash.")
     }
 
     func idleMessage(for computer: Computer, phase: ComputerPhase) -> String { Self.desktopIdleMessage(phase) }
@@ -95,9 +95,9 @@ extension ComputerKind {
 
 /// What deleting a computer is called and does, which depends on its kind.
 public enum ComputerDeletion {
-    public static func title(_ computer: Computer) -> String { computer.kind.behavior.deletion(of: computer.name).title }
-    public static func action(_ computer: Computer) -> String { computer.kind.behavior.deletion(of: computer.name).action }
-    public static func message(_ computer: Computer) -> String { computer.kind.behavior.deletion(of: computer.name).message }
+    public static func title(_ computer: Computer) -> String { computer.kind.behavior.deletion(of: computer).title }
+    public static func action(_ computer: Computer) -> String { computer.kind.behavior.deletion(of: computer).action }
+    public static func message(_ computer: Computer) -> String { computer.kind.behavior.deletion(of: computer).message }
 }
 
 /// What a running computer's window shows under Terminal and Files, from `ComputerRuntime.surface(in:)`. The

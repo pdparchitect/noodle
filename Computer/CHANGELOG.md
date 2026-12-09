@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- A Local Mac can sign into a standard account you already have: choose Existing Account and enter its name and password. Noodle Computer never changes that account, and removing the Local Mac leaves it and its files on your Mac.
+
+### Fixed
+
+- A Local Mac's desktop is sharp in a large or full-screen window. It is shown at up to the display's own resolution instead of a 1280-wide picture enlarged, and without black bars above and below.
+
 ## [0.37.2] - 2026-12-05
 
 ### Fixed

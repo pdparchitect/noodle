@@ -260,7 +260,9 @@ public enum ComputerDisplayMode: String {
     public var imageCache: URL { cache }
 
     /// `selects` false for computers agents and the Hub make: the person stays where they are.
-    public func create(_ requested: Computer, source: URL?, sshSecret: SSHSecret? = nil, selects: Bool = true) async -> Bool {
+    /// `localMacPassword` is the password of the existing account a Local Mac signs into, which the service checks and keeps.
+    public func create(_ requested: Computer, source: URL?, sshSecret: SSHSecret? = nil, localMacPassword: String? = nil,
+                       selects: Bool = true) async -> Bool {
         guard !storageCleaning, creationTask == nil else { return false }
         creationID = requested.id
         creationName = requested.name
@@ -269,7 +271,9 @@ public enum ComputerDisplayMode: String {
         creationCancelling = false
         error = nil
         setCreationStage("Preparing computer…")
-        let task = Task { await self.performCreation(requested, source: source, sshSecret: sshSecret, selects: selects) }
+        let task = Task {
+            await self.performCreation(requested, source: source, sshSecret: sshSecret, localMacPassword: localMacPassword, selects: selects)
+        }
         creationTask = task
         defer { creationTask = nil }
         return await withTaskCancellationHandler {
@@ -292,7 +296,8 @@ public enum ComputerDisplayMode: String {
         creationLastActivity = .now
     }
 
-    private func performCreation(_ requested: Computer, source: URL?, sshSecret: SSHSecret?, selects: Bool) async -> Bool {
+    private func performCreation(_ requested: Computer, source: URL?, sshSecret: SSHSecret?, localMacPassword: String?,
+                                 selects: Bool) async -> Bool {
         var computer = requested
         let directory = library.stagingDirectory(for: computer.id)
         let access = source?.startAccessingSecurityScopedResource() ?? false
@@ -331,6 +336,13 @@ public enum ComputerDisplayMode: String {
             } else if computer.kind == .localMac {
                 // Creating a library entry does not install services or mutate
                 // accounts. Start resumes the separately approved setup.
+                if let account = computer.localMacAccount {
+                    // An existing account is checked by its password now, so a wrong one is said here.
+                    setCreationStage("Checking \(account)…")
+                    try await LocalMacSetup.check(retryAction: "Create")
+                    try await LocalMacSetup.adopt(computer.id, name: account, password: localMacPassword ?? "")
+                    computer.localMacSetupRequested = true
+                }
                 computer.installationComplete = true
             } else if computer.kind == .container {
                 guard FileManager.default.fileExists(atPath: kernel.path) else {
@@ -471,6 +483,11 @@ public enum ComputerDisplayMode: String {
             creationWasCancelled = Task.isCancelled || error is CancellationError
             self.error = creationWasCancelled ? nil : error.localizedDescription
             if computer.kind == .ssh { sshSecrets.delete(computer.id) }
+            // Forgets an existing account lent above; it never deletes it.
+            if computer.localMacAccount != nil, computer.localMacSetupRequested == true {
+                let id = computer.id
+                Task { try? await LocalMacSetup.stop(id, deleting: true) }
+            }
             // Only this operation's uncommitted UUID staging directory is removed.
             try? FileManager.default.removeItem(at: directory)
             return false

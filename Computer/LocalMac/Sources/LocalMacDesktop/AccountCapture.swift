@@ -14,15 +14,24 @@ import ScreenCaptureKit
     private(set) var displayID: UInt32?
     private(set) var bounds = CGRect.zero
     private(set) var error: String?
+    /// The frames' size, which input positions are mapped through.
+    private(set) var frameSize = LocalMacDisplay()
     private var protectedIDs: [UInt32] = []
     private var stream: SCStream?
+    private var configuration: SCStreamConfiguration?
+    private var points = CGSize.zero
+    private var nativeScale: CGFloat = 1
+    /// The largest open viewer's size in pixels; nil when none is open.
+    private var wanted: CGSize?
     private var starting: UUID?
     private let log = ProductLog(.computer, .display)
 
     init(session: LocalMacSession, output: Output) { self.session = session; self.output = output }
 
-    func start(protectedDisplayIDs: [UInt32]) async {
-        guard stream == nil, starting == nil else { return }
+    func start(protectedDisplayIDs: [UInt32], wanted: CGSize?) async {
+        self.wanted = wanted
+        if stream != nil { await resize(); return }
+        guard starting == nil else { return }
         let attempt = UUID(); starting = attempt
         defer { if starting == attempt { starting = nil; onChange?() } }
         var retries = 0
@@ -66,24 +75,39 @@ import ScreenCaptureKit
         displayID = display.displayID; bounds = display.frame; protectedIDs = protectedDisplayIDs
         let filter = SCContentFilter(display: display, excludingWindows: [])
         let config = SCStreamConfiguration()
-        config.width = session.account.display.width; config.height = session.account.display.height
+        points = display.frame.size; nativeScale = CGFloat(filter.pointPixelScale)
+        frameSize = LocalMacCapturePolicy.desktopSize(points: points, nativeScale: nativeScale, wanted: wanted)
+        config.width = frameSize.width; config.height = frameSize.height
         config.scalesToFit = true; config.preservesAspectRatio = true
         config.pixelFormat = kCVPixelFormatType_32BGRA; config.colorSpaceName = CGColorSpace.sRGB
         config.minimumFrameInterval = CMTime(value: 1, timescale: 60)
         config.queueDepth = 3; config.capturesAudio = false; config.showsCursor = true
         let created = SCStream(filter: filter, configuration: config, delegate: self)
         try created.addStreamOutput(self, type: .screen, sampleHandlerQueue: .main)
-        stream = created
+        stream = created; configuration = config
         try await created.startCapture()
         guard starting == attempt, stream === created else { try? await created.stopCapture(); return }
         error = nil
         log.info("Capture started: desktop \(display.width) × \(display.height), output \(config.width) × \(config.height)")
+        // A viewer may have changed size while the stream was starting.
+        await resize()
+    }
+    /// Follows the largest viewer on the running stream, without restarting it.
+    private func resize() async {
+        guard let stream, let configuration else { return }
+        let size = LocalMacCapturePolicy.desktopSize(points: points, nativeScale: nativeScale, wanted: wanted)
+        guard size != frameSize else { return }
+        configuration.width = size.width; configuration.height = size.height
+        do {
+            try await stream.updateConfiguration(configuration)
+            if self.stream === stream { frameSize = size }
+        } catch { log.error("Capture size unchanged: \(error.localizedDescription)") }
     }
 
     func stop() async {
         starting = nil
         let previous = stream
-        stream = nil; output.endFrames(stream: nil); displayID = nil; bounds = .zero; protectedIDs = []
+        stream = nil; configuration = nil; output.endFrames(stream: nil); displayID = nil; bounds = .zero; protectedIDs = []
         if let previous { try? await previous.stopCapture() }
         error = nil; onChange?()
     }
