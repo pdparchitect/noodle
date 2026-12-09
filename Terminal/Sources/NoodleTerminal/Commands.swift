@@ -108,6 +108,10 @@ extension App {
                     isAvailable: { [unowned self] in ownedBot.map { $0.bot.phase == .failed || $0.bot.pause?.kickable == true } ?? false }) {
                 [unowned self] _ in kick()
             },
+            Command(name: "activity", summary: "Show what the bot is doing on its Hub",
+                    isAvailable: { [unowned self] in ownedBot.map { $0.bot.showsActivity(on: $0.row.chats.pairing.status) } ?? false }) {
+                [unowned self] _ in showActivity()
+            },
             Command(name: "delete", summary: "Delete it from the Hub for all your devices", isAvailable: ownThread) { [unowned self] _ in delete() },
             Command(name: "join", argument: "link", summary: "Join a Hub with an invitation link or code", fills: true) { [unowned self] in join($0) },
             Command(name: "hub", summary: "Your Hubs: whether they're connected, how groups notify you, leaving",
@@ -147,6 +151,7 @@ extension App {
         case "share": "Only your own bots can be shared, where your plan allows it."
         case "organize": "Only a ready bot can organize."
         case "kick": "Only a bot that stopped or waits for a kick can be kicked."
+        case "activity": "Only your own bots show their activity, on a Hub that offers it."
         case "pair": "Your Hub doesn't let you pair devices."
         case "user": "Only a Hub's admins manage its users."
         default: "Only your own bots and groups can be changed."
