@@ -412,7 +412,7 @@ struct RootView: View {
         }
         // The export-bots link, also when it opened Noodle before this window was up.
         .task(id: store.exportBotsRequests) {
-            if store.exportBotsRequests > 0 { openWindow(id: "export-bots") }
+            if store.takeExportBotsRequest() { openWindow(id: "export-bots") }
         }
         .task(id: store.storageReady) {
             guard store.storageReady else { return }

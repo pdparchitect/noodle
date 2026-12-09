@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Fixed
+
+- Closing Export Bots and then the main window no longer brings Export Bots back when the main window opens again.
+
 ## [0.105.1] - 2026-12-08
 
 ### Changed

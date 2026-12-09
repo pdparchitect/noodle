@@ -1401,14 +1401,23 @@ final class NoodleStore {
         agents[index].statusSetAt = saved.statusSetAt
     }
 
-    /// Asks for the Export Bots window, as the `export-bots` link does.
+    /// Asks for the Export Bots window, as the `export-bots` link does, until a main window takes the request.
     private(set) var exportBotsRequests = 0
+    private var exportBotsRequestsTaken = 0
 
     /// Whether `url` is the link that opens Export Bots; opening it shows the window.
     @discardableResult
     func openExportLink(_ url: URL) -> Bool {
         guard url.host == Self.exportBotsHost else { return false }
         exportBotsRequests += 1
+        return true
+    }
+
+    /// Whether Export Bots was asked for and not yet opened. Taken once: a main window opened after the export
+    /// window was closed brought it back, as it saw the old request again.
+    func takeExportBotsRequest() -> Bool {
+        guard exportBotsRequestsTaken < exportBotsRequests else { return false }
+        exportBotsRequestsTaken = exportBotsRequests
         return true
     }
     static let exportBotsHost = "export-bots"

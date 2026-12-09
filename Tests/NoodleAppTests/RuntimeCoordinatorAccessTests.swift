@@ -225,3 +225,17 @@ import XCTest
         XCTAssertEqual(f.factory.processes.last?.configuration.modelIdentifier, "replacement-model")
     }
 }
+
+@MainActor final class ExportBotsRequestTests: XCTestCase {
+    /// The export-bots link opens the window once: a main window opened later, after the window was closed, finds
+    /// nothing left to open.
+    func testTheExportLinkOpensTheWindowOnce() throws {
+        let fixture = try StoreFixture()
+        defer { fixture.cleanUp() }
+        let store = fixture.store
+        XCTAssertFalse(store.takeExportBotsRequest(), "Nothing asked for yet")
+        XCTAssertTrue(store.openExportLink(URL(string: "noodle://\(NoodleStore.exportBotsHost)")!))
+        XCTAssertTrue(store.takeExportBotsRequest(), "The first main window opens it")
+        XCTAssertFalse(store.takeExportBotsRequest(), "A main window opened later does not open it again")
+    }
+}
