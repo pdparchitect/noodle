@@ -209,6 +209,18 @@ import NoodleCore
         XCTAssertEqual(AgentPickerItem.visible([lawyer, legal, coder], filter: "marco").map(\.title), ["Legal"])
     }
 
+    /// Edit Bot keeps a bot's description with the bot, not with its conversation.
+    func testPickerFindsABotByTheDescriptionItWasGiven() throws {
+        let f = try StoreFixture()
+        addTeardownBlock { @MainActor in f.cleanUp() }
+        XCTAssertTrue(f.store.updateAgent(f.a, name: f.a.displayName, harnessIdentifier: HarnessProvider.codex.rawValue,
+            modelIdentifier: nil, reasoningEffort: nil, avatarSymbolName: nil, avatarColorIndex: 0, avatarImageData: nil,
+            publicDescription: "Head of contracts", backstory: "Backstory"), f.store.errorMessage ?? "")
+        let items = AgentPickerItem.items(in: f.store, floating: [])
+        XCTAssertEqual(items.first { $0.id == f.directA.id }?.about, "Head of contracts")
+        XCTAssertEqual(AgentPickerItem.visible(items, filter: "contracts").map(\.id), [f.directA.id])
+    }
+
     func testPickerCallsOrRecordsInThePickedConversationWithTheirShortcuts() throws {
         let bindings = KeyboardBindings(defaults: defaults())
         let panel = AgentPickerController.shared.makePanel()
