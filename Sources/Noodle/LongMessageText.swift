@@ -13,6 +13,7 @@ struct MessageText: View {
     /// How the bubble restyles each block's text, as the accent bubble underlines its links.
     var restyle: (AttributedString) -> AttributedString = { $0 }
     @State private var showingReader = false
+    @Environment(\.colorScheme) private var colorScheme
 
     init(message: ChatMessage) {
         self.init(message: message, text: MessageMarkdownCache.shared.render(message), source: message.body)
@@ -33,6 +34,10 @@ struct MessageText: View {
             let blocks = MessageBlocksView(blocks: MessageMarkdownCache.shared.blocks(source).map { restyled($0) }, message: message,
                                            size: 12.5, lineSpacing: 2, spacing: 6)
                 .textSelection(.enabled)
+                // Drawn again when the Mac changes between light and dark: the text kept the colours it was first
+                // drawn in, white on a light window. Only the text, not the transcript's rows, whose new identity
+                // made the transcript lay out afresh and could leave its end showing no rows.
+                .id(colorScheme)
             if isLong {
                 blocks
                     .frame(maxHeight: Self.foldedHeight, alignment: .top)
