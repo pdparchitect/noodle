@@ -77,7 +77,8 @@ import XCTest
         let ids = { (search: String) in AttachmentForwarding.targets(in: f.store, from: f.directA.id, search: search).map(\.id) }
         XCTAssertEqual(Set(ids("")), [f.directB.id, group.id])
         XCTAssertEqual(ids(" proj "), [group.id])
-        XCTAssertEqual(ids("grace"), [f.directB.id])
+        // As the sidebar's search: Grace is found, and the group she is in.
+        XCTAssertEqual(Set(ids("grace")), [f.directB.id, group.id])
         XCTAssertEqual(ids("Nobody"), [])
         // An archived bot takes no messages; the group still has Ada.
         XCTAssertTrue(f.store.setArchived(true, agentID: f.b.id))

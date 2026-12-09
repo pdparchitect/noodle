@@ -238,6 +238,8 @@ final class RestrictedAgentSandboxTests: XCTestCase {
         let priming = Process()
         priming.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
         priming.arguments = ["-c", "pass"]
+        // With the probe's environment: xcrun keys its cache by SDKROOT, which a test run may set.
+        priming.environment = ["PATH": "/usr/bin:/bin"]
         try priming.run(); priming.waitUntilExit()
         guard FileManager.default.fileExists(atPath: cache) else { throw XCTSkip("xcrun keeps no cache here") }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
