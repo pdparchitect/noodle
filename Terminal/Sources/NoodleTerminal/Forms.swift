@@ -394,6 +394,24 @@ extension App {
         }
     }
 
+    /// Lists what the bot does on its Hub, newest first, and follows it while the list is open. Return copies a line;
+    /// closing the list stops following.
+    func showActivity() {
+        guard let (row, bot) = ownedBot else { return }
+        let activity = HubBotActivity()
+        let following = Task { await row.chats.pairing.followActivity(of: bot.id) { activity.take($0) } }
+        Task {
+            defer { following.cancel() }
+            while case .chose(let item) = await pick(Picker(title: "\(bot.draft.name)'s activity", verb: "copies", items: {
+                activityRows(activity.lines).map { Picker.Item(id: $0.id.uuidString, label: $0.title, detail: $0.detail) }
+            })) {
+                guard let line = activity.lines.first(where: { $0.id.uuidString == item.id }) else { continue }
+                Desktop.copy(line.text, through: console)
+                tell("Copied.")
+            }
+        }
+    }
+
     func delete() {
         guard let row else { return }
         let chats = row.chats, name = row.thread.name

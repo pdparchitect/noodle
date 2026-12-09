@@ -99,7 +99,9 @@ Right-click a bot in the sidebar or its avatar in a conversation and choose
 **Show Activity**. Each bot has one floating log window showing its runtime
 status, tool activity, and output across direct and group conversations.
 For a bot of yours kept on a Noodle Hub, the window shows what it does there;
-nobody you share it with sees its activity.
+nobody you share it with sees its activity. Noodle Mobile shows it too: touch and
+hold the bot in the list and choose **Show Activity**, or tap **Activity** in its
+profile in a group. In Noodle Terminal, type `/activity` in its conversation.
 Drag the header to move it, resize it from its edges, and close it with the close control, **Esc**, or **⌘W**.
 
 Scroll up or select text to pause automatic following. Right-click the log for

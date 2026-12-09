@@ -373,3 +373,15 @@ public func dayLine(_ name: String, width: Int) -> String {
     let rule = String(repeating: "─", count: max(1, (width - 2 - columns(of: label)) / 2))
     return (" " + rule).styled(.faint) + label.styled(.dim) + rule.styled(.faint)
 }
+
+// MARK: Activity
+
+/// A bot's activity as a list shows it: newest first, so the list keeps up as lines come, each line's title beside its
+/// time and any output under it, on one line.
+public func activityRows(_ lines: [HubActivityLine]) -> [(id: UUID, title: String, detail: String)] {
+    lines.reversed().map { line in
+        let time = line.date.formatted(.dateTime.hour().minute().second())
+        let output = line.detail.split(whereSeparator: \.isNewline).joined(separator: " ")
+        return (line.id, line.title, output.isEmpty ? time : "\(time) · \(output)")
+    }
+}

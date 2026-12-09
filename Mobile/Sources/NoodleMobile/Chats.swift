@@ -574,6 +574,9 @@ final class ChatsCacheFile: @unchecked Sendable {
         stopsBots && bot.owner == nil && phase == .working
     }
 
+    /// Whether the menu and profile offer Show Activity for the bot: one of the person's own, on a Hub that shows it.
+    func showsActivity(of bot: LinkBot) -> Bool { bot.showsActivity(on: pairing.status) }
+
     /// Ends the turn the bot is working on, on the Hub. It says so in the bot's conversation.
     func stop(_ bot: LinkBot) async throws {
         guard case .done = try await pairing.request(.stop(botID: bot.id)) else {
@@ -2040,6 +2043,8 @@ struct AgentsView: View {
     /// Whether the search field has the keyboard, as Search Conversations gives it.
     @FocusState private var searchFocused: Bool
     @State private var editing: Row?
+    /// The bot whose activity is open from its menu.
+    @State private var showingActivity: Row?
     /// Where the system's vertical bar is, as on the iPhone Duo's cover screen; nil without one.
     @State private var verticalBar: HorizontalEdge?
 
@@ -2515,6 +2520,9 @@ struct AgentsView: View {
                     .formSheetSizing()
             }
             .sheet(item: $editing) { row in ThreadEditor(chats: row.chats, thread: row.thread).formSheetSizing() }
+            .sheet(item: $showingActivity) { row in
+                if let bot = row.thread.bot { BotActivityScreen(chats: row.chats, bot: bot).formSheetSizing() }
+            }
     }
 
     /// All, a space for each joined Hub with its bots and groups alone and the pins it keeps, then the spaces the person made.
@@ -2742,6 +2750,9 @@ struct AgentsView: View {
             Button { editing = row } label: { Label(row.thread.group == nil ? "Edit Bot…" : "Edit Group…", systemImage: "pencil") }
             if let bot = row.thread.bot, row.chats.canStop(bot) {
                 Button { stop(bot, row) } label: { Label("Stop", systemImage: "stop.circle") }
+            }
+            if let bot = row.thread.bot, row.chats.showsActivity(of: bot) {
+                Button { showingActivity = row } label: { Label("Show Activity", systemImage: "list.bullet.rectangle") }
             }
             if let bot = row.thread.bot, row.chats.suspendsBots {
                 if row.chats.isSuspended(bot) {
@@ -3589,6 +3600,7 @@ struct ChatView: View {
     @State private var profile: LinkBot?
     @State private var profileChoice: (action: AgentProfile.Action, bot: LinkBot)?
     @State private var editingBot: LinkBot?
+    @State private var showingActivity: LinkBot?
     @Environment(\.openThread) private var openThread
     @Environment(\.dismiss) private var dismiss
 
@@ -3778,12 +3790,14 @@ struct ChatView: View {
         .sheet(item: $profile, onDismiss: finishProfileChoice) { bot in
             AgentProfile(bot: bot, actions: AgentProfile.actions(for: bot, canOpen: openThread != nil,
                                                                 inCall: chats.calls.call?.threadID == bot.id,
-                                                                canCallNow: chats.canCallNow(chats.agent(bot.id) ?? bot))) { action in
+                                                                canCallNow: chats.canCallNow(chats.agent(bot.id) ?? bot),
+                                                                showsActivity: chats.showsActivity(of: bot))) { action in
                 profileChoice = (action, bot)
                 profile = nil
             }
         }
         .sheet(item: $editingBot) { ThreadEditor(chats: chats, thread: .bot($0)).formSheetSizing() }
+        .sheet(item: $showingActivity) { BotActivityScreen(chats: chats, bot: $0).formSheetSizing() }
         .environment(\.showAgent) { profile = $0 }
         .photosPicker(isPresented: $pickingPhotos, selection: $photos, maxSelectionCount: 10,
                       matching: .any(of: [.images, .videos]))
@@ -3865,6 +3879,7 @@ struct ChatView: View {
             // The call's bar is in its conversation, so show it, as on the Mac.
             openThread?.open(chats, bot.id)
         case .edit: editingBot = bot
+        case .activity: showingActivity = bot
         }
     }
 
@@ -4208,18 +4223,19 @@ enum MessageFolding {
 
 /// A bot's profile, from its picture in a group, with what the Mac's offers there that the phone does.
 struct AgentProfile: View {
-    enum Action: Hashable { case reply, message, call, edit }
+    enum Action: Hashable { case reply, message, call, edit, activity }
     let bot: LinkBot
     let actions: [Action]
     let choose: (Action) -> Void
 
     /// Its conversation and a call need somewhere to open them; a bot someone shared is only talked with, and one
-    /// not running now is not called.
-    static func actions(for bot: LinkBot, canOpen: Bool, inCall: Bool, canCallNow: Bool) -> [Action] {
+    /// not running now is not called. Its activity shows for its owner, on a Hub that shows it.
+    static func actions(for bot: LinkBot, canOpen: Bool, inCall: Bool, canCallNow: Bool, showsActivity: Bool = false) -> [Action] {
         var actions: [Action] = [.reply]
         if canOpen { actions.append(.message) }
         if canOpen, bot.canCall, canCallNow, !inCall { actions.append(.call) }
         if bot.owner == nil { actions.append(.edit) }
+        if bot.owner == nil, showsActivity { actions.append(.activity) }
         return actions
     }
 
@@ -4258,6 +4274,7 @@ struct AgentProfile: View {
                     case .message: ("Message", "bubble.left", "Direct Message")
                     case .call: ("Call", "phone", "Call \(bot.draft.name)")
                     case .edit: ("Edit", "pencil", "Edit Bot")
+                    case .activity: ("Activity", "list.bullet.rectangle", "Show Activity")
                     }
                     Button { choose(action) } label: {
                         VStack(spacing: 6) {
