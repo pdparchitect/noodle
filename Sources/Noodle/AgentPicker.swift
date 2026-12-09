@@ -28,7 +28,8 @@ struct AgentPickerItem: Identifiable, Equatable {
     @MainActor static func items(in store: NoodleStore, floating: Set<UUID>) -> [Self] {
         store.conversations.filter { !store.isArchived($0) }.map {
             Self(id: $0.id, title: store.title(for: $0), lastActivity: $0.updatedAt, isFloating: floating.contains($0.id),
-                hasUnread: store.hasUnreadMessages(in: $0), isGroup: $0.kind == .group, about: $0.publicDescription ?? "",
+                hasUnread: store.hasUnreadMessages(in: $0), isGroup: $0.kind == .group,
+                about: store.publicDescription(for: $0),
                 members: $0.kind == .group ? store.participants(for: $0).map(\.displayName) : [])
         }
     }
@@ -474,6 +475,7 @@ private struct AgentPickerView: View {
             HStack(spacing: 8) {
                 TextField("Search", text: $model.filter)
                     .textFieldStyle(.plain)
+                    .autocorrectionDisabled()
                     .font(.system(size: 18))
                     .focused($filterFocused)
                 if let context = model.context {

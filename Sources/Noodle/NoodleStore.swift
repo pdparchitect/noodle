@@ -772,7 +772,7 @@ final class NoodleStore {
         let byID = Dictionary(uniqueKeysWithValues: listed.map { ($0.id, $0) })
         let sections = search.sections(listed.map { conversation in
             ConversationSearch.Candidate(id: conversation.id, isGroup: conversation.kind == .group, name: title(for: conversation),
-                about: conversation.publicDescription ?? "",
+                about: publicDescription(for: conversation),
                 members: conversation.kind == .group ? participants(for: conversation).map(\.displayName) : [])
         })
         var result = SidebarSearch(bots: sections.bots.compactMap { byID[$0] }, groups: sections.groups.compactMap { byID[$0] })
@@ -3031,6 +3031,15 @@ final class NoodleStore {
 
     func title(for conversation: BotConversation) -> String {
         conversation.title(among: agents)
+    }
+
+    /// What a bot or group is about, as searches find it: a bot's description lives with the bot, where Edit Bot and
+    /// the Hub save it, and a group's with the group.
+    func publicDescription(for conversation: BotConversation) -> String {
+        if conversation.kind == .direct, let about = participants(for: conversation).first?.publicDescription {
+            return about
+        }
+        return conversation.publicDescription ?? ""
     }
 
     /// What was last said, by the person or a bot; the app's own notices, such as a bot being back on its first

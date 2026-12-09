@@ -9,6 +9,7 @@ All notable changes to Noodle are documented here, following
 ### Fixed
 
 - Closing Export Bots and then the main window no longer brings Export Bots back when the main window opens again.
+- The quick launcher and the sidebar search now find a bot by its description, and the launcher no longer autocorrects the search.
 
 ## [0.105.1] - 2026-12-08
 
