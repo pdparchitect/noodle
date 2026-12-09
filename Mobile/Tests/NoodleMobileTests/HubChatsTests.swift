@@ -2731,6 +2731,19 @@ private actor RecordedSubscriptions: PushSubscriptions {
         #expect(AgentProfile.replying(to: "Scout", draft: "what do you think?") == "Scout, what do you think?")
     }
 
+    /// Show Activity is in the profile of the person's own bots alone, on a Hub that shows activity.
+    @Test func groupBotProfileOffersActivityForYourOwnBots() {
+        let draft = LinkBotDraft(name: "Scout", provider: "claude")
+        let own = LinkBot(id: UUID(), conversationID: UUID(), draft: draft, createdAt: Date())
+        let shared = LinkBot(id: UUID(), conversationID: UUID(), draft: draft, createdAt: Date(), owner: "Ada")
+
+        #expect(AgentProfile.actions(for: own, canOpen: true, inCall: false, canCallNow: false, showsActivity: true)
+            == [.reply, .message, .edit, .activity])
+        #expect(AgentProfile.actions(for: own, canOpen: true, inCall: false, canCallNow: false, showsActivity: false)
+            == [.reply, .message, .edit])
+        #expect(AgentProfile.actions(for: shared, canOpen: true, inCall: false, canCallNow: false, showsActivity: true) == [.reply, .message])
+    }
+
     /// Opening a bot's conversation from a group goes on top of it, or back to it when it is already open beneath.
     @Test func openingAConversationFromAGroupStacksOrGoesBack() {
         let (direct, group) = (ChatLink(hub: "Home", thread: UUID()), ChatLink(hub: "Home", thread: UUID()))
