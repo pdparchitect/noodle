@@ -57,7 +57,7 @@ where all three agree:
   repositories and public members.
 - **The person's role is the last limit.** The sign-in acts as the person who
   enters the code, and never gets more than they have. See
-  [Roles for a review](#roles-for-a-review).
+  [Roles each tool needs](#roles-each-tool-needs).
 
 About signing in:
 
@@ -110,9 +110,8 @@ If you are not an owner, either:
   Client ID.
 
 If you already registered an App under your own account, transfer it to the
-organisation from the App's **Advanced** settings, or change **Where can this
-GitHub App be installed?** to **Any account** and request the install on the
-organisation. Either way an owner has to install it. Once it is installed, run
+organisation from the App's **Advanced** settings; an owner of the organisation
+accepts the transfer and installs it. Once it is installed, run
 check-access again; you need not connect again.
 
 ## The three Apps' permissions
@@ -179,30 +178,61 @@ Keep the three Apps apart. Containment's App can write, so giving Detection or
 Audit its permissions would let a read-only tool change the organisation; and
 Audit's App can read code, which an investigation's tool does not need.
 
-## Roles for a review
+## Roles each tool needs
 
-The person who signs in needs a role that reaches what each tool reads.
+Each tool can do no more than the person who signs in can. GitHub offers two
+roles that matter here: **security manager**, which reads every repository,
+its alerts and its security settings without changing anything, and
+**owner**, which can do everything. GitHub has no read-only role for the
+organisation's own settings; on Enterprise Cloud an owner can make a custom
+organisation role from GitHub's fine-grained permissions, which covers some of
+them. **check-access** says who signed in, their role, and which reads or
+actions their role leaves out.
 
-- **Security manager**, a role GitHub offers every organisation: read access
-  to every repository, so its code, workflow runs and checks, and every
-  secret scanning, code scanning and Dependabot alert and each repository's
-  security settings. It is enough for GitHub Detection's alerts and most of
-  GitHub Audit's review of repositories.
-- **Organisation owner**: everything else Audit reads, the organisation's
-  settings, members without two-factor authentication, installed Apps,
-  webhooks, fine-grained tokens, Actions settings and runners, SAML
-  authorizations, and Detection's audit log. GitHub has no read-only role for
-  these. On Enterprise Cloud an owner can make a custom organisation role
-  from GitHub's fine-grained permissions, which covers some of them.
-- **Deploy keys** need admin on each repository. The **All-repository admin**
-  role gives it, but it can also change every repository, which a review does
-  not need; leave deploy keys to an owner instead.
-- **Containment** acts, and almost everything it does needs an owner.
+**GitHub Detection**: a security manager, or an owner for the audit log.
 
-A common split: a security manager connects GitHub Audit for day-to-day
-reviews, and an owner runs the owner-only reads when they are needed.
+| Read | Who can |
+| --- | --- |
+| `audit-log` | an owner, on Enterprise Cloud |
+| `security-alerts` | an owner or security manager |
+| `people`, `teams` | any member |
 
-## Plans and roles
+**GitHub Audit**: a security manager for reviewing repositories; an owner for
+reviewing the organisation's settings.
+
+| Read | Who can |
+| --- | --- |
+| `repositories`, `workflow-runs`, `workflow-run`, `commit-checks`, cloning code | anyone who can read the repository; a security manager reads every one |
+| `security-alerts`, code security configurations in `org-settings` | an owner or security manager |
+| `repo-security` | an owner, a security manager or the repository's admin; any member sees branch rules |
+| `deploy-keys` | an owner or the repository's admin |
+| `org-settings`, `members-without-2fa`, `app-installations`, `webhooks`, `fine-grained-tokens`, `actions-settings` | an owner |
+| `credential-authorizations` | an owner, on Enterprise Cloud with SAML single sign-on |
+| `people`, `teams` | any member |
+
+Deploy keys need admin on each repository. The **All-repository admin** role
+gives it, but it can also change every repository, which a review does not
+need; leave deploy keys to an owner instead.
+
+**GitHub Containment**: an owner. A repository's admin can contain one
+repository, and someone who can write to it can cancel its runs.
+
+| Action | Who can |
+| --- | --- |
+| `remove-member`, `reinstate-member`, `remove-outside-collaborator`, `restore-collaborator`, `cancel-invitation` | an owner |
+| `block-user`, `unblock-user`, `demote-owner`, `restore-owner` | an owner |
+| `revoke-fine-grained-token`, `revoke-sso-credential`, `disable-webhook`, `enable-webhook` | an owner |
+| `disable-actions`, `enable-actions` for the whole organisation | an owner |
+| `disable-actions`, `enable-actions` for one repository, `delete-deploy-key`, `restore-deploy-key` | an owner or the repository's admin |
+| `remove-from-team`, `restore-team-membership` | an owner or the team's maintainer |
+| `cancel-workflow-run` | anyone who can write to the repository |
+| `report-leaked-token` | anyone: it is sent without signing in |
+
+A common split: a security manager connects GitHub Detection and GitHub Audit
+for day-to-day work, and an owner connects GitHub Containment and runs Audit's
+owner-only reads when they are needed.
+
+## Plans
 
 | What | Needs |
 | --- | --- |
@@ -211,9 +241,6 @@ reviews, and an owner runs the owner-only reads when they are needed.
 | Secret scanning and push protection on private repositories | GitHub's paid **Secret Protection** (Team or Enterprise Cloud) |
 | Code scanning on private repositories | GitHub's paid **Code Security** (Team or Enterprise Cloud) |
 | Branch rules on private repositories | Team or Enterprise Cloud |
-| Security alerts | an owner or security manager |
-| Organisation settings, two-factor filters, App installations, webhooks, tokens, Actions settings | an owner |
-| Everything Containment does | an owner (a team maintainer can take people off their own team) |
 
 Everything else works on every plan.
 
