@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import XCTest
 import NoodleCore
 @testable import Noodle
@@ -87,6 +88,18 @@ import NoodleCore
         customized = generated
         customized.avatarImageData = Data([0, 1, 2])
         XCTAssertLessThan(try difference(ComposerNameCompletion.menuAvatar(for: customized), generatedImage), 0.002)
+    }
+
+    /// An app with its own agent pictures, such as a mark in its accent, shows them in the menu instead of Noodle's.
+    func testTheMenuShowsTheAppsOwnAgentPictureWhenItHasOne() throws {
+        let agent = AgentRecord(displayName: "Mara", accentSeed: 0)
+        let own = try XCTUnwrap(ComposerNameCompletion { _ in AnyView(Circle().fill(Color.red)) }.menuImage(for: agent))
+        XCTAssertEqual(own.size, NSSize(width: 16, height: 16))
+        let centre = try XCTUnwrap(try bitmap(own).colorAt(x: 16, y: 16)?.usingColorSpace(.sRGB))
+        XCTAssertGreaterThan(centre.redComponent, 0.9)
+        XCTAssertLessThan(centre.greenComponent, 0.5)
+        XCTAssertLessThan(try difference(ComposerNameCompletion().menuImage(for: agent), try XCTUnwrap(ComposerNameCompletion.menuAvatar(for: agent))), 0.002,
+                          "without one, Noodle's avatar")
     }
 
     private func bitmap(_ image: NSImage) throws -> NSBitmapImageRep {

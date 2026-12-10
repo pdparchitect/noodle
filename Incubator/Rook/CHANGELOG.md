@@ -8,6 +8,7 @@
 
 ### Fixed
 
+- The @ menu in the message field shows each agent's own mark, as everywhere else in the app, rather than a coloured picture from Noodle.
 - Bold, italic, code and links in a table's cells and headings show as they do in the rest of a message, rather than as the Markdown that wrote them.
 
 ## [0.13.0] - 2026-12-08
