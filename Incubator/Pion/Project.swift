@@ -61,6 +61,17 @@ let computerRuntime: TargetScript = .post(
     name: "Computer Runtime", basedOnDependencyAnalysis: false
 )
 
+/// Pion's Setup and User Guides, from docs/, into the Library item agents read them in: copied, as a link would lead
+/// outside the folder an agent may read. docs/ stays their one source.
+let libraryGuides: TargetScript = .post(script: """
+    set -euo pipefail
+    guides="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Pion_PionCore.bundle/Contents/Resources/Library/pion-guides"
+    [[ -f "$guides/GUIDE.md" ]] || { echo "error: the Library's pion-guides item is missing from $guides"; exit 1; }
+    rm -rf "$guides/tools"
+    ditto "$SRCROOT/docs/tools" "$guides/tools"
+    for page in setup-guide.md user-guide.md getting-help.md; do ditto "$SRCROOT/docs/$page" "$guides/$page"; done
+    """, name: "Library Guides", basedOnDependencyAnalysis: false)
+
 /// A command-line helper the app runs from Contents/Helpers. The app signs it when it embeds it.
 func helper(_ name: String, sources: SourceFilesList, dependencies: [TargetDependency],
             settings: SettingsDictionary = [:]) -> Target {
@@ -241,7 +252,7 @@ let project = Project(
                 "Images/brand/desktop-wallpaper.png",
             ],
             entitlements: .file(path: "Support/Pion.entitlements"),
-            scripts: [embedHelpers, trimSparkle, computerRuntime],
+            scripts: [embedHelpers, trimSparkle, computerRuntime, libraryGuides],
             dependencies: [
                 .package(product: "PionCore"),
                 .package(product: "ComputerEngine"),

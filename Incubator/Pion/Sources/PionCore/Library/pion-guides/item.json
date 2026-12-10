@@ -1,0 +1,13 @@
+{
+  "id": "pion-guides",
+  "title": "Pion Setup and User Guides",
+  "summary": "How each tool is set up: the accounts, apps, keys, permissions and roles it needs, and how Pion is used.",
+  "category": "Guides",
+  "tags": [
+    "setup",
+    "permissions",
+    "roles",
+    "access",
+    "tools"
+  ]
+}

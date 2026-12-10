@@ -26,7 +26,7 @@ final class PionLibraryTests: XCTestCase {
 
     func testBundledCatalogueContainsUsableGuidesAndTemplatesAcrossCategories() throws {
         let library = try PionLibrary.bundled()
-        XCTAssertEqual(Set(library.items.map(\.category)), ["Compliance", "Best Practices", "Assessments", "Procedures"])
+        XCTAssertEqual(Set(library.items.map(\.category)), ["Compliance", "Best Practices", "Assessments", "Procedures", "Guides"])
         XCTAssertTrue(Set(["soc2", "iso27001", "cyber-essentials", "aws-review", "google-workspace-review", "post-quantum", "containment"])
             .isSubset(of: Set(library.items.map(\.id))))
         let attachments = try library.attach(library.items)
@@ -38,6 +38,8 @@ final class PionLibraryTests: XCTestCase {
             XCTAssertLessThanOrEqual(attachment.folder.description?.count ?? 0, AgentFolder.descriptionLimit)
             let folder = URL(fileURLWithPath: attachment.path)
             XCTAssertFalse(try String(contentsOf: folder.appendingPathComponent("GUIDE.md"), encoding: .utf8).isEmpty)
+            // Guidance for work has a report to fill in; Pion's own guides are read only.
+            guard attachment.item.category != "Guides" else { continue }
             XCTAssertFalse(try String(contentsOf: folder.appendingPathComponent("report-template.md"), encoding: .utf8).isEmpty)
         }
         for id in ["soc2", "iso27001", "cyber-essentials"] {
@@ -45,6 +47,19 @@ final class PionLibraryTests: XCTestCase {
             XCTAssertTrue(try String(contentsOf: library.root.appendingPathComponent(id).appendingPathComponent("GUIDE.md"), encoding: .utf8)
                 .contains("QUESTIONNAIRE.md"))
             XCTAssertFalse(try String(contentsOf: questionnaire, encoding: .utf8).isEmpty)
+        }
+    }
+
+    /// Pion's Setup and User Guides, which the app's build copies from docs/ into this item, so an agent can say what a
+    /// tool needs. Each page its GUIDE.md names is one docs/ has.
+    func testThePionGuidesItemNamesPagesDocsHas() throws {
+        let library = try PionLibrary.bundled()
+        XCTAssertEqual(library.items.first { $0.id == "pion-guides" }?.category, "Guides")
+        let guide = try String(contentsOf: library.root.appendingPathComponent("pion-guides/GUIDE.md"), encoding: .utf8)
+        let docs = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../docs").standardizedFileURL
+        for page in ["setup-guide.md", "user-guide.md", "getting-help.md", "tools/github.md"] {
+            XCTAssertTrue(guide.contains("`\(page)`"), page)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: docs.appendingPathComponent(page).path), page)
         }
     }
 
