@@ -411,6 +411,7 @@ struct PionCommands: Commands {
                 }
                 .disabled(!hasComputers || model.showsWelcome || !OrganisationStatus.shared.allows(.computers) || window.sheet != nil)
             }
+            Divider()
             Button("New Browser") {
                 openWindow(id: "main")
                 window.creatingBrowser = true

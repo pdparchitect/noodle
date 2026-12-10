@@ -230,6 +230,7 @@ struct Sidebar: View {
                         Button(kind.rawValue) { window.creatingComputer = kind }
                             .disabled(computers == nil || !OrganisationStatus.shared.allows(.computers))
                     }
+                    Divider()
                     Button("New Browser") { window.creatingBrowser = true }
                         .disabled(browsers == nil || !OrganisationStatus.shared.allows(.browsers))
                 } label: { Label("New", systemImage: "plus") }
