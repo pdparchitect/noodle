@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- An agent named with @ in a message shows in the accent colour, and clicking the name opens the agent's profile.
+
 ### Changed
 
 - File › Export Agents… packs the agents chosen into one `.noodleexport`, and File › Import Agents… brings in all of them; `.noodlebot` bundles can no longer be imported.

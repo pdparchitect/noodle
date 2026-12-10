@@ -64,6 +64,8 @@ struct ConversationView: View {
     @Environment(PionSettingsHost.self) private var host
     @Environment(\.openSettings) private var openSettings
     @State private var composerHeight: CGFloat = 0
+    /// The agent whose @mention was clicked, whose profile shows.
+    @State private var mentioned: AgentRecord?
     // Noodle's previews, capture and annotation, one of each per conversation shown.
     @State private var attachmentPreview = AttachmentPreviewController()
     @State private var screenCapturePreview = ScreenCapturePreviewController()
@@ -130,7 +132,17 @@ struct ConversationView: View {
         .attachmentPickers($pickers, importFiles: { model.attach($0, to: $1) },
                            importPhoto: { try model.importPhoto(data: $0, into: $1) }, report: { model.problem = $0 })
         // Links open in Noodle's preview, where they can be annotated, unless the person turned that off.
+        // An agent named with @ shows in colour, and opens its profile.
+        .environment(\.mentionableAgents, model.members(of: conversation))
+        .sheet(item: $mentioned) { agent in
+            AgentProfilePopup(model: model, agent: agent, edit: { window.sheet = .editAgent(agent) },
+                              reply: window.reply(to: agent, in: conversation, model: model)) { mentioned = nil }
+        }
         .environment(\.openURL, OpenURLAction { url in
+            if let id = MessageMention.agent(in: url) {
+                mentioned = model.members(of: conversation).first { $0.id == id }
+                return .handled
+            }
             guard let link = WebLinkPreview.previewed(url, enabled: WebLinkPreview.opensInPreview()) else { return .systemAction }
             screenCapturePreview.close()
             attachmentPreview.showLink(link, conversationID: conversation.id) { note, content, source, raw in

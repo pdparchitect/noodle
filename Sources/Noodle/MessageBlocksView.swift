@@ -1,5 +1,6 @@
 import SwiftUI
 import NoodleCore
+import NoodleRuntimeSettings
 
 /// A message's prose as its blocks: paragraphs, lists with their wrapped lines hanging under the text, and code set
 /// apart, at the size each app reads at: Pion's reading column at 14 points, Noodle's bubbles smaller.
@@ -10,6 +11,8 @@ struct MessageBlocksView: View {
     var lineSpacing: CGFloat = 3.5
     /// The space between blocks; items in a list have half of it.
     var spacing: CGFloat = 10
+    @Environment(\.mentionableAgents) private var mentionable
+    @Environment(\.mentionColour) private var mentionColour
 
     var body: some View {
         VStack(alignment: .leading, spacing: spacing) {
@@ -59,10 +62,44 @@ struct MessageBlocksView: View {
     }
 
     private func prose(_ text: AttributedString) -> some View {
-        Text(text)
+        Text(mentionable.isEmpty ? text : MessageMention.marked(text, agents: mentionable, colour: mentionColour))
             .font(.system(size: size))
             .lineSpacing(lineSpacing)
             .fixedSize(horizontal: false, vertical: true)
             .background { if let message { ConversationAnnotationText(message: message) } }
+    }
+}
+
+extension EnvironmentValues {
+    /// The bots a conversation's messages can name with @, whose mentions show in colour and open their profile.
+    @Entry var mentionableAgents: [AgentRecord] = []
+    /// A mention's colour: the app's accent, lightened on a dark window, or white on a message in the accent.
+    @Entry var mentionColour: Color = .markInk
+}
+
+/// A bot named in a message as @Name, matched as the bots it wakes are, shown as a link to that bot's profile.
+enum MessageMention {
+    static let scheme = "noodle-mention"
+
+    static func url(for agent: UUID) -> URL { URL(string: "\(scheme):\(agent.uuidString)")! }
+
+    /// The bot a clicked mention names, or nil for any other link.
+    static func agent(in url: URL) -> UUID? {
+        url.scheme == scheme ? UUID(uuidString: String(url.absoluteString.dropFirst(scheme.count + 1))) : nil
+    }
+
+    /// The text with each mention coloured and linked, except inside code or a link already there.
+    static func marked(_ text: AttributedString, agents: [AgentRecord], colour: Color) -> AttributedString {
+        let plain = String(text.characters)
+        var marked = text
+        for mention in GroupLead.mentions(in: plain, among: agents) {
+            let start = marked.characters.index(marked.startIndex, offsetBy: plain.distance(from: plain.startIndex, to: mention.range.lowerBound))
+            let end = marked.characters.index(start, offsetBy: plain.distance(from: mention.range.lowerBound, to: mention.range.upperBound))
+            let range = start..<end
+            guard !marked[range].runs.contains(where: { $0.link != nil || $0.inlinePresentationIntent?.contains(.code) == true }) else { continue }
+            marked[range].link = url(for: mention.agent)
+            marked[range].foregroundColor = colour
+        }
+        return marked
     }
 }

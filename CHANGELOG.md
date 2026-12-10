@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Added
+
+- A bot named with @ in a message shows in the accent colour, and clicking the name opens the bot's profile.
+
 ### Changed
 
 - **File → Export…** saves groups along with bots, together in one `.noodleexport`, to move to a Noodle Hub or Server; picking a group picks every bot in it, and each group keeps its messages. **File → Import…** brings an export in. Bots saved as `.noodlebot` by earlier versions can no longer be imported. Scripts open the window with `open noodle://export`.

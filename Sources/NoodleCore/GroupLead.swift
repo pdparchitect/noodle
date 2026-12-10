@@ -27,17 +27,34 @@ public enum GroupLead {
 
     /// The bots the text names as @Name, the whole name followed by anything but a letter or digit.
     public static func mentioned(in text: String, among agents: [AgentRecord]) -> Set<UUID> {
-        Set(agents.filter { agent in
+        Set(every(in: text, among: agents).map(\.agent))
+    }
+
+    /// Where the text names each bot, in order, so a message can show its mentions as the bots it wakes. Where one name
+    /// starts another, as Lucky and Lucky Starling, the longer one is the mention.
+    public static func mentions(in text: String, among agents: [AgentRecord]) -> [(range: Range<String.Index>, agent: UUID)] {
+        var kept: [(range: Range<String.Index>, agent: UUID)] = []
+        for found in every(in: text, among: agents).sorted(by: {
+            $0.range.lowerBound != $1.range.lowerBound ? $0.range.lowerBound < $1.range.lowerBound : $0.range.upperBound > $1.range.upperBound
+        }) where !kept.contains(where: { $0.range.overlaps(found.range) }) {
+            kept.append(found)
+        }
+        return kept
+    }
+
+    private static func every(in text: String, among agents: [AgentRecord]) -> [(range: Range<String.Index>, agent: UUID)] {
+        agents.flatMap { agent -> [(range: Range<String.Index>, agent: UUID)] in
             let name = agent.displayName.trimmingCharacters(in: .whitespaces)
-            guard !name.isEmpty else { return false }
+            guard !name.isEmpty else { return [] }
+            var found: [(range: Range<String.Index>, agent: UUID)] = []
             var searchRange = text.startIndex..<text.endIndex
-            while let found = text.range(of: "@" + name, options: [.caseInsensitive], range: searchRange) {
-                if found.upperBound == text.endIndex { return true }
-                let next = text[found.upperBound]
-                if !(next.isLetter || next.isNumber) { return true }
-                searchRange = found.upperBound..<text.endIndex
+            while let match = text.range(of: "@" + name, options: [.caseInsensitive], range: searchRange) {
+                if match.upperBound == text.endIndex || !(text[match.upperBound].isLetter || text[match.upperBound].isNumber) {
+                    found.append((match, agent.id))
+                }
+                searchRange = match.upperBound..<text.endIndex
             }
-            return false
-        }.map(\.id))
+            return found
+        }
     }
 }

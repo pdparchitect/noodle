@@ -61,6 +61,18 @@ final class GroupLeadTests: XCTestCase {
         XCTAssertTrue(GroupLead.mentioned(in: "@Adams and Ada", among: [ada]).isEmpty)
     }
 
+    /// Where each mention is, to show it: the whole name with its spaces, the longest name when one starts another.
+    func testMentionsSayWhereEachNameIsAndPreferTheLongestName() {
+        let lucky = AgentRecord(displayName: "Lucky", harnessIdentifier: "codex")
+        let starling = AgentRecord(displayName: "Lucky Starling", harnessIdentifier: "codex")
+        let badger = AgentRecord(displayName: "Calm Badger", harnessIdentifier: "codex")
+        let text = "@Lucky Starling, ask @calm badger and @Lucky."
+        let found = GroupLead.mentions(in: text, among: [lucky, starling, badger])
+        XCTAssertEqual(found.map { String(text[$0.range]) }, ["@Lucky Starling", "@calm badger", "@Lucky"])
+        XCTAssertEqual(found.map(\.agent), [starling.id, badger.id, lucky.id])
+        XCTAssertEqual(GroupLead.mentioned(in: text, among: [lucky, starling, badger]), [lucky.id, starling.id, badger.id])
+    }
+
     func testThePersonSetsTheLeadWhichTheRosterMarksAndLeavingTheGroupClears() throws {
         let ada = try repository.createAgent(named: "Ada").agent, grace = try repository.createAgent(named: "Grace").agent
         let agents = try repository.loadAgents()
