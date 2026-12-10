@@ -233,7 +233,7 @@
         {
           "at": "12:03",
           "from": "ben",
-          "text": "A table:\n\n| Account | Signed in | From | Action |\n|---|---|---|---|\n| m.okafor | 09:06 | 203.0.113.77 | Reset |\n| d.price | 01:58 | 198.51.100.23 | Revoked |\n| s.ito | 08:12 | 192.0.2.10 | None |"
+          "text": "A table:\n\n| Account | Signed in | From | Action |\n|---|---|---|---|\n| **m.okafor** | 09:06 | 203.0.113.77 | Reset |\n| d.price | 01:58 | `198.51.100.23` | *Revoked* |\n| s.ito | 08:12 | 192.0.2.10 | None |"
         }
       ]
     },
