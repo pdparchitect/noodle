@@ -9,6 +9,7 @@
 
 ### Changed
 
+- File › Export Agents… packs the agents chosen into one `.noodleexport`, and File › Import Agents… brings in all of them; `.noodlebot` bundles can no longer be imported.
 - GitHub Detection now reads only what an investigation needs: the audit log, people, teams and security alerts. Organisation settings, two-factor gaps, App installations, webhooks, repository security, deploy keys, fine-grained tokens, Actions settings and SAML authorizations moved to GitHub Audit; add it to keep them. Detection's App needs fewer permissions, and check-access says which it holds beyond them.
 
 ## [0.19.0] - 2026-12-08

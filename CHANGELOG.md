@@ -6,10 +6,14 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Changed
+
+- **File → Export…** saves groups along with bots, together in one `.noodleexport`, to move to a Noodle Hub or Server; picking a group picks every bot in it, and each group keeps its messages. **File → Import…** brings an export in. Bots saved as `.noodlebot` by earlier versions can no longer be imported. Scripts open the window with `open noodle://export`.
+
 ### Fixed
 
 - Browser tool guidance tells bots that tab tools take a tab from open or tab, the tool's current name.
-- Closing Export Bots and then the main window no longer brings Export Bots back when the main window opens again.
+- Closing Export and then the main window no longer brings Export back when the main window opens again.
 
 ## [0.105.1] - 2026-12-08
 

@@ -5,23 +5,24 @@ import NoodleCore
 import NoodleRuntimeSettings
 import SwiftUI
 
-/// Packs the Hub's own bots to move to another Hub or Server, as Noodle does on a Mac.
-struct HubExportBotsWindow: View {
-    static let windowID = "export-bots"
+/// Packs the Hub's own bots and groups to move to another Hub or Server, as Noodle does on a Mac.
+struct HubExportWindow: View {
+    static let windowID = "export"
     let host: HubSettingsHost
 
     var body: some View {
-        ExportBotsView(agents: ((try? host.hub.bots.botsRunHere()) ?? []).filter { $0.archivedAt == nil },
-                       afterward: "These bots are archived here. Import each where it moves, for its person.",
-                       picture: { [host] in AnyView(HubBotProfileButton(host: host, agent: $0, size: 24)) },
-                       export: { [hub = host.hub] in try hub.bots.moveOut($0, into: $1) })
+        ExportView(agents: ((try? host.hub.bots.botsRunHere()) ?? []).filter { $0.archivedAt == nil },
+                   groups: (try? host.hub.bots.exportableGroups()) ?? [],
+                   afterward: "These are archived here. Import the export where it moves, for its person.",
+                   picture: { [host] in AnyView(HubBotProfileButton(host: host, agent: $0, size: 24)) },
+                   export: { [hub = host.hub] in try hub.bots.moveOut(bots: $0, groups: $1, into: $2) })
             .frame(minWidth: 420, minHeight: 420)
     }
 }
 
-/// Takes a bot packed on another machine for one of the Hub's people.
-struct HubImportBotWindow: View {
-    static let windowID = "import-bot"
+/// Takes the bots and groups exported on another machine for one of the Hub's people.
+struct HubImportWindow: View {
+    static let windowID = "import"
     let hub: Hub
     @State private var bundle: URL?
     @State private var person: UUID?
@@ -30,7 +31,7 @@ struct HubImportBotWindow: View {
 
     var body: some View {
         Form {
-            LabeledContent("Bot") {
+            LabeledContent("Export") {
                 HStack {
                     Text(bundle?.deletingPathExtension().lastPathComponent ?? "None").foregroundStyle(.secondary)
                     Button("Choose…", action: choose)
@@ -44,7 +45,7 @@ struct HubImportBotWindow: View {
             if let problem { Text(problem).foregroundStyle(.red) }
             HStack {
                 Spacer()
-                Button("Import", action: importBot)
+                Button("Import", action: importExport)
                     .keyboardShortcut(.defaultAction)
                     .disabled(bundle == nil || person == nil)
             }
@@ -58,18 +59,18 @@ struct HubImportBotWindow: View {
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.prompt = "Choose"
-        panel.message = "Choose a .\(BotBundle.fileExtension) bundle."
+        panel.message = "Choose a .\(NoodleExport.fileExtension) export."
         if panel.runModal() == .OK { bundle = panel.url }
     }
 
-    private func importBot() {
+    private func importExport() {
         guard let bundle, let person else { return }
         Task {
             let access = bundle.startAccessingSecurityScopedResource()
             defer { if access { bundle.stopAccessingSecurityScopedResource() } }
             do {
                 let answer = try await HubAdministration(hub.link, as: .hub)
-                    .perform(.importBot(path: bundle.path, person: person.uuidString, HubBotSettings()))
+                    .perform(.importExport(path: bundle.path, person: person.uuidString, HubBotSettings()))
                 said = answer.message
                 problem = nil
                 self.bundle = nil

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- `noodlectl import` takes the bots and groups of a `.noodleexport` from Noodle or a Hub for someone, replacing `noodlectl bot import`; `.noodlebot` bundles can no longer be imported. `noodlectl export` packs someone's bots and groups into one to move them to another server or Hub, and archives them here.
+
 ## [0.10.3] - 2026-12-05
 
 ### Fixed

@@ -75,21 +75,24 @@ import XCTest
                        "Its agent.json, with the grant, goes with it")
     }
 
-    /// File › Export and Import in Noodle, Pion and Rook: a bot moving out stops and is archived here, marked as moved,
-    /// so it never runs in two places; its bundle brings it back under its own ID, running again where it lands.
-    func testMovingABotOutStopsAndArchivesItAndItsBundleImportsUnderItsOwnID() throws {
+    /// File › Export and Import in Noodle, Pion and Rook: a bot moving out, chosen or in a group chosen, stops and is
+    /// archived here, marked as moved, so it never runs in two places; the export brings it back under its own ID,
+    /// running again where it lands.
+    func testMovingABotOutStopsAndArchivesItAndItsExportImportsUnderItsOwnID() throws {
         let f = try fixture(), agent = try f.agent("Diego"), process = try f.start(agent)
+        let group = try f.repository.createGroup(named: "CBK Dev", participantIDs: [agent.id], existingAgents: f.repository.loadAgents())
         let folder = f.root.appendingPathComponent("Bundles")
 
-        let bundles = try f.runtime.moveOut([agent.id], into: folder, repository: f.repository)
+        let bundle = try f.runtime.moveOut(bots: [], groups: [group.id], into: folder, repository: f.repository)
 
-        XCTAssertEqual(bundles.map(\.lastPathComponent), ["Diego.\(BotBundle.fileExtension)"])
+        XCTAssertEqual(bundle.lastPathComponent, "CBK Dev.\(NoodleExport.fileExtension)")
         XCTAssertEqual(process.stops, 1)
         XCTAssertTrue(f.repository.isMovedOut(agent.id))
-        XCTAssertThrowsError(try f.runtime.importBot(from: bundles[0], repository: f.repository), "It is here already")
+        XCTAssertThrowsError(try f.runtime.importExport(from: bundle, repository: f.repository), "It is here already")
 
         try f.repository.deleteAgent(agent)
-        let imported = try f.runtime.importBot(from: bundles[0], repository: f.repository)
+        try f.repository.deleteConversation(id: group.id)
+        let imported = try XCTUnwrap(f.runtime.importExport(from: bundle, repository: f.repository).bots.first)
         XCTAssertEqual(imported.id, agent.id)
         XCTAssertNil(imported.archivedAt)
     }
@@ -226,16 +229,16 @@ import XCTest
     }
 }
 
-@MainActor final class ExportBotsRequestTests: XCTestCase {
-    /// The export-bots link opens the window once: a main window opened later, after the window was closed, finds
+@MainActor final class ExportRequestTests: XCTestCase {
+    /// The export link opens the window once: a main window opened later, after the window was closed, finds
     /// nothing left to open.
     func testTheExportLinkOpensTheWindowOnce() throws {
         let fixture = try StoreFixture()
         defer { fixture.cleanUp() }
         let store = fixture.store
-        XCTAssertFalse(store.takeExportBotsRequest(), "Nothing asked for yet")
-        XCTAssertTrue(store.openExportLink(URL(string: "noodle://\(NoodleStore.exportBotsHost)")!))
-        XCTAssertTrue(store.takeExportBotsRequest(), "The first main window opens it")
-        XCTAssertFalse(store.takeExportBotsRequest(), "A main window opened later does not open it again")
+        XCTAssertFalse(store.takeExportRequest(), "Nothing asked for yet")
+        XCTAssertTrue(store.openExportLink(URL(string: "noodle://\(NoodleStore.exportHost)")!))
+        XCTAssertTrue(store.takeExportRequest(), "The first main window opens it")
+        XCTAssertFalse(store.takeExportRequest(), "A main window opened later does not open it again")
     }
 }

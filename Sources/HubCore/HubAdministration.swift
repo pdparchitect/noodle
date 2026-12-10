@@ -210,8 +210,11 @@ public enum HubAdminCommand: Codable, Equatable, Sendable {
     case editBot(bot: String, person: String?, HubBotSettings)
     /// Gives a bot to the person `to` names, with `settings` for what their plan lends.
     case transferBot(bot: String, person: String?, to: String, HubBotSettings)
-    /// Takes a bot packed on another machine, at `path` where the Hub reads it, for the person named.
-    case importBot(path: String, person: String, HubBotSettings)
+    /// Takes the bots and groups exported on another machine, at `path` where the Hub reads it, for the person named.
+    case importExport(path: String, person: String, HubBotSettings)
+    /// Exports the bots the Hub runs for the person named, with their groups, into the folder at `path`, and archives
+    /// them here.
+    case export(path: String, person: String)
     /// What a bot has been doing since the server started, as Show Activity shows it; `folded` folds a line repeated
     /// with nothing under it into one.
     case botLog(bot: String, person: String?, folded: Bool)
@@ -357,14 +360,24 @@ extension HubAdministration {
             let bot = try bots.adminTransfer(agent, to: owner, with: draft)
             return HubAdminAnswer(message: "Gave \(bot.name) to \(owner.name), on \(Self.login(harness)). It is no longer \(previous.name)'s.",
                                   bots: [bot])
-        case .importBot(let path, let typed, let settings):
+        case .importExport(let path, let typed, let settings):
             let owner = try person(typed)
-            var harness: LinkHarness?
-            let bot = try hubBots().adminImport(URL(fileURLWithPath: path), for: owner) { draft in
-                harness = try configure(&draft, with: settings, for: owner)
+            var harnesses: [String] = []
+            let imported = try hubBots().adminImport(URL(fileURLWithPath: path), for: owner) { draft in
+                let login = Self.login(try configure(&draft, with: settings, for: owner))
+                if !harnesses.contains(login) { harnesses.append(login) }
             }
-            return HubAdminAnswer(message: "Imported \(bot.name) for \(owner.name)\(harness.map { ", on \(Self.login($0))" } ?? "").",
-                                  bots: [bot])
+            return HubAdminAnswer(message: "Imported \(imported.contents.summary) for \(owner.name)"
+                                      + "\(harnesses.isEmpty ? "" : ", on \(Self.listed(harnesses))").",
+                                  bots: imported.bots)
+        case .export(let path, let typed):
+            let owner = try person(typed), bots = try hubBots()
+            let mine = try bots.botsRunHere().filter { $0.archivedAt == nil && access.owner(ofBot: $0.id) == owner.id }
+            guard !mine.isEmpty else { throw LinkError("\(owner.name) has no bots this Hub runs.") }
+            let groups = try bots.exportableGroups(of: owner.id)
+            let bundle = try bots.moveOut(bots: mine.map(\.id), groups: groups.map(\.id), into: URL(fileURLWithPath: path))
+            let contents = NoodleExport.Contents(bots: mine, groups: groups)
+            return HubAdminAnswer(message: "Exported \(contents.summary) to \(bundle.path). They are archived here.")
         case .botLog(let typed, let whose, let folded):
             let (bots, agent) = try namedBot(typed, of: whose)
             let activity = bots.activity(of: agent, folded: folded)

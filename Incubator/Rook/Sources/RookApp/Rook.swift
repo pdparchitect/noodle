@@ -88,10 +88,10 @@ struct RookApp: App {
         // Opened from the app menu, next to Settings.
         .commandsRemoved()
         Window("Export Agents", id: "export-agents") {
-            ExportBotsView(agents: delegate.model.agents, kind: "agent",
-                           afterward: "These agents are archived here. On the other Mac, import each with File › Import Agent.",
-                           picture: { AnyView(AgentMark(agent: $0, size: 24)) },
-                           export: { [model = delegate.model] in try model.moveOut($0, into: $1) })
+            ExportView(agents: delegate.model.agents, kind: "agent",
+                       afterward: "These agents are archived here. On the other Mac, import them with File › Import Agents.",
+                       picture: { AnyView(AgentMark(agent: $0, size: 24)) },
+                       export: { [model = delegate.model] in try model.moveOut($0, into: $2) })
                 .frame(minWidth: 420, minHeight: 420)
         }
         .defaultSize(width: 460, height: 520)
@@ -365,8 +365,8 @@ struct RookCommands: Commands {
                 .appShortcut(RookShortcuts.newAgent)
             Divider()
             Button("Export Agents…") { openWindow(id: "export-agents") }
-            Button("Import Agent…") {
-                if let url = ImportBotPanel.choose() { model.importAgent(from: url) }
+            Button("Import Agents…") {
+                if let url = ImportPanel.choose() { model.importAgents(from: url) }
             }
         }
         CommandGroup(after: .windowArrangement) {

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- File › Export Agents… packs the agents chosen into one `.noodleexport`, and File › Import Agents… brings in all of them; `.noodlebot` bundles can no longer be imported.
+
 ## [0.13.0] - 2026-12-08
 
 ### Added

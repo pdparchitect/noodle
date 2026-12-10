@@ -2196,23 +2196,22 @@ extension AgentRuntimeCoordinator {
 
 #if canImport(AppKit)
 extension AgentRuntimeCoordinator {
-    /// Packs these bots into `folder`, a folder the person chose, to move to another machine, and archives each here,
-    /// marked as moved, so none runs in two places.
-    public func moveOut(_ ids: [UUID], into folder: URL, repository: WorkspaceRepository) throws -> [URL] {
+    /// Packs these bots and groups, with every bot in those groups, into one export in `folder`, a folder the person
+    /// chose, to move to another machine, and archives them here, each bot marked as moved, so none runs in two places.
+    public func moveOut(bots: [UUID], groups: [UUID], into folder: URL, repository: WorkspaceRepository) throws -> URL {
         let access = folder.startAccessingSecurityScopedResource()
         defer { if access { folder.stopAccessingSecurityScopedResource() } }
-        return try ids.map { id in
-            stop(agentID: id)
-            return try repository.moveOut(id, into: folder)
-        }
+        let members = try repository.loadConversations().filter { groups.contains($0.id) }.flatMap(\.participantIDs)
+        for id in Set(bots + members) { stop(agentID: id) }
+        return try repository.moveOut(bots: bots, groups: groups, into: folder)
     }
 
-    /// Takes a bot packed on another machine here, under its own ID, from a bundle the person chose. The app starts
-    /// it, if its bots are running.
-    public func importBot(from bundle: URL, repository: WorkspaceRepository) throws -> AgentRecord {
+    /// Takes bots and groups exported on another machine here, each under its own ID, from a bundle the person chose.
+    /// The app starts the bots, if its bots are running.
+    public func importExport(from bundle: URL, repository: WorkspaceRepository) throws -> NoodleExport.Contents {
         let access = bundle.startAccessingSecurityScopedResource()
         defer { if access { bundle.stopAccessingSecurityScopedResource() } }
-        return try repository.importBot(from: bundle)
+        return try repository.importExport(from: bundle)
     }
 
     /// Starts again, as soon as the Mac wakes, the agents that sleep stopped, rather than waiting out their backoff.

@@ -700,10 +700,10 @@ import XCTest
         let group = try local.createGroup(named: "CBK Dev", participantIDs: [theo.id, diego.id], existingAgents: local.loadAgents())
         let said = try local.sendAgentMessage(agentID: diego.id, conversationID: group.id, body: "Branch is green.")
 
-        let bundle = try local.moveOut(diego.id, into: f.root.appendingPathComponent("Bundles"))
+        let bundle = try local.moveOut(bots: [diego.id], groups: [], into: f.root.appendingPathComponent("Bundles"))
         XCTAssertNotNil(try local.loadAgents().first { $0.id == diego.id }?.archivedAt, "It runs here no more")
         let imported = try f.hub.bots.adminImport(bundle, for: f.ada)
-        XCTAssertEqual(imported.id, diego.id)
+        XCTAssertEqual(imported.bots.map(\.id), [diego.id])
         XCTAssertEqual(f.hub.access.owner(ofBot: diego.id), f.ada.id)
 
         let mirror = HubMirror(pairing: f.mac, repository: local, directory: f.mac.directory)
@@ -726,7 +726,7 @@ import XCTest
         let local = WorkspaceRepository(rootURL: f.root.appendingPathComponent("Noodle"))
         try local.prepare()
         let diego = try local.createAgent(named: "Diego", harnessIdentifier: "codex").agent
-        let bundle = try local.moveOut(diego.id, into: f.root.appendingPathComponent("Bundles"))
+        let bundle = try local.moveOut(bots: [diego.id], groups: [], into: f.root.appendingPathComponent("Bundles"))
         _ = try local.setAgentArchived(false, agentID: diego.id)
         _ = try f.hub.bots.adminImport(bundle, for: f.ada)
         let mirror = HubMirror(pairing: f.mac, repository: local, directory: f.mac.directory)
