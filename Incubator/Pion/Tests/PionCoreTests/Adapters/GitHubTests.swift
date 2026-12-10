@@ -314,6 +314,16 @@ final class GitHubTests: XCTestCase {
         XCTAssertEqual(queryItems(service.requests.last)["login"], "mallory")
     }
 
+    /// Setup asks for the least role each tool needs, as check-access does, not an owner for everything.
+    func testSetupAsksForTheLeastRoleEachToolNeeds() {
+        let detection = GitHub.setup.joined(separator: "\n"), audit = GitHub.auditSetup.joined(separator: "\n")
+        let containment = GitHub.containmentSetup.joined(separator: "\n")
+        XCTAssertTrue(detection.contains("Only an organisation owner: The audit log.") && detection.contains("security manager"), detection)
+        XCTAssertTrue(audit.contains("Only an organisation owner: The organisation's settings;") && audit.contains("security manager"), audit)
+        XCTAssertTrue(containment.contains("Only an organisation owner: Organisation membership;"), containment)
+        XCTAssertFalse(containment.contains("ask for security manager"), "no Containment action is a security manager's")
+    }
+
     func testCheckAccessNamesTheRoleAndThePermissionEachFailingPartNeeds() async throws {
         let service = FakeService()
         Self.signIn(service, role: "member")
@@ -327,6 +337,12 @@ final class GitHubTests: XCTestCase {
         let check = try await callTool(GitHub.auditAdapter, "check-access", "{}", on: service, in: audit)
         XCTAssertFalse(check.isError, check.text)
         XCTAssertTrue(check.text.contains("a member of the organisation, not an owner"), check.text)
+        // The least role, not owner for everything: what only an owner reaches, and what a security manager covers.
+        XCTAssertFalse(check.text.contains("signed in as an owner"), check.text)
+        XCTAssertTrue(check.text.contains("Only an organisation owner: The organisation's settings; Two-factor authentication filters;"), check.text)
+        XCTAssertTrue(check.text.contains("An organisation owner or security manager: Secret scanning alerts;")
+                      && check.text.contains("Dependabot alerts; Code security configurations."), check.text)
+        XCTAssertTrue(check.text.contains("ask for security manager"), check.text)
         XCTAssertTrue(check.text.contains("The App pion-audit is installed on the organisation for all repositories"), check.text)
         XCTAssertTrue(check.text.contains("✗ The installation lacks:") && check.text.contains("Organization permissions › Webhooks: Read-only")
                       && check.text.contains("Repository permissions › Actions: Read-only"), check.text)

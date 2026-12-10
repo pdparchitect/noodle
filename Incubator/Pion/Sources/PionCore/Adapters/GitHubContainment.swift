@@ -39,14 +39,15 @@ extension GitHub {
         how to undo it, with the Investigation as --approval-conversation. check-access and undo-records read \
         without approval. Pion refuses a malformed value, a repository of another owner, the signed-in owner \
         themselves and the last owner. A result Pion could not verify is never reported done. Run check-access when \
-        something is refused, and tell the champion exactly what it says to change.
+        something is refused, and tell the champion exactly what it says to change; it names the role each action \
+        needs.
         """,
         iconName: "github",
         configuration: .connection(.init(endpointTemplate: "https://\(host)", fields: fields, oauth: oauth,
                                          oauthClientField: "clientID", adapter: "github-containment")),
         setup: containmentSetup)
 
-    static let containmentSetup = appSteps("Pion Containment", permissions: containmentPermissions) + [
+    static let containmentSetup = appSteps("Pion Containment", permissions: containmentPermissions, needs: containmentNeeds) + [
         "Organization **Administration: Read and write** is broad: it can change the organisation's settings. Pion needs it only to turn Actions off across the organisation and to revoke SAML SSO credentials; leave it out if agents should do neither, and those two actions are refused.",
     ]
         + ["Keep this App apart from Pion Detection's and Pion Audit's, so theirs stay read-only. Revoking SAML authorizations needs GitHub Enterprise Cloud with SAML single sign-on; report-leaked-token sends the token to GitHub without signing in."]
@@ -69,6 +70,10 @@ extension GitHub {
     /// What Containment's App holds: the write permissions its actions take, each of which also reads what it covers.
     static let containmentPermissions = [actionsWrite, repoAdministrationWrite, metadataRead,
                                          orgAdministrationWrite, blockingWrite, membersWrite, tokensWrite, orgWebhooksWrite]
+
+    /// What Containment's actions need, in check-access's order; see GitHub.roles(_:).
+    static let containmentNeeds: [Need] = [membershipNeed, invitationsNeed, blockingNeed, hookNeed, tokenRevokeNeed, orgActionsNeed,
+                                   collaboratorNeed, deployKeyNeed, repoActionsNeed, teamNeed, runsNeed, ssoRevokeNeed]
 
     static let membershipNeed = Need(title: "Organisation membership", permission: membersWrite, role: owner)
     static let invitationsNeed = Need(title: "Invitations", permission: membersWrite, role: owner)
@@ -1052,7 +1057,7 @@ extension GitHub {
             try GitHub.api(service)
             let org = try GitHub.org(service)
             var lines = ["· Organisation \(org), reached at https://\(GitHub.host) and nowhere else; report-leaked-token alone goes there without signing in."]
-            lines += await GitHub.signerLines(service, wantOwner: "removing people, blocking, webhooks, tokens and the organisation's Actions settings need an owner")
+            lines += await GitHub.signerLines(service, needs: GitHub.containmentNeeds)
             lines += await GitHub.installationLines(service, wanted: GitHub.containmentPermissions)
             let one: [String: String?] = ["per_page": "1"]
             lines.append(await GitHub.probe(GitHub.membershipNeed) { _ = try await GitHub.get(service, try GitHub.orgPath(service, "members"), query: one, as: [Person].self) })

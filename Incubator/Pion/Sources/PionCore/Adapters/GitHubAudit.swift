@@ -33,9 +33,10 @@ extension GitHub {
         the repositories it is installed on. Clone https://github.com/ORGANISATION/NAME.git with git, giving the token \
         as the password of the user x-access-token through a credential helper or http.extraHeader, never in the \
         remote's address, where git would keep it; delete the clone when done. The same token fetches a job's whole \
-        log from the address workflow-run gives. Most reads need the signed-in person to be an organisation owner. \
-        When a tool is refused or something seems missing, run check-access and tell the champion exactly what it \
-        says to change. Silence is not proof: every result says when it stopped before reading everything. Record each \
+        log from the address workflow-run gives. The organisation's settings need the signed-in person to be an \
+        organisation owner; repositories and alerts, a security manager. When a tool is refused or something seems \
+        missing, run check-access and tell the champion exactly what it says to change; it names the least role \
+        each part needs, so ask for that, never owner for what a security manager reaches. Silence is not proof: every result says when it stopped before reading everything. Record each \
         finding as evidence, citing the repository, commit, file and time. These operations only read: recommend \
         changes to the champion, or use GitHub Containment, with the target, why, and how to undo it.
         """,
@@ -44,9 +45,15 @@ extension GitHub {
                                          oauthClientField: "clientID", adapter: "github-audit")),
         setup: auditSetup)
 
-    static let auditSetup = appSteps("Pion Audit", permissions: auditPermissions)
+    static let auditSetup = appSteps("Pion Audit", permissions: auditPermissions, needs: auditNeeds)
         + ["Contents lets the token Pion gives agents clone the code of the repositories the App is installed on; install it only on those agents should read.",
            "SAML credential authorizations need GitHub Enterprise Cloud; secret scanning and code scanning on private repositories need GitHub's paid Secret Protection and Code Security."]
+
+    /// What Audit's check-access tries, in its order; see GitHub.roles(_:).
+    static let auditNeeds: [Need] = [membersNeed, teamsNeed] + AlertKind.allCases.map(\.need) + [
+        orgNeed, twoFactorNeed, codeSecurityNeed, installationsNeed, hooksNeed, reposNeed, deployKeysNeed, contentsNeed,
+        runsReadNeed, rulesNeed, checksNeed, statusesNeed, tokensNeed, tokenRequestsNeed, actionsNeed, runnersNeed, ssoNeed,
+    ]
 
     /// Paced, as the repository reads ask once for each repository and GitHub limits requests at once.
     public static let auditAdapter = OperationAdapter(operations: operations, job: .audit, simultaneousRequests: 8)
@@ -59,7 +66,7 @@ extension GitHub {
         static let input = JSONSchema.object([:])
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            try await GitHub.checkAccess(service, wanted: GitHub.auditPermissions, why: "most audit reads need an owner, and alerts an owner or security manager") {
+            try await GitHub.checkAccess(service, wanted: GitHub.auditPermissions, needs: GitHub.auditNeeds) {
                 var lines = await GitHub.sharedProbes(service)
                 let one: [String: String?] = ["per_page": "1"]
                 lines.append(await GitHub.probe(GitHub.orgNeed) {
