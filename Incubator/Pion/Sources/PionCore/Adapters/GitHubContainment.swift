@@ -63,6 +63,9 @@ extension GitHub {
     static let repoAdministrationWrite = Permission(section: "Repository", name: "Administration", key: "administration", write: true)
     static let actionsWrite = Permission(section: "Repository", name: "Actions", key: "actions", write: true)
 
+    // This list and the roles of the needs below are written out for people in docs/tools/github.md, "The three Apps'
+    // permissions" and "Roles each tool needs": change those tables with them.
+
     /// What Containment's App holds: the write permissions its actions take, each of which also reads what it covers.
     static let containmentPermissions = [actionsWrite, repoAdministrationWrite, metadataRead,
                                          orgAdministrationWrite, blockingWrite, membersWrite, tokensWrite, orgWebhooksWrite]

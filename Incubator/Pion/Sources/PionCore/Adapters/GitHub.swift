@@ -113,6 +113,9 @@ public enum GitHub {
     static let checksRead = Permission(section: "Repository", name: "Checks", key: "checks", write: false)
     static let statusesRead = Permission(section: "Repository", name: "Commit statuses", key: "statuses", write: false)
 
+    // The App permission lists below are written out for people in docs/tools/github.md, "The three Apps' permissions":
+    // change that table with them.
+
     /// What Detection's App holds: every permission its reads take, each only to read.
     static let detectionPermissions = [codeScanningRead, dependabotRead, metadataRead, secretScanningRead, orgAdministrationRead, membersRead]
 
@@ -259,6 +262,8 @@ public enum GitHub {
         var plan: String? = nil
     }
 
+    // Who can do each read below is written out for people in docs/tools/github.md, "Roles each tool needs": change that
+    // table with them.
     static let auditNeed = Need(title: "The audit log", permission: orgAdministrationRead, role: owner, plan: "the audit log API needs GitHub Enterprise Cloud")
     static let membersNeed = Need(title: "Members and outside collaborators", permission: membersRead, role: member)
     static let teamsNeed = Need(title: "Teams", permission: membersRead, role: member)
