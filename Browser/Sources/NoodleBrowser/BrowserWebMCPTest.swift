@@ -1,5 +1,6 @@
 import AppKit
 import BrowserBridge
+import BrowserEngine
 import Foundation
 
 extension BrowserSmokeTest {

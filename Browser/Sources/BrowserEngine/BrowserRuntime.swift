@@ -6,23 +6,23 @@ import Darwin
 import ImageIO
 import WebKit
 
-@MainActor final class BrowserRuntime: NSObject, ObservableObject, WKDownloadDelegate {
-    let library: BrowserLibrary
-    @Published var failure: String?
-    @Published private(set) var tabs: [UUID: BrowserTab] = [:]
+@MainActor public final class BrowserRuntime: NSObject, ObservableObject, WKDownloadDelegate {
+    public let library: BrowserLibrary
+    @Published public var failure: String?
+    @Published public private(set) var tabs: [UUID: BrowserTab] = [:]
     /// The icons of the open tabs' pages, kept for pages that stopped; a tab sends
     /// `objectWillChange` when its icon changes.
-    var favicons: [UUID: NSImage] { stopped.compactMapValues(\.favicon).merging(tabs.compactMapValues(\.favicon)) { $1 } }
+    public var favicons: [UUID: NSImage] { stopped.compactMapValues(\.favicon).merging(tabs.compactMapValues(\.favicon)) { $1 } }
     /// What a stopped page leaves behind: its icon, and its history until the page loads again.
     private var stopped: [UUID: (favicon: NSImage?, history: Any?)] = [:]
     /// Only the memory-cache type is passed here: cookies, site storage and the current document stay intact.
-    var removeWebsiteData: (WKWebsiteDataStore, Set<String>, @escaping @MainActor @Sendable () -> Void) -> Void = { store, types, completion in
+    public var removeWebsiteData: (WKWebsiteDataStore, Set<String>, @escaping @MainActor @Sendable () -> Void) -> Void = { store, types, completion in
         store.removeData(ofTypes: types, modifiedSince: .distantPast, completionHandler: completion)
     }
     private var memoryPressure: DispatchSourceMemoryPressure?
     private var trimmedCaches: Set<UUID> = []
     private var trimmingCaches: Set<UUID> = []
-    func startMemoryPressureMonitoring() {
+    public func startMemoryPressureMonitoring() {
         guard memoryPressure == nil else { return }
         let source = DispatchSource.makeMemoryPressureSource(eventMask: [.normal, .warning, .critical], queue: .main)
         memoryPressure = source
@@ -36,7 +36,7 @@ import WebKit
     }
     /// Trim once per pressure episode so a busy Mac does not repeatedly throw away freshly fetched resources.
     /// WebKit may reload a previous document when going Back after this; the document currently in use stays alive.
-    func handleMemoryPressure(_ events: DispatchSource.MemoryPressureEvent) {
+    public func handleMemoryPressure(_ events: DispatchSource.MemoryPressureEvent) {
         if events.contains(.normal) { trimmedCaches.removeAll() }
         guard !events.intersection([.warning, .critical]).isEmpty else { return }
         // Reuse the stores of live pages. Opening a store for an unloaded profile could start another network process.
@@ -57,7 +57,7 @@ import WebKit
     static let tabLimitReached = "This browser has reached its \(BrowserLimits.tabs)-tab limit."
     /// What a bot is told at the tab limit, so it can make room itself.
     static let botTabLimit = "\(tabLimitReached) Close tabs you no longer need (tabs, close) and try again."
-    var willRemoveBrowser: ((UUID) -> Void)?
+    public var willRemoveBrowser: ((UUID) -> Void)?
     private var server: BrowserConnectionServer?
     private var activeDownloads: [ObjectIdentifier: (download: WKDownload?, browserID: UUID, record: BrowserDownloadInfo)] = [:]
     private var busy: Set<UUID> = []
@@ -66,14 +66,14 @@ import WebKit
     private var surfaces: [UUID: SurfaceStreamer] = [:]
     private let transferRoot: URL?
     /// What apps outside Noodle may use, when the person allows them.
-    let external: ExternalGate?
+    public let external: ExternalGate?
     private var externalServer: ExternalConnectionServer?
     /// How many browsers an outside app makes before the person is asked about each one.
     static let externalCreationLimit = 10
-    init(library: BrowserLibrary, transferRoot: URL? = nil, external: ExternalGate? = nil) {
+    public init(library: BrowserLibrary, transferRoot: URL? = nil, external: ExternalGate? = nil) {
         self.library = library; self.transferRoot = transferRoot; self.external = external; super.init()
     }
-    func startServer(socket: URL? = nil) {
+    public func startServer(socket: URL? = nil) {
         do {
             server = try BrowserConnectionServer(socket: socket ?? BrowserConnection.socketURL(), team: BrowserConnection.signingTeam(),
                                                  handler: { [weak self] request, caller in
@@ -88,7 +88,7 @@ import WebKit
         } catch { failure = error.localizedDescription }
     }
     /// Listens for apps outside Noodle while Settings allows them.
-    func startExternalServer() {
+    public func startExternalServer() {
         guard let external else { return }
         external.enabledChanged = { [weak self] _ in self?.updateExternalServer() }
         if library.failure == nil { external.prune(keeping: Set(library.profiles.map(\.id))) }
@@ -165,7 +165,7 @@ import WebKit
         }
     }
     func saveTab(_ tab: BrowserTab) { library.updateTab(tab.info, browserID: tab.browserID) }
-    @discardableResult func makeTab(browserID: UUID, configuration: WKWebViewConfiguration? = nil, restoring: BrowserTabInfo? = nil, openedBy: UUID? = nil) throws -> BrowserTab {
+    @discardableResult public func makeTab(browserID: UUID, configuration: WKWebViewConfiguration? = nil, restoring: BrowserTabInfo? = nil, openedBy: UUID? = nil) throws -> BrowserTab {
         guard !deleting.contains(browserID) else { throw BrowserError("This browser is being deleted.") }
         var profile = try library.profile(browserID)
         guard profile.tabs.count < BrowserLimits.tabs || restoring != nil else { throw BrowserError(Self.tabLimitReached) }
@@ -191,7 +191,7 @@ import WebKit
             tabs.removeValue(forKey: tab.id)?.stop()
         }
     }
-    func tab(browserID: UUID, tabID: UUID) throws -> BrowserTab {
+    public func tab(browserID: UUID, tabID: UUID) throws -> BrowserTab {
         let profile = try library.profile(browserID)
         guard let info = profile.tabs.first(where: { $0.id == tabID }) else { throw BrowserError("This tab does not belong to the selected browser.") }
         if let existing = tabs[tabID] { return existing }
@@ -200,14 +200,14 @@ import WebKit
         else if let url = try? BrowserRequest.navigationURL(info.url) { tab.navigate(url) }
         return tab
     }
-    func openBrowser(_ id: UUID) throws {
+    public func openBrowser(_ id: UUID) throws {
         guard !deleting.contains(id) else { throw BrowserError("This browser is being deleted.") }
         let profile = try library.profile(id)
         if profile.tabs.isEmpty { _ = try makeTab(browserID: id) }
         else if let tabID = profile.selectedTabID ?? profile.tabs.first?.id { _ = try tab(browserID: id, tabID: tabID) }
     }
     /// Someone is watching the browser live.
-    func isWatched(_ browser: UUID) -> Bool { surfaces[browser]?.isWatched == true }
+    public func isWatched(_ browser: UUID) -> Bool { surfaces[browser]?.isWatched == true }
     /// Browsers whose filled passwords are being emptied after the last viewer left, with how many emptyings
     /// are under way; bots wait until none is.
     private var clearingSignIn: [UUID: Int] = [:]
@@ -242,7 +242,7 @@ import WebKit
             if watched { tab.endAttention(); tab.mediaResting = false }
         }
     }
-    func selectTab(browserID: UUID, tabID: UUID) throws {
+    public func selectTab(browserID: UUID, tabID: UUID) throws {
         var profile = try library.profile(browserID)
         guard profile.tabs.contains(where: { $0.id == tabID }) else { throw BrowserError("Tab not found in this browser.") }
         profile.selectedTabID = tabID; try library.update(profile)
@@ -310,13 +310,26 @@ import WebKit
         }
         return idle.due(candidates, at: now)
     }
+    /// The page an address bar entry opens: an address as typed, a bare host over https, anything else a search.
+    public static func addressURL(_ value: String, searchEngine: String) throws -> URL {
+        let value = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { throw BrowserError("Enter an address or search.") }
+        if value.contains("://") { return try BrowserRequest.navigationURL(value) }
+        if !value.contains(" ") && (value.contains(".") || value.hasPrefix("localhost")) {
+            return try BrowserRequest.navigationURL("https://" + value)
+        }
+        let base: String
+        switch searchEngine { case "google": base = "https://www.google.com/search"; case "bing": base = "https://www.bing.com/search"; default: base = "https://duckduckgo.com/" }
+        var parts = URLComponents(string: base)!; parts.queryItems = [.init(name: "q", value: value)]
+        return parts.url!
+    }
     /// How many days a tab may go unused before it closes, from Settings > General. None never closes them.
     static func tabExpiry(_ defaults: UserDefaults) -> TimeInterval? {
         let days = defaults.object(forKey: "BrowserTabExpiryDays") as? Int ?? 7
         return days > 0 ? TimeInterval(days) * 86_400 : nil
     }
     private var expiry: Task<Void, Never>?
-    func startTabExpiry(defaults: UserDefaults = .standard) {
+    public func startTabExpiry(defaults: UserDefaults = .standard) {
         expiry = Task { [weak self] in
             while !Task.isCancelled {
                 if let age = Self.tabExpiry(defaults) { self?.expireTabs(unusedFor: age) }
@@ -331,7 +344,7 @@ import WebKit
         }
     }
     private var mediaRestTask: Task<Void, Never>?
-    func closeTab(browserID: UUID, tabID: UUID) throws {
+    public func closeTab(browserID: UUID, tabID: UUID) throws {
         var profile = try library.profile(browserID)
         guard profile.tabs.contains(where: { $0.id == tabID }) else { throw BrowserError("Tab not found in this browser.") }
         profile.tabs.removeAll { $0.id == tabID }
@@ -340,15 +353,15 @@ import WebKit
         tabs.removeValue(forKey: tabID)?.stop(); stopped.removeValue(forKey: tabID)
         showWatchedTab(browserID)
     }
-    func setMuted(_ value: Bool, browserID: UUID) async throws {
+    public func setMuted(_ value: Bool, browserID: UUID) async throws {
         var profile = try library.profile(browserID); profile.muted = value; try library.update(profile)
         for tab in tabs.values where tab.browserID == browserID { tab.mute(value) }
     }
-    func setPaused(_ value: Bool, browserID: UUID) throws {
+    public func setPaused(_ value: Bool, browserID: UUID) throws {
         var profile = try library.profile(browserID); profile.paused = value; try library.update(profile)
         if value { for tab in tabs.values where tab.browserID == browserID { tab.resetPointer() } }
     }
-    func removeBrowser(_ id: UUID) async throws {
+    public func removeBrowser(_ id: UUID) async throws {
         guard !busy.contains(id) else { throw BrowserError("Wait for the current browser operation to finish.") }
         busy.insert(id); deleting.insert(id)
         defer { busy.remove(id); deleting.remove(id) }
@@ -389,7 +402,7 @@ import WebKit
             }
         }
     }
-    func shutdown() {
+    public func shutdown() {
         server = nil
         externalServer = nil
         memoryPressure?.cancel(); memoryPressure = nil
@@ -402,7 +415,7 @@ import WebKit
     }
     /// `caller` is the signed app asking, when it came over the connection.
     /// `stagingRoot` is where file transfers wait, when not beside the companion socket.
-    func perform(_ request: BrowserRequest, caller: String? = nil, surface: SurfaceSocket? = nil, stagingRoot: URL? = nil) async throws -> BrowserResponse {
+    public func perform(_ request: BrowserRequest, caller: String? = nil, surface: SurfaceSocket? = nil, stagingRoot: URL? = nil) async throws -> BrowserResponse {
         try request.validate()
         var response = BrowserResponse()
         if request.operation == .list {
@@ -610,7 +623,7 @@ import WebKit
             catch { try? FileManager.default.removeItem(at: destinationURL); throw error }
         }.value
     }
-    func exportUserFile(_ sourceURL: URL, to destinationURL: URL) async throws {
+    public func exportUserFile(_ sourceURL: URL, to destinationURL: URL) async throws {
         let access = destinationURL.startAccessingSecurityScopedResource()
         defer { if access { destinationURL.stopAccessingSecurityScopedResource() } }
         try await Task.detached {
@@ -664,16 +677,16 @@ import WebKit
             return try downloadURL(browserID: value.browserID, record: value.record)
         } catch { failure = error.localizedDescription; return nil }
     }
-    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String) async -> URL? {
+    public func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String) async -> URL? {
         downloadDestination(for: ObjectIdentifier(download), suggestedFilename: suggestedFilename)
     }
-    func downloadURL(browserID: UUID, record: BrowserDownloadInfo) throws -> URL {
+    public func downloadURL(browserID: UUID, record: BrowserDownloadInfo) throws -> URL {
         let folder = try library.directory(browserID, category: "Downloads").appendingPathComponent(record.id.uuidString.lowercased())
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         return folder.appendingPathComponent(BrowserLibrary.safeFilename(record.filename))
     }
     /// Forget a download and delete its stored file; one still in flight is cancelled first.
-    func removeDownload(browserID: UUID, downloadID: UUID) throws {
+    public func removeDownload(browserID: UUID, downloadID: UUID) throws {
         var profile = try library.profile(browserID)
         guard let index = profile.downloads.firstIndex(where: { $0.id == downloadID }) else { throw BrowserError("Download does not belong to this browser or no longer exists.") }
         let folder = try downloadURL(browserID: browserID, record: profile.downloads[index]).deletingLastPathComponent()
@@ -683,8 +696,8 @@ import WebKit
         profile.downloads.remove(at: index); try library.update(profile)
         try? FileManager.default.removeItem(at: folder)
     }
-    func downloadDidFinish(_ download: WKDownload) { completeDownload(download, error: nil) }
-    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) { completeDownload(download, error: error) }
+    public func downloadDidFinish(_ download: WKDownload) { completeDownload(download, error: nil) }
+    public func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) { completeDownload(download, error: error) }
     private func completeDownload(_ download: WKDownload, error: Error?) {
         guard var value = activeDownloads.removeValue(forKey: ObjectIdentifier(download)) else { return }
         do {

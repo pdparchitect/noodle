@@ -1,4 +1,5 @@
 import Foundation
+@testable import BrowserEngine
 @testable import NoodleBrowser
 import XCTest
 
@@ -8,7 +9,7 @@ final class BrowserResourcesTests: XCTestCase {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             defer { try? FileManager.default.removeItem(at: root) }
             let app = root.appendingPathComponent("Relocated Browser.app")
-            let bundle = app.appendingPathComponent("Contents/Resources/NoodleBrowser_NoodleBrowser.bundle")
+            let bundle = app.appendingPathComponent("Contents/Resources/NoodleBrowser_BrowserEngine.bundle")
             let resources = bundle.appendingPathComponent(resourcePath)
             try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
             let info: [String: Any] = ["CFBundleIdentifier": "test.browser.resources", "CFBundlePackageType": "APPL", "LSUIElement": true]
