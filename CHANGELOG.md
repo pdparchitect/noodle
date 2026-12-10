@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Added
+
+- incident.io in Add Tools: its MCP server, signed in to in the browser, for incidents, alerts, on-call and status pages.
+
 ## [0.106.0] - 2026-12-10
 
 ### Added

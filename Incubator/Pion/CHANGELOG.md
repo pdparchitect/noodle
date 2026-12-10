@@ -5,6 +5,7 @@
 ### Added
 
 - The Library has Pion's Setup and User Guides, under Guides: added to an Investigation, its agents can read what each tool needs, such as the role or permission to ask an administrator for.
+- incident.io in Add Tools: its MCP server, signed in to in the browser as the person who adds it, for incidents, alerts, on-call and status pages.
 
 ## [0.20.0] - 2026-12-10
 
