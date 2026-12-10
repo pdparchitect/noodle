@@ -57,22 +57,30 @@ import SwiftUI
     }
 
     var creatingComputer: ComputerCreation?
+    var selectedBrowser: UUID?
+    var creatingBrowser = false
 
     enum SidebarItem: Hashable {
-        case conversation(UUID), tool(UUID), computer(UUID)
+        case conversation(UUID), tool(UUID), computer(UUID), browser(UUID)
     }
 
     func sidebarItem(in model: PionModel) -> SidebarItem? {
-        selectedComputer.map(SidebarItem.computer) ?? selectedTool.map(SidebarItem.tool) ?? model.selection.map(SidebarItem.conversation)
+        selectedComputer.map(SidebarItem.computer) ?? selectedBrowser.map(SidebarItem.browser) ?? selectedTool.map(SidebarItem.tool) ?? model.selection.map(SidebarItem.conversation)
     }
 
     func selectSidebarItem(_ item: SidebarItem?, in model: PionModel, fromKeyboard: Bool) {
         selectedComputer = nil
+        selectedBrowser = nil
         switch item {
         case .computer(let id):
             selectedFromKeyboard = false
             selectedTool = nil
             selectedComputer = id
+            model.selection = nil
+        case .browser(let id):
+            selectedFromKeyboard = false
+            selectedTool = nil
+            selectedBrowser = id
             model.selection = nil
         case .conversation(let id):
             selectedTool = nil

@@ -8,34 +8,40 @@ import NoodleCore
 public struct BrowserToolProvider: ToolProvider {
     public typealias Transport = @Sendable (BrowserRequest) async throws -> BrowserResponse
     public let kind = ToolProviderKind.appExtension
-    public let manifest = ToolProviderManifest(
-        id: "browser", title: "Noodle Browser",
-        summary: "Browse websites in the persistent Noodle Browser profiles assigned to this bot.",
-        instructions: """
-        Start with list and choose an assigned browser by its name and description. Every other tool takes --browser with that ID, and tab tools take --tab from open or tabs; keep the two together. Noodle Browser starts quietly when needed. Where the notes below say "command", read "tool": the options are the same, webmcp list and webmcp call are the tools webmcp-list and webmcp-call, and results arrive as JSON in structuredContent.
-
-        \(BrowserToolGuidance.judgement)
-        ## Reference
-
-        \(BrowserToolGuidance.conventions)
-        """,
-        activation: .whenAssigned("browser"))
+    public let manifest: ToolProviderManifest
     private let transport: Transport
     private let stagingRoot: @Sendable () throws -> URL
+    /// False where the browsers are the host app's own, run in its process: there are no browser
+    /// cards to send, and no Noodle Browser to start.
+    private let presents: Bool
 
-    public init(stagingRoot: @escaping @Sendable () throws -> URL, transport: @escaping Transport) {
-        self.stagingRoot = stagingRoot; self.transport = transport
+    public init(embedded: Bool = false, stagingRoot: @escaping @Sendable () throws -> URL, transport: @escaping Transport) {
+        self.stagingRoot = stagingRoot; self.transport = transport; presents = !embedded
+        manifest = ToolProviderManifest(
+            id: "browser", title: embedded ? "Browsers" : "Noodle Browser",
+            summary: embedded ? "Browse websites in the persistent browsers assigned to this agent."
+                : "Browse websites in the persistent Noodle Browser profiles assigned to this bot.",
+            instructions: """
+            Start with list and choose an assigned browser by its name and description. Every other tool takes --browser with that ID, and tab tools take --tab from open or tab; keep the two together.\(embedded ? "" : " Noodle Browser starts quietly when needed.") Where the notes below say "command", read "tool": the options are the same, webmcp list and webmcp call are the tools webmcp-list and webmcp-call, and results arrive as JSON in structuredContent.
+
+            \(BrowserToolGuidance.judgement(presents: !embedded))
+            ## Reference
+
+            \(BrowserToolGuidance.conventions(presents: !embedded))
+            """,
+            activation: .whenAssigned("browser"))
     }
 
     // MARK: Tool list
 
     static var operations: [BrowserOperation] { BrowserOperation.commands(BrowserOperation.agentCases) }
+    private var offered: [BrowserOperation] { Self.operations.filter { presents || $0 != .present } }
 
     public func tools(context: ToolCallContext) async throws -> Data {
-        try JSONSerialization.data(withJSONObject: ["tools": Self.operations.map(Self.tool)], options: [.sortedKeys])
+        try JSONSerialization.data(withJSONObject: ["tools": offered.map { Self.tool($0, presents: presents) }], options: [.sortedKeys])
     }
 
-    private static func tool(_ operation: BrowserOperation) -> [String: Any] {
+    private static func tool(_ operation: BrowserOperation, presents: Bool) -> [String: Any] {
         let string: (String) -> [String: Any] = { ["type": "string", "description": $0] }
         var properties: [String: [String: Any]] = [:], required: [String] = []
         if operation != .list {
@@ -66,7 +72,7 @@ public struct BrowserToolProvider: ToolProvider {
         if operation.isFileTransfer, operation != .download { required.append(operation == .upload ? "source" : "output") }
         if operation == .present { required.append("conversation") }
         var tool: [String: Any] = [
-            "name": operation.command, "description": BrowserToolGuidance.tool(operation),
+            "name": operation.command, "description": BrowserToolGuidance.tool(operation, presents: presents),
             // The broker's limit sits above the socket's so a slow launch still gets its answer.
             "_meta": ["noodle/timeout": operation.timeout + 30],
             "inputSchema": ["type": "object", "properties": properties, "required": required]]
@@ -82,7 +88,7 @@ public struct BrowserToolProvider: ToolProvider {
     public func call(_ tool: String, arguments: Data, files: [ToolFile], context: ToolCallContext) async throws -> Data {
         do {
             let options = try JSONSerialization.jsonObject(with: arguments) as? [String: Any] ?? [:]
-            guard let operation = BrowserOperation(command: tool, options: options.keys), BrowserOperation.agentCases.contains(operation) else {
+            guard let operation = BrowserOperation(command: tool, options: options.keys), BrowserOperation.agentCases.contains(operation), presents || operation != .present else {
                 throw BrowserError("Noodle Browser has no tool named \(tool).")
             }
             var request = try Self.request(operation, options: options, files: files)

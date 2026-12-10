@@ -8,6 +8,7 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- Browser tool guidance tells bots that tab tools take a tab from open or tab, the tool's current name.
 - Closing Export Bots and then the main window no longer brings Export Bots back when the main window opens again.
 
 ## [0.105.1] - 2026-12-08

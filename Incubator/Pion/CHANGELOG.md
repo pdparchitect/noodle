@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Browsers, run by Pion itself: File › New Browser makes one, and each is its own WebKit profile, with its own sign-ins, history, bookmarks and downloads, shown in the sidebar where you can browse in it. Assign one to an agent under Browsers when editing the agent, and the agent can open pages, read them, fill forms and take screenshots in it, and nowhere else.
+
 ## [0.19.0] - 2026-12-08
 
 ### Added

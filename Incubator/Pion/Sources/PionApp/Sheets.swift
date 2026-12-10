@@ -284,7 +284,7 @@ private struct TeamFootnote: View {
 }
 
 enum AgentEditorTab: String, CaseIterable {
-    case general = "General", runtime = "Harness", tools = "Tools", computers = "Computers"
+    case general = "General", runtime = "Harness", tools = "Tools", computers = "Computers", browsers = "Browsers"
 }
 
 struct AgentEditorSheet: View {
@@ -398,6 +398,13 @@ struct AgentEditorSheet: View {
                     if OrganisationStatus.shared.allows(.computers) {
                         ComputerAssignmentPicker(controller: model.computers, bot: name, selectedIDs: $resources.computers,
                                                  avatar: pionComputerAvatar)
+                    } else {
+                        Text(Organisation.managedText).foregroundStyle(.secondary)
+                    }
+                case .browsers:
+                    if OrganisationStatus.shared.allows(.browsers) {
+                        BrowserAssignmentPicker(controller: model.browsers, bot: name, selectedIDs: $resources.browsers,
+                                                avatar: pionBrowserAvatar)
                     } else {
                         Text(Organisation.managedText).foregroundStyle(.secondary)
                     }

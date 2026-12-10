@@ -55,6 +55,10 @@ struct AgentProfileButton: View {
                              try model.selectComputerFromProfile?(id)
                              openWindow(id: "main")
                          },
+                         openBrowser: { id in
+                             try model.selectBrowserFromProfile?(id)
+                             openWindow(id: "main")
+                         },
                          close: { showsProfile = false })
                 .onDisappear {
                     // The popover detaches first, then the editor or conversation opens.
@@ -78,6 +82,7 @@ private struct AgentProfile: View {
     let edit: (() -> Void)?
     let usage: () -> Void
     let openComputer: (UUID) throws -> Void
+    let openBrowser: (UUID) throws -> Void
     let close: () -> Void
     @Environment(PionCalls.self) private var calls
 
@@ -109,6 +114,13 @@ private struct AgentProfile: View {
                 items: computers.map { CompanionAssignmentItem(id: $0.id, name: $0.name, state: $0.state,
                     symbol: $0.symbol, colour: $0.colour, icon: $0.icon) },
                 avatar: pionComputerAvatar, reportError: { model.problem = $0 }, open: { try openComputer($0) })))
+        }
+        let browsers = model.browsers.assigned(to: agent)
+        if !browsers.isEmpty, model.selectBrowserFromProfile != nil, OrganisationStatus.shared.allows(.browsers) {
+            actions.append(.custom("browser", CompanionOpenButton(title: "Browser", systemImage: "globe",
+                items: browsers.map { CompanionAssignmentItem(id: $0.id, name: $0.name, state: $0.paused ? "Paused" : "Ready",
+                    symbol: $0.symbol, colour: $0.colour, icon: $0.icon) },
+                avatar: pionBrowserAvatar, reportError: { model.problem = $0 }, open: { try openBrowser($0) })))
         }
         if let edit { actions.append(.edit("Agent", edit)) }
         actions.append(.usage(usage))

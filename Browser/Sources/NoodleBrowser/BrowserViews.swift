@@ -187,7 +187,8 @@ private struct BrowserSidebarRow: View {
     }
 }
 
-private struct BrowserDetailView: View {
+/// One browser: its tabs and page, or its history, bookmarks or downloads. Apps that host browsers show it too.
+struct BrowserDetailView: View {
     @ObservedObject var presentation: BrowserPresentation
     let profile: BrowserProfile
     let sidebarCollapsed: Bool

@@ -1,5 +1,7 @@
 import ComputerBridge
 import AppKit
+import BrowserBridge
+import BrowserEngine
 import ComputerEngine
 import HubLink
 import NoodleCore
@@ -26,7 +28,8 @@ struct PionApp: App {
     var body: some Scene {
         // Noodle's main window scene: links that open Pion go to it, welcome or not, never to a new window.
         MainWindowScene {
-            MainWindow(model: delegate.model, window: delegate.window, setup: delegate.settings.setup, computers: delegate.computerStore)
+            MainWindow(model: delegate.model, window: delegate.window, setup: delegate.settings.setup, computers: delegate.computerStore,
+                       browsers: delegate.browserPresentation)
                 .fixedComputerPanelAppearance()
                 .environment(\.computerIconColours, (Color.markDisc, Color.markInk))
                 .environment(delegate.calls)
@@ -46,7 +49,8 @@ struct PionApp: App {
         .windowBackgroundDragBehavior(.enabled)
         .windowToolbarStyle(.unified(showsTitle: false))
         .commands {
-            PionCommands(model: delegate.model, window: delegate.window, calls: delegate.calls, hasComputers: delegate.computerHost != nil)
+            PionCommands(model: delegate.model, window: delegate.window, calls: delegate.calls, hasComputers: delegate.computerHost != nil,
+                         hasBrowsers: delegate.browserPresentation != nil)
             // As in Noodle: View › Hide Sidebar (⌃⌘S).
             SidebarCommands()
             #if PION_DEV_HOOKS
@@ -111,6 +115,16 @@ struct PionApp: App {
         #endif
         return computerHost?.store
     }
+    let browserHost: EmbeddedBrowserHost?
+    /// What the browser views show and do, over Pion's own browsers.
+    lazy var browserPresentation: BrowserPresentation? = {
+        #if PION_DEV_HOOKS
+        if model.isScripted, let host = ScenarioSession.active?.browserHost {
+            return BrowserPresentation(library: host.library, runtime: host.runtime, defaults: nil)
+        }
+        #endif
+        return browserHost.map { BrowserPresentation(library: $0.library, runtime: $0.runtime, defaults: nil) }
+    }()
     let window = WindowState()
     lazy var settings = PionSettingsHost(model: model)
     /// What Pion keeps on disk, for the Usage window.
@@ -137,6 +151,7 @@ struct PionApp: App {
         if let scenario = ScenarioSession.launch() {
             model = scenario.model
             computerHost = nil
+            browserHost = nil
             super.init()
             scenario.window = window
             return
@@ -165,11 +180,16 @@ struct PionApp: App {
                                      desktopWallpaper: Bundle.main.url(forResource: "desktop-wallpaper", withExtension: "png"))
         }
         computerHost = try? host.get()
+        let browsers = Result { try EmbeddedBrowserHost(root: root.appendingPathComponent("Browsers", isDirectory: true)) }
+        browserHost = try? browsers.get()
         model = PionModel(root: root, messenger: FileManager.default.isExecutableFile(atPath: messenger.path) ? messenger : nil,
                           hidesInstalledHarnesses: rehearsing, computerStagingRoot: computerHost?.stagingRoot,
-                          computerConnection: { try await host.get().call($0) })
+                          computerConnection: { try await host.get().call($0) },
+                          browserStagingRoot: browserHost?.stagingRoot,
+                          browserConnection: { try await browsers.get().call($0) })
         super.init()
         if case .failure(let error) = host { model.problem = "Pion could not open its computers: \(error.localizedDescription)" }
+        if case .failure(let error) = browsers { model.problem = "Pion could not open its browsers: \(error.localizedDescription)" }
     }
 
     private var harnessUpdates: Task<Void, Never>?
@@ -189,6 +209,13 @@ struct PionApp: App {
             }
             try ComputerController.requireAllowed()
             self.window.selectSidebarItem(.computer(id), in: self.model, fromKeyboard: false)
+        }
+        model.selectBrowserFromProfile = { [weak self] id in
+            guard let self, self.browserPresentation?.library.profiles.contains(where: { $0.id == id }) == true else {
+                throw BrowserError("This browser is no longer available.")
+            }
+            try BrowserController.requireAllowed()
+            self.window.selectSidebarItem(.browser(id), in: self.model, fromKeyboard: false)
         }
         if !model.isScripted {
             NSApp.servicesProvider = services
@@ -274,6 +301,7 @@ struct PionApp: App {
 
     private func finishTermination(_ application: NSApplication) -> NSApplication.TerminateReply {
         PionWindows.conversations?.prepareForTermination()
+        browserHost?.shutdown()
         guard let computerHost else { return .terminateNow }
         model.stop()
         return terminateAfterComputerShutdown(application, store: computerHost.store) {
@@ -309,6 +337,7 @@ struct PionCommands: Commands {
     let window: WindowState
     let calls: PionCalls
     let hasComputers: Bool
+    let hasBrowsers: Bool
     @Environment(\.openWindow) private var openWindow
     @FocusedValue(\.pionConversation) private var context
     @FocusedValue(\.voiceRecordingCommand) private var voiceRecording
@@ -382,6 +411,11 @@ struct PionCommands: Commands {
                 }
                 .disabled(!hasComputers || model.showsWelcome || !OrganisationStatus.shared.allows(.computers) || window.sheet != nil)
             }
+            Button("New Browser") {
+                openWindow(id: "main")
+                window.creatingBrowser = true
+            }
+            .disabled(!hasBrowsers || model.showsWelcome || !OrganisationStatus.shared.allows(.browsers) || window.sheet != nil)
             Divider()
             Button("Export Agents…") { openWindow(id: "export-agents") }
             Button("Import Agent…") {

@@ -1,5 +1,7 @@
 #if PION_DEV_HOOKS
 import AppKit
+import BrowserBridge
+import BrowserEngine
 import ComputerBridge
 import ComputerEngine
 import NoodleCore
@@ -49,6 +51,8 @@ struct PionScenario: Decodable {
     }
 
     /// A web page's card as it shows without the network: its title, and a picture in the scenario's folder.
+    /// A browser in the real Browser views, never opening a page.
+    struct Browser: Decodable { let key: String; let name: String; var description: String?; var symbol: String?; let agents: [String] }
     struct LinkPreview: Decodable { let url: URL; var title: String?; var image: String? }
 
     struct Status: Decodable {
@@ -160,6 +164,7 @@ struct PionScenario: Decodable {
     var settings: [String: Setting]?
     let agents: [Agent]
     var computers: [PionScenarioComputer]?
+    var browsers: [Browser]?
     var conversations: [Conversation]?
     var present: Present?
     var timeline: [Step]?
@@ -169,7 +174,7 @@ struct PionScenario: Decodable {
 
     var folder = URL(fileURLWithPath: "/")
     private enum CodingKeys: String, CodingKey {
-        case version, title, summary, clock, appearance, champion, settings, agents, computers, conversations, present, timeline, linkPreviews, film
+        case version, title, summary, clock, appearance, champion, settings, agents, computers, browsers, conversations, present, timeline, linkPreviews, film
     }
 
     static func load(from folder: URL) throws -> PionScenario {
@@ -205,9 +210,16 @@ struct PionScenario: Decodable {
             try require(!computer.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "\(computer.key) has no name.")
             try require(Set(computer.agents).isSubset(of: agentKeys), "\(computer.key) names an unknown agent.")
         }
+        let browserKeys = (browsers ?? []).map(\.key)
+        try require(Set(browserKeys).count == browserKeys.count, "Two browsers share a key.")
+        try require(Set(browserKeys).isDisjoint(with: conversationKeys.union(computerKeys)), "A browser shares a key with a conversation or computer.")
+        for browser in browsers ?? [] {
+            try require(!browser.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "\(browser.key) has no name.")
+            try require(Set(browser.agents).isSubset(of: agentKeys), "\(browser.key) names an unknown agent.")
+        }
         func selection(_ present: Present?) throws {
             if let key = present?.select {
-                try require(conversationKeys.contains(key) || computerKeys.contains(key), "Unknown selection \(key).")
+                try require(conversationKeys.contains(key) || computerKeys.contains(key) || browserKeys.contains(key), "Unknown selection \(key).")
             }
         }
         try selection(present)
@@ -292,11 +304,13 @@ struct PionScenario: Decodable {
     let scenario: PionScenario?
     let model: PionModel
     private(set) var computerStore: ComputerStore?
+    private(set) var browserHost: EmbeddedBrowserHost?
     let selection: String?
     weak var window: WindowState?
     private var agentIDs: [String: UUID] = [:]
     private var conversationIDs: [String: UUID] = [:]
     private var computerIDs: [String: UUID] = [:]
+    private var browserIDs: [String: UUID] = [:]
     /// Noodle's line protocol with scripts/scenario.sh.
     private let terminal = ScenarioTerminal()
     /// A capture run: scripts/scenario.sh photographs or records it, so the timeline plays as it would be watched.
@@ -403,6 +417,22 @@ struct PionScenario: Decodable {
             try assignments.save(root: model.repository.rootURL)
             try model.computers.reloadAssignments()
             computerStore = store
+        }
+        if let browsers = scenario.browsers, !browsers.isEmpty {
+            let host = try EmbeddedBrowserHost(root: model.repository.rootURL.appendingPathComponent("Browsers", isDirectory: true))
+            var assignments = BrowserAssignments()
+            for browser in browsers {
+                let made = try host.library.create(name: browser.name, description: browser.description, symbol: browser.symbol ?? "globe",
+                                                   colour: browserIDs.count)
+                browserIDs[browser.key] = made.id
+                assignments.browsers.append(made.remote)
+                for key in browser.agents {
+                    if let id = agentIDs[key] { assignments.agents[id.uuidString, default: []].insert(made.id) }
+                }
+            }
+            try assignments.save(root: model.repository.rootURL)
+            try model.browsers.reloadAssignments()
+            browserHost = host
         }
         let agents = try model.repository.loadAgents()
         for conversation in scenario.conversations ?? [] {
@@ -651,6 +681,7 @@ struct PionScenario: Decodable {
     private func apply(_ present: PionScenario.Present) {
         if let key = present.select {
             if let id = computerIDs[key] { window?.selectSidebarItem(.computer(id), in: model, fromKeyboard: false) }
+            else if let id = browserIDs[key] { window?.selectSidebarItem(.browser(id), in: model, fromKeyboard: false) }
             else if let id = conversationIDs[key] { window?.selectSidebarItem(.conversation(id), in: model, fromKeyboard: false) }
         }
         if let sheet = present.sheet, let window {

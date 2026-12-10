@@ -193,6 +193,26 @@ final class BrowserToolProviderTests: XCTestCase {
         for operation in BrowserOperation.agentCases { XCTAssertFalse(BrowserToolGuidance.tool(operation).isEmpty, operation.rawValue) }
     }
 
+    /// An app hosting its own browsers sends no browser cards and has no Noodle Browser to start,
+    /// so its agents are offered neither, and a present call never reaches its browsers.
+    func testEmbeddedBrowsersOfferNoPresentAndNoNoodleBrowser() async throws {
+        let embedded = BrowserToolProvider(embedded: true, stagingRoot: { [root] in root! }) { _ in
+            XCTFail("present must not reach the browsers"); return BrowserResponse()
+        }
+        let listed = try await embedded.tools(context: .init(agentID: UUID(), workspace: workspace))
+        let names = Set(try ToolDescriptor.list(mcp: listed).map(\.name))
+        XCTAssertFalse(names.contains("present"))
+        XCTAssertTrue(names.contains("open") && names.contains("screenshot"))
+        XCTAssertFalse(embedded.manifest.instructions.contains("present"))
+        XCTAssertFalse(embedded.manifest.instructions.contains("Noodle Browser"))
+        XCTAssertFalse(embedded.manifest.title.contains("Noodle"))
+        XCTAssertTrue(embedded.manifest.instructions.contains("A tab is not storage"))
+        let refused = try await embedded.call("present", arguments: JSONSerialization.data(withJSONObject: [
+            "browser": mine.uuidString, "tab": tab.uuidString, "conversation": UUID().uuidString]),
+            files: [], context: .init(agentID: bot, workspace: workspace))
+        XCTAssertEqual((try JSONSerialization.jsonObject(with: refused) as? [String: Any])?["isError"] as? Bool, true)
+    }
+
     /// Bots lost prepared posts when their tabs' pages were unloaded, so the skill gives the
     /// limits Noodle Browser enforces and says to keep drafts in workspace files.
     func testTheSkillGivesTheBrowsersLimitsAndSaysTabsDoNotKeepUnsentWork() {
