@@ -24,9 +24,9 @@ what they find as they go, with the evidence behind it, and bring you what needs
 decision. When a response needs to cut off access, isolate a device or block an attacker,
 **review and approve the action in Pion** and the agent carries it out.
 
-**Computers are built in.** Create a Linux computer or connect a server over SSH,
+**Computers and browsers are built in.** Create a Linux computer or connect a server over SSH,
 open it from Pion’s sidebar, and give agents access to collect evidence files for
-their investigations.
+their investigations. Give agents browsers of their own to work in web consoles and pages.
 
 Each agent runs on the [harness](https://github.com/pdparchitect/noodle/blob/main/docs/harness-setup.md)
 you choose, with your own account: **Codex**, **Claude Code**, **GitHub Copilot**,
@@ -84,7 +84,8 @@ For help connecting your stack, open **Help → Setup Guide**. **Help → User G
 the day-to-day work.
 
 To add a computer, choose **File → New Linux Container** or **File → New SSH Connection**.
-Assign it to an agent in the agent’s **Computers** tab.
+Assign it to an agent in the agent’s **Computers** tab. To add a browser, choose
+**File → New Browser** and assign it in the agent’s **Browsers** tab.
 
 <details>
 <summary><b>Investigations, groups and agents</b></summary>
@@ -130,6 +131,8 @@ files, and the microphone (⌘⇧D) turns what you say into text to read over be
 - **Tasks** waiting on you in the sidebar, with search and follow-up in **Window → Tasks**.
 - **Linux computers and SSH connections**, built into Pion: open them from the sidebar
   and assign them to agents to collect evidence files for their investigations.
+- **Browsers**, built into Pion, each with its own sign-ins, history and downloads: browse in
+  them from the sidebar and assign them to agents to read and work in web pages.
 - **Woken by alerts** from your identity, endpoint, cloud and code services: assigned agents
   read new security events and decide what needs investigating, without waiting for a prompt.
 - **Security audits** of accounts, roles, credentials and exposed resources, alongside
@@ -148,6 +151,16 @@ sidebar to open its detail view, and choose which agents can access it in each a
 An assigned agent can list its computers and download evidence files into its workspace
 to examine alongside the logs and findings from your security tools. Tell it which file
 to collect and start the computer when needed.
+
+## Browsers
+
+Create a browser with **File → New Browser**. Each one keeps its own sign-ins, history,
+bookmarks and downloads. Select it in the sidebar to browse in it, and choose which agents
+can use it in each agent’s **Browsers** tab.
+
+An assigned agent can open pages in its browsers, read them, fill in forms, take screenshots
+and download files into its workspace. When a page needs a sign-in, sign in yourself in that
+browser in Pion and the agent carries on. Pause a browser’s agents from its menu in the sidebar.
 
 ## Tools
 
