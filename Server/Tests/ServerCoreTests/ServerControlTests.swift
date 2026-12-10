@@ -482,7 +482,9 @@ import Darwin
         XCTAssertTrue(hub.repository.isMovedOut(diego.id))
         let again = WorkspaceRepository(rootURL: root.appendingPathComponent("Again"))
         try again.prepare()
-        let out = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: root.appendingPathComponent("Out"), includingPropertiesForKeys: nil).first)
+        // By path: on Windows, Foundation lists a folder named without a drive, as root is, as empty by URL.
+        let packed = try XCTUnwrap(FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("Out").path).first)
+        let out = root.appendingPathComponent("Out").appendingPathComponent(packed)
         XCTAssertEqual(Set(try again.importExport(from: out).bots.map(\.id)), [diego.id, theo.id])
     }
 
