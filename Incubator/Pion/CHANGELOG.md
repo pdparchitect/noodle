@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-10
+
 ### Added
 
 - An agent named in a message, with @ or by its full name, shows in the accent colour, and clicking the name opens the agent's profile.

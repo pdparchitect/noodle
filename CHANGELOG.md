@@ -6,6 +6,8 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+## [0.106.0] - 2026-12-10
+
 ### Added
 
 - A bot named in a message, with @ or by its full name, shows in the accent colour, and clicking the name opens the bot's profile.

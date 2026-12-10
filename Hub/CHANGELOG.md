@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.67.0] - 2026-12-10
+
 ### Changed
 
 - **Export…** in the menu saves the Hub's groups along with its bots, in one `.noodleexport`, and **Import…** takes such an export from Noodle or another Hub for one of the Hub's people. `.noodlebot` bundles can no longer be imported.

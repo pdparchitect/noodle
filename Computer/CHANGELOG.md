@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-10
+
 ### Added
 
 - A Local Mac can sign into a standard account you already have: choose Existing Account and enter its name and password. Noodle Computer never changes that account, and removing the Local Mac leaves it and its files on your Mac.
