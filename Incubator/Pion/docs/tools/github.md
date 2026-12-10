@@ -41,18 +41,26 @@ The pages they use, on github.com:
 
 Each tool signs in through a **private GitHub App** your organisation
 registers itself; Pion ships none. A private App can be installed only on the
-organisation that owns it, and only its members can sign in through it.
+account that owns it, and only that account's members can sign in through it.
+
+What a tool can read or do is what three things allow together, and only
+where all three agree:
 
 - **The App's permissions are the ceiling.** A GitHub App has no scopes: its
   registration lists, for each kind of thing, **No access**, **Read-only** or
   **Read and write**. Detection's and Audit's Apps hold only read
   permissions, so nothing signed in through them can change the organisation,
   whoever signs in.
-- **The person's role is the other limit.** The sign-in acts as the person who
-  enters the code, and never gets more than they have. Most of what Pion
-  reads for an audit, and everything Containment does, needs an
-  **organisation owner**; security alerts need an owner or a **security
-  manager**.
+- **The installation decides where.** The App reaches only the organisation
+  it is installed on, and only the repositories chosen at install. Before it is
+  installed, a sign-in sees no more than anyone on GitHub can: public
+  repositories and public members.
+- **The person's role is the last limit.** The sign-in acts as the person who
+  enters the code, and never gets more than they have. See
+  [Roles for a review](#roles-for-a-review).
+
+About signing in:
+
 - **Signing in uses a code**, GitHub's device flow, which needs only the App's
   Client ID and no client secret. Pion shows the code and opens GitHub, where
   you enter it.
@@ -64,6 +72,11 @@ organisation that owns it, and only its members can sign in through it.
   through your identity provider before entering the code, or the
   organisation's resources stay hidden from the sign-in.
 
+Pion takes no personal access token. A token you make acts as you, with
+everything you can do, wherever you are a member; an App's sign-in can do no
+more than the App's read-only permissions allow, on the repositories the
+organisation chose.
+
 Pion reaches only `api.github.com`, and every request names the organisation:
 a repository is always one of the organisation's own, and Pion refuses a
 repository of any other owner before sending anything.
@@ -71,6 +84,36 @@ repository of any other owner before sending anything.
 - **Removing a tool** in **Settings → Tools** forgets its sign-in. To end it at
   GitHub, revoke the App's authorization under your **Settings › Applications ›
   Authorized GitHub Apps**, or uninstall the App.
+
+## Registering the Apps under the organisation
+
+Register each App under the organisation, from the organisation's **Settings
+› Developer settings › GitHub Apps**, not under your own account. An App
+registered under your account with **Only on this account** can be installed
+only on your account, and cannot even be requested for the organisation.
+
+Who can do what:
+
+| Step | Who can |
+| --- | --- |
+| Register an App under the organisation | an owner, or someone an owner gave the **App Manager** organisation role |
+| Change an App's settings or permissions | an owner, the App Manager role, or an App manager of that one App |
+| Install the App on the organisation, or approve new permissions | an owner only |
+| Request the install | any member; an owner approves it under the organisation's **Settings › GitHub Apps** |
+
+If you are not an owner, either:
+
+- ask an owner for the **App Manager** role, under the organisation's
+  **Settings › Organization roles › Role assignments**, register the Apps
+  yourself, then ask the owner to install them; or
+- ask an owner to register and install the Apps, and send you each one's
+  Client ID.
+
+If you already registered an App under your own account, transfer it to the
+organisation from the App's **Advanced** settings, or change **Where can this
+GitHub App be installed?** to **Any account** and request the install on the
+organisation. Either way an owner has to install it. Once it is installed, run
+check-access again; you need not connect again.
 
 ## The three Apps' permissions
 
@@ -135,6 +178,29 @@ installed on.
 Keep the three Apps apart. Containment's App can write, so giving Detection or
 Audit its permissions would let a read-only tool change the organisation; and
 Audit's App can read code, which an investigation's tool does not need.
+
+## Roles for a review
+
+The person who signs in needs a role that reaches what each tool reads.
+
+- **Security manager**, a role GitHub offers every organisation: read access
+  to every repository, so its code, workflow runs and checks, and every
+  secret scanning, code scanning and Dependabot alert and each repository's
+  security settings. It is enough for GitHub Detection's alerts and most of
+  GitHub Audit's review of repositories.
+- **Organisation owner**: everything else Audit reads, the organisation's
+  settings, members without two-factor authentication, installed Apps,
+  webhooks, fine-grained tokens, Actions settings and runners, SAML
+  authorizations, and Detection's audit log. GitHub has no read-only role for
+  these. On Enterprise Cloud an owner can make a custom organisation role
+  from GitHub's fine-grained permissions, which covers some of them.
+- **Deploy keys** need admin on each repository. The **All-repository admin**
+  role gives it, but it can also change every repository, which a review does
+  not need; leave deploy keys to an owner instead.
+- **Containment** acts, and almost everything it does needs an owner.
+
+A common split: a security manager connects GitHub Audit for day-to-day
+reviews, and an owner runs the owner-only reads when they are needed.
 
 ## Plans and roles
 
@@ -256,6 +322,12 @@ them, then tries each read once and says, for each that fails, what to change:
 - **"needs GitHub Enterprise Cloud"**: the organisation's plan does not have it.
 - **"enforces SAML single sign-on"**: sign in through the identity provider,
   then connect again.
+- **"The App is not installed on the organisation"**: install it, or have an
+  owner approve your request. Until it is installed, only public repositories
+  are visible, and the other failures in the same check may name a permission
+  or role that is not the cause: install the App first, then check again. An App registered under your own account cannot be
+  installed on the organisation; see
+  [Registering the Apps under the organisation](#registering-the-apps-under-the-organisation).
 - **"GitHub did not accept the sign-in"**: it was revoked, unused for six
   months, or the App was suspended or uninstalled. Connect again.
 
