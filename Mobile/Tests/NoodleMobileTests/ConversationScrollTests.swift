@@ -226,10 +226,17 @@ import Testing
         window.rootViewController = UIHostingController(rootView: conversation)
         window.isHidden = false
         defer { window.isHidden = true }
-        try await Task.sleep(for: .seconds(1))
+        // Opening lays the last rows out on estimated heights, measures them on a later update and only then goes to
+        // the end they make. A busy simulator can outlast a fixed wait there, which then finds the conversation a row
+        // short of an end that is still moving. So wait for the end, then settle and make sure it stays.
+        try await Self.waitUntil {
+            guard let scrollView = Self.scrollView(in: window) else { return false }
+            return abs(scrollView.contentOffset.y - Self.endOffset(of: scrollView)) <= 1
+        }
+        try await Task.sleep(for: .milliseconds(250))
 
         let scrollView = try #require(Self.scrollView(in: window))
-        let end = scrollView.contentSize.height + scrollView.adjustedContentInset.bottom - scrollView.bounds.height
+        let end = Self.endOffset(of: scrollView)
         let seen = "\(Self.describe(scrollView)); SwiftUI: \(recorded.geometry.map(String.init(describing:)) ?? "none")"
         #expect(scrollView.contentOffset.x == -scrollView.adjustedContentInset.left, "\(seen)")
         #expect(abs(scrollView.contentOffset.y - end) <= 1, "\(seen)")
@@ -244,6 +251,17 @@ import Testing
     @MainActor private static func describe(_ scroll: UIScrollView) -> String {
         "UIScrollView: contentOffset \(scroll.contentOffset), contentSize \(scroll.contentSize), "
             + "adjustedContentInset \(scroll.adjustedContentInset), bounds \(scroll.bounds)"
+    }
+
+    /// Where the scroll view's end is: the last row just above the composer's room.
+    @MainActor private static func endOffset(of scroll: UIScrollView) -> CGFloat {
+        scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.bounds.height
+    }
+
+    /// Waits until a condition holds, for as long as a busy simulator may need; the caller then asserts it.
+    @MainActor private static func waitUntil(within limit: Duration = .seconds(10), _ condition: () -> Bool) async throws {
+        let end = ContinuousClock.now.advanced(by: limit)
+        while ContinuousClock.now < end, !condition() { try await Task.sleep(for: .milliseconds(10)) }
     }
 
     @MainActor private static func layout(_ window: UIWindow) async {
