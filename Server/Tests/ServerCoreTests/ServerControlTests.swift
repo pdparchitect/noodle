@@ -320,7 +320,7 @@ import Darwin
         func run(_ words: [String]) async -> (code: Int32, said: String) {
             await Task.detached {
                 var said: [String] = []
-                let code = ServerTransferCommand.run(words, socket: socket, confirm: { _ in false },
+                let code = ServerBotCommand.run(words, socket: socket, confirm: { _ in false },
                                                 say: { said.append($0) }, complain: { said.append($0) })
                 return (code, said.joined(separator: "\n"))
             }.value
@@ -514,7 +514,7 @@ import Darwin
         func run(_ words: [String]) async -> (code: Int32, said: String) {
             await Task.detached {
                 var said: [String] = []
-                let code = ServerTransferCommand.run(words, socket: socket, confirm: { _ in false },
+                let code = ServerBotCommand.run(words, socket: socket, confirm: { _ in false },
                                                 say: { said.append($0) }, complain: { said.append($0) })
                 return (code, said.joined(separator: "\n"))
             }.value
