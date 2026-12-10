@@ -8,7 +8,7 @@ All notable changes to Noodle are documented here, following
 
 ### Added
 
-- A bot named with @ in a message shows in the accent colour, and clicking the name opens the bot's profile.
+- A bot named in a message, with @ or by its full name, shows in the accent colour, and clicking the name opens the bot's profile.
 
 ### Changed
 

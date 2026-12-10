@@ -67,10 +67,22 @@ final class GroupLeadTests: XCTestCase {
         let starling = AgentRecord(displayName: "Lucky Starling", harnessIdentifier: "codex")
         let badger = AgentRecord(displayName: "Calm Badger", harnessIdentifier: "codex")
         let text = "@Lucky Starling, ask @calm badger and @Lucky."
-        let found = GroupLead.mentions(in: text, among: [lucky, starling, badger])
+        let found = GroupLead.names(in: text, among: [lucky, starling, badger])
         XCTAssertEqual(found.map { String(text[$0.range]) }, ["@Lucky Starling", "@calm badger", "@Lucky"])
         XCTAssertEqual(found.map(\.agent), [starling.id, badger.id, lucky.id])
         XCTAssertEqual(GroupLead.mentioned(in: text, among: [lucky, starling, badger]), [lucky.id, starling.id, badger.id])
+    }
+
+    /// To show who a message addresses, a bot's full name counts without the @ too, written as the bot's name is and
+    /// as whole words; only the @ interrupts it.
+    func testNamesCountTheFullNameWithoutTheAtAsWrittenAndAsWholeWords() {
+        let badger = AgentRecord(displayName: "Calm Badger", harnessIdentifier: "codex")
+        let lucky = AgentRecord(displayName: "Lucky Starling", harnessIdentifier: "codex")
+        let text = "Calm Badger can you check, and @Lucky Starling update Calm Badger's tickets? calm badger, Calm Badgers, Lucky."
+        let found = GroupLead.names(in: text, among: [badger, lucky])
+        XCTAssertEqual(found.map { String(text[$0.range]) }, ["Calm Badger", "@Lucky Starling", "Calm Badger"])
+        XCTAssertEqual(found.map(\.agent), [badger.id, lucky.id, badger.id])
+        XCTAssertEqual(GroupLead.mentioned(in: text, among: [badger, lucky]), [lucky.id], "only the @ interrupts")
     }
 
     func testThePersonSetsTheLeadWhichTheRosterMarksAndLeavingTheGroupClears() throws {

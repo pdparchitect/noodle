@@ -71,13 +71,13 @@ struct MessageBlocksView: View {
 }
 
 extension EnvironmentValues {
-    /// The bots a conversation's messages can name with @, whose mentions show in colour and open their profile.
+    /// The bots a conversation's messages can name, with @ or by full name, whose names show in colour and open their profile.
     @Entry var mentionableAgents: [AgentRecord] = []
     /// A mention's colour: the app's accent, lightened on a dark window, or white on a message in the accent.
     @Entry var mentionColour: Color = .markInk
 }
 
-/// A bot named in a message as @Name, matched as the bots it wakes are, shown as a link to that bot's profile.
+/// A bot named in a message, as @Name or by its full name, shown as a link to that bot's profile.
 enum MessageMention {
     static let scheme = "noodle-mention"
 
@@ -92,7 +92,7 @@ enum MessageMention {
     static func marked(_ text: AttributedString, agents: [AgentRecord], colour: Color) -> AttributedString {
         let plain = String(text.characters)
         var marked = text
-        for mention in GroupLead.mentions(in: plain, among: agents) {
+        for mention in GroupLead.names(in: plain, among: agents) {
             let start = marked.characters.index(marked.startIndex, offsetBy: plain.distance(from: plain.startIndex, to: mention.range.lowerBound))
             let end = marked.characters.index(start, offsetBy: plain.distance(from: mention.range.lowerBound, to: mention.range.upperBound))
             let range = start..<end

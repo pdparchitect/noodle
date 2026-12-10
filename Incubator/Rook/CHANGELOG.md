@@ -4,7 +4,7 @@
 
 ### Added
 
-- An agent named with @ in a message shows in the accent colour, and clicking the name opens the agent's profile.
+- An agent named in a message, with @ or by its full name, shows in the accent colour, and clicking the name opens the agent's profile.
 
 ### Changed
 
