@@ -8,7 +8,7 @@ import WindowsPOSIX
 import Foundation
 import ProductIdentity
 
-/// A tool call held for the person's decision. Only calls a connection's server marks destructive are held, such as
+/// A tool call held for the person's decision. Only calls to a tool marked destructive are held, such as a connection's
 /// suspending a user; anything else runs on the bot's call, so ordinary changes never ask. Unlike a task, the bot never
 /// changes one: what will run is fixed when it is held, and only the person's decision moves it on.
 public struct AgentApproval: Codable, Hashable, Identifiable, Sendable {

@@ -96,7 +96,7 @@ public struct AssetBoard: Equatable, Sendable {
     public static func assets(from cases: [(Investigation, CaseRecord)]) -> [Asset] {
         var grouped: [String: [Asset.Appearance]] = [:]
         for (investigation, record) in cases {
-            for entity in record.entities {
+            for entity in record.activeEntities {
                 let findings = record.findings.filter { finding in
                     finding.entities.contains { $0.caseInsensitiveCompare(entity.name) == .orderedSame
                                                 || $0.caseInsensitiveCompare(entity.id) == .orderedSame }

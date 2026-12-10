@@ -205,7 +205,7 @@ public struct ToolDescriptor: Equatable, Sendable {
     public let timeout: TimeInterval?
     /// MCP `annotations.idempotentHint`. Absent means a timed-out call must not be repeated.
     public let retryable: Bool
-    /// A tool its server marks destructive, and not read-only: a connection's call to it is held for the person.
+    /// A tool its server marks destructive, and not read-only: a call to it is held for the person.
     public let destructive: Bool
 
     public init(mcp object: [String: Any]) throws {

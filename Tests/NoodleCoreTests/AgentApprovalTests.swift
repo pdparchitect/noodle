@@ -141,6 +141,39 @@ final class AgentApprovalTests: XCTestCase {
         XCTAssertNil((result["_meta"] as? [String: Any])?[AgentApproval.heldMarker])
     }
 
+    private final class Remover: ToolProvider, @unchecked Sendable {
+        let kind = ToolProviderKind.builtIn
+        let manifest = ToolProviderManifest(id: "record", title: "Record", summary: "")
+        let lock = NSLock()
+        var removed: [String] = []
+        func tools(context: ToolCallContext) async throws -> Data {
+            Data(#"{"tools":[{"name":"remove","annotations":{"readOnlyHint":false,"destructiveHint":true},"inputSchema":{"type":"object","properties":{"item":{"type":"string"},"approval-reason":{"type":"string"}}}}]}"#.utf8)
+        }
+        func call(_ tool: String, arguments: Data, files: [ToolFile], context: ToolCallContext) async throws -> Data {
+            let item = (try JSONSerialization.jsonObject(with: arguments) as? [String: Any])?["item"] as? String ?? ""
+            lock.withLock { removed.append(item) }
+            return Data(#"{"content":[{"type":"text","text":"Removed."}],"isError":false}"#.utf8)
+        }
+    }
+
+    /// A tool built into the app is held as a connection's is, when it marks itself destructive.
+    func testABuiltInDestructiveToolIsHeldUntilApproved() async throws {
+        let remover = Remover()
+        try registry.register(remover)
+        let request = ToolBridgeRequest(session: "s", action: .call, provider: "record", tool: "remove",
+                                        arguments: Data(#"{"item":"E-8","approval-reason":"Superseded by E-11"}"#.utf8))
+        let data = try await ToolBroker.perform(request, registry: registry, assignments: { .none },
+                                                context: ToolCallContext(agentID: agent.id, workspace: repository.directory(for: agent)), host: host)
+        let held = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertNotNil((held["_meta"] as? [String: Any])?[AgentApproval.heldMarker])
+        XCTAssertTrue(remover.lock.withLock { remover.removed.isEmpty })
+        let approval = try XCTUnwrap(try repository.currentApprovals(agentID: agent.id).first)
+        let decided = try await ToolBroker.decide(approval: approval.id, of: agent.id, approve: true, by: "Petko", repository: repository,
+                                                  registry: registry, assignments: { .none }, workspace: repository.directory(for: agent), host: host)
+        XCTAssertEqual(decided.state, .done)
+        XCTAssertEqual(remover.lock.withLock { remover.removed }, ["E-8"])
+    }
+
     func testOrdinaryAndReadOnlyCallsRunAtOnce() async throws {
         _ = try await call("create-issue", #"{"title":"Rotate keys"}"#)
         _ = try await call("lookup", #"{"user":"m.okafor@kestrel.example"}"#)

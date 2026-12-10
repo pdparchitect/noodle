@@ -245,7 +245,8 @@ final class PionCoreTests: XCTestCase {
     func testTheToolListDeclaresTheConversationForTheBroker() async throws {
         let provider = CaseToolProvider(store: store, leadOf: { _ in nil }) { _ in nil }
         let tools = try ToolDescriptor.list(mcp: try await provider.tools(context: ToolCallContext(agentID: agent, workspace: root)))
-        XCTAssertEqual(Set(tools.map(\.name)), ["read", "entity", "evidence", "finding", "status", "severity"])
+        XCTAssertEqual(Set(tools.map(\.name)), ["read", "entity", "remove", "evidence", "finding", "status", "severity"])
+        XCTAssertEqual(tools.filter(\.destructive).map(\.name), ["remove"], "only removing waits for the champion")
         XCTAssertTrue(tools.allSatisfy { $0.conversationParameter == "conversation" })
     }
 }
