@@ -113,6 +113,7 @@ final class ServiceAdapterTests: XCTestCase {
     func testAdaptersThatAskOncePerItemPaceThemselves() {
         XCTAssertEqual(CrowdStrike.adapter.simultaneousRequests, 8)
         XCTAssertEqual(GitHub.adapter.simultaneousRequests, 8)
+        XCTAssertEqual(GitHub.auditAdapter.simultaneousRequests, 8)
         XCTAssertEqual(Okta.adapter.simultaneousRequests, 8)
     }
 }

@@ -5,8 +5,8 @@ import NoodleToolConnections
 import Synchronization
 
 /// GitHub Containment: responding in one organisation, through a private GitHub App of its own holding only the write
-/// permissions its actions take, with a device sign-in of its own, kept apart from Detection's so Detection's App stays
-/// read-only. Every action waits for the champion's approval, and each says what happens and how it is undone.
+/// permissions its actions take, with a device sign-in of its own, kept apart from Detection's and Audit's so their Apps
+/// stay read-only. Every action waits for the champion's approval, and each says what happens and how it is undone.
 ///
 /// Before each action Pion reads what undoing it takes, such as a member's role, the repositories and permissions of an
 /// outside collaborator, a deploy key's public key or the Actions settings it replaces, and keeps it in its undo record,
@@ -21,7 +21,7 @@ extension GitHub {
         id: "6945f40b-93aa-4cd5-85ad-3a7868546ce0", name: "GitHub Containment",
         summary: "Remove a member or outside collaborator, block a user, demote an owner, take someone off a team, cancel an invitation, revoke a fine-grained token or SAML authorization, delete a deploy key, disable a webhook or Actions, cancel a workflow run and report a leaked token in a GitHub organisation, each with its undo recorded.",
         defaultInstructions: """
-        Use GitHub Containment to respond in a GitHub organisation. Find the target with GitHub Detection first and \
+        Use GitHub Containment to respond in a GitHub organisation. Find the target with GitHub Detection or GitHub Audit first and \
         record it as evidence. remove-member removes a member, who loses every team and repository; \
         remove-outside-collaborator removes an outside collaborator from every repository; block-user removes them \
         first if they are a member or collaborator, then blocks them; demote-owner makes an owner a member; \
@@ -49,7 +49,7 @@ extension GitHub {
     static let containmentSetup = appSteps("Pion Containment", permissions: containmentPermissions) + [
         "Organization **Administration: Read and write** is broad: it can change the organisation's settings. Pion needs it only to turn Actions off across the organisation and to revoke SAML SSO credentials; leave it out if agents should do neither, and those two actions are refused.",
     ]
-        + ["Keep this App apart from Pion Detection's, so Detection's stays read-only. Revoking SAML authorizations needs GitHub Enterprise Cloud with SAML single sign-on; report-leaked-token sends the token to GitHub without signing in."]
+        + ["Keep this App apart from Pion Detection's and Pion Audit's, so theirs stay read-only. Revoking SAML authorizations needs GitHub Enterprise Cloud with SAML single sign-on; report-leaked-token sends the token to GitHub without signing in."]
 
     public static let containmentAdapter = OperationAdapter(operations: operations, job: .containment, simultaneousRequests: 2)
 

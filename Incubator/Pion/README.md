@@ -168,7 +168,7 @@ Many built-in tools can also check their access and tell you what is missing.
 | **Tickets, on-call and policies** | Jira, Linear Audit, ServiceNow, PagerDuty, Opsgenie, Confluence, Notion Audit |
 | **Devices and passwords** | Jamf Pro, Kandji, 1Password |
 | **Compliance platforms** | Vanta, Drata |
-| **Cloud and code** | AWS Detection, AWS Containment, Google Cloud Detection, Google Cloud Containment, Microsoft Azure Detection, Microsoft Azure Containment, Cloudflare Detection, Cloudflare Containment, Vercel Detection, Vercel Containment, Vercel, Wiz, GitHub Detection, GitHub Containment, GitLab, Bitbucket |
+| **Cloud and code** | AWS Detection, AWS Containment, Google Cloud Detection, Google Cloud Containment, Microsoft Azure Detection, Microsoft Azure Containment, Cloudflare Detection, Cloudflare Containment, Vercel Detection, Vercel Containment, Vercel, Wiz, GitHub Detection, GitHub Audit, GitHub Containment, GitLab, Bitbucket |
 
 You can also connect any MCP server. For services with separate detection and containment
 connections, set each up with its own account or credentials and the access its Setup Steps

@@ -5,6 +5,11 @@
 ### Added
 
 - Browsers, run by Pion itself: File › New Browser makes one, and each is its own WebKit profile, with its own sign-ins, history, bookmarks and downloads, shown in the sidebar where you can browse in it. Assign one to an agent under Browsers when editing the agent, and the agent can open pages, read them, fill forms and take screenshots in it, and nowhere else.
+- GitHub Audit, a third GitHub tool with its own read-only GitHub App: agents review how the organisation is set up, list its repositories, see their GitHub Actions runs with the step a failed job stopped at and the errors it reported, read every check and status on a commit, and read security alerts for one repository. With your approval they get a token to clone the code of the repositories the App is installed on and analyse it.
+
+### Changed
+
+- GitHub Detection now reads only what an investigation needs: the audit log, people, teams and security alerts. Organisation settings, two-factor gaps, App installations, webhooks, repository security, deploy keys, fine-grained tokens, Actions settings and SAML authorizations moved to GitHub Audit; add it to keep them. Detection's App needs fewer permissions, and check-access says which it holds beyond them.
 
 ## [0.19.0] - 2026-12-08
 
