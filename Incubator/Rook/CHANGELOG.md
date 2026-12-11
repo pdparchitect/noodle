@@ -9,6 +9,10 @@
 - Tasks show an agent's Markdown as plain text.
 - With a lead, an agent named by its full name without the @, as picking it after typing @ writes it, hears your message with the lead too, and the other agents now wait five seconds rather than three.
 
+### Fixed
+
+- An evidence item's chevron stays beside its title when you open it, rather than sliding down the item.
+
 ## [0.14.0] - 2026-12-10
 
 ### Added

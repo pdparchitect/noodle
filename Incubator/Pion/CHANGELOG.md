@@ -18,6 +18,7 @@
 ### Fixed
 
 - Connecting Vercel, or another MCP service that accepts only approved apps, works in a branded Pion build such as Pion Isometric, rather than failing with HTTP 400.
+- An evidence item's chevron stays beside its title when you open it, rather than sliding down the item.
 
 ## [0.20.0] - 2026-12-10
 

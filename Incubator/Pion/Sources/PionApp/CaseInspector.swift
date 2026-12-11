@@ -119,27 +119,35 @@ struct EvidenceRow: View {
     @State private var expanded = false
 
     var body: some View {
-        DisclosureGroup(isExpanded: $expanded) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(evidence.method).font(.caption.monospaced()).textSelection(.enabled)
-                    .padding(6).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.secondary.opacity(0.08), in: .rect(cornerRadius: 4))
-                Text("Collected \(evidence.collectedAt.pionShort) by \(model.name(of: evidence.recordedBy))")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            .padding(.top, 4)
-        } label: {
-            // The whole label opens it, not only the chevron.
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(evidence.id).font(.caption.monospaced()).foregroundStyle(.secondary)
-                    Text(evidence.source).font(.callout.weight(.medium))
+        VStack(alignment: .leading, spacing: 4) {
+            // Its own chevron, not a DisclosureGroup's: that one centres on the whole label, so it slid down as the
+            // row opened. The title and summary open it, not only the chevron.
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+                    .rotationEffect(.degrees(expanded ? 90 : 0)).frame(width: 12)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(evidence.id).font(.caption.monospaced()).foregroundStyle(.secondary)
+                        Text(evidence.source).font(.callout.weight(.medium))
+                    }
+                    Text(evidence.result).font(.callout).foregroundStyle(.secondary).lineLimit(expanded ? nil : 2)
                 }
-                Text(evidence.result).font(.callout).foregroundStyle(.secondary).lineLimit(expanded ? nil : 2)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .onTapGesture { withAnimation(.easeInOut(duration: 0.2)) { expanded.toggle() } }
+            .accessibilityAddTraits(.isButton)
+            .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+            if expanded {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(evidence.method).font(.caption.monospaced()).textSelection(.enabled)
+                        .padding(6).frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.secondary.opacity(0.08), in: .rect(cornerRadius: 4))
+                    Text("Collected \(evidence.collectedAt.pionShort) by \(model.name(of: evidence.recordedBy))")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                .padding(.leading, 18)
+            }
         }
         .contextMenu {
             Button("Copy", systemImage: "doc.on.doc") {
