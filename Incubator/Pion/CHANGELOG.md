@@ -6,7 +6,7 @@
 
 - The Library has Pion's Setup and User Guides, under Guides: added to an Investigation, its agents can read what each tool needs, such as the role or permission to ask an administrator for.
 - incident.io in Add Tools: its MCP server, signed in to in the browser as the person who adds it, for incidents, alerts, on-call and status pages.
-- Approvals list an agent's calls to the same tool together and show the first five, with Show More for the rest. Click one to see the call; there, Approve and Decline each have a menu to decide all of an agent's calls to that tool at once, or every waiting call. Approve's menu can also keep approving an agent's calls to that tool for 15 minutes, an hour, four hours or the rest of the day, until you stop it from the same menu or quit Pion; each of those calls runs at once and goes into the Investigation's audit log as approved by you, with the agent's reason.
+- Approvals list an agent's calls to the same tool together and show the first five, with Show More for the rest. Click one to see the call; there, the ⋯ menu beside Decline and Approve decides all of an agent's calls to that tool at once, or every waiting call, and can also keep approving an agent's calls to that tool for 15 minutes, an hour, four hours or the rest of the day, until you stop it from the same menu or quit Pion; each of those calls runs at once and goes into the Investigation's audit log as approved by you, with the agent's reason.
 
 ### Changed
 

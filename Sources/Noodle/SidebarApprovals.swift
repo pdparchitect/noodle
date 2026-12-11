@@ -104,106 +104,68 @@ private struct ApprovalRow: View {
     }
 }
 
-/// The popover's Approve, as a split button: a click approves this call; its menu approves the bot's other calls to
-/// this tool, every waiting call, or the bot's calls to this tool for a while, and stops that again. `done` closes the
-/// popover once something is chosen.
-private struct ApproveMenu: View {
+/// The popover's ⋯ menu, for deciding more than this call: the bot's calls to this tool, every waiting call, or the
+/// bot's calls to this tool for a while, and stopping that again. `done` closes the popover once something is chosen.
+/// It shows only when it has something to offer.
+private struct ApprovalMoreMenu: View {
     let desk: AgentApprovalDesk
     let group: AgentApprovalGroup
-    let approval: AgentApproval
     let all: [(agent: AgentRecord, approval: AgentApproval)]
     let done: () -> Void
 
     var body: some View {
-        // A Hub's bot with only this call waiting has nothing more to approve here.
+        // A Hub's bot with only this call waiting has nothing more to decide here.
         if group.approvals.count > 1 || all.count > 1 || desk.canGrant(group.agent.id) {
-            menu
-        } else {
-            Button("Approve") { desk.decide(approval, of: group.agent, approve: true); done() }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.defaultAction)
-        }
-    }
-
-    private var menu: some View {
-        // Each minute, so a running grant's time left stays current.
-        TimelineView(.everyMinute) { context in
-            Menu {
-                if group.approvals.count > 1 {
-                    Section {
-                        Button("Approve All \(group.approvals.count) from \(ApprovalText.scope(group))") {
-                            desk.decideAll(group.approvals.map { (agent: group.agent, approval: $0) }, approve: true); done()
-                        }
-                    }
+            // Each minute, so a running grant's time left stays current.
+            TimelineView(.everyMinute) { context in
+                Menu {
+                    items(now: context.date)
+                } label: {
+                    // A text label keeps the button as tall as Decline and Approve; a symbol makes it shorter.
+                    Text("⋯")
                 }
-                if desk.canGrant(group.agent.id) {
-                    Section {
-                        if let grant = desk.grant(of: group.agent.id, provider: group.provider, tool: group.tool) {
-                            let left = max(1, Int((grant.until.timeIntervalSince(context.date) / 60).rounded(.up)))
-                            Button("Stop Auto-Approving \(ApprovalText.scope(group)) (\(left) min left)") { desk.revoke(grant); done() }
-                        } else {
-                            ForEach(AgentApprovalGrantLength.allCases, id: \.self) { length in
-                                Button(ApprovalText.title(length)) { desk.startAllowing(group, for: length); done() }
-                            }
-                        }
-                    }
-                }
-                if all.count > 1 {
-                    Section {
-                        Button("Approve All \(all.count)") { desk.decideAll(all, approve: true); done() }
-                    }
-                }
-            } label: {
-                Text("Approve")
-            } primaryAction: {
-                desk.decide(approval, of: group.agent, approve: true); done()
+                .menuStyle(.button)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("Decide several calls")
             }
-            .buttonStyle(.borderedProminent)
-            .keyboardShortcut(.defaultAction)
-            .approvalSplitButton()
         }
     }
-}
 
-/// The popover's Decline, as a split button: a click declines this call; its menu declines the bot's other calls to this
-/// tool, or every waiting call. With only this call waiting there is nothing more to decline, so it is a plain button.
-private struct DeclineMenu: View {
-    let desk: AgentApprovalDesk
-    let group: AgentApprovalGroup
-    let approval: AgentApproval
-    let all: [(agent: AgentRecord, approval: AgentApproval)]
-    let done: () -> Void
-
-    var body: some View {
+    @ViewBuilder private func items(now: Date) -> some View {
+        let ofGroup = group.approvals.map { (agent: group.agent, approval: $0) }
+        if group.approvals.count > 1 {
+            Section {
+                Button("Approve All \(group.approvals.count) from \(ApprovalText.scope(group))") { desk.decideAll(ofGroup, approve: true); done() }
+            }
+        }
+        if desk.canGrant(group.agent.id) {
+            Section {
+                if let grant = desk.grant(of: group.agent.id, provider: group.provider, tool: group.tool) {
+                    let left = max(1, Int((grant.until.timeIntervalSince(now) / 60).rounded(.up)))
+                    Button("Stop Auto-Approving \(ApprovalText.scope(group)) (\(left) min left)") { desk.revoke(grant); done() }
+                } else {
+                    ForEach(AgentApprovalGrantLength.allCases, id: \.self) { length in
+                        Button(ApprovalText.title(length)) { desk.startAllowing(group, for: length); done() }
+                    }
+                }
+            }
+        }
         if all.count > 1 {
-            Menu {
-                if group.approvals.count > 1 {
-                    Section {
-                        Button("Decline All \(group.approvals.count) from \(ApprovalText.scope(group))") {
-                            desk.decideAll(group.approvals.map { (agent: group.agent, approval: $0) }, approve: false); done()
-                        }
-                    }
-                }
-                Section {
-                    Button("Decline All \(all.count)") { desk.decideAll(all, approve: false); done() }
-                }
-            } label: {
-                Text("Decline")
-            } primaryAction: {
-                desk.decide(approval, of: group.agent, approve: false); done()
+            Section {
+                Button("Approve All \(all.count)") { desk.decideAll(all, approve: true); done() }
             }
-            .approvalSplitButton()
-        } else {
-            Button("Decline") { desk.decide(approval, of: group.agent, approve: false); done() }
         }
-    }
-}
-
-private extension View {
-    func approvalSplitButton() -> some View {
-        menuStyle(.button)
-            .menuIndicator(.visible)
-            .fixedSize()
+        if group.approvals.count > 1 {
+            Section {
+                Button("Decline All \(group.approvals.count) from \(ApprovalText.scope(group))") { desk.decideAll(ofGroup, approve: false); done() }
+            }
+        }
+        if all.count > 1 {
+            Section {
+                Button("Decline All \(all.count)") { desk.decideAll(all, approve: false); done() }
+            }
+        }
     }
 }
 
@@ -276,8 +238,16 @@ struct ApprovalPopover: View {
                 .buttonStyle(.accentLink)
                 .fixedSize()
                 Spacer()
-                DeclineMenu(desk: store.approvals, group: group, approval: approval, all: all, done: dismiss)
-                ApproveMenu(desk: store.approvals, group: group, approval: approval, all: all, done: dismiss)
+                ApprovalMoreMenu(desk: store.approvals, group: group, all: all, done: dismiss)
+                Button("Decline") {
+                    store.approvals.decide(approval, of: agent, approve: false)
+                    dismiss()
+                }
+                Button("Approve") {
+                    store.approvals.decide(approval, of: agent, approve: true)
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
             }
             .disabled(store.approvals.deciding.contains(approval.id))
         }

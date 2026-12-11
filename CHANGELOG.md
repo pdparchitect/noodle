@@ -9,7 +9,7 @@ All notable changes to Noodle are documented here, following
 ### Added
 
 - incident.io in Add Tools: its MCP server, signed in to in the browser, for incidents, alerts, on-call and status pages.
-- Approvals list a bot's calls to the same tool together and show the first five, with Show More for the rest. Click one to see the call; there, Approve and Decline each have a menu to decide all of a bot's calls to that tool at once, or every waiting call. Approve's menu can also keep approving a bot's calls to that tool for 15 minutes, an hour, four hours or the rest of the day, until you stop it from the same menu or quit Noodle; each of those calls runs at once and is still recorded as approved by you.
+- Approvals list a bot's calls to the same tool together and show the first five, with Show More for the rest. Click one to see the call; there, the ⋯ menu beside Decline and Approve decides all of a bot's calls to that tool at once, or every waiting call, and can also keep approving a bot's calls to that tool for 15 minutes, an hour, four hours or the rest of the day, until you stop it from the same menu or quit Noodle; each of those calls runs at once and is still recorded as approved by you.
 
 ### Changed
 
