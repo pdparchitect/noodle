@@ -155,6 +155,8 @@ struct SuspendMenu: View {
     let isSuspended: Bool
     /// What is suspended, such as "Bot".
     let noun: String
+    /// Over the choices of how long, such as what else suspending changes.
+    var note: String?
     let set: (Date?) -> Void
 
     var body: some View {
@@ -162,10 +164,18 @@ struct SuspendMenu: View {
             Button("Unsuspend \(noun)") { set(nil) }
         } else {
             Menu("Suspend \(noun)") {
-                ForEach(LinkSuspensionChoice.allCases, id: \.self) { choice in
-                    Button(choice.title) { set(choice.until()) }
+                if let note {
+                    Section(note) { choices }
+                } else {
+                    choices
                 }
             }
+        }
+    }
+
+    private var choices: some View {
+        ForEach(LinkSuspensionChoice.allCases, id: \.self) { choice in
+            Button(choice.title) { set(choice.until()) }
         }
     }
 }

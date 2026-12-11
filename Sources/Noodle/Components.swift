@@ -556,6 +556,30 @@ extension NoodleStore {
         return mirror.suspendsBots
     }
 
+    /// The group's bots this Mac may suspend, archived ones included; a direct conversation has none.
+    private func suspendableBots(in conversation: BotConversation) -> [AgentRecord] {
+        guard conversation.kind == .group else { return [] }
+        return participants(for: conversation).filter { canSuspend($0.id) }
+    }
+
+    /// Whether the group offers Suspend All Bots in Group: it has a bot this Mac may suspend.
+    func canSuspendBots(in conversation: BotConversation) -> Bool {
+        suspendableBots(in: conversation).contains { $0.archivedAt == nil }
+    }
+
+    /// Whether every bot in the group this Mac may suspend is suspended, so it offers Unsuspend All Bots in Group.
+    func allBotsSuspended(in conversation: BotConversation) -> Bool {
+        AgentRecord.isGroupSuspended(suspendableBots(in: conversation))
+    }
+
+    /// Suspend All Bots in Group until then, or Unsuspend All Bots in Group when nil, each bot as Suspend Bot does:
+    /// it also pauses in its direct conversation and other groups, and the group stays.
+    func setSuspended(until: Date?, allBotsIn conversation: BotConversation) {
+        for agent in AgentRecord.groupSuspension(of: suspendableBots(in: conversation), until: until) {
+            setSuspended(until: until, agentID: agent.id)
+        }
+    }
+
     /// Whether this Mac may stop the bot now: one of its own that is working, here or on a Hub that can stop
     /// bots; never one shared with it.
     func canStop(_ id: UUID) -> Bool {
@@ -579,5 +603,18 @@ struct SuspendBotMenu: View {
 
     var body: some View {
         SuspendMenu(isSuspended: agent.isSuspended(), noun: "Bot") { store.setSuspended(until: $0, agentID: agent.id) }
+    }
+}
+
+/// Suspend All Bots in Group's choices of how long, or Unsuspend All Bots in Group once each of its bots is suspended.
+struct SuspendGroupBotsMenu: View {
+    @Environment(NoodleStore.self) private var store
+    let conversation: BotConversation
+
+    var body: some View {
+        SuspendMenu(isSuspended: store.allBotsSuspended(in: conversation), noun: "All Bots in Group",
+                    note: "Each bot also pauses in its direct chat and other groups") {
+            store.setSuspended(until: $0, allBotsIn: conversation)
+        }
     }
 }
