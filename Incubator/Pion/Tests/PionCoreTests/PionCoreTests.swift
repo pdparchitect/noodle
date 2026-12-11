@@ -95,6 +95,24 @@ final class PionCoreTests: XCTestCase {
                                                        reason: "r", createdAt: Date()), agent: agent, agentName: "Rafe"))
     }
 
+    /// A call the champion approved the tool for, for a while, ran without waiting, so it is logged once it ran, with
+    /// until when and the agent's reason.
+    func testACallApprovedForAWhileIsLoggedWithItsReason() throws {
+        let investigation = try open()
+        let approval = AgentApproval(conversationID: investigation.id, provider: "workspace", providerTitle: "Google Workspace Containment",
+                                     tool: "suspend", input: #"{"user":"m.okafor@kestrel.example"}"#, reason: "Signed in from a known-bad IP",
+                                     state: .done, result: "Suspended.", decidedBy: "Avery", createdAt: Date(),
+                                     grantedUntil: Date().addingTimeInterval(15 * 60))
+        XCTAssertTrue(store.logApproval(approval, agent: agent, agentName: "Rafe"))
+        let logged = try XCTUnwrap(store.audit(investigation.id).last)
+        XCTAssertEqual(logged.event, "approval")
+        XCTAssertEqual(logged.actor, .champion("Avery"))
+        XCTAssertTrue(logged.detail.hasPrefix("Approved by Avery until "), logged.detail)
+        XCTAssertTrue(logged.detail.contains("; it ran: suspend user: m.okafor@kestrel.example on Google Workspace Containment"), logged.detail)
+        XCTAssertTrue(logged.detail.contains("Rafe asked: Signed in from a known-bad IP"), logged.detail)
+        XCTAssertTrue(logged.detail.hasSuffix("Suspended."), logged.detail)
+    }
+
     // MARK: Case tool
 
     /// The lead of every Investigation in these tests; nil leaves them without one.

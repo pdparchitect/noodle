@@ -308,7 +308,8 @@ import UniformTypeIdentifiers
             // Every agent has the case tool; the broker refuses conversations it is not in.
             let assignments = toolAssignments
             let held: @Sendable (UUID) -> Void = { [weak self] id in Task { @MainActor in self?.approvals.reload(agent: id) } }
-            let broker = ToolBridgeBroker(registry: tools, host: .repository(repository, approvalsChanged: held) { assignments.assignments(for: $0) }) {
+            let host = ToolHostServices.repository(repository, approvalsChanged: held, grants: approvals.grants) { assignments.assignments(for: $0) }
+            let broker = ToolBridgeBroker(registry: tools, host: host) {
                 assignments.assignments(for: $0)
             }
             broker.onSkillsChanged = { [weak self] id in
@@ -581,6 +582,7 @@ import UniformTypeIdentifiers
     func setArchived(_ archived: Bool, agentID: UUID) {
         do {
             _ = try repository.setAgentArchived(archived, agentID: agentID)
+            if archived { approvals.endGrants(of: agentID) }
             if archived, let direct = conversations.first(where: { $0.kind == .direct && $0.participantIDs == [agentID] }) {
                 leave(direct.id)
             }
@@ -1160,6 +1162,11 @@ import UniformTypeIdentifiers
         approvals.onPending = { [weak self] approval, agent in
             self?.store.logApproval(approval, agent: agent.id, agentName: agent.displayName)
             self?.onApprovalHeld?(approval, agent)
+        }
+        approvals.person = { [weak self] in self?.champion ?? "" }
+        // A call the champion approved the tool for, for a while, goes into the audit log once it ran.
+        approvals.onAutoApproved = { [weak self] approval, agent in
+            self?.store.logApproval(approval, agent: agent.id, agentName: agent.displayName)
         }
         approvals.onDecided = { [weak self] approval, agent in
             guard let self else { return }
