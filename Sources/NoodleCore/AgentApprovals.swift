@@ -45,16 +45,19 @@ public struct AgentApproval: Codable, Hashable, Identifiable, Sendable {
     public var result: String?
     /// Who approved or declined it.
     public var decidedBy: String?
+    /// Until when `decidedBy` approved the bot's calls to this tool, for one that ran at once under that approval
+    /// rather than waiting.
+    public var grantedUntil: Date?
     public let createdAt: Date
     public var updatedAt: Date
 
     public init(id: UUID = UUID(), conversationID: UUID?, provider: String, providerTitle: String, tool: String, toolDescription: String = "",
                 input: String, currentDirectory: String = "", reason: String, state: State = .pending, result: String? = nil,
-                decidedBy: String? = nil, createdAt: Date, updatedAt: Date? = nil) {
+                decidedBy: String? = nil, createdAt: Date, updatedAt: Date? = nil, grantedUntil: Date? = nil) {
         self.id = id; self.conversationID = conversationID; self.provider = provider; self.providerTitle = providerTitle
         self.tool = tool; self.toolDescription = toolDescription; self.input = input; self.currentDirectory = currentDirectory
         self.reason = reason; self.state = state; self.result = result; self.decidedBy = decidedBy
-        self.createdAt = createdAt; self.updatedAt = updatedAt ?? createdAt
+        self.createdAt = createdAt; self.updatedAt = updatedAt ?? createdAt; self.grantedUntil = grantedUntil
     }
 
     /// Whether a tool, by its MCP annotations, is held: only one its server marks destructive, and never one it also
@@ -124,12 +127,14 @@ public struct AgentApprovalRequest: Sendable {
     public let input: String
     public let currentDirectory: String
     public let reason: String
+    /// The person's approval of this tool for a while, under which the call is recorded as approved and runs at once.
+    public let grant: AgentApprovalGrant?
 
     public init(agentID: UUID, conversationID: UUID?, provider: String, providerTitle: String, tool: String, toolDescription: String = "",
-                input: String, currentDirectory: String = "", reason: String) {
+                input: String, currentDirectory: String = "", reason: String, grant: AgentApprovalGrant? = nil) {
         self.agentID = agentID; self.conversationID = conversationID; self.provider = provider; self.providerTitle = providerTitle
         self.tool = tool; self.toolDescription = toolDescription; self.input = input; self.currentDirectory = currentDirectory
-        self.reason = reason
+        self.reason = reason; self.grant = grant
     }
 }
 
@@ -260,7 +265,24 @@ extension AgentApproval {
             .flatMap { entry in entry.approvals.filter { $0.state == .pending }.map { (agent: entry.agent, approval: $0) } }
             .sorted { $0.approval.createdAt < $1.approval.createdAt }
     }
+
+    /// `pendingList` with one bot's calls to one tool together, oldest first; the groups in the order of their oldest call.
+    public static func pendingGroups(_ approvals: [(agent: AgentRecord, approvals: [AgentApproval])]) -> [AgentApprovalGroup] {
+        []
+    }
 }
+
+/// One bot's waiting calls to one tool, oldest first, which the person can decide together.
+public struct AgentApprovalGroup: Identifiable {
+    public let agent: AgentRecord
+    /// Never empty.
+    public internal(set) var approvals: [AgentApproval]
+
+    public var id: String { "\(agent.id.uuidString) \(provider) \(tool)" }
+    public var provider: String { approvals[0].provider }
+    public var tool: String { approvals[0].tool }
+}
+
 
 extension ToolBroker {
     /// Holds a call the broker found destructive: nothing reaches the service, and the bot gets the approval's ID at once.

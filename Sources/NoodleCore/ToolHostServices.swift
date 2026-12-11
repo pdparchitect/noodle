@@ -9,6 +9,7 @@ extension ToolHostServices {
     /// `approvalsChanged` hears of each call held for the person, with the bot's ID.
     public static func repository(_ repository: WorkspaceRepository, revoked: @escaping @Sendable (String, String, UUID) -> Void = { _, _, _ in },
                                   approvalsChanged: @escaping @Sendable (UUID) -> Void = { _ in },
+                                  grants: AgentApprovalGrants? = nil,
                                   assignments: @escaping @Sendable (UUID) -> ToolAssignments) -> ToolHostServices {
         ToolHostServices(isMember: { agent, conversation in
             (try? repository.participantRoster(for: agent, conversationID: conversation)) != nil

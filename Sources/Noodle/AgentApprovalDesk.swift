@@ -29,6 +29,28 @@ import Observation
     /// A bot's held calls as kept now.
     @ObservationIgnored var load: (UUID) -> [AgentApproval] = { _ in [] }
 
+    let grants: AgentApprovalGrants
+    private(set) var activeGrants: [AgentApprovalGrant] = []
+    @ObservationIgnored var canGrant: (UUID) -> Bool = { _ in true }
+    @ObservationIgnored var person: () -> String = { "" }
+    @ObservationIgnored var onAutoApproved: (AgentApproval, AgentRecord) -> Void = { _, _ in }
+
+    init(grants: AgentApprovalGrants = AgentApprovalGrants()) {
+        self.grants = grants
+    }
+
+    func groups(_ agents: [AgentRecord]) -> [AgentApprovalGroup] {
+        AgentApproval.pendingGroups(agents.compactMap { agent in byAgent[agent.id].map { (agent: agent, approvals: $0) } })
+    }
+
+    func settleAll(_ calls: [(agent: AgentRecord, approval: AgentApproval)], approve: Bool) async -> String? { nil }
+
+    func grant(of agentID: UUID, provider: String, tool: String) -> AgentApprovalGrant? { nil }
+
+    func allow(_ group: AgentApprovalGroup, for length: AgentApprovalGrantLength) async -> String? { nil }
+
+    func revoke(_ grant: AgentApprovalGrant) {}
+
     /// A bot held a call, or one of its calls changed elsewhere.
     func reload(agent id: UUID) { reload(load(id), of: id) }
 
