@@ -76,7 +76,8 @@ private struct TaskRow: View {
         HStack(spacing: 8) {
             store.taskAvatar(agent)
             VStack(alignment: .leading, spacing: 1) {
-                Text(task.title)
+                // A bot may write Markdown; it shows here as plain text.
+                Text(MarkdownPlainText.convert(task.title))
                     .lineLimit(1)
                 Text("\(agent.displayName) · \(TaskState.line(for: task, store: store))")
                     .font(.caption)
@@ -91,7 +92,7 @@ private struct TaskRow: View {
         .padding(.vertical, 2)
         .contentShape(Rectangle())
         .onTapGesture { isPresented = true }
-        .help(task.note ?? task.title)
+        .help(MarkdownPlainText.convert(task.note ?? task.title, lines: true))
         .accessibilityAddTraits(.isButton)
         .popover(isPresented: $isPresented, arrowEdge: .trailing) {
             TaskFeedbackPopover(store: store, agent: agent, task: task) { isPresented = false }
@@ -110,7 +111,7 @@ private struct TaskFeedbackPopover: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
-                Text(task.title)
+                Text(MarkdownPlainText.convert(task.title))
                     .font(.headline)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
@@ -120,7 +121,7 @@ private struct TaskFeedbackPopover: View {
             Label(TaskState.line(for: task, store: store), systemImage: TaskState.symbol(for: task))
                 .foregroundStyle(task.waitingOn == .user ? .primary : .secondary)
             if let note = task.note {
-                Text(note)
+                Text(MarkdownPlainText.convert(note, lines: true))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }

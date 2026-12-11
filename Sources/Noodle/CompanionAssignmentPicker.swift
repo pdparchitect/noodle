@@ -161,11 +161,8 @@ struct CompanionAssignmentChooser<Prompt: View, LibraryButton: View>: View {
     var onDelete: (CompanionAssignmentItem) -> Void = { _ in }
     var owner = "bot"
     var avatar: ((CompanionAssignmentItem, CGFloat) -> AnyView)?
-    private var available: [CompanionAssignmentItem] {
-        items.filter {
-            !selectedIDs.contains($0.id) && (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search)
-                || $0.detail?.localizedCaseInsensitiveContains(search) == true)
-        }
+    var available: [CompanionAssignmentItem] {
+        items.filter { !selectedIDs.contains($0.id) && SearchQuery.matches(search, [$0.name, $0.detail]) }
     }
     var body: some View {
         VStack(spacing: 12) {

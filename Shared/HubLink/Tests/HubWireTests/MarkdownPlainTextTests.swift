@@ -22,6 +22,13 @@ final class MarkdownPlainTextTests: XCTestCase {
         XCTAssertEqual(MarkdownPlainText.convert(markdown), "Result First item Second item")
     }
 
+    /// A task's note or an approval's reason, shown in full: its lines kept, each without its markup.
+    func testANoteKeepsItsLines() {
+        let note = "Close **Petko's** access gap\n\n- ask `ENG-604`\n- see [the guide](https://x.com)"
+        XCTAssertEqual(MarkdownPlainText.convert(note, lines: true), "Close Petko's access gap\nask ENG-604\nsee the guide")
+        XCTAssertEqual(MarkdownPlainText.convert(note), "Close Petko's access gap ask ENG-604 see the guide")
+    }
+
     func testPlainTextIsPreservedAndCompacted() {
         XCTAssertEqual(
             MarkdownPlainText.convert("A normal\nmessage   with text."),

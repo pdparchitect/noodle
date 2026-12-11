@@ -75,11 +75,11 @@ private struct NoodleToolChoices: View {
     let imageGeneration: Binding<Bool>?
 
     private var matchingBuiltIn: [EventKitAssignments.Kind] {
-        missingBuiltIn.filter { search.isEmpty || $0.toolName.localizedCaseInsensitiveContains(search) }
+        missingBuiltIn.filter { SearchQuery.matches(search, [$0.toolName]) }
     }
 
     private var offersImages: Bool {
-        imageGeneration?.wrappedValue == false && (search.isEmpty || "Image Generation".localizedCaseInsensitiveContains(search))
+        imageGeneration?.wrappedValue == false && SearchQuery.matches(search, ["Image Generation"])
     }
 
     var available: Self? {
@@ -219,9 +219,9 @@ struct HubConnectionPicker: View {
     }
 
     private var chooser: some View {
-        let offersImage = !imageGeneration && (search.isEmpty || "Image Generation".localizedCaseInsensitiveContains(search))
+        let offersImage = !imageGeneration && SearchQuery.matches(search, ["Image Generation"])
         let available = connections.filter {
-            !selectedIDs.contains($0.link.id) && (search.isEmpty || $0.record.name.localizedCaseInsensitiveContains(search))
+            !selectedIDs.contains($0.link.id) && SearchQuery.matches(search, [$0.record.name, $0.record.description])
         }
         return VStack(spacing: 10) {
             TextField("Search connections", text: $search).textFieldStyle(.roundedBorder).autocorrectionDisabled()

@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Searching for agents, tools, computers or browsers to add looks in their names and descriptions and finds every word you type in any order.
+- Tasks show an agent's Markdown as plain text.
+
 ## [0.14.0] - 2026-12-10
 
 ### Added

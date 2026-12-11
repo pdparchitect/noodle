@@ -144,7 +144,7 @@ struct ApprovalSheet: View {
             Form {
                 Section {
                     if !entry.approval.toolDescription.isEmpty {
-                        Text(entry.approval.toolDescription).foregroundStyle(.secondary)
+                        Text(MarkdownPlainText.convert(entry.approval.toolDescription, lines: true)).foregroundStyle(.secondary)
                     }
                     ForEach(entry.approval.inputLines, id: \.name) { line in
                         LabeledContent(line.name) {
@@ -157,7 +157,7 @@ struct ApprovalSheet: View {
                     Text(entry.approval.providerTitle)
                 }
                 Section {
-                    Text(entry.approval.reason)
+                    Text(MarkdownPlainText.convert(entry.approval.reason, lines: true))
                 } header: {
                     Text("\(entry.bot.draft.name) says")
                 } footer: {

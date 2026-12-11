@@ -119,4 +119,17 @@ import XCTest
         XCTAssertEqual(autoApproved, [call.id])
         XCTAssertTrue(decided.isEmpty)
     }
+
+    /// A row shows the call's first value as plain text on one line, so a bot's Markdown heading or code fence at the
+    /// top does not show as markup.
+    func testTheRowShowsTheFirstValueAsPlainText() {
+        func argument(_ body: String) -> String? {
+            let input = String(decoding: try! JSONSerialization.data(withJSONObject: ["body": body]), as: UTF8.self)
+            return ApprovalText.argument(AgentApproval(conversationID: nil, provider: "linear", providerTitle: "Linear",
+                                                       tool: "save_issue", input: input, reason: "r", createdAt: Date()))
+        }
+        XCTAssertEqual(argument("## Summary\n\nThe **monorepo** needs `ENG-604`"), "Summary The monorepo needs ENG-604")
+        XCTAssertEqual(argument("```\nterraform plan\n```\nThen apply"), "terraform plan Then apply")
+        XCTAssertNil(argument("  "))
+    }
 }

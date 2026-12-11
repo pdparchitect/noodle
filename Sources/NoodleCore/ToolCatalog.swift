@@ -758,11 +758,7 @@ public enum ToolCatalog {
     ]
 
     public static func matching(_ query: String) -> [ToolDefinition] {
-        let terms = query.split(whereSeparator: { $0.isWhitespace }).map(String.init)
-        return entries.filter { entry in
-            let text = entry.name + " " + entry.summary + " " + entry.kind.rawValue + " " + (entry.maturity.badge ?? "")
-            return terms.allSatisfy { text.localizedCaseInsensitiveContains($0) }
-        }.sorted { lhs, rhs in
+        entries.filter { SearchQuery.matches(query, [$0.name, $0.summary, $0.kind.rawValue, $0.maturity.badge]) }.sorted { lhs, rhs in
             if lhs.maturity != rhs.maturity { return lhs.maturity == .stable }
             return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
         }

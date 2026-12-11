@@ -8,6 +8,11 @@
 - incident.io in Add Tools: its MCP server, signed in to in the browser as the person who adds it, for incidents, alerts, on-call and status pages.
 - Approvals list an agent's calls to the same tool together and show the first five, with Show More for the rest. Approve and Decline each have a menu to decide all of an agent's calls to that tool at once, or every waiting call. Approve's menu can also keep approving an agent's calls to that tool for 15 minutes, an hour, four hours or the rest of the day, until you stop it from the same menu or quit Pion; each of those calls runs at once and goes into the Investigation's audit log as approved by you, with the agent's reason.
 
+### Changed
+
+- Searching for agents, tools, computers, browsers or Library items to add looks in their names and descriptions and finds every word you type in any order.
+- Tasks and approvals show an agent's Markdown as plain text.
+
 ## [0.20.0] - 2026-12-10
 
 ### Added

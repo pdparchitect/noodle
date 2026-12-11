@@ -18,9 +18,7 @@ public struct PionLibrary: Sendable {
 
         public func matches(search: String, category: String, selectedIDs: Set<String> = [], selectedOnly: Bool = false) -> Bool {
             (!selectedOnly || selectedIDs.contains(id))
-                && (category.isEmpty || self.category == category) && (search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                || ([title, summary, self.category] + tags).joined(separator: " ")
-                    .localizedStandardContains(search.trimmingCharacters(in: .whitespacesAndNewlines)))
+                && (category.isEmpty || self.category == category) && SearchQuery.matches(search, [title, summary, self.category] + tags)
         }
     }
 

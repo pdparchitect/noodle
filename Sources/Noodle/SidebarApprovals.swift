@@ -95,7 +95,7 @@ private struct ApprovalRow: View {
         .padding(.vertical, 2)
         .contentShape(Rectangle())
         .onTapGesture { isPresented = true }
-        .help("\(approval.reason) (\(SidebarTimestamp.text(for: approval.createdAt)))")
+        .help("\(MarkdownPlainText.convert(approval.reason, lines: true)) (\(SidebarTimestamp.text(for: approval.createdAt)))")
         .accessibilityAddTraits(.isButton)
         .contextMenu {
             Button("Approve") { store.approvals.decide(approval, of: agent, approve: true) }
@@ -238,7 +238,7 @@ struct ApprovalPopover: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 10) {
                         if !approval.toolDescription.isEmpty {
-                            Text(approval.toolDescription)
+                            Text(MarkdownPlainText.convert(approval.toolDescription, lines: true))
                                 .font(.callout)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(3)
@@ -262,7 +262,7 @@ struct ApprovalPopover: View {
                             Text("\(agent.displayName) says")
                                 .font(.callout)
                                 .foregroundStyle(.secondary)
-                            Text(approval.reason)
+                            Text(MarkdownPlainText.convert(approval.reason, lines: true))
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
@@ -360,10 +360,11 @@ enum ApprovalText {
         }
     }
 
-    /// The first value the call is given, such as who, on one line: what the row shows after the tool.
+    /// The first value the call is given, such as who, as plain text on one line: what the row shows after the tool.
+    /// A bot may write Markdown; the popover shows each value as it will be sent.
     static func argument(_ approval: AgentApproval) -> String? {
-        guard let first = approval.inputLines.first?.value.components(separatedBy: "\n").first?
-            .trimmingCharacters(in: .whitespaces), !first.isEmpty else { return nil }
-        return first
+        guard let first = approval.inputLines.first else { return nil }
+        let text = MarkdownPlainText.convert(first.value)
+        return text.isEmpty ? nil : text
     }
 }

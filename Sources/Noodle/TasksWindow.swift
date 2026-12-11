@@ -293,7 +293,8 @@ private struct TaskBoardRow: View {
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 4) {
                     TaskPriorityMark(priority: entry.task.rank)
-                    Text(entry.task.title)
+                    // A bot may write Markdown; it shows here as plain text.
+                    Text(MarkdownPlainText.convert(entry.task.title))
                         .lineLimit(1)
                 }
                 Text("\(entry.agent.displayName) · \(stateLine)")
@@ -307,7 +308,7 @@ private struct TaskBoardRow: View {
                 .foregroundStyle(.secondary)
         }
         .padding(.vertical, 2)
-        .help(entry.task.note ?? entry.task.title)
+        .help(MarkdownPlainText.convert(entry.task.note ?? entry.task.title, lines: true))
     }
 }
 
@@ -345,7 +346,7 @@ private struct TaskBoardDetail: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         TaskPriorityMark(priority: task.rank)
-                        Text(task.title)
+                        Text(MarkdownPlainText.convert(task.title))
                             .font(.title3.weight(.semibold))
                             .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
@@ -354,7 +355,7 @@ private struct TaskBoardDetail: View {
                         .foregroundStyle(entry.isWaitingOnMe ? Color.accentColor : .secondary)
                 }
                 if let note = task.note {
-                    Text(note)
+                    Text(MarkdownPlainText.convert(note, lines: true))
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                 }
