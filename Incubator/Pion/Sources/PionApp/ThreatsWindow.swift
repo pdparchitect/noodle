@@ -164,27 +164,45 @@ private struct ThreatGraph: View {
     let threatModel: ThreatModel
     let highlighted: ThreatModel.Threat?
 
+    /// The least room between two assets of a column; a column needing more than the window has scrolls.
+    private let rowGap: CGFloat = 14
+    @State private var scroll = ScrollPosition(edge: .top)
+
     var body: some View {
         GeometryReader { geometry in
             let nodeSize = nodeSize(in: geometry.size)
-            let places = positions(in: geometry.size, nodeSize: nodeSize)
+            let tallest = CGFloat(threatModel.columns.map(\.count).max() ?? 0)
+            let size = CGSize(width: geometry.size.width,
+                              height: max(geometry.size.height, tallest * (nodeSize.height + rowGap) + rowGap))
+            let places = positions(in: size, nodeSize: nodeSize)
             let onPath = Set(highlighted?.path.map(\.id) ?? [])
             let pathNodes = Set((highlighted?.path ?? []).flatMap { [$0.from, $0.to] })
-            ZStack {
-                Canvas { context, _ in
-                    for connection in threatModel.connections {
-                        guard let from = places[connection.from], let to = places[connection.to] else { continue }
-                        draw(connection, from: from, to: to, nodeSize: nodeSize, emphasised: onPath.contains(connection.id), dimmed: highlighted != nil && !onPath.contains(connection.id),
-                             in: &context)
+            ScrollView(.vertical) {
+                ZStack {
+                    Canvas { context, _ in
+                        for connection in threatModel.connections {
+                            guard let from = places[connection.from], let to = places[connection.to] else { continue }
+                            draw(connection, from: from, to: to, nodeSize: nodeSize, emphasised: onPath.contains(connection.id), dimmed: highlighted != nil && !onPath.contains(connection.id),
+                                 in: &context)
+                        }
+                    }
+                    ForEach(threatModel.columns.flatMap { $0 }) { node in
+                        if let place = places[node.id] {
+                            NodeCard(node: node, dimmed: highlighted != nil && !pathNodes.contains(node.id))
+                                .frame(width: nodeSize.width, height: nodeSize.height)
+                                .position(place)
+                        }
                     }
                 }
-                ForEach(threatModel.columns.flatMap { $0 }) { node in
-                    if let place = places[node.id] {
-                        NodeCard(node: node, dimmed: highlighted != nil && !pathNodes.contains(node.id))
-                            .frame(width: nodeSize.width, height: nodeSize.height)
-                            .position(place)
-                    }
-                }
+                .frame(width: size.width, height: size.height)
+            }
+            .scrollDisabled(size.height <= geometry.size.height)
+            .scrollPosition($scroll)
+            // The selected threat's path in the middle of what shows.
+            .onChange(of: highlighted?.id, initial: true) {
+                let path = (highlighted?.path ?? []).flatMap { [$0.from, $0.to] }.compactMap { places[$0]?.y }
+                guard let top = path.min(), let bottom = path.max(), size.height > geometry.size.height else { return }
+                scroll.scrollTo(y: min(max(0, (top + bottom) / 2 - geometry.size.height / 2), size.height - geometry.size.height))
             }
         }
         .padding(.vertical, 12)
