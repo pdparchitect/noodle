@@ -12,7 +12,8 @@ import WinSDK
 public enum DownloadedAttachment {
     /// `app` is named in the mark, as the one that saved the file. On a Mac, Gatekeeper then checks the file before
     /// it runs. A file macOS has already marked keeps its mark, and one that cannot be marked is still saved, with
-    /// the failure logged: it is still refused when it could run.
+    /// the failure logged: it is still refused when it could run. On Windows the mark is the Zone.Identifier stream,
+    /// and a failure goes to the debugger output, so it does not disturb the Terminal's screen.
     public static func mark(_ file: URL, by app: String) throws {
         #if os(macOS)
         var values = URLResourceValues()
@@ -30,8 +31,17 @@ public enum DownloadedAttachment {
         }
         #elseif os(Windows)
         let path = file.withUnsafeFileSystemRepresentation { $0.map { String(cString: $0) } } ?? file.path
-        let stream = URL(fileURLWithPath: path + ":Zone.Identifier")
-        try Data("[ZoneTransfer]\r\nZoneId=3\r\n".utf8).write(to: stream)
+        let stream = path + ":Zone.Identifier"
+        do {
+            try Data("[ZoneTransfer]\r\nZoneId=3\r\n".utf8).write(to: URL(fileURLWithPath: stream))
+        } catch {
+            // A read-only file, or a volume without alternate data streams such as FAT32, cannot take the mark. One
+            // Windows has already marked keeps its mark; either way the file is still saved.
+            guard !FileManager.default.fileExists(atPath: stream) else { return }
+            let failure = error as NSError, name = file.lastPathComponent
+            "Noodle: could not mark \(name) as downloaded: \(failure.domain) \(failure.code)\n"
+                .withCString(encodedAs: UTF16.self) { OutputDebugStringW($0) }
+        }
         #endif
     }
 

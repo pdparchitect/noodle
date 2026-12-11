@@ -1,5 +1,7 @@
 #if os(macOS)
 import CoreServices
+#elseif os(Windows)
+import WinSDK
 #endif
 import Foundation
 import HubLink
@@ -63,6 +65,54 @@ struct DownloadedAttachmentTests {
 
         #expect(throws: Never.self) { try DownloadedAttachment.mark(file, by: "Noodle Terminal") }
         #expect(getxattr(file.path, "com.apple.quarantine", nil, 0, 0, XATTR_NOFOLLOW) > 0)
+    }
+    #endif
+
+    #if os(Windows)
+    /// Windows' Attachment Manager and SmartScreen check a file whose Zone.Identifier says it came from the internet.
+    @Test func markedFileCarriesTheInternetZone() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("run.cmd")
+        try Data("echo hello".utf8).write(to: file)
+
+        try DownloadedAttachment.mark(file, by: "Noodle Terminal")
+
+        let zone = try String(contentsOf: URL(fileURLWithPath: Self.zoneStream(of: file)), encoding: .utf8)
+        #expect(zone.contains("[ZoneTransfer]"))
+        #expect(zone.contains("ZoneId=3"))
+    }
+
+    /// A read-only file Windows has already marked keeps its mark, and one it cannot mark is still saved.
+    @Test func markingAReadOnlyFileDoesNotThrow() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let marked = directory.appendingPathComponent("statement.pdf"), unmarked = directory.appendingPathComponent("notes.txt")
+        defer {
+            for file in [marked, unmarked] { Self.setReadOnly(file, false) }
+            try? FileManager.default.removeItem(at: directory)
+        }
+        try Data("statement".utf8).write(to: marked)
+        try Data("[ZoneTransfer]\r\nZoneId=3\r\nReferrerUrl=noodle\r\n".utf8).write(to: URL(fileURLWithPath: Self.zoneStream(of: marked)))
+        try Data("notes".utf8).write(to: unmarked)
+        for file in [marked, unmarked] { Self.setReadOnly(file, true) }
+
+        #expect(throws: Never.self) { try DownloadedAttachment.mark(marked, by: "Noodle Terminal") }
+        #expect(throws: Never.self) { try DownloadedAttachment.mark(unmarked, by: "Noodle Terminal") }
+        let zone = try String(contentsOf: URL(fileURLWithPath: Self.zoneStream(of: marked)), encoding: .utf8)
+        #expect(zone.contains("ReferrerUrl=noodle"))
+    }
+
+    private static func zoneStream(of file: URL) -> String {
+        (file.withUnsafeFileSystemRepresentation { $0.map { String(cString: $0) } } ?? file.path) + ":Zone.Identifier"
+    }
+
+    private static func setReadOnly(_ file: URL, _ readOnly: Bool) {
+        let path = file.withUnsafeFileSystemRepresentation { $0.map { String(cString: $0) } } ?? file.path
+        _ = path.withCString(encodedAs: UTF16.self) {
+            SetFileAttributesW($0, DWORD(readOnly ? FILE_ATTRIBUTE_READONLY : FILE_ATTRIBUTE_NORMAL))
+        }
     }
     #endif
 }
