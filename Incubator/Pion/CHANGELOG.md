@@ -13,6 +13,10 @@
 - Searching for agents, tools, computers, browsers or Library items to add looks in their names and descriptions and finds every word you type in any order.
 - Tasks and approvals show an agent's Markdown as plain text.
 
+### Fixed
+
+- Connecting Vercel, or another MCP service that accepts only approved apps, works in a branded Pion build such as Pion Isometric, rather than failing with HTTP 400.
+
 ## [0.20.0] - 2026-12-10
 
 ### Added

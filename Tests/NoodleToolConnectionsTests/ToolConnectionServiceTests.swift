@@ -2009,6 +2009,24 @@ final class ToolConnectionServiceTests: XCTestCase {
             XCTAssertFalse(ToolConnectionService.isLoopbackRedirect(URL(string: address)!), address)
         }
     }
+    /// A branded build signs in from an address of its own, with no relay page: a service that registers only loopback
+    /// addresses, as Vercel does, still lets it in through one.
+    func testRegistrationRefusingABrandedAppAddressUsesALoopbackAddress() async throws {
+        FixtureProtocol.state.loopbackRedirectsOnly = true
+        let vault = TestVault()
+        let record = try ToolConnection(name: "Test", endpoint: endpoint)
+        let branded = URL(string: "com.example.pion.oauth://mcp/oauth/callback")!
+        try await service(vault: vault).signIn(record, redirectURI: branded) { url in
+            let query = URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems!
+            let address = try XCTUnwrap(query.first { $0.name == "redirect_uri" }?.value)
+            XCTAssertTrue(ToolConnectionService.isLoopbackRedirect(URL(string: address)!), address)
+            var callback = URLComponents(url: branded, resolvingAgainstBaseURL: false)!
+            callback.queryItems = [.init(name: "code", value: "one-time-code"), query.first { $0.name == "state" }!]
+            return callback.url!
+        }
+        XCTAssertEqual(FixtureProtocol.state.registrations, 2, "Its own address, then a loopback one")
+        XCTAssertEqual(vault.load(record.id)?.accessToken, "private-token")
+    }
     func testRegistrationRefusingAnUnknownAppAddressFails() async throws {
         FixtureProtocol.state.httpsRedirectsOnly = true
         let vault = TestVault()
@@ -2019,7 +2037,7 @@ final class ToolConnectionServiceTests: XCTestCase {
         } catch {
             guard case .network(400)? = error as? ToolConnectionServiceError else { return XCTFail("\(error)") }
         }
-        XCTAssertEqual(FixtureProtocol.state.registrations, 1)
+        XCTAssertEqual(FixtureProtocol.state.registrations, 2, "Its own address, then a loopback one")
     }
     func testPionHasRelays() {
         XCTAssertEqual(MCPOAuth.relays["pion://mcp/oauth/callback"]?.absoluteString, "https://usenoodle.app/oauth/callback/pion/")

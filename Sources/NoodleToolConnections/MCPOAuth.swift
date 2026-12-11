@@ -233,10 +233,10 @@ struct MCPOAuth {
             registered = try await register(redirect)
         } catch ToolConnectionServiceError.network(400) {
             // Some services, such as Cloudflare, register only https addresses; the relay page is one
-            // and hands the result on to the app's own address.
-            guard let known = Self.relays[redirect.absoluteString] else { throw ToolConnectionServiceError.network(400) }
-            relay = known
+            // and hands the result on to the app's own address. A branded build has no relay page.
             do {
+                guard let known = Self.relays[redirect.absoluteString] else { throw ToolConnectionServiceError.network(400) }
+                relay = known
                 registered = try await register(known)
             } catch ToolConnectionServiceError.network(400) {
                 // Others, such as Vercel, register only apps they approved and loopback addresses; the app
