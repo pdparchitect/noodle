@@ -1,10 +1,11 @@
 import Foundation
 
-/// Who hears a person's new message in a group first: the lead, and any bot the message names with an
-/// @mention, straight away; the others a few seconds later, so they read what the lead did before replying.
+/// Who hears a person's new message in a group first: the lead, and any bot the message names, with an
+/// @mention or by its full name, straight away; the others a few seconds later, so they read what the lead did
+/// before replying.
 public enum GroupLead {
     /// How long the others wait.
-    public static let headStart: Duration = .seconds(3)
+    public static let headStart: Duration = .seconds(5)
 
     /// The participants split into those woken now and those woken after the head start. Everyone is woken
     /// now in a group without a lead, and in direct conversations.
@@ -13,7 +14,7 @@ public enum GroupLead {
         guard let lead = conversation.lead, participants.contains(where: { $0.id == lead }) else {
             return (participants, [])
         }
-        let named = mentioned(in: body, among: participants)
+        let named = Set(names(in: body, among: participants).map(\.agent))
         let now = participants.filter { $0.id == lead || named.contains($0.id) }
         let later = participants.filter { $0.id != lead && !named.contains($0.id) }
         return (now, later)

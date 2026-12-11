@@ -37,6 +37,11 @@ final class GroupLeadTests: XCTestCase {
         XCTAssertEqual(Set(named.now.map(\.id)), [lunar.id, heron.id])
         XCTAssertEqual(named.later.map(\.id), [moth.id])
 
+        // The full name without the @ counts too, as the composer's name picker writes it.
+        let written = GroupLead.wakeOrder(all, in: group, body: "Clever Heron, check the sign-ins.")
+        XCTAssertEqual(Set(written.now.map(\.id)), [lunar.id, heron.id])
+        XCTAssertEqual(written.later.map(\.id), [moth.id])
+
         // A lead no longer in the group leads nothing.
         group.participantIDs = [heron.id, moth.id]
         XCTAssertNil(group.lead)

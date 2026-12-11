@@ -13,6 +13,7 @@
 - The Audit Log shows the first three lines of a long entry, with Show More for the rest. View › Audit Log hides kinds of entry, such as approvals, from every Investigation's log until you show them again.
 - Searching for agents, tools, computers, browsers or Library items to add looks in their names and descriptions and finds every word you type in any order.
 - Tasks and approvals show an agent's Markdown as plain text.
+- With a lead, an agent named by its full name without the @, as picking it after typing @ writes it, hears your message with the lead too, and the other agents now wait five seconds rather than three.
 
 ### Fixed
 
