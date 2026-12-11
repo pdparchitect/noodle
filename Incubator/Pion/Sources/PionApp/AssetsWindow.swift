@@ -126,6 +126,18 @@ struct AssetsView: View {
                         openConversation(board.appearances(of: asset)[0].investigation.id)
                     }
                     Button("Copy Name") { copyText(asset.name) }
+                    Divider()
+                    // What the threat model starts from and protects; Window › Threats shows the ways between them.
+                    let scope = model.store.threatScope()
+                    Toggle("Entry Point", isOn: Binding(get: { scope.entryPoints.contains(asset.id) },
+                                                        set: { model.setEntryPoint(asset.id, $0) }))
+                    Picker("Target", selection: Binding(get: { scope.targets[asset.id] }, set: { model.setTarget(asset.id, impact: $0) })) {
+                        Text("Not a Target").tag(Investigation.Severity?.none)
+                        Divider()
+                        ForEach(Investigation.Severity.allCases.reversed()) { impact in
+                            Text("\(impact.title) Impact").tag(Optional(impact))
+                        }
+                    }
                 }
             } primaryAction: { ids in
                 if let asset = ids.first.flatMap({ id in assets.first { $0.id == id } }) {

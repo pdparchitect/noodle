@@ -65,6 +65,12 @@ struct CaseRecordView: View {
                         ForEach(record.evidence) { item in EvidenceRow(model: model, evidence: item) }
                     }
                 }
+                if !record.activeLinks.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Heading(title: "Links", count: record.activeLinks.count)
+                        ForEach(record.activeLinks) { link in LinkRow(link: link, record: record) }
+                    }
+                }
                 if !record.activeEntities.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
                         Heading(title: "Entities", count: record.activeEntities.count)
@@ -73,7 +79,7 @@ struct CaseRecordView: View {
                         }
                     }
                 }
-                if record.activeEntities.isEmpty && record.evidence.isEmpty && record.findings.isEmpty {
+                if record.activeEntities.isEmpty && record.evidence.isEmpty && record.findings.isEmpty && record.activeLinks.isEmpty {
                     Text("No records yet.").font(.callout).foregroundStyle(.secondary)
                 }
             }
@@ -161,6 +167,37 @@ struct EvidenceRow: View {
             if let agent = model.agent(of: evidence.recordedBy) {
                 Divider()
                 Button("Show Activity", systemImage: "list.bullet.rectangle") { model.showActivity(for: agent) }
+            }
+        }
+    }
+}
+
+/// A link of this case: its two entities, how one reaches the other, its evidence or that it is assumed, and its controls.
+private struct LinkRow: View {
+    let link: CaseRecord.Link
+    let record: CaseRecord
+
+    var body: some View {
+        let names = Dictionary(record.entities.map { ($0.id, $0.name) }) { first, _ in first }
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 6) {
+                Text(link.id).font(.caption.monospaced()).foregroundStyle(.secondary)
+                Text("\(names[link.from] ?? link.from)  →  \(names[link.to] ?? link.to)").font(.callout.monospaced())
+                    .lineLimit(2).textSelection(.enabled)
+            }
+            if !link.how.isEmpty { Text(link.how).font(.caption).foregroundStyle(.secondary) }
+            Text(link.evidence.isEmpty ? "Assumed" : "Evidence  " + link.evidence.joined(separator: ", "))
+                .font(.caption.monospaced()).foregroundStyle(.tertiary)
+            ForEach(link.controls) { control in
+                Label("\(control.id)  \(control.description)", systemImage: "lock.shield")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 2)
+        .contentShape(Rectangle())
+        .contextMenu {
+            Button("Copy", systemImage: "doc.on.doc") {
+                copyText("\(link.id) \(names[link.from] ?? link.from) → \(names[link.to] ?? link.to): \(link.how)")
             }
         }
     }

@@ -73,6 +73,7 @@ struct PionApp: App {
         .windowToolbarStyle(.unified(showsTitle: false))
         TasksWindowScene(store: delegate.model, openConversation: delegate.showConversation)
         AssetsWindowScene(model: delegate.model, openConversation: delegate.showConversation)
+        ThreatsWindowScene(model: delegate.model, openConversation: delegate.showConversation)
         Window("Usage", id: UsageView.windowID) {
             // Editing stays in the main window and Settings, where its sheet is.
             UsageView(history: delegate.model.usage, agents: delegate.model.everyAgent, storage: delegate.storage,
@@ -427,6 +428,7 @@ struct PionCommands: Commands {
             Divider()
             TasksMenuButton()
             AssetsMenuButton()
+            ThreatsMenuButton()
         }
         CommandGroup(after: .sidebar) {
             Button(activeWindow.showsInspector ? "Hide Inspector" : "Show Inspector") { activeWindow.showsInspector.toggle() }

@@ -1,0 +1,359 @@
+import AppKit
+import PionCore
+import SwiftUI
+
+/// Window › Threats.
+struct ThreatsMenuButton: View {
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Button("Threats") { openWindow(id: ThreatsView.windowID) }
+    }
+}
+
+struct ThreatsWindowScene: Scene {
+    let model: PionModel
+    let openConversation: (UUID) -> Void
+
+    var body: some Scene {
+        Window("Threats", id: ThreatsView.windowID) {
+            ThreatsView(model: model, openConversation: openConversation)
+        }
+        .defaultSize(width: 1280, height: 800)
+        .windowResizability(.contentMinSize)
+        .commandsRemoved()
+    }
+}
+
+/// The threat model: every way from an entry point to a target, worked out from the links the Investigations recorded.
+/// The counts across the top, the threats on the left with the open and worst first, and on the right the graph of
+/// every asset on a way in, with the selected threat's path drawn over it and its links one by one beneath. Nothing
+/// here changes a case; entry points and targets are chosen in Assets.
+struct ThreatsView: View {
+    static let windowID = "threats"
+
+    let model: PionModel
+    let openConversation: (UUID) -> Void
+    @State private var selection: String?
+
+    var body: some View {
+        let threatModel = model.threatModel
+        let selected = threatModel.threats.first { $0.id == selection }
+        VStack(spacing: 0) {
+            summary(threatModel)
+                .padding([.horizontal, .top], 20)
+                .padding(.bottom, 12)
+            Divider()
+            if threatModel.threats.isEmpty {
+                empty(threatModel)
+            } else {
+                HStack(spacing: 0) {
+                    List(selection: $selection) {
+                        ForEach(threatModel.threats) { threat in ThreatRow(threat: threat).tag(threat.id) }
+                    }
+                    .frame(width: 340)
+                    // The worst threat still open is the one to look at first.
+                    .onAppear { if selection == nil { selection = threatModel.threats.first?.id } }
+                    Divider()
+                    VStack(spacing: 0) {
+                        ThreatGraph(threatModel: threatModel, highlighted: selected)
+                            .frame(maxWidth: .infinity, minHeight: 300, maxHeight: .infinity)
+                        Divider()
+                        if let selected {
+                            ThreatChain(model: model, threat: selected, openConversation: openConversation)
+                                .frame(height: 300)
+                                .id(selected.id)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .frame(maxHeight: .infinity)
+            }
+        }
+        .frame(minWidth: 1000, minHeight: 640)
+        .navigationSubtitle(subtitle(threatModel))
+    }
+
+    private func subtitle(_ threatModel: ThreatModel) -> String {
+        let open = threatModel.threats.filter(\.isOpen).count
+        return open == 1 ? "1 open threat" : "\(open) open threats"
+    }
+
+    private func summary(_ threatModel: ThreatModel) -> some View {
+        let open = threatModel.threats.filter(\.isOpen)
+        let key = threatModel.keyConnections.first
+        return HStack(spacing: 0) {
+            stat("Open Threats", "\(open.count)")
+            Divider().frame(height: 36)
+            stat("High or Critical", "\(open.filter { $0.impact >= .high }.count)")
+            Divider().frame(height: 36)
+            stat("Mitigated", "\(threatModel.threats.count - open.count)")
+            Divider().frame(height: 36)
+            stat("Assumed Links", "\(threatModel.connections.filter { !$0.isVerified }.count) of \(threatModel.connections.count)")
+            Divider().frame(height: 36)
+            stat(key.map { "Block First · on \($0.threats) of \(open.count)" } ?? "Block First",
+                 key.map { "\(name($0.connection.from, threatModel)) → \(name($0.connection.to, threatModel))" } ?? "Nothing open", wide: true)
+        }
+        .padding(.vertical, 12)
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func stat(_ title: String, _ value: String, wide: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+            Text(value).font(.title2.weight(.semibold)).monospacedDigit()
+                .lineLimit(1).truncationMode(.middle)
+        }
+        .frame(minWidth: wide ? 0 : 110, maxWidth: wide ? .infinity : 170, alignment: .leading)
+        .padding(.horizontal, 16)
+    }
+
+    private func name(_ id: String, _ threatModel: ThreatModel) -> String { threatModel.nodes[id]?.name ?? id }
+
+    @ViewBuilder
+    private func empty(_ threatModel: ThreatModel) -> some View {
+        let scope = model.store.threatScope()
+        Group {
+            if scope.entryPoints.isEmpty || scope.targets.isEmpty {
+                ContentUnavailableView("No Entry Points or Targets", systemImage: "point.3.connected.trianglepath.dotted",
+                                       description: Text("In Assets, mark where an attacker could start as an entry point, and what you cannot afford to lose as a target, with its impact."))
+            } else if threatModel.connections.isEmpty {
+                ContentUnavailableView("No Links Yet", systemImage: "arrow.right",
+                                       description: Text("Threats appear as agents record in Investigations how one asset reaches another."))
+            } else {
+                ContentUnavailableView("No Threats", systemImage: "checkmark.shield",
+                                       description: Text("No recorded link leads from an entry point to a target."))
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// A threat in the list: its impact, where it starts and what it reaches, and how far it is from being closed.
+private struct ThreatRow: View {
+    let threat: ThreatModel.Threat
+
+    var body: some View {
+        HStack(spacing: 8) {
+            SeverityGlyph(severity: threat.impact, closed: !threat.isOpen)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("\(threat.entry.name) → \(threat.target.name)").lineLimit(2)
+                    .foregroundStyle(threat.isOpen ? .primary : .secondary)
+                Text(line).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            if threat.isOpen {
+                Tag(text: threat.isVerified ? "Open" : "Assumed", color: threat.isVerified ? .red : .orange)
+            } else {
+                Tag(text: "Mitigated", color: .green, symbol: "lock.shield")
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private var line: String {
+        let steps = threat.path.count == 1 ? "1 link" : "\(threat.path.count) links"
+        if !threat.isOpen, let control = threat.path.compactMap(\.blockingControl).first {
+            return "\(steps) · blocked by \(control.control.id) in \(control.investigation.reference)"
+        }
+        let assumed = threat.path.filter { !$0.isVerified }.count
+        return assumed == 0 ? "\(steps), all verified" : "\(steps), \(assumed) assumed"
+    }
+}
+
+/// Every asset on a way from an entry point to a target, in columns from the entry points on the left to the targets on
+/// the right, with the links between them: solid when verified, dashed when assumed, grey and crossed when blocked. The
+/// selected threat's path is drawn over the rest. It only shows; nothing here is chosen or moved.
+private struct ThreatGraph: View {
+    let threatModel: ThreatModel
+    let highlighted: ThreatModel.Threat?
+
+    var body: some View {
+        GeometryReader { geometry in
+            let nodeSize = nodeSize(in: geometry.size)
+            let places = positions(in: geometry.size, nodeSize: nodeSize)
+            let onPath = Set(highlighted?.path.map(\.id) ?? [])
+            let pathNodes = Set((highlighted?.path ?? []).flatMap { [$0.from, $0.to] })
+            ZStack {
+                Canvas { context, _ in
+                    for connection in threatModel.connections {
+                        guard let from = places[connection.from], let to = places[connection.to] else { continue }
+                        draw(connection, from: from, to: to, nodeSize: nodeSize, emphasised: onPath.contains(connection.id), dimmed: highlighted != nil && !onPath.contains(connection.id),
+                             in: &context)
+                    }
+                }
+                ForEach(threatModel.columns.flatMap { $0 }) { node in
+                    if let place = places[node.id] {
+                        NodeCard(node: node, dimmed: highlighted != nil && !pathNodes.contains(node.id))
+                            .frame(width: nodeSize.width, height: nodeSize.height)
+                            .position(place)
+                    }
+                }
+            }
+        }
+        .padding(.vertical, 12)
+        .background(Color.primary.opacity(0.02))
+    }
+
+    /// As wide as the columns leave room for, with a gap for the links between them.
+    private func nodeSize(in size: CGSize) -> CGSize {
+        let columns = CGFloat(max(threatModel.columns.count, 1))
+        return CGSize(width: min(168, max(104, (size.width - 48) / columns - 36)), height: 58)
+    }
+
+    /// Columns spread across the width, each column's assets spread down its height.
+    private func positions(in size: CGSize, nodeSize: CGSize) -> [String: CGPoint] {
+        let columns = threatModel.columns
+        guard !columns.isEmpty else { return [:] }
+        let margin = nodeSize.width / 2 + 24
+        let step = columns.count > 1 ? (size.width - margin * 2) / CGFloat(columns.count - 1) : 0
+        var places: [String: CGPoint] = [:]
+        for (index, column) in columns.enumerated() {
+            let x = columns.count > 1 ? margin + step * CGFloat(index) : size.width / 2
+            let gap = size.height / CGFloat(column.count)
+            for (row, node) in column.enumerated() {
+                places[node.id] = CGPoint(x: x, y: gap * (CGFloat(row) + 0.5))
+            }
+        }
+        return places
+    }
+
+    private func draw(_ connection: ThreatModel.Connection, from: CGPoint, to: CGPoint, nodeSize: CGSize, emphasised: Bool, dimmed: Bool,
+                      in context: inout GraphicsContext) {
+        let forward = to.x > from.x
+        let start = CGPoint(x: from.x + (forward ? nodeSize.width / 2 : 0), y: from.y + (forward ? 0 : nodeSize.height / 2))
+        let end = CGPoint(x: to.x - (forward ? nodeSize.width / 2 : 0), y: to.y + (forward ? 0 : -nodeSize.height / 2))
+        var path = Path()
+        path.move(to: start)
+        let bend = forward ? max(40, (end.x - start.x) / 2) : 0
+        path.addCurve(to: end, control1: CGPoint(x: start.x + bend, y: start.y), control2: CGPoint(x: end.x - bend, y: end.y))
+
+        let color: Color = connection.isBlocked ? .secondary : (highlightedIsOpen ? .red : .orange)
+        let shading = Color(color).opacity(dimmed ? 0.18 : (emphasised ? 1 : 0.55))
+        let style = StrokeStyle(lineWidth: emphasised ? 3 : 1.5, lineCap: .round,
+                                dash: connection.isVerified && !connection.isBlocked ? [] : [6, 5])
+        context.stroke(path, with: .color(connection.isBlocked ? Color.secondary.opacity(dimmed ? 0.18 : 0.6) : shading), style: style)
+
+        // The arrowhead, pointing along the last stretch.
+        let angle = forward ? 0.0 : (end.y > start.y ? Double.pi / 2 : -Double.pi / 2)
+        var head = Path()
+        head.move(to: end)
+        head.addLine(to: CGPoint(x: end.x - 9 * cos(angle - 0.45), y: end.y - 9 * sin(angle - 0.45)))
+        head.addLine(to: CGPoint(x: end.x - 9 * cos(angle + 0.45), y: end.y - 9 * sin(angle + 0.45)))
+        head.closeSubpath()
+        context.fill(head, with: .color(connection.isBlocked ? Color.secondary.opacity(dimmed ? 0.18 : 0.6) : shading))
+
+        if connection.isBlocked {
+            let middle = CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2)
+            let mark = Path(ellipseIn: CGRect(x: middle.x - 9, y: middle.y - 9, width: 18, height: 18))
+            context.fill(mark, with: .color(Color(nsColor: .windowBackgroundColor)))
+            context.stroke(mark, with: .color(.green.opacity(dimmed ? 0.3 : 1)), lineWidth: emphasised ? 2 : 1.2)
+            context.draw(Text(Image(systemName: "lock.fill")).font(.system(size: 9, weight: .bold)).foregroundStyle(.green.opacity(dimmed ? 0.3 : 1)),
+                         at: middle)
+        }
+    }
+
+    private var highlightedIsOpen: Bool { highlighted?.isOpen ?? true }
+}
+
+/// An asset on the graph: its name and kind, or that it is an entry point, or as a target its impact.
+private struct NodeCard: View {
+    let node: ThreatModel.Node
+    let dimmed: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(node.name).font(.caption.weight(.semibold)).lineLimit(2)
+            Text(caption).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.background, in: RoundedRectangle(cornerRadius: 9))
+        .overlay {
+            RoundedRectangle(cornerRadius: 9)
+                .strokeBorder(node.impact?.color ?? (node.isEntryPoint ? .orange : Color.primary.opacity(0.15)),
+                              lineWidth: node.impact != nil || node.isEntryPoint ? 1.5 : 1)
+        }
+        .opacity(dimmed ? 0.4 : 1)
+        .help(node.name)
+    }
+
+    private var caption: String {
+        if node.isEntryPoint { return "Entry point" }
+        if let impact = node.impact { return "\(impact.title) impact" }
+        return node.kind.title
+    }
+}
+
+/// The selected threat's path, link by link: how each step works, whether evidence shows it and what blocks it, with the
+/// Investigations each comes from.
+private struct ThreatChain: View {
+    let model: PionModel
+    let threat: ThreatModel.Threat
+    let openConversation: (UUID) -> Void
+
+    var body: some View {
+        let threatModel = model.threatModel
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("\(threat.entry.name) → \(threat.target.name)").font(.headline)
+                    Spacer()
+                    Text(threat.isOpen ? "Open: the shortest way still open" : "Mitigated: every way is blocked; the shortest is shown")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                ForEach(Array(threat.path.enumerated()), id: \.element.id) { index, connection in
+                    step(index + 1, connection, threatModel)
+                }
+            }
+            .padding(16)
+        }
+    }
+
+    private func step(_ number: Int, _ connection: ThreatModel.Connection, _ threatModel: ThreatModel) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Text("\(number)").font(.caption.weight(.semibold).monospacedDigit())
+                .frame(width: 20, height: 20)
+                .background(Color.primary.opacity(0.07), in: Circle())
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text("\(threatModel.nodes[connection.from]?.name ?? connection.from) → \(threatModel.nodes[connection.to]?.name ?? connection.to)")
+                        .font(.callout.weight(.semibold))
+                    Tag(text: connection.isVerified ? "Verified" : "Assumed", color: connection.isVerified ? .blue : .orange)
+                    if connection.isBlocked { Tag(text: "Blocked", color: .green, symbol: "lock.shield") }
+                }
+                if !connection.how.isEmpty { Text(connection.how).font(.callout).foregroundStyle(.secondary) }
+                ForEach(connection.appearances, id: \.link.id) { appearance in
+                    source(appearance.investigation, appearance.link.id,
+                           appearance.evidence.isEmpty ? "recorded, without evidence" : appearance.evidence.map { "\($0.id) \($0.source): \($0.result)" }.joined(separator: "; "))
+                }
+                ForEach(connection.controls, id: \.control.id) { record in
+                    let blocking = connection.blockingControl?.control.id == record.control.id
+                        && connection.blockingControl?.investigation.id == record.investigation.id
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Image(systemName: blocking ? "lock.fill" : "lock.open").foregroundStyle(blocking ? .green : .secondary)
+                        Text("\(record.control.id) \(record.control.description)\(blocking ? "" : ", since shown not to hold")")
+                            .font(.caption)
+                        investigationButton(record.investigation)
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func source(_ investigation: Investigation, _ link: String, _ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            investigationButton(investigation)
+            Text("\(link): \(text)").font(.caption).foregroundStyle(.secondary).lineLimit(2)
+        }
+    }
+
+    private func investigationButton(_ investigation: Investigation) -> some View {
+        Button(investigation.reference) { openConversation(investigation.id) }
+            .buttonStyle(.link)
+            .font(.caption.monospaced())
+            .help("Open \(investigation.reference) \(investigation.title)")
+    }
+}

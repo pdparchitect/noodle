@@ -113,7 +113,14 @@ struct PionScenario: Decodable {
         var entities: [Entity]?
         var evidence: [Evidence]?
         var findings: [Finding]?
+        var links: [Link]?
     }
+
+    /// A link between two entities of the case, by their names, with the controls recorded on it.
+    struct Link: Decodable {
+        let from: String; let to: String; var how: String?; var evidence: [String]?; var controls: [Control]?; var at: String?; var by: String?
+    }
+    struct Control: Decodable { let control: String; let evidence: [String]; var at: String?; var by: String? }
 
     struct Entity: Decodable { let kind: CaseRecord.Entity.Kind; let name: String; var detail: String?; var at: String?; var by: String? }
     struct Evidence: Decodable { let source: String; let method: String; let result: String; var at: String?; var by: String? }
@@ -169,12 +176,15 @@ struct PionScenario: Decodable {
     var present: Present?
     var timeline: [Step]?
     var linkPreviews: [LinkPreview]?
+    /// The champion's entry points and targets for Window › Threats, as kind:name keys.
+    var threats: ThreatScope?
     /// Titles and a backdrop around a recording, as Noodle's films have.
     var film: ScenarioFilm?
 
     var folder = URL(fileURLWithPath: "/")
     private enum CodingKeys: String, CodingKey {
-        case version, title, summary, clock, appearance, champion, settings, agents, computers, browsers, conversations, present, timeline, linkPreviews, film
+        case version, title, summary, clock, appearance, champion, settings, agents, computers, browsers, conversations, present, timeline, linkPreviews, film,
+             threats
     }
 
     static func load(from folder: URL) throws -> PionScenario {
@@ -468,6 +478,7 @@ struct PionScenario: Decodable {
                 let opened = try ScenarioTime.date(record.opened, clock: clock)
                 for item in record.case?.entities ?? [] { try add(item, to: id, clock: clock, fallback: opened) }
                 for item in record.case?.evidence ?? [] { try add(item, to: id, clock: clock, fallback: opened) }
+                for item in record.case?.links ?? [] { try add(item, to: id, clock: clock, fallback: opened) }
                 for item in record.case?.findings ?? [] { try add(item, to: id, clock: clock, fallback: opened) }
                 if let status = record.status, status != .open {
                     let at = clock.addingTimeInterval(-60)
@@ -509,6 +520,7 @@ struct PionScenario: Decodable {
             LinkPreviewMetadataCache.shared.remember(preview.url, title: preview.title,
                                                      image: preview.image.flatMap { NSImage(contentsOf: scenario.folder.appendingPathComponent($0)) })
         }
+        if let threats = scenario.threats { try model.store.setThreatScope(threats) }
         model.refresh()
         // Everything seeded counts as read, so the scenario opens as its author left it.
         for conversation in model.conversations { model.markRead(conversation.id) }
@@ -548,6 +560,28 @@ struct PionScenario: Decodable {
             let item = try record.record(finding: finding.claim, evidence: finding.evidence, confidence: finding.confidence,
                                          entities: finding.entities ?? [], by: actor, at: at)
             return ((), "finding", "\(item.id) \(finding.confidence.rawValue): \(finding.claim)")
+        }
+    }
+
+    private func add(_ link: PionScenario.Link, to id: UUID, clock: Date, fallback: Date) throws {
+        let at = try time(link.at, clock: clock, fallback: fallback), actor = by(link.by, id)
+        let recorded = try model.store.updateCase(id, by: actor, now: at) { record, _ in
+            func entity(_ name: String) throws -> String {
+                guard let entity = record.activeEntities.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else {
+                    throw CaseError("scenario.json: a link names \(name), which the case has no entity for")
+                }
+                return entity.id
+            }
+            let item = try record.record(link: entity(link.from), to: entity(link.to), how: link.how ?? "", evidence: link.evidence ?? [],
+                                         by: actor, at: at)
+            return (item, "link", "\(item.id) \(item.from) → \(item.to): \(item.how)")
+        }
+        for control in link.controls ?? [] {
+            let at = try time(control.at, clock: clock, fallback: at), actor = by(control.by, id)
+            _ = try model.store.updateCase(id, by: actor, now: at) { record, _ in
+                let item = try record.record(control: control.control, on: recorded.id, evidence: control.evidence, by: actor, at: at)
+                return ((), "control", "\(item.id) on \(recorded.id), with the champion's approval: \(control.control)")
+            }
         }
     }
 

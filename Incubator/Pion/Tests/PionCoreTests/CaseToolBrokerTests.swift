@@ -100,4 +100,50 @@ final class CaseToolBrokerTests: XCTestCase {
             XCTAssertEqual(refused.state, .failed)
         }
     }
+
+    /// An agent links two entities of its case; a control on the link waits for the champion, and once approved blocks it.
+    /// A name close to an asset already recorded is pointed at that asset rather than recorded beside it.
+    func testLinksAreRecordedAndControlsAreHeldForApproval() async throws {
+        let repository = WorkspaceRepository(rootURL: root.appendingPathComponent("Pion", isDirectory: true))
+        let store = PionStore(root: root.appendingPathComponent("Store", isDirectory: true))
+        let member = try repository.createAgent(named: "Margot").agent
+        let agents = try repository.loadAgents()
+        let group = try repository.createGroup(named: "INV-0001 Apps", participantIDs: [member.id], existingAgents: agents, leadID: member.id)
+        let investigation = try store.open(id: group.id, title: "Apps", objective: "", champion: "Avery")
+        let registry = ToolProviderRegistry()
+        try registry.register(CaseToolProvider(store: store, leadOf: { _ in member.id }) { id in agents.first { $0.id == id }?.displayName })
+        let host = ToolHostServices.repository(repository) { _ in .none }
+        let broker = ToolBridgeBroker(registry: registry, host: host) { _ in .none }
+        self.broker = broker
+        try broker.start(agents: agents.map { ToolBridgeAgent(id: $0.id, workspace: repository.directory(for: $0)) })
+        let workspace = repository.directory(for: member), id = investigation.id.uuidString
+
+        _ = try await call("entity", ["conversation": id, "kind": "service", "name": "GitHub"], as: workspace)
+        _ = try await call("entity", ["conversation": id, "kind": "service", "name": "Google Kubernetes Engine (GKE)"], as: workspace)
+        let near = try await call("entity", ["conversation": id, "kind": "service", "name": "GKE"], as: workspace)
+        XCTAssertTrue(near.contains("Google Kubernetes Engine (GKE)"), near)
+        XCTAssertEqual(store.caseRecord(investigation.id).activeEntities.count, 2, "pointed at the asset, not recorded beside it")
+        _ = try await call("entity", ["conversation": id, "kind": "service", "name": "GKE", "distinct": true], as: workspace)
+        XCTAssertEqual(store.caseRecord(investigation.id).activeEntities.count, 3, "recorded once the agent says it is another asset")
+
+        _ = try await call("evidence", ["conversation": id, "source": "GitHub", "method": "read deploy.yml", "result": "kubectl apply"],
+                           as: workspace)
+        let linked = try await call("link", ["conversation": id, "from": "E-1", "to": "E-2", "how": "Deploys with a cluster admin key",
+                                             "evidence": ["V-1"]], as: workspace)
+        XCTAssertTrue(linked.contains("L-1"), linked)
+
+        let held = try await call("control", ["conversation": id, "link": "L-1", "control": "Deploys need an approved environment",
+                                              "evidence": ["V-1"], AgentApproval.reasonParameter: "Environment protection is on."], as: workspace)
+        XCTAssertTrue(held.contains("Held for the person's approval"), held)
+        XCTAssertTrue(store.caseRecord(investigation.id).links[0].controls.isEmpty, "nothing changes before the champion decides")
+        let approval = try XCTUnwrap(try repository.currentApprovals(agentID: member.id).first)
+        let decided = try await ToolBroker.decide(approval: approval.id, of: member.id, approve: true, by: "Avery", repository: repository,
+                                                  registry: registry, assignments: { .none }, workspace: workspace, host: host)
+        XCTAssertEqual(decided.state, .done, decided.result ?? "")
+        XCTAssertEqual(store.caseRecord(investigation.id).links[0].controls.map(\.id), ["C-1"])
+
+        let read = try await call("read", ["conversation": id], as: workspace)
+        XCTAssertTrue(read.contains("L-1 E-1 GitHub → E-2 Google Kubernetes Engine (GKE)"), read)
+        XCTAssertTrue(read.contains("C-1"), read)
+    }
 }

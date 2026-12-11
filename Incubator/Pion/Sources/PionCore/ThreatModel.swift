@@ -1,0 +1,223 @@
+import Foundation
+
+/// What the champion decides for the threat model: the assets an attacker starts from, and the ones worth protecting with
+/// how bad losing each would be. Assets are named by kind and name, as the Assets window gathers them, such as
+/// `service:github`.
+public struct ThreatScope: Codable, Equatable, Sendable {
+    public var entryPoints: Set<String>
+    public var targets: [String: Investigation.Severity]
+
+    public init(entryPoints: Set<String> = [], targets: [String: Investigation.Severity] = [:]) {
+        self.entryPoints = entryPoints
+        self.targets = targets
+    }
+}
+
+/// The links every Investigation recorded, joined by the assets at their ends, and the threats they make: for each entry
+/// point and target, whether any way from one to the other is still open. Nothing here is stored; it is worked out again
+/// from the cases, so it changes as soon as they do.
+public struct ThreatModel: Sendable {
+    /// An asset on the graph.
+    public struct Node: Identifiable, Hashable, Sendable {
+        public let id: String
+        public let kind: CaseRecord.Entity.Kind
+        public let name: String
+        public let isEntryPoint: Bool
+        /// How bad losing it would be, when it is a target.
+        public let impact: Investigation.Severity?
+    }
+
+    /// One Investigation's record of a link, with the evidence it cites.
+    public struct Appearance: Hashable, Sendable {
+        public let investigation: Investigation
+        public let link: CaseRecord.Link
+        public let evidence: [CaseRecord.Evidence]
+    }
+
+    /// A control one Investigation recorded on a link, with the evidence it cites.
+    public struct ControlRecord: Hashable, Sendable {
+        public let investigation: Investigation
+        public let control: CaseRecord.Control
+        public let evidence: [CaseRecord.Evidence]
+    }
+
+    /// Every Investigation's record of a link between the same two assets, taken together.
+    public struct Connection: Identifiable, Hashable, Sendable {
+        public let from: String
+        public let to: String
+        /// Oldest first.
+        public let appearances: [Appearance]
+        /// Oldest first.
+        public let controls: [ControlRecord]
+        public var id: String { from + "→" + to }
+        /// The newest description given.
+        public var how: String { appearances.last { !$0.link.how.isEmpty }?.link.how ?? "" }
+        /// When evidence last showed it works; nil while it is only assumed.
+        public var verifiedAt: Date? { appearances.compactMap(\.link.verifiedAt).max() }
+        public var isVerified: Bool { verifiedAt != nil }
+        /// The control that blocks it: the newest, when nothing since shows the link working.
+        public var blockingControl: ControlRecord? {
+            guard let newest = controls.max(by: { $0.control.recordedAt < $1.control.recordedAt }) else { return nil }
+            return verifiedAt.map { newest.control.recordedAt > $0 } ?? true ? newest : nil
+        }
+        public var isBlocked: Bool { blockingControl != nil }
+    }
+
+    /// An entry point that reaches a target. It is open while any way there is; its path is the shortest way still
+    /// open, or when none is, the shortest way, with where it is blocked.
+    public struct Threat: Identifiable, Hashable, Sendable {
+        public let entry: Node
+        public let target: Node
+        public let path: [Connection]
+        public let isOpen: Bool
+        public var id: String { entry.id + "→" + target.id }
+        public var impact: Investigation.Severity { target.impact ?? .low }
+        /// Whether every link on its path has evidence.
+        public var isVerified: Bool { path.allSatisfy(\.isVerified) }
+    }
+
+    public let nodes: [String: Node]
+    public let connections: [Connection]
+    /// Open before mitigated, then the worst impact, the verified, and the shortest.
+    public let threats: [Threat]
+    /// The assets on some way from an entry point to a target, in columns by the most links between them and an entry
+    /// point, so that links point right, targets last; each column by name.
+    public let columns: [[Node]]
+
+    public static func key(_ kind: CaseRecord.Entity.Kind, _ name: String) -> String { kind.rawValue + ":" + name.lowercased() }
+
+    public init(cases: [(Investigation, CaseRecord)], scope: ThreatScope) {
+        var names: [String: (CaseRecord.Entity, Date)] = [:]
+        var appearances: [String: [Appearance]] = [:], controls: [String: [ControlRecord]] = [:], ends: [String: (String, String)] = [:]
+        for (investigation, record) in cases {
+            let entities = Dictionary(record.activeEntities.map { ($0.id, $0) }) { first, _ in first }
+            for entity in entities.values {
+                let key = Self.key(entity.kind, entity.name)
+                if names[key].map({ entity.lastSeen > $0.1 }) ?? true { names[key] = (entity, entity.lastSeen) }
+            }
+            func cited(_ ids: [String]) -> [CaseRecord.Evidence] { record.evidence.filter { ids.contains($0.id) } }
+            for link in record.activeLinks {
+                guard let from = entities[link.from], let to = entities[link.to] else { continue }
+                let (source, target) = (Self.key(from.kind, from.name), Self.key(to.kind, to.name))
+                guard source != target else { continue }
+                let id = source + "→" + target
+                ends[id] = (source, target)
+                appearances[id, default: []].append(Appearance(investigation: investigation, link: link, evidence: cited(link.evidence)))
+                controls[id, default: []] += link.controls.map { ControlRecord(investigation: investigation, control: $0, evidence: cited($0.evidence)) }
+            }
+        }
+        let nodes = names.mapValues { entity, _ in
+            let key = Self.key(entity.kind, entity.name)
+            return Node(id: key, kind: entity.kind, name: entity.name, isEntryPoint: scope.entryPoints.contains(key), impact: scope.targets[key])
+        }
+        let connections = ends.map { id, ends in
+            Connection(from: ends.0, to: ends.1, appearances: appearances[id]!.sorted { $0.link.recordedAt < $1.link.recordedAt },
+                       controls: controls[id]!.sorted { $0.control.recordedAt < $1.control.recordedAt })
+        }.sorted { $0.id < $1.id }
+        self.nodes = nodes
+        self.connections = connections
+
+        let entries = scope.entryPoints.compactMap { nodes[$0] }.sorted { $0.name < $1.name }
+        let targets = scope.targets.keys.compactMap { nodes[$0] }.sorted { $0.name < $1.name }
+        var threats: [Threat] = []
+        for entry in entries {
+            for target in targets where target.id != entry.id {
+                if let path = Self.shortestPath(from: entry.id, to: target.id, over: connections.filter { !$0.isBlocked }) {
+                    threats.append(Threat(entry: entry, target: target, path: path, isOpen: true))
+                } else if let path = Self.shortestPath(from: entry.id, to: target.id, over: connections) {
+                    threats.append(Threat(entry: entry, target: target, path: path, isOpen: false))
+                }
+            }
+        }
+        let rank = { (threat: Threat) in -Investigation.Severity.allCases.firstIndex(of: threat.impact)! }
+        self.threats = threats.sorted {
+            ($0.isOpen ? 0 : 1, rank($0), $0.isVerified ? 0 : 1, $0.path.count, $0.entry.name, $0.target.name)
+                < ($1.isOpen ? 0 : 1, rank($1), $1.isVerified ? 0 : 1, $1.path.count, $1.entry.name, $1.target.name)
+        }
+        columns = Self.columns(nodes: nodes, connections: connections, entries: Set(entries.map(\.id)), targets: Set(targets.map(\.id)))
+    }
+
+    /// The links on the most open threats' paths: blocking one of these cuts the most ways in. Most first.
+    public var keyConnections: [(connection: Connection, threats: Int)] {
+        var counts: [String: Int] = [:], order: [String] = []
+        for threat in threats where threat.isOpen {
+            for connection in threat.path {
+                if counts[connection.id] == nil { order.append(connection.id) }
+                counts[connection.id, default: 0] += 1
+            }
+        }
+        return order.enumerated()
+            .sorted { (-counts[$0.element]!, $0.offset) < (-counts[$1.element]!, $1.offset) }
+            .compactMap { _, id in connections.first { $0.id == id }.map { ($0, counts[id]!) } }
+    }
+
+    private static func shortestPath(from start: String, to end: String, over connections: [Connection]) -> [Connection]? {
+        let outgoing = Dictionary(grouping: connections, by: \.from)
+        var came: [String: Connection] = [:], queue = [start], seen: Set<String> = [start]
+        while !queue.isEmpty {
+            let node = queue.removeFirst()
+            if node == end {
+                var path: [Connection] = [], at = end
+                while let step = came[at] { path.insert(step, at: 0); at = step.from }
+                return path
+            }
+            for next in outgoing[node] ?? [] where seen.insert(next.to).inserted {
+                came[next.to] = next
+                queue.append(next.to)
+            }
+        }
+        return nil
+    }
+
+    private static func columns(nodes: [String: Node], connections: [Connection], entries: Set<String>, targets: Set<String>) -> [[Node]] {
+        func reached(from starts: Set<String>, along next: [String: [String]]) -> Set<String> {
+            var seen = starts, queue = Array(starts)
+            while let node = queue.popLast() {
+                for following in next[node] ?? [] where seen.insert(following).inserted { queue.append(following) }
+            }
+            return seen
+        }
+        let shown = reached(from: entries, along: Dictionary(grouping: connections, by: \.from).mapValues { $0.map(\.to) })
+            .intersection(reached(from: targets, along: Dictionary(grouping: connections, by: \.to).mapValues { $0.map(\.from) }))
+        guard !shown.isEmpty else { return [] }
+        // The longest way from an entry point, so that links point right; a loop stops growing at the number of assets.
+        let inner = connections.filter { shown.contains($0.from) && shown.contains($0.to) }
+        var column = Dictionary(entries.intersection(shown).map { ($0, 0) }) { first, _ in first }
+        for _ in 0..<shown.count {
+            var changed = false
+            for connection in inner {
+                guard let from = column[connection.from], from + 1 > column[connection.to] ?? -1, from + 1 < shown.count else { continue }
+                column[connection.to] = from + 1
+                changed = true
+            }
+            if !changed { break }
+        }
+        let last = shown.subtracting(targets).compactMap { column[$0] }.max().map { $0 + 1 } ?? 0
+        var columns = Array(repeating: [Node](), count: last + 1)
+        for id in shown {
+            guard let node = nodes[id], let index = column[id] else { continue }
+            columns[targets.contains(id) && !entries.contains(id) ? last : index].append(node)
+        }
+        return columns.filter { !$0.isEmpty }.map { $0.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending } }
+    }
+
+    /// The asset already in Assets that `name` most likely means, when it is not that asset itself: the same name as
+    /// another kind, or the same name once case, spacing and anything in brackets are set aside, or the name in
+    /// another's brackets, as GKE is in Google Kubernetes Engine (GKE). Nil when nothing is close.
+    public static func similarAsset(kind: CaseRecord.Entity.Kind, name: String, in assets: [Asset]) -> Asset? {
+        func plain(_ text: String) -> String {
+            text.lowercased().split { !$0.isLetter && !$0.isNumber }.joined(separator: " ")
+        }
+        func forms(_ text: String) -> Set<String> {
+            var forms: Set<String> = [plain(text)]
+            if let open = text.firstIndex(of: "("), let close = text[open...].firstIndex(of: ")") {
+                forms.insert(plain(String(text[..<open])))
+                forms.insert(plain(String(text[text.index(after: open)..<close])))
+            }
+            return forms.subtracting([""])
+        }
+        let key = Self.key(kind, name), wanted = forms(name)
+        guard !assets.contains(where: { $0.id == key }) else { return nil }
+        return assets.first { !forms($0.name).isDisjoint(with: wanted) }
+    }
+}

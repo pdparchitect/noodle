@@ -74,14 +74,60 @@ public struct CaseRecord: Codable, Equatable, Sendable {
         public let recordedBy: CaseActor
     }
 
+    /// That one entity of this case can reach or act on another: the threat model's paths are made of these.
+    public struct Link: Codable, Identifiable, Hashable, Sendable {
+        public let id: String
+        /// The entities' IDs, such as E-3 → E-7.
+        public let from: String
+        public let to: String
+        public var how: String
+        /// The evidence that it works; a link without any is assumed.
+        public var evidence: [String]
+        /// What stops it, each recorded only once the champion approved it.
+        public var controls: [Control]
+        public let recordedAt: Date
+        /// When evidence last showed it works; a control recorded after this blocks it.
+        public var verifiedAt: Date?
+        public let recordedBy: CaseActor
+        /// When the champion approved removing it, as for an entity: it was never there.
+        public var removedAt: Date?
+    }
+
+    /// What stops a link being used, on the evidence that it is in place.
+    public struct Control: Codable, Identifiable, Hashable, Sendable {
+        public let id: String
+        public var description: String
+        public var evidence: [String]
+        public let recordedAt: Date
+        public let recordedBy: CaseActor
+    }
+
     public var entities: [Entity] = []
     public var evidence: [Evidence] = []
     public var findings: [Finding] = []
+    public var links: [Link] = []
 
     public init() {}
 
+    private enum CodingKeys: String, CodingKey { case entities, evidence, findings, links }
+
+    // Cases written before links were recorded have none.
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        entities = try values.decode([Entity].self, forKey: .entities)
+        evidence = try values.decode([Evidence].self, forKey: .evidence)
+        findings = try values.decode([Finding].self, forKey: .findings)
+        links = try values.decodeIfPresent([Link].self, forKey: .links) ?? []
+    }
+
     /// The entities not removed: what the inspector, Assets and agents see.
     public var activeEntities: [Entity] { entities.filter { $0.removedAt == nil } }
+
+    /// The links not removed, between entities not removed.
+    public var activeLinks: [Link] {
+        let active = Set(activeEntities.map(\.id))
+        return links.filter { $0.removedAt == nil && active.contains($0.from) && active.contains($0.to) }
+    }
 
     /// The next identifier with `prefix`, such as V-4 after V-3. Identifiers are never reused.
     static func nextID(_ prefix: String, after existing: [String]) -> String {
@@ -119,6 +165,70 @@ public struct CaseRecord: Codable, Equatable, Sendable {
                             collectedAt: now, recordedBy: actor)
         evidence.append(item)
         return item
+    }
+
+    /// Records that one entity reaches another, or adds to that link when these two are already linked: its evidence,
+    /// and a new description when given. Both are entity IDs of this case, such as E-3; evidence makes it verified. How
+    /// may be left out when another Investigation already said it.
+    @discardableResult
+    public mutating func record(link from: String, to: String, how: String, evidence cited: [String], by actor: CaseActor,
+                                at now: Date) throws -> Link {
+        let active = activeEntities
+        func entity(_ typed: String) throws -> Entity {
+            guard let entity = active.first(where: { $0.id.caseInsensitiveCompare(typed.trimmingCharacters(in: .whitespaces)) == .orderedSame }) else {
+                throw CaseError("There is no entity \(typed) in this case. Record it with the entity tool first.")
+            }
+            return entity
+        }
+        let (source, target) = (try entity(from), try entity(to))
+        guard source.id != target.id else { throw CaseError("A link joins two different entities.") }
+        let cited = try known(cited)
+        let how = how.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let index = links.firstIndex(where: { $0.from == source.id && $0.to == target.id && $0.removedAt == nil }) {
+            links[index].evidence += cited.filter { !links[index].evidence.contains($0) }
+            if !how.isEmpty { links[index].how = how }
+            if !cited.isEmpty { links[index].verifiedAt = now }
+            return links[index]
+        }
+        let link = Link(id: Self.nextID("L", after: links.map(\.id)), from: source.id, to: target.id, how: how, evidence: cited,
+                        controls: [], recordedAt: now, verifiedAt: cited.isEmpty ? nil : now, recordedBy: actor)
+        links.append(link)
+        return link
+    }
+
+    /// Records a control on a link, by its ID such as L-2, on the evidence that it is in place. The case tool holds it
+    /// for the champion's approval first.
+    @discardableResult
+    public mutating func record(control description: String, on link: String, evidence cited: [String], by actor: CaseActor,
+                                at now: Date) throws -> Control {
+        guard let index = links.firstIndex(where: { $0.id.caseInsensitiveCompare(link) == .orderedSame && $0.removedAt == nil }) else {
+            throw CaseError("There is no link \(link) in this case. Record it with the link tool first.")
+        }
+        let cited = try known(cited)
+        guard !cited.isEmpty else { throw CaseError("A control cites the evidence that it is in place.") }
+        let control = Control(id: Self.nextID("C", after: links.flatMap(\.controls).map(\.id)), description: description,
+                              evidence: cited, recordedAt: now, recordedBy: actor)
+        links[index].controls.append(control)
+        return control
+    }
+
+    /// Marks a link removed, by its ID such as L-2, when it turned out not to exist.
+    public mutating func remove(link id: String, at now: Date) throws -> Link {
+        guard let index = links.firstIndex(where: { $0.id.caseInsensitiveCompare(id) == .orderedSame && $0.removedAt == nil }) else {
+            throw CaseError("There is no link \(id) to remove.")
+        }
+        links[index].removedAt = now
+        return links[index]
+    }
+
+    /// Evidence IDs as recorded, refusing any this case does not have.
+    private func known(_ cited: [String]) throws -> [String] {
+        let known = Set(evidence.map { $0.id.uppercased() })
+        let cited = cited.map { $0.trimmingCharacters(in: .whitespaces).uppercased() }.filter { !$0.isEmpty }
+        if let missing = cited.first(where: { !known.contains($0) }) {
+            throw CaseError("There is no evidence \(missing) in this case. Record it with the evidence tool first.")
+        }
+        return cited
     }
 
     /// Unknown evidence is refused: a finding stands on what was collected, never on a reference to nothing.
