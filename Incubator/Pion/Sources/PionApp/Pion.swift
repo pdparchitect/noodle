@@ -434,6 +434,7 @@ struct PionCommands: Commands {
                 .disabled(model.investigation(conversationID) == nil)
             Divider()
             ViewOptions()
+            AuditLogMenu(events: model.investigation(conversationID).map { model.audit($0.id).map(\.event) } ?? [])
             Divider()
             FullScreenCommand()
         }
