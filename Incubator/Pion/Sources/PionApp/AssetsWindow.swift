@@ -103,11 +103,9 @@ struct AssetsView: View {
                 if !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     ContentUnavailableView.search(text: search)
                 } else if model.assets.isEmpty {
-                    ContentUnavailableView("No Assets", systemImage: "desktopcomputer",
-                                           description: Text("Hosts, identities and services appear here as agents record them in Investigations."))
+                    ContentUnavailableView("No Assets", systemImage: "desktopcomputer")
                 } else {
-                    ContentUnavailableView("No Matching Assets", systemImage: "line.3.horizontal.decrease.circle",
-                                           description: Text("Change the filters in the toolbar to see more."))
+                    ContentUnavailableView("No Matching Assets", systemImage: "line.3.horizontal.decrease.circle")
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -115,14 +115,11 @@ struct ThreatsView: View {
         let scope = model.store.threatScope()
         Group {
             if scope.entryPoints.isEmpty || scope.targets.isEmpty {
-                ContentUnavailableView("No Entry Points or Targets", systemImage: "point.3.connected.trianglepath.dotted",
-                                       description: Text("In Assets, mark where an attacker could start as an entry point, and what you cannot afford to lose as a target, with its impact."))
+                ContentUnavailableView("No Entry Points or Targets", systemImage: "point.3.connected.trianglepath.dotted")
             } else if threatModel.connections.isEmpty {
-                ContentUnavailableView("No Links Yet", systemImage: "arrow.right",
-                                       description: Text("Threats appear as agents record in Investigations how one asset reaches another."))
+                ContentUnavailableView("No Links", systemImage: "arrow.right")
             } else {
-                ContentUnavailableView("No Threats", systemImage: "checkmark.shield",
-                                       description: Text("No recorded link leads from an entry point to a target."))
+                ContentUnavailableView("No Threats", systemImage: "checkmark.shield")
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
