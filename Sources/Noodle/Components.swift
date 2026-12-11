@@ -556,6 +556,15 @@ extension NoodleStore {
         return mirror.suspendsBots
     }
 
+    /// Whether the group offers Suspend All Bots in Group: it has a bot this Mac may suspend.
+    func canSuspendBots(in conversation: BotConversation) -> Bool { false }
+
+    /// Whether every bot in the group this Mac may suspend is suspended, so it offers Unsuspend All Bots in Group.
+    func allBotsSuspended(in conversation: BotConversation) -> Bool { false }
+
+    /// Suspend All Bots in Group until then, or Unsuspend All Bots in Group when nil.
+    func setSuspended(until: Date?, allBotsIn conversation: BotConversation) {}
+
     /// Whether this Mac may stop the bot now: one of its own that is working, here or on a Hub that can stop
     /// bots; never one shared with it.
     func canStop(_ id: UUID) -> Bool {
