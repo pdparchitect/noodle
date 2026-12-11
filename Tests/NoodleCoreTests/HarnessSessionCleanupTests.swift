@@ -251,6 +251,7 @@ final class HarnessSessionCleanupTests: XCTestCase {
             XCTAssertEqual(settings["syncClaudeAiSkills"] as? Bool, false)
             XCTAssertEqual(settings["syncClaudeAiPlugins"] as? Bool, false)
             XCTAssertEqual(settings["disableClaudeAiConnectors"] as? Bool, !apps)
+            XCTAssertEqual(settings["attribution"] as? Bool, false, "no Co-Authored-By, pull request text or session link")
         }
     }
 
