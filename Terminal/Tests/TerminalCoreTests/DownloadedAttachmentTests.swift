@@ -97,6 +97,9 @@ struct DownloadedAttachmentTests {
         try Data("[ZoneTransfer]\r\nZoneId=3\r\nReferrerUrl=noodle\r\n".utf8).write(to: URL(fileURLWithPath: Self.zoneStream(of: marked)))
         try Data("notes".utf8).write(to: unmarked)
         for file in [marked, unmarked] { Self.setReadOnly(file, true) }
+        // mark tells the two apart by whether the stream exists, not the file it belongs to.
+        #expect(FileManager.default.fileExists(atPath: Self.zoneStream(of: marked)))
+        #expect(!FileManager.default.fileExists(atPath: Self.zoneStream(of: unmarked)))
 
         #expect(throws: Never.self) { try DownloadedAttachment.mark(marked, by: "Noodle Terminal") }
         #expect(throws: Never.self) { try DownloadedAttachment.mark(unmarked, by: "Noodle Terminal") }

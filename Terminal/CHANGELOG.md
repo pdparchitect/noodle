@@ -5,6 +5,7 @@
 ### Fixed
 
 - On a Mac, files you open or save from a message are marked as downloaded, so macOS checks them before they run, as it does for files from a web browser.
+- On Windows, a file from a message that cannot be marked as downloaded, such as a read-only file or one on a FAT32 drive, is still saved instead of failing.
 
 ## [0.4.2] - 2026-12-05
 
