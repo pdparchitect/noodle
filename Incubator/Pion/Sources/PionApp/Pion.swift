@@ -427,6 +427,7 @@ struct PionCommands: Commands {
         CommandGroup(after: .windowArrangement) {
             Divider()
             TasksMenuButton()
+            Divider()
             AssetsMenuButton()
             ThreatsMenuButton()
         }

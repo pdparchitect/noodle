@@ -20,6 +20,40 @@ for your approval.
    team. Or just tell an agent what you have seen: when it finds something worth
    a record, it opens the Investigation itself and leads it.
 
+## Threat model
+
+As agents investigate, they record not only the hosts, identities and services
+involved but how one reaches another: a staff account that signs in to Google
+Workspace, a GitHub repository that deploys to a cluster, a cluster that holds a
+database password. Each of these links shows in the Investigation's case record,
+with the evidence that it works, or as assumed until there is some.
+
+To see the threats those links make, right-click an asset in
+**Window → Assets** to make it one of these:
+
+- **Entry Point**: where an attacker could start, such as a staff account, a
+  laptop, or a pull request anyone can open.
+- **Target**: what you cannot afford to lose, with how bad losing it would be.
+
+**Window → Threats** then lists every entry point that can reach a target
+through the recorded links, the worst first, with a graph of the assets on the
+way and, for the threat you select, each step with its evidence and the
+Investigations that recorded it. **Block First** names the link on the most
+open threats.
+
+A threat is **Open** while any way to the target is open, and **Assumed** when
+that way includes a link nobody has shown works yet. An agent records a
+**control** when it finds what stops a link, such as security keys enforced or
+reviews required, with the evidence that it is in place. A control waits for
+your approval like any other change. Once every way is blocked, the threat is
+**Mitigated**.
+
+Links between the same two assets join up across Investigations, so an
+Investigation can block a link that another one found. To check that a control
+still holds, open a new Investigation and ask for it. If that Investigation
+finds evidence that the link works again, the block is lifted and the threat
+reopens. An agent only saying the link exists does not lift it.
+
 ## Temporary access for troubleshooting
 
 When a connected tool cannot complete an investigation, an agent can request
