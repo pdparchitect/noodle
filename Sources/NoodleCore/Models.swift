@@ -93,6 +93,23 @@ public struct AgentRecord: Identifiable, Codable, Hashable, Sendable {
             return (agent.id, suspension(until: until, now: now))
         })
     }
+
+    /// Which of a group's bots Suspend All Bots in Group changes, given those the device may suspend. Archived bots
+    /// are left out. Suspending until a date leaves a bot suspended until someone unsuspends it as it is; unsuspending
+    /// (nil) takes the suspended ones.
+    public static func groupSuspension(of agents: [AgentRecord], until: Date?, now: Date = Date()) -> [AgentRecord] {
+        agents.filter { agent in
+            guard agent.archivedAt == nil else { return false }
+            return until == nil ? agent.isSuspended(at: now) : !agent.isSuspendedIndefinitely
+        }
+    }
+
+    /// Whether a group offers Unsuspend All Bots in Group rather than Suspend: each of the bots the device may
+    /// suspend, archived ones aside, is suspended.
+    public static func isGroupSuspended(_ agents: [AgentRecord], now: Date = Date()) -> Bool {
+        let kept = agents.filter { $0.archivedAt == nil }
+        return !kept.isEmpty && kept.allSatisfy { $0.isSuspended(at: now) }
+    }
 }
 
 /// The device that keeps a group, and the group's ID there.

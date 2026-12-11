@@ -245,6 +245,7 @@ private struct SidebarList: View {
         switch conversation.kind {
         case .group:
             Divider()
+            if store.canSuspendBots(in: conversation) { SuspendGroupBotsMenu(conversation: conversation) }
             Button("Archive Group") { store.setArchived(true, conversationID: conversation.id) }
         case .direct:
             if let agent = store.participants(for: conversation).first, !store.isShared(agent.id) {

@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Added
+
+- Suspend every bot in a group at once: right-click the group in the sidebar and choose Suspend All Bots in Group, then how long. Each bot also pauses in its direct chat and other groups, and the group stays. Once they are all suspended, Unsuspend All Bots in Group lets them continue.
+
 ## [0.106.0] - 2026-12-10
 
 ### Added
