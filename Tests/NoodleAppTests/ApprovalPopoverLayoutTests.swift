@@ -1,5 +1,5 @@
 import AppKit
-import NoodleCore
+@testable import NoodleCore
 import SwiftUI
 import XCTest
 @testable import Noodle
@@ -16,7 +16,9 @@ import XCTest
         let approval = AgentApproval(conversationID: nil, provider: "cloudflare", providerTitle: "Cloudflare", tool: "execute",
                                      toolDescription: description, input: String(decoding: data, as: UTF8.self),
                                      reason: "Reads every zone's TLS and WAF settings for the audit.", createdAt: Date())
-        let popover = ApprovalPopover(store: Host(), agent: AgentRecord(displayName: "Daring Zinnia"), approval: approval) {}
+        let agent = AgentRecord(displayName: "Daring Zinnia")
+        let popover = ApprovalPopover(store: Host(), group: AgentApprovalGroup(agent: agent, approvals: [approval]), approval: approval,
+                                      all: [(agent: agent, approval: approval)]) {}
         return NSHostingView(rootView: popover).fittingSize.height
     }
 
