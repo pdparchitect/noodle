@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Added
+
+- Approvals list a bot's calls to the same tool together and show the first five, with Show More for the rest. Approve and Decline each have a menu to decide all of a bot's calls to that tool at once, or every waiting call. Approve's menu can also keep approving a bot's calls to that tool for 15 minutes, an hour, four hours or the rest of the day, until you stop it from the same menu or quit Noodle; each of those calls runs at once and is still recorded as approved by you.
+
 ## [0.106.0] - 2026-12-10
 
 ### Added
