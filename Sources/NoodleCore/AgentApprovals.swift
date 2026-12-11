@@ -139,7 +139,8 @@ public struct AgentApprovalRequest: Sendable {
 }
 
 extension WorkspaceRepository {
-    /// Holds a call for the person. Without a conversation it belongs to the bot's direct one.
+    /// Holds a call for the person. Without a conversation it belongs to the bot's direct one. One made under a grant is
+    /// recorded as approved and running instead, and as it does not wait, it never counts towards the limit.
     public func addApproval(_ request: AgentApprovalRequest, now: Date = Date()) throws -> AgentApproval {
         let reason = request.reason.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !reason.isEmpty else {
@@ -157,12 +158,14 @@ extension WorkspaceRepository {
             conversation = conversations.first { $0.kind == .direct && $0.participantIDs == [request.agentID] }?.id
         }
         return try updateApprovals(agentID: request.agentID, now: now) { approvals in
-            guard approvals.filter({ $0.state == .pending }).count < AgentApprovalLimits.pending else {
+            guard request.grant != nil || approvals.filter({ $0.state == .pending }).count < AgentApprovalLimits.pending else {
                 throw AgentApprovalError("You already have \(AgentApprovalLimits.pending) calls waiting for approval. Wait for the person to decide them.")
             }
             let approval = AgentApproval(conversationID: conversation, provider: request.provider, providerTitle: request.providerTitle,
                                          tool: request.tool, toolDescription: request.toolDescription, input: request.input,
-                                         currentDirectory: request.currentDirectory, reason: reason, createdAt: Self.approvalSeconds(now))
+                                         currentDirectory: request.currentDirectory, reason: reason,
+                                         state: request.grant == nil ? .pending : .running, decidedBy: request.grant?.grantedBy,
+                                         createdAt: Self.approvalSeconds(now), grantedUntil: request.grant.map { Self.approvalSeconds($0.until) })
             approvals.append(approval)
             return approval
         }
@@ -268,7 +271,20 @@ extension AgentApproval {
 
     /// `pendingList` with one bot's calls to one tool together, oldest first; the groups in the order of their oldest call.
     public static func pendingGroups(_ approvals: [(agent: AgentRecord, approvals: [AgentApproval])]) -> [AgentApprovalGroup] {
-        []
+        var groups: [AgentApprovalGroup] = []
+        for entry in pendingList(approvals) {
+            if let index = groups.firstIndex(where: { $0.agent.id == entry.agent.id && $0.provider == entry.approval.provider && $0.tool == entry.approval.tool }) {
+                groups[index].approvals.append(entry.approval)
+            } else {
+                groups.append(AgentApprovalGroup(agent: entry.agent, approvals: [entry.approval]))
+            }
+        }
+        return groups
+    }
+
+    /// The call it holds, as the broker runs it once approved.
+    var call: ToolBridgeRequest {
+        ToolBridgeRequest(session: "", action: .call, provider: provider, tool: tool, arguments: Data(input.utf8), currentDirectory: currentDirectory)
     }
 }
 
@@ -283,11 +299,10 @@ public struct AgentApprovalGroup: Identifiable {
     public var tool: String { approvals[0].tool }
 }
 
-
 extension ToolBroker {
-    /// Holds a call the broker found destructive: nothing reaches the service, and the bot gets the approval's ID at once.
-    static func hold(_ descriptor: ToolDescriptor, provider: ToolProviderManifest, arguments: Data, conversation: UUID?,
-                     currentDirectory: String, agent: UUID, host: ToolHostServices) throws -> Data {
+    /// Records a call the broker found destructive, with its input as it will run, without the approval's own parameters.
+    private static func record(_ descriptor: ToolDescriptor, provider: ToolProviderManifest, arguments: Data, conversation: UUID?,
+                               currentDirectory: String, agent: UUID, grant: AgentApprovalGrant?, host: ToolHostServices) throws -> AgentApproval {
         guard let hold = host.hold else {
             throw ToolProviderError("\(descriptor.name) needs the person's approval, which \(ProductIdentity.current.name) cannot ask for here, so it was not run.")
         }
@@ -297,12 +312,18 @@ extension ToolBroker {
         let reason = object.removeValue(forKey: AgentApproval.reasonParameter) as? String ?? ""
         object.removeValue(forKey: AgentApproval.conversationParameter)
         let input = String(decoding: try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes]), as: UTF8.self)
-        let approval: AgentApproval
         do {
-            approval = try hold(AgentApprovalRequest(agentID: agent, conversationID: conversation, provider: provider.id, providerTitle: provider.title,
-                                                    tool: descriptor.name, toolDescription: descriptor.description, input: input,
-                                                    currentDirectory: currentDirectory, reason: reason))
+            return try hold(AgentApprovalRequest(agentID: agent, conversationID: conversation, provider: provider.id, providerTitle: provider.title,
+                                                tool: descriptor.name, toolDescription: descriptor.description, input: input,
+                                                currentDirectory: currentDirectory, reason: reason, grant: grant))
         } catch let error as AgentApprovalError { throw ToolProviderError(error.errorDescription ?? "") }
+    }
+
+    /// Holds a call the broker found destructive: nothing reaches the service, and the bot gets the approval's ID at once.
+    static func hold(_ descriptor: ToolDescriptor, provider: ToolProviderManifest, arguments: Data, conversation: UUID?,
+                     currentDirectory: String, agent: UUID, host: ToolHostServices) throws -> Data {
+        let approval = try record(descriptor, provider: provider, arguments: arguments, conversation: conversation,
+                                  currentDirectory: currentDirectory, agent: agent, grant: nil, host: host)
         let text = """
             Held for the person's approval as \(approval.id.uuidString); nothing has run yet. You are woken with the outcome, \
             and --list-approvals shows it meanwhile. Do not call it again while it waits.
@@ -313,6 +334,34 @@ extension ToolBroker {
         ], options: [.sortedKeys])
     }
 
+    /// A destructive call the person approved the tool for, for a while: recorded as approved by them, run as their
+    /// decision on a held call would run it, and its outcome recorded. The bot gets the service's answer, as for any call
+    /// that ran, so it is never told to wait or woken for it.
+    static func runGranted(_ grant: AgentApprovalGrant, _ descriptor: ToolDescriptor, provider: ToolProviderManifest, arguments: Data,
+                           conversation: UUID?, currentDirectory: String, registry: ToolProviderRegistry,
+                           assignments: @escaping @Sendable () -> ToolAssignments, context: ToolCallContext, host: ToolHostServices,
+                           finish: @Sendable (UUID, UUID, Bool, String) throws -> Void) async throws -> Data {
+        let approval = try record(descriptor, provider: provider, arguments: arguments, conversation: conversation,
+                                  currentDirectory: currentDirectory, agent: context.agentID, grant: grant, host: host)
+        do {
+            let data = try await perform(approval.call, registry: registry, assignments: assignments, context: context, host: host, approved: true)
+            let ran = outcome(data)
+            // What ran is the bot's to have, even when it cannot be recorded.
+            try? finish(context.agentID, approval.id, ran.succeeded, ran.text)
+            return data
+        } catch {
+            try? finish(context.agentID, approval.id, false, error.localizedDescription)
+            throw error
+        }
+    }
+
+    /// Whether a call's result says it succeeded, and its text, as an approval records them.
+    static func outcome(_ data: Data) -> (succeeded: Bool, text: String) {
+        let object = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+        let text = ((object["content"] as? [[String: Any]]) ?? []).compactMap { $0["text"] as? String }.joined(separator: "\n")
+        return (object["isError"] as? Bool != true, text)
+    }
+
     /// The person's decision on a held call. An approved one runs once through the broker, as the bot's own call would,
     /// with the bot's assignments as they are now; the outcome is recorded and returned.
     public static func decide(approval id: UUID, of agent: UUID, approve: Bool, by person: String, repository: WorkspaceRepository,
@@ -320,14 +369,11 @@ extension ToolBroker {
                               workspace: URL, host: ToolHostServices) async throws -> AgentApproval {
         let claimed = try repository.claimApproval(agentID: agent, id: id, approve: approve, by: person)
         guard approve else { return claimed }
-        let request = ToolBridgeRequest(session: "", action: .call, provider: claimed.provider, tool: claimed.tool,
-                                        arguments: Data(claimed.input.utf8), currentDirectory: claimed.currentDirectory)
         do {
-            let data = try await perform(request, registry: registry, assignments: assignments,
+            let data = try await perform(claimed.call, registry: registry, assignments: assignments,
                                          context: ToolCallContext(agentID: agent, workspace: workspace), host: host, approved: true)
-            let object = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
-            let text = ((object["content"] as? [[String: Any]]) ?? []).compactMap { $0["text"] as? String }.joined(separator: "\n")
-            return try repository.finishApproval(agentID: agent, id: id, succeeded: object["isError"] as? Bool != true, result: text)
+            let ran = outcome(data)
+            return try repository.finishApproval(agentID: agent, id: id, succeeded: ran.succeeded, result: ran.text)
         } catch {
             return try repository.finishApproval(agentID: agent, id: id, succeeded: false, result: error.localizedDescription)
         }

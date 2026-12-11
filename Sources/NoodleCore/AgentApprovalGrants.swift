@@ -28,7 +28,13 @@ public enum AgentApprovalGrantLength: CaseIterable, Sendable {
 
     /// When a grant made at `now` ends; the rest of today ends at the next local midnight.
     public func until(from now: Date, calendar: Calendar = .current) -> Date {
-        now
+        switch self {
+        case .quarterHour: now.addingTimeInterval(15 * 60)
+        case .hour: now.addingTimeInterval(60 * 60)
+        case .fourHours: now.addingTimeInterval(4 * 60 * 60)
+        case .restOfToday:
+            calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) ?? now.addingTimeInterval(24 * 60 * 60)
+        }
     }
 }
 
@@ -42,14 +48,32 @@ public final class AgentApprovalGrants: @unchecked Sendable {
     /// Approves the bot's calls to the tool until `until`, in place of any grant it already had for them.
     @discardableResult
     public func grant(agent: UUID, provider: String, tool: String, by person: String, until: Date) -> AgentApprovalGrant {
-        AgentApprovalGrant(agentID: agent, provider: provider, tool: tool, grantedBy: person, until: until)
+        let grant = AgentApprovalGrant(agentID: agent, provider: provider, tool: tool, grantedBy: person, until: until)
+        lock.withLock {
+            grants.removeAll { $0.agentID == agent && $0.provider == provider && $0.tool == tool }
+            grants.append(grant)
+        }
+        return grant
     }
 
-    public func revoke(_ id: UUID) {}
+    public func revoke(_ id: UUID) {
+        lock.withLock { grants.removeAll { $0.id == id } }
+    }
 
-    public func revokeAll(agent: UUID) {}
+    /// Ends every grant of a bot, as when it is archived or deleted.
+    public func revokeAll(agent: UUID) {
+        lock.withLock { grants.removeAll { $0.agentID == agent } }
+    }
 
-    public func active(now: Date = Date()) -> [AgentApprovalGrant] { [] }
+    /// Those still running; the ones that ended are forgotten.
+    public func active(now: Date = Date()) -> [AgentApprovalGrant] {
+        lock.withLock {
+            grants.removeAll { $0.until <= now }
+            return grants
+        }
+    }
 
-    public func matching(agent: UUID, provider: String, tool: String, now: Date = Date()) -> AgentApprovalGrant? { nil }
+    public func matching(agent: UUID, provider: String, tool: String, now: Date = Date()) -> AgentApprovalGrant? {
+        lock.withLock { grants.first { $0.covers(agent: agent, provider: provider, tool: tool, at: now) } }
+    }
 }
