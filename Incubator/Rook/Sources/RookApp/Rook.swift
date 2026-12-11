@@ -379,6 +379,7 @@ struct RookCommands: Commands {
                 .disabled(model.mission(conversationID) == nil)
             Divider()
             ViewOptions()
+            Divider()
             AuditLogMenu(events: model.mission(conversationID).map { model.audit($0.id).map(\.event) } ?? [])
             Divider()
             FullScreenCommand()
