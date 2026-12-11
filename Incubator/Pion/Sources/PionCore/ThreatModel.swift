@@ -1,20 +1,7 @@
 import Foundation
 
-/// What the champion decides for the threat model: the assets an attacker starts from, and the ones worth protecting with
-/// how bad losing each would be. Assets are named by kind and name, as the Assets window gathers them, such as
-/// `service:github`.
-public struct ThreatScope: Codable, Equatable, Sendable {
-    public var entryPoints: Set<String>
-    public var targets: [String: Investigation.Severity]
-
-    public init(entryPoints: Set<String> = [], targets: [String: Investigation.Severity] = [:]) {
-        self.entryPoints = entryPoints
-        self.targets = targets
-    }
-}
-
 /// The links every Investigation recorded, joined by the assets at their ends, and the threats they make: for each entry
-/// point and target, whether any way from one to the other is still open. Nothing here is stored; it is worked out again
+/// point and target the Investigations marked, whether any way from one to the other is still open. Nothing here is stored; it is worked out again
 /// from the cases, so it changes as soon as they do.
 public struct ThreatModel: Sendable {
     /// An asset on the graph.
@@ -22,9 +9,19 @@ public struct ThreatModel: Sendable {
         public let id: String
         public let kind: CaseRecord.Entity.Kind
         public let name: String
-        public let isEntryPoint: Bool
+        /// The newest mark making it an entry point, while no newer one says it is not.
+        public let entry: MarkRecord?
+        /// The newest mark making it a target, while no newer one says it is not.
+        public let target: MarkRecord?
+        public var isEntryPoint: Bool { entry != nil }
         /// How bad losing it would be, when it is a target.
-        public let impact: Investigation.Severity?
+        public var impact: Investigation.Severity? { target?.mark.target?.impact }
+    }
+
+    /// A mark one Investigation recorded on an asset.
+    public struct MarkRecord: Hashable, Sendable {
+        public let investigation: Investigation
+        public let mark: CaseRecord.Mark
     }
 
     /// One Investigation's record of a link, with the evidence it cites.
@@ -86,14 +83,20 @@ public struct ThreatModel: Sendable {
 
     public static func key(_ kind: CaseRecord.Entity.Kind, _ name: String) -> String { kind.rawValue + ":" + name.lowercased() }
 
-    public init(cases: [(Investigation, CaseRecord)], scope: ThreatScope) {
-        var names: [String: (CaseRecord.Entity, Date)] = [:]
+    public init(cases: [(Investigation, CaseRecord)]) {
+        var names: [String: (CaseRecord.Entity, Date)] = [:], entryMarks: [String: MarkRecord] = [:], targetMarks: [String: MarkRecord] = [:]
         var appearances: [String: [Appearance]] = [:], controls: [String: [ControlRecord]] = [:], ends: [String: (String, String)] = [:]
         for (investigation, record) in cases {
             let entities = Dictionary(record.activeEntities.map { ($0.id, $0) }) { first, _ in first }
             for entity in entities.values {
                 let key = Self.key(entity.kind, entity.name)
                 if names[key].map({ entity.lastSeen > $0.1 }) ?? true { names[key] = (entity, entity.lastSeen) }
+            }
+            for mark in record.marks {
+                guard let entity = entities[mark.entity] else { continue }
+                let key = Self.key(entity.kind, entity.name), marked = MarkRecord(investigation: investigation, mark: mark)
+                if mark.entryPoint != nil, entryMarks[key].map({ mark.recordedAt >= $0.mark.recordedAt }) ?? true { entryMarks[key] = marked }
+                if mark.target != nil, targetMarks[key].map({ mark.recordedAt >= $0.mark.recordedAt }) ?? true { targetMarks[key] = marked }
             }
             func cited(_ ids: [String]) -> [CaseRecord.Evidence] { record.evidence.filter { ids.contains($0.id) } }
             for link in record.activeLinks {
@@ -108,7 +111,8 @@ public struct ThreatModel: Sendable {
         }
         let nodes = names.mapValues { entity, _ in
             let key = Self.key(entity.kind, entity.name)
-            return Node(id: key, kind: entity.kind, name: entity.name, isEntryPoint: scope.entryPoints.contains(key), impact: scope.targets[key])
+            return Node(id: key, kind: entity.kind, name: entity.name, entry: entryMarks[key].flatMap { $0.mark.entryPoint == true ? $0 : nil },
+                        target: targetMarks[key].flatMap { $0.mark.target?.impact != nil ? $0 : nil })
         }
         let connections = ends.map { id, ends in
             Connection(from: ends.0, to: ends.1, appearances: appearances[id]!.sorted { $0.link.recordedAt < $1.link.recordedAt },
@@ -117,8 +121,8 @@ public struct ThreatModel: Sendable {
         self.nodes = nodes
         self.connections = connections
 
-        let entries = scope.entryPoints.compactMap { nodes[$0] }.sorted { $0.name < $1.name }
-        let targets = scope.targets.keys.compactMap { nodes[$0] }.sorted { $0.name < $1.name }
+        let entries = nodes.values.filter(\.isEntryPoint).sorted { $0.name < $1.name }
+        let targets = nodes.values.filter { $0.impact != nil }.sorted { $0.name < $1.name }
         var threats: [Threat] = []
         for entry in entries {
             for target in targets where target.id != entry.id {

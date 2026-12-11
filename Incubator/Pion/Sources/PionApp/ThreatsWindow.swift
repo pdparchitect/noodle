@@ -28,7 +28,7 @@ struct ThreatsWindowScene: Scene {
 /// The threat model: every way from an entry point to a target, worked out from the links the Investigations recorded.
 /// The counts across the top, the threats on the left with the open and worst first, and on the right the graph of
 /// every asset on a way in, with the selected threat's path drawn over it and its links one by one beneath. Nothing
-/// here changes a case; entry points and targets are chosen in Assets.
+/// here changes a case; agents mark entry points and targets in Investigations.
 struct ThreatsView: View {
     static let windowID = "threats"
 
@@ -112,9 +112,8 @@ struct ThreatsView: View {
 
     @ViewBuilder
     private func empty(_ threatModel: ThreatModel) -> some View {
-        let scope = model.store.threatScope()
         Group {
-            if scope.entryPoints.isEmpty || scope.targets.isEmpty {
+            if !threatModel.nodes.values.contains(where: \.isEntryPoint) || !threatModel.nodes.values.contains(where: { $0.impact != nil }) {
                 ContentUnavailableView("No Entry Points or Targets", systemImage: "point.3.connected.trianglepath.dotted")
             } else if threatModel.connections.isEmpty {
                 ContentUnavailableView("No Links", systemImage: "arrow.right")
@@ -300,6 +299,8 @@ private struct ThreatChain: View {
                     Text(threat.isOpen ? "Open: the shortest way still open" : "Mitigated: every way is blocked; the shortest is shown")
                         .font(.caption).foregroundStyle(.secondary)
                 }
+                if let entry = threat.entry.entry { marked("Entry point", entry) }
+                if let target = threat.target.target { marked("\(threat.impact.title) target", target) }
                 ForEach(Array(threat.path.enumerated()), id: \.element.id) { index, connection in
                     step(index + 1, connection, threatModel)
                 }
@@ -337,6 +338,14 @@ private struct ThreatChain: View {
                 }
             }
             Spacer(minLength: 0)
+        }
+    }
+
+    /// Why an Investigation marked an end of the threat as it is.
+    private func marked(_ role: String, _ record: ThreatModel.MarkRecord) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            investigationButton(record.investigation)
+            Text("\(role): \(record.mark.why)").font(.caption).foregroundStyle(.secondary).lineLimit(2)
         }
     }
 

@@ -716,31 +716,13 @@ import UniformTypeIdentifiers
     @ObservationIgnored private var assetCache: (revision: Int, assets: [Asset])?
     @ObservationIgnored private var threatCache: (revision: Int, model: ThreatModel)?
 
-    /// The links every Investigation recorded and the threats they make, worked out again when a case or the scope changes.
+    /// The links and marks every Investigation recorded and the threats they make, worked out again when a case changes.
     var threatModel: ThreatModel {
         _ = caseRevision
         if let threatCache, threatCache.revision == caseRevision { return threatCache.model }
-        let model = ThreatModel(cases: investigations.map { ($0, store.caseRecord($0.id)) }, scope: store.threatScope())
+        let model = ThreatModel(cases: investigations.map { ($0, store.caseRecord($0.id)) })
         threatCache = (caseRevision, model)
         return model
-    }
-
-    /// Makes an asset an entry point or not.
-    func setEntryPoint(_ asset: String, _ on: Bool) {
-        var scope = store.threatScope()
-        if on { scope.entryPoints.insert(asset) } else { scope.entryPoints.remove(asset) }
-        saveThreatScope(scope)
-    }
-
-    /// Makes an asset a target with this impact, or no target.
-    func setTarget(_ asset: String, impact: Investigation.Severity?) {
-        var scope = store.threatScope()
-        scope.targets[asset] = impact
-        saveThreatScope(scope)
-    }
-
-    private func saveThreatScope(_ scope: ThreatScope) {
-        do { try store.setThreatScope(scope) } catch { problem = error.localizedDescription }
     }
 
     /// What every Investigation recorded about each host, identity, service and indicator, read again when a case changes.

@@ -2,8 +2,8 @@ import Foundation
 import PionCore
 import XCTest
 
-/// The threat model: links between assets that Investigations record, controls that block them, and the open paths
-/// from the champion's entry points to the targets as the threats.
+/// The threat model: links between assets that Investigations record, controls that block them, the entry points and
+/// targets they mark, and the open paths from one to the other as the threats.
 final class ThreatModelTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
     private let agent = CaseActor.agent(UUID())
@@ -70,9 +70,10 @@ final class ThreatModelTests: XCTestCase {
         var second = CaseRecord()
         let b = entities([(.service, "google cloud"), (.service, "Production Postgres")], in: &second, at: day(-15))
         _ = try second.record(link: b[0], to: b[1], how: "Owner on the project", evidence: [], by: agent, at: day(-15))
+        _ = try first.record(mark: a[0], entryPoint: true, target: nil, why: "Anyone could phish one", by: agent, at: day(-20))
+        _ = try second.record(mark: b[1], entryPoint: nil, target: .critical, why: "Customer orders", by: agent, at: day(-15))
 
-        let scope = ThreatScope(entryPoints: ["identity:staff account"], targets: ["service:production postgres": .critical])
-        var model = ThreatModel(cases: [(inventory, first), (gcp, second)], scope: scope)
+        var model = ThreatModel(cases: [(inventory, first), (gcp, second)])
         XCTAssertEqual(model.threats.count, 1)
         var threat = try XCTUnwrap(model.threats.first)
         XCTAssertTrue(threat.isOpen)
@@ -87,7 +88,7 @@ final class ThreatModelTests: XCTestCase {
         let report = third.record(evidenceFrom: "Workspace", method: "2SV report", result: "enforced for all", by: agent, at: day(-10))
         _ = try third.record(link: c[0], to: c[1], how: "", evidence: [], by: agent, at: day(-10))
         _ = try third.record(control: "Security keys enforced", on: "L-1", evidence: [report.id], by: agent, at: day(-10))
-        model = ThreatModel(cases: [(inventory, first), (gcp, second), (hardening, third)], scope: scope)
+        model = ThreatModel(cases: [(inventory, first), (gcp, second), (hardening, third)])
         threat = try XCTUnwrap(model.threats.first)
         XCTAssertFalse(threat.isOpen, "Mitigated: the only way in is blocked")
         let blocked = try XCTUnwrap(model.connections.first { $0.from == "identity:staff account" })
@@ -100,13 +101,13 @@ final class ThreatModelTests: XCTestCase {
         var fourth = CaseRecord()
         let d = entities([(.identity, "Staff account"), (.service, "Google Workspace")], in: &fourth, at: day(-5))
         _ = try fourth.record(link: d[0], to: d[1], how: "", evidence: [], by: agent, at: day(-5))
-        model = ThreatModel(cases: [(inventory, first), (gcp, second), (hardening, third), (assumption, fourth)], scope: scope)
+        model = ThreatModel(cases: [(inventory, first), (gcp, second), (hardening, third), (assumption, fourth)])
         XCTAssertFalse(try XCTUnwrap(model.threats.first).isOpen)
 
         // Evidence after the control that it works again reopens it.
         let sign = fourth.record(evidenceFrom: "Workspace", method: "login audit", result: "contractor signed in without 2SV", by: agent, at: day(-2))
         _ = try fourth.record(link: d[0], to: d[1], how: "", evidence: [sign.id], by: agent, at: day(-2))
-        model = ThreatModel(cases: [(inventory, first), (gcp, second), (hardening, third), (assumption, fourth)], scope: scope)
+        model = ThreatModel(cases: [(inventory, first), (gcp, second), (hardening, third), (assumption, fourth)])
         XCTAssertTrue(try XCTUnwrap(model.threats.first).isOpen)
         XCTAssertNil(try XCTUnwrap(model.connections.first { $0.from == "identity:staff account" }).blockingControl)
     }
@@ -125,7 +126,9 @@ final class ThreatModelTests: XCTestCase {
         _ = try record.record(link: e[3], to: e[4], how: "Preview has the URL", evidence: [], by: agent, at: day(-9))
         _ = try record.record(control: "Approved reviews only", on: atlantis.id, evidence: [seen.id], by: agent, at: day(-8))
 
-        let model = ThreatModel(cases: [(inv, record)], scope: ThreatScope(entryPoints: ["other:pull request"], targets: ["service:database": .high]))
+        _ = try record.record(mark: e[0], entryPoint: true, target: nil, why: "Public repository", by: agent, at: day(-9))
+        _ = try record.record(mark: e[4], entryPoint: nil, target: .high, why: "Customer data", by: agent, at: day(-9))
+        let model = ThreatModel(cases: [(inv, record)])
         let threat = try XCTUnwrap(model.threats.first)
         XCTAssertTrue(threat.isOpen)
         XCTAssertEqual(threat.path.map(\.to), ["service:github", "service:vercel", "service:database"])
@@ -143,9 +146,45 @@ final class ThreatModelTests: XCTestCase {
         _ = try record.record(link: e[1], to: e[2], how: "Single sign-on", evidence: [], by: agent, at: day(-2))
         _ = try record.record(link: e[0], to: e[2], how: "Personal token", evidence: [], by: agent, at: day(-2))
         _ = try record.record(link: e[2], to: e[3], how: "Deploy key", evidence: [], by: agent, at: day(-2))
-        let model = ThreatModel(cases: [(investigation(1), record)],
-                                scope: ThreatScope(entryPoints: ["identity:staff"], targets: ["service:database": .high]))
+        _ = try record.record(mark: e[0], entryPoint: true, target: nil, why: "Phishable", by: agent, at: day(-2))
+        _ = try record.record(mark: e[3], entryPoint: nil, target: .high, why: "Customer data", by: agent, at: day(-2))
+        let model = ThreatModel(cases: [(investigation(1), record)])
         XCTAssertEqual(model.columns.map { $0.map(\.name) }, [["Staff"], ["Workspace"], ["GitHub"], ["Database"]])
+    }
+
+    /// Investigations mark entry points and targets on their own entities; for each asset the newest mark of each decides,
+    /// so a later Investigation can say an asset is no longer an entry point or matters more as a target.
+    func testTheNewestMarkAcrossInvestigationsDecidesEntryPointsAndTargets() throws {
+        var first = CaseRecord(), second = CaseRecord()
+        let a = entities([(.service, "GitHub"), (.service, "Database")], in: &first, at: day(-9))
+        let seen = first.record(evidenceFrom: "GitHub", method: "deploy.yml", result: "deploys", by: agent, at: day(-9))
+        _ = try first.record(link: a[0], to: a[1], how: "Deploy key", evidence: [seen.id], by: agent, at: day(-9))
+        XCTAssertThrowsError(try first.record(mark: "E-9", entryPoint: true, target: nil, why: "x", by: agent, at: day(-9)))
+        XCTAssertThrowsError(try first.record(mark: a[0], entryPoint: nil, target: nil, why: "x", by: agent, at: day(-9)), "A mark says something")
+        XCTAssertThrowsError(try first.record(mark: a[0], entryPoint: true, target: nil, why: " ", by: agent, at: day(-9)), "A mark says why")
+        let mark = try first.record(mark: "e-1", entryPoint: true, target: nil, why: "Anyone with a token pushes", by: agent, at: day(-9))
+        XCTAssertEqual(mark.id, "M-1")
+        _ = try first.record(mark: a[1], entryPoint: nil, target: .medium, why: "Staging copy", by: agent, at: day(-9))
+
+        let b = entities([(.service, "github"), (.service, "database")], in: &second, at: day(-3))
+        _ = try second.record(mark: b[1], entryPoint: nil, target: .critical, why: "It is production", by: agent, at: day(-3))
+        var model = ThreatModel(cases: [(investigation(1), first), (investigation(2), second)])
+        let threat = try XCTUnwrap(model.threats.first)
+        XCTAssertEqual(threat.impact, .critical, "the newer impact")
+        XCTAssertEqual(threat.target.target?.investigation.number, 2)
+        XCTAssertEqual(threat.entry.entry?.mark.why, "Anyone with a token pushes")
+
+        _ = try second.record(mark: b[0], entryPoint: false, target: nil, why: "Pushes need SSO now", by: agent, at: day(-2))
+        model = ThreatModel(cases: [(investigation(1), first), (investigation(2), second)])
+        XCTAssertTrue(model.threats.isEmpty, "no longer an entry point")
+        XCTAssertNil(model.nodes["service:github"]?.entry)
+
+        _ = try second.record(mark: b[0], entryPoint: true, target: nil, why: "SSO exempts bots", by: agent, at: day(-1))
+        _ = try second.record(mark: b[1], entryPoint: nil, target: CaseRecord.Mark.Target.none, why: "Decommissioned", by: agent, at: day(-1))
+        model = ThreatModel(cases: [(investigation(1), first), (investigation(2), second)])
+        XCTAssertTrue(model.threats.isEmpty, "no longer a target")
+        XCTAssertNil(model.nodes["service:database"]?.impact)
+        XCTAssertNotNil(model.nodes["service:github"]?.entry)
     }
 
     /// Recording an entity under a name close to one already in Assets is pointed at that name, so links join up.

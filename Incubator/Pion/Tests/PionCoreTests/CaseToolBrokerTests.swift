@@ -102,6 +102,7 @@ final class CaseToolBrokerTests: XCTestCase {
     }
 
     /// An agent links two entities of its case; a control on the link waits for the champion, and once approved blocks it.
+    /// It marks entry points and targets itself.
     /// A name close to an asset already recorded is pointed at that asset rather than recorded beside it.
     func testLinksAreRecordedAndControlsAreHeldForApproval() async throws {
         let repository = WorkspaceRepository(rootURL: root.appendingPathComponent("Pion", isDirectory: true))
@@ -142,8 +143,21 @@ final class CaseToolBrokerTests: XCTestCase {
         XCTAssertEqual(decided.state, .done, decided.result ?? "")
         XCTAssertEqual(store.caseRecord(investigation.id).links[0].controls.map(\.id), ["C-1"])
 
+        // Entry points and targets are the agents' to mark, as they are told, without waiting for the champion.
+        let marked = try await call("mark", ["conversation": id, "entity": "E-1", "entry": true, "why": "Anyone in the org can push"],
+                                    as: workspace)
+        XCTAssertTrue(marked.contains("M-1"), marked)
+        _ = try await call("mark", ["conversation": id, "entity": "E-2", "target": "critical", "why": "Runs production"], as: workspace)
+        do {
+            _ = try await call("mark", ["conversation": id, "entity": "E-2", "target": "severe", "why": "x"], as: workspace)
+            XCTFail("An impact that does not exist was taken.")
+        } catch {}
+        XCTAssertEqual(store.caseRecord(investigation.id).marks.map(\.target), [nil, .critical])
+
         let read = try await call("read", ["conversation": id], as: workspace)
         XCTAssertTrue(read.contains("L-1 E-1 GitHub → E-2 Google Kubernetes Engine (GKE)"), read)
         XCTAssertTrue(read.contains("C-1"), read)
+        XCTAssertTrue(read.contains("M-1 E-1 GitHub: entry point. Anyone in the org can push"), read)
+        XCTAssertTrue(read.contains("M-2 E-2 Google Kubernetes Engine (GKE): critical target. Runs production"), read)
     }
 }

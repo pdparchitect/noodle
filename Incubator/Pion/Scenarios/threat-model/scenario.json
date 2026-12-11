@@ -1,7 +1,7 @@
 {
   "version": 1,
   "title": "A threat model across Investigations",
-  "summary": "Six Investigations record how a company's assets reach one another, three of them recording controls that block a way in, and a later one showing a control not to hold. Window › Threats shows the open and mitigated ways from three entry points to three targets.",
+  "summary": "Six Investigations record how a company's assets reach one another, which are entry points and which are targets. Three record controls that block a way in, a later one shows a control not to hold, and one says GitHub is no longer an entry point. Window › Threats shows the open and mitigated ways.",
   "clock": "16:20",
   "champion": "Avery Lin",
   "settings": {
@@ -242,6 +242,22 @@
               ],
               "at": "-20d 10:15",
               "by": "margot"
+            }
+          ],
+          "marks": [
+            {
+              "entity": "Staff Google account",
+              "why": "Any of 212 staff accounts can be phished.",
+              "at": "-20d 10:10",
+              "by": "ines",
+              "entry": true
+            },
+            {
+              "entity": "Stripe",
+              "why": "Moves customer money and holds card data.",
+              "at": "-20d 10:12",
+              "by": "margot",
+              "target": "critical"
             }
           ]
         }
@@ -512,6 +528,36 @@
               "at": "-14d 12:40",
               "by": "margot"
             }
+          ],
+          "marks": [
+            {
+              "entity": "Public pull request",
+              "why": "Anyone on the internet can open one.",
+              "at": "-14d 12:20",
+              "by": "theo",
+              "entry": true
+            },
+            {
+              "entity": "GitHub",
+              "why": "A leaked personal access token pushes straight to main.",
+              "at": "-14d 12:21",
+              "by": "theo",
+              "entry": true
+            },
+            {
+              "entity": "Production Cloud SQL",
+              "why": "Every customer's orders and personal data.",
+              "at": "-14d 12:22",
+              "by": "margot",
+              "target": "critical"
+            },
+            {
+              "entity": "BigQuery analytics",
+              "why": "A copy of customer data, pseudonymised.",
+              "at": "-14d 12:23",
+              "by": "margot",
+              "target": "high"
+            }
           ]
         }
       }
@@ -685,6 +731,15 @@
                   "by": "theo"
                 }
               ]
+            }
+          ],
+          "marks": [
+            {
+              "entity": "GitHub",
+              "why": "Personal access tokens are revoked and pushes need SSO.",
+              "at": "-6d 10:48",
+              "by": "theo",
+              "entry": false
             }
           ]
         }
@@ -934,23 +989,20 @@
               "at": "-2d 10:05",
               "by": "margot"
             }
+          ],
+          "marks": [
+            {
+              "entity": "Contractor laptop",
+              "why": "Contractors use their own, unmanaged laptops.",
+              "at": "-2d 09:25",
+              "by": "rafe",
+              "entry": true
+            }
           ]
         }
       }
     }
   ],
-  "threats": {
-    "entryPoints": [
-      "identity:staff google account",
-      "host:contractor laptop",
-      "other:public pull request"
-    ],
-    "targets": {
-      "service:production cloud sql": "critical",
-      "service:stripe": "critical",
-      "service:bigquery analytics": "high"
-    }
-  },
   "present": {
     "window": {
       "size": [

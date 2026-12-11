@@ -75,7 +75,7 @@ struct CaseRecordView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Heading(title: "Entities", count: record.activeEntities.count)
                         ForEach(record.activeEntities) { entity in
-                            EntityRow(entity: entity)
+                            EntityRow(entity: entity, mark: record.marks.last { $0.entity == entity.id })
                         }
                     }
                 }
@@ -203,8 +203,10 @@ private struct LinkRow: View {
     }
 }
 
+/// An entity of this case, with what this case last marked it as for the threat model.
 private struct EntityRow: View {
     let entity: CaseRecord.Entity
+    let mark: CaseRecord.Mark?
 
     var body: some View {
         HStack(spacing: 8) {
@@ -212,6 +214,13 @@ private struct EntityRow: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(entity.name).font(.callout.monospaced()).textSelection(.enabled)
                 if let detail = entity.detail { Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
+                if let mark, mark.entryPoint == true || mark.target?.impact != nil {
+                    HStack(spacing: 4) {
+                        if mark.entryPoint == true { Tag(text: "Entry Point", color: .secondary) }
+                        if let impact = mark.target?.impact { Tag(text: "\(impact.title) Target", color: .secondary) }
+                    }
+                    .help(mark.why)
+                }
             }
             Spacer()
         }

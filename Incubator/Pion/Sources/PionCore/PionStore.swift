@@ -145,23 +145,6 @@ public final class PionStore: @unchecked Sendable {
         return result
     }
 
-    // MARK: Threat model
-
-    private var threatScopeURL: URL { root.appendingPathComponent("threat-scope.json") }
-
-    /// The champion's entry points and targets.
-    public func threatScope() -> ThreatScope {
-        lock.withLock { (try? read(ThreatScope.self, from: threatScopeURL)) ?? ThreatScope() }
-    }
-
-    public func setThreatScope(_ scope: ThreatScope) throws {
-        try lock.withLock {
-            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-            try write(scope, to: threatScopeURL)
-        }
-        onChange?()
-    }
-
     // MARK: Audit log
 
     /// A call an agent held for the champion's approval, or how it was decided, logged in the Investigation it was held

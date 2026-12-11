@@ -102,22 +102,44 @@ public struct CaseRecord: Codable, Equatable, Sendable {
         public let recordedBy: CaseActor
     }
 
+    /// That an entity of this case is, or is no longer, where an attacker could start, or what they would be after and
+    /// how bad losing it would be. For each asset the newest mark of each across Investigations decides.
+    public struct Mark: Codable, Identifiable, Hashable, Sendable {
+        /// A target's impact, or none when the asset is not one.
+        public enum Target: String, Codable, CaseIterable, Sendable {
+            case none, low, medium, high, critical
+            public var impact: Investigation.Severity? { Investigation.Severity(rawValue: rawValue) }
+        }
+        public let id: String
+        /// The entity's ID, such as E-3.
+        public let entity: String
+        /// Nil when the mark says nothing about it.
+        public let entryPoint: Bool?
+        public let target: Target?
+        public let why: String
+        public let recordedAt: Date
+        public let recordedBy: CaseActor
+    }
+
     public var entities: [Entity] = []
     public var evidence: [Evidence] = []
     public var findings: [Finding] = []
     public var links: [Link] = []
+    /// Oldest first; never changed, only added to.
+    public var marks: [Mark] = []
 
     public init() {}
 
-    private enum CodingKeys: String, CodingKey { case entities, evidence, findings, links }
+    private enum CodingKeys: String, CodingKey { case entities, evidence, findings, links, marks }
 
-    // Cases written before links were recorded have none.
+    // Cases written before links and marks were recorded have none.
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         entities = try values.decode([Entity].self, forKey: .entities)
         evidence = try values.decode([Evidence].self, forKey: .evidence)
         findings = try values.decode([Finding].self, forKey: .findings)
         links = try values.decodeIfPresent([Link].self, forKey: .links) ?? []
+        marks = try values.decodeIfPresent([Mark].self, forKey: .marks) ?? []
     }
 
     /// The entities not removed: what the inspector, Assets and agents see.
@@ -210,6 +232,23 @@ public struct CaseRecord: Codable, Equatable, Sendable {
                               evidence: cited, recordedAt: now, recordedBy: actor)
         links[index].controls.append(control)
         return control
+    }
+
+    /// Marks an entity of this case, by its ID such as E-3, as an entry point or not, a target with an impact or none, or
+    /// both, saying why.
+    @discardableResult
+    public mutating func record(mark entityID: String, entryPoint: Bool?, target: Mark.Target?, why: String, by actor: CaseActor,
+                                at now: Date) throws -> Mark {
+        guard let entity = activeEntities.first(where: { $0.id.caseInsensitiveCompare(entityID.trimmingCharacters(in: .whitespaces)) == .orderedSame }) else {
+            throw CaseError("There is no entity \(entityID) in this case. Record it with the entity tool first.")
+        }
+        guard entryPoint != nil || target != nil else { throw CaseError("Say whether it is an entry point, a target, or both.") }
+        let why = why.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !why.isEmpty else { throw CaseError("Say why, in a sentence.") }
+        let mark = Mark(id: Self.nextID("M", after: marks.map(\.id)), entity: entity.id, entryPoint: entryPoint, target: target, why: why,
+                        recordedAt: now, recordedBy: actor)
+        marks.append(mark)
+        return mark
     }
 
     /// Marks a link removed, by its ID such as L-2, when it turned out not to exist.

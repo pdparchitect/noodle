@@ -114,6 +114,12 @@ struct PionScenario: Decodable {
         var evidence: [Evidence]?
         var findings: [Finding]?
         var links: [Link]?
+        var marks: [Mark]?
+    }
+
+    /// An entry point or target mark on an entity of the case, by its name.
+    struct Mark: Decodable {
+        let entity: String; var entry: Bool?; var target: CaseRecord.Mark.Target?; let why: String; var at: String?; var by: String?
     }
 
     /// A link between two entities of the case, by their names, with the controls recorded on it.
@@ -176,15 +182,12 @@ struct PionScenario: Decodable {
     var present: Present?
     var timeline: [Step]?
     var linkPreviews: [LinkPreview]?
-    /// The champion's entry points and targets for Window › Threats, as kind:name keys.
-    var threats: ThreatScope?
     /// Titles and a backdrop around a recording, as Noodle's films have.
     var film: ScenarioFilm?
 
     var folder = URL(fileURLWithPath: "/")
     private enum CodingKeys: String, CodingKey {
-        case version, title, summary, clock, appearance, champion, settings, agents, computers, browsers, conversations, present, timeline, linkPreviews, film,
-             threats
+        case version, title, summary, clock, appearance, champion, settings, agents, computers, browsers, conversations, present, timeline, linkPreviews, film
     }
 
     static func load(from folder: URL) throws -> PionScenario {
@@ -479,6 +482,7 @@ struct PionScenario: Decodable {
                 for item in record.case?.entities ?? [] { try add(item, to: id, clock: clock, fallback: opened) }
                 for item in record.case?.evidence ?? [] { try add(item, to: id, clock: clock, fallback: opened) }
                 for item in record.case?.links ?? [] { try add(item, to: id, clock: clock, fallback: opened) }
+                for item in record.case?.marks ?? [] { try add(item, to: id, clock: clock, fallback: opened) }
                 for item in record.case?.findings ?? [] { try add(item, to: id, clock: clock, fallback: opened) }
                 if let status = record.status, status != .open {
                     let at = clock.addingTimeInterval(-60)
@@ -520,7 +524,6 @@ struct PionScenario: Decodable {
             LinkPreviewMetadataCache.shared.remember(preview.url, title: preview.title,
                                                      image: preview.image.flatMap { NSImage(contentsOf: scenario.folder.appendingPathComponent($0)) })
         }
-        if let threats = scenario.threats { try model.store.setThreatScope(threats) }
         model.refresh()
         // Everything seeded counts as read, so the scenario opens as its author left it.
         for conversation in model.conversations { model.markRead(conversation.id) }
@@ -582,6 +585,17 @@ struct PionScenario: Decodable {
                 let item = try record.record(control: control.control, on: recorded.id, evidence: control.evidence, by: actor, at: at)
                 return ((), "control", "\(item.id) on \(recorded.id), with the champion's approval: \(control.control)")
             }
+        }
+    }
+
+    private func add(_ mark: PionScenario.Mark, to id: UUID, clock: Date, fallback: Date) throws {
+        let at = try time(mark.at, clock: clock, fallback: fallback), actor = by(mark.by, id)
+        _ = try model.store.updateCase(id, by: actor, now: at) { record, _ in
+            guard let entity = record.activeEntities.first(where: { $0.name.caseInsensitiveCompare(mark.entity) == .orderedSame }) else {
+                throw CaseError("scenario.json: a mark names \(mark.entity), which the case has no entity for")
+            }
+            let item = try record.record(mark: entity.id, entryPoint: mark.entry, target: mark.target, why: mark.why, by: actor, at: at)
+            return ((), "mark", "\(item.id) \(item.entity): \(CaseToolProvider.describe(item)). \(item.why)")
         }
     }
 
