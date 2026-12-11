@@ -361,7 +361,8 @@ final class NoodleStore {
         let approvals = AgentApprovalDesk()
         self.approvals = approvals
         let toolHost = ToolHostServices.repository(self.repository, revoked: { revocations.handle($0, $1, $2) },
-                                                   approvalsChanged: { id in Task { @MainActor in approvals.reload(agent: id) } }) {
+                                                   approvalsChanged: { id in Task { @MainActor in approvals.reload(agent: id) } },
+                                                   grants: approvals.grants) {
             toolAssignments.assignments(for: $0)
         }
         self.toolHost = toolHost
@@ -1159,6 +1160,7 @@ final class NoodleStore {
             if let index = agents.firstIndex(where: { $0.id == agentID }) { agents[index] = updated }
             runtime.archivedAgentIDs = Set(agents.filter { $0.archivedAt != nil }.map(\.id))
             dropCallsOfGoneBots()
+            if archived { approvals.endGrants(of: agentID) }
             // Out of the sidebar, an unread chat could never be read.
             if archived, let direct = conversations.first(where: { $0.kind == .direct && $0.participantIDs == [agentID] }) {
                 markConversationRead(direct.id)
@@ -2035,6 +2037,7 @@ final class NoodleStore {
         do {
             if let agent {
                 try runtime.deleteAgent(agent, repository: repository)
+                approvals.endGrants(of: agent.id)
             } else {
                 try runtime.deleteGroup(conversation, members: agents.filter { runsHere($0.id) }, repository: repository)
                 relayKeptGroups()
@@ -2457,6 +2460,9 @@ final class NoodleStore {
             return try await self.tools.decide(approval: approval.id, of: agent.id, approve: approve, by: self.ownerName(),
                                                repository: self.repository)
         }
+        approvals.person = { [weak self] in self?.ownerName() ?? "" }
+        // A bot on a Hub holds its calls there, where this Mac's grants cannot run them.
+        approvals.canGrant = { [weak self] id in self?.hubMirror(forAgent: id) == nil }
         approvals.withdrawNotification = { AgentNotifications.withdrawApproval($0) }
         approvals.onPending = { approval, agent in AgentNotifications.postApproval(approval, from: agent) }
         approvals.onDecided = { [weak self] approval, agent in

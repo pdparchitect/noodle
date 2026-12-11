@@ -125,11 +125,18 @@ public struct ToolHostServices: Sendable {
     public let isPosted: @Sendable (_ link: URL, _ agent: UUID, _ conversation: UUID) -> Bool
     /// Keeps a call held for the person's approval; nil where no one can be asked, so such calls are refused.
     public let hold: (@Sendable (AgentApprovalRequest) throws -> AgentApproval)?
+    /// The person's running approval of the bot's calls to a provider's tool, under which such a call runs at once.
+    public let granted: @Sendable (_ agent: UUID, _ provider: String, _ tool: String) -> AgentApprovalGrant?
+    /// Records how a call run under a grant ended; nil where it cannot be recorded, so such calls are held instead.
+    public let finish: (@Sendable (_ agent: UUID, _ id: UUID, _ succeeded: Bool, _ result: String) throws -> Void)?
     public init(isMember: @escaping @Sendable (UUID, UUID) -> Bool, post: @escaping @Sendable (ToolPost, UUID, UUID) throws -> UUID,
                 revoked: @escaping @Sendable (String, String, UUID) -> Void = { _, _, _ in },
                 isPosted: @escaping @Sendable (URL, UUID, UUID) -> Bool = { _, _, _ in false },
-                hold: (@Sendable (AgentApprovalRequest) throws -> AgentApproval)? = nil) {
+                hold: (@Sendable (AgentApprovalRequest) throws -> AgentApproval)? = nil,
+                granted: @escaping @Sendable (UUID, String, String) -> AgentApprovalGrant? = { _, _, _ in nil },
+                finish: (@Sendable (UUID, UUID, Bool, String) throws -> Void)? = nil) {
         self.isMember = isMember; self.post = post; self.revoked = revoked; self.isPosted = isPosted; self.hold = hold
+        self.granted = granted; self.finish = finish
     }
     public static let none = ToolHostServices(isMember: { _, _ in false }, post: { _, _, _ in throw ToolProviderError("This \(ProductIdentity.current.name) cannot post for tools.") })
 }
