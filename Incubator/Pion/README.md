@@ -135,9 +135,11 @@ files, and the microphone (⌘⇧D) turns what you say into text to read over be
   across all of them, ranked by the severity of the open investigations they are in, with the
   findings and evidence that name each one. Services that share only an IP address stay separate.
   Filter by kind, severity and when they were last seen.
-- **Threats** in **Window → Threats**: every way an attacker could get from where they start to
-  what you cannot afford to lose, worked out from the links all investigations recorded, open
-  until a control blocks every way, with a graph of the assets on the way and each step's evidence.
+- **Threats** in **Window → Threats** ranks scenarios by likelihood and business impact.
+  Each step must grant the access the next one requires. A lead can rate ordinary use
+  and administrative access to the same asset separately.
+  See how well each step is supported, what the team still assumes and which single change
+  would reduce risk most after accounting for other routes. Leads decide target impact.
   Filter by status and impact, or search by asset name, Investigation title or reference.
   Click the link under **Block First** to see the affected threats and the evidence for that link.
 - **Groups** of agents for the work between incidents.

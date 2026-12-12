@@ -17,9 +17,11 @@ public struct CaseToolProvider: ToolProvider {
 
         Give an entity identifiers that name it uniquely, such as an account ID, ARN, email address, hostname, repository or project ID. Assets and Threats join records sharing one across Investigations. Pion keeps IP addresses for reference only. Services behind a load balancer or CDN can share an address. Never infer a link or common identity from that alone.
 
-        The threat model is built from links. link records that one entity of this case can reach or act on another, such as a GitHub repository that deploys to a cluster, by their IDs, with how, and with the evidence IDs that show it works; without evidence it counts as assumed. To build on a link another Investigation recorded, record the same two entities here under the exact names Assets has, then the link; how may then be left out. One link joins two assets: when one reaches another in two separate ways, record what is between them as an entity. control records what stops a link being used, such as enforced 2-step verification or required reviews, on a link's ID with the evidence that it is in place; it is held for the champion's approval, and once approved it blocks the link until newer evidence shows the link working again. To show a control no longer holds, record the evidence and link the same two entities again citing it. Record a link the moment you establish it, not only in a finding.
+        Use link to record one precise step between two entity IDs. Give --requires on the source and --grants on the destination. Use connect for reachability, use for ordinary service use, read or write for data access, execute for running code and admin for administrative control. Pion joins steps only where access matches exactly, including entry and target marks. Never upgrade access to make a route join. Keep different resources separate, such as exported snapshots and a live database. Describe what the evidence supports and any prerequisites in --how. Use an intermediate entity for a separate step. For --confidence use assumed when a prerequisite is unconfirmed (give --assumptions), inferred for indirect evidence such as configuration, verified only when direct evidence establishes the entire step. Cite the evidence for this assessment even if it only covers part of the claim. A reachable service alone never establishes control of it. Keep findings and links consistent. When reviewing older links, reassess each claim from its evidence. Record a fresh assessment with the same endpoints to revise one.
 
-        Threats are the ways from entry points to targets, so mark them: mark says an entity of this case is an entry point, where an attacker could start, such as an account anyone could phish, a public pull request or an exposed host, with its exposure, what an attacker needs to start there; or a target, what they would be after, with the impact of losing it (critical, high, medium or low); with why. Threats rank by exposure and impact together. A link means its holder gets everything the target is worth: when the access a link gives matters, such as read-only against administrator on an account, record that access as its own entity, such as AWS account 762074681397 (admin), link to it, and mark that as the target. The newest mark across Investigations decides, so when an asset stops being an entry point or a target, or its impact changes, mark it again: --entry false, or --target none. Mark entry points and targets as you find them, and whenever the champion asks.
+        Rate --likelihood given access to the starting asset, considering prerequisites and controls. Use unlikely for exceptional conditions, possible for substantial prerequisites, likely for readily met conditions and very-likely for routine or automatic steps. Keep this separate from confidence. Record a control with supporting evidence when it blocks a step. It requires the champion's approval. Only direct evidence collected after that control and cited in a verified assessment can reopen the step.
+
+        Use mark with --access for the exact capability at entry or the one causing the target loss. Mark different capabilities independently. Rate only the business loss that follows from that access. Ordinary use of a service cannot inherit the impact of administering it. Older unscoped links and marks join only one another and need review. A route disappearing during review does not establish mitigation. Explain in --why who is affected, the scope of the loss and any reason for changing a rating. Critical means catastrophic loss, widespread sensitive data exposure or essential operations lost. High means major disruption or substantial sensitive data exposure. Medium means material but contained disruption or loss. Low means minor, readily reversible harm. Privilege alone cannot establish impact. Team members propose target ratings and send them to the lead. Only the lead decides target impact, including removal with --target none. Review competing proposals and justify the decision by marking the target again. Use --entry false for a retired entry point.
 
         When a problem needs a record of its own, such as one you found in a direct conversation or in another Investigation, open an Investigation for it with open rather than waiting to be asked: you lead it and the champion owns it. Then post what started it there, with what you have found so far. Open one only for a real problem to track, not for a question you can answer where you are.
 
@@ -67,6 +69,9 @@ public struct CaseToolProvider: ToolProvider {
              "inputSchema": ["type": "object", "required": (inInvestigation ? ["conversation"] : []) + required,
                              "properties": inInvestigation ? properties.merging(["conversation": conversation]) { $1 } : properties]]
         }
+        func access(_ description: String) -> [String: Any] {
+            ["type": "string", "enum": CaseRecord.Access.allCases.map(\.rawValue), "description": description]
+        }
         let opening = open == nil ? [] : [
             tool("open", "Open a new Investigation for a problem that needs its own record, which you lead and the champion owns. Returns its conversation ID.", [
                 "title": string("What it is about, in a few words, such as Domain-wide project creation."),
@@ -99,26 +104,34 @@ public struct CaseToolProvider: ToolProvider {
                                "description": "How sure you are."],
                 "entities": list("Names of the entities it concerns. Repeat --entities for each."),
             ], required: ["claim", "evidence", "confidence"]),
-            tool("link", "Record that one entity of this case can reach or act on another, for the threat model. Recording the same two again adds its evidence. Returns its ID, such as L-2.", [
+            tool("link", "Record that one entity of this case can reach or act on another, for the threat model. Reassessing the same two replaces the assessment and retains citation history. Returns its ID, such as L-2.", [
                 "from": string("The entity that reaches, by its ID such as E-3."),
                 "to": string("The entity reached, by its ID such as E-7."),
-                "how": string("How, in one line, such as A pull request comment runs terraform apply with an Owner key."),
-                "evidence": list("Evidence IDs showing it works. Repeat --evidence for each; leave out while it is only assumed."),
-            ], required: ["from", "to"]),
+                "requires": access("Access required on the source for this step."),
+                "grants": access("Access this step grants on the destination."),
+                "how": string("What this step allows and why it is feasible, including any prerequisites."),
+                "confidence": ["type": "string", "enum": CaseRecord.Link.Confidence.allCases.map(\.rawValue),
+                               "description": "Assumed if a prerequisite is unconfirmed, inferred from indirect evidence, verified only with direct evidence of the whole step."],
+                "likelihood": ["type": "string", "enum": CaseRecord.Link.Likelihood.allCases.map(\.rawValue),
+                               "description": "How feasible this step is given access to the source, considering prerequisites and controls."],
+                "assumptions": string("Outstanding assumptions. Required for assumed links and disallowed for verified links."),
+                "evidence": list("Evidence IDs supporting this assessment, required for inferred and verified links."),
+            ], required: ["from", "to", "requires", "grants", "how", "confidence", "likelihood"]),
             tool("control", "Record what stops a link being used, on the evidence that it is in place. Held for the champion's approval; once approved it blocks the link.", [
                 "link": string("The link's ID, such as L-2."),
                 "control": string("What stops it, in one line, such as Apply needs an approved review from code owners."),
                 "evidence": list("Evidence IDs showing it is in place. Repeat --evidence for each."),
                 AgentApproval.reasonParameter: string("Required. Why the champion should accept it, in a sentence."),
             ], required: ["link", "control", "evidence"], destructive: true),
-            tool("mark", "Mark an entity of this case as an entry point or not, a target with its impact or none, or both, for the threat model. The newest mark across Investigations decides.", [
+            tool("mark", "Mark an entity of this case as an entry point or not, a target with its impact or none, or both, for the threat model. Only the lead decides target impact. Other agents propose it.", [
                 "entity": string("The entity's ID, such as E-3."),
+                "access": access("Capability at entry or causing the target impact. Omit only to retire an older unscoped mark."),
                 "entry": ["type": "boolean", "description": "True when an attacker could start here; false when they no longer could."],
                 "exposure": ["type": "string", "enum": CaseRecord.Mark.Exposure.allCases.map(\.rawValue),
                              "description": "Required with --entry true: what an attacker needs to start here. anyone: nothing, such as a public form; credentials: a phished password or leaked token; credentials-and-mfa: those and a second factor; inside: a foothold in the network or another system first."],
                 "target": ["type": "string", "enum": CaseRecord.Mark.Target.allCases.map(\.rawValue),
-                           "description": "The impact of losing it as a target: critical, high, medium or low; none when it is not a target."],
-                "why": string("Why, in one sentence."),
+                           "description": "Business impact of this access. Use none to retire this target for this access."],
+                "why": string("Explain the exposure or business loss, who is affected, its scope and why any previous rating changes."),
             ], required: ["entity", "why"]),
             tool("status", "Move the Investigation to triaging or contained.", [
                 "status": ["type": "string", "enum": ["triaging", "contained"], "description": "The new status."],
@@ -140,6 +153,12 @@ public struct CaseToolProvider: ToolProvider {
             let value = text(key)
             guard !value.isEmpty else { throw ToolProviderError("--\(key) is required.") }
             guard value.count <= 20_000 else { throw ToolProviderError("--\(key) is too long.") }
+            return value
+        }
+        func access(_ key: String) throws -> CaseRecord.Access {
+            guard let value = CaseRecord.Access(rawValue: try required(key)) else {
+                throw ToolProviderError("Invalid --\(key). Use \(CaseRecord.Access.allCases.map(\.rawValue).joined(separator: ", ")).")
+            }
             return value
         }
         func strings(_ key: String) -> [String] {
@@ -234,13 +253,21 @@ public struct CaseToolProvider: ToolProvider {
                 return try Self.result("Recorded \(finding.id).", finding)
             } catch let error as CaseError { throw ToolProviderError(error.message) }
         case "link":
-            let from = try required("from"), to = try required("to"), how = text("how")
+            let requires = try access("requires"), grants = try access("grants")
+            let from = try required("from"), to = try required("to"), how = try required("how")
+            guard let confidence = CaseRecord.Link.Confidence(rawValue: text("confidence")) else {
+                throw ToolProviderError("Give confidence as assumed, inferred or verified.")
+            }
+            guard let likelihood = CaseRecord.Link.Likelihood(rawValue: text("likelihood")) else {
+                throw ToolProviderError("Give likelihood as unlikely, possible, likely or very-likely.")
+            }
             do {
                 let link = try store.updateCase(id, by: actor) { record, _ in
-                    let link = try record.record(link: from, to: to, how: how, evidence: strings("evidence"), by: actor, at: Date())
-                    return (link, "link", "\(link.id) \(link.from) → \(link.to): \(link.how)\(link.evidence.isEmpty ? " (assumed)" : " [\(link.evidence.joined(separator: ", "))]")")
+                    let link = try record.record(link: from, to: to, how: how, evidence: strings("evidence"), confidence: confidence,
+                                                 likelihood: likelihood, assumptions: text("assumptions"), requires: requires, grants: grants, by: actor, at: Date())
+                    return (link, "link", "\(link.id) \(link.from) → \(link.to): \(link.how) [\(link.summary)]")
                 }
-                return try Self.result("Recorded \(link.id)\(link.evidence.isEmpty ? ", assumed until evidence shows it works" : "").", link)
+                return try Self.result("Recorded \(link.id). \(link.assessmentTitle).", link)
             } catch let error as CaseError { throw ToolProviderError(error.message) }
         case "mark":
             let entityID = try required("entity"), why = text("why")
@@ -258,13 +285,17 @@ public struct CaseToolProvider: ToolProvider {
                 }
                 target = given
             }
+            let active = input["entry"] as? Bool == true || target?.impact != nil
+            let capability = active || input["access"] != nil ? try access("access") : nil
+            let proposed = target != nil && leadOf(id) != context.agentID
             do {
                 let mark = try store.updateCase(id, by: actor) { record, _ in
-                    let mark = try record.record(mark: entityID, entryPoint: input["entry"] as? Bool, exposure: exposure, target: target, why: why,
+                    let mark = try record.record(mark: entityID, entryPoint: input["entry"] as? Bool, exposure: exposure, target: target, why: why, proposed: proposed, access: capability,
                                                  by: actor, at: Date())
                     return (mark, "mark", "\(mark.id) \(mark.entity): \(Self.describe(mark)). \(mark.why)")
                 }
-                return try Self.result("Recorded \(mark.id).", mark)
+                let message = proposed ? "Recorded \(mark.id) as a target proposal. Ask the lead to review it." : "Recorded \(mark.id)."
+                return try Self.result(message, mark)
             } catch let error as CaseError { throw ToolProviderError(error.message) }
         case "control":
             // Only ever run once the champion approved it: the broker holds this tool, which says it is destructive.
@@ -332,6 +363,7 @@ public struct CaseToolProvider: ToolProvider {
         let outcome: String?, severity: String?, champion: String, source: String?
         let lead: UUID?, leadName: String?
         let entities: [CaseRecord.Entity], evidence: [CaseRecord.Evidence], findings: [CaseRecord.Finding], links: [CaseRecord.Link]
+        let marks: [CaseRecord.Mark]
         let libraryItems: [PionLibrary.Attachment]
 
         init(_ investigation: Investigation, _ record: CaseRecord, lead: UUID?, leadName: String?) {
@@ -340,6 +372,7 @@ public struct CaseToolProvider: ToolProvider {
             severity = investigation.severity?.rawValue; champion = investigation.champion; source = investigation.source
             self.lead = lead; self.leadName = leadName
             entities = record.activeEntities; evidence = record.evidence; findings = record.findings; links = record.activeLinks
+            marks = record.marks
             libraryItems = investigation.libraryItems ?? []
         }
     }
@@ -380,8 +413,7 @@ public struct CaseToolProvider: ToolProvider {
         let names = Dictionary(record.activeEntities.map { ($0.id, $0.name) }) { first, _ in first }
         lines.append("\nLinks (\(record.activeLinks.count)):")
         for link in record.activeLinks {
-            let backing = link.evidence.isEmpty ? "assumed" : "evidence: \(link.evidence.joined(separator: ", "))"
-            lines.append("- \(link.id) \(link.from) \(names[link.from] ?? "") → \(link.to) \(names[link.to] ?? ""): \(link.how) [\(backing)]")
+            lines.append("- \(link.id) \(link.from) \(names[link.from] ?? "") → \(link.to) \(names[link.to] ?? ""): \(link.how) [\(link.summary)]")
             lines += link.controls.map { "  - control \($0.id): \($0.description) [evidence: \($0.evidence.joined(separator: ", "))]" }
         }
         lines.append("\nEntry points and targets marked here (\(record.marks.count)), oldest first:")
@@ -397,7 +429,11 @@ public struct CaseToolProvider: ToolProvider {
             parts.append(entry ? "entry point" + (mark.exposure.map { " " + $0.title.lowercased().replacingOccurrences(of: "anyone", with: "open to anyone") } ?? "")
                          : "not an entry point")
         }
-        if let target = mark.target { parts.append(target == .none ? "not a target" : "\(target.rawValue) target") }
+        if let target = mark.target {
+            let decision = target == .none ? "not a target" : "\(target.rawValue) target"
+            parts.append(mark.proposed == true ? "proposed \(decision)" : decision)
+        }
+        if let access = mark.access { parts.append("access \(access.rawValue)") }
         return parts.joined(separator: ", ")
     }
 }

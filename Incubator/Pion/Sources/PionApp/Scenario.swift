@@ -119,12 +119,15 @@ struct PionScenario: Decodable {
 
     /// An entry point or target mark on an entity of the case, by its name.
     struct Mark: Decodable {
+        var access: CaseRecord.Access?
         let entity: String; var entry: Bool?; var exposure: CaseRecord.Mark.Exposure?; var target: CaseRecord.Mark.Target?; let why: String
         var at: String?; var by: String?
     }
 
     /// A link between two entities of the case, by their names, with the controls recorded on it.
     struct Link: Decodable {
+        var requires: CaseRecord.Access?; var grants: CaseRecord.Access?
+        var confidence: CaseRecord.Link.Confidence?; var likelihood: CaseRecord.Link.Likelihood?; var assumptions: String?
         let from: String; let to: String; var how: String?; var evidence: [String]?; var controls: [Control]?; var at: String?; var by: String?
     }
     struct Control: Decodable { let control: String; let evidence: [String]; var at: String?; var by: String? }
@@ -580,6 +583,7 @@ struct PionScenario: Decodable {
                 return entity.id
             }
             let item = try record.record(link: entity(link.from), to: entity(link.to), how: link.how ?? "", evidence: link.evidence ?? [],
+                                         confidence: link.confidence, likelihood: link.likelihood, assumptions: link.assumptions ?? "", requires: link.requires, grants: link.grants,
                                          by: actor, at: at)
             return (item, "link", "\(item.id) \(item.from) → \(item.to): \(item.how)")
         }
@@ -598,7 +602,7 @@ struct PionScenario: Decodable {
             guard let entity = record.activeEntities.first(where: { $0.name.caseInsensitiveCompare(mark.entity) == .orderedSame }) else {
                 throw CaseError("scenario.json: a mark names \(mark.entity), which the case has no entity for")
             }
-            let item = try record.record(mark: entity.id, entryPoint: mark.entry, exposure: mark.exposure, target: mark.target, why: mark.why,
+            let item = try record.record(mark: entity.id, entryPoint: mark.entry, exposure: mark.exposure, target: mark.target, why: mark.why, access: mark.access,
                                          by: actor, at: at)
             return ((), "mark", "\(item.id) \(item.entity): \(CaseToolProvider.describe(item)). \(item.why)")
         }

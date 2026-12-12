@@ -75,7 +75,9 @@ struct CaseRecordView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Heading(title: "Entities", count: record.activeEntities.count)
                         ForEach(record.activeEntities) { entity in
-                            EntityRow(entity: entity, mark: record.marks.last { $0.entity == entity.id })
+                            EntityRow(entity: entity, marks: record.marks.filter { $0.entity == entity.id }.map {
+                                ThreatModel.MarkRecord(investigation: investigation, mark: $0)
+                            })
                         }
                     }
                 }
@@ -186,7 +188,7 @@ private struct LinkRow: View {
                     .lineLimit(2).textSelection(.enabled)
             }
             if !link.how.isEmpty { Text(link.how).font(.caption).foregroundStyle(.secondary) }
-            Text(link.evidence.isEmpty ? "Assumed" : "Evidence  " + link.evidence.joined(separator: ", "))
+            Text(link.summary)
                 .font(.caption.monospaced()).foregroundStyle(.tertiary)
             ForEach(link.controls) { control in
                 Label("\(control.id)  \(control.description)", systemImage: "lock.shield")
@@ -206,7 +208,7 @@ private struct LinkRow: View {
 /// An entity of this case, with what this case last marked it as for the threat model.
 private struct EntityRow: View {
     let entity: CaseRecord.Entity
-    let mark: CaseRecord.Mark?
+    let marks: [ThreatModel.MarkRecord]
 
     var body: some View {
         HStack(spacing: 8) {
@@ -218,12 +220,21 @@ private struct EntityRow: View {
                     Text(entity.identifiers.joined(separator: ", ")).font(.caption.monospaced()).foregroundStyle(.tertiary)
                         .lineLimit(2).textSelection(.enabled)
                 }
-                if let mark, mark.entryPoint == true || mark.target?.impact != nil {
-                    HStack(spacing: 4) {
-                        if mark.entryPoint == true { Tag(text: "Entry Point", color: .secondary) }
-                        if let impact = mark.target?.impact { Tag(text: "\(impact.title) Target", color: .secondary) }
+                ForEach([nil] + CaseRecord.Access.allCases.map(Optional.some), id: \.self) { access in
+                    let current = ThreatModel.currentMarks(marks, access: access)
+                    let suffix = access.map { " · " + $0.rawValue } ?? " · Needs review"
+                    if current.entry != nil || current.target != nil {
+                        HStack(spacing: 4) {
+                            if let entry = current.entry?.mark { Tag(text: "Entry Point" + suffix, color: .secondary).help(entry.why) }
+                            if let decision = current.target?.mark, let impact = decision.target?.impact {
+                                Tag(text: "\(impact.title) Target" + suffix, color: .secondary).help(decision.why)
+                            }
+                        }
                     }
-                    .help(mark.why)
+                    if let proposal = current.proposal?.mark {
+                        Text("Awaiting lead · \(CaseToolProvider.describe(proposal))").font(.caption).foregroundStyle(.orange)
+                            .help(proposal.why)
+                    }
                 }
             }
             Spacer()

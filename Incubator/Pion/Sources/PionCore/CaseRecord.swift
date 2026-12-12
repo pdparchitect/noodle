@@ -76,14 +76,70 @@ public struct CaseRecord: Codable, Equatable, Sendable {
         public let recordedBy: CaseActor
     }
 
+    /// Capabilities on the named asset. None implies another, including admin.
+    public enum Access: String, Codable, CaseIterable, Sendable {
+        case connect, use, read, write, execute, admin
+    }
+
     /// That one entity of this case can reach or act on another: the threat model's paths are made of these.
     public struct Link: Codable, Identifiable, Hashable, Sendable {
+        public enum Confidence: String, Codable, CaseIterable, Sendable {
+            case assumed, inferred, verified
+            public var title: String { rawValue.capitalized }
+            var rank: Int { Self.allCases.firstIndex(of: self)! }
+        }
+
+        /// Feasibility given access to the start of this link. Independent of the quality of the evidence.
+        public enum Likelihood: String, Codable, CaseIterable, Sendable {
+            case unlikely, possible, likely, veryLikely = "very-likely"
+            public var title: String { self == .veryLikely ? "Very likely" : rawValue.capitalized }
+            var rank: Int { Self.allCases.firstIndex(of: self)! }
+
+            public func risk(impact: Investigation.Severity) -> Investigation.Severity {
+                // Columns are low, medium, high, critical.
+                let row: [Investigation.Severity] = switch self {
+                case .unlikely: [.low, .low, .medium, .medium]
+                case .possible: [.low, .medium, .high, .high]
+                case .likely: [.medium, .medium, .high, .critical]
+                case .veryLikely: [.medium, .high, .critical, .critical]
+                }
+                return row[Investigation.Severity.allCases.firstIndex(of: impact)!]
+            }
+        }
+
+        public var requires: Access?
+        public var grants: Access?
+        /// Older cases promoted any citation to verified. Keep the original record and flag it for review.
+        public var confidence: Confidence?
+        public var likelihood: Likelihood?
+        public var assumptions: String?
+        public var assessedAt: Date?
+        /// Older citations stay on the record, but only these support the current claim.
+        public var assessmentEvidence: [String]?
+        public var citations: [String] { assessmentEvidence ?? evidence }
+        public var needsReview: Bool { confidence == nil || likelihood == nil || requires == nil || grants == nil }
+        public var accessSummary: String {
+            guard let requires, let grants else { return "Access needs review" }
+            return "Requires \(requires.rawValue) · Grants \(grants.rawValue)"
+        }
+        public var assessment: Confidence { confidence ?? (evidence.isEmpty ? .assumed : .inferred) }
+        public var summary: String {
+            var parts = [assessmentTitle, accessSummary]
+            if let assumptions { parts.append("Assumptions: \(assumptions)") }
+            if !citations.isEmpty { parts.append("Evidence: \(citations.joined(separator: ", "))") }
+            return parts.joined(separator: " · ")
+        }
+        public var assessmentTitle: String {
+            let detail = likelihood.map { $0.title.lowercased() } ?? "needs review"
+            return "\(assessment.title) · \(detail)"
+        }
+
         public let id: String
         /// The entities' IDs, such as E-3 → E-7.
         public let from: String
         public let to: String
         public var how: String
-        /// The evidence that it works; a link without any is assumed.
+        /// All citations, including partial evidence and earlier assessments.
         public var evidence: [String]
         /// What stops it, each recorded only once the champion approved it.
         public var controls: [Control]
@@ -105,7 +161,7 @@ public struct CaseRecord: Codable, Equatable, Sendable {
     }
 
     /// That an entity of this case is, or is no longer, where an attacker could start, or what they would be after and
-    /// how bad losing it would be. For each asset the newest mark of each across Investigations decides.
+    /// how bad losing it would be. The latest entry and the latest lead decision on impact apply independently.
     public struct Mark: Codable, Identifiable, Hashable, Sendable {
         /// A target's impact, or none when the asset is not one.
         public enum Target: String, Codable, CaseIterable, Sendable {
@@ -133,7 +189,10 @@ public struct CaseRecord: Codable, Equatable, Sendable {
         public let entryPoint: Bool?
         /// How exposed it is, when it is an entry point.
         public let exposure: Exposure?
+        public let access: Access?
         public let target: Target?
+        /// Before proposals existed all recorded impacts counted as decisions.
+        public var proposed: Bool?
         public let why: String
         public let recordedAt: Date
         public let recordedBy: CaseActor
@@ -215,11 +274,14 @@ public struct CaseRecord: Codable, Equatable, Sendable {
     }
 
     /// Records that one entity reaches another, or adds to that link when these two are already linked: its evidence,
-    /// and a new description when given. Both are entity IDs of this case, such as E-3; evidence makes it verified. How
+    /// and a new description when given. Both are entity IDs of this case, such as E-3; only an explicit assessment verifies it. How
     /// may be left out when another Investigation already said it.
     @discardableResult
-    public mutating func record(link from: String, to: String, how: String, evidence cited: [String], by actor: CaseActor,
-                                at now: Date) throws -> Link {
+    public mutating func record(link from: String, to: String, how: String, evidence cited: [String],
+                                confidence: Link.Confidence? = nil, likelihood: Link.Likelihood? = nil, assumptions: String = "",
+                                requires: Access? = nil, grants: Access? = nil,
+                                by actor: CaseActor, at now: Date) throws -> Link {
+        guard (requires == nil) == (grants == nil) else { throw CaseError("Give both the required and granted access.") }
         let active = activeEntities
         func entity(_ typed: String) throws -> Entity {
             guard let entity = active.first(where: { $0.id.caseInsensitiveCompare(typed.trimmingCharacters(in: .whitespaces)) == .orderedSame }) else {
@@ -231,15 +293,32 @@ public struct CaseRecord: Codable, Equatable, Sendable {
         guard source.id != target.id else { throw CaseError("A link joins two different entities.") }
         let cited = try known(cited)
         let how = how.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let index = links.firstIndex(where: { $0.from == source.id && $0.to == target.id && $0.removedAt == nil }) {
-            links[index].evidence += cited.filter { !links[index].evidence.contains($0) }
-            if !how.isEmpty { links[index].how = how }
-            if !cited.isEmpty { links[index].verifiedAt = now }
-            return links[index]
+        let assumptions = assumptions.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let confidence {
+            guard likelihood != nil else { throw CaseError("Give the likelihood of this step.") }
+            guard confidence == .assumed || !cited.isEmpty else { throw CaseError("Inferred and verified links need supporting evidence.") }
+            guard confidence != .verified || assumptions.isEmpty else { throw CaseError("A link with outstanding assumptions cannot be verified.") }
+            guard confidence != .assumed || !assumptions.isEmpty else { throw CaseError("Say what you are assuming about this step.") }
         }
-        let link = Link(id: Self.nextID("L", after: links.map(\.id)), from: source.id, to: target.id, how: how, evidence: cited,
-                        controls: [], recordedAt: now, verifiedAt: cited.isEmpty ? nil : now, recordedBy: actor)
-        links.append(link)
+        // Repeating an old citation after a control cannot undo it. Use the observation date.
+        let observed = confidence == .verified ? evidence.filter { cited.contains($0.id) }.map(\.collectedAt).max() : nil
+        let index = links.firstIndex { $0.from == source.id && $0.to == target.id && $0.removedAt == nil }
+        var link = index.map { links[$0] } ?? Link(id: Self.nextID("L", after: links.map(\.id)), from: source.id, to: target.id,
+                                                   how: how, evidence: [], controls: [], recordedAt: now, recordedBy: actor)
+        link.evidence += cited.filter { !link.evidence.contains($0) }
+        if !how.isEmpty { link.how = how }
+        link.assessedAt = now
+        link.assessmentEvidence = cited
+        // An older automatic verification has no authority. Once directly disproven,
+        // a control stays superseded even if a subsequent assessment is uncertain.
+        if link.confidence == nil { link.verifiedAt = nil }
+        if let observed { link.verifiedAt = max(link.verifiedAt ?? observed, observed) }
+        link.requires = requires
+        link.grants = grants
+        link.confidence = confidence
+        link.likelihood = likelihood
+        link.assumptions = assumptions.isEmpty ? nil : assumptions
+        if let index { links[index] = link } else { links.append(link) }
         return link
     }
 
@@ -262,8 +341,8 @@ public struct CaseRecord: Codable, Equatable, Sendable {
     /// Marks an entity of this case, by its ID such as E-3, as an entry point or not, a target with an impact or none, or
     /// both, saying why.
     @discardableResult
-    public mutating func record(mark entityID: String, entryPoint: Bool?, exposure: Mark.Exposure?, target: Mark.Target?, why: String,
-                                by actor: CaseActor, at now: Date) throws -> Mark {
+    public mutating func record(mark entityID: String, entryPoint: Bool?, exposure: Mark.Exposure?, target: Mark.Target?, why: String, proposed: Bool = false,
+                                access: Access? = nil, by actor: CaseActor, at now: Date) throws -> Mark {
         guard let entity = activeEntities.first(where: { $0.id.caseInsensitiveCompare(entityID.trimmingCharacters(in: .whitespaces)) == .orderedSame }) else {
             throw CaseError("There is no entity \(entityID) in this case. Record it with the entity tool first.")
         }
@@ -274,7 +353,7 @@ public struct CaseRecord: Codable, Equatable, Sendable {
         let why = why.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !why.isEmpty else { throw CaseError("Say why, in a sentence.") }
         let mark = Mark(id: Self.nextID("M", after: marks.map(\.id)), entity: entity.id, entryPoint: entryPoint,
-                        exposure: entryPoint == true ? exposure : nil, target: target, why: why,
+                        exposure: entryPoint == true ? exposure : nil, access: access, target: target, proposed: proposed ? true : nil, why: why,
                         recordedAt: now, recordedBy: actor)
         marks.append(mark)
         return mark

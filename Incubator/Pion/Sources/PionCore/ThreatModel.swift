@@ -5,9 +5,13 @@ import NoodleCore
 /// point and target the Investigations marked, whether any way from one to the other is still open. Nothing here is stored; it is worked out again
 /// from the cases, so it changes as soon as they do.
 public struct ThreatModel: Sendable {
-    /// An asset on the graph.
+    /// A position on the graph is an asset with one specific kind of access.
+    /// Links from older records meet only other unscoped records, never a known capability.
     public struct Node: Identifiable, Hashable, Sendable {
         public let id: String
+        public let assetID: String
+        public let access: CaseRecord.Access?
+        public var displayName: String { access.map { "\(name) (\($0.rawValue))" } ?? name }
         public let kind: CaseRecord.Entity.Kind
         public let name: String
         /// The newest mark making it an entry point, while no newer one says it is not.
@@ -23,6 +27,27 @@ public struct ThreatModel: Sendable {
     public struct MarkRecord: Hashable, Sendable {
         public let investigation: Investigation
         public let mark: CaseRecord.Mark
+
+        public init(investigation: Investigation, mark: CaseRecord.Mark) {
+            self.investigation = investigation
+            self.mark = mark
+        }
+    }
+
+    /// Entry and target decisions replace their unscoped predecessors independently.
+    /// A proposal never supersedes a decision. Input is in recording order.
+    public static func currentMarks(_ records: [MarkRecord], access: CaseRecord.Access?)
+        -> (entry: MarkRecord?, target: MarkRecord?, proposal: MarkRecord?) {
+        let matching = records.filter { $0.mark.access == access }
+        var entry = matching.last { $0.mark.entryPoint != nil }
+        var target = matching.last { $0.mark.target != nil && $0.mark.proposed != true }
+        let latest = matching.last { $0.mark.target != nil }
+        if access == nil {
+            if records.contains(where: { $0.mark.access != nil && $0.mark.entryPoint != nil }) { entry = nil }
+            if records.contains(where: { $0.mark.access != nil && $0.mark.target != nil && $0.mark.proposed != true }) { target = nil }
+        }
+        return (entry?.mark.entryPoint == true ? entry : nil, target?.mark.target?.impact == nil ? nil : target,
+                latest?.mark.proposed == true ? latest : nil)
     }
 
     /// One Investigation's record of a link, with the evidence it cites.
@@ -48,40 +73,60 @@ public struct ThreatModel: Sendable {
         /// Oldest first.
         public let controls: [ControlRecord]
         public var id: String { from + "→" + to }
-        /// The newest description given.
+        /// Read the claim and its assessment together. An older citation cannot verify a newer claim.
+        public var latest: CaseRecord.Link { appearances.last!.link }
         public var how: String { appearances.last { !$0.link.how.isEmpty }?.link.how ?? "" }
-        /// When evidence last showed it works; nil while it is only assumed.
-        public var verifiedAt: Date? { appearances.compactMap(\.link.verifiedAt).max() }
-        public var isVerified: Bool { verifiedAt != nil }
+        public var confidence: CaseRecord.Link.Confidence { latest.assessment }
+        public var likelihood: CaseRecord.Link.Likelihood { latest.likelihood ?? .possible }
+        public var isVerified: Bool { confidence == .verified }
+        public var verifiedAt: Date? {
+            appearances.compactMap { $0.link.confidence == nil ? nil : $0.link.verifiedAt }.max()
+        }
         /// The control that blocks it: the newest, when nothing since shows the link working.
         public var blockingControl: ControlRecord? {
             guard let newest = controls.max(by: { $0.control.recordedAt < $1.control.recordedAt }) else { return nil }
-            return verifiedAt.map { newest.control.recordedAt > $0 } ?? true ? newest : nil
+            return verifiedAt.map { newest.control.recordedAt >= $0 } ?? true ? newest : nil
         }
         public var isBlocked: Bool { blockingControl != nil }
     }
 
-    /// An entry point that reaches a target. It is open while any way there is; its path is the shortest way still
-    /// open, or when none is, the shortest way, with where it is blocked.
+    /// Each pair counts once. The most likely open path determines risk. Keep a better-supported
+    /// alternative visible even when it is less likely. With all paths blocked show the shortest.
     public struct Threat: Identifiable, Hashable, Sendable {
         public let entry: Node
         public let target: Node
         public let path: [Connection]
         public let isOpen: Bool
+        public var strongestPath: [Connection]?
         public var id: String { entry.id + "→" + target.id }
         public var impact: Investigation.Severity { target.impact ?? .low }
-        /// How exposed its entry point is.
         public var exposure: CaseRecord.Mark.Exposure { entry.entry?.mark.exposure ?? .inside }
-        /// Its impact and its exposure taken together, 0 to 6: what threats rank by.
-        public var risk: Int { Investigation.Severity.allCases.firstIndex(of: impact)! + exposure.rank }
-        /// Whether every link on its path has evidence.
-        public var isVerified: Bool { path.allSatisfy(\.isVerified) }
+        public var likelihood: CaseRecord.Link.Likelihood {
+            let rank = min(exposure.rank, path.map { $0.likelihood.rank }.min() ?? 0)
+            return CaseRecord.Link.Likelihood.allCases[rank]
+        }
+        public var risk: Investigation.Severity { likelihood.risk(impact: impact) }
+        public var confidence: CaseRecord.Link.Confidence {
+            path.map(\.confidence).min { $0.rank < $1.rank } ?? .assumed
+        }
+        public var isVerified: Bool { !needsReview && confidence == .verified }
+        public var needsReview: Bool { path.contains { $0.latest.needsReview } }
     }
 
     public enum Status: String, Sendable { case all, open, mitigated }
 
     public let nodes: [String: Node]
     public let connections: [Connection]
+    /// Include incomplete records even when reviewing one step has temporarily split a route.
+    public struct AccessReview: Identifiable, Sendable {
+        public let investigation: Investigation
+        public let recordIDs: [String]
+        public var id: UUID { investigation.id }
+    }
+    public let reviewRequests: [AccessReview]
+    public var accessReview: [String] {
+        reviewRequests.flatMap { review in review.recordIDs.map { "\(review.investigation.reference) \($0)" } }
+    }
     /// Open before mitigated, then by risk, the worst impact, the verified, and the shortest.
     public let threats: [Threat]
     /// The assets on some way from an entry point to a target, in columns by the most links between them and an entry
@@ -90,7 +135,13 @@ public struct ThreatModel: Sendable {
 
     public init(cases: [(Investigation, CaseRecord)]) {
         let identity = AssetIdentity(cases)
-        var names: [String: (CaseRecord.Entity, Date)] = [:], entryMarks: [String: MarkRecord] = [:], targetMarks: [String: MarkRecord] = [:]
+        var names: [String: (CaseRecord.Entity, Date)] = [:], marks: [String: [MarkRecord]] = [:]
+        var positions: [String: (asset: String, access: CaseRecord.Access?)] = [:]
+        func position(_ asset: String, _ access: CaseRecord.Access?) -> String {
+            let id = access.map { $0.rawValue + "|" + asset } ?? asset
+            positions[id] = (asset, access)
+            return id
+        }
         var appearances: [String: [Appearance]] = [:], controls: [String: [ControlRecord]] = [:], ends: [String: (String, String)] = [:]
         for (investigation, record) in cases {
             let entities = Dictionary(record.activeEntities.map { ($0.id, $0) }) { first, _ in first }
@@ -103,9 +154,9 @@ public struct ThreatModel: Sendable {
             }
             for mark in record.marks {
                 guard let entity = entities[mark.entity] else { continue }
-                let key = key(entity), marked = MarkRecord(investigation: investigation, mark: mark)
-                if mark.entryPoint != nil, entryMarks[key].map({ mark.recordedAt >= $0.mark.recordedAt }) ?? true { entryMarks[key] = marked }
-                if mark.target != nil, targetMarks[key].map({ mark.recordedAt >= $0.mark.recordedAt }) ?? true { targetMarks[key] = marked }
+                let asset = key(entity)
+                _ = position(asset, mark.access)
+                marks[asset, default: []].append(MarkRecord(investigation: investigation, mark: mark))
             }
             func cited(_ ids: [String]) -> [CaseRecord.Evidence] { record.evidence.filter { ids.contains($0.id) } }
             for link in record.activeLinks {
@@ -114,39 +165,74 @@ public struct ThreatModel: Sendable {
                 guard source != target else { continue }
                 let id = source + "→" + target
                 ends[id] = (source, target)
-                appearances[id, default: []].append(Appearance(investigation: investigation, link: link, evidence: cited(link.evidence)))
+                appearances[id, default: []].append(Appearance(investigation: investigation, link: link, evidence: cited(link.citations)))
                 controls[id, default: []] += link.controls.map { ControlRecord(investigation: investigation, control: $0, evidence: cited($0.evidence)) }
             }
         }
-        let nodes = names.map { key, newest in
-            let entity = newest.0
-            return Node(id: key, kind: entity.kind, name: entity.name, entry: entryMarks[key].flatMap { $0.mark.entryPoint == true ? $0 : nil },
-                        target: targetMarks[key].flatMap { $0.mark.target?.impact != nil ? $0 : nil })
-        }.reduce(into: [String: Node]()) { $0[$1.id] = $1 }
+        // Keep approvals and assessments together by asset pair. Only the latest assessment
+        // supplies the capabilities, so revising a step never leaves a second route behind.
         let connections = ends.map { id, ends in
-            Connection(from: ends.0, to: ends.1, appearances: appearances[id]!.sorted { $0.link.recordedAt < $1.link.recordedAt },
-                       controls: controls[id]!.sorted { $0.control.recordedAt < $1.control.recordedAt })
+            let ordered = appearances[id]!.sorted {
+                ($0.link.assessedAt ?? $0.link.recordedAt) < ($1.link.assessedAt ?? $1.link.recordedAt)
+            }
+            let latest = ordered.last!.link
+            return Connection(from: position(ends.0, latest.requires), to: position(ends.1, latest.grants), appearances: ordered,
+                              controls: controls[id]!.sorted { $0.control.recordedAt < $1.control.recordedAt })
         }.sorted { $0.id < $1.id }
+        let placed = Set(positions.values.map(\.asset))
+        for id in names.keys where !placed.contains(id) { _ = position(id, nil) }
+        var review: [Investigation: Set<String>] = [:]
+        for connection in connections where connection.latest.requires == nil || connection.latest.grants == nil {
+            let last = connection.appearances.last!
+            review[last.investigation, default: []].insert(last.link.id)
+        }
+        let orderedMarks = marks.mapValues { $0.sorted { $0.mark.recordedAt < $1.mark.recordedAt } }
+        var nodes: [String: Node] = [:]
+        for (id, point) in positions {
+            guard let entity = names[point.asset]?.0 else { continue }
+            let current = Self.currentMarks(orderedMarks[point.asset] ?? [], access: point.access)
+            if point.access == nil {
+                for record in [current.entry, current.target].compactMap({ $0 }) {
+                    review[record.investigation, default: []].insert(record.mark.id)
+                }
+            }
+            nodes[id] = Node(id: id, assetID: point.asset, access: point.access, kind: entity.kind, name: entity.name,
+                             entry: current.entry, target: current.target)
+        }
+        self.reviewRequests = review.map { AccessReview(investigation: $0.key, recordIDs: $0.value.sorted()) }
+            .sorted { $0.investigation.number < $1.investigation.number }
         self.nodes = nodes
         self.connections = connections
 
         let entries = nodes.values.filter(\.isEntryPoint).sorted { $0.name < $1.name }
         let targets = nodes.values.filter { $0.impact != nil }.sorted { $0.name < $1.name }
+        let open = connections.filter { !$0.isBlocked }
         var threats: [Threat] = []
         for entry in entries {
+            let routes = Self.routes(from: entry, over: open)
+            let supported = Self.routes(from: entry, over: open, confidenceFirst: true)
+            let all = Self.paths(from: entry.id, over: connections)
             for target in targets where target.id != entry.id {
-                if let path = Self.shortestPath(from: entry.id, to: target.id, over: connections.filter { !$0.isBlocked }) {
-                    threats.append(Threat(entry: entry, target: target, path: path, isOpen: true))
-                } else if let path = Self.shortestPath(from: entry.id, to: target.id, over: connections) {
+                if let path = routes[target.id] {
+                    var threat = Threat(entry: entry, target: target, path: path, isOpen: true)
+                    if let other = supported[target.id], other.allSatisfy({ $0.confidence.rank > threat.confidence.rank }) {
+                        threat.strongestPath = other
+                    }
+                    threats.append(threat)
+                } else if let path = all[target.id] {
                     threats.append(Threat(entry: entry, target: target, path: path, isOpen: false))
                 }
             }
         }
-        let impact = { (threat: Threat) in -Investigation.Severity.allCases.firstIndex(of: threat.impact)! }
         self.threats = threats.sorted {
-            ($0.isOpen ? 0 : 1, -$0.risk, impact($0), $0.isVerified ? 0 : 1, $0.path.count, $0.entry.name + "→" + $0.target.name)
-                < ($1.isOpen ? 0 : 1, -$1.risk, impact($1), $1.isVerified ? 0 : 1, $1.path.count, $1.entry.name + "→" + $1.target.name)
+            if $0.isOpen != $1.isOpen { return $0.isOpen }
+            if $0.risk != $1.risk { return $0.risk > $1.risk }
+            if $0.impact != $1.impact { return $0.impact > $1.impact }
+            if $0.confidence != $1.confidence { return $0.confidence.rank > $1.confidence.rank }
+            if $0.path.count != $1.path.count { return $0.path.count < $1.path.count }
+            return $0.id < $1.id
         }
+        keyConnections = Self.mitigations(for: self.threats, over: open)
         columns = Self.columns(nodes: nodes, connections: connections, entries: Set(entries.map(\.id)), targets: Set(targets.map(\.id)))
     }
 
@@ -159,7 +245,7 @@ public struct ThreatModel: Sendable {
             if let minimumImpact, threat.impact < minimumImpact { return false }
             guard !query.isEmpty else { return true }
 
-            var fields = [threat.entry.name, threat.target.name]
+            var fields = [threat.entry.displayName, threat.target.displayName]
             func include(_ investigation: Investigation) {
                 fields.append(investigation.reference)
                 fields.append(investigation.title)
@@ -167,7 +253,7 @@ public struct ThreatModel: Sendable {
             if let entry = threat.entry.entry { include(entry.investigation) }
             if let target = threat.target.target { include(target.investigation) }
             for link in threat.path {
-                if let node = nodes[link.to] { fields.append(node.name) }
+                if let node = nodes[link.to] { fields.append(node.displayName) }
                 for appearance in link.appearances { include(appearance.investigation) }
                 for control in link.controls { include(control.investigation) }
             }
@@ -175,36 +261,79 @@ public struct ThreatModel: Sendable {
         }
     }
 
-    /// The links on the most open threats' paths: blocking one of these cuts the most ways in. Most first.
-    public var keyConnections: [(connection: Connection, threats: Int, affected: [Threat])] {
-        var affected: [String: [Threat]] = [:], order: [String] = []
+    public struct Mitigation: Sendable {
+        public let connection: Connection
+        /// Open threats using this connection, in list order, including those with another route.
+        public let affected: [Threat]
+        public let threats: Int
+        public var remaining: Int { affected.count - threats }
+        /// Sum of ordinal risk levels removed (low 1 through critical 4, closed 0).
+        public let reduction: Int
+    }
+    public let keyConnections: [Mitigation]
+
+    /// Removing a link outside the selected paths cannot lower any pair's maximum risk.
+    /// For each candidate, reassess only the affected pairs, including any alternative routes.
+    private static func mitigations(for threats: [Threat], over open: [Connection]) -> [Mitigation] {
+        var affected: [String: [Threat]] = [:]
         for threat in threats where threat.isOpen {
-            for connection in threat.path {
-                if affected[connection.id] == nil { order.append(connection.id) }
-                affected[connection.id, default: []].append(threat)
+            for link in threat.path { affected[link.id, default: []].append(threat) }
+        }
+        func points(_ risk: Investigation.Severity) -> Int { Investigation.Severity.allCases.firstIndex(of: risk)! + 1 }
+        var result: [Mitigation] = []
+        for link in open {
+            guard let pairs = affected[link.id] else { continue }
+            let others = open.filter { $0.id != link.id }
+            var closed = 0, reduction = 0
+            for group in Dictionary(grouping: pairs, by: { $0.entry.id }).values {
+                let routes = routes(from: group[0].entry, over: others)
+                for pair in group {
+                    reduction += points(pair.risk)
+                    if let path = routes[pair.target.id] {
+                        let alternative = Threat(entry: pair.entry, target: pair.target, path: path, isOpen: true)
+                        reduction -= points(alternative.risk)
+                    } else { closed += 1 }
+                }
+            }
+            if reduction > 0 {
+                result.append(Mitigation(connection: link, affected: pairs, threats: closed, reduction: reduction))
             }
         }
-        return order.enumerated()
-            .sorted { (-affected[$0.element]!.count, $0.offset) < (-affected[$1.element]!.count, $1.offset) }
-            .compactMap { _, id in connections.first { $0.id == id }.map { ($0, affected[id]!.count, affected[id]!) } }
+        return result.sorted { (-$0.reduction, -$0.threats, $0.connection.id) < (-$1.reduction, -$1.threats, $1.connection.id) }
     }
 
-    private static func shortestPath(from start: String, to end: String, over connections: [Connection]) -> [Connection]? {
+    /// Try the highest attainable thresholds first. At equal likelihood and confidence the
+    /// shortest path wins. Each traversal finds all destinations and handles cycles.
+    private static func routes(from entry: Node, over open: [Connection], confidenceFirst: Bool = false) -> [String: [Connection]] {
+        let exposure = entry.entry?.mark.exposure?.rank ?? 0
+        var thresholds: [(likelihood: Int, confidence: Int)] = []
+        // Only levels present in the graph can change reachability.
+        let likelihoods = Set(open.map { min(exposure, $0.likelihood.rank) }).sorted(by: >)
+        let confidences = Set(open.map { $0.confidence.rank }).sorted(by: >)
+        for likelihood in likelihoods {
+            for confidence in confidences { thresholds.append((likelihood, confidence)) }
+        }
+        if confidenceFirst { thresholds.sort { $0.confidence > $1.confidence } }
+        var result: [String: [Connection]] = [:]
+        for limit in thresholds {
+            let eligible = open.filter { $0.likelihood.rank >= limit.likelihood && $0.confidence.rank >= limit.confidence }
+            result.merge(paths(from: entry.id, over: eligible)) { first, _ in first }
+        }
+        return result
+    }
+
+    private static func paths(from start: String, over connections: [Connection]) -> [String: [Connection]] {
         let outgoing = Dictionary(grouping: connections, by: \.from)
-        var came: [String: Connection] = [:], queue = [start], seen: Set<String> = [start]
-        while !queue.isEmpty {
-            let node = queue.removeFirst()
-            if node == end {
-                var path: [Connection] = [], at = end
-                while let step = came[at] { path.insert(step, at: 0); at = step.from }
-                return path
-            }
-            for next in outgoing[node] ?? [] where seen.insert(next.to).inserted {
-                came[next.to] = next
+        var paths: [String: [Connection]] = [start: []], queue = [start], index = 0
+        while index < queue.count {
+            let node = queue[index]
+            index += 1
+            for next in outgoing[node] ?? [] where paths[next.to] == nil {
+                paths[next.to] = paths[node]! + [next]
                 queue.append(next.to)
             }
         }
-        return nil
+        return paths
     }
 
     private static func columns(nodes: [String: Node], connections: [Connection], entries: Set<String>, targets: Set<String>) -> [[Node]] {
@@ -238,7 +367,7 @@ public struct ThreatModel: Sendable {
             guard let node = nodes[id], let index = column[id] else { continue }
             columns[targets.contains(id) && !entries.contains(id) ? last : index].append(node)
         }
-        return columns.filter { !$0.isEmpty }.map { $0.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending } }
+        return columns.filter { !$0.isEmpty }.map { $0.sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending } }
     }
 
     /// The asset already in Assets that `name` most likely means, when it is not that asset itself: the same name as

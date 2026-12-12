@@ -22,32 +22,57 @@ for your approval.
 
 ## Threat model
 
-As agents investigate, they record not only the hosts, identities and services
-involved but how one reaches another: a staff account that signs in to Google
-Workspace, a GitHub repository that deploys to a cluster, a cluster that holds a
-database password. Each of these links shows in the Investigation's case record,
-with the evidence that it works, or as assumed until there is some.
+**Window → Threats** shows how an entry point could reach a target. Each row
+counts one pair of entry and target access levels, even when several routes
+connect them. Select a row to see the route, its evidence and the
+Investigations behind it. Agents match assets
+across Investigations by name and kind or by a shared identifier, such as an
+account ID or hostname. Services can share an IP address behind a load
+balancer or CDN. Pion displays the address on each asset and keeps the
+services separate unless they also match by name and kind or another identifier.
 
-Agents also record what identifies an asset exactly, such as an account ID, an
-email address, a hostname or a repository. Entities that share an identifier
-are one asset in Assets and Threats, whatever each Investigation called them.
-IP addresses are kept for reference only. Services sharing an address stay separate.
+The bars show **risk**. The target shows **impact**, the harm that someone
+could cause with the access shown. A route through a service can continue
+only when the access granted matches the next step’s requirement exactly.
+For example, ordinary use of a service cannot satisfy a step that requires
+administration. Pion distinguishes connecting, ordinary use, reading,
+writing, running code and administration.
 
-Agents also mark which assets are **entry points**, where an attacker could
-start, such as a staff account, a laptop or a pull request anyone can open,
-with how exposed each is: open to anyone, needing credentials, needing
-credentials and MFA, or needing a foothold inside first; and
-which are **targets**, what an attacker would be after, with the impact of
-losing each. They mark them as they find them, and you can ask them to: tell
-the team which assets matter most, or that one is no longer exposed. The newest
-mark of an asset in any Investigation decides, so a later Investigation can
-change what an earlier one said.
+Tell the team which data and operations each kind of access affects.
+Keep a sanitised export separate from the live database when the consequences
+differ. Team members can propose impact ratings. The latest lead decision
+for each kind of access applies across Investigations.
 
-**Window → Threats** then lists every entry point that can reach a target
-through the recorded links, the most exposed and most damaging first, with a graph of the assets on the
-way and, for the threat you select, each step with its evidence and the
-Investigations that recorded it. **Block First** names the link on the most
-open threats.
+**Likelihood** depends on what someone needs to get started and how feasible
+each step is. Open access starts at Very likely, credentials at Likely,
+credentials with a second factor at Possible and an existing foothold at
+Unlikely. The least likely step can lower that starting level. Pion shows
+the most likely open route, preferring stronger evidence and then fewer steps
+when likelihood is equal. A better supported alternative appears in the details.
+
+| Likelihood | Low impact | Medium impact | High impact | Critical impact |
+| --- | --- | --- | --- | --- |
+| Very likely | Medium | High | Critical | Critical |
+| Likely | Medium | Medium | High | Critical |
+| Possible | Low | Medium | High | High |
+| Unlikely | Low | Low | Medium | Medium |
+
+**Confidence** tells you how well the evidence supports the route. A solid
+line means direct evidence verifies the step. A dashed line means agents
+inferred it from indirect evidence. A dotted line means an assumption remains.
+The least certain step sets the confidence for the route. **Needs Verification**
+counts open threats with an inferred or assumed step or an incomplete review.
+Older routes with missing ratings or access details show **Needs review**.
+Missing likelihood defaults to Possible. Older steps without access details
+can connect only to other steps and marks without those details. During
+review a route can disappear while the team updates the remaining steps.
+Only a recorded control can show a route as blocked.
+
+**Block First** estimates which single link would reduce risk most. Pion
+checks other routes and shows how many affected threats would close and how
+many would stay open. Each open threat contributes one point for Low risk,
+two for Medium, three for High or four for Critical. A mitigated threat
+contributes zero. The estimate includes any drop in risk on remaining routes.
 
 Click the link under **Block First** to see all affected threats, including
 those hidden by your filters. Pion highlights the link in the graph and
@@ -59,18 +84,12 @@ asset anywhere along the displayed path, or enter an Investigation title or
 reference. The list shows matching threats. The totals above it still cover
 all threats.
 
-A threat is **Open** while any way to the target is open, and **Assumed** when
-that way includes a link nobody has shown works yet. An agent records a
-**control** when it finds what stops a link, such as security keys enforced or
-reviews required, with the evidence that it is in place. A control waits for
-your approval like any other change. Once every way is blocked, the threat is
-**Mitigated**.
-
-Links between the same two assets join up across Investigations, so an
-Investigation can block a link that another one found. To check that a control
-still holds, open a new Investigation and ask for it. If that Investigation
-finds evidence that the link works again, the block is lifted and the threat
-reopens. An agent only saying the link exists does not lift it.
+A threat stays **Open** while any recorded route remains open. Agents ask
+you to approve a **control** when they find evidence that a step is blocked.
+An approved control applies across Investigations. Once every route is
+blocked, the threat is **Mitigated**. To check whether a control still holds,
+ask the team to review it. Only direct evidence collected after the control
+and recorded as verified can lift the block.
 
 ## Temporary access for troubleshooting
 

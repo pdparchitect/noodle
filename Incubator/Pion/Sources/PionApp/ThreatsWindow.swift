@@ -69,6 +69,15 @@ struct ThreatsView: View {
             summary(threatModel)
                 .padding([.horizontal, .top], 20)
                 .padding(.bottom, 12)
+            let records = threatModel.accessReview
+            if !records.isEmpty {
+                let count = records.count == 1 ? "1 record" : "\(records.count) records"
+                Label("Access needs review · \(count) · Routes may be incomplete", systemImage: "clock")
+                    .font(.callout).foregroundStyle(.orange)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20).padding(.bottom, 10)
+                    .help(records.joined(separator: ", "))
+            }
             Divider()
             if shown.isEmpty {
                 empty(threatModel)
@@ -121,11 +130,11 @@ struct ThreatsView: View {
         return HStack(spacing: 0) {
             stat("Open Threats", "\(open.count)")
             Divider().frame(height: 36)
-            stat("High or Critical", "\(open.filter { $0.impact >= .high }.count)")
+            stat("High or Critical Risk", "\(open.filter { $0.risk >= .high }.count)")
             Divider().frame(height: 36)
             stat("Mitigated", "\(threatModel.threats.count - open.count)")
             Divider().frame(height: 36)
-            stat("Assumed Links", "\(threatModel.connections.filter { !$0.isVerified }.count) of \(threatModel.connections.count)")
+            stat("Needs Verification", "\(open.filter { !$0.isVerified }.count)")
             Divider().frame(height: 36)
             if let key {
                 let link = "\(name(key.connection.from, threatModel)) → \(name(key.connection.to, threatModel))"
@@ -135,7 +144,7 @@ struct ThreatsView: View {
                     focusedID = focused ? nil : key.connection.id
                 } label: {
                     HStack {
-                        stat("Block First · on \(key.threats) of \(open.count)", link, wide: true)
+                        stat("Block First · \(key.threats) closed · \(key.remaining) rerouted · −\(key.reduction) pts", link, wide: true)
                         Image(systemName: focused ? "xmark.circle.fill" : "chevron.right")
                             .padding(.trailing, 16)
                     }
@@ -144,9 +153,9 @@ struct ThreatsView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(focused ? "Back to Threats" : "Show threats affected by \(link)")
-                .help(focused ? "Back to Threats" : "Show threats affected by \(link)")
+                .help(focused ? "Back to Threats" : "\(link)\nOf the affected threats, \(key.threats) would close and \(key.remaining) would stay open by another route. Estimated reduction of \(key.reduction) risk points on a scale of 1 to 4 per open threat.")
             } else {
-                stat("Block First", "Nothing open", wide: true)
+                stat("Block First", open.isEmpty ? "Nothing open" : "No single link reduces risk", wide: true)
             }
         }
         .padding(.vertical, 12)
@@ -159,11 +168,11 @@ struct ThreatsView: View {
             Text(value).font(.title2.weight(.semibold)).monospacedDigit()
                 .lineLimit(1).truncationMode(.middle)
         }
-        .frame(minWidth: wide ? 0 : 110, maxWidth: wide ? .infinity : 170, alignment: .leading)
+        .frame(minWidth: wide ? 240 : 110, maxWidth: wide ? .infinity : 170, alignment: .leading)
         .padding(.horizontal, 16)
     }
 
-    private func name(_ id: String, _ threatModel: ThreatModel) -> String { threatModel.nodes[id]?.name ?? id }
+    private func name(_ id: String, _ threatModel: ThreatModel) -> String { threatModel.nodes[id]?.displayName ?? id }
 
     @ViewBuilder
     private func empty(_ threatModel: ThreatModel) -> some View {
@@ -179,28 +188,28 @@ struct ThreatsView: View {
             } else if threatModel.connections.isEmpty {
                 ContentUnavailableView("No Links", systemImage: "arrow.right")
             } else {
-                ContentUnavailableView("No Threats", systemImage: "checkmark.shield")
+                ContentUnavailableView("No Matching Routes", systemImage: "point.3.connected.trianglepath.dotted")
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
-/// A threat in the list: its impact, where it starts and what it reaches, and how far it is from being closed.
+/// A threat in the list: its risk, where it starts and what it reaches, and how far it is from being closed.
 private struct ThreatRow: View {
     let threat: ThreatModel.Threat
 
     var body: some View {
         HStack(spacing: 8) {
-            SeverityGlyph(severity: threat.impact, closed: !threat.isOpen)
+            SeverityGlyph(severity: threat.risk, closed: !threat.isOpen)
             VStack(alignment: .leading, spacing: 1) {
-                Text("\(threat.entry.name) → \(threat.target.name)").lineLimit(2)
+                Text("\(threat.entry.displayName) → \(threat.target.displayName)").lineLimit(2)
                     .foregroundStyle(threat.isOpen ? .primary : .secondary)
                 Text(line).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 4)
             if threat.isOpen {
-                Tag(text: threat.isVerified ? "Open" : "Assumed", color: threat.isVerified ? .red : .orange)
+                Tag(text: "Open", color: threat.risk == .critical ? .red : .secondary)
             } else {
                 Tag(text: "Mitigated", color: .green, symbol: "lock.shield")
             }
@@ -213,13 +222,13 @@ private struct ThreatRow: View {
         if !threat.isOpen, let control = threat.path.compactMap(\.blockingControl).first {
             return "\(steps) · blocked by \(control.control.id) in \(control.investigation.reference)"
         }
-        let assumed = threat.path.filter { !$0.isVerified }.count
-        return threat.exposure.phrase + " · " + (assumed == 0 ? "\(steps), all verified" : "\(steps), \(assumed) assumed")
+        let confidence = threat.needsReview ? "Needs review" : threat.confidence.title
+        return "\(confidence) · \(threat.exposure.phrase) · \(steps)"
     }
 }
 
 /// Every asset on a way from an entry point to a target, in columns from the entry points on the left to the targets on
-/// the right, with the links between them: solid when verified, dashed when assumed, grey and crossed when blocked. The
+/// the right, with the links between them: solid when verified, dashed when inferred, dotted when assumed, grey when blocked. The
 /// selected threat's path is drawn over the rest. It only shows; nothing here is chosen or moved.
 private struct ThreatGraph: View {
     let threatModel: ThreatModel
@@ -316,8 +325,12 @@ private struct ThreatGraph: View {
         let focused = connection.id == focus?.id
         let color: Color = focused ? .accentColor : connection.isBlocked ? .secondary : (highlightedIsOpen ? .red : .orange)
         let shading = Color(color).opacity(dimmed ? 0.18 : (emphasised ? 1 : 0.55))
-        let style = StrokeStyle(lineWidth: focused ? 5 : emphasised ? 3 : 1.5, lineCap: .round,
-                                dash: connection.isVerified && !connection.isBlocked ? [] : [6, 5])
+        let dash: [CGFloat] = switch connection.confidence {
+        case .verified: []
+        case .inferred: [7, 5]
+        case .assumed: [1, 5]
+        }
+        let style = StrokeStyle(lineWidth: focused ? 5 : emphasised ? 3 : 1.5, lineCap: .round, dash: connection.isBlocked ? [6, 5] : dash)
         context.stroke(path, with: .color(connection.isBlocked ? Color.secondary.opacity(dimmed ? 0.18 : 0.6) : shading), style: style)
 
         // The arrowhead, pointing along the last stretch.
@@ -362,10 +375,14 @@ private struct NodeCard: View {
                               lineWidth: node.impact != nil || node.isEntryPoint ? 1.5 : 1)
         }
         .opacity(dimmed ? 0.4 : 1)
-        .help(node.name)
+        .help(node.displayName)
     }
 
     private var caption: String {
+        if let access = node.access {
+            if let impact = node.impact { return "\(access.rawValue.capitalized) · \(impact.title)" }
+            return access.rawValue.capitalized + (node.isEntryPoint ? " · Entry" : "")
+        }
         if node.isEntryPoint { return "Entry point" }
         if let impact = node.impact { return "\(impact.title) impact" }
         return node.kind.title
@@ -393,10 +410,23 @@ private struct ThreatChain: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text("\(threat.entry.name) → \(threat.target.name)").font(.headline)
+                    Text("\(threat.entry.displayName) → \(threat.target.displayName)").font(.headline)
                     Spacer()
-                    Text(threat.isOpen ? "Open: the shortest way still open" : "Mitigated: every way is blocked; the shortest is shown")
+                    Text(threat.isOpen ? "Open" : "Mitigated · All routes blocked")
                         .font(.caption).foregroundStyle(.secondary)
+                }
+                Text("\(threat.risk.title) risk · \(threat.impact.title) impact · \(threat.likelihood.title) likelihood · \(threat.needsReview ? "Needs review" : threat.confidence.title)")
+                    .font(.callout.weight(.medium))
+                if threat.needsReview {
+                    Label("Provisional risk · Access or step ratings need review", systemImage: "clock")
+                        .font(.caption).foregroundStyle(.orange)
+                }
+                if let other = threat.strongestPath {
+                    DisclosureGroup("Better supported route · \(other.count) links") {
+                        ForEach(Array(other.enumerated()), id: \.element.id) { index, connection in
+                            step(index + 1, connection, threatModel)
+                        }
+                    }
                 }
                 if let entry = threat.entry.entry { marked("Entry point, \(threat.exposure.phrase.lowercased())", entry) }
                 if let target = threat.target.target { marked("\(threat.impact.title) target", target) }
@@ -423,15 +453,19 @@ private struct ThreatChain: View {
                 HStack(spacing: 6) {
                     Text("\(threatModel.nodes[connection.from]?.name ?? connection.from) → \(threatModel.nodes[connection.to]?.name ?? connection.to)")
                         .font(.callout.weight(.semibold))
-                    Tag(text: connection.isVerified ? "Verified" : "Assumed", color: connection.isVerified ? .blue : .orange)
+                    Tag(text: connection.latest.assessmentTitle, color: connection.isVerified ? .blue : .orange)
                     if connection.isBlocked { Tag(text: "Blocked", color: .green, symbol: "lock.shield") }
                 }
+                Text(connection.latest.accessSummary).font(.caption.weight(.medium))
                 if !connection.how.isEmpty { Text(connection.how).font(.callout).foregroundStyle(.secondary) }
-                ForEach(connection.appearances, id: \.link.id) { appearance in
+                if let assumptions = connection.latest.assumptions {
+                    Text("Assumptions: \(assumptions)").font(.callout).foregroundStyle(.orange).textSelection(.enabled)
+                }
+                ForEach(connection.appearances, id: \.self) { appearance in
                     source(appearance.investigation, appearance.link.id,
                            appearance.evidence.isEmpty ? "recorded, without evidence" : appearance.evidence.map { "\($0.id) \($0.source): \($0.result)" }.joined(separator: "; "))
                 }
-                ForEach(connection.controls, id: \.control.id) { record in
+                ForEach(connection.controls, id: \.self) { record in
                     let blocking = connection.blockingControl?.control.id == record.control.id
                         && connection.blockingControl?.investigation.id == record.investigation.id
                     HStack(alignment: .firstTextBaseline, spacing: 6) {

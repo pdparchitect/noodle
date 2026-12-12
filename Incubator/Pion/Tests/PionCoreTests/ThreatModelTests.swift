@@ -20,6 +20,123 @@ final class ThreatModelTests: XCTestCase {
         names.map { record.record(entity: $0.0, name: $0.1, detail: nil, by: agent, at: at).id }
     }
 
+    func testOldCitationAloneDoesNotVerifyAClaimOrReopenAControl() throws {
+        var record = CaseRecord()
+        let e = entities([(.service, "Portal"), (.service, "Orders")], in: &record, at: day(-5))
+        let evidence = record.record(evidenceFrom: "Portal", method: "report", result: "public", by: agent, at: day(-5))
+        let link = try record.record(link: e[0], to: e[1], how: "Needs an extra grant", evidence: [evidence.id], by: agent, at: day(-4))
+        try record.record(control: "Grant revoked", on: link.id, evidence: [evidence.id], by: agent, at: day(-3))
+        try record.record(link: e[0], to: e[1], how: "", evidence: [evidence.id], by: agent, at: day(-1))
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(record)) as? [String: Any])
+        var links = try XCTUnwrap(json["links"] as? [[String: Any]])
+        links[0]["confidence"] = nil
+        links[0]["verifiedAt"] = day(-1).timeIntervalSinceReferenceDate
+        json["links"] = links
+        let old = try JSONDecoder().decode(CaseRecord.self, from: JSONSerialization.data(withJSONObject: json))
+        let connection = try XCTUnwrap(ThreatModel(cases: [(investigation(1), old)]).connections.first)
+        XCTAssertFalse(connection.isVerified)
+        XCTAssertTrue(connection.isBlocked)
+        XCTAssertEqual(old.links.first?.evidence, [evidence.id])
+    }
+
+    func testVerificationMustBeStrictlyNewerThanControl() throws {
+        var record = CaseRecord()
+        let e = entities([(.service, "Portal"), (.service, "Orders")], in: &record, at: day(-1))
+        let observation = record.record(evidenceFrom: "Portal", method: "report", result: "read", by: agent, at: now)
+        let link = try record.record(link: e[0], to: e[1], how: "Access", evidence: [observation.id],
+                                     confidence: .verified, likelihood: .likely, by: agent, at: now)
+        try record.record(control: "Access revoked", on: link.id, evidence: [observation.id], by: agent, at: now)
+        XCTAssertTrue(try XCTUnwrap(ThreatModel(cases: [(investigation(1), record)]).connections.first).isBlocked)
+    }
+
+    func testReviewPreservesControlHistoryAndSeparatesCurrentCitations() throws {
+        var record = CaseRecord()
+        let e = entities([(.service, "Portal"), (.service, "Orders")], in: &record, at: day(-7))
+        let old = record.record(evidenceFrom: "Portal", method: "report", result: "public", by: agent, at: day(-6))
+        let link = try record.record(link: e[0], to: e[1], how: "Reads", evidence: [old.id], confidence: .verified,
+                                     likelihood: .likely, by: agent, at: day(-6))
+        try record.record(control: "Grant revoked", on: link.id, evidence: [old.id], by: agent, at: day(-5))
+        let inv = investigation(1)
+        func connection() throws -> ThreatModel.Connection {
+            try XCTUnwrap(ThreatModel(cases: [(inv, record)]).connections.first)
+        }
+        try record.record(link: e[0], to: e[1], how: "Reads", evidence: [old.id], confidence: .verified,
+                          likelihood: .likely, by: agent, at: day(-4))
+        XCTAssertTrue(try connection().isBlocked, "Reusing old evidence cannot lift an approved control")
+        let fresh = record.record(evidenceFrom: "Portal", method: "audit", result: "read succeeded", by: agent, at: day(-3))
+        try record.record(link: e[0], to: e[1], how: "Reads", evidence: [fresh.id], confidence: .inferred,
+                          likelihood: .likely, by: agent, at: day(-3))
+        XCTAssertTrue(try connection().isBlocked)
+        try record.record(link: e[0], to: e[1], how: "Reads", evidence: [fresh.id], confidence: .verified,
+                          likelihood: .likely, by: agent, at: day(-2))
+        XCTAssertFalse(try connection().isBlocked)
+        XCTAssertEqual(try connection().appearances.first?.evidence.map(\.id), [fresh.id])
+        XCTAssertEqual(record.links.first?.evidence, [old.id, fresh.id])
+        try record.record(link: e[0], to: e[1], how: "Needs a grant", evidence: [], confidence: .assumed,
+                          likelihood: .possible, assumptions: "Access still available", by: agent, at: day(-1))
+        XCTAssertFalse(try connection().isVerified)
+        XCTAssertFalse(try connection().isBlocked, "An assumption cannot reinstate a disproven control")
+        XCTAssertTrue(try connection().appearances[0].evidence.isEmpty)
+    }
+
+    func testBlockFirstCountsOnlyThreatsThatWouldClose() throws {
+        var record = CaseRecord()
+        let e = entities(["Start", "Branch", "End", "Only"].map { (.service, $0) }, in: &record, at: now)
+        for (a,b) in [(0,2),(0,1),(1,2),(0,3)] {
+            try record.record(link: e[a], to: e[b], how: "Feeds", evidence: [], by: agent, at: now)
+        }
+        try record.record(mark: e[0], entryPoint: true, exposure: .anyone, target: nil, why: "Public", by: agent, at: now)
+        for i in [2,3] {
+            try record.record(mark: e[i], entryPoint: nil, exposure: nil, target: i == 2 ? .critical : .high, why: "Lost orders", by: agent, at: now)
+        }
+        let model = ThreatModel(cases: [(investigation(1),record)])
+        XCTAssertEqual(model.keyConnections.first?.connection.to, "service:only")
+        XCTAssertEqual(model.keyConnections.first?.threats, 1)
+    }
+
+    func testLikelihoodMatrixAndEvidenceAreIndependent() throws {
+        let expected: [[Investigation.Severity]] = [
+            [.low, .low, .medium, .medium], [.low, .medium, .high, .high],
+            [.medium, .medium, .high, .critical], [.medium, .high, .critical, .critical]
+        ]
+        for (i, likelihood) in CaseRecord.Link.Likelihood.allCases.enumerated() {
+            XCTAssertEqual(Investigation.Severity.allCases.map { likelihood.risk(impact: $0) }, expected[i])
+        }
+        var record = CaseRecord()
+        let e = entities(["Portal", "Orders", "Account"].map { (.service, $0) }, in: &record, at: now)
+        let v = record.record(evidenceFrom: "Portal", method: "Report", result: "Available", by: agent, at: day(-1))
+        try record.record(mark: e[0], entryPoint: true, exposure: .anyone, target: nil, why: "Public", by: agent, at: now)
+        try record.record(mark: e[1], entryPoint: nil, exposure: nil, target: .critical, why: "Loss of orders", by: agent, at: now)
+        XCTAssertThrowsError(try record.record(link: e[0], to: e[1], how: "Conditional", evidence: [v.id],
+                                              confidence: .verified, likelihood: .possible, assumptions: "Grant", by: agent, at: now))
+        XCTAssertThrowsError(try record.record(link: e[0], to: e[1], how: "Access", evidence: [],
+                                              confidence: .verified, likelihood: .possible, by: agent, at: now))
+        try record.record(link: e[0], to: e[1], how: "Conditional", evidence: [v.id], confidence: .assumed,
+                          likelihood: .possible, assumptions: "Grant", by: agent, at: now)
+        let inv = investigation(1)
+        func threat() throws -> ThreatModel.Threat { try XCTUnwrap(ThreatModel(cases: [(inv,record)]).threats.first) }
+        XCTAssertEqual(try threat().risk, .high)
+        XCTAssertEqual(try threat().confidence, .assumed)
+        for (a,b) in [(0,2),(2,1)] {
+            try record.record(link: e[a], to: e[b], how: "Observed", evidence: [v.id], confidence: .verified,
+                              likelihood: .possible, by: agent, at: now)
+        }
+        XCTAssertEqual(try threat().path.count, 2, "The better supported path wins at equal likelihood")
+        XCTAssertEqual(try threat().confidence, .verified)
+        XCTAssertTrue(try threat().needsReview, "Older assessments lack access requirements even with evidence")
+        XCTAssertFalse(try threat().isVerified, "The individual steps were verified, their access match was not")
+        XCTAssertEqual(try threat().risk, .high)
+        try record.record(link: e[0], to: e[1], how: "Indirect", evidence: [v.id], confidence: .inferred,
+                          likelihood: .likely, by: agent, at: day(1))
+        XCTAssertEqual(try threat().risk, .critical)
+        XCTAssertEqual(try threat().confidence, .inferred)
+        XCTAssertEqual(try threat().strongestPath?.count, 2)
+        let key = try XCTUnwrap(ThreatModel(cases: [(inv,record)]).keyConnections.first)
+        XCTAssertEqual(key.threats, 0)
+        XCTAssertEqual(key.remaining, 1)
+        XCTAssertEqual(key.reduction, 1)
+    }
+
     func testALinkJoinsTwoEntitiesOfItsCaseAndRecordingItAgainAddsToIt() throws {
         var record = CaseRecord()
         let ids = entities([(.service, "GitHub"), (.service, "Atlantis")], in: &record, at: day(-5))
@@ -32,10 +149,10 @@ final class ThreatModelTests: XCTestCase {
         let assumed = try record.record(link: ids[0], to: ids[1], how: "A pull request comment runs apply", evidence: [], by: agent, at: day(-5))
         XCTAssertEqual(assumed.id, "L-1")
         XCTAssertNil(assumed.verifiedAt, "Without evidence it is assumed")
-        let verified = try record.record(link: "e-1", to: "e-2", how: "", evidence: [config.id], by: agent, at: day(-4))
+        let verified = try record.record(link: "e-1", to: "e-2", how: "", evidence: [config.id], confidence: .verified, likelihood: .likely, by: agent, at: day(-4))
         XCTAssertEqual(verified.id, "L-1", "The same two ends are the same link")
         XCTAssertEqual(verified.evidence, ["V-1"])
-        XCTAssertEqual(verified.verifiedAt, day(-4))
+        XCTAssertEqual(verified.verifiedAt, day(-5))
         XCTAssertEqual(verified.how, "A pull request comment runs apply")
 
         XCTAssertThrowsError(try record.record(control: "Reviews required", on: "L-1", evidence: [], by: agent, at: day(-3)),
@@ -110,7 +227,7 @@ final class ThreatModelTests: XCTestCase {
 
         // Evidence after the control that it works again reopens it.
         let sign = fourth.record(evidenceFrom: "Workspace", method: "login audit", result: "contractor signed in without 2SV", by: agent, at: day(-2))
-        _ = try fourth.record(link: d[0], to: d[1], how: "", evidence: [sign.id], by: agent, at: day(-2))
+        _ = try fourth.record(link: d[0], to: d[1], how: "", evidence: [sign.id], confidence: .verified, likelihood: .likely, by: agent, at: day(-2))
         model = ThreatModel(cases: [(inventory, first), (gcp, second), (hardening, third), (assumption, fourth)])
         XCTAssertTrue(try XCTUnwrap(model.threats.first).isOpen)
         XCTAssertNil(try XCTUnwrap(model.connections.first { $0.from == "identity:staff account" }).blockingControl)
@@ -253,7 +370,7 @@ final class ThreatModelTests: XCTestCase {
         _ = try record.record(mark: e[1], entryPoint: true, exposure: .credentialsAndMFA, target: nil, why: "Passkeys", by: agent, at: day(-2))
         _ = try record.record(mark: e[2], entryPoint: nil, exposure: nil, target: .high, why: "Runbooks", by: agent, at: day(-2))
         _ = try record.record(mark: e[3], entryPoint: nil, exposure: nil, target: .critical, why: "Production", by: agent, at: day(-2))
-        _ = try record.record(link: e[0], to: e[2], how: "Posts to it", evidence: [], by: agent, at: day(-2))
+        _ = try record.record(link: e[0], to: e[2], how: "Posts to it", evidence: [], confidence: .assumed, likelihood: .veryLikely, assumptions: "Posting enabled", by: agent, at: day(-2))
         _ = try record.record(link: e[1], to: e[3], how: "Signs in", evidence: [], by: agent, at: day(-2))
 
         let model = ThreatModel(cases: [(investigation(1), record)])
