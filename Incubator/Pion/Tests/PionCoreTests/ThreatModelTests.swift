@@ -80,6 +80,8 @@ final class ThreatModelTests: XCTestCase {
         XCTAssertFalse(threat.isVerified, "One link on the way is only assumed")
         XCTAssertEqual(threat.path.map(\.to), ["service:google workspace", "service:google cloud", "service:production postgres"])
         XCTAssertEqual(threat.impact, .critical)
+        XCTAssertEqual(model.shown(search: "workspace INV-0002").map(\.id), [threat.id])
+        XCTAssertTrue(model.shown(search: "Case 3").isEmpty)
 
         // A third Investigation blocks the sign-in with 2-step verification.
         let hardening = investigation(3, status: .closed)
@@ -91,6 +93,8 @@ final class ThreatModelTests: XCTestCase {
         model = ThreatModel(cases: [(inventory, first), (gcp, second), (hardening, third)])
         threat = try XCTUnwrap(model.threats.first)
         XCTAssertFalse(threat.isOpen, "Mitigated: the only way in is blocked")
+        XCTAssertTrue(model.shown(status: .open).isEmpty)
+        XCTAssertEqual(model.shown(status: .mitigated, search: "Case 3").map(\.id), [threat.id])
         let blocked = try XCTUnwrap(model.connections.first { $0.from == "identity:staff account" })
         XCTAssertTrue(blocked.isBlocked)
         XCTAssertEqual(blocked.appearances.map(\.investigation.number), [1, 3])
@@ -232,6 +236,11 @@ final class ThreatModelTests: XCTestCase {
 
         let model = ThreatModel(cases: [(investigation(1), record)])
         XCTAssertEqual(model.threats.map(\.id), ["other:public form→service:wiki", "service:sso portal→service:aws"])
+        XCTAssertEqual(model.shown(search: "   "), model.threats)
+        XCTAssertEqual(model.shown(search: "WIKI form").map(\.target.name), ["Wiki"])
+        XCTAssertTrue(model.shown(search: "Wiki portal").isEmpty)
+        XCTAssertEqual(model.shown(status: .open, minimumImpact: .critical).map(\.target.name), ["AWS"])
+        XCTAssertTrue(model.shown(minimumImpact: .critical, search: "form").isEmpty)
     }
 
     /// Recording an entity under a name close to one already in Assets is pointed at that name, so links join up.

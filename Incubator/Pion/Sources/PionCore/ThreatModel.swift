@@ -1,4 +1,5 @@
 import Foundation
+import NoodleCore
 
 /// The links every Investigation recorded, joined by the assets at their ends, and the threats they make: for each entry
 /// point and target the Investigations marked, whether any way from one to the other is still open. Nothing here is stored; it is worked out again
@@ -77,6 +78,8 @@ public struct ThreatModel: Sendable {
         public var isVerified: Bool { path.allSatisfy(\.isVerified) }
     }
 
+    public enum Status: String, Sendable { case all, open, mitigated }
+
     public let nodes: [String: Node]
     public let connections: [Connection]
     /// Open before mitigated, then by risk, the worst impact, the verified, and the shortest.
@@ -145,6 +148,31 @@ public struct ThreatModel: Sendable {
                 < ($1.isOpen ? 0 : 1, -$1.risk, impact($1), $1.isVerified ? 0 : 1, $1.path.count, $1.entry.name + "→" + $1.target.name)
         }
         columns = Self.columns(nodes: nodes, connections: connections, entries: Set(entries.map(\.id)), targets: Set(targets.map(\.id)))
+    }
+
+    /// Filters the ranked list by the assets and Investigations shown for each threat, keeping the full graph intact.
+    public func shown(status: Status = .all, minimumImpact: Investigation.Severity? = nil, search: String = "") -> [Threat] {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        return threats.filter { threat in
+            if status == .open && !threat.isOpen { return false }
+            if status == .mitigated && threat.isOpen { return false }
+            if let minimumImpact, threat.impact < minimumImpact { return false }
+            guard !query.isEmpty else { return true }
+
+            var fields = [threat.entry.name, threat.target.name]
+            func include(_ investigation: Investigation) {
+                fields.append(investigation.reference)
+                fields.append(investigation.title)
+            }
+            if let entry = threat.entry.entry { include(entry.investigation) }
+            if let target = threat.target.target { include(target.investigation) }
+            for link in threat.path {
+                if let node = nodes[link.to] { fields.append(node.name) }
+                for appearance in link.appearances { include(appearance.investigation) }
+                for control in link.controls { include(control.investigation) }
+            }
+            return SearchQuery.matches(query, fields)
+        }
     }
 
     /// The links on the most open threats' paths: blocking one of these cuts the most ways in. Most first.

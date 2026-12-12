@@ -34,11 +34,15 @@ struct ThreatsView: View {
 
     let model: PionModel
     let openConversation: (UUID) -> Void
+    @AppStorage("threatsStatus") private var status = ThreatModel.Status.all
+    @AppStorage("threatsMinimumImpact") private var minimumImpact = ""
+    @State private var search = ""
     @State private var selection: String?
 
     var body: some View {
         let threatModel = model.threatModel
-        let selected = threatModel.threats.first { $0.id == selection }
+        let shown = threatModel.shown(status: status, minimumImpact: Investigation.Severity(rawValue: minimumImpact), search: search)
+        let selected = shown.first { $0.id == selection }
         VStack(spacing: 0) {
             summary(threatModel)
                 .padding([.horizontal, .top], 20)
@@ -46,14 +50,18 @@ struct ThreatsView: View {
             Divider()
             if threatModel.threats.isEmpty {
                 empty(threatModel)
+            } else if shown.isEmpty {
+                if search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    ContentUnavailableView("No Matching Threats", systemImage: "line.3.horizontal.decrease.circle")
+                } else {
+                    ContentUnavailableView.search(text: search)
+                }
             } else {
                 HStack(spacing: 0) {
                     List(selection: $selection) {
-                        ForEach(threatModel.threats) { threat in ThreatRow(threat: threat).tag(threat.id) }
+                        ForEach(shown) { threat in ThreatRow(threat: threat).tag(threat.id) }
                     }
                     .frame(width: 340)
-                    // The worst threat still open is the one to look at first.
-                    .onAppear { if selection == nil { selection = threatModel.threats.first?.id } }
                     Divider()
                     VStack(spacing: 0) {
                         ThreatGraph(threatModel: threatModel, highlighted: selected)
@@ -71,12 +79,25 @@ struct ThreatsView: View {
             }
         }
         .frame(minWidth: 1000, minHeight: 640)
-        .navigationSubtitle(subtitle(threatModel))
-    }
-
-    private func subtitle(_ threatModel: ThreatModel) -> String {
-        let open = threatModel.threats.filter(\.isOpen).count
-        return open == 1 ? "1 open threat" : "\(open) open threats"
+        .onChange(of: shown.map(\.id), initial: true) {
+            if selected == nil { selection = shown.first?.id }
+        }
+        .navigationSubtitle(shown.count == 1 ? "1 threat" : "\(shown.count) threats")
+        .searchable(text: $search, placement: .toolbar, prompt: "Search")
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Picker("Status", selection: $status) {
+                    Text("All Threats").tag(ThreatModel.Status.all)
+                    Divider()
+                    Text("Open").tag(ThreatModel.Status.open)
+                    Text("Mitigated").tag(ThreatModel.Status.mitigated)
+                }
+                .pickerStyle(.menu)
+                .padding(.horizontal, 6)
+                .help("Status")
+            }
+            MinimumSeverityPicker(title: "Impact", selection: $minimumImpact)
+        }
     }
 
     private func summary(_ threatModel: ThreatModel) -> some View {

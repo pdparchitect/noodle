@@ -48,6 +48,11 @@ way and, for the threat you select, each step with its evidence and the
 Investigations that recorded it. **Block First** names the link on the most
 open threats.
 
+Use the toolbar to filter threats by status and minimum impact. Search for an
+asset anywhere along the displayed path, or enter an Investigation title or
+reference. The list shows matching threats. The totals above it still cover
+all threats.
+
 A threat is **Open** while any way to the target is open, and **Assumed** when
 that way includes a link nobody has shown works yet. An agent records a
 **control** when it finds what stops a link, such as security keys enforced or

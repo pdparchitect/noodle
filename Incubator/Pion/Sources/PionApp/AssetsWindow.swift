@@ -168,17 +168,7 @@ struct AssetsView: View {
             .padding(.horizontal, 6)
             .help("Investigations")
         }
-        ToolbarItem(placement: .primaryAction) {
-            Picker("Severity", selection: $minimumSeverity) {
-                Text("Any Severity").tag("")
-                Divider()
-                ForEach([Investigation.Severity.medium, .high]) { Text("\($0.title) or Above").tag($0.rawValue) }
-                Text(Investigation.Severity.critical.title).tag(Investigation.Severity.critical.rawValue)
-            }
-            .pickerStyle(.menu)
-            .padding(.horizontal, 6)
-            .help("Severity")
-        }
+        MinimumSeverityPicker(title: "Severity", selection: $minimumSeverity)
         ToolbarItem(placement: .primaryAction) {
             Picker("Seen", selection: $seenWithin) {
                 Text("Any Time").tag(0)
@@ -197,6 +187,25 @@ struct AssetsView: View {
             .pickerStyle(.menu)
             .padding(.horizontal, 6)
             .help("Sort By")
+        }
+    }
+}
+
+struct MinimumSeverityPicker: ToolbarContent {
+    let title: String
+    @Binding var selection: String
+
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            Picker(title, selection: $selection) {
+                Text("Any \(title)").tag("")
+                Divider()
+                ForEach([Investigation.Severity.medium, .high]) { Text("\($0.title) or Above").tag($0.rawValue) }
+                Text(Investigation.Severity.critical.title).tag(Investigation.Severity.critical.rawValue)
+            }
+            .pickerStyle(.menu)
+            .padding(.horizontal, 6)
+            .help(title)
         }
     }
 }

@@ -137,6 +137,7 @@ files, and the microphone (⌘⇧D) turns what you say into text to read over be
 - **Threats** in **Window → Threats**: every way an attacker could get from where they start to
   what you cannot afford to lose, worked out from the links all investigations recorded, open
   until a control blocks every way, with a graph of the assets on the way and each step's evidence.
+  Filter by status and impact, or search by asset name, Investigation title or reference.
 - **Groups** of agents for the work between incidents.
 - **Tasks** waiting on you in the sidebar, with search and follow-up in **Window → Tasks**.
 - **Linux computers and SSH connections**, built into Pion: open them from the sidebar
