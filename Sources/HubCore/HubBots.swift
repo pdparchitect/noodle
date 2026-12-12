@@ -749,6 +749,17 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         try setArchived(archived, id: id, for: user)
     }
 
+    /// Deletes a bot, with its workspace and conversations, or a group and its messages, as whoever keeps the Hub does it
+    /// in Settings, for its owner.
+    public func delete(id: UUID) async throws {
+        if let agent = try repository.loadAgents().first(where: { $0.id == id }) { return try await adminDelete(agent) }
+        guard let owner = try everyGroup().first(where: { $0.conversation.id == id })?.owner,
+              let user = access.users.first(where: { $0.id == owner }) else {
+            throw LinkError("There is no such bot or group.")
+        }
+        try deleteGroup(id, for: user, byAdmin: true)
+    }
+
     /// Every group on the Hub that devices see, and whose it is, for Settings.
     public func everyGroup() throws -> [(conversation: BotConversation, owner: UUID?)] {
         let agents = try repository.loadAgents()

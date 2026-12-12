@@ -11,6 +11,7 @@
 - Tasks show an agent's Markdown as plain text.
 - With a lead, an agent named by its full name without the @, as picking it after typing @ writes it, hears your message with the lead too, and the other agents now wait five seconds rather than three.
 - An agent running in Claude Code adds no Claude attribution to its commits or pull requests: no Co-Authored-By line, pull request text or session link.
+- An archived agent's or group's picture in Settings stays gray but now opens its profile, with Unarchive and Delete, which asks first.
 
 ### Fixed
 

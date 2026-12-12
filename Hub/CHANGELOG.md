@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- An archived bot's or group's picture in Settings now opens its profile, with Unarchive and Delete, which asks first.
+
 ### Fixed
 
 - Bots get a reminder to reread changed tool instructions even when the skill description stays the same.

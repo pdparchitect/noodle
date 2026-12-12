@@ -19,6 +19,7 @@ All notable changes to Noodle are documented here, following
 - Tasks and approvals show a bot's Markdown as plain text, on the Mac and the iPhone.
 - In a group with a lead, a bot named by its full name without the @, as picking it after typing @ writes it, hears your message with the lead too, and the other bots now wait five seconds rather than three.
 - A bot running in Claude Code adds no Claude attribution to its commits or pull requests: no Co-Authored-By line, pull request text or session link.
+- An archived bot's or group's picture in Settings stays gray but now opens its profile, with Unarchive and Delete, which asks first; there is no need to bring it back just to delete it.
 
 ### Fixed
 
