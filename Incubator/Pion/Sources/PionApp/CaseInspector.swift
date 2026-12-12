@@ -134,8 +134,8 @@ struct EvidenceRow: View {
                 Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
                     .rotationEffect(.degrees(expanded ? 90 : 0)).frame(width: 12)
                 VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text(evidence.id).font(.caption.monospaced()).foregroundStyle(.secondary)
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(evidence.id).font(.caption.monospaced()).foregroundStyle(.secondary).fixedSize()
                         Text(evidence.source).font(.callout.weight(.medium))
                     }
                     Text(evidence.result).font(.callout).foregroundStyle(.secondary).lineLimit(expanded ? nil : 2)
@@ -182,8 +182,8 @@ private struct LinkRow: View {
     var body: some View {
         let names = Dictionary(record.entities.map { ($0.id, $0.name) }) { first, _ in first }
         VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 6) {
-                Text(link.id).font(.caption.monospaced()).foregroundStyle(.secondary)
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(link.id).font(.caption.monospaced()).foregroundStyle(.secondary).fixedSize()
                 Text("\(names[link.from] ?? link.from)  →  \(names[link.to] ?? link.to)").font(.callout.monospaced())
                     .lineLimit(2).textSelection(.enabled)
             }
@@ -211,7 +211,7 @@ private struct EntityRow: View {
     let marks: [ThreatModel.MarkRecord]
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
             Image(systemName: entity.kind.symbol).foregroundStyle(.secondary).frame(width: 16)
             VStack(alignment: .leading, spacing: 1) {
                 Text(entity.name).font(.callout.monospaced()).textSelection(.enabled)

@@ -132,6 +132,7 @@ files, and the microphone (⌘⇧D) turns what you say into text to read over be
 - **A case record** beside each one: findings with the evidence they cite, evidence with the
   query that produced it, the entities involved, and the links between them: how one asset can
   reach another, and the controls that stop it.
+  Evidence IDs, link IDs and asset icons sit beside the first line of each item.
 - **An Audit Log** of every change to the case, only ever added to.
 - **Assets** in **Window → Assets**: every host, identity and service the investigations recorded,
   across all of them, ranked by the severity of the open investigations they are in, with the

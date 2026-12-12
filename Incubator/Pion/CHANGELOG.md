@@ -27,6 +27,7 @@
 
 ### Fixed
 
+- In the case record, evidence IDs, link IDs and asset icons stay aligned with the first line when text wraps.
 - Arrowheads in Threats follow the curve as it reaches each asset, including on steep links.
 - Assets and Threats keep services separate when they share only an IP address. Existing Investigations keep their addresses and links.
 - The Threats summary stays at the top of the window when a search or filter finds no matches.
