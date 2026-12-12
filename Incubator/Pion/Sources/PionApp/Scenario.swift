@@ -1,5 +1,7 @@
 #if PION_DEV_HOOKS
 import AppKit
+import BrowserBridge
+import BrowserEngine
 import ComputerBridge
 import ComputerEngine
 import NoodleCore
@@ -49,6 +51,8 @@ struct PionScenario: Decodable {
     }
 
     /// A web page's card as it shows without the network: its title, and a picture in the scenario's folder.
+    /// A browser in the real Browser views, never opening a page.
+    struct Browser: Decodable { let key: String; let name: String; var description: String?; var symbol: String?; let agents: [String] }
     struct LinkPreview: Decodable { let url: URL; var title: String?; var image: String? }
 
     struct Status: Decodable {
@@ -100,6 +104,8 @@ struct PionScenario: Decodable {
         var lead: String?
         var source: String?
         let opened: String
+        /// Identifiers of Library items, as catalogue.json lists them, attached as when the champion picks them.
+        var library: [String]?
         var `case`: Case?
     }
 
@@ -121,6 +127,10 @@ struct PionScenario: Decodable {
         var inspector: String?
         /// edit, new-investigation, new-group, new-agent, or none to dismiss.
         var sheet: String?
+        /// A window to open over the main one, such as assets or tasks; the shots after it show that window.
+        var opens: String?
+        /// light or dark: the Mac's appearance changing while Pion is open.
+        var appearance: String?
         struct Window: Decodable { let size: [Double] }
     }
 
@@ -154,6 +164,7 @@ struct PionScenario: Decodable {
     var settings: [String: Setting]?
     let agents: [Agent]
     var computers: [PionScenarioComputer]?
+    var browsers: [Browser]?
     var conversations: [Conversation]?
     var present: Present?
     var timeline: [Step]?
@@ -163,7 +174,7 @@ struct PionScenario: Decodable {
 
     var folder = URL(fileURLWithPath: "/")
     private enum CodingKeys: String, CodingKey {
-        case version, title, summary, clock, appearance, champion, settings, agents, computers, conversations, present, timeline, linkPreviews, film
+        case version, title, summary, clock, appearance, champion, settings, agents, computers, browsers, conversations, present, timeline, linkPreviews, film
     }
 
     static func load(from folder: URL) throws -> PionScenario {
@@ -199,9 +210,16 @@ struct PionScenario: Decodable {
             try require(!computer.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "\(computer.key) has no name.")
             try require(Set(computer.agents).isSubset(of: agentKeys), "\(computer.key) names an unknown agent.")
         }
+        let browserKeys = (browsers ?? []).map(\.key)
+        try require(Set(browserKeys).count == browserKeys.count, "Two browsers share a key.")
+        try require(Set(browserKeys).isDisjoint(with: conversationKeys.union(computerKeys)), "A browser shares a key with a conversation or computer.")
+        for browser in browsers ?? [] {
+            try require(!browser.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "\(browser.key) has no name.")
+            try require(Set(browser.agents).isSubset(of: agentKeys), "\(browser.key) names an unknown agent.")
+        }
         func selection(_ present: Present?) throws {
             if let key = present?.select {
-                try require(conversationKeys.contains(key) || computerKeys.contains(key), "Unknown selection \(key).")
+                try require(conversationKeys.contains(key) || computerKeys.contains(key) || browserKeys.contains(key), "Unknown selection \(key).")
             }
         }
         try selection(present)
@@ -217,6 +235,10 @@ struct PionScenario: Decodable {
             if let investigation = conversation.investigation {
                 try require(conversation.group != nil, "\(conversation.key): only a group is an Investigation.")
                 if let lead = investigation.lead { try author(lead, conversation.key) }
+                if let library = investigation.library, !library.isEmpty {
+                    let known = Set(try PionLibrary.bundled().items.map(\.id))
+                    for id in library { try require(known.contains(id), "\(conversation.key) names an unknown Library item \(id).") }
+                }
             }
         }
         for agent in agents {
@@ -270,15 +292,25 @@ struct PionScenario: Decodable {
 @MainActor final class ScenarioSession {
     static let bundleIdentifier = "com.pdparchitect.pion.scenarios"
     private(set) static var active: ScenarioSession?
+    /// Opens a window by its scene's ID, as the main window's openWindow does.
+    static var openWindow: ((String) -> Void)?
+    /// The window a step opened, which its shots show instead of the main one.
+    private var opened: String?
+    private var shotWindow: NSWindow? {
+        guard let opened else { return mainWindow }
+        return NSApp.windows.first { $0.isVisible && $0.identifier?.rawValue.hasPrefix(opened) == true } ?? mainWindow
+    }
 
     let scenario: PionScenario?
     let model: PionModel
     private(set) var computerStore: ComputerStore?
+    private(set) var browserHost: EmbeddedBrowserHost?
     let selection: String?
     weak var window: WindowState?
     private var agentIDs: [String: UUID] = [:]
     private var conversationIDs: [String: UUID] = [:]
     private var computerIDs: [String: UUID] = [:]
+    private var browserIDs: [String: UUID] = [:]
     /// Noodle's line protocol with scripts/scenario.sh.
     private let terminal = ScenarioTerminal()
     /// A capture run: scripts/scenario.sh photographs or records it, so the timeline plays as it would be watched.
@@ -358,7 +390,7 @@ struct PionScenario: Decodable {
         ScenarioClock.offset = clock.timeIntervalSinceNow
         model.scriptedChampion = scenario.champion ?? "Avery Lin"
         for (key, setting) in scenario.settings ?? [:] { UserDefaults.standard.set(setting.value, forKey: key) }
-        if scenario.appearance == "dark" { NSApp?.appearance = NSAppearance(named: .darkAqua) }
+        if let appearance = scenario.appearance { NSApp?.appearance = NSAppearance(named: appearance == "dark" ? .darkAqua : .aqua) }
         for agent in scenario.agents {
             let record = try model.createAgent(name: agent.name, description: agent.description, instructions: agent.backstory ?? "",
                                                provider: agent.harness.flatMap(HarnessProvider.init(rawValue:)), model: agent.model,
@@ -386,6 +418,22 @@ struct PionScenario: Decodable {
             try model.computers.reloadAssignments()
             computerStore = store
         }
+        if let browsers = scenario.browsers, !browsers.isEmpty {
+            let host = try EmbeddedBrowserHost(root: model.repository.rootURL.appendingPathComponent("Browsers", isDirectory: true))
+            var assignments = BrowserAssignments()
+            for browser in browsers {
+                let made = try host.library.create(name: browser.name, description: browser.description, symbol: browser.symbol ?? "globe",
+                                                   colour: browserIDs.count)
+                browserIDs[browser.key] = made.id
+                assignments.browsers.append(made.remote)
+                for key in browser.agents {
+                    if let id = agentIDs[key] { assignments.agents[id.uuidString, default: []].insert(made.id) }
+                }
+            }
+            try assignments.save(root: model.repository.rootURL)
+            try model.browsers.reloadAssignments()
+            browserHost = host
+        }
         let agents = try model.repository.loadAgents()
         for conversation in scenario.conversations ?? [] {
             let id: UUID
@@ -397,11 +445,15 @@ struct PionScenario: Decodable {
                 let number = record.number ?? 1
                 let lead = record.lead.flatMap { agentIDs[$0] }
                 let members = Set(group.members.compactMap { agentIDs[$0] }).union(lead.map { [$0] } ?? [])
+                // As PionModel.open attaches them: the items on the Investigation, their folders on its group.
+                let library = try PionLibrary.bundled()
+                let attached = try library.attach((record.library ?? []).compactMap { id in library.items.first { $0.id == id } })
                 id = try model.repository.createGroup(named: PionModel.groupName(number: number, title: record.title), publicDescription: record.objective,
-                                                      participantIDs: Array(members), existingAgents: agents, leadID: lead, now: opened).id
+                                                      participantIDs: Array(members), existingAgents: agents,
+                                                      folders: try PionLibrary.folders(working: [], attachments: attached), leadID: lead, now: opened).id
                 _ = try model.store.open(id: id, title: record.title, objective: record.objective ?? "",
                                          severity: record.severity, champion: model.champion,
-                                         source: record.source, number: number, now: opened)
+                                         source: record.source, libraryItems: attached, number: number, now: opened)
             } else if let group = conversation.group {
                 id = try model.repository.createGroup(named: group.name, publicDescription: group.description,
                                                       participantIDs: group.members.compactMap { agentIDs[$0] }, existingAgents: agents,
@@ -606,15 +658,19 @@ struct PionScenario: Decodable {
         for (key, setting) in step.settings ?? [:] { UserDefaults.standard.set(setting.value, forKey: key) }
         if let name = step.capture {
             model.refresh()
+            // An opened window takes the main one's place, so its shots frame as the main window's do.
+            if let shown = shotWindow, let main = mainWindow, shown !== main, shown.frame != main.frame {
+                shown.setFrame(main.frame, display: true)
+            }
             try await Task.sleep(for: .milliseconds(450))
-            await announce("SCENARIO SHOT \(name) id=\(mainWindow?.windowNumber ?? 0) rect=\(ScenarioCue.region(stage: filmStage, window: mainWindow) ?? "none") drawn=\(drawn(name)?.path ?? "none")")
+            await announce("SCENARIO SHOT \(name) id=\(shotWindow?.windowNumber ?? 0) rect=\(ScenarioCue.region(stage: filmStage, window: shotWindow) ?? "none") drawn=\(drawn(name)?.path ?? "none")")
         }
     }
 
     /// The window as Pion draws it, for when the screen cannot be photographed, as while it is locked.
     /// Window materials such as the sidebar's draw blank, so it is a check of layout, not a picture to show.
     private func drawn(_ name: String) -> URL? {
-        guard let view = mainWindow?.contentView?.superview ?? mainWindow?.contentView,
+        guard let view = shotWindow?.contentView?.superview ?? shotWindow?.contentView,
               let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
         view.cacheDisplay(in: view.bounds, to: bitmap)
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(name).png")
@@ -625,6 +681,7 @@ struct PionScenario: Decodable {
     private func apply(_ present: PionScenario.Present) {
         if let key = present.select {
             if let id = computerIDs[key] { window?.selectSidebarItem(.computer(id), in: model, fromKeyboard: false) }
+            else if let id = browserIDs[key] { window?.selectSidebarItem(.browser(id), in: model, fromKeyboard: false) }
             else if let id = conversationIDs[key] { window?.selectSidebarItem(.conversation(id), in: model, fromKeyboard: false) }
         }
         if let sheet = present.sheet, let window {
@@ -636,6 +693,11 @@ struct PionScenario: Decodable {
             case "close": if let investigation = model.investigation(model.selection) { window.sheet = .close(investigation) }
             default: window.sheet = nil
             }
+        }
+        if let appearance = present.appearance { NSApp?.appearance = NSAppearance(named: appearance == "dark" ? .darkAqua : .aqua) }
+        if let id = present.opens {
+            opened = id
+            Self.openWindow?(id)
         }
         if let inspector = present.inspector {
             window?.showsInspector = inspector != "hidden"

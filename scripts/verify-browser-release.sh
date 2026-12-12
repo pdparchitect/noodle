@@ -67,7 +67,7 @@ rpaths=subprocess.check_output(['otool','-l',str(app/'Contents/MacOS/NoodleBrows
 assert '@executable_path/../Frameworks' in rpaths
 assert '/artifacts/' not in rpaths and '/Toolchains/' not in rpaths
 
-resources=app/'Contents/Resources/NoodleBrowser_NoodleBrowser.bundle'
+resources=app/'Contents/Resources/NoodleBrowser_BrowserEngine.bundle'
 assert any((resources/path).is_file() for path in ('Resources/Inspect.js','Contents/Resources/Resources/Inspect.js'))
 assert any((resources/path).is_file() for path in ('Resources/PointerTarget.js','Contents/Resources/Resources/PointerTarget.js'))
 assert any((resources/path).is_file() for path in ('Resources/WebMCP.js','Contents/Resources/Resources/WebMCP.js'))

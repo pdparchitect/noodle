@@ -81,7 +81,8 @@ import Darwin
                 response.data = try capture.screenshot()
             case .stream:
                 if request.enabled == true {
-                    await capture.start(protectedDisplayIDs: request.protectedDisplayIDs ?? [])
+                    let wanted = request.width.flatMap { width in request.height.map { CGSize(width: width, height: $0) } }
+                    await capture.start(protectedDisplayIDs: request.protectedDisplayIDs ?? [], wanted: wanted)
                 } else {
                     resetInput()
                     let previews = Array(windowCaptures.values); windowCaptures.removeAll()
@@ -204,7 +205,7 @@ import Darwin
             }
         } else {
             if inputOwner != nil { resetInput() }
-            try controls?.post(input, bounds: capture.bounds)
+            try controls?.post(input, bounds: capture.bounds, display: capture.frameSize)
         }
     }
     func shutdown() {

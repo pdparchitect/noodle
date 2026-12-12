@@ -44,8 +44,9 @@ under a uniform `.icon` extension. They are bundled, never remotely fetched by t
 | datadog.icon (2026-10-06) | https://www.datadoghq.com/favicon.ico |
 | defender.icon (2026-11-18) | https://security.microsoft.com/favicon.ico |
 | dns.icon (2026-11-21) | https://dns.google/static/93dd5954/favicon.png (Google Public DNS) |
-| duo.icon (2026-11-25) | https://duo.com/images/favicon/favicon-192x192.png |
+| drata.icon (2026-12-08) | https://developers.drata.com/icons/icon-512x512.png |
 | dropbox.icon (2026-10-06) | https://cfl.dropboxstatic.com/static/metaserver/static/images/favicon.ico |
+| duo.icon (2026-11-25) | https://duo.com/images/favicon/favicon-192x192.png |
 | elastic.icon (2026-11-18) | https://www.elastic.co/apple-touch-icon.png |
 | elevenlabs.icon (2026-10-06) | https://elevenlabs.io/apple-icon.png |
 | entra.icon (2026-11-18) | https://www.microsoft.com/favicon.ico?v2 |
@@ -57,6 +58,7 @@ under a uniform `.icon` extension. They are bundled, never remotely fetched by t
 | fireflies.icon | https://fireflies.ai/favicon.ico |
 | gamma.icon (2026-10-06) | https://www.google.com/s2/favicons?domain=gamma.app&sz=128 |
 | github.icon (2026-11-18) | https://github.com/apple-touch-icon.png |
+| gitlab.icon (2026-12-08) | https://about.gitlab.com/images/ico/favicon-192x192.png |
 | gmail.icon (2026-09-16) | https://ssl.gstatic.com/ui/v1/icons/mail/rfr/gmail.ico |
 | google-calendar.icon (2026-09-16) | https://ssl.gstatic.com/calendar/images/dynamiclogo_2020q4/calendar_31_2x.png |
 | google-cloud.icon (2026-11-18) | https://cloud.google.com/_static/cloud/images/favicons/onecloud/apple-icon.png |
@@ -76,7 +78,9 @@ under a uniform `.icon` extension. They are bundled, never remotely fetched by t
 | inkbox.icon (2026-10-12) | https://inkbox.ai/static/favicons/logo-inkbox-icon.png |
 | intercom.icon (2026-10-06) | https://www.intercom.com/intercom-marketing-site/favicons/favicon-32x32.png |
 | jam.icon | https://framerusercontent.com/images/PJzGWvCk8HH9Ho4kUWVsQtYI.png |
+| jamf.icon (2026-12-08) | https://www.jamf.com/apple-touch-icon.png |
 | jotform.icon | https://cdn.jotfor.ms/assets/img/favicons/favicon-2021-light.png |
+| kandji.icon (2026-12-08) | https://www.iru.com/hubfs/assets/favicons/apple-touch-icon.png |
 | klaviyo.icon (2026-09-29) | https://www.klaviyo.com/icons/icon-144x144.png |
 | kling.icon (2026-10-11) | https://s16-kling.klingai.com/kos/s101/nlav112918/kling-homepage-aio/logo-180x180.png |
 | krea.icon (2026-10-18) | https://www.krea.ai/favicon/favicon-192.png |
@@ -91,11 +95,13 @@ under a uniform `.icon` extension. They are bundled, never remotely fetched by t
 | motherduck.icon (2026-10-06) | https://motherduck.com/apple-touch-icon.png |
 | neon.icon | https://neon.com/favicon.ico |
 | netlify.icon | https://www.netlify.com/favicon/favicon.ico |
-| nvd.icon (2026-11-18) | https://nvd.nist.gov/favicon.ico (48×48 frame, converted to PNG) NVD monogram redrawn in blue and teal at 512 px. |
 | notion.icon | https://www.notion.com/front-static/favicon.ico |
+| nvd.icon (2026-11-18) | https://nvd.nist.gov/favicon.ico (48×48 frame, converted to PNG) NVD monogram redrawn in blue and teal at 512 px. |
 | okta.icon (2026-11-18) | https://www.okta.com/apple-touch-icon.png |
+| onepassword.icon (2026-12-08) | https://1password.com/favicon/apple-touch-icon-v2.png |
 | otter.icon (2026-10-06) | https://otter.ai (apple-icon on its Webflow CDN) |
 | otx.icon (2026-11-18) | https://otx.alienvault.com/favicon.ico |
+| pagerduty.icon (2026-12-08) | https://www.pagerduty.com/favicon/prod/apple-touch-icon.png |
 | parallelai-search.icon | https://parallel.ai/favicon.ico?favicon.a0d6d5e9.ico |
 | parallelai-task.icon | https://parallel.ai/favicon.ico?favicon.a0d6d5e9.ico |
 | paypal.icon | https://www.paypalobjects.com/marketing/web/icons/monogram/pp64.png |
@@ -120,6 +126,7 @@ under a uniform `.icon` extension. They are bundled, never remotely fetched by t
 | sentinel.icon (2026-11-18) | https://azure.microsoft.com/favicon.ico?v2 |
 | sentinelone.icon (2026-11-18) | https://www.sentinelone.com/apple-touch-icon.png |
 | sentry.icon | https://sentry.io/favicon.ico Sentry mark and violet background redrawn at 512 px. |
+| servicenow.icon (2026-12-08) | https://support.servicenow.com/30b4dafb2b5d361026c4f6fdc891bf06.iix |
 | shodan.icon (2026-11-18) | https://www.shodan.io/static/img/apple-touch-icon-192.png |
 | socket.icon (2026-10-06) | https://socket.dev/apple-touch-icon.png |
 | sourcegraph.icon (2026-10-06) | https://sourcegraph.com (inline icon in its page) |
@@ -133,6 +140,7 @@ under a uniform `.icon` extension. They are bundled, never remotely fetched by t
 | todoist.icon | https://www.todoist.com/static/favicon.ico |
 | upstash.icon (2026-10-06) | https://upstash.com/icons/apple-touch-icon.png |
 | urlscan.icon (2026-11-18) | https://urlscan.io/favicon.ico |
+| vanta.icon (2026-12-08) | https://cdn.prod.website-files.com/64009032676f24f376f002fc/6a8611e0bb23845c59b54179_ilma-favicon.png |
 | vercel.icon (2026-11-25) | https://vercel.com/apple-touch-icon.png |
 | virustotal.icon (2026-11-18) | https://www.virustotal.com/gui/images/favicon.png |
 | webflow.icon | https://cdn.prod.website-files.com/686294e263eb7e215bd232f7/686d53ceda66a40cb6b6d546_favicon.png |

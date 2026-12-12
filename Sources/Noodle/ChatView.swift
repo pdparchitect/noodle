@@ -198,7 +198,13 @@ struct ChatView: View {
         .transaction { transaction in
             transaction.animation = nil
         }
+        // A bot named with @ shows in colour, and opens its profile.
+        .environment(\.mentionableAgents, store.participants(for: conversation))
         .environment(\.openURL, OpenURLAction { url in
+            if let mentioned = MessageMention.agent(in: url) {
+                profileAgent = store.participants(for: conversation).first { $0.id == mentioned }
+                return .handled
+            }
             guard let link = WebLinkPreview.previewed(url, enabled: WebLinkPreview.opensInPreview()) else { return .systemAction }
             screenCapturePreview.close()
             attachmentPreview.showLink(link, conversationID: id) { note, content, source, raw in

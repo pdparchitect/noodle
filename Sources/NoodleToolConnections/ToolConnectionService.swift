@@ -701,7 +701,7 @@ public actor ToolConnectionService {
             }
             // The connection's scheme goes first. Otherwise a bare token in Authorization is a bearer token, and
             // one that names its own scheme goes as it is.
-            let value = if let scheme = connection.tokenScheme { scheme + " " + token.value }
+            let value = if let scheme = connection.tokenScheme { scheme + (scheme.hasSuffix("=") ? "" : " ") + token.value }
                 else if header.caseInsensitiveCompare("Authorization") == .orderedSame && !token.value.contains(" ") { "Bearer " + token.value }
                 else { token.value }
             return .header(header, value)
@@ -710,7 +710,8 @@ public actor ToolConnectionService {
             guard var secret = try clients.load(connection.id), secret.endpoint == connection.endpoint,
                   secret.tokenEndpoint == exchange.tokenEndpoint else { throw ToolConnectionServiceError.signInRequired }
             if fresh || secret.accessToken == nil || (secret.expiresAt ?? .distantPast) < Date().addingTimeInterval(60) {
-                secret = try await oauth.clientToken(secret, scope: exchange.scope, parameters: exchange.parameters, requireExpiry: fresh)
+                secret = try await oauth.clientToken(secret, scope: exchange.scope, parameters: exchange.parameters,
+                                                     json: exchange.jsonBody == true, requireExpiry: fresh)
                 try checkActive(connection.id, epoch: epoch, deadline: deadline)
                 try clients.save(secret, id: connection.id)
             }

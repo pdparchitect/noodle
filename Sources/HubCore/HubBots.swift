@@ -2619,52 +2619,73 @@ extension HubBots {
         return summary(agent)
     }
 
-    /// Packs these bots, the Hub's own, into `folder` to move to another Hub or Server, and archives each here, marked as
-    /// moved, so none runs in two places. Brought back meanwhile, a bot stays.
-    public func moveOut(_ ids: [UUID], into folder: URL) throws -> [URL] {
-        var bundles: [URL] = [], owners: Set<UUID> = []
-        for agent in try repository.loadAgents() where ids.contains(agent.id) && access.host(ofBot: agent.id) == nil {
-            if running || watching { runtime.stop(agentID: agent.id) }
-            bundles.append(try repository.moveOut(agent.id, into: folder))
+    /// The groups that can move with the Hub's own bots, every bot in each one the Hub runs; with `person`, only theirs.
+    public func exportableGroups(of person: UUID? = nil) throws -> [BotConversation] {
+        let agents = try repository.loadAgents()
+        let movable = try botsRunHere().filter { $0.archivedAt == nil && (person == nil || access.owner(ofBot: $0.id) == person) }
+        return NoodleExport.groups(in: try repository.loadConversations().filter { owner(of: $0, among: agents) != nil },
+                                   movable: Set(movable.map(\.id)))
+    }
+
+    /// Packs these bots and groups, the Hub's own, with every bot in those groups, into one export in `folder` to move to
+    /// another Hub or Server, and archives them here, each bot marked as moved, so none runs in two places. Brought back
+    /// meanwhile, a bot stays.
+    public func moveOut(bots ids: [UUID], groups: [UUID], into folder: URL) throws -> URL {
+        let movable = Set(try botsRunHere().map(\.id))
+        let chosen = try exportableGroups().filter { groups.contains($0.id) }
+        guard chosen.count == Set(groups).count else { throw LinkError("A group in which a device runs a bot stays where it is.") }
+        let bots = ids.filter(movable.contains)
+        let moving = Set(bots + chosen.flatMap(\.participantIDs))
+        let agents = try repository.loadAgents().filter { moving.contains($0.id) }
+        if running || watching { for agent in agents { runtime.stop(agentID: agent.id) } }
+        let bundle = try repository.moveOut(bots: bots, groups: chosen.map(\.id), into: folder)
+        var owners: Set<UUID> = []
+        for agent in agents {
             noteAdmin("Exported", agent)
             if let owner = access.owner(ofBot: agent.id) { owners.insert(owner) }
         }
-        for owner in owners { onChange?(owner, .botsChanged) }
+        for owner in owners {
+            onChange?(owner, .botsChanged)
+            if !chosen.isEmpty { onChange?(owner, .groupsChanged) }
+        }
         onBotsEdited?()
-        return bundles
+        return bundle
     }
 
-    /// Takes a bot packed on another machine for someone, under its own ID, as if they had made it here. `configure`
-    /// puts it on a login and model their plan lends, and throws when it cannot; nothing of the bot is left then.
+    /// Takes bots and groups exported on another machine for someone, each under its own ID, as if they had made them
+    /// here. `configure` puts each bot on a login and model their plan lends, and throws when it cannot; nothing of the
+    /// export is left then.
     public func adminImport(_ bundle: URL, for user: HubUser,
-                            configure: (inout LinkBotDraft) throws -> Void = { _ in }) throws -> HubBotSummary {
-        let agent = try repository.importBot(from: bundle)
+                            configure: (inout LinkBotDraft) throws -> Void = { _ in }) throws -> (bots: [HubBotSummary], contents: NoodleExport.Contents) {
+        let contents = try repository.importExport(from: bundle)
         do {
-            if agent.archivedAt != nil { _ = try repository.setAgentArchived(false, agentID: agent.id) }
-            access.setOwner(user, ofBot: agent.id)
-            let before = try adminDraft(of: agent)
-            var draft = before
-            try configure(&draft)
-            if draft != before { _ = try update(agent.id, with: draft, for: user) }
+            for agent in contents.bots {
+                if agent.archivedAt != nil { _ = try repository.setAgentArchived(false, agentID: agent.id) }
+                access.setOwner(user, ofBot: agent.id)
+                let before = try adminDraft(of: agent)
+                var draft = before
+                try configure(&draft)
+                if draft != before { _ = try update(agent.id, with: draft, for: user) }
+            }
         } catch {
-            _ = try? remove(agent)
+            for agent in contents.bots { _ = try? remove(agent) }
+            for group in contents.groups { try? repository.deleteConversation(id: group.id) }
             throw error
         }
+        let saved = try repository.loadAgents().filter { agent in contents.bots.contains { $0.id == agent.id } }
         if running {
             try? messenger.start(agents: try repository.loadAgents())
             runtime.refresh(agents: try repository.loadAgents())
             applyTokenLimits()
-            if let saved = try repository.loadAgents().first(where: { $0.id == agent.id }) { runtime.start(agent: saved, repository: repository) }
+            for agent in saved { runtime.start(agent: agent, repository: repository) }
         }
         if toolBroker != nil { try? startTools() }
         if running { applets?.start(agents: (try? repository.loadAgents()) ?? []) }
         onChange?(user.id, .botsChanged)
+        if !contents.groups.isEmpty { onChange?(user.id, .groupsChanged) }
         onBotsEdited?()
-        guard let saved = try repository.loadAgents().first(where: { $0.id == agent.id }) else {
-            throw LinkError("The bot was imported but could not be read back.")
-        }
-        noteAdmin("Imported", saved)
-        return summary(saved)
+        for agent in saved { noteAdmin("Imported", agent) }
+        return (saved.map(summary), NoodleExport.Contents(bots: saved, groups: contents.groups))
     }
 
     /// Saves a bot's settings, as its owner would in the apps; it starts again with them.

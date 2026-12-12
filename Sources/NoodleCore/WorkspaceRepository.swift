@@ -2171,7 +2171,7 @@ public struct WorkspaceRepository: Sendable {
         return value.isEmpty ? nil : value
     }
 
-    private func write<Value: Encodable>(_ value: Value, to url: URL) throws {
+    func write<Value: Encodable>(_ value: Value, to url: URL) throws {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]

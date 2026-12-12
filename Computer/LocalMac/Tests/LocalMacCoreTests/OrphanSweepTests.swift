@@ -11,6 +11,13 @@ final class OrphanSweepTests: XCTestCase {
         XCTAssertEqual(sweep.expired(signedIn: [a], attached: [], now: start + 299), [])
         XCTAssertEqual(sweep.expired(signedIn: [a], attached: [], now: start + 300), [a])
     }
+    /// A lent account may also be signed in by its person, with Fast User Switching; that login is never theirs to end.
+    func testOnlyAccountsNoodleComputerMadeAreSignedOut() {
+        let made = LocalMacAccount(computerID: UUID(), ownerUID: 501, uid: 502, directoryID: UUID(), display: .init())
+        let lent = LocalMacAccount(computerID: UUID(), ownerUID: 501, uid: 503, directoryID: UUID(), display: .init(),
+                                   existing: .init(name: "client", home: "/Users/client"))
+        XCTAssertEqual(LocalMacOrphanSweep.signsOut([made, lent]).map(\.computerID), [made.computerID])
+    }
     func testAttachedDesktopIsNeverAnOrphan() {
         var sweep = LocalMacOrphanSweep(grace: 0)
         XCTAssertEqual(sweep.expired(signedIn: [a, b], attached: [a], now: start), [b])
