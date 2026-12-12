@@ -91,7 +91,6 @@ struct TranscriptScrollView<Content: View>: View {
     /// Changes only when that distance is crossed, not for every scrolled pixel.
     @State private var farFromEnd: Bool
     @State private var isNarrow = false
-    @Environment(\.colorScheme) private var colorScheme
 
     init(initialViewport: TranscriptViewport, lastMessageID: UUID?, lastMessageIsFromUser: Bool,
          bottomOverlayHeight: CGFloat, saveViewport: @escaping (TranscriptViewport) -> Void,
