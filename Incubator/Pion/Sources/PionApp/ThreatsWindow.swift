@@ -48,14 +48,8 @@ struct ThreatsView: View {
                 .padding([.horizontal, .top], 20)
                 .padding(.bottom, 12)
             Divider()
-            if threatModel.threats.isEmpty {
+            if shown.isEmpty {
                 empty(threatModel)
-            } else if shown.isEmpty {
-                if search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    ContentUnavailableView("No Matching Threats", systemImage: "line.3.horizontal.decrease.circle")
-                } else {
-                    ContentUnavailableView.search(text: search)
-                }
             } else {
                 HStack(spacing: 0) {
                     List(selection: $selection) {
@@ -134,7 +128,13 @@ struct ThreatsView: View {
     @ViewBuilder
     private func empty(_ threatModel: ThreatModel) -> some View {
         Group {
-            if !threatModel.nodes.values.contains(where: \.isEntryPoint) || !threatModel.nodes.values.contains(where: { $0.impact != nil }) {
+            if !threatModel.threats.isEmpty {
+                if search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    ContentUnavailableView("No Matching Threats", systemImage: "line.3.horizontal.decrease.circle")
+                } else {
+                    ContentUnavailableView.search(text: search)
+                }
+            } else if !threatModel.nodes.values.contains(where: \.isEntryPoint) || !threatModel.nodes.values.contains(where: { $0.impact != nil }) {
                 ContentUnavailableView("No Entry Points or Targets", systemImage: "point.3.connected.trianglepath.dotted")
             } else if threatModel.connections.isEmpty {
                 ContentUnavailableView("No Links", systemImage: "arrow.right")
