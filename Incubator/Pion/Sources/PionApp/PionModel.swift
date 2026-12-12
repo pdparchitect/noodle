@@ -1100,6 +1100,25 @@ import UniformTypeIdentifiers
 
     // MARK: Conversations
 
+    func accessReviewProblem(_ review: ThreatModel.AccessReview) -> String? {
+        guard let investigation = investigation(review.id), let group = conversation(review.id) else {
+            return "This investigation is unavailable."
+        }
+        if investigation.isClosed { return "\(investigation.reference) is closed." }
+        if let reason = composerUnavailableReason(for: group) { return reason }
+        guard threatModel.reviewRequests.contains(where: { $0.id == review.id && $0.recordIDs == review.recordIDs }) else {
+            return "The records needing review have changed. Reopen Access Review to refresh the message."
+        }
+        return nil
+    }
+
+    func sendAccessReview(_ text: String, to review: ThreatModel.AccessReview) throws {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw CaseError("Enter a message.") }
+        reloadPion()
+        if let reason = accessReviewProblem(review) { throw CaseError(reason) }
+        try send(text, in: review.id)
+    }
+
     /// `waking` false leaves the members asleep, for a message they have nothing to answer, such as a closing.
     func send(_ text: String, in id: UUID, waking: Bool = true) throws {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)

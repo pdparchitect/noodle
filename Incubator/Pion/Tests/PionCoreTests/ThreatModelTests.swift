@@ -20,6 +20,25 @@ final class ThreatModelTests: XCTestCase {
         names.map { record.record(entity: $0.0, name: $0.1, detail: nil, by: agent, at: at).id }
     }
 
+    func testAccessReviewAddressesOnlyTheInvestigationThatOwnsEachRecord() throws {
+        var first = CaseRecord(), second = CaseRecord()
+        let a = entities([(.service, "Orders"), (.service, "Portal")], in: &first, at: now)
+        let b = entities([(.service, "Portal"), (.service, "Orders")], in: &second, at: now)
+        try first.record(link: a[1], to: a[0], how: "Old", evidence: [], by: agent, at: day(-2))
+        try second.record(link: b[0], to: b[1], how: "New", evidence: [], by: agent, at: now)
+        try first.record(mark: a[0], entryPoint: true, exposure: .credentials, target: .medium, why: "Private", by: agent, at: now)
+        try second.record(mark: b[0], entryPoint: true, exposure: .anyone, target: nil, why: "Private", by: agent, at: now)
+        let one = investigation(1), two = investigation(2)
+        let model = ThreatModel(cases: [(two, second), (one, first)])
+        XCTAssertEqual(model.accessReview, ["INV-0001 M-1", "INV-0002 L-1", "INV-0002 M-1"])
+        XCTAssertEqual(model.reviewRequests.map(\.id), [one.id, two.id])
+        let request = try XCTUnwrap(model.reviewRequests.first)
+        XCTAssertEqual(request.recordIDs, ["M-1"])
+        XCTAssertTrue(request.message.contains("INV-0001") && request.message.contains("M-1"))
+        XCTAssertFalse(request.message.contains("L-1") || request.message.contains("Private"))
+        XCTAssertTrue(try XCTUnwrap(model.reviewRequests.last).message.contains("L-1"))
+    }
+
     func testOldCitationAloneDoesNotVerifyAClaimOrReopenAControl() throws {
         var record = CaseRecord()
         let e = entities([(.service, "Portal"), (.service, "Orders")], in: &record, at: day(-5))

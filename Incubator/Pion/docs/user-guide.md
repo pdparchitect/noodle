@@ -77,6 +77,12 @@ can connect only to other steps and marks without those details. During
 review a route can disappear while the team updates the remaining steps.
 Only a recorded control can show a route as blocked.
 
+Click **Access needs review** to ask the team about missing details. The
+message includes the record IDs for the selected Investigation. You can edit
+or replace it before clicking **Send**. If more than one Investigation needs
+review, switch between them to edit separate drafts. **Send** posts only to
+the selected Investigation. **Cancel** closes the window without sending.
+
 **Block First** estimates which single link would reduce risk most. Pion
 checks other routes and shows how many affected threats would close and how
 many would stay open. Each open threat contributes one point for Low risk,

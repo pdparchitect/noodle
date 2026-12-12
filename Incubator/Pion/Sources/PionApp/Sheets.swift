@@ -97,6 +97,56 @@ private struct SheetNoteEditor: View {
     }
 }
 
+/// Keep the destinations stable while the team updates the case records.
+struct AccessReviewSheet: View {
+    let model: PionModel
+    @State private var requests: [ThreatModel.AccessReview]
+    @State private var selected = 0
+    @State private var drafts: [UUID: String] = [:]
+    @State private var error: String?
+    @Environment(\.dismiss) private var dismiss
+
+    init(model: PionModel, first: ThreatModel.AccessReview) {
+        self.model = model
+        _requests = State(initialValue: [first] + model.threatModel.reviewRequests.filter { $0.id != first.id })
+    }
+
+    var body: some View {
+        let request = requests[selected]
+        let message = Binding(get: { drafts[request.id] ?? request.message }, set: { drafts[request.id] = $0 })
+        let problem = model.accessReviewProblem(request)
+        let canSend = problem == nil && !message.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        VStack(spacing: 0) {
+            SheetHeader(heading: "Access Review", title: "Send", enabled: canSend) {
+                do {
+                    try model.sendAccessReview(message.wrappedValue, to: request)
+                    dismiss()
+                } catch { self.error = error.localizedDescription }
+            }
+            Divider()
+            VStack(alignment: .leading, spacing: 16) {
+                if requests.count == 1 {
+                    Text("\(request.investigation.reference) · \(request.investigation.title)").font(.headline)
+                } else {
+                    Picker("Investigation", selection: $selected) {
+                        ForEach(requests.indices, id: \.self) { index in
+                            let investigation = requests[index].investigation
+                            Text("\(investigation.reference) · \(investigation.title)").tag(index)
+                        }
+                    }
+                    .onChange(of: selected) { error = nil }
+                }
+                SheetNoteEditor(title: "Message", prompt: "Write a message…", text: message)
+                    .id(request.id)
+                if let problem = problem ?? error { Text(problem).foregroundStyle(.red) }
+            }
+            .padding(20)
+        }
+        .frame(width: 500)
+        .noodleSheetSizing()
+    }
+}
+
 struct NewInvestigationSheet: View {
     let model: PionModel
     let investigation: Investigation?

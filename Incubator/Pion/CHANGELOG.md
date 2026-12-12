@@ -4,6 +4,7 @@
 
 ### Added
 
+- Click Access needs review in Threats to edit a suggested message and send it to the investigation that recorded the missing access details.
 - Threats matches the access each step grants to the access the next step requires. Leads can rate the impact of reading, changing or administering the same asset separately. Older routes are flagged for review.
 - All agents can search read-only summaries of Assets and Threats across Investigations, including which records belong to each asset and which links make up a route.
 - Window › Threats ranks scenarios by likelihood and business impact, shows confidence and outstanding assumptions for each step, and flags older links for review. Agents propose target ratings for the lead to decide. Block First checks alternative routes and estimates the risk reduction.

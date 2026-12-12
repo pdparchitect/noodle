@@ -141,6 +141,7 @@ files, and the microphone (⌘⇧D) turns what you say into text to read over be
   See how well each step is supported, what the team still assumes and which single change
   would reduce risk most after accounting for other routes. Leads decide target impact.
   Filter by status and impact, or search by asset name, Investigation title or reference.
+  Click **Access needs review** to edit and send a follow-up to the relevant Investigation.
   Click the link under **Block First** to see the affected threats and the evidence for that link.
   Any agent can check the combined Assets and Threats summaries. Only members can open
   an Investigation’s full case record.

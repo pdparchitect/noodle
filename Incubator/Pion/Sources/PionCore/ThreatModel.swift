@@ -122,6 +122,9 @@ public struct ThreatModel: Sendable {
         public let investigation: Investigation
         public let recordIDs: [String]
         public var id: UUID { investigation.id }
+        public var message: String {
+            "Please review the missing access details for \(investigation.reference) \(recordIDs.joined(separator: ", ")). Use the existing evidence, record only the access it supports and flag anything still uncertain. Tell me which routes change and why."
+        }
     }
     public let reviewRequests: [AccessReview]
     public var accessReview: [String] {

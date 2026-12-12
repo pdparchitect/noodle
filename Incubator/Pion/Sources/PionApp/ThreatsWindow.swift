@@ -40,6 +40,7 @@ struct ThreatsView: View {
     @State private var selection: String?
     @State private var focusedID: String?
     @State private var affectedSelection: String?
+    @State private var review: ThreatModel.AccessReview?
 
     var body: some View {
         let threatModel = model.threatModel
@@ -69,14 +70,21 @@ struct ThreatsView: View {
             summary(threatModel)
                 .padding([.horizontal, .top], 20)
                 .padding(.bottom, 12)
-            let records = threatModel.accessReview
-            if !records.isEmpty {
+            if let first = threatModel.reviewRequests.first {
+                let records = threatModel.accessReview
                 let count = records.count == 1 ? "1 record" : "\(records.count) records"
-                Label("Access needs review · \(count) · Routes may be incomplete", systemImage: "clock")
-                    .font(.callout).foregroundStyle(.orange)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 20).padding(.bottom, 10)
-                    .help(records.joined(separator: ", "))
+                Button { review = first } label: {
+                    HStack(spacing: 5) {
+                        Label("Access needs review · \(count) · Routes may be incomplete", systemImage: "clock")
+                        Image(systemName: "chevron.right").font(.caption)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .font(.callout).foregroundStyle(.orange)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 20).padding(.bottom, 10)
+                .help("Message the investigation…\n" + records.joined(separator: ", "))
             }
             Divider()
             if shown.isEmpty {
@@ -104,6 +112,9 @@ struct ThreatsView: View {
             }
         }
         .frame(minWidth: 1000, minHeight: 640)
+        .sheet(item: $review) { first in
+            AccessReviewSheet(model: model, first: first)
+        }
         .onChange(of: shown.map(\.id), initial: true) {
             if selected == nil { selection.wrappedValue = shown.first?.id }
         }

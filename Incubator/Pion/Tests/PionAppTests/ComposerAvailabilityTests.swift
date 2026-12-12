@@ -1,8 +1,41 @@
 import NoodleCore
+import PionCore
 import XCTest
 
 /// As in Noodle, the message field says why nothing can be sent: the agent, or every agent of a group, is archived.
 @MainActor final class ComposerAvailabilityTests: XCTestCase {
+    func testAccessReviewSendsOnlyEditedTextToItsOwnOpenInvestigation() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("PionReview-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = PionModel(root: root, messenger: nil, isScripted: true)
+        model.start()
+        let agent = try model.createAgent(name: "Avery", description: nil, instructions: "", provider: .codex, model: nil)
+        let target = try model.open(.init(title: "Orders", staff: [agent.id]))
+        let other = try model.open(.init(title: "Shipping", staff: [agent.id]))
+        let actor = CaseActor.champion("Ada")
+        try model.store.updateCase(target.id, by: actor) { record, _ in
+            let asset = record.record(entity: .service, name: "Portal", detail: nil, by: actor, at: Date())
+            try record.record(mark: asset.id, entryPoint: true, exposure: .anyone, target: nil, why: "Public", by: actor, at: Date())
+            return ((), "setup", "")
+        }
+        model.reload()
+        model.selection = other.id
+        model.drafts[target.id].text = "Keep this draft"
+        let review = try XCTUnwrap(model.threatModel.reviewRequests.first)
+        let original = model.messages(in: target.id).count
+        let unrelated = model.messages(in: other.id).count
+        XCTAssertThrowsError(try model.sendAccessReview("  \n ", to: review))
+        XCTAssertEqual(model.messages(in: target.id).count, original)
+        try model.sendAccessReview("My own question", to: review)
+        XCTAssertEqual(model.messages(in: target.id).count, original + 1)
+        XCTAssertEqual(model.messages(in: target.id).last?.body, "My own question")
+        XCTAssertEqual(model.messages(in: other.id).count, unrelated)
+        XCTAssertEqual(model.drafts[target.id].text, "Keep this draft")
+        try model.store.setStatus(.closed, of: target.id, by: actor, outcome: .resolved)
+        XCTAssertThrowsError(try model.sendAccessReview("Late message", to: review))
+        XCTAssertEqual(model.messages(in: target.id).count, original + 1)
+    }
+
     func testArchivedAgentsSayWhyTheMessageFieldIsOff() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("PionComposer-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
