@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.67.1] - 2026-12-12
+
 ### Changed
 
 - An archived bot's or group's picture in Settings now opens its profile, with Unarchive and Delete, which asks first.

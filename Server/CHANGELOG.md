@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-12
+
 ### Fixed
 
 - Bots get a reminder to reread changed tool instructions even when the skill description stays the same.

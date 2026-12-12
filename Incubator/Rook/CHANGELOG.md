@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-12-12
+
 ### Changed
 
 - Square tool icons in the sidebar now have the same rounded corners as on tool pages.

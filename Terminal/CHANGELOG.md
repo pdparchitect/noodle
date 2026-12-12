@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-12
+
 ### Fixed
 
 - On a Mac, files you open or save from a message are marked as downloaded, so macOS checks them before they run, as it does for files from a web browser.

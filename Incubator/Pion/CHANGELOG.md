@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-12
+
 ### Added
 
 - The Second Key, a fictional investigation that follows an overnight spike in AI usage from a retired demo to an exposed customer key.
