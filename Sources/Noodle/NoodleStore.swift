@@ -2851,7 +2851,8 @@ final class NoodleStore {
 
         // Read before the new transcripts replace them.
         let arrivals = snapshot.messagesChanged
-            ? TranscriptArrivals(before: messagesByConversation.values.joined(), after: snapshot.messages.values.joined())
+            ? TranscriptArrivals(before: messagesByConversation.values.joined(), after: snapshot.messages.values.joined(),
+                                 conversations: snapshot.conversations)
             : nil
 
         if snapshot.conversationsChanged {

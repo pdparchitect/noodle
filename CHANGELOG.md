@@ -23,6 +23,7 @@ All notable changes to Noodle are documented here, following
 ### Fixed
 
 - Bots get a reminder to reread changed tool instructions even when the skill description stays the same.
+- Noodle stays responsive while a long conversation comes over from a Hub, and the history it brings no longer plays the message sound, marks messages unread or wakes bots.
 
 ## [0.106.0] - 2026-12-10
 

@@ -1292,7 +1292,11 @@ import Observation
             conversationID: thread.remote, after: thread.synced, limit: 100))) else {
             throw LinkError("The Hub sent an unexpected answer.")
         }
-        var known = Set(try repository.loadMessages(conversationID: thread.local).map(\.id))
+        // The transcript is read and the page written off the main actor, once per page: a long history is thousands
+        // of messages, and each read or write is the whole transcript.
+        let repository = repository, local = thread.local
+        var known = Set(try await Task.detached { try repository.loadMessages(conversationID: local) }.value.map(\.id))
+        var copies: [ChatMessage] = []
         var delivered: Set<UUID> = []
         var latest: Date?
         // This Mac's own bots in a group read its files here, so those come down at once.
@@ -1349,11 +1353,12 @@ import Observation
             copy.task = message.task.map { task in
                 TaskReference(id: task.id, agentID: entries.first { $0.remote == task.botID }?.agent ?? task.botID, title: task.title)
             }
-            try repository.append(copy)
+            copies.append(copy)
             known.insert(message.id)
             latest = message.createdAt
             if copy.author == .user || copy.author == .system { arrived.append(copy) }
         }
+        if !copies.isEmpty { try await Task.detached { [copies] in try repository.append(contentsOf: copies) }.value }
         if !delivered.isEmpty { try repository.markDelivered(conversationID: thread.local, messageIDs: delivered) }
         if let latest, var conversation = try repository.loadConversations().first(where: { $0.id == thread.local }) {
             conversation.updatedAt = max(conversation.updatedAt, latest)

@@ -49,12 +49,15 @@ public struct TranscriptArrivals: Sendable {
     public let messages: [ChatMessage]
     public let reactions: [MessageReactionChange]
 
-    public init(before: some Sequence<ChatMessage>, after: some Sequence<ChatMessage>) {
+    /// A message no later than its conversation was made here is history copied in, as from a Hub, and never arrives.
+    public init(before: some Sequence<ChatMessage>, after: some Sequence<ChatMessage>, conversations: [BotConversation] = []) {
         let before = Array(before)
         let knownMessages = Set(before.map(\.id))
         let knownReactions = Set(before.flatMap { $0.reactionChanges ?? [] }.map(\.id))
+        let madeHere = Dictionary(conversations.map { ($0.id, $0.createdAt) }, uniquingKeysWith: { first, _ in first })
         messages = after.filter { message in
             guard !knownMessages.contains(message.id), case .agent = message.author else { return false }
+            if let made = madeHere[message.conversationID], message.createdAt <= made { return false }
             return true
         }.sorted { $0.createdAt < $1.createdAt }
         reactions = after.flatMap { $0.reactionChanges ?? [] }.filter { !knownReactions.contains($0.id) }

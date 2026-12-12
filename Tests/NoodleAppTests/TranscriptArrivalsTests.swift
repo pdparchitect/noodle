@@ -41,4 +41,18 @@ final class TranscriptArrivalsTests: XCTestCase {
         XCTAssertEqual(TranscriptArrivals(before: [before], after: [byPerson]).reactionRecipientIDs(in: [group]), [first, second])
         XCTAssertTrue(TranscriptArrivals(before: [byPerson], after: [byPerson]).isEmpty, "Seen before")
     }
+
+    func testHistoryCopiedIntoANewConversationDoesNotArrive() {
+        let bot = UUID(), madeHere = Date(timeIntervalSince1970: 1_000_000)
+        let copy = BotConversation(displayName: "Team", kind: .group, participantIDs: [bot], createdAt: madeHere)
+        let history = ChatMessage(conversationID: copy.id, author: .agent(bot), body: "Last month.",
+                                  createdAt: madeHere.addingTimeInterval(-86_400), delivery: .delivered)
+        let sameSecond = ChatMessage(conversationID: copy.id, author: .agent(bot), body: "As it was copied.",
+                                     createdAt: madeHere, delivery: .delivered)
+        let reply = ChatMessage(conversationID: copy.id, author: .agent(bot), body: "Just now.",
+                                createdAt: madeHere.addingTimeInterval(5), delivery: .delivered)
+
+        let arrivals = TranscriptArrivals(before: [], after: [history, sameSecond, reply], conversations: [copy])
+        XCTAssertEqual(arrivals.messages.map(\.body), ["Just now."])
+    }
 }
