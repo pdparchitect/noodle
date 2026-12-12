@@ -46,6 +46,8 @@ public struct CaseRecord: Codable, Equatable, Sendable {
         public var firstSeen: Date
         public var lastSeen: Date
         public let recordedBy: CaseActor
+        /// When the champion approved removing it. It stays in the record for the audit log, and is shown nowhere else.
+        public var removedAt: Date?
     }
 
     public struct Evidence: Codable, Identifiable, Hashable, Sendable {
@@ -78,6 +80,9 @@ public struct CaseRecord: Codable, Equatable, Sendable {
 
     public init() {}
 
+    /// The entities not removed: what the inspector, Assets and agents see.
+    public var activeEntities: [Entity] { entities.filter { $0.removedAt == nil } }
+
     /// The next identifier with `prefix`, such as V-4 after V-3. Identifiers are never reused.
     static func nextID(_ prefix: String, after existing: [String]) -> String {
         let numbers = existing.compactMap { $0.hasPrefix(prefix + "-") ? Int($0.dropFirst(prefix.count + 1)) : nil }
@@ -89,6 +94,7 @@ public struct CaseRecord: Codable, Equatable, Sendable {
     public mutating func record(entity kind: Entity.Kind, name: String, detail: String?, by actor: CaseActor, at now: Date) -> Entity {
         if let index = entities.firstIndex(where: { $0.kind == kind && $0.name.caseInsensitiveCompare(name) == .orderedSame }) {
             entities[index].lastSeen = now
+            entities[index].removedAt = nil
             if let detail, !detail.isEmpty { entities[index].detail = detail }
             return entities[index]
         }
@@ -96,6 +102,15 @@ public struct CaseRecord: Codable, Equatable, Sendable {
                             detail: detail?.isEmpty == true ? nil : detail, firstSeen: now, lastSeen: now, recordedBy: actor)
         entities.append(entity)
         return entity
+    }
+
+    /// Marks an entity removed, by its ID such as E-8; recording it again brings it back.
+    public mutating func remove(entity id: String, at now: Date) throws -> Entity {
+        guard let index = entities.firstIndex(where: { $0.id.caseInsensitiveCompare(id) == .orderedSame && $0.removedAt == nil }) else {
+            throw CaseError("There is no entity \(id) to remove.")
+        }
+        entities[index].removedAt = now
+        return entities[index]
     }
 
     @discardableResult

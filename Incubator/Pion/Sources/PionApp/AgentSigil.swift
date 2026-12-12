@@ -19,9 +19,7 @@ struct AgentProfileButton: View {
     var edit: (() -> Void)?
     /// In a group, as in Noodle: Reply addresses the agent in the message field.
     var reply: (() -> Void)?
-    @Environment(\.openWindow) private var openWindow
     @State private var showsProfile = false
-    @State private var pending: (() -> Void)?
 
     var body: some View {
         Button { showsProfile = true } label: {
@@ -39,33 +37,55 @@ struct AgentProfileButton: View {
         .help("Show \(agent.displayName)’s profile")
         .accessibilityLabel("Show profile for \(agent.displayName)")
         .popover(isPresented: $showsProfile, arrowEdge: .leading) {
-            // Archived agents too, so the profile follows a change made in it.
-            AgentProfile(model: model, agent: model.everyAgent.first { $0.id == agent.id } ?? agent,
-                         reply: reply.map { reply in { finish(reply) } },
-                         message: { finish {
-                             guard let direct = model.directConversation(of: agent) else { return }
-                             if inSheet || opensMessageInWindow { openWindow(id: "conversation", value: direct.id) } else { model.selection = direct.id }
-                         } },
-                         edit: inSheet ? nil : edit.map { edit in { finish(edit) } },
-                         usage: { finish {
-                             model.usage.agentFilter = agent.id
-                             openWindow(id: UsageView.windowID)
-                         } },
-                         openComputer: { id in
-                             try model.selectComputerFromProfile?(id)
-                             openWindow(id: "main")
-                         },
-                         close: { showsProfile = false })
-                .onDisappear {
-                    // The popover detaches first, then the editor or conversation opens.
-                    if let pending { self.pending = nil; DispatchQueue.main.async(execute: pending) }
-                }
+            AgentProfilePopup(model: model, agent: agent, inSheet: inSheet, opensMessageInWindow: opensMessageInWindow,
+                              edit: edit, reply: reply) { showsProfile = false }
         }
+    }
+}
+
+/// An agent's profile card with what its buttons do, from its mark's popover or a mention's sheet.
+struct AgentProfilePopup: View {
+    let model: PionModel
+    let agent: AgentRecord
+    var inSheet = false
+    var opensMessageInWindow = false
+    var edit: (() -> Void)?
+    var reply: (() -> Void)?
+    let close: () -> Void
+    @Environment(\.openWindow) private var openWindow
+    @State private var pending: (() -> Void)?
+
+    var body: some View {
+        // Archived agents too, so the profile follows a change made in it.
+        AgentProfile(model: model, agent: model.everyAgent.first { $0.id == agent.id } ?? agent,
+                     reply: reply.map { reply in { finish(reply) } },
+                     message: { finish {
+                         guard let direct = model.directConversation(of: agent) else { return }
+                         if inSheet || opensMessageInWindow { openWindow(id: "conversation", value: direct.id) } else { model.selection = direct.id }
+                     } },
+                     edit: inSheet ? nil : edit.map { edit in { finish(edit) } },
+                     usage: { finish {
+                         model.usage.agentFilter = agent.id
+                         openWindow(id: UsageView.windowID)
+                     } },
+                     openComputer: { id in
+                         try model.selectComputerFromProfile?(id)
+                         openWindow(id: "main")
+                     },
+                     openBrowser: { id in
+                         try model.selectBrowserFromProfile?(id)
+                         openWindow(id: "main")
+                     },
+                     close: close)
+            .onDisappear {
+                // The popover detaches first, then the editor or conversation opens.
+                if let pending { self.pending = nil; DispatchQueue.main.async(execute: pending) }
+            }
     }
 
     private func finish(_ action: @escaping () -> Void) {
         pending = action
-        showsProfile = false
+        close()
     }
 }
 
@@ -78,6 +98,7 @@ private struct AgentProfile: View {
     let edit: (() -> Void)?
     let usage: () -> Void
     let openComputer: (UUID) throws -> Void
+    let openBrowser: (UUID) throws -> Void
     let close: () -> Void
     @Environment(PionCalls.self) private var calls
 
@@ -109,6 +130,13 @@ private struct AgentProfile: View {
                 items: computers.map { CompanionAssignmentItem(id: $0.id, name: $0.name, state: $0.state,
                     symbol: $0.symbol, colour: $0.colour, icon: $0.icon) },
                 avatar: pionComputerAvatar, reportError: { model.problem = $0 }, open: { try openComputer($0) })))
+        }
+        let browsers = model.browsers.assigned(to: agent)
+        if !browsers.isEmpty, model.selectBrowserFromProfile != nil, OrganisationStatus.shared.allows(.browsers) {
+            actions.append(.custom("browser", CompanionOpenButton(title: "Browser", systemImage: "globe",
+                items: browsers.map { CompanionAssignmentItem(id: $0.id, name: $0.name, state: $0.paused ? "Paused" : "Ready",
+                    symbol: $0.symbol, colour: $0.colour, icon: $0.icon) },
+                avatar: pionBrowserAvatar, reportError: { model.problem = $0 }, open: { try openBrowser($0) })))
         }
         if let edit { actions.append(.edit("Agent", edit)) }
         actions.append(.usage(usage))

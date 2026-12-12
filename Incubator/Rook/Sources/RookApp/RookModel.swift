@@ -552,24 +552,24 @@ import UniformTypeIdentifiers
         } catch { problem = error.localizedDescription }
     }
 
-    /// As in Noodle: packs these agents into `folder` to move to another Mac, and archives each here, so none runs in
-    /// two places.
-    func moveOut(_ ids: [UUID], into folder: URL) throws -> [URL] {
+    /// As in Noodle: packs these agents into one export in `folder` to move to another Mac, and archives each here, so
+    /// none runs in two places.
+    func moveOut(_ ids: [UUID], into folder: URL) throws -> URL {
         let directs = conversations.filter { $0.kind == .direct && $0.participantIDs.count == 1 && ids.contains($0.participantIDs[0]) }
         defer { reload() }
-        let bundles = try runtime.moveOut(ids, into: folder, repository: repository)
+        let bundle = try runtime.moveOut(bots: ids, groups: [], into: folder, repository: repository)
         for direct in directs { leave(direct.id) }
-        return bundles
+        return bundle
     }
 
-    /// As in Noodle: takes an agent packed on another Mac here, under its own ID.
-    func importAgent(from bundle: URL) {
+    /// As in Noodle: takes agents exported on another Mac here, each under its own ID.
+    func importAgents(from bundle: URL) {
         do {
-            let agent = try runtime.importBot(from: bundle, repository: repository)
+            let contents = try runtime.importExport(from: bundle, repository: repository)
             reload()
             if running {
                 restartBrokers()
-                runtime.start(agent: agent, repository: repository)
+                for agent in contents.bots { runtime.start(agent: agent, repository: repository) }
             }
         } catch { problem = error.localizedDescription }
     }

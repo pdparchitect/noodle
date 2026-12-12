@@ -4,11 +4,11 @@ import WebKit
 
 /// Tab-local input. No event is posted to the window server and NSCursor is
 /// never changed. WebKit performs its own hit testing and hover.
-@MainActor final class BrowserPointer {
+@MainActor public final class BrowserPointer {
     private unowned let web: WKWebView
-    let overlay = BrowserPointerView(frame: .zero)
+    public let overlay = BrowserPointerView(frame: .zero)
     private(set) var position: CGPoint?
-    private(set) var pressed = false
+    public private(set) var pressed = false
     private weak var pressedView: NSView?
     private weak var eventView: NSView?
     private var pulseTask: Task<Void, Never>?
@@ -22,7 +22,7 @@ import WebKit
         web.addSubview(overlay, positioned: .above, relativeTo: nil)
     }
 
-    var state: BrowserPointerState {
+    public var state: BrowserPointerState {
         .init(x: Double(position?.x ?? 0), y: Double(position?.y ?? 0), visible: position != nil, pressed: pressed)
     }
 
@@ -113,14 +113,14 @@ import WebKit
 
 /// A cyan target with a small diamond distinguishes agent input from the user's
 /// system cursor. It never participates in hit testing or accessibility focus.
-@MainActor final class BrowserPointerView: NSView {
+@MainActor public final class BrowserPointerView: NSView {
     var position: CGPoint?
     var pressed = false
-    override var isFlipped: Bool { true }
-    override var acceptsFirstResponder: Bool { false }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    override func isAccessibilityElement() -> Bool { false }
-    override func draw(_ dirtyRect: NSRect) {
+    public override var isFlipped: Bool { true }
+    public override var acceptsFirstResponder: Bool { false }
+    public override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    public override func isAccessibilityElement() -> Bool { false }
+    public override func draw(_ dirtyRect: NSRect) {
         if let position { Self.drawMarker(at: position, pressed: pressed) }
     }
     static func drawMarker(at point: CGPoint, pressed: Bool) {

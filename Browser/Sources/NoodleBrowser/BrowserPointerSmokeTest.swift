@@ -1,5 +1,6 @@
 import AppKit
 import BrowserBridge
+import BrowserEngine
 
 @MainActor enum BrowserPointerSmokeTest {
     static func run(runtime: BrowserRuntime, browserID: UUID, base: String, root: URL) async throws {

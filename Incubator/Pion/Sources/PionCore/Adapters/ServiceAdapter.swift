@@ -76,13 +76,12 @@ public indirect enum JSONSchema: Sendable {
 public enum ToolJob: Sendable {
     case detection, audit, containment
 
-    /// Whether this job's tool offers an operation that serves `jobs`.
-    func offers(_ jobs: Set<ToolJob>) -> Bool {
+    /// Whether this job's tool offers an operation that serves `jobs`, for a service with an Audit tool of its own or not.
+    func offers(_ jobs: Set<ToolJob>, auditTool: Bool = false) -> Bool {
         switch self {
-        // Until the service has an Audit tool, Detection keeps the reads only Audit is for, though not one Containment
-        // shares, which takes Containment's access. The rule is for every service at once; the first Audit tool makes
-        // it the service's own.
-        case .detection: jobs.contains(.detection) || jobs == [.audit]
+        // Until its service has an Audit tool, Detection keeps the reads only Audit is for, though not one Containment
+        // shares, which takes Containment's access.
+        case .detection: jobs.contains(.detection) || (!auditTool && jobs == [.audit])
         case .audit, .containment: jobs.contains(self)
         }
     }
@@ -683,14 +682,15 @@ public struct OperationAdapter: ToolConnectionAdapter {
     private let trigger: (any ServiceTrigger)?
     public let simultaneousRequests: Int?
 
-    /// Native adapters default to Detection. Containment must opt in to its own operations.
-    public init(operations: [any ServiceOperation], job: ToolJob = .detection, trigger: (any ServiceTrigger)? = nil,
+    /// Native adapters default to Detection. Containment must opt in to its own operations. `auditTool` says the
+    /// service has an Audit tool, which then alone offers the reads only Audit is for.
+    public init(operations: [any ServiceOperation], job: ToolJob = .detection, auditTool: Bool = false, trigger: (any ServiceTrigger)? = nil,
                 simultaneousRequests: Int? = nil) {
         entries = operations.filter { operation in
             let type = type(of: operation)
             // A change explicitly offered to every job and held for approval can also serve a detection or audit
             // tool. Job-specific containment writes still stay in containment.
-            return job.offers(type.jobs) && (job == .containment || type.readOnly ||
+            return job.offers(type.jobs, auditTool: auditTool) && (job == .containment || type.readOnly ||
                 (type.destructive && type.jobs == [.detection, .audit, .containment]))
         }.map { Self.entry($0) }
         self.trigger = trigger
@@ -787,7 +787,7 @@ public enum PionAdapters {
                                                                   "entra": Entra.adapter, "entra-containment": Entra.containmentAdapter, "defender": Defender.adapter, "defender-containment": Defender.containmentAdapter,
                                                                   "crowdstrike": CrowdStrike.adapter, "crowdstrike-containment": CrowdStrike.containmentAdapter, "sentinelone": SentinelOne.adapter, "sentinelone-containment": SentinelOne.containmentAdapter,
                                                                   "splunk": Splunk.adapter, "elastic": Elastic.adapter, "sentinel": Sentinel.adapter,
-                                                                  "cloudflare": Cloudflare.adapter, "cloudflare-containment": Cloudflare.containmentAdapter, "wiz": Wiz.adapter, "github": GitHub.adapter, "github-containment": GitHub.containmentAdapter,
+                                                                  "cloudflare": Cloudflare.adapter, "cloudflare-containment": Cloudflare.containmentAdapter, "wiz": Wiz.adapter, "github": GitHub.adapter, "github-audit": GitHub.auditAdapter, "github-containment": GitHub.containmentAdapter,
                                                                   "abuseipdb": AbuseIPDB.adapter, "urlscan": URLScan.adapter, "greynoise": GreyNoise.adapter, "crowdsec-cti": CrowdSec.adapter, "nvd": NVD.adapter, "crtsh": CrtSh.adapter, "dns": DNS.adapter,
                                                                   "otx": OTX.adapter, "haveibeenpwned": HaveIBeenPwned.adapter, "aws": AWS.adapter, "aws-containment": AWS.containmentAdapter,
                                                                   "google-cloud": GoogleCloud.adapter, "azure": Azure.adapter, "azure-containment": Azure.containmentAdapter,

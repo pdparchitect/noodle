@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-10
+
+### Added
+
+- An agent named in a message, with @ or by its full name, shows in the accent colour, and clicking the name opens the agent's profile.
+
+### Changed
+
+- File › Export Agents… packs the agents chosen into one `.noodleexport`, and File › Import Agents… brings in all of them; `.noodlebot` bundles can no longer be imported.
+
+### Fixed
+
+- The @ menu in the message field shows each agent's own mark, as everywhere else in the app, rather than a coloured picture from Noodle.
+- Bold, italic, code and links in a table's cells and headings show as they do in the rest of a message, rather than as the Markdown that wrote them.
+
 ## [0.13.0] - 2026-12-08
 
 ### Added

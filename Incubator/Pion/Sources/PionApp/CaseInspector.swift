@@ -65,15 +65,15 @@ struct CaseRecordView: View {
                         ForEach(record.evidence) { item in EvidenceRow(model: model, evidence: item) }
                     }
                 }
-                if !record.entities.isEmpty {
+                if !record.activeEntities.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
-                        Heading(title: "Entities", count: record.entities.count)
-                        ForEach(record.entities) { entity in
+                        Heading(title: "Entities", count: record.activeEntities.count)
+                        ForEach(record.activeEntities) { entity in
                             EntityRow(entity: entity)
                         }
                     }
                 }
-                if record.entities.isEmpty && record.evidence.isEmpty && record.findings.isEmpty {
+                if record.activeEntities.isEmpty && record.evidence.isEmpty && record.findings.isEmpty {
                     Text("No records yet.").font(.callout).foregroundStyle(.secondary)
                 }
             }

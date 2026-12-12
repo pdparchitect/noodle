@@ -189,9 +189,9 @@ struct NoodleApp: App {
 
                 Divider()
 
-                Button("Export Bots…") { store.openExportLink(URL(string: "noodle://\(NoodleStore.exportBotsHost)")!) }
-                Button("Import Bot…") {
-                    if let url = ImportBotPanel.choose() { store.importBot(from: url) }
+                Button("Export…") { store.openExportLink(URL(string: "noodle://\(NoodleStore.exportHost)")!) }
+                Button("Import…") {
+                    if let url = ImportPanel.choose() { store.importExport(from: url) }
                 }
             }
 
@@ -240,11 +240,11 @@ struct NoodleApp: App {
         // Opened from the app menu, next to Settings.
         .commandsRemoved()
 
-        Window("Export Bots", id: "export-bots") {
-            ExportBotsView(agents: store.exportableAgents,
-                           afterward: "These bots are archived here. Import each on its Hub; when it shows up, it takes its place in your groups here.",
-                           picture: { AnyView(BotAvatar(agent: $0, size: 24)) },
-                           export: { try store.moveOut($0, into: $1) })
+        Window("Export", id: "export") {
+            ExportView(agents: store.exportableAgents, groups: store.exportableGroups,
+                       afterward: "These are archived here. Import the export on your Hub; when a bot shows up, it takes its place in your groups here.",
+                       picture: { AnyView(BotAvatar(agent: $0, size: 24)) },
+                       export: { try store.moveOut(bots: $0, groups: $1, into: $2) })
                 .frame(minWidth: 420, minHeight: 420)
                 .onDisappear { store.releaseExportHold() }
         }
@@ -312,9 +312,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func application(_ application: NSApplication, open urls: [URL]) {
         let types = Bundle.main.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]]
         let scheme = (types?.first?["CFBundleURLSchemes"] as? [String])?.first ?? "noodle"
-        // Opened to export bots: none starts until the Export Bots window closes. The window itself opens from the
-        // scene's own link handler.
-        if urls.contains(where: { $0.scheme == scheme && $0.host == NoodleStore.exportBotsHost }) { NoodleStore.active?.holdForExport() }
+        // Opened to export: no bot starts until the Export window closes. The window itself opens from the scene's own
+        // link handler.
+        if urls.contains(where: { $0.scheme == scheme && $0.host == NoodleStore.exportHost }) { NoodleStore.active?.holdForExport() }
         guard urls.contains(where: { $0.scheme == scheme && $0.host == "shared" }) else { return }
         Task { await NoodleStore.active?.processSharedInbox() }
     }
@@ -410,9 +410,9 @@ struct RootView: View {
                 content()
             }
         }
-        // The export-bots link, also when it opened Noodle before this window was up.
-        .task(id: store.exportBotsRequests) {
-            if store.takeExportBotsRequest() { openWindow(id: "export-bots") }
+        // The export link, also when it opened Noodle before this window was up.
+        .task(id: store.exportRequests) {
+            if store.takeExportRequest() { openWindow(id: "export") }
         }
         .task(id: store.storageReady) {
             guard store.storageReady else { return }

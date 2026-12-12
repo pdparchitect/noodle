@@ -1,6 +1,7 @@
 import AppKit
 import BrowserBridge
 import BrowserCore
+import BrowserEngine
 import BrowserExternal
 import NoodleLaunchChecks
 import WebKit
@@ -29,7 +30,7 @@ import SwiftUI
     static func runAndExit() async {
         setbuf(stdout, nil)
         do {
-            let packagedResources = Bundle.main.resourceURL?.appendingPathComponent("NoodleBrowser_NoodleBrowser.bundle")
+            let packagedResources = Bundle.main.resourceURL?.appendingPathComponent("NoodleBrowser_BrowserEngine.bundle")
             try require(BrowserResources.bundle.bundleURL.resolvingSymlinksInPath().path == packagedResources?.resolvingSymlinksInPath().path,
                         "Browser scripts must load from the packaged app, not the build directory")
             let checks = LaunchChecks.current

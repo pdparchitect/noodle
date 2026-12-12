@@ -1,6 +1,7 @@
 import AppKit
 import BrowserBridge
 import BrowserCore
+import BrowserEngine
 import SwiftUI
 
 enum BrowserDetailMode: String, CaseIterable, Identifiable {
@@ -50,22 +51,10 @@ enum BrowserDetailMode: String, CaseIterable, Identifiable {
     func navigate(_ value: String, newTab: Bool = false) {
         guard let selection else { return }
         do {
-            let url = try Self.addressURL(value, searchEngine: defaults?.string(forKey: "BrowserSearchEngine") ?? "duckduckgo")
+            let url = try BrowserRuntime.addressURL(value, searchEngine: defaults?.string(forKey: "BrowserSearchEngine") ?? "duckduckgo")
             let tab = try newTab ? runtime.makeTab(browserID: selection) : (currentTab ?? runtime.makeTab(browserID: selection))
             selectTab(tab.id); tab.navigate(url)
         } catch { runtime.failure = error.localizedDescription }
-    }
-    static func addressURL(_ value: String, searchEngine: String) throws -> URL {
-        let value = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !value.isEmpty else { throw BrowserError("Enter an address or search.") }
-        if value.contains("://") { return try BrowserRequest.navigationURL(value) }
-        if !value.contains(" ") && (value.contains(".") || value.hasPrefix("localhost")) {
-            return try BrowserRequest.navigationURL("https://" + value)
-        }
-        let base: String
-        switch searchEngine { case "google": base = "https://www.google.com/search"; case "bing": base = "https://www.bing.com/search"; default: base = "https://duckduckgo.com/" }
-        var parts = URLComponents(string: base)!; parts.queryItems = [.init(name: "q", value: value)]
-        return parts.url!
     }
     func bookmarkCurrentPage() {
         guard let tab = currentTab, (try? BrowserRequest.navigationURL(tab.info.url)) != nil else { return }

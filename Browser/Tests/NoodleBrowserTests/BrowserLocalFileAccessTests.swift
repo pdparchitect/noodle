@@ -1,4 +1,5 @@
 import Foundation
+@testable import BrowserEngine
 @testable import NoodleBrowser
 import XCTest
 

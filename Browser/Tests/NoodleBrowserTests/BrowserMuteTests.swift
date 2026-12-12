@@ -1,5 +1,6 @@
 import AVFoundation
 import BrowserCore
+@testable import BrowserEngine
 @testable import NoodleBrowser
 import WebKit
 import XCTest

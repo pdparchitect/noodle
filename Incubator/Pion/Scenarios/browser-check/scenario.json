@@ -1,0 +1,226 @@
+{
+  "version": 1,
+  "title": "A sign-in checked in a browser",
+  "summary": "Clever Heron checks the two recipients' sign-ins in Admin Consoles, a browser Pion runs itself and assigned to it. The browser is staged; no page is loaded.",
+  "clock": "11:24",
+  "appearance": "dark",
+  "champion": "Avery Lin",
+  "settings": {
+    "PionBackdropEffect": "grid",
+    "PionWindowSurface": "frosted",
+    "sidebarTasks": "allOpen"
+  },
+  "agents": [
+    {
+      "key": "margot",
+      "name": "Lunar Fox",
+      "harness": "claude-code",
+      "model": "opus",
+      "description": "Lead investigator",
+      "avatar": {
+        "symbol": "star.fill",
+        "color": 0
+      },
+      "status": {
+        "phase": "working",
+        "detail": "Waiting on Avery"
+      },
+      "tasks": [
+        {
+          "title": "Approve the sender and domain block",
+          "in": "payment",
+          "on": "user",
+          "note": "18 delivered messages; no credentials submitted."
+        }
+      ]
+    },
+    {
+      "key": "rafe",
+      "name": "Quiet Lynx",
+      "harness": "codex",
+      "model": "gpt-5.2-codex",
+      "description": "Attachment analysis",
+      "avatar": {
+        "symbol": "desktopcomputer",
+        "color": 2
+      },
+      "status": {
+        "phase": "ready",
+        "detail": "Evidence saved from Phishing Lab"
+      }
+    },
+    {
+      "key": "ines",
+      "name": "Clever Heron",
+      "harness": "claude-code",
+      "model": "opus",
+      "description": "Identity and sign-ins",
+      "avatar": {
+        "symbol": "person.badge.key.fill",
+        "color": 1
+      },
+      "status": {
+        "phase": "ready",
+        "detail": "No credentials submitted"
+      }
+    }
+  ],
+  "computers": [
+    {
+      "key": "lab",
+      "name": "Phishing Lab",
+      "agents": [
+        "rafe"
+      ],
+      "terminal": "INV-0063  /  PHISHING ATTACHMENT ANALYSIS\nPhishing Lab  ·  Quiet Lynx  ·  /workspace/INV-0063\n\n\u001b[32magent@phishing-lab:~/INV-0063$ \u001b[0mfile Payment_Advice.html\nPayment_Advice.html: HTML document, UTF-8 text\n\n\u001b[32magent@phishing-lab:~/INV-0063$ \u001b[0msha256sum Payment_Advice.html\n8b9f43b2d0a6c5e1f7a0823d94ef10c6a32b68e9d14c57f0aa3182d45c7e6b90\n\n\u001b[32magent@phishing-lab:~/INV-0063$ \u001b[0mgrep -nE 'title|form|action|password' Payment_Advice.html\n  8: <title>View your payment advice</title>\n 41: <form method=\"POST\" action=\"https://signin.accounts-review.example/collect\">\n 46: <input name=\"password\" type=\"password\">\n\n\u001b[32magent@phishing-lab:~/INV-0063$ \u001b[0mcat analysis.txt\n  ATTACHMENT       Payment_Advice.html\n  Displayed brand  Microsoft 365\n  Form destination signin.accounts-review.example/collect\n  Collected fields email, password\n  Mailbox matches  18 delivered  /  2 opened  /  0 credentials submitted\n\n  VERDICT  Credential harvesting\n  The sign-in form posts the password to a different domain.\n\n  Evidence saved   attachment.sha256  /  form-extract.txt  /  analysis.txt\n  Case reference   INV-0063 · V-2\n\n\u001b[32magent@phishing-lab:~/INV-0063$ \u001b[0m\u001b[?25l"
+    }
+  ],
+  "conversations": [
+    {
+      "key": "payment",
+      "pinned": true,
+      "group": {
+        "name": "Payment advice credential theft",
+        "members": [
+          "margot",
+          "rafe",
+          "ines"
+        ]
+      },
+      "messages": [
+        {
+          "at": "11:02",
+          "from": "user",
+          "text": "**INV-0063: Suspicious payment advice sent to Finance.**\n\n@Quiet Lynx, use **Phishing Lab** to inspect the HTML attachment. Record where the sign-in form sends its data. @Clever Heron, check who opened it and whether anyone submitted credentials."
+        },
+        {
+          "at": "11:08",
+          "from": "rafe",
+          "text": "I have the attachment on **Phishing Lab**. Its page looks like a Microsoft 365 sign-in, but the form posts to `signin.accounts-review.example/collect`. I am saving the file hash and the form extract to the case."
+        },
+        {
+          "at": "11:16",
+          "from": "ines",
+          "text": "**18 messages delivered, two attachments opened.** The mail and proxy logs show no credential submissions. Neither recipient has an unusual sign-in."
+        },
+        {
+          "at": "11:20",
+          "from": "rafe",
+          "text": "**Confirmed: credential harvesting.** The HTML asks for an email and password and sends them to the lookalike domain.\n\nSaved from **Phishing Lab** as **V-2**: `attachment.sha256`, `form-extract.txt` and `analysis.txt`. The lab terminal has the exact form destination and the attachment hash."
+        },
+        {
+          "at": "11:23",
+          "from": "margot",
+          "text": "@Avery, the evidence is in the case. **Approve blocking the sender and collection domain, then remove the 18 delivered messages.** We will keep watching the two recipients for new sign-ins."
+        }
+      ],
+      "investigation": {
+        "number": 63,
+        "title": "Payment advice credential theft",
+        "objective": "Inspect the attachment on Phishing Lab, establish whether credentials were taken, and contain the campaign.",
+        "severity": "high",
+        "status": "triaging",
+        "source": "Finance: reported payment-advice attachment",
+        "opened": "11:02",
+        "lead": "margot",
+        "case": {
+          "entities": [
+            {
+              "kind": "indicator",
+              "name": "Payment_Advice.html",
+              "detail": "HTML attachment impersonating Microsoft 365",
+              "at": "11:08",
+              "by": "rafe"
+            },
+            {
+              "kind": "indicator",
+              "name": "signin.accounts-review.example",
+              "detail": "Credential collection domain in the form action",
+              "at": "11:08",
+              "by": "rafe"
+            },
+            {
+              "kind": "host",
+              "name": "Phishing Lab",
+              "detail": "Computer assigned to Quiet Lynx for attachment analysis",
+              "at": "11:08",
+              "by": "rafe"
+            }
+          ],
+          "evidence": [
+            {
+              "source": "Mail and proxy logs",
+              "method": "Correlate deliveries, attachment opens and form submissions",
+              "result": "18 messages delivered; two attachments opened; no credential submissions or unusual sign-ins.",
+              "at": "11:16",
+              "by": "ines"
+            },
+            {
+              "source": "Computer · Phishing Lab",
+              "method": "Inspect Payment_Advice.html; save SHA-256 and extract the HTML form",
+              "result": "Microsoft 365 lookalike collects email and password and POSTs them to https://signin.accounts-review.example/collect. Saved attachment.sha256, form-extract.txt and analysis.txt.",
+              "at": "11:20",
+              "by": "rafe"
+            }
+          ],
+          "findings": [
+            {
+              "claim": "The attachment harvests credentials through a Microsoft 365 lookalike. No credential submission was observed.",
+              "evidence": [
+                "V-1",
+                "V-2"
+              ],
+              "confidence": "high",
+              "entities": [
+                "Payment_Advice.html",
+                "signin.accounts-review.example"
+              ],
+              "at": "11:21",
+              "by": "margot"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "present": {
+    "window": {
+      "size": [
+        1440,
+        880
+      ]
+    },
+    "select": "consoles",
+    "inspector": "hidden"
+  },
+  "timeline": [
+    {
+      "present": {
+        "select": "consoles"
+      }
+    },
+    {
+      "capture": "01-browser"
+    },
+    {
+      "present": {
+        "select": "payment",
+        "inspector": "hidden"
+      }
+    },
+    {
+      "capture": "02-investigation"
+    }
+  ],
+  "browsers": [
+    {
+      "key": "consoles",
+      "name": "Admin Consoles",
+      "description": "Signed in to the identity provider's admin console, read-only.",
+      "symbol": "globe",
+      "agents": [
+        "ines"
+      ]
+    }
+  ]
+}

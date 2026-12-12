@@ -1,6 +1,7 @@
 import BrowserBridge
 import BrowserCore
 import Darwin
+@testable import BrowserEngine
 @testable import NoodleBrowser
 import WebKit
 import XCTest

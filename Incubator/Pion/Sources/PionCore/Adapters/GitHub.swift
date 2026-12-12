@@ -2,12 +2,12 @@ import Foundation
 import NoodleCore
 import NoodleToolConnections
 
-/// GitHub: one organisation, read and contained through two private GitHub Apps the organisation registers itself, as
-/// Pion ships no clients. GitHub Detection only reads: the audit log, people, teams and security alerts, which its
-/// watch follows, and, for an audit, the organisation's settings, members without two-factor authentication, other
-/// Apps' installations, webhooks, each repository's secret scanning, push protection and branch rules, deploy keys,
-/// fine-grained tokens, Actions settings and SAML credential authorizations. GitHub Containment, a tool of its own with
-/// an App and sign-in of its own, acts, each action held for the champion's approval.
+/// GitHub: one organisation, read, audited and contained through three private GitHub Apps the organisation registers
+/// itself, as Pion ships no clients. GitHub Detection only reads what an investigation needs: the audit log, people,
+/// teams and security alerts, which its watch follows. GitHub Audit only reads how the organisation is set up and what
+/// its repositories hold (GitHubAudit.swift), so the App that may read code is a separate one, installed on the
+/// repositories the organisation picks. GitHub Containment acts, each action held for the champion's approval. Each
+/// tool has an App and sign-in of its own.
 ///
 /// Each App signs in with GitHub's device flow, which needs only the App's Client ID: its browser sign-in needs a client
 /// secret a Mac app cannot keep. A GitHub App takes no OAuth scopes; what its token may do is what the App's registered
@@ -17,27 +17,21 @@ import NoodleToolConnections
 /// Every request goes to api.github.com, under the connection's organisation: an organisation path names it, and a
 /// repository path names it as the owner, so a repository of any other owner is refused before anything is sent.
 ///
-/// Both tools' guide is Incubator/Pion/docs/tools/github.md. Change it with the setup steps, permissions or operations here.
+/// The three tools' guide is Incubator/Pion/docs/tools/github.md. Change it with the setup steps, permissions or operations here.
 public enum GitHub {
     public static let preset = ToolDefinition(
         id: "07d106a4-0e2c-47b1-a743-3c71161e56e4", name: "GitHub Detection",
-        summary: "A GitHub organisation's audit log, members, teams and security alerts, and its settings, two-factor gaps, App installations, webhooks, repository security, deploy keys, fine-grained tokens, Actions settings and SAML authorizations, read-only.",
+        summary: "A GitHub organisation's audit log, members, teams and security alerts, read-only.",
         defaultInstructions: """
-        Use GitHub Detection to see what happened in a GitHub organisation and how it is exposed. audit-log searches \
-        who did what and when, such as repo.destroy, org.add_member or protected_branch changes (GitHub Enterprise \
-        Cloud only); people lists members, owners and outside collaborators; teams lists teams with their members; \
-        security-alerts lists open secret scanning, code scanning and Dependabot alerts. The alert watch wakes you for \
-        new leaked secrets and high or critical code and dependency alerts, naming security-alerts. For an audit: \
-        org-settings reads the two-factor requirement, base repository permission, what members may create and fork, \
-        and the code security configurations; members-without-2fa lists members and outside collaborators without \
-        two-factor authentication or with an insecure method; app-installations lists other GitHub Apps installed, \
-        riskiest first; webhooks lists where the organisation sends events; repo-security reads each repository's \
-        secret scanning and push protection and its default branch's rules; deploy-keys lists deploy keys, write keys \
-        first; fine-grained-tokens lists fine-grained personal access tokens with access and pending requests; \
-        actions-settings reads Actions policy, the default GITHUB_TOKEN permissions and self-hosted runners; \
-        credential-authorizations lists credentials authorized for SAML single sign-on (Enterprise Cloud). Most \
-        audit reads need the signed-in person to be an organisation owner. When a tool is refused or something seems \
-        missing, run check-access and tell the champion exactly what it says to change. Silence is not proof: every \
+        Use GitHub Detection to see what happened in a GitHub organisation. audit-log searches who did what and when, \
+        such as repo.destroy, org.add_member or protected_branch changes (GitHub Enterprise Cloud only); people lists \
+        members, owners and outside collaborators; teams lists teams with their members; security-alerts lists open \
+        secret scanning, code scanning and Dependabot alerts, for the organisation or one repository. The alert watch \
+        wakes you for new leaked secrets and high or critical code and dependency alerts, naming security-alerts. How \
+        the organisation is set up, its repositories' code and their workflow runs are GitHub Audit's. The audit log \
+        needs the signed-in person to be an organisation owner. When a tool is refused or something seems \
+        missing, run check-access and tell the champion exactly what it says to change; it names the least role \
+        each part needs, so ask for that, never owner for what a security manager reaches. Silence is not proof: every \
         result says when it stopped before reading everything. Record each finding as evidence, citing the \
         repository, user and time. These investigation operations only read: recommend removing a member, blocking a user, revoking a \
         token or deleting a deploy key to the champion, or use GitHub Containment, with the target, why, and how to undo it.
@@ -58,8 +52,8 @@ public enum GitHub {
                                              scopes: [], usesResourceIndicator: false,
                                              deviceAuthorizationEndpoint: URL(string: "https://github.com/login/device/code")!)
 
-    /// The setup steps of one tool's App, named `name`, holding `permissions`.
-    static func appSteps(_ name: String, permissions: [Permission]) -> [String] {
+    /// The setup steps of one tool's App, named `name`, holding `permissions`, for someone with the roles `needs` say.
+    static func appSteps(_ name: String, permissions: [Permission], needs: [Need]) -> [String] {
         let access = permissions.contains(where: \.write) ? "each with the access shown" : "each **Read-only**"
         func listed(_ section: String) -> String {
             permissions.filter { $0.section == section }.map { "\($0.name)\(permissions.contains(where: \.write) ? " (\($0.write ? "Read and write" : "Read-only"))" : "")" }.joined(separator: ", ")
@@ -70,27 +64,28 @@ public enum GitHub {
             "Under **Permissions**, give only these, \(access), and leave every other at **No access**. Repository permissions: \(listed("Repository")). Organization permissions: \(listed("Organization")).",
             "Under **Where can this GitHub App be installed?** choose **Only on this account**, choose **Create GitHub App**, and copy its **Client ID** here. It needs no client secret.",
             "On the App's page choose **Install App** and install it on the organisation, for **All repositories** or only those Pion should reach.",
-            "Choose **Add & Connect**: Pion shows a code and opens GitHub, where you enter it. Sign in as an **organisation owner**, as most of what the tool reads or does needs one; security alerts need an owner or a security manager. If the organisation enforces SAML single sign-on, sign in through it first, or the organisation's resources stay hidden. Then ask an agent to run check-access.",
+            "Choose **Add & Connect**: Pion shows a code and opens GitHub, where you enter it. Sign in as someone with the least role that covers what the tool should do. \(roles(needs)) If the organisation enforces SAML single sign-on, sign in through it first, or the organisation's resources stay hidden. Then ask an agent to run check-access.",
         ]
     }
 
-    static let setup = appSteps("Pion Detection", permissions: detectionPermissions)
-        + ["The audit log and SAML credential authorizations need GitHub Enterprise Cloud; secret scanning and code scanning on private repositories need GitHub's paid Secret Protection and Code Security."]
+    static let setup = appSteps("Pion Detection", permissions: detectionPermissions, needs: detectionNeeds)
+        + ["The audit log needs GitHub Enterprise Cloud; secret scanning and code scanning on private repositories need GitHub's paid Secret Protection and Code Security."]
 
-    /// Every operation of both tools, each naming the jobs it serves; each tool offers those of its own job.
+    /// Every operation of the three tools, each naming the jobs it serves; each tool offers those of its own job.
     static let operations: [any ServiceOperation] = [
         IssueAccessToken(),
         AuditLog(), People(), Teams(), SecurityAlerts(), CheckAccess(),
         OrgSettings(), MembersWithout2FA(), AppInstallations(), Webhooks(), RepoSecurity(), DeployKeys(), FineGrainedTokens(),
-        ActionsSettings(), CredentialAuthorizations(),
+        ActionsSettings(), CredentialAuthorizations(), AuditCheckAccess(), Repositories(), WorkflowRuns(), WorkflowRun(), CommitChecks(),
         RemoveMember(), ReinstateMember(), RemoveOutsideCollaborator(), RestoreCollaborator(), CancelInvitation(), BlockUser(), UnblockUser(),
         DemoteOwner(), RestoreOwner(), RemoveFromTeam(), RestoreTeamMembership(), RevokeFineGrainedToken(), DeleteDeployKey(), RestoreDeployKey(),
         DisableWebhook(), EnableWebhook(), RevokeSSOCredential(), DisableActions(), EnableActions(), CancelWorkflowRun(), ReportLeakedToken(),
         ContainmentCheckAccess(), UndoRecords(),
     ]
 
-    /// Paced, as teams and the repository reads ask for each team or repository and GitHub limits requests at once.
-    public static let adapter = OperationAdapter(operations: operations, job: .detection, trigger: NewSecurityAlerts(), simultaneousRequests: 8)
+    /// Paced, as teams ask for each team and GitHub limits requests at once.
+    public static let adapter = OperationAdapter(operations: operations, job: .detection, auditTool: true, trigger: NewSecurityAlerts(),
+                                                 simultaneousRequests: 8)
 
     // MARK: Permissions
 
@@ -114,10 +109,21 @@ public enum GitHub {
     static let secretScanningRead = Permission(section: "Repository", name: "Secret scanning alerts", key: "secret_scanning_alerts", write: false)
     static let codeScanningRead = Permission(section: "Repository", name: "Code scanning alerts", key: "security_events", write: false)
     static let dependabotRead = Permission(section: "Repository", name: "Dependabot alerts", key: "vulnerability_alerts", write: false)
+    static let contentsRead = Permission(section: "Repository", name: "Contents", key: "contents", write: false)
+    static let actionsRead = Permission(section: "Repository", name: "Actions", key: "actions", write: false)
+    static let checksRead = Permission(section: "Repository", name: "Checks", key: "checks", write: false)
+    static let statusesRead = Permission(section: "Repository", name: "Commit statuses", key: "statuses", write: false)
+
+    // The App permission lists below are written out for people in docs/tools/github.md, "The three Apps' permissions":
+    // change that table with them.
 
     /// What Detection's App holds: every permission its reads take, each only to read.
-    static let detectionPermissions = [repoAdministrationRead, codeScanningRead, dependabotRead, metadataRead, secretScanningRead,
-                                       orgAdministrationRead, membersRead, tokenRequestsRead, tokensRead, runnersRead, orgWebhooksRead]
+    static let detectionPermissions = [codeScanningRead, dependabotRead, metadataRead, secretScanningRead, orgAdministrationRead, membersRead]
+
+    /// What Audit's App holds: every permission its reads take, each only to read. Contents lets its token clone code.
+    static let auditPermissions = [repoAdministrationRead, actionsRead, checksRead, statusesRead, codeScanningRead, contentsRead, dependabotRead,
+                                   metadataRead, secretScanningRead, orgAdministrationRead, membersRead, tokenRequestsRead, tokensRead,
+                                   runnersRead, orgWebhooksRead]
 
     // MARK: Requests
 
@@ -257,6 +263,8 @@ public enum GitHub {
         var plan: String? = nil
     }
 
+    // Who can do each read below is written out for people in docs/tools/github.md, "Roles each tool needs": change that
+    // table with them.
     static let auditNeed = Need(title: "The audit log", permission: orgAdministrationRead, role: owner, plan: "the audit log API needs GitHub Enterprise Cloud")
     static let membersNeed = Need(title: "Members and outside collaborators", permission: membersRead, role: member)
     static let teamsNeed = Need(title: "Teams", permission: membersRead, role: member)
@@ -274,6 +282,10 @@ public enum GitHub {
     static let runnersNeed = Need(title: "Self-hosted runners", permission: runnersRead, role: owner)
     static let ssoNeed = Need(title: "SAML credential authorizations", permission: orgAdministrationRead, role: owner,
                               plan: "credential authorizations exist only on GitHub Enterprise Cloud with SAML single sign-on")
+    static let contentsNeed = Need(title: "Repository contents", permission: contentsRead, role: member)
+    static let runsReadNeed = Need(title: "Workflow runs", permission: actionsRead, role: member)
+    static let checksNeed = Need(title: "Check runs", permission: checksRead, role: member)
+    static let statusesNeed = Need(title: "Commit statuses", permission: statusesRead, role: member)
 
     /// What to change when a request was refused; nil for any other failure.
     static func fix(for error: Error, _ need: Need) -> String? {
@@ -298,6 +310,24 @@ public enum GitHub {
         }
         if let plan = need.plan, said.contains("enterprise") || said.contains("plan") { return "\(plan)." }
         return "the signed-in person may not do this: it needs \(need.role), and the App needs \(need.permission.title). Check both, and connect the tool again signed in as \(need.role) if need be."
+    }
+
+    /// What each part of a tool needs, by role, an owner's first, and when a security manager would do, that it is
+    /// the role to ask for: as check-access tells someone who is not an owner, and as setup says who should sign in.
+    /// docs/tools/github.md, "Roles each tool needs", writes the same out for people: change it with this.
+    static func roles(_ needs: [Need]) -> String {
+        var order: [String] = [], titles: [String: [String]] = [:]
+        for need in needs where titles[need.role]?.contains(need.title) != true {
+            if titles[need.role] == nil { order.append(need.role) }
+            titles[need.role, default: []].append(need.title)
+        }
+        let parts = (order.filter { $0 == owner } + order.filter { $0 != owner }).map { role in
+            (role == owner ? "Only " + role : role.prefix(1).uppercased() + role.dropFirst()) + ": " + titles[role]!.joined(separator: "; ") + "."
+        }
+        let manager = order.contains { $0.contains("security manager") }
+            ? " GitHub's security manager role covers alerts and security settings and reads every repository, without an owner's control: ask for security manager unless the work needs what only an owner reaches."
+            : ""
+        return parts.joined(separator: " ") + manager
     }
 
     /// A request, with a refusal said as what to change.
@@ -494,9 +524,10 @@ extension GitHub {
         let security_advisory: Advisory?, dependency: Dependency?
     }
 
-    /// The open alerts of one kind, newest first: a page of a hundred, which reaches back far enough between checks.
-    static func openAlerts(_ kind: AlertKind, severity: String? = nil, on service: ServiceClient) async throws -> [SecurityAlert] {
-        let path = try orgPath(service) + kind.path
+    /// The open alerts of one kind, newest first, of the organisation or one of its repositories: a page of a hundred,
+    /// which reaches back far enough between checks.
+    static func openAlerts(_ kind: AlertKind, severity: String? = nil, repository: String? = nil, on service: ServiceClient) async throws -> [SecurityAlert] {
+        let path = try (repository.map { try repoPath($0, service) } ?? orgPath(service)) + kind.path
         return try await read(kind.need) {
             try await get(service, path, query: ["state": "open", "severity": severity, "sort": "created", "direction": "desc", "per_page": "100"],
                           as: [SecurityAlert].self)
@@ -518,11 +549,12 @@ extension GitHub {
     }
 
     struct SecurityAlerts: ServiceOperation {
-        struct Input: Decodable, Sendable { let kind: String?, since: String? }
+        struct Input: Decodable, Sendable { let kind: String?, since: String?, repository: String? }
         static let name = "security-alerts"
-        static let jobs: Set<ToolJob> = [.detection]
-        static let summary = "Open secret scanning, code scanning and Dependabot alerts across the organisation's repositories, newest first, by kind and time, with the repository, the severity and whether a secret is still valid."
+        static let jobs: Set<ToolJob> = [.detection, .audit]
+        static let summary = "Open secret scanning, code scanning and Dependabot alerts across the organisation's repositories or in one, newest first, by kind and time, with the repository, the severity and whether a secret is still valid."
         static let input = JSONSchema.object([
+            "repository": .string("Only this repository of the organisation, by name. Every repository when left out."),
             "kind": .string("Only this kind: secrets found in code, code scanning results or vulnerable dependencies. All three when left out.",
                             oneOf: ["secret", "code", "dependency"]),
             "since": .string("The earliest time each was raised, in ISO 8601."),
@@ -532,8 +564,11 @@ extension GitHub {
             let kinds = try input.kind.map { [AlertKind(rawValue: try ServiceInput.oneOf($0, ["secret", "code", "dependency"], "kind"))!] }
                 ?? AlertKind.allCases
             let since = try input.since.map { ServiceAlert.time(try ServiceInput.time($0)) ?? .distantPast }
+            let repository = try input.repository.map { try GitHub.repository($0, service) }
+            // A repository's own alerts do not name it.
+            let place = try repository.map { "\(try GitHub.org(service))/\($0)" }
             let (found, failures) = try await GitHub.eachFeed(kinds.map { kind in
-                (kind, { try await GitHub.openAlerts(kind, on: service).map { (kind, $0) } })
+                (kind, { try await GitHub.openAlerts(kind, repository: repository, on: service).map { (kind, $0) } })
             })
             let alerts = found.compactMap { kind, alert -> (AlertKind, SecurityAlert, Date)? in
                 guard let time = ServiceAlert.time(alert.created_at), time >= since ?? .distantPast else { return nil }
@@ -547,7 +582,7 @@ extension GitHub {
                 case .dependency:
                     line += "\(alert.security_advisory?.severity ?? "?") \(alert.security_advisory?.summary ?? "advisory") in \(alert.dependency?.package?.name ?? "a dependency")"
                 }
-                return line + " in \(alert.repository?.full_name ?? "?")"
+                return line + " in \(alert.repository?.full_name ?? place ?? "?")"
             }
             let text = (lines.isEmpty ? ["No open alerts match."] : lines) + failures
             struct Alerts: Encodable { let alerts: [SecurityAlert] }
@@ -795,9 +830,11 @@ extension GitHub {
             let advanced_security: Status?, secret_scanning: Status?, secret_scanning_push_protection: Status?, dependabot_security_updates: Status?
         }
         let name: String, full_name: String?, `private`: Bool?, visibility: String?, archived: Bool?, default_branch: String?, pushed_at: String?
+        let language: String?
         let security_and_analysis: Security?
 
         var isPrivate: Bool { `private` == true || visibility == "internal" }
+        var shownVisibility: String { visibility ?? (`private` == true ? "private" : "public") }
         var secretScanning: String? { security_and_analysis?.secret_scanning?.status }
         var pushProtection: String? { security_and_analysis?.secret_scanning_push_protection?.status }
     }
@@ -1047,58 +1084,55 @@ extension GitHub {
         }
     }
 
+    /// What Detection's check-access tries; see roles(_:).
+    static let detectionNeeds: [Need] = [membersNeed, teamsNeed] + AlertKind.allCases.map(\.need) + [auditNeed]
+
     struct CheckAccess: ServiceOperation {
         struct Input: Decodable, Sendable {}
         static let name = "check-access"
-        static let jobs: Set<ToolJob> = [.detection, .audit]
+        static let jobs: Set<ToolJob> = [.detection]
         static let summary = "Says who signed in and their role in the organisation, how the App is installed and which permissions it lacks or holds beyond reading, then tries one read of each part and says, for each that fails, the permission, role or plan it needs. It sends only reads."
         static let input = JSONSchema.object([:])
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            try GitHub.api(service)
-            let org = try GitHub.org(service)
-            var lines = ["· Organisation \(org), reached at https://\(GitHub.host) and nowhere else."]
-            lines += await GitHub.signerLines(service, wantOwner: "most audit reads need an owner, and alerts an owner or security manager")
-            lines += await GitHub.installationLines(service, wanted: GitHub.detectionPermissions)
-            let one: [String: String?] = ["per_page": "1"]
-            lines.append(await GitHub.probe(GitHub.membersNeed) { _ = try await GitHub.get(service, try GitHub.orgPath(service, "members"), query: one, as: [Person].self) })
-            lines.append(await GitHub.probe(GitHub.teamsNeed) { _ = try await GitHub.get(service, try GitHub.orgPath(service, "teams"), query: one, as: [CellValue].self) })
-            lines.append(await GitHub.probe(GitHub.auditNeed) { _ = try await GitHub.get(service, try GitHub.orgPath(service, "audit-log"), query: one, as: [CellValue].self) })
-            for kind in AlertKind.allCases {
-                lines.append(await GitHub.probe(kind.need) { _ = try await GitHub.get(service, try GitHub.orgPath(service) + kind.path, query: one, as: [CellValue].self) })
+            try await GitHub.checkAccess(service, wanted: GitHub.detectionPermissions, needs: GitHub.detectionNeeds) {
+                var lines = await GitHub.sharedProbes(service)
+                let one: [String: String?] = ["per_page": "1"]
+                lines.append(await GitHub.probe(GitHub.auditNeed) { _ = try await GitHub.get(service, try GitHub.orgPath(service, "audit-log"), query: one, as: [CellValue].self) })
+                return lines
             }
-            lines.append(await GitHub.probe(GitHub.orgNeed) {
-                let settings = try await GitHub.get(service, try GitHub.orgPath(service), as: [String: CellValue].self)
-                if settings["two_factor_requirement_enabled"] == nil { throw ServiceError.forbidden("owner-only fields hidden") }
-            })
-            lines.append(await GitHub.probe(GitHub.twoFactorNeed) { _ = try await GitHub.get(service, try GitHub.orgPath(service, "members"), query: ["per_page": "1", "filter": "2fa_disabled"], as: [Person].self) })
-            lines.append(await GitHub.probe(GitHub.codeSecurityNeed) { _ = try await GitHub.get(service, try GitHub.orgPath(service, "code-security", "configurations"), query: one, as: [CellValue].self) })
-            lines.append(await GitHub.probe(GitHub.installationsNeed) { _ = try await GitHub.get(service, try GitHub.orgPath(service, "installations"), query: one, as: [String: CellValue].self) })
-            lines.append(await GitHub.probe(GitHub.hooksNeed) { _ = try await GitHub.get(service, try GitHub.orgPath(service, "hooks"), query: one, as: [CellValue].self) })
-            var first: Repository?
-            lines.append(await GitHub.probe(GitHub.reposNeed) { first = try await GitHub.get(service, try GitHub.orgPath(service, "repos"), query: ["per_page": "1", "sort": "pushed"], as: [Repository].self).first })
-            if let first {
-                lines.append(await GitHub.probe(GitHub.deployKeysNeed) { _ = try await GitHub.get(service, try GitHub.repoPath(first.name, service, "keys"), query: one, as: [CellValue].self) })
-                if let branch = first.default_branch {
-                    lines.append(await GitHub.probe(GitHub.rulesNeed) { _ = try await GitHub.get(service, try GitHub.repoPath(first.name, service, "rules", "branches", branch), as: [CellValue].self) })
-                }
-            }
-            lines.append(await GitHub.probe(GitHub.tokensNeed) { _ = try await GitHub.get(service, try GitHub.orgPath(service, "personal-access-tokens"), query: one, as: [CellValue].self) })
-            lines.append(await GitHub.probe(GitHub.tokenRequestsNeed) { _ = try await GitHub.get(service, try GitHub.orgPath(service, "personal-access-token-requests"), query: one, as: [CellValue].self) })
-            lines.append(await GitHub.probe(GitHub.actionsNeed) { _ = try await GitHub.get(service, try GitHub.orgPath(service, "actions", "permissions"), as: [String: CellValue].self) })
-            lines.append(await GitHub.probe(GitHub.runnersNeed) { _ = try await GitHub.get(service, try GitHub.orgPath(service, "actions", "runners"), query: one, as: [String: CellValue].self) })
-            lines.append(await GitHub.probe(GitHub.ssoNeed) { _ = try await GitHub.get(service, try GitHub.orgPath(service, "credential-authorizations"), query: one, as: [CellValue].self) })
-            return try ServiceResult(text: lines.joined(separator: "\n"), structured: ["checks": lines])
         }
     }
 
-    /// Who signed in and their role, as lines for check-access.
-    static func signerLines(_ service: ServiceClient, wantOwner why: String) async -> [String] {
+    /// Who signed in, how the App is installed against `wanted`, then what `probes` tried: each read-only tool's check-access.
+    static func checkAccess(_ service: ServiceClient, wanted: [Permission], needs: [Need], probes: () async throws -> [String]) async throws -> ServiceResult {
+        try api(service)
+        var lines = ["· Organisation \(try org(service)), reached at https://\(host) and nowhere else."]
+        lines += await signerLines(service, needs: needs)
+        lines += await installationLines(service, wanted: wanted)
+        lines += try await probes()
+        return try ServiceResult(text: lines.joined(separator: "\n"), structured: ["checks": lines])
+    }
+
+    /// The reads Detection and Audit share, tried once each: members, teams and each kind of alert.
+    static func sharedProbes(_ service: ServiceClient) async -> [String] {
+        let one: [String: String?] = ["per_page": "1"]
+        var lines = [await probe(membersNeed) { _ = try await get(service, try orgPath(service, "members"), query: one, as: [Person].self) }]
+        lines.append(await probe(teamsNeed) { _ = try await get(service, try orgPath(service, "teams"), query: one, as: [CellValue].self) })
+        for kind in AlertKind.allCases {
+            lines.append(await probe(kind.need) { _ = try await get(service, try orgPath(service) + kind.path, query: one, as: [CellValue].self) })
+        }
+        return lines
+    }
+
+    /// Who signed in and their role, as lines for check-access, with what each part of the tool needs for one who is not
+    /// an owner. GitHub says only member or owner here: whether a member is also a security manager shows in the reads.
+    static func signerLines(_ service: ServiceClient, needs: [Need]) async -> [String] {
         do {
             let signer = try await signer(service)
             switch signer.role {
             case "admin"?: return ["✓ Signed in as \(signer.login), an owner of the organisation."]
-            case let role?: return ["⚠ Signed in as \(signer.login), a \(role) of the organisation, not an owner: \(why). Connect the tool again signed in as an owner."]
+            case let role?: return ["⚠ Signed in as \(signer.login), a \(role) of the organisation, not an owner; GitHub does not say here whether they are a security manager, which the reads below show. What each part needs: \(roles(needs))"]
             case nil: return ["✗ Signed in as \(signer.login), whose membership of the organisation could not be read: they may not be a member, the App may lack \(membersRead.title), or the organisation's SAML single sign-on needs a session first."]
             }
         } catch {

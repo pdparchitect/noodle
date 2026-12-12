@@ -55,4 +55,49 @@ final class CaseToolBrokerTests: XCTestCase {
         } catch {}
         XCTAssertEqual(store.caseRecord(investigation.id).evidence.count, 1)
     }
+
+    /// Removing an entity waits for the champion, and then only marks it removed: the audit log keeps it.
+    func testRemovingAnEntityIsHeldForApprovalAndOnlyMarksItRemoved() async throws {
+        let repository = WorkspaceRepository(rootURL: root.appendingPathComponent("Pion", isDirectory: true))
+        let store = PionStore(root: root.appendingPathComponent("Store", isDirectory: true))
+        let member = try repository.createAgent(named: "Margot").agent
+        let agents = try repository.loadAgents()
+        let group = try repository.createGroup(named: "INV-0001 Apps", participantIDs: [member.id], existingAgents: agents, leadID: member.id)
+        let investigation = try store.open(id: group.id, title: "Apps", objective: "", champion: "Avery")
+        let registry = ToolProviderRegistry()
+        try registry.register(CaseToolProvider(store: store, leadOf: { _ in member.id }) { id in agents.first { $0.id == id }?.displayName })
+        let host = ToolHostServices.repository(repository) { _ in .none }
+        let broker = ToolBridgeBroker(registry: registry, host: host) { _ in .none }
+        self.broker = broker
+        try broker.start(agents: agents.map { ToolBridgeAgent(id: $0.id, workspace: repository.directory(for: $0)) })
+        let workspace = repository.directory(for: member), id = investigation.id.uuidString
+
+        _ = try await call("entity", ["conversation": id, "kind": "service", "name": "Unspecified MDM"], as: workspace)
+        let held = try await call("remove", ["conversation": id, "entity": "E-1", AgentApproval.reasonParameter: "Kanji (E-2) supersedes it."],
+                                  as: workspace)
+        XCTAssertTrue(held.contains("Held for the person's approval"), held)
+        XCTAssertEqual(store.caseRecord(investigation.id).activeEntities.count, 1, "nothing changes before the champion decides")
+
+        let approval = try XCTUnwrap(try repository.currentApprovals(agentID: member.id).first)
+        XCTAssertEqual(approval.conversationID, investigation.id)
+        let decided = try await ToolBroker.decide(approval: approval.id, of: member.id, approve: true, by: "Avery", repository: repository,
+                                                  registry: registry, assignments: { .none }, workspace: workspace, host: host)
+        XCTAssertEqual(decided.state, .done, decided.result ?? "")
+        let record = store.caseRecord(investigation.id)
+        XCTAssertTrue(record.activeEntities.isEmpty)
+        XCTAssertNotNil(record.entities.first?.removedAt, "it is marked removed, not erased")
+        XCTAssertTrue(store.audit(investigation.id).contains { $0.detail.contains("E-1") && $0.event == "entity removed" })
+        let read = try await call("read", ["conversation": id], as: workspace)
+        XCTAssertFalse(read.contains("Unspecified MDM"), read)
+
+        _ = try await call("entity", ["conversation": id, "kind": "service", "name": "Unspecified MDM"], as: workspace)
+        XCTAssertEqual(store.caseRecord(investigation.id).activeEntities.map(\.id), ["E-1"], "recording it again brings it back")
+        do {
+            _ = try await call("remove", ["conversation": id, "entity": "E-9", AgentApproval.reasonParameter: "No such entity."], as: workspace)
+            let unknown = try XCTUnwrap(try repository.currentApprovals(agentID: member.id).first { $0.state == .pending })
+            let refused = try await ToolBroker.decide(approval: unknown.id, of: member.id, approve: true, by: "Avery", repository: repository,
+                                                      registry: registry, assignments: { .none }, workspace: workspace, host: host)
+            XCTAssertEqual(refused.state, .failed)
+        }
+    }
 }

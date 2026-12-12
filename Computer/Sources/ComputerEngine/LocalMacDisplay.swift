@@ -48,8 +48,17 @@ public final class LocalMacImageView: NSView {
     private var interacting = false
     private var keyMonitor: Any?
     private var focusObserver: NSObjectProtocol?
+    /// The desktop is captured for its largest viewer, so a full-screen one gets the display's own detail.
+    private func reportSize() {
+        guard previewID == nil, let runtime else { return }
+        let scale = window?.backingScaleFactor ?? 1
+        runtime.showDesktop(in: self, pixels: window == nil ? nil : CGSize(width: bounds.width * scale, height: bounds.height * scale))
+    }
+    public override func setFrameSize(_ newSize: NSSize) { super.setFrameSize(newSize); reportSize() }
+    public override func viewDidChangeBackingProperties() { super.viewDidChangeBackingProperties(); reportSize() }
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        reportSize()
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor); self.keyMonitor = nil }
         if let focusObserver { NotificationCenter.default.removeObserver(focusObserver); self.focusObserver = nil }
         guard let window else { releaseInput(); return }

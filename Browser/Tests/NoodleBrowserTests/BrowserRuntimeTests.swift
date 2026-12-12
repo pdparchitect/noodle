@@ -1,6 +1,7 @@
 @testable import BrowserBridge
 import BrowserCore
 import Network
+@testable import BrowserEngine
 @testable import NoodleBrowser
 import XCTest
 

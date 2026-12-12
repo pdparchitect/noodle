@@ -361,7 +361,8 @@ final class NoodleStore {
         let approvals = AgentApprovalDesk()
         self.approvals = approvals
         let toolHost = ToolHostServices.repository(self.repository, revoked: { revocations.handle($0, $1, $2) },
-                                                   approvalsChanged: { id in Task { @MainActor in approvals.reload(agent: id) } }) {
+                                                   approvalsChanged: { id in Task { @MainActor in approvals.reload(agent: id) } },
+                                                   grants: approvals.grants) {
             toolAssignments.assignments(for: $0)
         }
         self.toolHost = toolHost
@@ -1159,6 +1160,7 @@ final class NoodleStore {
             if let index = agents.firstIndex(where: { $0.id == agentID }) { agents[index] = updated }
             runtime.archivedAgentIDs = Set(agents.filter { $0.archivedAt != nil }.map(\.id))
             dropCallsOfGoneBots()
+            if archived { approvals.endGrants(of: agentID) }
             // Out of the sidebar, an unread chat could never be read.
             if archived, let direct = conversations.first(where: { $0.kind == .direct && $0.participantIDs == [agentID] }) {
                 markConversationRead(direct.id)
@@ -1401,33 +1403,38 @@ final class NoodleStore {
         agents[index].statusSetAt = saved.statusSetAt
     }
 
-    /// Asks for the Export Bots window, as the `export-bots` link does, until a main window takes the request.
-    private(set) var exportBotsRequests = 0
-    private var exportBotsRequestsTaken = 0
+    /// Asks for the Export window, as the `export` link does, until a main window takes the request.
+    private(set) var exportRequests = 0
+    private var exportRequestsTaken = 0
 
-    /// Whether `url` is the link that opens Export Bots; opening it shows the window.
+    /// Whether `url` is the link that opens Export; opening it shows the window.
     @discardableResult
     func openExportLink(_ url: URL) -> Bool {
-        guard url.host == Self.exportBotsHost else { return false }
-        exportBotsRequests += 1
+        guard url.host == Self.exportHost else { return false }
+        exportRequests += 1
         return true
     }
 
-    /// Whether Export Bots was asked for and not yet opened. Taken once: a main window opened after the export
+    /// Whether Export was asked for and not yet opened. Taken once: a main window opened after the export
     /// window was closed brought it back, as it saw the old request again.
-    func takeExportBotsRequest() -> Bool {
-        guard exportBotsRequestsTaken < exportBotsRequests else { return false }
-        exportBotsRequestsTaken = exportBotsRequests
+    func takeExportRequest() -> Bool {
+        guard exportRequestsTaken < exportRequests else { return false }
+        exportRequestsTaken = exportRequests
         return true
     }
-    static let exportBotsHost = "export-bots"
+    static let exportHost = "export"
 
     /// The bots that run on this Mac and can move to another machine.
     var exportableAgents: [AgentRecord] {
         agents.filter { runsHere($0.id) && $0.archivedAt == nil && !isShared($0.id) }
     }
 
-    /// Holds this Mac's bots while Noodle opened to export some: none starts until the Export Bots window closes.
+    /// The groups that can move with them: every bot in each can.
+    var exportableGroups: [BotConversation] {
+        NoodleExport.groups(in: conversations, movable: Set(exportableAgents.map(\.id)))
+    }
+
+    /// Holds this Mac's bots while Noodle opened to export some: none starts until the Export window closes.
     func holdForExport() {
         runtime.hold(Dictionary(exportableAgents.map { ($0.id, "Held while bots are exported") }) { first, _ in first }, for: .export)
     }
@@ -1441,19 +1448,19 @@ final class NoodleStore {
         }
     }
 
-    /// Packs these bots into `folder` to move to another machine, and archives each here, marked as moved: a bot then
-    /// shows up from a Hub under its own ID and takes its place in its groups here.
-    func moveOut(_ ids: [UUID], into folder: URL) throws -> [URL] {
+    /// Packs these bots and groups into one export in `folder` to move to another machine, and archives them here,
+    /// each bot marked as moved: a bot then shows up from a Hub under its own ID and takes its place in its groups here.
+    func moveOut(bots: [UUID], groups: [UUID], into folder: URL) throws -> URL {
         defer { reload() }
-        return try runtime.moveOut(ids, into: folder, repository: repository)
+        return try runtime.moveOut(bots: bots, groups: groups, into: folder, repository: repository)
     }
 
-    /// Takes a bot packed on another machine here, under its own ID.
-    func importBot(from bundle: URL) {
+    /// Takes bots and groups exported on another machine here, each under its own ID.
+    func importExport(from bundle: URL) {
         do {
-            let agent = try runtime.importBot(from: bundle, repository: repository)
+            let contents = try runtime.importExport(from: bundle, repository: repository)
             reload()
-            if agentsStarted { runtime.start(agent: agent, repository: repository) }
+            if agentsStarted { for agent in contents.bots { runtime.start(agent: agent, repository: repository) } }
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -2030,6 +2037,7 @@ final class NoodleStore {
         do {
             if let agent {
                 try runtime.deleteAgent(agent, repository: repository)
+                approvals.endGrants(of: agent.id)
             } else {
                 try runtime.deleteGroup(conversation, members: agents.filter { runsHere($0.id) }, repository: repository)
                 relayKeptGroups()
@@ -2452,6 +2460,9 @@ final class NoodleStore {
             return try await self.tools.decide(approval: approval.id, of: agent.id, approve: approve, by: self.ownerName(),
                                                repository: self.repository)
         }
+        approvals.person = { [weak self] in self?.ownerName() ?? "" }
+        // A bot on a Hub holds its calls there, where this Mac's grants cannot run them.
+        approvals.canGrant = { [weak self] id in self?.hubMirror(forAgent: id) == nil }
         approvals.withdrawNotification = { AgentNotifications.withdrawApproval($0) }
         approvals.onPending = { approval, agent in AgentNotifications.postApproval(approval, from: agent) }
         approvals.onDecided = { [weak self] approval, agent in

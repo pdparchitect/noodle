@@ -1,6 +1,8 @@
 import Foundation
 #if os(macOS)
+import CoreServices
 import Darwin
+import os
 #elseif os(Windows)
 import WinSDK
 #endif
@@ -8,17 +10,24 @@ import WinSDK
 /// Files a message carried, which a bot or another device may have sent: marked as from the internet once saved,
 /// and opened only when they cannot run. Shared by Noodle Terminal and Noodle for Windows.
 public enum DownloadedAttachment {
-    /// `app` is named in the mark, as the one that saved the file.
+    /// `app` is named in the mark, as the one that saved the file. On a Mac, Gatekeeper then checks the file before
+    /// it runs. A file macOS has already marked keeps its mark, and one that cannot be marked is still saved, with
+    /// the failure logged: it is still refused when it could run.
     public static func mark(_ file: URL, by app: String) throws {
         #if os(macOS)
-        let timestamp = String(Int(Date().timeIntervalSince1970), radix: 16)
-        let value = Array("0001;\(timestamp);\(app);".utf8)
-        let result = file.path.withCString { path in
-            value.withUnsafeBytes { bytes in
-                setxattr(path, "com.apple.quarantine", bytes.baseAddress, bytes.count, 0, XATTR_NOFOLLOW)
-            }
+        var values = URLResourceValues()
+        values.quarantineProperties = [kLSQuarantineAgentNameKey as String: app,
+                                       kLSQuarantineTypeKey as String: kLSQuarantineTypeOtherDownload as String]
+        var marked = file
+        do {
+            try marked.setResourceValues(values)
+        } catch {
+            // In the App Sandbox macOS quarantines every file the app writes, and may refuse a second mark.
+            guard getxattr(file.path, "com.apple.quarantine", nil, 0, 0, XATTR_NOFOLLOW) <= 0 else { return }
+            let failure = error as NSError, name = file.lastPathComponent
+            let log = Logger(subsystem: "com.pdparchitect.noodle", category: "Downloads")
+            log.error("Could not mark \(name) as downloaded: \(failure.domain, privacy: .public) \(failure.code, privacy: .public)")
         }
-        if result != 0 { throw CocoaError(.fileWriteUnknown, userInfo: [NSURLErrorKey: file]) }
         #elseif os(Windows)
         let path = file.withUnsafeFileSystemRepresentation { $0.map { String(cString: $0) } } ?? file.path
         let stream = URL(fileURLWithPath: path + ":Zone.Identifier")

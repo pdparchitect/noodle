@@ -2,6 +2,30 @@
 
 ## [Unreleased]
 
+### Added
+
+- Approvals list an agent's calls to the same tool together and show the first five, with Show More for the rest. Approve and Decline each have a menu to decide all of an agent's calls to that tool at once, or every waiting call. Approve's menu can also keep approving an agent's calls to that tool for 15 minutes, an hour, four hours or the rest of the day, until you stop it from the same menu or quit Pion; each of those calls runs at once and goes into the Investigation's audit log as approved by you, with the agent's reason.
+
+## [0.20.0] - 2026-12-10
+
+### Added
+
+- An agent named in a message, with @ or by its full name, shows in the accent colour, and clicking the name opens the agent's profile.
+- Browsers, run by Pion itself: File › New Browser makes one, and each is its own WebKit profile, with its own sign-ins, history, bookmarks and downloads, shown in the sidebar where you can browse in it. Assign one to an agent under Browsers when editing the agent, and the agent can open pages, read them, fill forms and take screenshots in it, and nowhere else.
+- Agents can ask to remove an entity recorded in error or superseded, such as an unnamed service once its name is known. The removal waits under Approvals until you approve it, then takes the entity out of the Case inspector, Assets and what agents read; the Audit Log keeps it, and recording it again brings it back.
+- GitHub Audit, a third GitHub tool with its own read-only GitHub App: agents review how the organisation is set up, list its repositories, see their GitHub Actions runs with the step a failed job stopped at and the errors it reported, read every check and status on a commit, and read security alerts for one repository. With your approval they get a token to clone the code of the repositories the App is installed on and analyse it.
+
+### Changed
+
+- GitHub's check-access, setup steps and agent guidance name the least role each part needs, such as security manager for alerts and repositories, instead of asking for an organisation owner for everything.
+- File › Export Agents… packs the agents chosen into one `.noodleexport`, and File › Import Agents… brings in all of them; `.noodlebot` bundles can no longer be imported.
+- GitHub Detection now reads only what an investigation needs: the audit log, people, teams and security alerts. Organisation settings, two-factor gaps, App installations, webhooks, repository security, deploy keys, fine-grained tokens, Actions settings and SAML authorizations moved to GitHub Audit; add it to keep them. Detection's App needs fewer permissions, and check-access says which it holds beyond them.
+
+### Fixed
+
+- The @ menu in the message field shows each agent's own mark, as everywhere else in the app, rather than a coloured picture from Noodle.
+- Bold, italic, code and links in a table's cells and headings show as they do in the rest of a message, rather than as the Markdown that wrote them.
+
 ## [0.19.0] - 2026-12-08
 
 ### Added

@@ -192,7 +192,7 @@ struct BrowserAddressDraft: Equatable {
             switch typing.take(input) {
             case .go(let value)?:
                 draft = nil
-                let url = try BrowserPresentation.addressURL(value, searchEngine: UserDefaults.standard.string(forKey: "BrowserSearchEngine") ?? "duckduckgo")
+                let url = try BrowserRuntime.addressURL(value, searchEngine: UserDefaults.standard.string(forKey: "BrowserSearchEngine") ?? "duckduckgo")
                 try selectedTab(profile()).navigate(url)
             case .cancel?:
                 draft = nil

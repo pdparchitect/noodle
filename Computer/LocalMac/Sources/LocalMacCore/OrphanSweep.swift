@@ -8,6 +8,9 @@ public struct LocalMacOrphanSweep {
     public let grace: TimeInterval
     private var since: [UUID: Date] = [:]
     public init(grace: TimeInterval = Self.defaultGrace) { self.grace = grace }
+    /// The accounts whose unattended logins are signed out: only those Noodle Computer made. A lent account's
+    /// login may be its person's own, from Fast User Switching.
+    public static func signsOut(_ accounts: [LocalMacAccount]) -> [LocalMacAccount] { accounts.filter { $0.existing == nil } }
 
     /// Returns signed-in computers that had no attached desktop helper for the
     /// whole grace period. An attachment or logout restarts the clock.

@@ -68,6 +68,8 @@ struct ConversationView: View {
     @Environment(RookSettingsHost.self) private var host
     @Environment(\.openSettings) private var openSettings
     @State private var composerHeight: CGFloat = 0
+    /// The agent whose @mention was clicked, whose profile shows.
+    @State private var mentioned: AgentRecord?
     // Noodle's previews, capture and annotation, one of each per conversation shown.
     @State private var attachmentPreview = AttachmentPreviewController()
     @State private var screenCapturePreview = ScreenCapturePreviewController()
@@ -147,7 +149,17 @@ struct ConversationView: View {
         .attachmentPickers($pickers, importFiles: { model.attach($0, to: $1) },
                            importPhoto: { try model.importPhoto(data: $0, into: $1) }, report: { model.problem = $0 })
         // Links open in Noodle's preview, where they can be annotated, unless the person turned that off.
+        // An agent named with @ shows in colour, and opens its profile.
+        .environment(\.mentionableAgents, model.members(of: conversation))
+        .sheet(item: $mentioned) { agent in
+            AgentProfilePopup(model: model, agent: agent, edit: { window.sheet = .editAgent(agent) },
+                              reply: window.reply(to: agent, in: conversation, model: model)) { mentioned = nil }
+        }
         .environment(\.openURL, OpenURLAction { url in
+            if let id = MessageMention.agent(in: url) {
+                mentioned = model.members(of: conversation).first { $0.id == id }
+                return .handled
+            }
             guard let link = WebLinkPreview.previewed(url, enabled: WebLinkPreview.opensInPreview()) else { return .systemAction }
             screenCapturePreview.close()
             attachmentPreview.showLink(link, conversationID: conversation.id) { note, content, source, raw in
@@ -658,61 +670,6 @@ struct MessageBody: View {
         }
         .textSelection(.enabled)
         .frame(maxWidth: fills ? .infinity : nil, alignment: .leading)
-    }
-}
-
-
-/// A table in Rook's reading style, sorted by a click on a column as Noodle sorts, with Noodle's Copy and Save as CSV.
-private struct MarkdownTable: View {
-    let table: MessageTable
-    let failed: (String) -> Void
-    @State private var sort: MessageTableSort?
-    @State private var hovering = false
-
-    var body: some View {
-        // Rows keep their identity while sorting, or selectable cells would hold stale text.
-        let order = table.rowOrder(by: sort)
-        ScrollView(.horizontal, showsIndicators: false) {
-            Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 6) {
-                GridRow {
-                    ForEach(table.header.indices, id: \.self) { column in header(column) }
-                }
-                Divider()
-                ForEach(order, id: \.self) { row in
-                    GridRow {
-                        ForEach(table.header.indices, id: \.self) { column in Text(table.rows[row][column]).font(.callout) }
-                    }
-                }
-            }
-            .padding(12)
-        }
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color.secondary.opacity(0.2)))
-        .overlay(alignment: .topTrailing) {
-            if hovering { MessageTableActions(table: table.sorted(by: sort), failed: failed).padding(4) }
-        }
-        .onHover { hovering = $0 }
-    }
-
-    private func header(_ column: Int) -> some View {
-        let active = sort?.column == column
-        let name = MessageTable.plainText(table.header[column])
-        return Button {
-            withAnimation(.snappy(duration: 0.2)) { sort = MessageTableSort.next(after: sort, column: column) }
-        } label: {
-            HStack(spacing: 3) {
-                Text(table.header[column]).font(.callout.weight(.semibold))
-                // Always laid out, so a column keeps its width when it becomes the sorted one.
-                Image(systemName: sort?.ascending == false ? "chevron.down" : "chevron.up")
-                    .font(.system(size: 8, weight: .bold))
-                    .opacity(active ? 1 : 0)
-                    .accessibilityHidden(true)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help("Sort by \(name)")
-        .accessibilityLabel("Sort by \(name)")
-        .accessibilityValue(active ? (sort?.ascending == true ? "Ascending" : "Descending") : "")
     }
 }
 

@@ -40,15 +40,45 @@ public struct LocalMacAccount: Codable, Equatable, Sendable {
     public var directoryID: UUID
     public var display: LocalMacDisplay
     public var provisioned = false
-    public var name: String { Self.name(for: computerID) }
-    public var home: String { "/Users/" + name }
+    /// An account the person made and lent, which Noodle Computer signs into but never changes or deletes.
+    /// Nil for an account Noodle Computer made.
+    public var existing: LocalMacExistingAccount?
+    public var name: String { existing?.name ?? Self.name(for: computerID) }
+    public var home: String { existing?.home ?? "/Users/" + name }
     public static func name(for id: UUID) -> String { "noodle_" + id.uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(20) }
-    public init(computerID: UUID, ownerUID: UInt32, uid: UInt32, directoryID: UUID, display: LocalMacDisplay) {
+    public init(computerID: UUID, ownerUID: UInt32, uid: UInt32, directoryID: UUID, display: LocalMacDisplay,
+                existing: LocalMacExistingAccount? = nil) {
         self.computerID = computerID; self.ownerUID = ownerUID; self.uid = uid; self.directoryID = directoryID; self.display = display
+        self.existing = existing
     }
     public func validate(owner: UInt32) throws {
         try display.validate()
         guard owner >= 501, ownerUID == owner, uid >= 501, uid != owner else { throw LocalMacError("Local Mac account ownership does not match.") }
+        if let existing {
+            guard (1...255).contains(existing.name.utf8.count), !existing.name.hasPrefix("_"),
+                  !existing.name.contains(where: { $0 == "/" || $0 == "\0" || $0.isWhitespace }),
+                  existing.home.hasPrefix("/"), existing.home.utf8.count <= 1024, !existing.home.contains("\0") else {
+                throw LocalMacError("The existing account's name or home folder is invalid.")
+            }
+        }
+    }
+}
+
+/// The account's short name and home folder, as macOS had them when the person lent it.
+public struct LocalMacExistingAccount: Codable, Equatable, Sendable {
+    public var name: String
+    public var home: String
+    public init(name: String, home: String) { self.name = name; self.home = home }
+    /// Only another person's standard account, signed out, that no other Local Mac uses.
+    public static func check(uid: UInt32, owner: UInt32, primaryGroup: String?, admin: Bool, signedIn: Bool,
+                             usedByOthers: Set<UInt32>) throws {
+        guard uid >= 501 else { throw LocalMacError("Choose an account a person signs in to, not a system account.") }
+        guard uid != owner else { throw LocalMacError("Choose another account than your own.") }
+        guard !admin, primaryGroup == "20" else {
+            throw LocalMacError("Choose a standard account. Local Mac does not use administrator accounts.")
+        }
+        guard !usedByOthers.contains(uid) else { throw LocalMacError("Another Local Mac already uses this account.") }
+        guard !signedIn else { throw LocalMacError("Log out of this account first, then try again.") }
     }
 }
 
@@ -80,11 +110,14 @@ public struct LocalMacSession: Codable, Equatable, Sendable {
 }
 
 /// The service accepts lifecycle operations only. No command, executable path,
-/// home path, password, or caller-supplied UID crosses the privileged boundary.
+/// home path or caller-supplied UID crosses the privileged boundary. The one password
+/// that does is an existing account's, sent to `adopt` and never sent back.
 @objc public protocol LocalMacLifecycle {
     func check(reply: @escaping () -> Void)
     func serviceInfo(reply: @escaping (Data?, String?) -> Void)
     func prepare(_ id: UUID, display: Data, reply: @escaping (Data?, String?) -> Void)
+    /// Lends an existing account, by its short name and password, or gives an account already lent its new password.
+    func adopt(_ id: UUID, name: String, password: String, reply: @escaping (Data?, String?) -> Void)
     func connect(_ id: UUID, reply: @escaping (Data?, FileHandle?, FileHandle?, String?) -> Void)
     func stop(_ id: UUID, reply: @escaping (String?) -> Void)
     func remove(_ id: UUID, reply: @escaping (String?) -> Void)
@@ -136,6 +169,10 @@ public struct LocalMacRequest: Codable, Sendable {
         if operation == .input { guard let input else { throw LocalMacError("Missing input event.") }; try input.validate() }
         if operation == .stream, enabled == true {
             try LocalMacCapturePolicy.validateProtectedDisplays(protectedDisplayIDs ?? [])
+            // The largest viewer's size in pixels, when one is open.
+            if width != nil || height != nil {
+                guard (1...16_384).contains(width ?? 0), (1...16_384).contains(height ?? 0) else { throw LocalMacError("Invalid desktop viewer size.") }
+            }
         }
         if operation == .windowPreview {
             guard previewID != nil, enabled != nil else { throw LocalMacError("Missing window preview identity.") }

@@ -46,6 +46,43 @@ final class BoundaryTests: XCTestCase {
         account.uid = 0
         XCTAssertThrowsError(try account.validate(owner: 501))
     }
+    /// A Local Mac can sign into an account the person made, by its own name and home.
+    func testAnExistingAccountKeepsItsOwnNameAndHome() throws {
+        let id = UUID()
+        var account = LocalMacAccount(computerID: id, ownerUID: 501, uid: 503, directoryID: UUID(), display: .init(),
+            existing: .init(name: "client", home: "/Users/client"))
+        try account.validate(owner: 501)
+        XCTAssertEqual([account.name, account.home], ["client", "/Users/client"])
+        let decoded = try JSONDecoder().decode(LocalMacAccount.self, from: JSONEncoder().encode(account))
+        XCTAssertEqual(decoded, account)
+        // Records written before existing accounts decode as accounts Noodle Computer made.
+        var old = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(account)) as? [String: Any])
+        old.removeValue(forKey: "existing")
+        let managed = try JSONDecoder().decode(LocalMacAccount.self, from: JSONSerialization.data(withJSONObject: old))
+        XCTAssertNil(managed.existing)
+        XCTAssertEqual(managed.name, LocalMacAccount.name(for: id))
+        for (name, home) in [("", "/Users/x"), ("a/b", "/Users/a"), ("_spotlight", "/var/empty"), ("client", "Users/client")] {
+            account.existing = .init(name: name, home: home)
+            XCTAssertThrowsError(try account.validate(owner: 501), name)
+        }
+    }
+    func testOnlyAnotherStandardAccountThatIsSignedOutCanBeUsed() throws {
+        func check(uid: UInt32 = 503, group: String? = "20", admin: Bool = false, signedIn: Bool = false,
+                   used: Set<UInt32> = []) -> String? {
+            do {
+                try LocalMacExistingAccount.check(uid: uid, owner: 501, primaryGroup: group, admin: admin,
+                    signedIn: signedIn, usedByOthers: used)
+                return nil
+            } catch { return error.localizedDescription }
+        }
+        XCTAssertNil(check())
+        XCTAssertEqual(check(uid: 501), "Choose another account than your own.")
+        XCTAssertEqual(check(uid: 248), "Choose an account a person signs in to, not a system account.")
+        XCTAssertEqual(check(admin: true), "Choose a standard account. Local Mac does not use administrator accounts.")
+        XCTAssertEqual(check(group: "80"), "Choose a standard account. Local Mac does not use administrator accounts.")
+        XCTAssertEqual(check(signedIn: true), "Log out of this account first, then try again.")
+        XCTAssertEqual(check(used: [503]), "Another Local Mac already uses this account.")
+    }
     func testBoundedDisplayAndInput() throws {
         XCTAssertEqual(LocalMacDisplay().width, 1280)
         XCTAssertEqual(LocalMacDisplay().height, 800)

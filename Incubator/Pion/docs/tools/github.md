@@ -4,16 +4,20 @@ guides: [setup]
 
 # GitHub
 
-Pion has two GitHub tools, each for one organisation:
+Pion has three GitHub tools, each for one organisation:
 
-- **GitHub Detection** reads the organisation: its audit log, members, owners,
-  outside collaborators and teams, and its open secret scanning, code scanning
-  and Dependabot alerts, which it watches. For an audit it also reads the
-  organisation's security settings, members without two-factor
+- **GitHub Detection** reads what happened in the organisation: its audit log,
+  members, owners, outside collaborators and teams, and its open secret
+  scanning, code scanning and Dependabot alerts, which it watches. It only
+  reads.
+- **GitHub Audit** reads how the organisation is set up and what its
+  repositories hold: its security settings, members without two-factor
   authentication, the other GitHub Apps installed, webhooks, each repository's
   secret scanning, push protection and branch rules, deploy keys, fine-grained
-  personal access tokens, GitHub Actions settings and runners, and SAML
-  credential authorizations. Its investigation operations only read.
+  personal access tokens, GitHub Actions settings and runners, SAML credential
+  authorizations, its repositories, their workflow runs and the checks on
+  their commits, and its security alerts. With your approval it gives agents a
+  token to clone the code and analyse it. It only reads.
 - **GitHub Containment** acts in the organisation: it removes members and
   outside collaborators, blocks users, demotes owners, takes people off teams,
   cancels invitations, revokes fine-grained tokens and SAML authorizations,
@@ -37,17 +41,26 @@ The pages they use, on github.com:
 
 Each tool signs in through a **private GitHub App** your organisation
 registers itself; Pion ships none. A private App can be installed only on the
-organisation that owns it, and only its members can sign in through it.
+account that owns it, and only that account's members can sign in through it.
+
+What a tool can read or do is what three things allow together, and only
+where all three agree:
 
 - **The App's permissions are the ceiling.** A GitHub App has no scopes: its
   registration lists, for each kind of thing, **No access**, **Read-only** or
-  **Read and write**. Detection's App holds only read permissions, so nothing
-  signed in through it can change the organisation, whoever signs in.
-- **The person's role is the other limit.** The sign-in acts as the person who
-  enters the code, and never gets more than they have. Most of what Pion
-  reads for an audit, and everything Containment does, needs an
-  **organisation owner**; security alerts need an owner or a **security
-  manager**.
+  **Read and write**. Detection's and Audit's Apps hold only read
+  permissions, so nothing signed in through them can change the organisation,
+  whoever signs in.
+- **The installation decides where.** The App reaches only the organisation
+  it is installed on, and only the repositories chosen at install. Before it is
+  installed, a sign-in sees no more than anyone on GitHub can: public
+  repositories and public members.
+- **The person's role is the last limit.** The sign-in acts as the person who
+  enters the code, and never gets more than they have. See
+  [Roles each tool needs](#roles-each-tool-needs).
+
+About signing in:
+
 - **Signing in uses a code**, GitHub's device flow, which needs only the App's
   Client ID and no client secret. Pion shows the code and opens GitHub, where
   you enter it.
@@ -59,6 +72,11 @@ organisation that owns it, and only its members can sign in through it.
   through your identity provider before entering the code, or the
   organisation's resources stay hidden from the sign-in.
 
+Pion takes no personal access token. A token you make acts as you, with
+everything you can do, wherever you are a member; an App's sign-in can do no
+more than the App's read-only permissions allow, on the repositories the
+organisation chose.
+
 Pion reaches only `api.github.com`, and every request names the organisation:
 a repository is always one of the organisation's own, and Pion refuses a
 repository of any other owner before sending anything.
@@ -67,7 +85,36 @@ repository of any other owner before sending anything.
   GitHub, revoke the App's authorization under your **Settings › Applications ›
   Authorized GitHub Apps**, or uninstall the App.
 
-## The two Apps' permissions
+## Registering the Apps under the organisation
+
+Register each App under the organisation, from the organisation's **Settings
+› Developer settings › GitHub Apps**, not under your own account. An App
+registered under your account with **Only on this account** can be installed
+only on your account, and cannot even be requested for the organisation.
+
+Who can do what:
+
+| Step | Who can |
+| --- | --- |
+| Register an App under the organisation | an owner, or someone an owner gave the **App Manager** organisation role |
+| Change an App's settings or permissions | an owner, the App Manager role, or an App manager of that one App |
+| Install the App on the organisation, or approve new permissions | an owner only |
+| Request the install | any member; an owner approves it under the organisation's **Settings › GitHub Apps** |
+
+If you are not an owner, either:
+
+- ask an owner for the **App Manager** role, under the organisation's
+  **Settings › Organization roles › Role assignments**, register the Apps
+  yourself, then ask the owner to install them; or
+- ask an owner to register and install the Apps, and send you each one's
+  Client ID.
+
+If you already registered an App under your own account, transfer it to the
+organisation from the App's **Advanced** settings; an owner of the organisation
+accepts the transfer and installs it. Once it is installed, run
+check-access again; you need not connect again.
+
+## The three Apps' permissions
 
 Under **Permissions** when registering each App, give only these and leave
 every other at **No access**.
@@ -76,17 +123,36 @@ every other at **No access**.
 
 | Section | Permission | What reads it |
 | --- | --- | --- |
-| Repository | Administration | deploy keys |
 | Repository | Code scanning alerts | security alerts |
+| Repository | Dependabot alerts | security alerts |
+| Repository | Metadata | GitHub requires it |
+| Repository | Secret scanning alerts | security alerts |
+| Organization | Administration | audit log |
+| Organization | Members | members, owners, outside collaborators, teams |
+
+**Pion Audit**, every one **Read-only**:
+
+| Section | Permission | What reads it |
+| --- | --- | --- |
+| Repository | Actions | workflow runs and their jobs |
+| Repository | Administration | deploy keys |
+| Repository | Checks | check runs on a commit, and what a failed job reported |
+| Repository | Code scanning alerts | security alerts |
+| Repository | Commit statuses | statuses on a commit |
+| Repository | Contents | cloning the code with the temporary token |
 | Repository | Dependabot alerts | security alerts |
 | Repository | Metadata | repositories and their branch rules (GitHub requires it) |
 | Repository | Secret scanning alerts | security alerts |
-| Organization | Administration | audit log, App installations, code security configurations, Actions policy, SAML authorizations |
+| Organization | Administration | App installations, code security configurations, Actions policy, SAML authorizations |
 | Organization | Members | members, owners, outside collaborators, teams, two-factor filters |
 | Organization | Personal access token requests | pending fine-grained token requests |
 | Organization | Personal access tokens | fine-grained tokens with access |
 | Organization | Self-hosted runners | self-hosted runners |
 | Organization | Webhooks | webhooks |
+
+Contents lets the token agents are given read the code of every repository
+the App is installed on, so install Pion Audit only on the repositories agents
+should read.
 
 **Pion Containment**:
 
@@ -108,10 +174,65 @@ account**. Then install it on the organisation, for **All repositories** or
 only those Pion should reach: the App sees nothing in a repository it is not
 installed on.
 
-Keep the two Apps apart. Containment's App can write, so giving Detection its
-permissions would let a read-only tool change the organisation.
+Keep the three Apps apart. Containment's App can write, so giving Detection or
+Audit its permissions would let a read-only tool change the organisation; and
+Audit's App can read code, which an investigation's tool does not need.
 
-## Plans and roles
+## Roles each tool needs
+
+Each tool can do no more than the person who signs in can. GitHub offers two
+roles that matter here: **security manager**, which reads every repository,
+its alerts and its security settings without changing anything, and
+**owner**, which can do everything. GitHub has no read-only role for the
+organisation's own settings; on Enterprise Cloud an owner can make a custom
+organisation role from GitHub's fine-grained permissions, which covers some of
+them. **check-access** says who signed in, their role, and which reads or
+actions their role leaves out.
+
+**GitHub Detection**: a security manager, or an owner for the audit log.
+
+| Read | Who can |
+| --- | --- |
+| `audit-log` | an owner, on Enterprise Cloud |
+| `security-alerts` | an owner or security manager |
+| `people`, `teams` | any member |
+
+**GitHub Audit**: a security manager for reviewing repositories; an owner for
+reviewing the organisation's settings.
+
+| Read | Who can |
+| --- | --- |
+| `repositories`, `workflow-runs`, `workflow-run`, `commit-checks`, cloning code | anyone who can read the repository; a security manager reads every one |
+| `security-alerts`, code security configurations in `org-settings` | an owner or security manager |
+| `repo-security` | an owner, a security manager or the repository's admin; any member sees branch rules |
+| `deploy-keys` | an owner or the repository's admin |
+| `org-settings`, `members-without-2fa`, `app-installations`, `webhooks`, `fine-grained-tokens`, `actions-settings` | an owner |
+| `credential-authorizations` | an owner, on Enterprise Cloud with SAML single sign-on |
+| `people`, `teams` | any member |
+
+Deploy keys need admin on each repository. The **All-repository admin** role
+gives it, but it can also change every repository, which a review does not
+need; leave deploy keys to an owner instead.
+
+**GitHub Containment**: an owner. A repository's admin can contain one
+repository, and someone who can write to it can cancel its runs.
+
+| Action | Who can |
+| --- | --- |
+| `remove-member`, `reinstate-member`, `remove-outside-collaborator`, `restore-collaborator`, `cancel-invitation` | an owner |
+| `block-user`, `unblock-user`, `demote-owner`, `restore-owner` | an owner |
+| `revoke-fine-grained-token`, `revoke-sso-credential`, `disable-webhook`, `enable-webhook` | an owner |
+| `disable-actions`, `enable-actions` for the whole organisation | an owner |
+| `disable-actions`, `enable-actions` for one repository, `delete-deploy-key`, `restore-deploy-key` | an owner or the repository's admin |
+| `remove-from-team`, `restore-team-membership` | an owner or the team's maintainer |
+| `cancel-workflow-run` | anyone who can write to the repository |
+| `report-leaked-token` | anyone: it is sent without signing in |
+
+A common split: a security manager connects GitHub Detection and GitHub Audit
+for day-to-day work, and an owner connects GitHub Containment and runs Audit's
+owner-only reads when they are needed.
+
+## Plans
 
 | What | Needs |
 | --- | --- |
@@ -120,15 +241,12 @@ permissions would let a read-only tool change the organisation.
 | Secret scanning and push protection on private repositories | GitHub's paid **Secret Protection** (Team or Enterprise Cloud) |
 | Code scanning on private repositories | GitHub's paid **Code Security** (Team or Enterprise Cloud) |
 | Branch rules on private repositories | Team or Enterprise Cloud |
-| Security alerts | an owner or security manager |
-| Organisation settings, two-factor filters, App installations, webhooks, tokens, Actions settings | an owner |
-| Everything Containment does | an owner (a team maintainer can take people off their own team) |
 
 Everything else works on every plan.
 
 ## Optional temporary credentials
 
-Both GitHub tools offer `temporary-credentials`. With your sidebar approval,
+All three GitHub tools offer `temporary-credentials`. With your sidebar approval,
 Pion renews the connected user's expiring access token and saves the new token
 privately for direct API calls. The refresh token stays in Pion.
 A sign-in without a usable refresh token cannot complete this operation.
@@ -140,6 +258,12 @@ permission is needed for this renewal, and it does not create a personal
 access token or an installation token. There is no separate Pion minting
 switch: decline the request to keep the investigation within the adapter.
 
+GitHub Audit's token is how agents read code: they clone a repository with
+`git`, giving the token as the password of the user `x-access-token`, never in
+the repository's address. It reaches only the repositories Pion Audit is
+installed on, and expires within eight hours. The same token fetches a
+workflow job's whole log.
+
 ## What agents can do
 
 GitHub Detection:
@@ -149,7 +273,12 @@ GitHub Detection:
 - `people`: members, which are owners, and outside collaborators.
 - `teams`: teams, with their members and parent team.
 - `security-alerts`: open secret scanning, code scanning and Dependabot alerts,
-  newest first, with whether a leaked secret is still valid.
+  newest first, with whether a leaked secret is still valid, for the
+  organisation or one repository.
+- **check-access**: see [When something does not work](#when-something-does-not-work).
+
+GitHub Audit, besides `people`, `teams` and `security-alerts`:
+
 - `org-settings`: whether two-factor authentication is required, the base
   repository permission, what members may create, fork, delete and invite,
   web commit sign-off, deploy keys, and the code security configurations that
@@ -178,10 +307,23 @@ GitHub Detection:
   requests, and self-hosted runners.
 - `credential-authorizations`: credentials authorized for SAML single sign-on,
   with who holds each and when it was last used.
+- `repositories`: every repository, most recently pushed first, with its
+  visibility, default branch, language and last push, and the address to
+  clone it.
+- `workflow-runs`: one repository's Actions runs, newest first, by status or
+  branch; or, without a repository, the latest run on the default branch of
+  each of the most recently pushed repositories (20 unless asked for up to
+  100), failures first.
+- `workflow-run`: one run's jobs, the step each failed job stopped at, and the
+  errors and warnings it reported, by file and line.
+- `commit-checks`: every check run and commit status on a commit or the
+  default branch: GitHub Actions, code scanning and other CI alike, failures
+  first.
 - **check-access**: see [When something does not work](#when-something-does-not-work).
 
 **Listings are bounded and say so.** Each reads up to ten pages of a hundred.
-Reads that go repository by repository, such as rules and deploy keys, take
+Reads that go repository by repository, such as rules, deploy keys and the
+latest workflow runs, take
 the most recently pushed first and say when there were more.
 
 ## The alert watch
@@ -207,12 +349,19 @@ them, then tries each read once and says, for each that fails, what to change:
 - **"needs GitHub Enterprise Cloud"**: the organisation's plan does not have it.
 - **"enforces SAML single sign-on"**: sign in through the identity provider,
   then connect again.
+- **"The App is not installed on the organisation"**: install it, or have an
+  owner approve your request. Until it is installed, only public repositories
+  are visible, and the other failures in the same check may name a permission
+  or role that is not the cause: install the App first, then check again. An App registered under your own account cannot be
+  installed on the organisation; see
+  [Registering the Apps under the organisation](#registering-the-apps-under-the-organisation).
 - **"GitHub did not accept the sign-in"**: it was revoked, unused for six
   months, or the App was suspended or uninstalled. Connect again.
 
 ## Containing an incident
 
-Find the target with GitHub Detection first, and record it as evidence. Each
+Find the target with GitHub Detection or GitHub Audit first, and record it as
+evidence. Each
 action reads what it acts on first, refuses what is already as asked, and
 keeps an **undo record** of what undoing it takes before sending anything; its
 result gives the record's ID. `undo-records` lists them. A change is reported
@@ -283,6 +432,10 @@ first connecting each tool, check:
   say so if it was lost.
 - **Owner-only fields.** Run `org-settings` and `members-without-2fa` signed in
   as a member and as an owner, to see which fields GitHub hides from a member.
+- **Cloning.** A clone of a private repository with GitHub Audit's token, as
+  the password of `x-access-token`, works.
+- **A failed job's errors.** `workflow-run` reads them as the annotations of the
+  check run with the job's ID; check that a failed job's errors appear.
 - **Rate limits.** A user sign-in has 5,000 requests an hour; reads that go
   repository by repository use one request per repository, so an organisation
   with thousands of repositories reads only part at a time.

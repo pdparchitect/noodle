@@ -434,27 +434,37 @@ latest activity, and none from before it started.
 Name a bot by its name, adding `--person` when several people's bots share it, or by
 its ID. Its owner's devices see the change, and the server's activity log says who made it.
 
-## Moving a bot from a Mac
+## Moving bots and groups
 
-A bot can move from Noodle on a Mac to the server with its memory, files and its chat with you.
-In Noodle, choose **File → Export Bots…**, pick the bots and a folder, and choose **Export**. Each
-bot is saved as a `.noodlebot` folder and archived on the Mac, so it stops working there. Copy the
-folder to the server, somewhere the server's account can read, and import it for its person:
+Bots can move from Noodle on a Mac to the server with their memory, files and their chats with you,
+and groups with their messages. In Noodle, choose **File → Export…**, pick the groups and bots and a
+folder, and choose **Export**. Picking a group picks every bot in it. They are saved together as one
+`.noodleexport` folder and archived on the Mac, so they stop working there. Copy the folder to the
+server, somewhere the server's account can read, and import it for its person:
 
 ```
-scp -r ~/Desktop/Diego.noodlebot server:/tmp/
-sudo -u noodled noodlectl bot import /tmp/Diego.noodlebot --person Ada
+scp -r ~/Desktop/"CBK Dev.noodleexport" server:/tmp/
+sudo -u noodled noodlectl import "/tmp/CBK Dev.noodleexport" --person Ada
 ```
 
-It keeps its name, model and effort. If the person's plan doesn't lend the harness or model it
-ran on, give one it does with `--harness`, `--model` and `--effort`. It starts fresh with its
-harness: sign-ins and session history stay behind.
+Each bot keeps its name, model and effort. If the person's plan doesn't lend the harness or model
+one ran on, give one it does with `--harness`, `--model` and `--effort`. Each starts fresh with its
+harness: sign-ins and session history stay behind, as do the folders a group shared on the Mac.
+When any bot or group in the export is already on the server, nothing of it is imported.
 
-Groups stay on the Mac. Once the bot shows up there from the server, it takes its place in its
-groups again, and its earlier messages are still its own. A bot that is already on the server is
-not imported again.
+A bot moved without its group: once it shows up on the Mac from the server, it takes its place in
+its groups there again, and its earlier messages are still its own.
 
-Noodle can also open the export window from a script with `open noodle://export-bots`. When that
+To move someone's bots off the server, export them with their groups into a folder the server's
+account can write to, then import that export on the other server or Hub:
+
+```
+sudo -u noodled noodlectl export /tmp/moving --person Ada
+```
+
+They are archived on the server, so none runs in two places.
+
+Noodle can also open the export window from a script with `open noodle://export`. When that
 opens Noodle, its bots stay stopped until the window closes.
 
 ## Seeing what bots use

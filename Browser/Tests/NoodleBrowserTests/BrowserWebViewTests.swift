@@ -2,6 +2,7 @@ import AppKit
 import BrowserBridge
 import BrowserCore
 import SwiftUI
+@testable import BrowserEngine
 @testable import NoodleBrowser
 import XCTest
 

@@ -6,17 +6,17 @@ import WebKit
 
 /// Each tab has an app-owned rendering surface. Events go directly to this view,
 /// never to the system event stream or another application's window.
-@MainActor final class BrowserTab: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
-    let id: UUID
-    let browserID: UUID
-    let web: WKWebView
-    let pointer: BrowserPointer
-    let surface: BrowserSurfacePanel
+@MainActor public final class BrowserTab: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+    public let id: UUID
+    public let browserID: UUID
+    public let web: WKWebView
+    public let pointer: BrowserPointer
+    public let surface: BrowserSurfacePanel
     weak var runtime: BrowserRuntime?
-    @Published var info: BrowserTabInfo
-    @Published var dialog: BrowserDialog? { didSet { restoreSurface() } }
+    @Published public var info: BrowserTabInfo
+    @Published public var dialog: BrowserDialog? { didSet { restoreSurface() } }
     /// Shown in place of a page that could not load or whose process stopped.
-    @Published private(set) var failure: BrowserPageFailure?
+    @Published public private(set) var failure: BrowserPageFailure?
     /// The page's own icon, kept while the tab stays on the same site.
     private(set) var favicon: NSImage? { willSet { runtime?.objectWillChange.send() } }
     private var faviconURL: URL?
@@ -24,7 +24,7 @@ import WebKit
     private var faviconTask: Task<Void, Never>?
     private var replyToDialog: ((Bool, String?) -> Void)?
     private var observations: [NSKeyValueObservation] = []
-    private(set) var frames: [String: WKFrameInfo] = [:]
+    public private(set) var frames: [String: WKFrameInfo] = [:]
     var webMCPAllowed = true
     var webMCPFramePolicies: [String: Bool] = [:]
     private var upload: (id: UUID, urls: [URL], provided: Bool, origin: String, mainFrame: Bool, continuation: CheckedContinuation<Void, Error>)? {
@@ -153,7 +153,7 @@ import WebKit
     private func suspendMedia() {
         web.setAllMediaPlaybackSuspended(mediaResting || mutedBySuspending, completionHandler: nil)
     }
-    func restoreSurface() {
+    public func restoreSurface() {
         guard !stopped else { showUnseen(); return }
         // SwiftUI owns mounted pages, including a container waiting to enter its window.
         guard web.window == nil || web.window === surface else { showUnseen(); return }
@@ -204,7 +204,7 @@ import WebKit
             await new Promise(resolve => requestAnimationFrame(resolve));
         }
         """
-    func detachSurface() {
+    public func detachSurface() {
         let wasInSurface = web.window === surface
         if let window = web.window, let responder = window.firstResponder as? NSView,
            responder === web || responder.isDescendant(of: web) {
@@ -239,7 +239,7 @@ import WebKit
             self?.attended = false
         }
     }
-    func endAttention() { attention?.cancel(); attention = nil; attended = false; restoreSurface() }
+    public func endAttention() { attention?.cancel(); attention = nil; attended = false; restoreSurface() }
     /// The tab's own window is on screen, out of sight, for a bot or a live view.
     private var shownUnseen = false
     private func showUnseen() {
@@ -257,7 +257,7 @@ import WebKit
         guard let method = class_getInstanceMethod(WKWebView.self, selector) else { return }
         unsafeBitCast(method_getImplementation(method), to: Setter.self)(web, selector, enabled)
     }
-    func navigate(_ url: URL) {
+    public func navigate(_ url: URL) {
         info.error = nil; failure = nil
         web.load(URLRequest(url: url))
     }
@@ -274,24 +274,24 @@ import WebKit
         web.configuration.userContentController.removeScriptMessageHandler(forName: "frameReady", contentWorld: Self.controlWorld)
         observations.removeAll(); frames.removeAll(); detachSurface(); surface.close(); surface.contentView = nil
     }
-    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+    public func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.webView === web, !stopped else { return }
         let key = message.frameInfo.isMainFrame ? "main" : UUID().uuidString.lowercased()
         frames[key] = message.frameInfo
     }
-    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+    public func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         webMCPAllowed = false; webMCPFramePolicies.removeAll()
         resetPointer()
         finishedDocument = false; visitID = nil; visitedURL = nil; visitedTitle = nil
         frames.removeAll(); info.error = nil; failure = nil; update()
         if dialog != nil { answerDialog(accept: false, text: nil) }
     }
-    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+    public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         // The page and what a person filled in it are gone; a fill meant for it must not land on the next.
         signIn = nil; signInFilled = [:]; botScriptedDocument = false
         if webView.url?.host != faviconSite { favicon = nil; faviconURL = nil; faviconSite = nil }
     }
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { finishedDocument = true; update(); findFavicon() }
+    public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { finishedDocument = true; update(); findFavicon() }
     private func findFavicon() {
         guard let page = web.url else { return }
         faviconTask?.cancel()
@@ -304,8 +304,8 @@ import WebKit
             favicon = image; faviconURL = url; faviconSite = page.host
         }
     }
-    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { failed(error) }
-    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+    public func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { failed(error) }
+    public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         // The web view may still show the last page; the error names the one that failed.
         if failed(error) { failure = BrowserPageFailure(error, url: (error as NSError).userInfo[NSURLErrorFailingURLErrorKey] as? URL ?? webView.url) }
     }
@@ -319,7 +319,7 @@ import WebKit
         info.error = error.localizedDescription; info.loading = false; runtime?.saveTab(self)
         return true
     }
-    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         resetPointer()
         failed(BrowserError("Page process stopped. Reload this tab to continue."))
         failure = .stopped
@@ -329,14 +329,14 @@ import WebKit
     nonisolated static func permitsNavigation(_ url: URL) -> Bool {
         ["http", "https", "about", "blob", "data"].contains(url.scheme?.lowercased() ?? "")
     }
-    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+    public func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = navigationAction.request.url, Self.permitsNavigation(url) else {
             info.error = "This link requires an external application."; runtime?.saveTab(self)
             decisionHandler(.cancel); return
         }
         decisionHandler(navigationAction.shouldPerformDownload ? .download : .allow)
     }
-    func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+    public func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
         let permitted = BrowserWebMCP.permits(navigationResponse.response)
         if navigationResponse.isForMainFrame { webMCPAllowed = permitted }
         if let url = navigationResponse.response.url, webMCPFramePolicies.count < 512 {
@@ -345,9 +345,9 @@ import WebKit
         let disposition = (navigationResponse.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition") ?? ""
         decisionHandler(!navigationResponse.canShowMIMEType || disposition.lowercased().hasPrefix("attachment") ? .download : .allow)
     }
-    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { runtime?.receive(download, browserID: browserID) }
-    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { runtime?.receive(download, browserID: browserID) }
-    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+    public func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { runtime?.receive(download, browserID: browserID) }
+    public func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { runtime?.receive(download, browserID: browserID) }
+    public func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         // WebKit requires this exact configuration to preserve window.opener and
         // OAuth popup relationships. The popup remains in the same profile.
         do {
@@ -370,9 +370,9 @@ import WebKit
             return nil
         }
     }
-    func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType, decisionHandler: @escaping (WKPermissionDecision) -> Void) { decisionHandler(.deny) }
-    func webViewDidClose(_ webView: WKWebView) { try? runtime?.closeTab(browserID: browserID, tabID: id) }
-    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
+    public func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType, decisionHandler: @escaping (WKPermissionDecision) -> Void) { decisionHandler(.deny) }
+    public func webViewDidClose(_ webView: WKWebView) { try? runtime?.closeTab(browserID: browserID, tabID: id) }
+    public func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
         if let pending = upload {
             let origin = "\(frame.securityOrigin.protocol)://\(frame.securityOrigin.host):\(frame.securityOrigin.port)"
             guard origin == pending.origin, frame.isMainFrame == pending.mainFrame else {
@@ -430,21 +430,21 @@ import WebKit
             }
         }
     }
-    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
+    public func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
         setDialog(.init(kind: "alert", message: message, origin: frame.securityOrigin.host)) { _, _ in completionHandler() }
     }
-    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+    public func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
         setDialog(.init(kind: "confirm", message: message, origin: frame.securityOrigin.host)) { yes, _ in completionHandler(yes) }
     }
-    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {
+    public func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {
         setDialog(.init(kind: "prompt", message: prompt, defaultText: defaultText, origin: frame.securityOrigin.host)) { yes, text in completionHandler(yes ? text ?? defaultText ?? "" : nil) }
     }
     private func setDialog(_ value: BrowserDialog, reply: @escaping (Bool, String?) -> Void) {
         answerDialog(accept: false, text: nil); dialog = value; replyToDialog = reply
     }
-    func answerDialog(accept: Bool, text: String?) { let reply = replyToDialog; replyToDialog = nil; dialog = nil; reply?(accept, text) }
+    public func answerDialog(accept: Bool, text: String?) { let reply = replyToDialog; replyToDialog = nil; dialog = nil; reply?(accept, text) }
 
-    func evaluate(_ source: String, arguments: [String: Any] = [:], frame: String? = nil, world: WKContentWorld? = nil) async throws -> Any? {
+    public func evaluate(_ source: String, arguments: [String: Any] = [:], frame: String? = nil, world: WKContentWorld? = nil) async throws -> Any? {
         if dialog != nil { throw BrowserError("A page dialog is pending. Use dialog before continuing.") }
         var selected: WKFrameInfo?
         if let frame, frame != "main" {
@@ -471,7 +471,7 @@ import WebKit
         // A plain Error puts "Error: " before its message; a TypeError and the like keep their name.
         return BrowserError(message.hasPrefix("Error: ") ? String(message.dropFirst(7)) : message)
     }
-    func inspect(frame: String?) async throws -> String {
+    public func inspect(frame: String?) async throws -> String {
         let url = BrowserResources.bundle.url(forResource: "Resources", withExtension: nil)!.appendingPathComponent("Inspect.js")
         let source = try String(contentsOf: url, encoding: .utf8)
         let value = try await evaluate(source, frame: frame, world: Self.controlWorld)
@@ -610,13 +610,13 @@ import WebKit
         if dialog != nil { throw BrowserError("A page dialog is pending. Use dialog before continuing.") }
         try pointer.move(to: point)
     }
-    func click(target: String?, x: Double?, y: Double?, frame: String?, count: Int = 1) async throws {
+    public func click(target: String?, x: Double?, y: Double?, frame: String?, count: Int = 1) async throws {
         surfaceUsers += 1; defer { surfaceUsers -= 1 }
         guard !pointer.pressed else { throw BrowserError("Mouse is already pressed.") }
         try await move(target: target, x: x, y: y, frame: frame)
         for number in 1...count { try pointer.down(count: number); try pointer.up(count: number) }
     }
-    func press(_ key: String) throws {
+    public func press(_ key: String) throws {
         surfaceUsers += 1; defer { surfaceUsers -= 1 }
         let keys: [String: (String, UInt16)] = ["Enter": ("\r",36), "Tab": ("\t",48), "Escape": ("\u{1b}",53), "Backspace": ("\u{7f}",51), "Space": (" ",49), "ArrowLeft": ("\u{f702}",123), "ArrowRight": ("\u{f703}",124), "ArrowDown": ("\u{f701}",125), "ArrowUp": ("\u{f700}",126)]
         guard let (characters, code) = keys[key], let window = web.window else { throw BrowserError("Unsupported key or unavailable tab.") }
@@ -657,7 +657,7 @@ import WebKit
         try surfaceInjector?.deliver(input)
     }
 
-    func snapshot() async throws -> Data {
+    public func snapshot() async throws -> Data {
         let pointerState = pointer.state
         let config = WKSnapshotConfiguration(); config.rect = web.bounds; config.afterScreenUpdates = false
         let viewport = config.rect.size
@@ -768,10 +768,10 @@ private final class LimitedRead: NSObject, URLSessionDataDelegate, @unchecked Se
 }
 
 /// What a tab says, as browsers do, when its page could not load or its process stopped.
-struct BrowserPageFailure: Equatable {
-    let symbol: String
-    let title: String
-    let detail: String
+public struct BrowserPageFailure: Equatable {
+    public let symbol: String
+    public let title: String
+    public let detail: String
 
     static let stopped = BrowserPageFailure(symbol: "exclamationmark.triangle", title: "This page stopped working",
                                             detail: "Something went wrong while showing this page.")
@@ -806,7 +806,7 @@ struct BrowserPageFailure: Equatable {
 /// for a live view or while a bot uses the tab, transparent and at the back. Something else once left one on screen, opaque,
 /// showing a bot's page on the desktop, and was never found, so every other request is refused
 /// and logged with whoever made it.
-final class BrowserSurfacePanel: NSPanel {
+public final class BrowserSurfacePanel: NSPanel {
     private static let log = ProductLog(.browser, .display)
     private var showing = false
 
@@ -817,13 +817,13 @@ final class BrowserSurfacePanel: NSPanel {
     }
     /// Transparent for good, so no order of going on or off screen, or of the window server applying
     /// it, can ever show the page, as a window turned opaque whenever it was off screen could.
-    override var alphaValue: CGFloat {
+    public override var alphaValue: CGFloat {
         get { super.alphaValue }
         set { super.alphaValue = 0 }
     }
     /// Windows a page puts up beside itself, such as a form's validation message, are as transparent and
     /// take no clicks: on screen with this window, they would show a bot's page on the desktop.
-    override func addChildWindow(_ child: NSWindow, ordered place: NSWindow.OrderingMode) {
+    public override func addChildWindow(_ child: NSWindow, ordered place: NSWindow.OrderingMode) {
         child.alphaValue = 0; child.ignoresMouseEvents = true
         super.addChildWindow(child, ordered: place)
     }
@@ -832,12 +832,12 @@ final class BrowserSurfacePanel: NSPanel {
         showing = true; defer { showing = false }
         orderBack(nil)
     }
-    override func order(_ place: NSWindow.OrderingMode, relativeTo otherWindow: Int) {
+    public override func order(_ place: NSWindow.OrderingMode, relativeTo otherWindow: Int) {
         guard place == .out || showing else { return refuse() }
         super.order(place, relativeTo: otherWindow)
     }
     // The one way on screen that does not pass through order(_:relativeTo:).
-    override func orderFrontRegardless() {
+    public override func orderFrontRegardless() {
         guard showing else { return refuse() }
         super.orderFrontRegardless()
     }

@@ -1,6 +1,7 @@
 import AppKit
 import BrowserBridge
 import BrowserCore
+import BrowserEngine
 import BrowserExternal
 import NoodleExternalToolsUI
 import NoodleSettingsUI

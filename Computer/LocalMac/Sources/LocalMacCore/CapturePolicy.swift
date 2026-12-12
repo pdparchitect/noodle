@@ -33,6 +33,20 @@ public enum LocalMacCapturePolicy {
         if own.count == 1 { return own[0].id }
         return own.contains { $0.id == sessionMain } ? sessionMain : nil
     }
+    /// The desktop's frames, in the display's own shape so they carry no bars: as large as the largest
+    /// viewer shows them (`wanted`, in pixels), never smaller than today's 1280-wide picture that agents'
+    /// screenshots and live views use, and never more than the display's own pixels or a frame slot holds.
+    public static func desktopSize(points: CGSize, nativeScale: CGFloat, wanted: CGSize?) -> LocalMacDisplay {
+        let native = CGSize(width: points.width * max(1, nativeScale), height: points.height * max(1, nativeScale))
+        guard native.width >= 2, native.height >= 2 else { return LocalMacDisplay() }
+        func fit(_ box: CGSize) -> CGFloat { min(box.width / native.width, box.height / native.height) }
+        let standard = LocalMacDisplay()
+        let largest = min(1, sqrt(CGFloat(LocalMacFrameRegion.maximumSlotSize / 4) / (native.width * native.height)))
+        let scale = min(largest, max(fit(CGSize(width: standard.width, height: standard.height)), wanted.map(fit) ?? 0))
+        // Rounded down only at the slot limit, which rounding up could pass.
+        func even(_ value: CGFloat) -> Int { max(2, Int((value / 2).rounded(scale < largest ? .toNearestOrAwayFromZero : .down)) * 2) }
+        return LocalMacDisplay(width: even(native.width * scale), height: even(native.height * scale))
+    }
     /// ScreenCaptureKit's SCStreamError.userDeclined.
     public static let declinedCaptureCode = -3801
     /// tccd declines a granted helper while it is out of file descriptors, as
