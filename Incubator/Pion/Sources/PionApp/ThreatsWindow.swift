@@ -68,8 +68,6 @@ struct ThreatsView: View {
         let selected = shown.first { $0.id == selection.wrappedValue }
         return VStack(spacing: 0) {
             summary(threatModel)
-                .padding([.horizontal, .top], 20)
-                .padding(.bottom, 12)
             if let first = threatModel.reviewRequests.first {
                 let records = threatModel.accessReview
                 let count = records.count == 1 ? "1 record" : "\(records.count) records"
@@ -98,7 +96,7 @@ struct ThreatsView: View {
                     Divider()
                     VStack(spacing: 0) {
                         ThreatGraph(threatModel: threatModel, highlighted: selected, focus: focus)
-                            .frame(maxWidth: .infinity, minHeight: 300, maxHeight: .infinity)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                         Divider()
                         if let selected {
                             ThreatChain(model: model, threat: selected, focusedID: focus?.id, openConversation: openConversation)
@@ -138,14 +136,12 @@ struct ThreatsView: View {
     private func summary(_ threatModel: ThreatModel) -> some View {
         let open = threatModel.threats.filter(\.isOpen)
         let key = threatModel.keyConnections.first
-        return HStack(spacing: 0) {
-            stat("Open Threats", "\(open.count)")
-            Divider().frame(height: 36)
-            stat("High or Critical Risk", "\(open.filter { $0.risk >= .high }.count)")
-            Divider().frame(height: 36)
-            stat("Mitigated", "\(threatModel.threats.count - open.count)")
-            Divider().frame(height: 36)
-            stat("Needs Verification", "\(open.filter { !$0.isVerified }.count)")
+        return SummaryBar(counts: [
+            ("Open Threats", open.count),
+            ("High or Critical Risk", open.filter { $0.risk >= .high }.count),
+            ("Mitigated", threatModel.threats.count - open.count),
+            ("Needs Verification", open.filter { !$0.isVerified }.count)
+        ]) {
             Divider().frame(height: 36)
             if let key {
                 let link = "\(name(key.connection.from, threatModel)) → \(name(key.connection.to, threatModel))"
@@ -155,7 +151,7 @@ struct ThreatsView: View {
                     focusedID = focused ? nil : key.connection.id
                 } label: {
                     HStack {
-                        stat("Block First · \(key.threats) closed · \(key.remaining) rerouted · −\(key.reduction) pts", link, wide: true)
+                        summaryStat("Block First · \(key.threats) closed · \(key.remaining) rerouted · −\(key.reduction) pts", link, wide: true)
                         Image(systemName: focused ? "xmark.circle.fill" : "chevron.right")
                             .padding(.trailing, 16)
                     }
@@ -166,21 +162,9 @@ struct ThreatsView: View {
                 .accessibilityLabel(focused ? "Back to Threats" : "Show threats affected by \(link)")
                 .help(focused ? "Back to Threats" : "\(link)\nOf the affected threats, \(key.threats) would close and \(key.remaining) would stay open by another route. Estimated reduction of \(key.reduction) risk points on a scale of 1 to 4 per open threat.")
             } else {
-                stat("Block First", open.isEmpty ? "Nothing open" : "No single link reduces risk", wide: true)
+                summaryStat("Block First", open.isEmpty ? "Nothing open" : "No single link reduces risk", wide: true)
             }
         }
-        .padding(.vertical, 12)
-        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 12))
-    }
-
-    private func stat(_ title: String, _ value: String, wide: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
-            Text(value).font(.title2.weight(.semibold)).monospacedDigit()
-                .lineLimit(1).truncationMode(.middle)
-        }
-        .frame(minWidth: wide ? 240 : 110, maxWidth: wide ? .infinity : 170, alignment: .leading)
-        .padding(.horizontal, 16)
     }
 
     private func name(_ id: String, _ threatModel: ThreatModel) -> String { threatModel.nodes[id]?.displayName ?? id }
@@ -246,20 +230,18 @@ private struct ThreatGraph: View {
     let highlighted: ThreatModel.Threat?
     let focus: ThreatModel.Connection?
 
-    /// The least room between two assets of a column; a column needing more than the window has scrolls.
-    private let rowGap: CGFloat = 14
     @State private var scroll = ScrollPosition(edge: .top)
 
     var body: some View {
         GeometryReader { geometry in
-            let nodeSize = nodeSize(in: geometry.size)
-            let tallest = CGFloat(threatModel.columns.map(\.count).max() ?? 0)
-            let size = CGSize(width: geometry.size.width,
-                              height: max(geometry.size.height, tallest * (nodeSize.height + rowGap) + rowGap))
-            let places = positions(in: size, nodeSize: nodeSize)
+            let layout = ThreatGraphLayout(viewport: geometry.size, columns: threatModel.columns.count,
+                                           rows: threatModel.columns.map(\.count).max() ?? 0)
+            let nodeSize = layout.nodeSize
+            let size = layout.size
+            let places = positions(in: layout)
             let onPath = Set(highlighted?.path.map(\.id) ?? [])
             let pathNodes = Set((highlighted?.path ?? []).flatMap { [$0.from, $0.to] })
-            ScrollView(.vertical) {
+            ScrollView([.horizontal, .vertical]) {
                 ZStack {
                     Canvas { context, _ in
                         for connection in threatModel.connections where connection.id != focus?.id {
@@ -286,36 +268,31 @@ private struct ThreatGraph: View {
                 }
                 .frame(width: size.width, height: size.height)
             }
-            .scrollDisabled(size.height <= geometry.size.height)
+            .scrollDisabled(size == geometry.size)
             .scrollPosition($scroll)
             // Keep the recommended link in view even when the rest of the path spans several screens.
             .onChange(of: highlighted?.id, initial: true) {
                 let links = focus.map { [$0] } ?? highlighted?.path ?? []
-                let path = links.flatMap { [$0.from, $0.to] }.compactMap { places[$0]?.y }
-                guard let top = path.min(), let bottom = path.max(), size.height > geometry.size.height else { return }
-                scroll.scrollTo(y: min(max(0, (top + bottom) / 2 - geometry.size.height / 2), size.height - geometry.size.height))
+                let path = links.flatMap { [$0.from, $0.to] }.compactMap { places[$0] }
+                guard size != geometry.size, let left = path.map(\.x).min(), let right = path.map(\.x).max(),
+                      let top = path.map(\.y).min(), let bottom = path.map(\.y).max() else { return }
+                // Start at the first card when the path is too wide to show in full.
+                let x = min(left - layout.firstX, (left + right - geometry.size.width) / 2)
+                let y = (top + bottom - geometry.size.height) / 2
+                scroll.scrollTo(x: min(max(0, x), size.width - geometry.size.width),
+                                y: min(max(0, y), size.height - geometry.size.height))
             }
         }
         .padding(.vertical, 12)
         .background(Color.primary.opacity(0.02))
     }
 
-    /// As wide as the columns leave room for, with a gap for the links between them.
-    private func nodeSize(in size: CGSize) -> CGSize {
-        let columns = CGFloat(max(threatModel.columns.count, 1))
-        return CGSize(width: min(168, max(104, (size.width - 48) / columns - 36)), height: 58)
-    }
-
     /// Columns spread across the width, each column's assets spread down its height.
-    private func positions(in size: CGSize, nodeSize: CGSize) -> [String: CGPoint] {
-        let columns = threatModel.columns
-        guard !columns.isEmpty else { return [:] }
-        let margin = nodeSize.width / 2 + 24
-        let step = columns.count > 1 ? (size.width - margin * 2) / CGFloat(columns.count - 1) : 0
+    private func positions(in layout: ThreatGraphLayout) -> [String: CGPoint] {
         var places: [String: CGPoint] = [:]
-        for (index, column) in columns.enumerated() {
-            let x = columns.count > 1 ? margin + step * CGFloat(index) : size.width / 2
-            let gap = size.height / CGFloat(column.count)
+        for (index, column) in threatModel.columns.enumerated() {
+            let x = layout.firstX + layout.columnStep * CGFloat(index)
+            let gap = layout.size.height / CGFloat(column.count)
             for (row, node) in column.enumerated() {
                 places[node.id] = CGPoint(x: x, y: gap * (CGFloat(row) + 0.5))
             }

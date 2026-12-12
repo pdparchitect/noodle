@@ -54,8 +54,6 @@ struct AssetsView: View {
         let shown = board.shown(assets, now: Date())
         VStack(spacing: 0) {
             summary(AssetBoard.summary(of: assets, now: Date()))
-                .padding([.horizontal, .top], 20)
-                .padding(.bottom, 12)
             Divider()
             HStack(spacing: 0) {
                 list(shown, board: board)
@@ -73,27 +71,12 @@ struct AssetsView: View {
     }
 
     private func summary(_ summary: AssetBoard.Summary) -> some View {
-        HStack(spacing: 0) {
-            stat("Assets", summary.assets)
-            Divider().frame(height: 36)
-            stat("In Open Investigations", summary.inOpenInvestigations)
-            Divider().frame(height: 36)
-            stat("High or Critical", summary.highOrCritical)
-            Divider().frame(height: 36)
-            stat("Seen This Week", summary.seenThisWeek)
-        }
-        .padding(.vertical, 12)
-        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 12))
-    }
-
-    private func stat(_ title: String, _ value: Int) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(.subheadline).foregroundStyle(.secondary)
-            Text(value, format: .number).font(.title2.weight(.semibold)).monospacedDigit()
-                .lineLimit(1).minimumScaleFactor(0.6)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 16)
+        SummaryBar(counts: [
+            ("Assets", summary.assets),
+            ("In Open Investigations", summary.inOpenInvestigations),
+            ("High or Critical", summary.highOrCritical),
+            ("Seen This Week", summary.seenThisWeek)
+        ])
     }
 
     @ViewBuilder

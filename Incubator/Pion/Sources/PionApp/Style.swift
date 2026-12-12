@@ -65,6 +65,63 @@ struct SeverityGlyph: View {
     }
 }
 
+/// Assets and Threats share the counts. Give the optional recommendation the space left after the labels fit.
+struct SummaryBar<Trailing: View>: View {
+    private let counts: [(title: String, value: Int)]
+    private let trailing: Trailing
+
+    init(counts: [(String, Int)], @ViewBuilder trailing: () -> Trailing = { EmptyView() }) {
+        self.counts = counts
+        self.trailing = trailing()
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(counts.indices, id: \.self) { index in
+                if index > 0 { Divider().frame(height: 36) }
+                summaryStat(counts[index].title, counts[index].value.formatted())
+            }
+            trailing.layoutPriority(1)
+        }
+        .padding(.vertical, 12)
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 12))
+        .padding([.horizontal, .top], 20)
+        .padding(.bottom, 12)
+    }
+}
+
+func summaryStat(_ title: String, _ value: String, wide: Bool = false) -> some View {
+    VStack(alignment: .leading, spacing: 2) {
+        Text(title).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+        Text(value).font(.title2.weight(.semibold)).monospacedDigit()
+            .lineLimit(1).minimumScaleFactor(wide ? 1 : 0.6).truncationMode(.middle)
+    }
+    .frame(minWidth: wide ? 0 : 120, maxWidth: wide ? nil : .infinity, alignment: .leading)
+    .padding(.horizontal, 16)
+}
+
+/// Spread the cards across the window, growing the canvas when the cards and links no longer fit.
+struct ThreatGraphLayout {
+    let size: CGSize
+    let nodeSize: CGSize
+    let firstX: CGFloat
+    let columnStep: CGFloat
+
+    init(viewport: CGSize, columns: Int, rows: Int) {
+        let count = CGFloat(max(columns, 1))
+        let margin: CGFloat = 24
+        let columnGap: CGFloat = 36
+        let rowGap: CGFloat = 14
+        let spacing = 2 * margin + (count - 1) * columnGap
+        let width = max(viewport.width, count * 144 + spacing)
+        nodeSize = CGSize(width: min(168, (width - spacing) / count), height: 58)
+        size = CGSize(width: width,
+                      height: max(viewport.height, CGFloat(rows) * (nodeSize.height + rowGap) + rowGap))
+        firstX = columns > 1 ? nodeSize.width / 2 + margin : size.width / 2
+        columnStep = columns > 1 ? (size.width - firstX * 2) / (count - 1) : 0
+    }
+}
+
 /// A link in the Threats graph. The line and its tip are drawn separately so only the line is dashed.
 struct ThreatArrow {
     let shaft: Path

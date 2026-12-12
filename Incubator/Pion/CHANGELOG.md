@@ -28,6 +28,8 @@
 
 ### Fixed
 
+- The Threats summary keeps the same margins as Assets in small windows, with all four counts and the Block First button visible.
+- Wide Threats graphs scroll horizontally so asset cards stay readable and arrows have room between columns.
 - In the case record, evidence IDs, link IDs and asset icons stay aligned with the first line when text wraps.
 - Arrowheads in Threats follow the curve as it reaches each asset, including on steep links.
 - Assets and Threats keep services separate when they share only an IP address. Existing Investigations keep their addresses and links.
