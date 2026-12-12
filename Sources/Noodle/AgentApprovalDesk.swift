@@ -152,7 +152,8 @@ import Observation
     /// as the bot makes them.
     func allow(_ group: AgentApprovalGroup, for length: AgentApprovalGrantLength) async -> String? {
         guard canGrant(group.agent.id) else { return nil }
-        grants.grant(agent: group.agent.id, provider: group.provider, tool: group.tool, by: person(), until: length.until(from: Date()))
+        let now = Date()
+        grants.grant(agent: group.agent.id, provider: group.provider, tool: group.tool, by: person(), until: length.until(from: now), now: now)
         refreshGrants()
         let waiting = pending([group.agent]).filter { $0.approval.provider == group.provider && $0.approval.tool == group.tool }
         return await settleAll(waiting, approve: true)
@@ -189,6 +190,7 @@ import Observation
         }
         withdrawNotification(id)
         let decided = try await decide(approval, agent, approve)
+        AccessLog.decided(decided, approved: approve, bot: agent.id, name: agent.displayName)
         var list = byAgent[agentID] ?? load(agentID)
         if let index = list.firstIndex(where: { $0.id == decided.id }) { list[index] = decided }
         reload(list, of: agentID)

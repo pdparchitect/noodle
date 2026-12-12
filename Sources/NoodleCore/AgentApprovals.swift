@@ -343,6 +343,7 @@ extension ToolBroker {
                            finish: @Sendable (UUID, UUID, Bool, String) throws -> Void) async throws -> Data {
         let approval = try record(descriptor, provider: provider, arguments: arguments, conversation: conversation,
                                   currentDirectory: currentDirectory, agent: context.agentID, grant: grant, host: host)
+        AccessLog.decided(approval, approved: true, bot: context.agentID, name: nil)
         do {
             let data = try await perform(approval.call, registry: registry, assignments: assignments, context: context, host: host, approved: true)
             let ran = outcome(data)
