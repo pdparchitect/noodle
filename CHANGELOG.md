@@ -13,6 +13,7 @@ All notable changes to Noodle are documented here, following
 
 ### Changed
 
+- You can search for bots and groups in **File → Export…** without losing your selections. Click **Export…** to choose a destination folder.
 - Searching for bots or tool connections to add also looks in their descriptions, and finds every word you type in any order, as the computer and browser searches now do too.
 - Tasks and approvals show a bot's Markdown as plain text, on the Mac and the iPhone.
 - In a group with a lead, a bot named by its full name without the @, as picking it after typing @ writes it, hears your message with the lead too, and the other bots now wait five seconds rather than three.
