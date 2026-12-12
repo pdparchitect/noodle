@@ -19,9 +19,7 @@ struct AgentProfileButton: View {
     var edit: (() -> Void)?
     /// In a group, as in Noodle: Reply addresses the agent in the message field.
     var reply: (() -> Void)?
-    @Environment(\.openWindow) private var openWindow
     @State private var showsProfile = false
-    @State private var pending: (() -> Void)?
 
     var body: some View {
         Button { showsProfile = true } label: {
@@ -39,29 +37,47 @@ struct AgentProfileButton: View {
         .help("Show \(agent.displayName)’s profile")
         .accessibilityLabel("Show profile for \(agent.displayName)")
         .popover(isPresented: $showsProfile, arrowEdge: .leading) {
-            // Archived agents too, so the profile follows a change made in it.
-            AgentProfile(model: model, agent: model.everyAgent.first { $0.id == agent.id } ?? agent,
-                         reply: reply.map { reply in { finish(reply) } },
-                         message: { finish {
-                             guard let direct = model.directConversation(of: agent) else { return }
-                             if inSheet || opensMessageInWindow { openWindow(id: "conversation", value: direct.id) } else { model.selection = direct.id }
-                         } },
-                         edit: inSheet ? nil : edit.map { edit in { finish(edit) } },
-                         usage: { finish {
-                             model.usage.agentFilter = agent.id
-                             openWindow(id: UsageView.windowID)
-                         } },
-                         close: { showsProfile = false })
-                .onDisappear {
-                    // The popover detaches first, then the editor or conversation opens.
-                    if let pending { self.pending = nil; DispatchQueue.main.async(execute: pending) }
-                }
+            AgentProfilePopup(model: model, agent: agent, inSheet: inSheet, opensMessageInWindow: opensMessageInWindow,
+                              edit: edit, reply: reply) { showsProfile = false }
         }
+    }
+}
+
+/// An agent's profile card with what its buttons do, from its mark's popover or a mention's sheet.
+struct AgentProfilePopup: View {
+    let model: RookModel
+    let agent: AgentRecord
+    var inSheet = false
+    var opensMessageInWindow = false
+    var edit: (() -> Void)?
+    var reply: (() -> Void)?
+    let close: () -> Void
+    @Environment(\.openWindow) private var openWindow
+    @State private var pending: (() -> Void)?
+
+    var body: some View {
+        // Archived agents too, so the profile follows a change made in it.
+        AgentProfile(model: model, agent: model.everyAgent.first { $0.id == agent.id } ?? agent,
+                     reply: reply.map { reply in { finish(reply) } },
+                     message: { finish {
+                         guard let direct = model.directConversation(of: agent) else { return }
+                         if inSheet || opensMessageInWindow { openWindow(id: "conversation", value: direct.id) } else { model.selection = direct.id }
+                     } },
+                     edit: inSheet ? nil : edit.map { edit in { finish(edit) } },
+                     usage: { finish {
+                         model.usage.agentFilter = agent.id
+                         openWindow(id: UsageView.windowID)
+                     } },
+                     close: close)
+            .onDisappear {
+                // The popover detaches first, then the editor or conversation opens.
+                if let pending { self.pending = nil; DispatchQueue.main.async(execute: pending) }
+            }
     }
 
     private func finish(_ action: @escaping () -> Void) {
         pending = action
-        showsProfile = false
+        close()
     }
 }
 

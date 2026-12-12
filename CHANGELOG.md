@@ -6,6 +6,38 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Added
+
+- Approvals list a bot's calls to the same tool together and show the first five, with Show More for the rest. Approve and Decline each have a menu to decide all of a bot's calls to that tool at once, or every waiting call. Approve's menu can also keep approving a bot's calls to that tool for 15 minutes, an hour, four hours or the rest of the day, until you stop it from the same menu or quit Noodle; each of those calls runs at once and is still recorded as approved by you.
+
+## [0.106.0] - 2026-12-10
+
+### Added
+
+- A bot named in a message, with @ or by its full name, shows in the accent colour, and clicking the name opens the bot's profile.
+
+### Changed
+
+- **File → Export…** saves groups along with bots, together in one `.noodleexport`, to move to a Noodle Hub or Server; picking a group picks every bot in it, and each group keeps its messages. **File → Import…** brings an export in. Bots saved as `.noodlebot` by earlier versions can no longer be imported. Scripts open the window with `open noodle://export`.
+
+### Fixed
+
+- Browser tool guidance tells bots that tab tools take a tab from open or tab, the tool's current name.
+- Closing Export and then the main window no longer brings Export back when the main window opens again.
+
+## [0.105.1] - 2026-12-08
+
+### Changed
+
+- The Tasks window opens with its first task selected.
+
+### Fixed
+
+- Switching the Mac between light and dark while Noodle is open redraws the conversation and its background in the new appearance, rather than leaving white text on grey.
+- Dragging an attachment out of a conversation no longer fails with “couldn't be saved in the folder NoodleAttachmentDrag…”.
+- Agents no longer wait about two seconds each time they run python3, git or another of macOS's developer tools from /usr/bin.
+- The quick launcher finds bots by their description and groups by the bots in them, as the sidebar search does.
+
 ## [0.105.0] - 2026-12-05
 
 ### Added

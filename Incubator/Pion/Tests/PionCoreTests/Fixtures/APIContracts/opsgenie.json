@@ -1,0 +1,2255 @@
+{
+ "dialect": "openapi-2",
+ "source": {
+  "url": "https://raw.githubusercontent.com/opsgenie/opsgenie-oas/71c55343d03076e5544c484ed32b37c3fbc54037/swagger.json",
+  "repository": "https://github.com/opsgenie/opsgenie-oas",
+  "commit": "71c55343d03076e5544c484ed32b37c3fbc54037",
+  "retrieved": "2026-12-08",
+  "version": "2.0.0",
+  "sha256": "60901e17d0d4ba28b8d13d3d78f6a5d329b93008c3c1710dfe6a0b6c786ef071",
+  "license": "Apache-2.0, as the repository's LICENSE says; see LICENSE-opsgenie.txt",
+  "notice": "Trimmed from Opsgenie's published OpenAPI document to the read operations Pion calls and the parameters, answers and definitions they reference, wording kept and response headers left out. Pion merged each definition's allOf into one object and closed every object with additionalProperties false, so a test answer cannot carry a field this document does not name. List Incidents is listed at /v1/incidents, as Opsgenie's reference at https://docs.opsgenie.com/docs/incident-api documents it, where the document writes /v1/incidents/."
+ },
+ "swagger": "2.0",
+ "info": {
+  "title": "Opsgenie REST API",
+  "description": "Opsgenie OpenAPI Specification",
+  "version": "2.0.0"
+ },
+ "host": "api.opsgenie.com",
+ "schemes": [
+  "https"
+ ],
+ "produces": [
+  "application/json"
+ ],
+ "securityDefinitions": {
+  "GenieKey": {
+   "type": "apiKey",
+   "name": "Authorization",
+   "in": "header"
+  }
+ },
+ "security": [
+  {
+   "GenieKey": []
+  }
+ ],
+ "paths": {
+  "/v2/account": {
+   "get": {
+    "tags": [
+     "account"
+    ],
+    "summary": "Get Account Info",
+    "description": "Used to search and retrieve account information in Opsgenie",
+    "operationId": "getInfo",
+    "externalDocs": {
+     "description": "For more information",
+     "url": "https://www.opsgenie.com/docs/account-api#section-get-account-info"
+    },
+    "responses": {
+     "200": {
+      "description": "Request status information for given id",
+      "schema": {
+       "$ref": "#/definitions/GetAccountInfoResponse"
+      }
+     },
+     "400": {
+      "$ref": "#/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "#/responses/Unauthorized"
+     },
+     "402": {
+      "$ref": "#/responses/PaymentRequired"
+     },
+     "403": {
+      "$ref": "#/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/responses/NotFound"
+     },
+     "422": {
+      "$ref": "#/responses/UnprocessableEntity"
+     },
+     "429": {
+      "$ref": "#/responses/TooManyRequest"
+     },
+     "default": {
+      "$ref": "#/responses/GeneralError"
+     }
+    }
+   }
+  },
+  "/v2/alerts": {
+   "get": {
+    "tags": [
+     "alert"
+    ],
+    "summary": "List Alerts",
+    "description": "Returns list of alerts",
+    "operationId": "listAlerts",
+    "x-collapse-params": "ListAlertsRequest",
+    "externalDocs": {
+     "description": "For more information",
+     "url": "https://www.opsgenie.com/docs/alert-api#section-list-alerts"
+    },
+    "parameters": [
+     {
+      "name": "query",
+      "in": "query",
+      "description": "Search query to apply while filtering the alerts",
+      "required": false,
+      "type": "string"
+     },
+     {
+      "name": "searchIdentifier",
+      "in": "query",
+      "description": "Identifier of the saved search query to apply while filtering the alerts",
+      "required": false,
+      "type": "string"
+     },
+     {
+      "name": "searchIdentifierType",
+      "in": "query",
+      "description": "Identifier type of the saved search query. Possible values are 'id', or 'name'",
+      "required": false,
+      "type": "string",
+      "enum": [
+       "id",
+       "name"
+      ],
+      "default": "id"
+     },
+     {
+      "name": "offset",
+      "in": "query",
+      "description": "Start index of the result set (to apply pagination). Minimum value (and also default value) is 0",
+      "required": false,
+      "type": "integer",
+      "format": "int32",
+      "minimum": 0
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "description": "Maximum number of items to provide in the result. Must be a positive integer value. Default value is 20 and maximum value is 100",
+      "required": false,
+      "type": "integer",
+      "format": "int32",
+      "minimum": 1,
+      "maximum": 100
+     },
+     {
+      "name": "sort",
+      "in": "query",
+      "description": "Name of the field that result set will be sorted by",
+      "required": false,
+      "type": "string",
+      "enum": [
+       "createdAt",
+       "updatedAt",
+       "tinyId",
+       "alias",
+       "message",
+       "status",
+       "acknowledged",
+       "isSeen",
+       "snoozed",
+       "snoozedUntil",
+       "count",
+       "lastOccurredAt",
+       "source",
+       "owner",
+       "integration.name",
+       "integration.type",
+       "report.ackTime",
+       "report.closeTime",
+       "report.acknowledgedBy",
+       "report.closedBy"
+      ],
+      "default": "createdAt"
+     },
+     {
+      "name": "order",
+      "in": "query",
+      "description": "Sorting order of the result set",
+      "required": false,
+      "type": "string",
+      "enum": [
+       "asc",
+       "desc"
+      ],
+      "default": "desc"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "List of alert informations",
+      "schema": {
+       "$ref": "#/definitions/ListAlertsResponse"
+      }
+     },
+     "400": {
+      "$ref": "#/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "#/responses/Unauthorized"
+     },
+     "402": {
+      "$ref": "#/responses/PaymentRequired"
+     },
+     "403": {
+      "$ref": "#/responses/Forbidden"
+     },
+     "422": {
+      "$ref": "#/responses/UnprocessableEntity"
+     },
+     "429": {
+      "$ref": "#/responses/TooManyRequest"
+     },
+     "default": {
+      "$ref": "#/responses/GeneralError"
+     }
+    }
+   }
+  },
+  "/v2/alerts/count": {
+   "get": {
+    "tags": [
+     "alert"
+    ],
+    "summary": "Count Alerts",
+    "description": "Count alerts in Opsgenie",
+    "externalDocs": {
+     "description": "For more information",
+     "url": "https://docs.opsgenie.com/docs/alert-api#section-count-alerts"
+    },
+    "operationId": "countAlerts",
+    "x-collapse-params": "GetCountAlertsRequest",
+    "parameters": [
+     {
+      "name": "query",
+      "in": "query",
+      "description": "Search query to apply while filtering the alerts",
+      "required": false,
+      "type": "string"
+     },
+     {
+      "name": "searchIdentifier",
+      "in": "query",
+      "description": "Identifier of the saved search query to apply while filtering the alerts",
+      "required": false,
+      "type": "string"
+     },
+     {
+      "name": "searchIdentifierType",
+      "in": "query",
+      "description": "Identifier type of the saved search query. Possible values are id and name. Default value is id. If searchIdentifier is not provided, this value is ignored.",
+      "type": "string",
+      "default": "id",
+      "enum": [
+       "id",
+       "name"
+      ]
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Returns saved search for given identifier",
+      "schema": {
+       "$ref": "#/definitions/GetCountAlertsResponse"
+      }
+     },
+     "400": {
+      "$ref": "#/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "#/responses/Unauthorized"
+     },
+     "402": {
+      "$ref": "#/responses/PaymentRequired"
+     },
+     "403": {
+      "$ref": "#/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/responses/NotFound"
+     },
+     "422": {
+      "$ref": "#/responses/UnprocessableEntity"
+     },
+     "429": {
+      "$ref": "#/responses/TooManyRequest"
+     },
+     "default": {
+      "$ref": "#/responses/GeneralError"
+     }
+    }
+   }
+  },
+  "/v2/alerts/{identifier}": {
+   "get": {
+    "tags": [
+     "alert"
+    ],
+    "summary": "Get Alert",
+    "description": "Returns alert with given id, tiny id or alias",
+    "operationId": "getAlert",
+    "externalDocs": {
+     "description": "For more information",
+     "url": "https://www.opsgenie.com/docs/alert-api#section-get-alert"
+    },
+    "x-collapse-params": "GetAlertRequest",
+    "parameters": [
+     {
+      "$ref": "#/parameters/AlertIdentifier"
+     },
+     {
+      "$ref": "#/parameters/AlertIdentifierType"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Alert information for given identifier",
+      "schema": {
+       "$ref": "#/definitions/GetAlertResponse"
+      }
+     },
+     "400": {
+      "$ref": "#/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "#/responses/Unauthorized"
+     },
+     "402": {
+      "$ref": "#/responses/PaymentRequired"
+     },
+     "403": {
+      "$ref": "#/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/responses/NotFound"
+     },
+     "422": {
+      "$ref": "#/responses/UnprocessableEntity"
+     },
+     "429": {
+      "$ref": "#/responses/TooManyRequest"
+     },
+     "default": {
+      "$ref": "#/responses/GeneralError"
+     }
+    }
+   }
+  },
+  "/v2/alerts/{identifier}/logs": {
+   "get": {
+    "tags": [
+     "alert"
+    ],
+    "summary": "List Alert Logs",
+    "description": "List alert logs for the given alert identifier",
+    "operationId": "listLogs",
+    "externalDocs": {
+     "description": "For more information",
+     "url": "https://www.opsgenie.com/docs/alert-api#section-list-alert-logs"
+    },
+    "x-collapse-params": "ListAlertLogsRequest",
+    "parameters": [
+     {
+      "$ref": "#/parameters/AlertIdentifier"
+     },
+     {
+      "$ref": "#/parameters/AlertIdentifierType"
+     },
+     {
+      "$ref": "#/parameters/OffsetParam"
+     },
+     {
+      "$ref": "#/parameters/PageDirectionParam"
+     },
+     {
+      "$ref": "#/parameters/AlertLimitParam"
+     },
+     {
+      "$ref": "#/parameters/OrderParam"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Returns alert logs for the given alert identifier",
+      "schema": {
+       "$ref": "#/definitions/ListAlertLogsResponse"
+      }
+     },
+     "400": {
+      "$ref": "#/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "#/responses/Unauthorized"
+     },
+     "402": {
+      "$ref": "#/responses/PaymentRequired"
+     },
+     "403": {
+      "$ref": "#/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/responses/NotFound"
+     },
+     "422": {
+      "$ref": "#/responses/UnprocessableEntity"
+     },
+     "429": {
+      "$ref": "#/responses/TooManyRequest"
+     },
+     "default": {
+      "$ref": "#/responses/GeneralError"
+     }
+    }
+   }
+  },
+  "/v1/incidents": {
+   "get": {
+    "tags": [
+     "incident"
+    ],
+    "summary": "List incidents",
+    "description": "Return list of incidents",
+    "operationId": "ListIncidents",
+    "x-collapse-params": "ListIncidentsRequest",
+    "externalDocs": {
+     "description": "For more information",
+     "url": "https://docs.opsgenie.com/docs/incident-api#section-list-incidents"
+    },
+    "parameters": [
+     {
+      "name": "query",
+      "in": "query",
+      "description": "Search query to apply while filtering the incidents.",
+      "required": true,
+      "type": "string"
+     },
+     {
+      "name": "offset",
+      "in": "query",
+      "description": "Start index of the result set (to apply pagination). Minimum value (and also default value) is 0.",
+      "required": false,
+      "type": "integer",
+      "format": "int32",
+      "minimum": 0
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "description": "Maximum number of items to provide in the result. Must be a positive integer value. Default value is 20 and maximum value is 100",
+      "required": false,
+      "type": "integer",
+      "format": "int32",
+      "minimum": 1,
+      "maximum": 100
+     },
+     {
+      "name": "sort",
+      "in": "query",
+      "description": "Name of the field that result set will be sorted by",
+      "required": false,
+      "type": "string",
+      "enum": [
+       "createdAt",
+       "tinyId",
+       "message",
+       "status",
+       "isSeen",
+       "owner"
+      ],
+      "default": "createdAt"
+     },
+     {
+      "name": "order",
+      "in": "query",
+      "description": "Sorting order of the result set",
+      "required": false,
+      "type": "string",
+      "enum": [
+       "asc",
+       "desc"
+      ],
+      "default": "desc"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "List of incident informations",
+      "schema": {
+       "$ref": "#/definitions/ListIncidentsResponse"
+      }
+     },
+     "400": {
+      "$ref": "#/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "#/responses/Unauthorized"
+     },
+     "402": {
+      "$ref": "#/responses/PaymentRequired"
+     },
+     "403": {
+      "$ref": "#/responses/Forbidden"
+     },
+     "422": {
+      "$ref": "#/responses/UnprocessableEntity"
+     },
+     "429": {
+      "$ref": "#/responses/TooManyRequest"
+     },
+     "default": {
+      "$ref": "#/responses/GeneralError"
+     }
+    }
+   }
+  },
+  "/v2/users": {
+   "get": {
+    "tags": [
+     "user"
+    ],
+    "summary": "List users",
+    "description": "List users with given parameters",
+    "operationId": "listUsers",
+    "externalDocs": {
+     "description": "For more information",
+     "url": "https://www.opsgenie.com/docs/user-api#section-list-user"
+    },
+    "x-collapse-params": "ListUsersRequest",
+    "parameters": [
+     {
+      "$ref": "#/parameters/UserLimitParam"
+     },
+     {
+      "$ref": "#/parameters/UserOffsetParam"
+     },
+     {
+      "$ref": "#/parameters/UserSortParam"
+     },
+     {
+      "$ref": "#/parameters/UserOrderParam"
+     },
+     {
+      "$ref": "#/parameters/UserQueryParam"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "List of users with given parameters",
+      "schema": {
+       "$ref": "#/definitions/ListUsersResponse"
+      }
+     },
+     "400": {
+      "$ref": "#/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "#/responses/Unauthorized"
+     },
+     "402": {
+      "$ref": "#/responses/PaymentRequired"
+     },
+     "403": {
+      "$ref": "#/responses/Forbidden"
+     },
+     "422": {
+      "$ref": "#/responses/UnprocessableEntity"
+     },
+     "429": {
+      "$ref": "#/responses/TooManyRequest"
+     },
+     "default": {
+      "$ref": "#/responses/GeneralError"
+     }
+    }
+   }
+  },
+  "/v2/teams": {
+   "get": {
+    "tags": [
+     "team"
+    ],
+    "summary": "List Teams",
+    "description": "Return list of teams",
+    "operationId": "listTeams",
+    "externalDocs": {
+     "description": "For more information",
+     "url": "https://www.opsgenie.com/docs/team-api#section-list-teams"
+    },
+    "responses": {
+     "200": {
+      "description": "Team information for given identifier",
+      "schema": {
+       "$ref": "#/definitions/ListTeamsResponse"
+      }
+     },
+     "400": {
+      "$ref": "#/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "#/responses/Unauthorized"
+     },
+     "402": {
+      "$ref": "#/responses/PaymentRequired"
+     },
+     "403": {
+      "$ref": "#/responses/Forbidden"
+     },
+     "422": {
+      "$ref": "#/responses/UnprocessableEntity"
+     },
+     "429": {
+      "$ref": "#/responses/TooManyRequest"
+     },
+     "default": {
+      "$ref": "#/responses/GeneralError"
+     }
+    }
+   }
+  },
+  "/v2/teams/{identifier}": {
+   "get": {
+    "tags": [
+     "team"
+    ],
+    "summary": "Get Team",
+    "description": "Returns team with given 'id' or 'name'",
+    "operationId": "getTeam",
+    "externalDocs": {
+     "description": "For more information",
+     "url": "https://www.opsgenie.com/docs/team-api#section-get-team"
+    },
+    "x-collapse-params": "GetTeamRequest",
+    "parameters": [
+     {
+      "$ref": "#/parameters/TeamIdentifier"
+     },
+     {
+      "$ref": "#/parameters/TeamIdentifierType"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Team information for given identifier",
+      "schema": {
+       "$ref": "#/definitions/GetTeamResponse"
+      }
+     },
+     "400": {
+      "$ref": "#/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "#/responses/Unauthorized"
+     },
+     "402": {
+      "$ref": "#/responses/PaymentRequired"
+     },
+     "403": {
+      "$ref": "#/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/responses/NotFound"
+     },
+     "422": {
+      "$ref": "#/responses/UnprocessableEntity"
+     },
+     "429": {
+      "$ref": "#/responses/TooManyRequest"
+     },
+     "default": {
+      "$ref": "#/responses/GeneralError"
+     }
+    }
+   }
+  },
+  "/v2/schedules": {
+   "get": {
+    "tags": [
+     "schedule"
+    ],
+    "summary": "List Schedules",
+    "description": "Returns list of schedule",
+    "operationId": "listSchedules",
+    "externalDocs": {
+     "description": "For more information",
+     "url": "https://www.opsgenie.com/docs/schedule-api#section-list-schedules"
+    },
+    "parameters": [
+     {
+      "name": "expand",
+      "in": "query",
+      "description": "Returns more detailed response with expanding it. Possible value is 'rotation' which is also returned with expandable field of response",
+      "required": false,
+      "collectionFormat": "csv",
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "List of schedule informations",
+      "schema": {
+       "$ref": "#/definitions/ListSchedulesResponse"
+      }
+     },
+     "400": {
+      "$ref": "#/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "#/responses/Unauthorized"
+     },
+     "402": {
+      "$ref": "#/responses/PaymentRequired"
+     },
+     "403": {
+      "$ref": "#/responses/Forbidden"
+     },
+     "404": {
+      "$ref": "#/responses/NotFound"
+     },
+     "422": {
+      "$ref": "#/responses/UnprocessableEntity"
+     },
+     "429": {
+      "$ref": "#/responses/TooManyRequest"
+     },
+     "default": {
+      "$ref": "#/responses/GeneralError"
+     }
+    }
+   }
+  },
+  "/v2/schedules/on-calls": {
+   "get": {
+    "tags": [
+     "who-is-on-call"
+    ],
+    "summary": "List On Calls",
+    "description": "Lists current on-call participants of all schedules",
+    "operationId": "listOnCalls",
+    "externalDocs": {
+     "description": "For more information",
+     "url": "https://www.opsgenie.com/docs/who-is-on-call-api#section-list-on-calls"
+    },
+    "x-collapse-params": "ListOnCallsRequest",
+    "parameters": [
+     {
+      "$ref": "#/parameters/WhoIsOnCallFlat"
+     },
+     {
+      "$ref": "#/parameters/WhoIsOnCallDate"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "List of on-call participants",
+      "schema": {
+       "$ref": "#/definitions/ListOnCallsResponse"
+      }
+     },
+     "400": {
+      "$ref": "#/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "#/responses/Unauthorized"
+     },
+     "402": {
+      "$ref": "#/responses/PaymentRequired"
+     },
+     "403": {
+      "$ref": "#/responses/Forbidden"
+     },
+     "429": {
+      "$ref": "#/responses/TooManyRequest"
+     },
+     "default": {
+      "$ref": "#/responses/GeneralError"
+     }
+    }
+   }
+  },
+  "/v2/escalations": {
+   "get": {
+    "tags": [
+     "escalation"
+    ],
+    "summary": "List Escalations",
+    "description": "Returns list of escalations",
+    "operationId": "listEscalations",
+    "externalDocs": {
+     "description": "For more information",
+     "url": "https://www.opsgenie.com/docs/escalation-api#section-list-escalations"
+    },
+    "responses": {
+     "200": {
+      "description": "List of escalation informations",
+      "schema": {
+       "$ref": "#/definitions/ListEscalationsResponse"
+      }
+     },
+     "400": {
+      "$ref": "#/responses/BadRequest"
+     },
+     "401": {
+      "$ref": "#/responses/Unauthorized"
+     },
+     "402": {
+      "$ref": "#/responses/PaymentRequired"
+     },
+     "403": {
+      "$ref": "#/responses/Forbidden"
+     },
+     "422": {
+      "$ref": "#/responses/UnprocessableEntity"
+     },
+     "429": {
+      "$ref": "#/responses/TooManyRequest"
+     },
+     "default": {
+      "$ref": "#/responses/GeneralError"
+     }
+    }
+   }
+  }
+ },
+ "parameters": {
+  "AlertIdentifier": {
+   "name": "identifier",
+   "in": "path",
+   "description": "Identifier of alert which could be alert id, tiny id or alert alias",
+   "required": true,
+   "type": "string"
+  },
+  "AlertIdentifierType": {
+   "name": "identifierType",
+   "in": "query",
+   "description": "Type of the identifier that is provided as an in-line parameter. Possible values are 'id', 'alias' or 'tiny'",
+   "required": false,
+   "type": "string",
+   "enum": [
+    "id",
+    "alias",
+    "tiny"
+   ],
+   "default": "id"
+  },
+  "AlertLimitParam": {
+   "name": "limit",
+   "in": "query",
+   "description": "Maximum number of items to provide in the result. Must be a positive integer value. Default value is 20 and maximum value is 100",
+   "required": false,
+   "type": "integer",
+   "format": "int32",
+   "minimum": 1,
+   "maximum": 100
+  },
+  "OffsetParam": {
+   "name": "offset",
+   "in": "query",
+   "description": "Starting value of the offset property",
+   "required": false,
+   "type": "string"
+  },
+  "OrderParam": {
+   "name": "order",
+   "in": "query",
+   "description": "Sorting order of the result set",
+   "required": false,
+   "type": "string",
+   "enum": [
+    "asc",
+    "desc"
+   ],
+   "default": "desc"
+  },
+  "PageDirectionParam": {
+   "name": "direction",
+   "in": "query",
+   "description": "Page direction to apply for the given offset with 'next' and 'prev'",
+   "required": false,
+   "type": "string",
+   "enum": [
+    "next",
+    "prev"
+   ],
+   "default": "next"
+  },
+  "TeamIdentifier": {
+   "name": "identifier",
+   "in": "path",
+   "description": "Identifier of the team",
+   "required": true,
+   "type": "string"
+  },
+  "TeamIdentifierType": {
+   "name": "identifierType",
+   "in": "query",
+   "description": "Type of the identifier. Possible values are 'id' and 'name'. Default value is 'id'",
+   "required": false,
+   "type": "string",
+   "enum": [
+    "id",
+    "name"
+   ],
+   "default": "id"
+  },
+  "UserLimitParam": {
+   "name": "limit",
+   "in": "query",
+   "description": "Number of users to retrieve",
+   "required": false,
+   "type": "integer",
+   "format": "int32",
+   "default": 100
+  },
+  "UserOffsetParam": {
+   "name": "offset",
+   "in": "query",
+   "description": "Number of users to skip from start",
+   "required": false,
+   "type": "integer",
+   "format": "int32",
+   "default": 0
+  },
+  "UserOrderParam": {
+   "name": "order",
+   "in": "query",
+   "description": "Direction of sorting. Should be one of 'asc' or 'desc'",
+   "required": false,
+   "type": "string",
+   "enum": [
+    "asc",
+    "desc"
+   ],
+   "default": "asc"
+  },
+  "UserQueryParam": {
+   "name": "query",
+   "in": "query",
+   "description": "Field:value combinations with most of user fields to make more advanced searches. Possible fields are username, fullName, blocked, verified, role, locale, timeZone, userAddress and createdAt",
+   "required": false,
+   "type": "string"
+  },
+  "UserSortParam": {
+   "name": "sortField",
+   "in": "query",
+   "description": "Field to use in sorting. Should be one of 'username', 'fullName' and 'insertedAt'",
+   "required": false,
+   "type": "string"
+  },
+  "WhoIsOnCallDate": {
+   "name": "date",
+   "in": "query",
+   "description": "Starting date of the timeline",
+   "type": "string",
+   "format": "date-time",
+   "required": false
+  },
+  "WhoIsOnCallFlat": {
+   "name": "flat",
+   "in": "query",
+   "description": "Retrieves user names of all on call participants if enabled",
+   "type": "boolean",
+   "required": false
+  }
+ },
+ "responses": {
+  "BadRequest": {
+   "description": "Invalid JSON body",
+   "schema": {
+    "$ref": "#/definitions/ErrorResponse"
+   }
+  },
+  "Forbidden": {
+   "description": "apiKey is valid but the apiKey cannot do this operation because of permissions",
+   "schema": {
+    "$ref": "#/definitions/ErrorResponse"
+   }
+  },
+  "GeneralError": {
+   "description": "Unexpected error",
+   "schema": {
+    "$ref": "#/definitions/ErrorResponse"
+   }
+  },
+  "NotFound": {
+   "description": "Entity cannot be found for the given identifier",
+   "schema": {
+    "$ref": "#/definitions/ErrorResponse"
+   }
+  },
+  "PaymentRequired": {
+   "description": "apiKey is valid but the account cannot do this action because of subscription plan",
+   "schema": {
+    "$ref": "#/definitions/ErrorResponse"
+   }
+  },
+  "TooManyRequest": {
+   "description": "Throttling",
+   "schema": {
+    "$ref": "#/definitions/ErrorResponse"
+   }
+  },
+  "Unauthorized": {
+   "description": "apiKey is invalid or integration is disabled",
+   "schema": {
+    "$ref": "#/definitions/ErrorResponse"
+   }
+  },
+  "UnprocessableEntity": {
+   "description": "Semantic errors in request body",
+   "schema": {
+    "$ref": "#/definitions/ErrorResponse"
+   }
+  }
+ },
+ "definitions": {
+  "AccountInfo": {
+   "x-opsgenie-domain": "account",
+   "type": "object",
+   "properties": {
+    "name": {
+     "type": "string"
+    },
+    "userCount": {
+     "type": "integer",
+     "format": "int32"
+    },
+    "plan": {
+     "$ref": "#/definitions/AccountPlan"
+    }
+   },
+   "additionalProperties": false
+  },
+  "AccountPlan": {
+   "x-opsgenie-domain": "account",
+   "type": "object",
+   "properties": {
+    "maxUserCount": {
+     "type": "integer",
+     "format": "int32"
+    },
+    "name": {
+     "type": "string"
+    },
+    "isYearly": {
+     "type": "boolean"
+    }
+   },
+   "additionalProperties": false
+  },
+  "Alert": {
+   "x-opsgenie-domain": "alert",
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "tinyId": {
+     "type": "string"
+    },
+    "alias": {
+     "type": "string"
+    },
+    "message": {
+     "type": "string"
+    },
+    "status": {
+     "type": "string"
+    },
+    "acknowledged": {
+     "type": "boolean"
+    },
+    "isSeen": {
+     "type": "boolean"
+    },
+    "tags": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "snoozed": {
+     "type": "boolean"
+    },
+    "snoozedUntil": {
+     "type": "string",
+     "format": "date-time"
+    },
+    "count": {
+     "type": "integer",
+     "format": "int32"
+    },
+    "lastOccurredAt": {
+     "type": "string",
+     "format": "date-time"
+    },
+    "createdAt": {
+     "type": "string",
+     "format": "date-time"
+    },
+    "updatedAt": {
+     "type": "string",
+     "format": "date-time"
+    },
+    "source": {
+     "type": "string"
+    },
+    "owner": {
+     "type": "string"
+    },
+    "priority": {
+     "type": "string"
+    },
+    "responders": {
+     "type": "array",
+     "items": {
+      "$ref": "#/definitions/Responder"
+     }
+    },
+    "integration": {
+     "$ref": "#/definitions/AlertIntegration"
+    },
+    "report": {
+     "$ref": "#/definitions/AlertReport"
+    },
+    "actions": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "entity": {
+     "type": "string"
+    },
+    "description": {
+     "type": "string"
+    },
+    "details": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "string"
+     }
+    }
+   },
+   "required": [
+    "id"
+   ],
+   "additionalProperties": false
+  },
+  "AlertIntegration": {
+   "x-opsgenie-domain": "alert",
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "name": {
+     "type": "string"
+    },
+    "type": {
+     "type": "string"
+    }
+   },
+   "additionalProperties": false
+  },
+  "AlertLog": {
+   "x-opsgenie-domain": "alert",
+   "type": "object",
+   "properties": {
+    "log": {
+     "type": "string"
+    },
+    "type": {
+     "type": "string"
+    },
+    "owner": {
+     "type": "string"
+    },
+    "createdAt": {
+     "type": "string",
+     "format": "date-time"
+    },
+    "offset": {
+     "type": "string"
+    }
+   },
+   "additionalProperties": false
+  },
+  "AlertPaging": {
+   "x-opsgenie-domain": "alert",
+   "type": "object",
+   "properties": {
+    "first": {
+     "type": "string"
+    },
+    "next": {
+     "type": "string"
+    }
+   },
+   "additionalProperties": false
+  },
+  "AlertReport": {
+   "x-opsgenie-domain": "alert",
+   "type": "object",
+   "properties": {
+    "ackTime": {
+     "type": "integer",
+     "format": "int64"
+    },
+    "closeTime": {
+     "type": "integer",
+     "format": "int64"
+    },
+    "acknowledgedBy": {
+     "type": "string"
+    },
+    "closedBy": {
+     "type": "string"
+    }
+   },
+   "additionalProperties": false
+  },
+  "BaseAlert": {
+   "x-opsgenie-domain": "alert",
+   "type": "object",
+   "required": [
+    "id"
+   ],
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "tinyId": {
+     "type": "string"
+    },
+    "alias": {
+     "type": "string"
+    },
+    "message": {
+     "type": "string"
+    },
+    "status": {
+     "type": "string"
+    },
+    "acknowledged": {
+     "type": "boolean"
+    },
+    "isSeen": {
+     "type": "boolean"
+    },
+    "tags": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "snoozed": {
+     "type": "boolean"
+    },
+    "snoozedUntil": {
+     "type": "string",
+     "format": "date-time"
+    },
+    "count": {
+     "type": "integer",
+     "format": "int32"
+    },
+    "lastOccurredAt": {
+     "type": "string",
+     "format": "date-time"
+    },
+    "createdAt": {
+     "type": "string",
+     "format": "date-time"
+    },
+    "updatedAt": {
+     "type": "string",
+     "format": "date-time"
+    },
+    "source": {
+     "type": "string"
+    },
+    "owner": {
+     "type": "string"
+    },
+    "priority": {
+     "type": "string"
+    },
+    "responders": {
+     "type": "array",
+     "items": {
+      "$ref": "#/definitions/Responder"
+     }
+    },
+    "integration": {
+     "$ref": "#/definitions/AlertIntegration"
+    },
+    "report": {
+     "$ref": "#/definitions/AlertReport"
+    }
+   },
+   "additionalProperties": false
+  },
+  "BaseIncident": {
+   "x-opsgenie-domain": "incident",
+   "type": "object",
+   "required": [
+    "id"
+   ],
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "tinyId": {
+     "type": "string"
+    },
+    "message": {
+     "type": "string"
+    },
+    "status": {
+     "type": "string"
+    },
+    "isSeen": {
+     "type": "boolean"
+    },
+    "tags": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "createdAt": {
+     "type": "string",
+     "format": "date-time"
+    },
+    "updatedAt": {
+     "type": "string",
+     "format": "date-time"
+    },
+    "source": {
+     "type": "string"
+    },
+    "owner": {
+     "type": "string"
+    },
+    "priority": {
+     "type": "string"
+    },
+    "responders": {
+     "type": "array",
+     "items": {
+      "$ref": "#/definitions/Responder"
+     }
+    },
+    "ownerTeam": {
+     "type": "string"
+    },
+    "extraProperties": {
+     "type": "object",
+     "description": "Map of key-value pairs to use as custom properties of the incident",
+     "additionalProperties": {
+      "type": "string"
+     }
+    }
+   },
+   "additionalProperties": false
+  },
+  "Duration": {
+   "x-opsgenie-domain": "common",
+   "type": "object",
+   "required": [
+    "timeAmount"
+   ],
+   "properties": {
+    "timeAmount": {
+     "type": "integer",
+     "format": "int64"
+    },
+    "timeUnit": {
+     "type": "string",
+     "enum": [
+      "days",
+      "hours",
+      "minutes",
+      "seconds",
+      "miliseconds",
+      "micros",
+      "nanos"
+     ],
+     "default": "minutes"
+    }
+   },
+   "additionalProperties": false
+  },
+  "ErrorResponse": {
+   "x-opsgenie-domain": "common",
+   "type": "object",
+   "properties": {
+    "requestId": {
+     "type": "string"
+    },
+    "took": {
+     "type": "number",
+     "format": "float",
+     "default": 0
+    },
+    "message": {
+     "type": "string"
+    },
+    "code": {
+     "type": "integer",
+     "format": "int32"
+    },
+    "responseHeaders": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     }
+    }
+   },
+   "required": [
+    "requestId",
+    "took"
+   ],
+   "additionalProperties": false
+  },
+  "Escalation": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "name": {
+     "type": "string"
+    },
+    "description": {
+     "type": "string"
+    },
+    "ownerTeam": {
+     "$ref": "#/definitions/TeamMeta"
+    },
+    "rules": {
+     "type": "array",
+     "items": {
+      "$ref": "#/definitions/EscalationRule"
+     }
+    },
+    "repeat": {
+     "$ref": "#/definitions/EscalationRepeat"
+    }
+   },
+   "additionalProperties": false
+  },
+  "EscalationRepeat": {
+   "type": "object",
+   "properties": {
+    "waitInterval": {
+     "type": "integer",
+     "nullable": true
+    },
+    "count": {
+     "type": "integer",
+     "nullable": true
+    },
+    "resetRecipientStates": {
+     "type": "boolean",
+     "nullable": true
+    },
+    "closeAlertAfterAll": {
+     "type": "boolean",
+     "nullable": true
+    }
+   },
+   "additionalProperties": false
+  },
+  "EscalationRule": {
+   "type": "object",
+   "required": [
+    "condition",
+    "notifyType",
+    "delay",
+    "recipient"
+   ],
+   "properties": {
+    "condition": {
+     "type": "string",
+     "enum": [
+      "if-not-acked",
+      "if-not-closed"
+     ],
+     "default": "if-not-acked"
+    },
+    "notifyType": {
+     "type": "string",
+     "enum": [
+      "default",
+      "next",
+      "previous",
+      "users",
+      "admins",
+      "all"
+     ],
+     "default": "default"
+    },
+    "delay": {
+     "$ref": "#/definitions/Duration"
+    },
+    "recipient": {
+     "$ref": "#/definitions/Recipient"
+    }
+   },
+   "additionalProperties": false
+  },
+  "GetAccountInfoResponse": {
+   "x-opsgenie-domain": "account",
+   "type": "object",
+   "properties": {
+    "requestId": {
+     "type": "string"
+    },
+    "took": {
+     "type": "number",
+     "format": "float",
+     "default": 0
+    },
+    "data": {
+     "$ref": "#/definitions/AccountInfo"
+    }
+   },
+   "required": [
+    "requestId",
+    "took"
+   ],
+   "additionalProperties": false
+  },
+  "GetAlertResponse": {
+   "x-opsgenie-domain": "alert",
+   "type": "object",
+   "properties": {
+    "requestId": {
+     "type": "string"
+    },
+    "took": {
+     "type": "number",
+     "format": "float",
+     "default": 0
+    },
+    "data": {
+     "$ref": "#/definitions/Alert"
+    }
+   },
+   "required": [
+    "requestId",
+    "took"
+   ],
+   "additionalProperties": false
+  },
+  "GetCountAlertsResponse": {
+   "x-opsgenie-domain": "alert",
+   "type": "object",
+   "properties": {
+    "requestId": {
+     "type": "string"
+    },
+    "took": {
+     "type": "number",
+     "format": "float",
+     "default": 0
+    },
+    "data": {
+     "type": "object",
+     "properties": {
+      "count": {
+       "type": "integer",
+       "format": "int32"
+      }
+     },
+     "additionalProperties": false
+    }
+   },
+   "required": [
+    "requestId",
+    "took"
+   ],
+   "additionalProperties": false
+  },
+  "GetTeamResponse": {
+   "type": "object",
+   "properties": {
+    "requestId": {
+     "type": "string"
+    },
+    "took": {
+     "type": "number",
+     "format": "float",
+     "default": 0
+    },
+    "data": {
+     "$ref": "#/definitions/Team"
+    }
+   },
+   "required": [
+    "requestId",
+    "took"
+   ],
+   "additionalProperties": false
+  },
+  "ListAlertLogsResponse": {
+   "x-opsgenie-domain": "alert",
+   "type": "object",
+   "properties": {
+    "requestId": {
+     "type": "string"
+    },
+    "took": {
+     "type": "number",
+     "format": "float",
+     "default": 0
+    },
+    "data": {
+     "type": "array",
+     "items": {
+      "$ref": "#/definitions/AlertLog"
+     }
+    },
+    "paging": {
+     "$ref": "#/definitions/AlertPaging"
+    }
+   },
+   "required": [
+    "requestId",
+    "took"
+   ],
+   "additionalProperties": false
+  },
+  "ListAlertsResponse": {
+   "x-opsgenie-domain": "alert",
+   "type": "object",
+   "properties": {
+    "requestId": {
+     "type": "string"
+    },
+    "took": {
+     "type": "number",
+     "format": "float",
+     "default": 0
+    },
+    "data": {
+     "type": "array",
+     "items": {
+      "$ref": "#/definitions/BaseAlert"
+     }
+    },
+    "paging": {
+     "$ref": "#/definitions/PageDetails"
+    }
+   },
+   "required": [
+    "requestId",
+    "took"
+   ],
+   "additionalProperties": false
+  },
+  "ListEscalationsResponse": {
+   "type": "object",
+   "properties": {
+    "requestId": {
+     "type": "string"
+    },
+    "took": {
+     "type": "number",
+     "format": "float",
+     "default": 0
+    },
+    "data": {
+     "type": "array",
+     "items": {
+      "$ref": "#/definitions/Escalation"
+     }
+    }
+   },
+   "required": [
+    "requestId",
+    "took"
+   ],
+   "additionalProperties": false
+  },
+  "ListIncidentsResponse": {
+   "x-opsgenie-domain": "incident",
+   "type": "object",
+   "properties": {
+    "requestId": {
+     "type": "string"
+    },
+    "took": {
+     "type": "number",
+     "format": "float",
+     "default": 0
+    },
+    "data": {
+     "type": "array",
+     "items": {
+      "$ref": "#/definitions/BaseIncident"
+     }
+    },
+    "paging": {
+     "$ref": "#/definitions/PageDetails"
+    }
+   },
+   "required": [
+    "requestId",
+    "took"
+   ],
+   "additionalProperties": false
+  },
+  "ListOnCallsResponse": {
+   "type": "object",
+   "properties": {
+    "requestId": {
+     "type": "string"
+    },
+    "took": {
+     "type": "number",
+     "format": "float",
+     "default": 0
+    },
+    "data": {
+     "type": "array",
+     "items": {
+      "$ref": "#/definitions/OnCall"
+     }
+    }
+   },
+   "required": [
+    "requestId",
+    "took"
+   ],
+   "additionalProperties": false
+  },
+  "ListSchedulesResponse": {
+   "type": "object",
+   "properties": {
+    "requestId": {
+     "type": "string"
+    },
+    "took": {
+     "type": "number",
+     "format": "float",
+     "default": 0
+    },
+    "expandable": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "data": {
+     "type": "array",
+     "items": {
+      "$ref": "#/definitions/Schedule"
+     }
+    }
+   },
+   "required": [
+    "expandable",
+    "requestId",
+    "took"
+   ],
+   "additionalProperties": false
+  },
+  "ListTeamsResponse": {
+   "type": "object",
+   "properties": {
+    "requestId": {
+     "type": "string"
+    },
+    "took": {
+     "type": "number",
+     "format": "float",
+     "default": 0
+    },
+    "expandable": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "data": {
+     "type": "array",
+     "items": {
+      "$ref": "#/definitions/Team"
+     }
+    }
+   },
+   "required": [
+    "expandable",
+    "requestId",
+    "took"
+   ],
+   "additionalProperties": false
+  },
+  "ListUsersResponse": {
+   "type": "object",
+   "properties": {
+    "requestId": {
+     "type": "string"
+    },
+    "took": {
+     "type": "number",
+     "format": "float",
+     "default": 0
+    },
+    "data": {
+     "type": "array",
+     "items": {
+      "$ref": "#/definitions/User"
+     }
+    },
+    "totalCount": {
+     "type": "integer",
+     "format": "int64"
+    },
+    "paging": {
+     "$ref": "#/definitions/PageDetails"
+    }
+   },
+   "required": [
+    "requestId",
+    "took"
+   ],
+   "additionalProperties": false
+  },
+  "OnCall": {
+   "type": "object",
+   "properties": {
+    "_parent": {
+     "$ref": "#/definitions/ScheduleMeta"
+    },
+    "onCallParticipants": {
+     "type": "array",
+     "items": {
+      "$ref": "#/definitions/Participant"
+     }
+    },
+    "onCallRecipients": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    }
+   },
+   "additionalProperties": false
+  },
+  "PageDetails": {
+   "x-opsgenie-domain": "common",
+   "type": "object",
+   "properties": {
+    "prev": {
+     "type": "string"
+    },
+    "next": {
+     "type": "string"
+    },
+    "first": {
+     "type": "string"
+    },
+    "last": {
+     "type": "string"
+    }
+   },
+   "additionalProperties": false
+  },
+  "Participant": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "name": {
+     "type": "string"
+    },
+    "type": {
+     "type": "string"
+    },
+    "onCallParticipants": {
+     "type": "array",
+     "items": {
+      "$ref": "#/definitions/Participant"
+     }
+    },
+    "forwardedFrom": {
+     "$ref": "#/definitions/Participant"
+    },
+    "escalationTime": {
+     "description": "Only used by 'escalation' participants",
+     "type": "integer",
+     "format": "int32"
+    },
+    "notifyType": {
+     "description": "Only used by 'escalation' participants",
+     "type": "string"
+    }
+   },
+   "additionalProperties": false
+  },
+  "Recipient": {
+   "x-opsgenie-domain": "common",
+   "type": "object",
+   "discriminator": "type",
+   "required": [
+    "type"
+   ],
+   "properties": {
+    "type": {
+     "type": "string",
+     "enum": [
+      "all",
+      "none",
+      "user",
+      "escalation",
+      "schedule",
+      "team",
+      "group"
+     ]
+    },
+    "id": {
+     "type": "string"
+    }
+   },
+   "additionalProperties": false
+  },
+  "Responder": {
+   "x-opsgenie-domain": "common",
+   "type": "object",
+   "discriminator": "type",
+   "required": [
+    "type",
+    "id"
+   ],
+   "properties": {
+    "type": {
+     "type": "string",
+     "enum": [
+      "user",
+      "team",
+      "escalation",
+      "schedule"
+     ]
+    },
+    "id": {
+     "type": "string"
+    }
+   },
+   "additionalProperties": false
+  },
+  "Schedule": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "name": {
+     "type": "string"
+    },
+    "description": {
+     "type": "string"
+    },
+    "timezone": {
+     "type": "string"
+    },
+    "enabled": {
+     "type": "boolean"
+    },
+    "ownerTeam": {
+     "$ref": "#/definitions/TeamMeta"
+    },
+    "rotations": {
+     "type": "array",
+     "items": {
+      "$ref": "#/definitions/ScheduleRotation"
+     }
+    }
+   },
+   "additionalProperties": false
+  },
+  "ScheduleMeta": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "name": {
+     "type": "string"
+    },
+    "enabled": {
+     "type": "boolean"
+    }
+   },
+   "additionalProperties": false
+  },
+  "ScheduleRotation": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "name": {
+     "type": "string"
+    },
+    "startDate": {
+     "type": "string",
+     "format": "date-time"
+    },
+    "endDate": {
+     "type": "string",
+     "format": "date-time"
+    },
+    "type": {
+     "type": "string",
+     "enum": [
+      "daily",
+      "weekly",
+      "hourly"
+     ]
+    },
+    "length": {
+     "type": "integer",
+     "format": "int32"
+    },
+    "participants": {
+     "type": "array",
+     "items": {
+      "$ref": "#/definitions/Recipient"
+     }
+    },
+    "timeRestriction": {
+     "$ref": "#/definitions/TimeRestrictionInterval"
+    }
+   },
+   "additionalProperties": false
+  },
+  "Team": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "name": {
+     "type": "string"
+    },
+    "description": {
+     "type": "string"
+    },
+    "members": {
+     "type": "array",
+     "items": {
+      "$ref": "#/definitions/TeamMember"
+     }
+    }
+   },
+   "additionalProperties": false
+  },
+  "TeamMember": {
+   "type": "object",
+   "properties": {
+    "user": {
+     "$ref": "#/definitions/UserMeta"
+    },
+    "role": {
+     "type": "string",
+     "description": "Member role of the user, consisting 'user', 'admin' or a custom team role. Default value is 'user'",
+     "default": "user"
+    }
+   },
+   "additionalProperties": false
+  },
+  "TeamMeta": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "name": {
+     "type": "string"
+    }
+   },
+   "additionalProperties": false
+  },
+  "TimeRestrictionInterval": {
+   "x-opsgenie-domain": "common",
+   "type": "object",
+   "discriminator": "type",
+   "required": [
+    "type"
+   ],
+   "properties": {
+    "type": {
+     "type": "string",
+     "enum": [
+      "weekday-and-time-of-day",
+      "time-of-day"
+     ]
+    }
+   },
+   "additionalProperties": false
+  },
+  "User": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "username": {
+     "type": "string"
+    },
+    "fullName": {
+     "type": "string"
+    },
+    "role": {
+     "description": "Role of user. It may be one of owner, admin, user or the name of a custom role you've created.",
+     "$ref": "#/definitions/UserRole"
+    },
+    "skypeUsername": {
+     "type": "string",
+     "description": "Skype username of the user"
+    },
+    "timeZone": {
+     "type": "string",
+     "description": "Timezone of the user. If not set, timezone of the customer will be used instead."
+    },
+    "locale": {
+     "type": "string",
+     "description": "Location information of the user. If not set, locale of the customer will be used instead."
+    },
+    "userAddress": {
+     "description": "Address of the user",
+     "$ref": "#/definitions/UserAddress"
+    },
+    "tags": {
+     "type": "array",
+     "description": "List of labels attached to the user. You can label users to differentiate them from the rest. For example, you can add ITManager tag to differentiate people with this role from others.",
+     "items": {
+      "type": "string"
+     }
+    },
+    "details": {
+     "description": "Set of user defined properties.",
+     "type": "object",
+     "additionalProperties": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     }
+    },
+    "blocked": {
+     "type": "boolean"
+    },
+    "verified": {
+     "type": "boolean"
+    },
+    "createdAt": {
+     "type": "string",
+     "format": "date-time"
+    },
+    "mutedUntil": {
+     "type": "string",
+     "format": "date-time"
+    },
+    "userContacts": {
+     "type": "array",
+     "items": {
+      "$ref": "#/definitions/UserContact"
+     }
+    }
+   },
+   "additionalProperties": false
+  },
+  "UserAddress": {
+   "type": "object",
+   "properties": {
+    "country": {
+     "type": "string"
+    },
+    "state": {
+     "type": "string"
+    },
+    "city": {
+     "type": "string"
+    },
+    "line": {
+     "type": "string"
+    },
+    "zipCode": {
+     "type": "string"
+    }
+   },
+   "additionalProperties": false
+  },
+  "UserContact": {
+   "type": "object",
+   "properties": {
+    "to": {
+     "type": "string"
+    },
+    "id": {
+     "type": "string"
+    },
+    "contactMethod": {
+     "type": "string",
+     "enum": [
+      "email",
+      "sms",
+      "voice",
+      "mobile"
+     ]
+    },
+    "disabledReason": {
+     "type": "string"
+    },
+    "enabled": {
+     "type": "boolean"
+    }
+   },
+   "additionalProperties": false
+  },
+  "UserMeta": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "username": {
+     "type": "string"
+    }
+   },
+   "additionalProperties": false
+  },
+  "UserRole": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string"
+    },
+    "name": {
+     "type": "string"
+    }
+   },
+   "additionalProperties": false
+  }
+ }
+}

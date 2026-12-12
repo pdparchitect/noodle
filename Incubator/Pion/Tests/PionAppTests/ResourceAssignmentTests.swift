@@ -1,3 +1,4 @@
+import BrowserBridge
 import ComputerBridge
 import NoodleCore
 import PionCore
@@ -15,7 +16,8 @@ import XCTest
         try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
         folder = AgentFolder(path: shared.path, writable: false, description: "Recorded evidence")
         model = PionModel(root: base.appendingPathComponent("Repository"), messenger: nil, isScripted: true,
-                          computerStagingRoot: base.appendingPathComponent("Transfers"))
+                          computerStagingRoot: base.appendingPathComponent("Transfers"),
+                          browserStagingRoot: base.appendingPathComponent("BrowserTransfers"))
         try model.repository.prepare()
         connection = try ToolConnection(name: "Evidence Search", endpoint: URL(string: "https://mcp.example.com")!)
         var registry = ToolConnectionRegistry()
@@ -70,6 +72,29 @@ import XCTest
         XCTAssertTrue(saved.permits(computer.id, agent: other.id))
         XCTAssertThrowsError(try model.createAgent(name: "Unknown computer", description: nil, instructions: "", provider: nil,
                                                    model: nil, resources: .init(computers: [UUID()])))
+    }
+
+    /// Pion's own browsers are assigned as its computers are: the agent gets the browser tool, without
+    /// present, and another agent does not.
+    func testBrowserAssignmentGrantsTheEmbeddedBrowserToolToThatAgentAlone() async throws {
+        let browser = RemoteBrowser(id: UUID(), name: "Phishing Lab")
+        var registry = BrowserAssignments()
+        registry.browsers = [browser]
+        try registry.save(root: model.repository.rootURL)
+        try model.browsers.reloadAssignments()
+        let first = try agent(resources: .init(browsers: [browser.id]))
+        let other = try agent("Brisk Otter")
+        let manifest = try XCTUnwrap(model.toolManifests(for: first.id).first { $0.id == "browser" })
+        XCTAssertFalse(manifest.instructions.contains("present"))
+        XCTAssertFalse(model.toolManifests(for: other.id).contains { $0.id == "browser" })
+        let reopened = PionModel(root: model.repository.rootURL, messenger: nil, isScripted: true)
+        XCTAssertEqual(try reopened.resources(for: first).browsers, [browser.id])
+        _ = try model.updateAgent(first, name: first.displayName, description: nil, instructions: "", provider: nil, model: nil,
+                                  resources: .init())
+        XCTAssertFalse(model.toolManifests(for: first.id).contains { $0.id == "browser" })
+        XCTAssertFalse(try BrowserAssignments.load(root: model.repository.rootURL).permits(browser.id, agent: first.id))
+        XCTAssertThrowsError(try model.createAgent(name: "Unknown browser", description: nil, instructions: "", provider: nil,
+                                                   model: nil, resources: .init(browsers: [UUID()])))
     }
 
     func testLibraryDeletionRevokesAssignmentsOnlyAfterSuccessfulEmbeddedRefresh() async throws {

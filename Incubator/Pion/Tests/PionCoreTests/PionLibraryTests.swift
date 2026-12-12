@@ -27,7 +27,7 @@ final class PionLibraryTests: XCTestCase {
     func testBundledCatalogueContainsUsableGuidesAndTemplatesAcrossCategories() throws {
         let library = try PionLibrary.bundled()
         XCTAssertEqual(Set(library.items.map(\.category)), ["Compliance", "Best Practices", "Assessments", "Procedures"])
-        XCTAssertTrue(Set(["soc2", "iso27001", "aws-review", "google-workspace-review", "post-quantum", "containment"])
+        XCTAssertTrue(Set(["soc2", "iso27001", "cyber-essentials", "aws-review", "google-workspace-review", "post-quantum", "containment"])
             .isSubset(of: Set(library.items.map(\.id))))
         let attachments = try library.attach(library.items)
         XCTAssertEqual(attachments.count, library.items.count)
@@ -39,6 +39,12 @@ final class PionLibraryTests: XCTestCase {
             let folder = URL(fileURLWithPath: attachment.path)
             XCTAssertFalse(try String(contentsOf: folder.appendingPathComponent("GUIDE.md"), encoding: .utf8).isEmpty)
             XCTAssertFalse(try String(contentsOf: folder.appendingPathComponent("report-template.md"), encoding: .utf8).isEmpty)
+        }
+        for id in ["soc2", "iso27001", "cyber-essentials"] {
+            let questionnaire = library.root.appendingPathComponent(id).appendingPathComponent("QUESTIONNAIRE.md")
+            XCTAssertTrue(try String(contentsOf: library.root.appendingPathComponent(id).appendingPathComponent("GUIDE.md"), encoding: .utf8)
+                .contains("QUESTIONNAIRE.md"))
+            XCTAssertFalse(try String(contentsOf: questionnaire, encoding: .utf8).isEmpty)
         }
     }
 

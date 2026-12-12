@@ -54,6 +54,37 @@ final class CaptureProtocolTests: XCTestCase {
         XCTAssertNil(LocalMacCapturePolicy.retryDelay(code: declined, attempt: 0, accessGranted: false))
         XCTAssertNil(LocalMacCapturePolicy.retryDelay(code: -3802, attempt: 0, accessGranted: true))
     }
+    /// A 3440 × 1440 desktop was squeezed into 1280 × 800, a 1280 × 536 strip between black bars, and
+    /// then enlarged to fill a full-screen viewer, too blurred to read.
+    func testDesktopFramesTakeTheDisplaysShapeAndTheLargestViewersSize() {
+        func size(_ points: CGSize, _ scale: CGFloat, _ wanted: CGSize?) -> [Int] {
+            let frame = LocalMacCapturePolicy.desktopSize(points: points, nativeScale: scale, wanted: wanted)
+            return [frame.width, frame.height]
+        }
+        let ultrawide = CGSize(width: 3440, height: 1440)
+        XCTAssertEqual(size(ultrawide, 1, nil), [1280, 536], "no viewer: today's width, without the bars")
+        XCTAssertEqual(size(ultrawide, 1, CGSize(width: 3248, height: 1360)), [3248, 1360], "full-screen viewer")
+        XCTAssertEqual(size(ultrawide, 1, CGSize(width: 600, height: 400)), [1280, 536], "a small viewer never shrinks it")
+        XCTAssertEqual(size(ultrawide, 1, CGSize(width: 9000, height: 9000)), [3440, 1440], "never above the display's pixels")
+        let retina = CGSize(width: 1512, height: 982)
+        XCTAssertEqual(size(retina, 2, CGSize(width: 3024, height: 1964)), [3024, 1964], "Retina's own pixels")
+        XCTAssertEqual(size(retina, 2, CGSize(width: 9000, height: 9000)), [3024, 1964])
+        // A 6K display at 2× is more than a frame slot holds.
+        let large = LocalMacCapturePolicy.desktopSize(points: CGSize(width: 3008, height: 1692), nativeScale: 2,
+            wanted: CGSize(width: 9000, height: 9000))
+        XCTAssertLessThanOrEqual(large.width * large.height * 4, LocalMacFrameRegion.maximumSlotSize)
+        XCTAssertEqual(Double(large.width) / Double(large.height), 3008.0 / 1692, accuracy: 0.01)
+        XCTAssertEqual([large.width % 2, large.height % 2], [0, 0])
+    }
+    func testAViewersSizeTravelsWithTheCaptureRequest() throws {
+        var request = LocalMacRequest(.stream); request.enabled = true; request.protectedDisplayIDs = [2]
+        request.width = 3248; request.height = 1360
+        try LocalMacWire.decode(LocalMacRequest.self, from: JSONEncoder().encode(request)).validate()
+        for (width, height) in [(0, 1360), (3248, 0), (20_000, 1360)] {
+            request.width = width; request.height = height
+            XCTAssertThrowsError(try request.validate())
+        }
+    }
     func testCaptureAuthorizationSurvivesWireRoundTrip() throws {
         var request = LocalMacRequest(.stream); request.enabled = true
         XCTAssertThrowsError(try request.validate())

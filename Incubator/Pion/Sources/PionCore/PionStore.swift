@@ -160,13 +160,19 @@ public final class PionStore: @unchecked Sendable {
             detail = "\(agentName) asked to run \(call) on \(approval.providerTitle): \(approval.reason)"
         case .done, .failed, .declined, .expired:
             actor = approval.decidedBy.map(CaseActor.champion) ?? .agent(agent)
+            // One the champion approved the tool for, for a while, ran without waiting, so its reason is logged with it.
+            var approved = "Approved by \(approval.decidedBy ?? "the champion")"
+            if let until = approval.grantedUntil { approved += " until \(until.formatted(date: .omitted, time: .shortened))" }
             let decided = switch approval.state {
-            case .done: "Approved by \(approval.decidedBy ?? "the champion"); it ran"
-            case .failed: "Approved by \(approval.decidedBy ?? "the champion"), but it did not succeed"
+            case .done: "\(approved); it ran"
+            case .failed: "\(approved), but it did not succeed"
             case .declined: "Declined by \(approval.decidedBy ?? "the champion")"
             default: "Expired without an answer"
             }
-            detail = "\(decided): \(call) on \(approval.providerTitle)" + (approval.result.map { ". \($0)" } ?? "")
+            var text = "\(decided): \(call) on \(approval.providerTitle)"
+            if approval.grantedUntil != nil { text += ", as \(agentName) asked: \(approval.reason)" }
+            if let result = approval.result { text += ". \(result)" }
+            detail = text
         }
         do {
             try lock.withLock { try unlockedAppend(AuditEntry(at: now, actor: actor, event: "approval", detail: detail), to: id) }

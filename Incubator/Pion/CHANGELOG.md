@@ -4,11 +4,51 @@
 
 ### Added
 
+- Approvals list an agent's calls to the same tool together and show the first five, with Show More for the rest. Approve and Decline each have a menu to decide all of an agent's calls to that tool at once, or every waiting call. Approve's menu can also keep approving an agent's calls to that tool for 15 minutes, an hour, four hours or the rest of the day, until you stop it from the same menu or quit Pion; each of those calls runs at once and goes into the Investigation's audit log as approved by you, with the agent's reason.
+
+## [0.20.0] - 2026-12-10
+
+### Added
+
+- An agent named in a message, with @ or by its full name, shows in the accent colour, and clicking the name opens the agent's profile.
+- Browsers, run by Pion itself: File › New Browser makes one, and each is its own WebKit profile, with its own sign-ins, history, bookmarks and downloads, shown in the sidebar where you can browse in it. Assign one to an agent under Browsers when editing the agent, and the agent can open pages, read them, fill forms and take screenshots in it, and nowhere else.
+- Agents can ask to remove an entity recorded in error or superseded, such as an unnamed service once its name is known. The removal waits under Approvals until you approve it, then takes the entity out of the Case inspector, Assets and what agents read; the Audit Log keeps it, and recording it again brings it back.
+- GitHub Audit, a third GitHub tool with its own read-only GitHub App: agents review how the organisation is set up, list its repositories, see their GitHub Actions runs with the step a failed job stopped at and the errors it reported, read every check and status on a commit, and read security alerts for one repository. With your approval they get a token to clone the code of the repositories the App is installed on and analyse it.
+
+### Changed
+
+- GitHub's check-access, setup steps and agent guidance name the least role each part needs, such as security manager for alerts and repositories, instead of asking for an organisation owner for everything.
+- File › Export Agents… packs the agents chosen into one `.noodleexport`, and File › Import Agents… brings in all of them; `.noodlebot` bundles can no longer be imported.
+- GitHub Detection now reads only what an investigation needs: the audit log, people, teams and security alerts. Organisation settings, two-factor gaps, App installations, webhooks, repository security, deploy keys, fine-grained tokens, Actions settings and SAML authorizations moved to GitHub Audit; add it to keep them. Detection's App needs fewer permissions, and check-access says which it holds beyond them.
+
+### Fixed
+
+- The @ menu in the message field shows each agent's own mark, as everywhere else in the app, rather than a coloured picture from Noodle.
+- Bold, italic, code and links in a table's cells and headings show as they do in the rest of a message, rather than as the Markdown that wrote them.
+
+## [0.19.0] - 2026-12-08
+
+### Added
+
+- Window › Assets: every host, identity and service the Investigations recorded, gathered across them, with the severity of the open Investigations each is in, how many findings name it and when it was last seen; select one to see each Investigation it came up in with those findings and their evidence. Filter by kind, open or any Investigation, severity and when last seen, sort, and search by name or Investigation.
+- Read-only tools for gathering SOC 2 and ISO 27001 evidence: Jira, Linear Audit and ServiceNow for change, incident and access tickets with their approvals and history; Confluence and Notion Audit for policies, their owners and when each was last reviewed; GitLab and Bitbucket for branch protection, unapproved merges, members and two-factor; Jamf Pro and Kandji for each Mac's encryption, OS version and last check-in; Vanta and Drata for controls, failing tests and people; Datadog Audit for monitors, the audit trail and log retention; PagerDuty and Opsgenie for incident timelines and on-call; and 1Password for sign-in attempts and admin changes. Each lists the least access it needs, links the page where you grant it, and can check that access.
+- File › Export Agents… and Import Agent…, as in Noodle: exporting packs agents to move to another Mac and archives them here, and importing brings one in under its own ID, with its memory and its conversation.
+- The SOC 2 and ISO 27001 Library items include an evidence questionnaire covering every Trust Services criterion, every ISO 27001 clause and every Annex A control. Each entry gives the questions to ask, the typical evidence, who to ask and which tools can collect it. The questionnaires also give the common pitfalls, how recent evidence must be, and sample sizes. Their report templates add a list of requests to owners and a column for evidence that counts toward both frameworks.
+- A Cyber Essentials Readiness item in the Library, following the UK's Cyber Essentials requirements v3.3 (April 2026). It checks the scope and every requirement of the five technical controls, says who to ask and which tools can check each one, and lists the common reasons for failing and what a Cyber Essentials Plus assessor tests.
 - SecurityContext in Settings › Tools, with nothing to set up: agents read the security context of open-source repositories, packages, libraries, NVD products and CVEs, and search them, through ProjectDiscovery's free MCP server.
 
 ### Changed
 
+- Findings in the Case inspector are easier to read: more space between lines and around each card, softer claim text, and the recorder and evidence quieter.
+- View › Background chooses the window's tint: Blue, as before, or Black, each keeping the window dark whatever the Mac's appearance, or None, which follows the Mac. A tint turned off before is None.
+- View › Background's Glyphs effect is now Dither: drifting clouds drawn in fine dots, as a one-bit picture is, with a soft band sweeping across them. It is the background a new window starts with, and the one Glyphs becomes if it was chosen.
 - Agent and group pictures are quieter: each chess piece is now a simple shape (the pawn a sphere, the knight an L, the bishop a diamond, the rook a cube, the queen a pyramid, the king a cone) on a faint, see-through disc of Pion's blue.
+
+### Fixed
+
+- Switching the Mac between light and dark while the app is open redraws the conversation in the new appearance, rather than leaving white text on a light window.
+- Dragging an attachment out of a conversation no longer fails with “couldn't be saved in the folder NoodleAttachmentDrag…”.
+- Agents no longer wait about two seconds each time they run python3, git or another of macOS's developer tools from /usr/bin.
 
 ## [0.18.0] - 2026-12-05
 
