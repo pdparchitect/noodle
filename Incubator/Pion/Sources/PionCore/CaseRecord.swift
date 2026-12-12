@@ -43,6 +43,9 @@ public struct CaseRecord: Codable, Equatable, Sendable {
         public var kind: Kind
         public var name: String
         public var detail: String?
+        /// What names it exactly, such as an account ID, ARN, email address, hostname or repository: entities sharing one
+        /// are one asset across Investigations, whatever their names.
+        public var identifiers: [String]
         public var firstSeen: Date
         public var lastSeen: Date
         public let recordedBy: CaseActor
@@ -110,11 +113,27 @@ public struct CaseRecord: Codable, Equatable, Sendable {
             case none, low, medium, high, critical
             public var impact: Investigation.Severity? { Investigation.Severity(rawValue: rawValue) }
         }
+        /// What an attacker needs to start at an entry point, the most exposed first.
+        public enum Exposure: String, Codable, CaseIterable, Sendable {
+            case anyone, credentials, credentialsAndMFA = "credentials-and-mfa", inside
+            public var title: String {
+                switch self {
+                case .anyone: "Anyone"
+                case .credentials: "With Credentials"
+                case .credentialsAndMFA: "With Credentials and MFA"
+                case .inside: "From Inside"
+                }
+            }
+            /// Anyone 3 to inside 0.
+            public var rank: Int { Self.allCases.count - 1 - Self.allCases.firstIndex(of: self)! }
+        }
         public let id: String
         /// The entity's ID, such as E-3.
         public let entity: String
         /// Nil when the mark says nothing about it.
         public let entryPoint: Bool?
+        /// How exposed it is, when it is an entry point.
+        public let exposure: Exposure?
         public let target: Target?
         public let why: String
         public let recordedAt: Date
@@ -159,15 +178,22 @@ public struct CaseRecord: Codable, Equatable, Sendable {
 
     /// Records an entity, or refreshes when it was last seen if one of that kind and name is already there.
     @discardableResult
-    public mutating func record(entity kind: Entity.Kind, name: String, detail: String?, by actor: CaseActor, at now: Date) -> Entity {
+    public mutating func record(entity kind: Entity.Kind, name: String, detail: String?, identifiers: [String] = [], by actor: CaseActor,
+                                at now: Date) -> Entity {
+        let identifiers = identifiers.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         if let index = entities.firstIndex(where: { $0.kind == kind && $0.name.caseInsensitiveCompare(name) == .orderedSame }) {
             entities[index].lastSeen = now
             entities[index].removedAt = nil
             if let detail, !detail.isEmpty { entities[index].detail = detail }
+            for identifier in identifiers where !entities[index].identifiers.contains(where: { $0.caseInsensitiveCompare(identifier) == .orderedSame }) {
+                entities[index].identifiers.append(identifier)
+            }
             return entities[index]
         }
+        var unique: [String] = []
+        for identifier in identifiers where !unique.contains(where: { $0.caseInsensitiveCompare(identifier) == .orderedSame }) { unique.append(identifier) }
         let entity = Entity(id: Self.nextID("E", after: entities.map(\.id)), kind: kind, name: name,
-                            detail: detail?.isEmpty == true ? nil : detail, firstSeen: now, lastSeen: now, recordedBy: actor)
+                            detail: detail?.isEmpty == true ? nil : detail, identifiers: unique, firstSeen: now, lastSeen: now, recordedBy: actor)
         entities.append(entity)
         return entity
     }
@@ -237,15 +263,19 @@ public struct CaseRecord: Codable, Equatable, Sendable {
     /// Marks an entity of this case, by its ID such as E-3, as an entry point or not, a target with an impact or none, or
     /// both, saying why.
     @discardableResult
-    public mutating func record(mark entityID: String, entryPoint: Bool?, target: Mark.Target?, why: String, by actor: CaseActor,
-                                at now: Date) throws -> Mark {
+    public mutating func record(mark entityID: String, entryPoint: Bool?, exposure: Mark.Exposure?, target: Mark.Target?, why: String,
+                                by actor: CaseActor, at now: Date) throws -> Mark {
         guard let entity = activeEntities.first(where: { $0.id.caseInsensitiveCompare(entityID.trimmingCharacters(in: .whitespaces)) == .orderedSame }) else {
             throw CaseError("There is no entity \(entityID) in this case. Record it with the entity tool first.")
         }
         guard entryPoint != nil || target != nil else { throw CaseError("Say whether it is an entry point, a target, or both.") }
+        guard entryPoint != true || exposure != nil else {
+            throw CaseError("Say how exposed the entry point is: anyone, credentials, credentials-and-mfa or inside.")
+        }
         let why = why.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !why.isEmpty else { throw CaseError("Say why, in a sentence.") }
-        let mark = Mark(id: Self.nextID("M", after: marks.map(\.id)), entity: entity.id, entryPoint: entryPoint, target: target, why: why,
+        let mark = Mark(id: Self.nextID("M", after: marks.map(\.id)), entity: entity.id, entryPoint: entryPoint,
+                        exposure: entryPoint == true ? exposure : nil, target: target, why: why,
                         recordedAt: now, recordedBy: actor)
         marks.append(mark)
         return mark
@@ -290,4 +320,20 @@ public struct CaseError: LocalizedError, Equatable, Sendable {
     public let message: String
     public init(_ message: String) { self.message = message }
     public var errorDescription: String? { message }
+}
+
+extension CaseRecord.Entity {
+    // Entities recorded before identifiers were have none.
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        kind = try values.decode(Kind.self, forKey: .kind)
+        name = try values.decode(String.self, forKey: .name)
+        detail = try values.decodeIfPresent(String.self, forKey: .detail)
+        identifiers = try values.decodeIfPresent([String].self, forKey: .identifiers) ?? []
+        firstSeen = try values.decode(Date.self, forKey: .firstSeen)
+        lastSeen = try values.decode(Date.self, forKey: .lastSeen)
+        recordedBy = try values.decode(CaseActor.self, forKey: .recordedBy)
+        removedAt = try values.decodeIfPresent(Date.self, forKey: .removedAt)
+    }
 }

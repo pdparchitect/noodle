@@ -69,39 +69,45 @@ public struct ThreatModel: Sendable {
         public let isOpen: Bool
         public var id: String { entry.id + "→" + target.id }
         public var impact: Investigation.Severity { target.impact ?? .low }
+        /// How exposed its entry point is.
+        public var exposure: CaseRecord.Mark.Exposure { entry.entry?.mark.exposure ?? .inside }
+        /// Its impact and its exposure taken together, 0 to 6: what threats rank by.
+        public var risk: Int { Investigation.Severity.allCases.firstIndex(of: impact)! + exposure.rank }
         /// Whether every link on its path has evidence.
         public var isVerified: Bool { path.allSatisfy(\.isVerified) }
     }
 
     public let nodes: [String: Node]
     public let connections: [Connection]
-    /// Open before mitigated, then the worst impact, the verified, and the shortest.
+    /// Open before mitigated, then by risk, the worst impact, the verified, and the shortest.
     public let threats: [Threat]
     /// The assets on some way from an entry point to a target, in columns by the most links between them and an entry
     /// point, so that links point right, targets last; each column by name.
     public let columns: [[Node]]
 
-    public static func key(_ kind: CaseRecord.Entity.Kind, _ name: String) -> String { kind.rawValue + ":" + name.lowercased() }
-
     public init(cases: [(Investigation, CaseRecord)]) {
+        let identity = AssetIdentity(cases)
         var names: [String: (CaseRecord.Entity, Date)] = [:], entryMarks: [String: MarkRecord] = [:], targetMarks: [String: MarkRecord] = [:]
         var appearances: [String: [Appearance]] = [:], controls: [String: [ControlRecord]] = [:], ends: [String: (String, String)] = [:]
         for (investigation, record) in cases {
             let entities = Dictionary(record.activeEntities.map { ($0.id, $0) }) { first, _ in first }
+            func key(_ entity: CaseRecord.Entity) -> String {
+                identity.key(investigation.id, entity.id) ?? AssetIdentity.key(entity.kind, entity.name)
+            }
             for entity in entities.values {
-                let key = Self.key(entity.kind, entity.name)
+                let key = key(entity)
                 if names[key].map({ entity.lastSeen > $0.1 }) ?? true { names[key] = (entity, entity.lastSeen) }
             }
             for mark in record.marks {
                 guard let entity = entities[mark.entity] else { continue }
-                let key = Self.key(entity.kind, entity.name), marked = MarkRecord(investigation: investigation, mark: mark)
+                let key = key(entity), marked = MarkRecord(investigation: investigation, mark: mark)
                 if mark.entryPoint != nil, entryMarks[key].map({ mark.recordedAt >= $0.mark.recordedAt }) ?? true { entryMarks[key] = marked }
                 if mark.target != nil, targetMarks[key].map({ mark.recordedAt >= $0.mark.recordedAt }) ?? true { targetMarks[key] = marked }
             }
             func cited(_ ids: [String]) -> [CaseRecord.Evidence] { record.evidence.filter { ids.contains($0.id) } }
             for link in record.activeLinks {
                 guard let from = entities[link.from], let to = entities[link.to] else { continue }
-                let (source, target) = (Self.key(from.kind, from.name), Self.key(to.kind, to.name))
+                let (source, target) = (key(from), key(to))
                 guard source != target else { continue }
                 let id = source + "→" + target
                 ends[id] = (source, target)
@@ -109,11 +115,11 @@ public struct ThreatModel: Sendable {
                 controls[id, default: []] += link.controls.map { ControlRecord(investigation: investigation, control: $0, evidence: cited($0.evidence)) }
             }
         }
-        let nodes = names.mapValues { entity, _ in
-            let key = Self.key(entity.kind, entity.name)
+        let nodes = names.map { key, newest in
+            let entity = newest.0
             return Node(id: key, kind: entity.kind, name: entity.name, entry: entryMarks[key].flatMap { $0.mark.entryPoint == true ? $0 : nil },
                         target: targetMarks[key].flatMap { $0.mark.target?.impact != nil ? $0 : nil })
-        }
+        }.reduce(into: [String: Node]()) { $0[$1.id] = $1 }
         let connections = ends.map { id, ends in
             Connection(from: ends.0, to: ends.1, appearances: appearances[id]!.sorted { $0.link.recordedAt < $1.link.recordedAt },
                        controls: controls[id]!.sorted { $0.control.recordedAt < $1.control.recordedAt })
@@ -133,10 +139,10 @@ public struct ThreatModel: Sendable {
                 }
             }
         }
-        let rank = { (threat: Threat) in -Investigation.Severity.allCases.firstIndex(of: threat.impact)! }
+        let impact = { (threat: Threat) in -Investigation.Severity.allCases.firstIndex(of: threat.impact)! }
         self.threats = threats.sorted {
-            ($0.isOpen ? 0 : 1, rank($0), $0.isVerified ? 0 : 1, $0.path.count, $0.entry.name, $0.target.name)
-                < ($1.isOpen ? 0 : 1, rank($1), $1.isVerified ? 0 : 1, $1.path.count, $1.entry.name, $1.target.name)
+            ($0.isOpen ? 0 : 1, -$0.risk, impact($0), $0.isVerified ? 0 : 1, $0.path.count, $0.entry.name + "→" + $0.target.name)
+                < ($1.isOpen ? 0 : 1, -$1.risk, impact($1), $1.isVerified ? 0 : 1, $1.path.count, $1.entry.name + "→" + $1.target.name)
         }
         columns = Self.columns(nodes: nodes, connections: connections, entries: Set(entries.map(\.id)), targets: Set(targets.map(\.id)))
     }
@@ -220,7 +226,7 @@ public struct ThreatModel: Sendable {
             }
             return forms.subtracting([""])
         }
-        let key = Self.key(kind, name), wanted = forms(name)
+        let key = AssetIdentity.key(kind, name), wanted = forms(name)
         guard !assets.contains(where: { $0.id == key }) else { return nil }
         return assets.first { !forms($0.name).isDisjoint(with: wanted) }
     }

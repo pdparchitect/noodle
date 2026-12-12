@@ -119,7 +119,8 @@ struct PionScenario: Decodable {
 
     /// An entry point or target mark on an entity of the case, by its name.
     struct Mark: Decodable {
-        let entity: String; var entry: Bool?; var target: CaseRecord.Mark.Target?; let why: String; var at: String?; var by: String?
+        let entity: String; var entry: Bool?; var exposure: CaseRecord.Mark.Exposure?; var target: CaseRecord.Mark.Target?; let why: String
+        var at: String?; var by: String?
     }
 
     /// A link between two entities of the case, by their names, with the controls recorded on it.
@@ -128,7 +129,9 @@ struct PionScenario: Decodable {
     }
     struct Control: Decodable { let control: String; let evidence: [String]; var at: String?; var by: String? }
 
-    struct Entity: Decodable { let kind: CaseRecord.Entity.Kind; let name: String; var detail: String?; var at: String?; var by: String? }
+    struct Entity: Decodable {
+        let kind: CaseRecord.Entity.Kind; let name: String; var detail: String?; var identifiers: [String]?; var at: String?; var by: String?
+    }
     struct Evidence: Decodable { let source: String; let method: String; let result: String; var at: String?; var by: String? }
     struct Finding: Decodable {
         let claim: String; let evidence: [String]; let confidence: CaseRecord.Finding.Confidence
@@ -544,7 +547,8 @@ struct PionScenario: Decodable {
     private func add(_ entity: PionScenario.Entity, to id: UUID, clock: Date, fallback: Date) throws {
         let at = try time(entity.at, clock: clock, fallback: fallback), actor = by(entity.by, id)
         _ = try model.store.updateCase(id, by: actor, now: at) { record, _ in
-            let item = record.record(entity: entity.kind, name: entity.name, detail: entity.detail, by: actor, at: at)
+            let item = record.record(entity: entity.kind, name: entity.name, detail: entity.detail, identifiers: entity.identifiers ?? [],
+                                     by: actor, at: at)
             return ((), "entity", "\(item.id) \(entity.kind.rawValue) \(entity.name)")
         }
     }
@@ -594,7 +598,8 @@ struct PionScenario: Decodable {
             guard let entity = record.activeEntities.first(where: { $0.name.caseInsensitiveCompare(mark.entity) == .orderedSame }) else {
                 throw CaseError("scenario.json: a mark names \(mark.entity), which the case has no entity for")
             }
-            let item = try record.record(mark: entity.id, entryPoint: mark.entry, target: mark.target, why: mark.why, by: actor, at: at)
+            let item = try record.record(mark: entity.id, entryPoint: mark.entry, exposure: mark.exposure, target: mark.target, why: mark.why,
+                                         by: actor, at: at)
             return ((), "mark", "\(item.id) \(item.entity): \(CaseToolProvider.describe(item)). \(item.why)")
         }
     }

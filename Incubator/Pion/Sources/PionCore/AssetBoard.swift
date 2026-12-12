@@ -1,7 +1,7 @@
 import Foundation
 
 /// One thing in the environment as Investigations' agents recorded it, gathered across every Investigation it came up
-/// in. An asset is one kind and name, its case ignored, as the case tool records entities within an Investigation.
+/// in: the entities AssetIdentity finds are one.
 public struct Asset: Identifiable, Hashable, Sendable {
     /// One Investigation it came up in, with the findings there that name it and the evidence they cite.
     public struct Appearance: Identifiable, Hashable, Sendable {
@@ -12,14 +12,17 @@ public struct Asset: Identifiable, Hashable, Sendable {
         public let evidence: [CaseRecord.Evidence]
     }
 
+    /// The kind and name it goes by, as AssetIdentity chose them.
+    public let id: String
     public let kind: CaseRecord.Entity.Kind
     /// As most recently recorded.
     public let name: String
     public let detail: String?
+    /// Every identifier recorded for it, oldest first.
+    public let identifiers: [String]
     /// Most recently seen first.
     public let appearances: [Appearance]
 
-    public var id: String { kind.rawValue + ":" + name.lowercased() }
     public var firstSeen: Date { appearances.map(\.entity.firstSeen).min()! }
     public var lastSeen: Date { appearances.map(\.entity.lastSeen).max()! }
     public var openAppearances: [Appearance] { appearances.filter { !$0.investigation.isClosed } }
@@ -92,8 +95,9 @@ public struct AssetBoard: Equatable, Sendable {
         self.order = order
     }
 
-    /// Every entity of every case, one asset for each kind and name.
+    /// Every entity of every case, one asset for each that AssetIdentity finds.
     public static func assets(from cases: [(Investigation, CaseRecord)]) -> [Asset] {
+        let identity = AssetIdentity(cases)
         var grouped: [String: [Asset.Appearance]] = [:]
         for (investigation, record) in cases {
             for entity in record.activeEntities {
@@ -104,13 +108,18 @@ public struct AssetBoard: Equatable, Sendable {
                 let cited = Set(findings.flatMap(\.evidence))
                 let appearance = Asset.Appearance(investigation: investigation, entity: entity, findings: findings,
                                                   evidence: record.evidence.filter { cited.contains($0.id) })
-                grouped[entity.kind.rawValue + ":" + entity.name.lowercased(), default: []].append(appearance)
+                grouped[identity.key(investigation.id, entity.id) ?? AssetIdentity.key(entity.kind, entity.name), default: []].append(appearance)
             }
         }
-        return grouped.values.map { appearances in
+        return grouped.map { key, appearances in
             let latest = appearances.sorted { $0.entity.lastSeen > $1.entity.lastSeen }
-            return Asset(kind: latest[0].entity.kind, name: latest[0].entity.name,
-                         detail: latest.lazy.compactMap(\.entity.detail).first, appearances: latest)
+            var identifiers: [String] = []
+            for identifier in appearances.sorted(by: { $0.entity.firstSeen < $1.entity.firstSeen }).flatMap(\.entity.identifiers)
+            where !identifiers.contains(where: { $0.caseInsensitiveCompare(identifier) == .orderedSame }) {
+                identifiers.append(identifier)
+            }
+            return Asset(id: key, kind: latest[0].entity.kind, name: latest[0].entity.name,
+                         detail: latest.lazy.compactMap(\.entity.detail).first, identifiers: identifiers, appearances: latest)
         }
     }
 
@@ -168,4 +177,48 @@ public struct AssetBoard: Equatable, Sendable {
                        highOrCritical: assets.filter { ($0.openSeverity ?? .low) >= .high }.count,
                        seenThisWeek: assets.filter { $0.lastSeen >= week }.count)
     }
+}
+
+/// Which entities of which cases are one asset: those of the same kind and name, its case ignored, and those sharing an
+/// identifier, whatever their names and kinds, and so on through each. Assets and the threat model both ask it, so they
+/// always agree.
+public struct AssetIdentity: Sendable {
+    private let keys: [UUID: [String: String]]
+
+    /// How an entity is known without identifiers, such as service:github.
+    public static func key(_ kind: CaseRecord.Entity.Kind, _ name: String) -> String { kind.rawValue + ":" + name.lowercased() }
+
+    public init(_ cases: [(Investigation, CaseRecord)]) {
+        // Names and identifiers joined into groups, each group an asset, keyed by the first of its names in order.
+        var parent: [String: String] = [:]
+        func root(_ node: String) -> String {
+            var node = node
+            while let up = parent[node], up != node { node = up }
+            return node
+        }
+        func join(_ a: String, _ b: String) {
+            let (x, y) = (root(a), root(b))
+            if x != y { parent[max(x, y)] = min(x, y) }
+        }
+        for (_, record) in cases {
+            for entity in record.activeEntities {
+                let name = Self.key(entity.kind, entity.name)
+                if parent[name] == nil { parent[name] = name }
+                for identifier in entity.identifiers {
+                    // A character no name key starts with keeps identifiers from meeting names, and sorts them after.
+                    let node = "~" + identifier.lowercased()
+                    if parent[node] == nil { parent[node] = node }
+                    join(name, node)
+                }
+            }
+        }
+        var keys: [UUID: [String: String]] = [:]
+        for (investigation, record) in cases {
+            for entity in record.activeEntities { keys[investigation.id, default: [:]][entity.id] = root(Self.key(entity.kind, entity.name)) }
+        }
+        self.keys = keys
+    }
+
+    /// The asset an active entity of an Investigation's case is, as its kind and name key.
+    public func key(_ investigation: UUID, _ entity: String) -> String? { keys[investigation]?[entity] }
 }

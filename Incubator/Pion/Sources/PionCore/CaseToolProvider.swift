@@ -15,9 +15,11 @@ public struct CaseToolProvider: ToolProvider {
 
         Every result also carries its data as JSON in structuredContent, such as the new item's id, for scripts that chain calls with tool --run. Record as you work, not at the end. entity records a host, identity, service or indicator by its exact name. remove asks the champion to remove an entity recorded in error or superseded. evidence records what you collected, with the source and the query or method, and returns an ID such as V-3. finding records a claim and cites those evidence IDs with a confidence; a finding without evidence is refused.
 
+        Give an entity its identifiers whenever you know them: an account ID, ARN, email address, hostname, IP address, repository or project ID, anything that names it exactly and nothing else, never a word such as production. Entities sharing an identifier are one asset in Assets and the threat model, whatever each Investigation called them.
+
         The threat model is built from links. link records that one entity of this case can reach or act on another, such as a GitHub repository that deploys to a cluster, by their IDs, with how, and with the evidence IDs that show it works; without evidence it counts as assumed. To build on a link another Investigation recorded, record the same two entities here under the exact names Assets has, then the link; how may then be left out. One link joins two assets: when one reaches another in two separate ways, record what is between them as an entity. control records what stops a link being used, such as enforced 2-step verification or required reviews, on a link's ID with the evidence that it is in place; it is held for the champion's approval, and once approved it blocks the link until newer evidence shows the link working again. To show a control no longer holds, record the evidence and link the same two entities again citing it. Record a link the moment you establish it, not only in a finding.
 
-        Threats are the ways from entry points to targets, so mark them: mark says an entity of this case is an entry point, where an attacker could start, such as an account anyone could phish, a public pull request or an exposed host; or a target, what they would be after, with the impact of losing it (critical, high, medium or low); with why. The newest mark across Investigations decides, so when an asset stops being an entry point or a target, or its impact changes, mark it again: --entry false, or --target none. Mark entry points and targets as you find them, and whenever the champion asks.
+        Threats are the ways from entry points to targets, so mark them: mark says an entity of this case is an entry point, where an attacker could start, such as an account anyone could phish, a public pull request or an exposed host, with its exposure, what an attacker needs to start there; or a target, what they would be after, with the impact of losing it (critical, high, medium or low); with why. Threats rank by exposure and impact together. A link means its holder gets everything the target is worth: when the access a link gives matters, such as read-only against administrator on an account, record that access as its own entity, such as AWS account 762074681397 (admin), link to it, and mark that as the target. The newest mark across Investigations decides, so when an asset stops being an entry point or a target, or its impact changes, mark it again: --entry false, or --target none. Mark entry points and targets as you find them, and whenever the champion asks.
 
         When a problem needs a record of its own, such as one you found in a direct conversation or in another Investigation, open an Investigation for it with open rather than waiting to be asked: you lead it and the champion owns it. Then post what started it there, with what you have found so far. Open one only for a real problem to track, not for a question you can answer where you are.
 
@@ -77,6 +79,7 @@ public struct CaseToolProvider: ToolProvider {
                 "kind": ["type": "string", "enum": CaseRecord.Entity.Kind.allCases.map(\.rawValue), "description": "What it is."],
                 "name": string("Its exact name, such as LT-0423, d.price@example.com or 203.0.113.48."),
                 "detail": string("What it is or why it matters, in one line."),
+                "identifiers": list("What names it exactly and nothing else: an account ID, ARN, email address, hostname, IP address, repository or project ID. Repeat --identifiers for each. Entities sharing one are one asset in every Investigation."),
                 "distinct": ["type": "boolean", "description": "True when it is a different asset from the one Assets already has under a close name."],
             ], required: ["kind", "name"]),
             tool("remove", "Remove an entity recorded in error or superseded, by its ID such as E-8, or a link that turned out not to exist, by its ID such as L-2. Held for the champion's approval; the audit log keeps it.", [
@@ -111,6 +114,8 @@ public struct CaseToolProvider: ToolProvider {
             tool("mark", "Mark an entity of this case as an entry point or not, a target with its impact or none, or both, for the threat model. The newest mark across Investigations decides.", [
                 "entity": string("The entity's ID, such as E-3."),
                 "entry": ["type": "boolean", "description": "True when an attacker could start here; false when they no longer could."],
+                "exposure": ["type": "string", "enum": CaseRecord.Mark.Exposure.allCases.map(\.rawValue),
+                             "description": "Required with --entry true: what an attacker needs to start here. anyone: nothing, such as a public form; credentials: a phished password or leaked token; credentials-and-mfa: those and a second factor; inside: a foothold in the network or another system first."],
                 "target": ["type": "string", "enum": CaseRecord.Mark.Target.allCases.map(\.rawValue),
                            "description": "The impact of losing it as a target: critical, high, medium or low; none when it is not a target."],
                 "why": string("Why, in one sentence."),
@@ -170,17 +175,20 @@ public struct CaseToolProvider: ToolProvider {
         case "entity":
             guard let kind = CaseRecord.Entity.Kind(rawValue: text("kind")) else { throw ToolProviderError("--kind is one of host, identity, service, indicator or other.") }
             let entityName = try required("name")
-            let detail = text("detail")
-            // Close to an asset Assets already has: most likely that one, whose name links must share to join up.
-            if input["distinct"] as? Bool != true,
-               let asset = ThreatModel.similarAsset(kind: kind, name: entityName, in: AssetBoard.assets(from: store.investigations().map { ($0, store.caseRecord($0.id)) })) {
+            let detail = text("detail"), identifiers = strings("identifiers")
+            let assets = AssetBoard.assets(from: store.investigations().map { ($0, store.caseRecord($0.id)) })
+            // An identifier Assets has already joins it to that asset, whatever its name. Without one, a name close to an
+            // asset Assets has is most likely that one, whose name links must share to join up.
+            let known = assets.contains { asset in asset.identifiers.contains { have in identifiers.contains { $0.caseInsensitiveCompare(have) == .orderedSame } } }
+            if !known, input["distinct"] as? Bool != true,
+               let asset = ThreatModel.similarAsset(kind: kind, name: entityName, in: assets) {
                 return try Self.result("""
                     Not recorded: Assets already has \(asset.kind.rawValue) \(asset.name). If you mean that one, record it under that exact \
                     kind and name so its links join up; if it is a different asset, call entity again with --distinct true.
                     """, ["asset": asset.name, "kind": asset.kind.rawValue])
             }
             let entity = try store.updateCase(id, by: actor) { record, _ in
-                let entity = record.record(entity: kind, name: entityName, detail: detail, by: actor, at: Date())
+                let entity = record.record(entity: kind, name: entityName, detail: detail, identifiers: identifiers, by: actor, at: Date())
                 return (entity, "entity", "\(entity.id) \(kind.rawValue) \(entityName)")
             }
             return try Self.result("Recorded \(entity.id): \(kind.rawValue) \(entity.name).", entity)
@@ -237,6 +245,13 @@ public struct CaseToolProvider: ToolProvider {
             } catch let error as CaseError { throw ToolProviderError(error.message) }
         case "mark":
             let entityID = try required("entity"), why = text("why")
+            var exposure: CaseRecord.Mark.Exposure?
+            if !text("exposure").isEmpty {
+                guard let given = CaseRecord.Mark.Exposure(rawValue: text("exposure").lowercased()) else {
+                    throw ToolProviderError("exposure is anyone, credentials, credentials-and-mfa or inside.")
+                }
+                exposure = given
+            }
             var target: CaseRecord.Mark.Target?
             if !text("target").isEmpty {
                 guard let given = CaseRecord.Mark.Target(rawValue: text("target").lowercased()) else {
@@ -246,7 +261,8 @@ public struct CaseToolProvider: ToolProvider {
             }
             do {
                 let mark = try store.updateCase(id, by: actor) { record, _ in
-                    let mark = try record.record(mark: entityID, entryPoint: input["entry"] as? Bool, target: target, why: why, by: actor, at: Date())
+                    let mark = try record.record(mark: entityID, entryPoint: input["entry"] as? Bool, exposure: exposure, target: target, why: why,
+                                                 by: actor, at: Date())
                     return (mark, "mark", "\(mark.id) \(mark.entity): \(Self.describe(mark)). \(mark.why)")
                 }
                 return try Self.result("Recorded \(mark.id).", mark)
@@ -354,7 +370,10 @@ public struct CaseToolProvider: ToolProvider {
             lines += library.map { "- \($0.item.title) (\($0.item.category)): \($0.item.summary) [read-only folder: \($0.path); start with GUIDE.md]" }
         }
         lines.append("\nEntities (\(record.activeEntities.count)):")
-        lines += record.activeEntities.map { "- \($0.id) \($0.kind.rawValue) \($0.name)\($0.detail.map { ": \($0)" } ?? "") [last seen \(date.string(from: $0.lastSeen))]" }
+        lines += record.activeEntities.map { entity in
+            let identifiers = entity.identifiers.isEmpty ? "" : "; identifiers: \(entity.identifiers.joined(separator: ", "))"
+            return "- \(entity.id) \(entity.kind.rawValue) \(entity.name)\(entity.detail.map { ": \($0)" } ?? "") [last seen \(date.string(from: entity.lastSeen))\(identifiers)]"
+        }
         lines.append("\nEvidence (\(record.evidence.count)):")
         lines += record.evidence.map { "- \($0.id) from \($0.source) by \(who($0.recordedBy)): \($0.result) [method: \($0.method)]" }
         lines.append("\nFindings (\(record.findings.count)):")
@@ -375,7 +394,10 @@ public struct CaseToolProvider: ToolProvider {
     /// What a mark says, such as entry point, critical target.
     public static func describe(_ mark: CaseRecord.Mark) -> String {
         var parts: [String] = []
-        if let entry = mark.entryPoint { parts.append(entry ? "entry point" : "not an entry point") }
+        if let entry = mark.entryPoint {
+            parts.append(entry ? "entry point" + (mark.exposure.map { " " + $0.title.lowercased().replacingOccurrences(of: "anyone", with: "open to anyone") } ?? "")
+                         : "not an entry point")
+        }
         if let target = mark.target { parts.append(target == .none ? "not a target" : "\(target.rawValue) target") }
         return parts.joined(separator: ", ")
     }

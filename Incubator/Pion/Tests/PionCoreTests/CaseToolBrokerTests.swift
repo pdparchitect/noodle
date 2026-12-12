@@ -119,7 +119,7 @@ final class CaseToolBrokerTests: XCTestCase {
         try broker.start(agents: agents.map { ToolBridgeAgent(id: $0.id, workspace: repository.directory(for: $0)) })
         let workspace = repository.directory(for: member), id = investigation.id.uuidString
 
-        _ = try await call("entity", ["conversation": id, "kind": "service", "name": "GitHub"], as: workspace)
+        _ = try await call("entity", ["conversation": id, "kind": "service", "name": "GitHub", "identifiers": ["github.com/kestrel"]], as: workspace)
         _ = try await call("entity", ["conversation": id, "kind": "service", "name": "Google Kubernetes Engine (GKE)"], as: workspace)
         let near = try await call("entity", ["conversation": id, "kind": "service", "name": "GKE"], as: workspace)
         XCTAssertTrue(near.contains("Google Kubernetes Engine (GKE)"), near)
@@ -144,7 +144,7 @@ final class CaseToolBrokerTests: XCTestCase {
         XCTAssertEqual(store.caseRecord(investigation.id).links[0].controls.map(\.id), ["C-1"])
 
         // Entry points and targets are the agents' to mark, as they are told, without waiting for the champion.
-        let marked = try await call("mark", ["conversation": id, "entity": "E-1", "entry": true, "why": "Anyone in the org can push"],
+        let marked = try await call("mark", ["conversation": id, "entity": "E-1", "entry": true, "exposure": "credentials", "why": "Anyone in the org can push"],
                                     as: workspace)
         XCTAssertTrue(marked.contains("M-1"), marked)
         _ = try await call("mark", ["conversation": id, "entity": "E-2", "target": "critical", "why": "Runs production"], as: workspace)
@@ -157,7 +157,12 @@ final class CaseToolBrokerTests: XCTestCase {
         let read = try await call("read", ["conversation": id], as: workspace)
         XCTAssertTrue(read.contains("L-1 E-1 GitHub → E-2 Google Kubernetes Engine (GKE)"), read)
         XCTAssertTrue(read.contains("C-1"), read)
-        XCTAssertTrue(read.contains("M-1 E-1 GitHub: entry point. Anyone in the org can push"), read)
+        XCTAssertTrue(read.contains("M-1 E-1 GitHub: entry point with credentials. Anyone in the org can push"), read)
+        XCTAssertTrue(read.contains("identifiers: github.com/kestrel"), read)
+        do {
+            _ = try await call("mark", ["conversation": id, "entity": "E-1", "entry": true, "why": "No exposure"], as: workspace)
+            XCTFail("An entry point without its exposure was taken.")
+        } catch {}
         XCTAssertTrue(read.contains("M-2 E-2 Google Kubernetes Engine (GKE): critical target. Runs production"), read)
     }
 }

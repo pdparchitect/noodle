@@ -28,8 +28,14 @@ Workspace, a GitHub repository that deploys to a cluster, a cluster that holds a
 database password. Each of these links shows in the Investigation's case record,
 with the evidence that it works, or as assumed until there is some.
 
+Agents also record what identifies an asset exactly, such as an account ID, an
+email address, a hostname or a repository. Entities that share an identifier
+are one asset in Assets and Threats, whatever each Investigation called them.
+
 Agents also mark which assets are **entry points**, where an attacker could
-start, such as a staff account, a laptop or a pull request anyone can open; and
+start, such as a staff account, a laptop or a pull request anyone can open,
+with how exposed each is: open to anyone, needing credentials, needing
+credentials and MFA, or needing a foothold inside first; and
 which are **targets**, what an attacker would be after, with the impact of
 losing each. They mark them as they find them, and you can ask them to: tell
 the team which assets matter most, or that one is no longer exposed. The newest
@@ -37,7 +43,7 @@ mark of an asset in any Investigation decides, so a later Investigation can
 change what an earlier one said.
 
 **Window → Threats** then lists every entry point that can reach a target
-through the recorded links, the worst first, with a graph of the assets on the
+through the recorded links, the most exposed and most damaging first, with a graph of the assets on the
 way and, for the threat you select, each step with its evidence and the
 Investigations that recorded it. **Block First** names the link on the most
 open threats.

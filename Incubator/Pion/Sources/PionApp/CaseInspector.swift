@@ -214,6 +214,10 @@ private struct EntityRow: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(entity.name).font(.callout.monospaced()).textSelection(.enabled)
                 if let detail = entity.detail { Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
+                if !entity.identifiers.isEmpty {
+                    Text(entity.identifiers.joined(separator: ", ")).font(.caption.monospaced()).foregroundStyle(.tertiary)
+                        .lineLimit(2).textSelection(.enabled)
+                }
                 if let mark, mark.entryPoint == true || mark.target?.impact != nil {
                     HStack(spacing: 4) {
                         if mark.entryPoint == true { Tag(text: "Entry Point", color: .secondary) }

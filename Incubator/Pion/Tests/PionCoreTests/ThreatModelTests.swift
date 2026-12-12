@@ -70,8 +70,8 @@ final class ThreatModelTests: XCTestCase {
         var second = CaseRecord()
         let b = entities([(.service, "google cloud"), (.service, "Production Postgres")], in: &second, at: day(-15))
         _ = try second.record(link: b[0], to: b[1], how: "Owner on the project", evidence: [], by: agent, at: day(-15))
-        _ = try first.record(mark: a[0], entryPoint: true, target: nil, why: "Anyone could phish one", by: agent, at: day(-20))
-        _ = try second.record(mark: b[1], entryPoint: nil, target: .critical, why: "Customer orders", by: agent, at: day(-15))
+        _ = try first.record(mark: a[0], entryPoint: true, exposure: .credentials, target: nil, why: "Anyone could phish one", by: agent, at: day(-20))
+        _ = try second.record(mark: b[1], entryPoint: nil, exposure: nil, target: .critical, why: "Customer orders", by: agent, at: day(-15))
 
         var model = ThreatModel(cases: [(inventory, first), (gcp, second)])
         XCTAssertEqual(model.threats.count, 1)
@@ -126,8 +126,8 @@ final class ThreatModelTests: XCTestCase {
         _ = try record.record(link: e[3], to: e[4], how: "Preview has the URL", evidence: [], by: agent, at: day(-9))
         _ = try record.record(control: "Approved reviews only", on: atlantis.id, evidence: [seen.id], by: agent, at: day(-8))
 
-        _ = try record.record(mark: e[0], entryPoint: true, target: nil, why: "Public repository", by: agent, at: day(-9))
-        _ = try record.record(mark: e[4], entryPoint: nil, target: .high, why: "Customer data", by: agent, at: day(-9))
+        _ = try record.record(mark: e[0], entryPoint: true, exposure: .credentials, target: nil, why: "Public repository", by: agent, at: day(-9))
+        _ = try record.record(mark: e[4], entryPoint: nil, exposure: nil, target: .high, why: "Customer data", by: agent, at: day(-9))
         let model = ThreatModel(cases: [(inv, record)])
         let threat = try XCTUnwrap(model.threats.first)
         XCTAssertTrue(threat.isOpen)
@@ -146,8 +146,8 @@ final class ThreatModelTests: XCTestCase {
         _ = try record.record(link: e[1], to: e[2], how: "Single sign-on", evidence: [], by: agent, at: day(-2))
         _ = try record.record(link: e[0], to: e[2], how: "Personal token", evidence: [], by: agent, at: day(-2))
         _ = try record.record(link: e[2], to: e[3], how: "Deploy key", evidence: [], by: agent, at: day(-2))
-        _ = try record.record(mark: e[0], entryPoint: true, target: nil, why: "Phishable", by: agent, at: day(-2))
-        _ = try record.record(mark: e[3], entryPoint: nil, target: .high, why: "Customer data", by: agent, at: day(-2))
+        _ = try record.record(mark: e[0], entryPoint: true, exposure: .credentials, target: nil, why: "Phishable", by: agent, at: day(-2))
+        _ = try record.record(mark: e[3], entryPoint: nil, exposure: nil, target: .high, why: "Customer data", by: agent, at: day(-2))
         let model = ThreatModel(cases: [(investigation(1), record)])
         XCTAssertEqual(model.columns.map { $0.map(\.name) }, [["Staff"], ["Workspace"], ["GitHub"], ["Database"]])
     }
@@ -159,32 +159,67 @@ final class ThreatModelTests: XCTestCase {
         let a = entities([(.service, "GitHub"), (.service, "Database")], in: &first, at: day(-9))
         let seen = first.record(evidenceFrom: "GitHub", method: "deploy.yml", result: "deploys", by: agent, at: day(-9))
         _ = try first.record(link: a[0], to: a[1], how: "Deploy key", evidence: [seen.id], by: agent, at: day(-9))
-        XCTAssertThrowsError(try first.record(mark: "E-9", entryPoint: true, target: nil, why: "x", by: agent, at: day(-9)))
-        XCTAssertThrowsError(try first.record(mark: a[0], entryPoint: nil, target: nil, why: "x", by: agent, at: day(-9)), "A mark says something")
-        XCTAssertThrowsError(try first.record(mark: a[0], entryPoint: true, target: nil, why: " ", by: agent, at: day(-9)), "A mark says why")
-        let mark = try first.record(mark: "e-1", entryPoint: true, target: nil, why: "Anyone with a token pushes", by: agent, at: day(-9))
+        XCTAssertThrowsError(try first.record(mark: "E-9", entryPoint: true, exposure: .credentials, target: nil, why: "x", by: agent, at: day(-9)))
+        XCTAssertThrowsError(try first.record(mark: a[0], entryPoint: nil, exposure: nil, target: nil, why: "x", by: agent, at: day(-9)), "A mark says something")
+        XCTAssertThrowsError(try first.record(mark: a[0], entryPoint: true, exposure: .credentials, target: nil, why: " ", by: agent, at: day(-9)), "A mark says why")
+        let mark = try first.record(mark: "e-1", entryPoint: true, exposure: .credentials, target: nil, why: "Anyone with a token pushes", by: agent, at: day(-9))
         XCTAssertEqual(mark.id, "M-1")
-        _ = try first.record(mark: a[1], entryPoint: nil, target: .medium, why: "Staging copy", by: agent, at: day(-9))
+        _ = try first.record(mark: a[1], entryPoint: nil, exposure: nil, target: .medium, why: "Staging copy", by: agent, at: day(-9))
 
         let b = entities([(.service, "github"), (.service, "database")], in: &second, at: day(-3))
-        _ = try second.record(mark: b[1], entryPoint: nil, target: .critical, why: "It is production", by: agent, at: day(-3))
+        _ = try second.record(mark: b[1], entryPoint: nil, exposure: nil, target: .critical, why: "It is production", by: agent, at: day(-3))
         var model = ThreatModel(cases: [(investigation(1), first), (investigation(2), second)])
         let threat = try XCTUnwrap(model.threats.first)
         XCTAssertEqual(threat.impact, .critical, "the newer impact")
         XCTAssertEqual(threat.target.target?.investigation.number, 2)
         XCTAssertEqual(threat.entry.entry?.mark.why, "Anyone with a token pushes")
 
-        _ = try second.record(mark: b[0], entryPoint: false, target: nil, why: "Pushes need SSO now", by: agent, at: day(-2))
+        _ = try second.record(mark: b[0], entryPoint: false, exposure: nil, target: nil, why: "Pushes need SSO now", by: agent, at: day(-2))
         model = ThreatModel(cases: [(investigation(1), first), (investigation(2), second)])
         XCTAssertTrue(model.threats.isEmpty, "no longer an entry point")
         XCTAssertNil(model.nodes["service:github"]?.entry)
 
-        _ = try second.record(mark: b[0], entryPoint: true, target: nil, why: "SSO exempts bots", by: agent, at: day(-1))
-        _ = try second.record(mark: b[1], entryPoint: nil, target: CaseRecord.Mark.Target.none, why: "Decommissioned", by: agent, at: day(-1))
+        _ = try second.record(mark: b[0], entryPoint: true, exposure: .credentials, target: nil, why: "SSO exempts bots", by: agent, at: day(-1))
+        _ = try second.record(mark: b[1], entryPoint: nil, exposure: nil, target: CaseRecord.Mark.Target.none, why: "Decommissioned", by: agent, at: day(-1))
         model = ThreatModel(cases: [(investigation(1), first), (investigation(2), second)])
         XCTAssertTrue(model.threats.isEmpty, "no longer a target")
         XCTAssertNil(model.nodes["service:database"]?.impact)
         XCTAssertNotNil(model.nodes["service:github"]?.entry)
+    }
+
+    /// Links and marks recorded under different names for one asset meet when its entities share an identifier.
+    func testAnIdentifierJoinsLinksAndMarksRecordedUnderDifferentNames() throws {
+        var first = CaseRecord(), second = CaseRecord()
+        let a = entities([(.service, "SSO portal")], in: &first, at: day(-4))
+        let aws = first.record(entity: .service, name: "AWS 762074681397", detail: nil, identifiers: ["762074681397"], by: agent, at: day(-4))
+        _ = try first.record(link: a[0], to: aws.id, how: "PowerUserAccess", evidence: [], by: agent, at: day(-4))
+        _ = try first.record(mark: a[0], entryPoint: true, exposure: .credentialsAndMFA, target: nil, why: "Internet facing", by: agent, at: day(-4))
+        let account = second.record(entity: .other, name: "AWS account 762074681397", detail: nil, identifiers: ["762074681397"], by: agent, at: day(-2))
+        _ = try second.record(mark: account.id, entryPoint: nil, exposure: nil, target: .critical, why: "Admin key", by: agent, at: day(-2))
+
+        let model = ThreatModel(cases: [(investigation(1), first), (investigation(2), second)])
+        let threat = try XCTUnwrap(model.threats.first)
+        XCTAssertEqual(threat.target.name, "AWS account 762074681397")
+        XCTAssertEqual(threat.impact, .critical)
+        XCTAssertEqual(threat.exposure, .credentialsAndMFA)
+    }
+
+    /// An entry point says how exposed it is, and threats rank by that and their impact together: a high target anyone can
+    /// reach before a critical one only an attacker with credentials and a second factor can.
+    func testExposureRanksThreatsWithImpact() throws {
+        var record = CaseRecord()
+        let e = entities([(.other, "Public form"), (.service, "SSO portal"), (.service, "Wiki"), (.service, "AWS")], in: &record, at: day(-2))
+        XCTAssertThrowsError(try record.record(mark: e[0], entryPoint: true, exposure: nil, target: nil, why: "Public", by: agent, at: day(-2)),
+                             "an entry point says how exposed it is")
+        _ = try record.record(mark: e[0], entryPoint: true, exposure: .anyone, target: nil, why: "No sign-in", by: agent, at: day(-2))
+        _ = try record.record(mark: e[1], entryPoint: true, exposure: .credentialsAndMFA, target: nil, why: "Passkeys", by: agent, at: day(-2))
+        _ = try record.record(mark: e[2], entryPoint: nil, exposure: nil, target: .high, why: "Runbooks", by: agent, at: day(-2))
+        _ = try record.record(mark: e[3], entryPoint: nil, exposure: nil, target: .critical, why: "Production", by: agent, at: day(-2))
+        _ = try record.record(link: e[0], to: e[2], how: "Posts to it", evidence: [], by: agent, at: day(-2))
+        _ = try record.record(link: e[1], to: e[3], how: "Signs in", evidence: [], by: agent, at: day(-2))
+
+        let model = ThreatModel(cases: [(investigation(1), record)])
+        XCTAssertEqual(model.threats.map(\.id), ["other:public form→service:wiki", "service:sso portal→service:aws"])
     }
 
     /// Recording an entity under a name close to one already in Assets is pointed at that name, so links join up.

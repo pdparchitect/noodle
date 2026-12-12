@@ -1,7 +1,7 @@
 {
   "version": 1,
   "title": "A threat model across Investigations",
-  "summary": "Six Investigations record how a company's assets reach one another, which are entry points and which are targets. Three record controls that block a way in, a later one shows a control not to hold, and one says GitHub is no longer an entry point. Window › Threats shows the open and mitigated ways.",
+  "summary": "Six Investigations record how a company's assets reach one another, by name and identifier, which are entry points, how exposed each is, and which are targets. Three record controls that block a way in, a later one shows a control not to hold, and one says GitHub is no longer an entry point. Window › Threats ranks the open ways by exposure and impact.",
   "clock": "16:20",
   "champion": "Avery Lin",
   "settings": {
@@ -108,21 +108,30 @@
               "name": "Google Workspace",
               "detail": "Identity provider",
               "at": "-20d 09:30",
-              "by": "ines"
+              "by": "ines",
+              "identifiers": [
+                "kestrel.example"
+              ]
             },
             {
               "kind": "service",
               "name": "GitHub",
               "detail": "kestrel org, SAML",
               "at": "-20d 09:40",
-              "by": "ines"
+              "by": "ines",
+              "identifiers": [
+                "github.com/kestrel"
+              ]
             },
             {
               "kind": "service",
               "name": "Google Cloud",
               "detail": "Organisation kestrel.example",
               "at": "-20d 09:40",
-              "by": "ines"
+              "by": "ines",
+              "identifiers": [
+                "organizations/4711"
+              ]
             },
             {
               "kind": "service",
@@ -136,14 +145,20 @@
               "name": "Vercel",
               "detail": "Team kestrel",
               "at": "-20d 09:50",
-              "by": "ines"
+              "by": "ines",
+              "identifiers": [
+                "team_kestrel"
+              ]
             },
             {
               "kind": "service",
               "name": "Stripe",
               "detail": "Live account",
               "at": "-20d 09:50",
-              "by": "ines"
+              "by": "ines",
+              "identifiers": [
+                "acct_1KestrelLive"
+              ]
             }
           ],
           "evidence": [
@@ -250,7 +265,8 @@
               "why": "Any of 212 staff accounts can be phished.",
               "at": "-20d 10:10",
               "by": "ines",
-              "entry": true
+              "entry": true,
+              "exposure": "credentials"
             },
             {
               "entity": "Stripe",
@@ -318,56 +334,80 @@
               "name": "GitHub",
               "detail": "kestrel/platform, kestrel/web",
               "at": "-14d 11:20",
-              "by": "theo"
+              "by": "theo",
+              "identifiers": [
+                "github.com/kestrel"
+              ]
             },
             {
               "kind": "service",
               "name": "Atlantis",
               "detail": "atlantis.kestrel.example",
               "at": "-14d 11:30",
-              "by": "theo"
+              "by": "theo",
+              "identifiers": [
+                "atlantis.kestrel.example"
+              ]
             },
             {
               "kind": "service",
               "name": "Google Cloud",
               "detail": "Project kestrel-prod",
               "at": "-14d 11:30",
-              "by": "theo"
+              "by": "theo",
+              "identifiers": [
+                "kestrel-prod"
+              ]
             },
             {
               "kind": "service",
               "name": "GKE production cluster",
               "detail": "prod-eu1",
               "at": "-14d 11:40",
-              "by": "theo"
+              "by": "theo",
+              "identifiers": [
+                "gke_kestrel-prod_europe-west1_prod-eu1"
+              ]
             },
             {
               "kind": "service",
               "name": "Production Cloud SQL",
               "detail": "orders, customers",
               "at": "-14d 11:45",
-              "by": "theo"
+              "by": "theo",
+              "identifiers": [
+                "kestrel-prod:europe-west1:orders"
+              ]
             },
             {
               "kind": "service",
               "name": "BigQuery analytics",
               "detail": "Dataset analytics_prod",
               "at": "-14d 11:45",
-              "by": "theo"
+              "by": "theo",
+              "identifiers": [
+                "kestrel-prod.analytics_prod"
+              ]
             },
             {
               "kind": "service",
               "name": "Vercel",
               "detail": "kestrel-web project",
               "at": "-14d 11:50",
-              "by": "theo"
+              "by": "theo",
+              "identifiers": [
+                "team_kestrel"
+              ]
             },
             {
               "kind": "service",
               "name": "Stripe",
               "detail": "Live account",
               "at": "-14d 11:55",
-              "by": "theo"
+              "by": "theo",
+              "identifiers": [
+                "acct_1KestrelLive"
+              ]
             }
           ],
           "evidence": [
@@ -535,14 +575,16 @@
               "why": "Anyone on the internet can open one.",
               "at": "-14d 12:20",
               "by": "theo",
-              "entry": true
+              "entry": true,
+              "exposure": "anyone"
             },
             {
               "entity": "GitHub",
               "why": "A leaked personal access token pushes straight to main.",
               "at": "-14d 12:21",
               "by": "theo",
-              "entry": true
+              "entry": true,
+              "exposure": "credentials"
             },
             {
               "entity": "Production Cloud SQL",
@@ -606,7 +648,10 @@
               "name": "Google Workspace",
               "detail": null,
               "at": "-10d 14:10",
-              "by": "ines"
+              "by": "ines",
+              "identifiers": [
+                "kestrel.example"
+              ]
             }
           ],
           "evidence": [
@@ -644,6 +689,16 @@
                   "by": "ines"
                 }
               ]
+            }
+          ],
+          "marks": [
+            {
+              "entity": "Staff Google account",
+              "entry": true,
+              "exposure": "credentials-and-mfa",
+              "why": "Security keys are enforced, so a password alone no longer signs in.",
+              "at": "-10d 14:36",
+              "by": "ines"
             }
           ]
         }
@@ -686,14 +741,20 @@
               "name": "GitHub",
               "detail": null,
               "at": "-6d 10:10",
-              "by": "theo"
+              "by": "theo",
+              "identifiers": [
+                "github.com/kestrel"
+              ]
             },
             {
               "kind": "service",
               "name": "Atlantis",
               "detail": null,
               "at": "-6d 10:10",
-              "by": "theo"
+              "by": "theo",
+              "identifiers": [
+                "atlantis.kestrel.example"
+              ]
             }
           ],
           "evidence": [
@@ -782,14 +843,20 @@
               "name": "Vercel",
               "detail": null,
               "at": "-4d 15:05",
-              "by": "theo"
+              "by": "theo",
+              "identifiers": [
+                "team_kestrel"
+              ]
             },
             {
               "kind": "service",
-              "name": "Stripe",
-              "detail": null,
+              "name": "Stripe live account",
+              "detail": "sk_live key",
               "at": "-4d 15:05",
-              "by": "theo"
+              "by": "theo",
+              "identifiers": [
+                "acct_1KestrelLive"
+              ]
             }
           ],
           "evidence": [
@@ -804,7 +871,7 @@
           "links": [
             {
               "from": "Vercel",
-              "to": "Stripe",
+              "to": "Stripe live account",
               "how": "",
               "evidence": [],
               "at": "-4d 15:25",
@@ -886,14 +953,20 @@
               "name": "Google Workspace",
               "detail": null,
               "at": "-2d 09:20",
-              "by": "ines"
+              "by": "ines",
+              "identifiers": [
+                "kestrel.example"
+              ]
             },
             {
               "kind": "service",
               "name": "GitHub",
               "detail": null,
               "at": "-2d 09:50",
-              "by": "margot"
+              "by": "margot",
+              "identifiers": [
+                "github.com/kestrel"
+              ]
             },
             {
               "kind": "service",
@@ -996,7 +1069,16 @@
               "why": "Contractors use their own, unmanaged laptops.",
               "at": "-2d 09:25",
               "by": "rafe",
-              "entry": true
+              "entry": true,
+              "exposure": "inside"
+            },
+            {
+              "entity": "Staff Google account",
+              "entry": true,
+              "exposure": "credentials",
+              "why": "The Contractors OU is exempt from security keys, so a password alone signs in.",
+              "at": "-2d 09:42",
+              "by": "ines"
             }
           ]
         }
@@ -1023,6 +1105,14 @@
     },
     {
       "capture": "02-threats"
+    },
+    {
+      "present": {
+        "opens": "assets"
+      }
+    },
+    {
+      "capture": "03-assets"
     }
   ]
 }

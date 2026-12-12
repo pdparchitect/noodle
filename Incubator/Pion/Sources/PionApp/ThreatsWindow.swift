@@ -153,7 +153,7 @@ private struct ThreatRow: View {
             return "\(steps) · blocked by \(control.control.id) in \(control.investigation.reference)"
         }
         let assumed = threat.path.filter { !$0.isVerified }.count
-        return assumed == 0 ? "\(steps), all verified" : "\(steps), \(assumed) assumed"
+        return threat.exposure.phrase + " · " + (assumed == 0 ? "\(steps), all verified" : "\(steps), \(assumed) assumed")
     }
 }
 
@@ -317,7 +317,7 @@ private struct ThreatChain: View {
                     Text(threat.isOpen ? "Open: the shortest way still open" : "Mitigated: every way is blocked; the shortest is shown")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                if let entry = threat.entry.entry { marked("Entry point", entry) }
+                if let entry = threat.entry.entry { marked("Entry point, \(threat.exposure.phrase.lowercased())", entry) }
                 if let target = threat.target.target { marked("\(threat.impact.title) target", target) }
                 ForEach(Array(threat.path.enumerated()), id: \.element.id) { index, connection in
                     step(index + 1, connection, threatModel)
@@ -379,5 +379,17 @@ private struct ThreatChain: View {
             .buttonStyle(.link)
             .font(.caption.monospaced())
             .help("Open \(investigation.reference) \(investigation.title)")
+    }
+}
+
+extension CaseRecord.Mark.Exposure {
+    /// What an attacker needs to start, as a threat's line says it.
+    var phrase: String {
+        switch self {
+        case .anyone: "Open to anyone"
+        case .credentials: "Needs credentials"
+        case .credentialsAndMFA: "Needs credentials and MFA"
+        case .inside: "Needs a foothold inside"
+        }
     }
 }

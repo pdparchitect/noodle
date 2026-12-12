@@ -283,6 +283,12 @@ private struct AssetDetail: View {
                 label("Kind")
                 Text(asset.kind.title)
             }
+            if !asset.identifiers.isEmpty {
+                GridRow {
+                    label(asset.identifiers.count == 1 ? "Identifier" : "Identifiers")
+                    Text(asset.identifiers.joined(separator: "\n")).font(.body.monospaced()).textSelection(.enabled)
+                }
+            }
             GridRow {
                 label("Investigations")
                 Text("\(asset.appearances.count), \(asset.openAppearances.count) open")
