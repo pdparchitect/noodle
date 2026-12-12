@@ -328,10 +328,7 @@ private struct ThreatGraph: View {
         let forward = to.x > from.x
         let start = CGPoint(x: from.x + (forward ? nodeSize.width / 2 : 0), y: from.y + (forward ? 0 : nodeSize.height / 2))
         let end = CGPoint(x: to.x - (forward ? nodeSize.width / 2 : 0), y: to.y + (forward ? 0 : -nodeSize.height / 2))
-        var path = Path()
-        path.move(to: start)
-        let bend = forward ? max(40, (end.x - start.x) / 2) : 0
-        path.addCurve(to: end, control1: CGPoint(x: start.x + bend, y: start.y), control2: CGPoint(x: end.x - bend, y: end.y))
+        let arrow = ThreatArrow(from: start, to: end)
 
         let focused = connection.id == focus?.id
         let color: Color = focused ? .accentColor : connection.isBlocked ? .secondary : (highlightedIsOpen ? .red : .orange)
@@ -342,16 +339,9 @@ private struct ThreatGraph: View {
         case .assumed: [1, 5]
         }
         let style = StrokeStyle(lineWidth: focused ? 5 : emphasised ? 3 : 1.5, lineCap: .round, dash: connection.isBlocked ? [6, 5] : dash)
-        context.stroke(path, with: .color(connection.isBlocked ? Color.secondary.opacity(dimmed ? 0.18 : 0.6) : shading), style: style)
-
-        // The arrowhead, pointing along the last stretch.
-        let angle = forward ? 0.0 : (end.y > start.y ? Double.pi / 2 : -Double.pi / 2)
-        var head = Path()
-        head.move(to: end)
-        head.addLine(to: CGPoint(x: end.x - 9 * cos(angle - 0.45), y: end.y - 9 * sin(angle - 0.45)))
-        head.addLine(to: CGPoint(x: end.x - 9 * cos(angle + 0.45), y: end.y - 9 * sin(angle + 0.45)))
-        head.closeSubpath()
-        context.fill(head, with: .color(connection.isBlocked ? Color.secondary.opacity(dimmed ? 0.18 : 0.6) : shading))
+        let ink = GraphicsContext.Shading.color(connection.isBlocked ? Color.secondary.opacity(dimmed ? 0.18 : 0.6) : shading)
+        context.stroke(arrow.shaft, with: ink, style: style)
+        context.fill(arrow.head, with: ink)
 
         if connection.isBlocked {
             let middle = CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2)

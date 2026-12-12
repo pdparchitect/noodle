@@ -65,6 +65,35 @@ struct SeverityGlyph: View {
     }
 }
 
+/// A link in the Threats graph. The line and its tip are drawn separately so only the line is dashed.
+struct ThreatArrow {
+    let shaft: Path
+    let head: Path
+
+    init(from start: CGPoint, to end: CGPoint) {
+        let run = (end.x - start.x) / 2
+        let rise = (end.y - start.y) / 2
+        // Tilt both handles together. Limit steep approaches so both wings clear the card.
+        let tilt = run > 0 ? min(1.5 * run, max(-1.5 * run, rise / 2)) : rise
+        let angle = atan2(tilt, run)
+        // Stop the rounded stroke inside the arrowhead to keep its point sharp.
+        let inset = min(5, hypot(run, tilt) / 2)
+        var path = Path()
+        path.move(to: start)
+        path.addCurve(to: CGPoint(x: end.x - inset * cos(angle), y: end.y - inset * sin(angle)),
+                      control1: CGPoint(x: start.x + run, y: start.y + tilt),
+                      control2: CGPoint(x: end.x - run, y: end.y - tilt))
+
+        var head = Path()
+        head.move(to: end)
+        head.addLine(to: CGPoint(x: end.x - 9 * cos(angle - 0.45), y: end.y - 9 * sin(angle - 0.45)))
+        head.addLine(to: CGPoint(x: end.x - 9 * cos(angle + 0.45), y: end.y - 9 * sin(angle + 0.45)))
+        head.closeSubpath()
+        self.shaft = path
+        self.head = head
+    }
+}
+
 /// A small capsule label.
 struct Tag: View {
     let text: String

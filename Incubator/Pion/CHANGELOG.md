@@ -27,6 +27,7 @@
 
 ### Fixed
 
+- Arrowheads in Threats follow the curve as it reaches each asset, including on steep links.
 - Assets and Threats keep services separate when they share only an IP address. Existing Investigations keep their addresses and links.
 - The Threats summary stays at the top of the window when a search or filter finds no matches.
 - Agents get a reminder naming the updated tool skills to reread, even when their descriptions stay the same.

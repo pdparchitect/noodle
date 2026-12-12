@@ -138,6 +138,7 @@ files, and the microphone (⌘⇧D) turns what you say into text to read over be
   findings and evidence that name each one. Services that share only an IP address stay separate.
   Filter by kind, severity and when they were last seen.
 - **Threats** in **Window → Threats** ranks scenarios by likelihood and business impact.
+  Follow the arrows along the highlighted route from the entry point to the target.
   Each step must grant the access the next one requires. A lead can rate ordinary use
   and administrative access to the same asset separately.
   See how well each step is supported, what the team still assumes and which single change
