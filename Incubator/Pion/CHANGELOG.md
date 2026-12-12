@@ -15,6 +15,7 @@
 
 ### Changed
 
+- Square tool icons in the sidebar now have the same rounded corners as on tool pages.
 - High risk and severity now show three orange bars across Threats, Assets and Investigations. Hover over the bars to see the rating.
 - Click the link under Block First to see the affected threats and jump to the link in the graph and its evidence. Back restores your previous view.
 - The Threats toolbar lets you filter by status and impact and search by asset name, Investigation title or reference.

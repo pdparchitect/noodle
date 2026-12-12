@@ -13,6 +13,7 @@ All notable changes to Noodle are documented here, following
 
 ### Changed
 
+- Square tool icons in the Mac sidebar now have the same rounded corners as on tool pages.
 - You can search for bots and groups in **File → Export…** without losing your selections. Click **Export…** to choose a destination folder.
 - Searching for bots or tool connections to add also looks in their descriptions, and finds every word you type in any order, as the computer and browser searches now do too.
 - Tasks and approvals show a bot's Markdown as plain text, on the Mac and the iPhone.

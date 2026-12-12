@@ -7,6 +7,22 @@ import XCTest
 /// Noodle's sidebar order in Pion: pins on top in the order pinned and kept across launches, an Unread section
 /// when chosen, and the rest newest message first, with Investigations still by severity.
 @MainActor final class SidebarTests: XCTestCase {
+    func testSidebarToolIconsMatchThePageCornersWithoutAddingABackground() throws {
+        var tool = try ToolConnection(name: "Test", endpoint: XCTUnwrap(URL(string: "https://example.org")))
+        for round in [false, true] {
+            let logo = ImageRenderer(content: Color.white.frame(width: 44, height: 44)
+                .clipShape(RoundedRectangle(cornerRadius: round ? 22 : 0, style: .circular)))
+            tool.iconData = try NSBitmapImageRep(cgImage: XCTUnwrap(logo.cgImage)).representation(using: .png, properties: [:])
+            for sidebar in [false, true] {
+                let icon = ImageRenderer(content: ToolConnectionIcon(connection: tool, size: 22, frameless: sidebar))
+                let pixels = try NSBitmapImageRep(cgImage: XCTUnwrap(icon.cgImage))
+                XCTAssertEqual(try XCTUnwrap(pixels.colorAt(x: 0, y: 0)).alphaComponent, 0, accuracy: 0.05)
+                XCTAssertEqual(try XCTUnwrap(pixels.colorAt(x: 2, y: 2)).alphaComponent, round ? 0 : 1, accuracy: 0.1)
+                XCTAssertEqual(try XCTUnwrap(pixels.colorAt(x: 11, y: 11)).alphaComponent, 1, accuracy: 0.05)
+            }
+        }
+    }
+
     func testSharedSeverityBarsShowTheLevelAndNameTheMeasure() {
         let high = SeverityGlyph(severity: .high)
         XCTAssertEqual(high.barColor, .orange)

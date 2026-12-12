@@ -86,7 +86,8 @@ the day-to-day work.
 
 The sidebar lists your Missions, most severe first, then your groups and your agents.
 Tasks waiting on you appear by default. In **View → Sidebar**, you can hide tasks, show
-all open tasks, or include closed Missions.
+all open tasks, or include closed Missions. Choose **Show Tools** to see your connections
+with the same rounded icons as on their tool pages.
 
 A Mission is a conversation with its team, with an objective, a scope, a status, a severity
 and a case record. One agent leads it; you own it. The scope lists what its agents may

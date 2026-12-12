@@ -92,8 +92,8 @@ Assign it to an agent in the agent’s **Computers** tab. To add a browser, choo
 
 The sidebar lists your Investigations, most severe first, then your groups and your agents.
 Tasks waiting on you appear by default. In **View → Sidebar**, you can hide tasks or show
-all open tasks. You can also show closed Investigations and your tools, with a red dot on
-any tool that needs you to sign in.
+all open tasks. You can also show closed Investigations and your tools. Tool icons have
+the same rounded corners as on their pages. A red dot marks a tool that needs you to sign in.
 
 An Investigation is a conversation with its team, with an objective, a status, a severity
 and a case record. One agent leads it; you own it. It starts unassessed until the lead sets
