@@ -354,8 +354,9 @@ import Observation
         saveGroups()
     }
 
-    /// The local copies of this Hub's bots' conversations and its groups.
-    public var localConversationIDs: [UUID] { threads.map(\.local) }
+    /// The local copies of this Hub's bots' conversations and its groups. A group kept here is this Mac's, though the Hub
+    /// holds a copy of it for its bots.
+    public var localConversationIDs: [UUID] { threads.map(\.local).filter { !keeps($0) } }
 
     private var threads: [Thread] {
         entries.map { Thread(remote: $0.remoteConversation, local: $0.conversation, synced: $0.synced, background: $0.background) }
