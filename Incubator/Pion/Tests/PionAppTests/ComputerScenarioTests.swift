@@ -4,6 +4,12 @@ import Foundation
 import XCTest
 
 final class ComputerScenarioTests: XCTestCase {
+    func testBuiltInComputersUsePionHostname() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let data = try Data(contentsOf: root.appendingPathComponent("Support/container-registry.json"))
+        XCTAssertEqual(try ContainerRegistry(data: data).hostname, "pion-computer")
+    }
+
     @MainActor func testPreparedComputerHasTerminalOutputWithoutAMachineOrShell() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
