@@ -11,6 +11,7 @@
 
 ### Changed
 
+- Click the link under Block First to see the affected threats and jump to the link in the graph and its evidence. Back restores your previous view.
 - The Threats toolbar lets you filter by status and impact and search by asset name, Investigation title or reference.
 - File › Export… now lets you search for agents and groups, then choose a folder. A group moves with its messages and all its agents. File › Import… brings them in on another Mac.
 - The Audit Log shows the first three lines of a long entry, with Show More for the rest. View › Audit Log hides kinds of entry, such as approvals, from every Investigation's log until you show them again.

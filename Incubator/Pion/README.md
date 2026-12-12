@@ -138,6 +138,7 @@ files, and the microphone (⌘⇧D) turns what you say into text to read over be
   what you cannot afford to lose, worked out from the links all investigations recorded, open
   until a control blocks every way, with a graph of the assets on the way and each step's evidence.
   Filter by status and impact, or search by asset name, Investigation title or reference.
+  Click the link under **Block First** to see the affected threats and the evidence for that link.
 - **Groups** of agents for the work between incidents.
 - **Tasks** waiting on you in the sidebar, with search and follow-up in **Window → Tasks**.
 - **Linux computers and SSH connections**, built into Pion: open them from the sidebar

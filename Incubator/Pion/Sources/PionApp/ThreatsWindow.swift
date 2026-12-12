@@ -38,12 +38,34 @@ struct ThreatsView: View {
     @AppStorage("threatsMinimumImpact") private var minimumImpact = ""
     @State private var search = ""
     @State private var selection: String?
+    @State private var focusedID: String?
+    @State private var affectedSelection: String?
 
     var body: some View {
         let threatModel = model.threatModel
-        let shown = threatModel.shown(status: status, minimumImpact: Investigation.Severity(rawValue: minimumImpact), search: search)
-        let selected = shown.first { $0.id == selection }
-        VStack(spacing: 0) {
+        if let key = threatModel.keyConnections.first, key.connection.id == focusedID {
+            content(threatModel, shown: key.affected, selection: $affectedSelection, focus: key.connection)
+                .navigationSubtitle(key.affected.count == 1 ? "1 affected threat" : "\(key.affected.count) affected threats")
+                .toolbar {
+                    ToolbarItem(placement: .navigation) {
+                        Button("Back", systemImage: "chevron.backward") { focusedID = nil }
+                            .help("Back to Threats")
+                    }
+                }
+        } else {
+            let shown = threatModel.shown(status: status, minimumImpact: Investigation.Severity(rawValue: minimumImpact), search: search)
+            content(threatModel, shown: shown, selection: $selection, focus: nil)
+                .onAppear { focusedID = nil }
+                .navigationSubtitle(shown.count == 1 ? "1 threat" : "\(shown.count) threats")
+                .searchable(text: $search, placement: .toolbar, prompt: "Search")
+                .toolbar { filters }
+        }
+    }
+
+    private func content(_ threatModel: ThreatModel, shown: [ThreatModel.Threat], selection: Binding<String?>,
+                         focus: ThreatModel.Connection?) -> some View {
+        let selected = shown.first { $0.id == selection.wrappedValue }
+        return VStack(spacing: 0) {
             summary(threatModel)
                 .padding([.horizontal, .top], 20)
                 .padding(.bottom, 12)
@@ -52,17 +74,17 @@ struct ThreatsView: View {
                 empty(threatModel)
             } else {
                 HStack(spacing: 0) {
-                    List(selection: $selection) {
+                    List(selection: selection) {
                         ForEach(shown) { threat in ThreatRow(threat: threat).tag(threat.id) }
                     }
                     .frame(width: 340)
                     Divider()
                     VStack(spacing: 0) {
-                        ThreatGraph(threatModel: threatModel, highlighted: selected)
+                        ThreatGraph(threatModel: threatModel, highlighted: selected, focus: focus)
                             .frame(maxWidth: .infinity, minHeight: 300, maxHeight: .infinity)
                         Divider()
                         if let selected {
-                            ThreatChain(model: model, threat: selected, openConversation: openConversation)
+                            ThreatChain(model: model, threat: selected, focusedID: focus?.id, openConversation: openConversation)
                                 .frame(height: 300)
                                 .id(selected.id)
                         }
@@ -74,24 +96,23 @@ struct ThreatsView: View {
         }
         .frame(minWidth: 1000, minHeight: 640)
         .onChange(of: shown.map(\.id), initial: true) {
-            if selected == nil { selection = shown.first?.id }
+            if selected == nil { selection.wrappedValue = shown.first?.id }
         }
-        .navigationSubtitle(shown.count == 1 ? "1 threat" : "\(shown.count) threats")
-        .searchable(text: $search, placement: .toolbar, prompt: "Search")
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Picker("Status", selection: $status) {
-                    Text("All Threats").tag(ThreatModel.Status.all)
-                    Divider()
-                    Text("Open").tag(ThreatModel.Status.open)
-                    Text("Mitigated").tag(ThreatModel.Status.mitigated)
-                }
-                .pickerStyle(.menu)
-                .padding(.horizontal, 6)
-                .help("Status")
+    }
+
+    @ToolbarContentBuilder private var filters: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            Picker("Status", selection: $status) {
+                Text("All Threats").tag(ThreatModel.Status.all)
+                Divider()
+                Text("Open").tag(ThreatModel.Status.open)
+                Text("Mitigated").tag(ThreatModel.Status.mitigated)
             }
-            MinimumSeverityPicker(title: "Impact", selection: $minimumImpact)
+            .pickerStyle(.menu)
+            .padding(.horizontal, 6)
+            .help("Status")
         }
+        MinimumSeverityPicker(title: "Impact", selection: $minimumImpact)
     }
 
     private func summary(_ threatModel: ThreatModel) -> some View {
@@ -106,8 +127,27 @@ struct ThreatsView: View {
             Divider().frame(height: 36)
             stat("Assumed Links", "\(threatModel.connections.filter { !$0.isVerified }.count) of \(threatModel.connections.count)")
             Divider().frame(height: 36)
-            stat(key.map { "Block First · on \($0.threats) of \(open.count)" } ?? "Block First",
-                 key.map { "\(name($0.connection.from, threatModel)) → \(name($0.connection.to, threatModel))" } ?? "Nothing open", wide: true)
+            if let key {
+                let link = "\(name(key.connection.from, threatModel)) → \(name(key.connection.to, threatModel))"
+                let focused = key.connection.id == focusedID
+                Button {
+                    affectedSelection = key.affected.first { $0.id == selection }?.id ?? key.affected.first?.id
+                    focusedID = focused ? nil : key.connection.id
+                } label: {
+                    HStack {
+                        stat("Block First · on \(key.threats) of \(open.count)", link, wide: true)
+                        Image(systemName: focused ? "xmark.circle.fill" : "chevron.right")
+                            .padding(.trailing, 16)
+                    }
+                    .foregroundStyle(Color.accentColor)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(focused ? "Back to Threats" : "Show threats affected by \(link)")
+                .help(focused ? "Back to Threats" : "Show threats affected by \(link)")
+            } else {
+                stat("Block First", "Nothing open", wide: true)
+            }
         }
         .padding(.vertical, 12)
         .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 12))
@@ -184,6 +224,7 @@ private struct ThreatRow: View {
 private struct ThreatGraph: View {
     let threatModel: ThreatModel
     let highlighted: ThreatModel.Threat?
+    let focus: ThreatModel.Connection?
 
     /// The least room between two assets of a column; a column needing more than the window has scrolls.
     private let rowGap: CGFloat = 14
@@ -201,16 +242,24 @@ private struct ThreatGraph: View {
             ScrollView(.vertical) {
                 ZStack {
                     Canvas { context, _ in
-                        for connection in threatModel.connections {
+                        for connection in threatModel.connections where connection.id != focus?.id {
                             guard let from = places[connection.from], let to = places[connection.to] else { continue }
                             draw(connection, from: from, to: to, nodeSize: nodeSize, emphasised: onPath.contains(connection.id), dimmed: highlighted != nil && !onPath.contains(connection.id),
                                  in: &context)
+                        }
+                        if let focus, let from = places[focus.from], let to = places[focus.to] {
+                            draw(focus, from: from, to: to, nodeSize: nodeSize, emphasised: true, dimmed: false, in: &context)
                         }
                     }
                     ForEach(threatModel.columns.flatMap { $0 }) { node in
                         if let place = places[node.id] {
                             NodeCard(node: node, dimmed: highlighted != nil && !pathNodes.contains(node.id))
                                 .frame(width: nodeSize.width, height: nodeSize.height)
+                                .overlay {
+                                    if node.id == focus?.from || node.id == focus?.to {
+                                        RoundedRectangle(cornerRadius: 9).strokeBorder(Color.accentColor, lineWidth: 3)
+                                    }
+                                }
                                 .position(place)
                         }
                     }
@@ -219,9 +268,10 @@ private struct ThreatGraph: View {
             }
             .scrollDisabled(size.height <= geometry.size.height)
             .scrollPosition($scroll)
-            // The selected threat's path in the middle of what shows.
+            // Keep the recommended link in view even when the rest of the path spans several screens.
             .onChange(of: highlighted?.id, initial: true) {
-                let path = (highlighted?.path ?? []).flatMap { [$0.from, $0.to] }.compactMap { places[$0]?.y }
+                let links = focus.map { [$0] } ?? highlighted?.path ?? []
+                let path = links.flatMap { [$0.from, $0.to] }.compactMap { places[$0]?.y }
                 guard let top = path.min(), let bottom = path.max(), size.height > geometry.size.height else { return }
                 scroll.scrollTo(y: min(max(0, (top + bottom) / 2 - geometry.size.height / 2), size.height - geometry.size.height))
             }
@@ -263,9 +313,10 @@ private struct ThreatGraph: View {
         let bend = forward ? max(40, (end.x - start.x) / 2) : 0
         path.addCurve(to: end, control1: CGPoint(x: start.x + bend, y: start.y), control2: CGPoint(x: end.x - bend, y: end.y))
 
-        let color: Color = connection.isBlocked ? .secondary : (highlightedIsOpen ? .red : .orange)
+        let focused = connection.id == focus?.id
+        let color: Color = focused ? .accentColor : connection.isBlocked ? .secondary : (highlightedIsOpen ? .red : .orange)
         let shading = Color(color).opacity(dimmed ? 0.18 : (emphasised ? 1 : 0.55))
-        let style = StrokeStyle(lineWidth: emphasised ? 3 : 1.5, lineCap: .round,
+        let style = StrokeStyle(lineWidth: focused ? 5 : emphasised ? 3 : 1.5, lineCap: .round,
                                 dash: connection.isVerified && !connection.isBlocked ? [] : [6, 5])
         context.stroke(path, with: .color(connection.isBlocked ? Color.secondary.opacity(dimmed ? 0.18 : 0.6) : shading), style: style)
 
@@ -326,11 +377,20 @@ private struct NodeCard: View {
 private struct ThreatChain: View {
     let model: PionModel
     let threat: ThreatModel.Threat
+    let focusedID: String?
     let openConversation: (UUID) -> Void
 
     var body: some View {
+        ScrollViewReader { proxy in
+            details.onAppear {
+                if let focusedID { proxy.scrollTo(focusedID, anchor: .top) }
+            }
+        }
+    }
+
+    private var details: some View {
         let threatModel = model.threatModel
-        ScrollView {
+        return ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .firstTextBaseline) {
                     Text("\(threat.entry.name) → \(threat.target.name)").font(.headline)
@@ -342,6 +402,12 @@ private struct ThreatChain: View {
                 if let target = threat.target.target { marked("\(threat.impact.title) target", target) }
                 ForEach(Array(threat.path.enumerated()), id: \.element.id) { index, connection in
                     step(index + 1, connection, threatModel)
+                        .background {
+                            if connection.id == focusedID {
+                                RoundedRectangle(cornerRadius: 8).fill(Color.accentColor.opacity(0.12)).padding(-6)
+                            }
+                        }
+                        .id(connection.id)
                 }
             }
             .padding(16)

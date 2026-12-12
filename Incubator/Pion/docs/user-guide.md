@@ -48,6 +48,11 @@ way and, for the threat you select, each step with its evidence and the
 Investigations that recorded it. **Block First** names the link on the most
 open threats.
 
+Click the link under **Block First** to see all affected threats, including
+those hidden by your filters. Pion highlights the link in the graph and
+scrolls to its evidence. Click an Investigation reference to open it.
+Choose **Back** to return to your previous search, filters and selection.
+
 Use the toolbar to filter threats by status and minimum impact. Search for an
 asset anywhere along the displayed path, or enter an Investigation title or
 reference. The list shows matching threats. The totals above it still cover

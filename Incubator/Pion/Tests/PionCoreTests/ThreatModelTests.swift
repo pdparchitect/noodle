@@ -236,6 +236,8 @@ final class ThreatModelTests: XCTestCase {
 
         let model = ThreatModel(cases: [(investigation(1), record)])
         XCTAssertEqual(model.threats.map(\.id), ["other:public form→service:wiki", "service:sso portal→service:aws"])
+        let link = try XCTUnwrap(model.keyConnections.first { $0.connection.to == "service:wiki" })
+        XCTAssertEqual(link.affected.map(\.target.name), ["Wiki"], "Block First should show only threats using the recommended link")
         XCTAssertEqual(model.shown(search: "   "), model.threats)
         XCTAssertEqual(model.shown(search: "WIKI form").map(\.target.name), ["Wiki"])
         XCTAssertTrue(model.shown(search: "Wiki portal").isEmpty)

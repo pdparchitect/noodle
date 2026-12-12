@@ -176,17 +176,17 @@ public struct ThreatModel: Sendable {
     }
 
     /// The links on the most open threats' paths: blocking one of these cuts the most ways in. Most first.
-    public var keyConnections: [(connection: Connection, threats: Int)] {
-        var counts: [String: Int] = [:], order: [String] = []
+    public var keyConnections: [(connection: Connection, threats: Int, affected: [Threat])] {
+        var affected: [String: [Threat]] = [:], order: [String] = []
         for threat in threats where threat.isOpen {
             for connection in threat.path {
-                if counts[connection.id] == nil { order.append(connection.id) }
-                counts[connection.id, default: 0] += 1
+                if affected[connection.id] == nil { order.append(connection.id) }
+                affected[connection.id, default: []].append(threat)
             }
         }
         return order.enumerated()
-            .sorted { (-counts[$0.element]!, $0.offset) < (-counts[$1.element]!, $1.offset) }
-            .compactMap { _, id in connections.first { $0.id == id }.map { ($0, counts[id]!) } }
+            .sorted { (-affected[$0.element]!.count, $0.offset) < (-affected[$1.element]!.count, $1.offset) }
+            .compactMap { _, id in connections.first { $0.id == id }.map { ($0, affected[id]!.count, affected[id]!) } }
     }
 
     private static func shortestPath(from start: String, to end: String, over connections: [Connection]) -> [Connection]? {
