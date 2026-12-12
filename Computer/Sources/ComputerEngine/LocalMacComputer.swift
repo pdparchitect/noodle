@@ -127,6 +127,20 @@ public struct LocalMacSetupRequired: LocalizedError {
             }
         }
     }
+    /// Lends an existing account by its short name and password, or gives one already lent its new password.
+    /// The service checks the password; it is kept in the System keychain and never sent back.
+    public static func adopt(_ id: UUID, name: String, password: String) async throws {
+        let connection = try connection(); defer { connection.invalidate() }
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            let reply = Once(continuation)
+            let service = connection.remoteObjectProxyWithErrorHandler { reply.finish(.failure($0)) } as! LocalMacLifecycle
+            service.adopt(id, name: name, password: password) { data, error in
+                if let error { reply.finish(.failure(ComputerError(error))) }
+                else if data != nil { reply.finish(.success(())) }
+                else { reply.finish(.failure(ComputerError("The helper did not confirm the account."))) }
+            }
+        }
+    }
     public static func stop(_ id: UUID, deleting: Bool = false) async throws {
         // Resolve helper replacement before sending the new deletion selector.
         // Only the read-only handshake may retry; deletion itself is sent once.
@@ -197,6 +211,12 @@ private final class Once<T>: @unchecked Sendable {
     private var closed = true
     private var connectedOnce = false
     private var streamRequested = false
+    /// The pixel sizes of the desktop's open viewers. The helper captures for the largest.
+    private struct Viewer { weak var view: AnyObject?; var pixels: CGSize }
+    private var viewers: [ObjectIdentifier: Viewer] = [:]
+    /// What the running stream was last asked for, and the pending change, which waits for a resize to settle.
+    private var requestedViewerSize: CGSize?
+    private var viewerResize: Task<Void, Never>?
     /// Capture pauses while the main desktop's displays are unknown, as when the
     /// Mac is locked. Terminals and files keep running; capture resumes once the
     /// displays return, after the helper has confirmed the stop.
@@ -288,10 +308,39 @@ private final class Once<T>: @unchecked Sendable {
         guard !current.isEmpty else { resumeCaptureWhenDisplaysReturn(); return }
         captureResume?.cancel(); captureResume = nil
         mainDisplays.formUnion(current)
+        streamRequested = true
+        _ = try await call(streamRequest())
+    }
+    private func streamRequest() -> LocalMacRequest {
         var stream = LocalMacRequest(.stream); stream.enabled = true
         stream.protectedDisplayIDs = Array(mainDisplays).sorted()
-        streamRequested = true
-        _ = try await call(stream)
+        requestedViewerSize = largestViewer
+        if let size = requestedViewerSize { stream.width = Int(size.width); stream.height = Int(size.height) }
+        return stream
+    }
+    private var largestViewer: CGSize? {
+        let sizes = viewers.values.filter { $0.view != nil }.map(\.pixels)
+        guard !sizes.isEmpty else { return nil }
+        return CGSize(width: sizes.map(\.width).max()!, height: sizes.map(\.height).max()!)
+    }
+    /// A viewer's size in pixels, or nil once it no longer shows the desktop.
+    public func showDesktop(in view: AnyObject, pixels: CGSize?) {
+        let key = ObjectIdentifier(view)
+        if let pixels, pixels.width >= 1, pixels.height >= 1 {
+            viewers[key] = Viewer(view: view, pixels: CGSize(width: min(16_384, pixels.width.rounded()), height: min(16_384, pixels.height.rounded())))
+        } else { viewers.removeValue(forKey: key) }
+        viewers = viewers.filter { $0.value.view != nil }
+        guard largestViewer != requestedViewerSize else { viewerResize?.cancel(); viewerResize = nil; return }
+        guard viewerResize == nil else { return }
+        viewerResize = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard let self, !Task.isCancelled else { return }
+            self.viewerResize = nil
+            // A stream that is not running yet asks for the size when it starts.
+            guard self.isConnected, self.streamRequested, self.captureStop == nil,
+                  self.largestViewer != self.requestedViewerSize else { return }
+            _ = try? await self.call(self.streamRequest())
+        }
     }
     private func pauseCapture() {
         image = nil
@@ -513,6 +562,7 @@ private final class Once<T>: @unchecked Sendable {
         windowPreviews.removeAll(); windowPresenter.dismissAll(); frames.removeAll()
         inputQueue.removeAll()
         captureStop?.cancel(); captureStop = nil; captureResume?.cancel(); captureResume = nil
+        viewerResize?.cancel(); viewerResize = nil
         // Wakes the reader, which reads through a descriptor of its own.
         if let output { Darwin.shutdown(output.fileDescriptor, SHUT_RDWR) }
         try? output?.close(); output = nil; try? input?.close(); input = nil
@@ -662,9 +712,13 @@ struct LocalMacKindBehavior: ComputerKindBehavior {
         try await LocalMacSetup.stop(id)
     }
 
-    func deletion(of name: String) -> (title: String, action: String, message: String) {
-        ("Delete \(name) and its account?", "Delete Account",
-         "This permanently deletes the managed account and its home directory. Stop preserves them; Delete removes them.")
+    func deletion(of computer: Computer) -> (title: String, action: String, message: String) {
+        if let account = computer.localMacAccount {
+            return ("Remove \(computer.name)?", "Remove",
+                    "\(ComputerAppIdentity.name) forgets the account \(account) and its password. The account and its files stay on this Mac.")
+        }
+        return ("Delete \(computer.name) and its account?", "Delete Account",
+                "This permanently deletes the managed account and its home directory. Stop preserves them; Delete removes them.")
     }
 }
 

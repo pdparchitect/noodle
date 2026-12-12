@@ -1,0 +1,401 @@
+{
+  "version": 1,
+  "title": "SOC 2 readiness, five weeks before fieldwork",
+  "summary": "The team works through the SOC 2 Library questionnaire for a Type 2 period and records each gap with its evidence. Matching HR's leaver list against Okta turns up a former engineer who signed in to AWS after leaving.",
+  "clock": "15:10",
+  "champion": "Avery Lin",
+  "settings": {
+    "PionBackdropEffect": "grid"
+  },
+  "agents": [
+    {
+      "key": "sage",
+      "name": "Sage Quill",
+      "harness": "claude-code",
+      "model": "opus",
+      "description": "Compliance lead",
+      "avatar": {
+        "symbol": "checklist",
+        "color": 0
+      },
+      "status": {
+        "phase": "working",
+        "detail": "Updating the request list"
+      },
+      "tasks": [
+        {
+          "title": "Send AWS's SOC 2 report and bridge letter",
+          "in": "readiness",
+          "on": "user",
+          "note": "CC9.2: AWS is carved out, so the auditor will ask for its report covering April–September and the controls it expects of us."
+        },
+        {
+          "title": "Send this year's penetration test report and retest",
+          "in": "readiness",
+          "on": "user",
+          "note": "CC7.1: only a person can supply these."
+        }
+      ]
+    },
+    {
+      "key": "wren",
+      "name": "Bright Wren",
+      "harness": "claude-code",
+      "model": "sonnet",
+      "description": "Identity and access",
+      "avatar": {
+        "symbol": "person.badge.key.fill",
+        "color": 3
+      },
+      "status": {
+        "phase": "working",
+        "detail": "Matching leavers against Okta"
+      },
+      "tasks": [
+        {
+          "title": "Match HR's leaver list against Okta and AWS",
+          "in": "readiness"
+        }
+      ]
+    },
+    {
+      "key": "kite",
+      "name": "Amber Kite",
+      "harness": "codex",
+      "model": "gpt-5.2-codex",
+      "description": "Cloud, logging and backups",
+      "avatar": {
+        "symbol": "cloud.fill",
+        "color": 2
+      },
+      "status": {
+        "phase": "ready",
+        "detail": "CC7.2 and A1 checked"
+      }
+    },
+    {
+      "key": "gecko",
+      "name": "Nimble Gecko",
+      "harness": "codex",
+      "model": "gpt-5.2-codex",
+      "description": "Code and change",
+      "avatar": {
+        "symbol": "arrow.triangle.branch",
+        "color": 4
+      },
+      "status": {
+        "phase": "ready",
+        "detail": "CC8.1 sampled"
+      }
+    }
+  ],
+  "conversations": [
+    {
+      "key": "readiness",
+      "pinned": true,
+      "group": {
+        "name": "SOC 2 Type 2 readiness, April–September",
+        "members": [
+          "sage",
+          "wren",
+          "kite",
+          "gecko"
+        ]
+      },
+      "messages": [
+        {
+          "at": "13:30",
+          "from": "user",
+          "text": "**INV-0058 is open: SOC 2 Type 2 readiness, April–September.** @Sage Quill leads; I am the champion.\n\nThe auditor's fieldwork starts on 12 January. Scope is Security and Availability for the customer platform, review period 1 April to 30 September. Tell me what will fail and what we still have to collect."
+        },
+        {
+          "at": "13:34",
+          "from": "sage",
+          "text": "Working from the SOC 2 Library item's questionnaire, CC1–CC9 plus A1. I'll keep the request list in the report.\n\n- @Bright Wren: CC6, access. Start with MFA coverage and new accounts.\n- @Amber Kite: CC7.2 logging and A1, backups and recovery.\n- @Nimble Gecko: CC8.1, changes merged in the period.\n\n@Avery, three things only people can give us: **HR's leaver list** for the period, this year's **pen test report**, and **AWS's SOC 2 report** with its bridge letter."
+        },
+        {
+          "at": "13:52",
+          "from": "wren",
+          "text": "CC6.1: Okta enforces MFA for **212 of 214** active accounts. The two without are `breakglass-admin` and `svc-backup`; neither is in a policy exception. Recorded as V-1."
+        },
+        {
+          "at": "14:21",
+          "from": "gecko",
+          "text": "CC8.1: **1,146 pull requests** merged to the default branch of the three platform repositories in the period, V-2. Branch protection requires one approving review, but admins may bypass it (V-3). **9 merges** went in that way with no approval, 4 of them around the 14 June release."
+        },
+        {
+          "at": "14:40",
+          "from": "kite",
+          "text": "CC7.2 looks good: the organisation CloudTrail trail covers every region, and S3 keeps it for 400 days against the one-year policy (V-4).\n\nA1.3 will fail: AWS Backup ran a daily job for every production database all period, but **nothing shows a restore test** (V-5). The policy asks for one each quarter."
+        },
+        {
+          "at": "14:55",
+          "from": "user",
+          "text": "HR's leaver list is in the shared folder: 17 people left between April and September."
+        }
+      ],
+      "investigation": {
+        "number": 58,
+        "title": "SOC 2 Type 2 readiness, April–September",
+        "objective": "Establish which Security and Availability criteria have evidence for 1 April to 30 September, which gaps the auditor will find, and what is still to collect before fieldwork on 12 January.",
+        "severity": "medium",
+        "status": "open",
+        "source": "Audit fieldwork starts 12 January",
+        "opened": "13:30",
+        "lead": "sage",
+        "library": [
+          "soc2"
+        ],
+        "case": {
+          "entities": [
+            {
+              "kind": "identity",
+              "name": "breakglass-admin",
+              "detail": "Okta super admin without MFA",
+              "at": "13:52",
+              "by": "wren"
+            },
+            {
+              "kind": "identity",
+              "name": "svc-backup",
+              "detail": "Service account without MFA",
+              "at": "13:52",
+              "by": "wren"
+            },
+            {
+              "kind": "service",
+              "name": "platform repositories",
+              "detail": "api, web and infra; admins can bypass review",
+              "at": "14:21",
+              "by": "gecko"
+            },
+            {
+              "kind": "service",
+              "name": "AWS Backup",
+              "detail": "Daily jobs for production databases; no restore test",
+              "at": "14:40",
+              "by": "kite"
+            }
+          ],
+          "evidence": [
+            {
+              "source": "Okta",
+              "method": "Active users with their enrolled factors and sign-on policy, as of 30 September",
+              "result": "CC6.1. 212 of 214 accounts enforce MFA; breakglass-admin and svc-backup do not.",
+              "at": "13:52",
+              "by": "wren"
+            },
+            {
+              "source": "GitHub",
+              "method": "Pull requests merged to the default branch of api, web and infra, 1 April–30 September",
+              "result": "CC8.1, population. 1,146 merged; counts match each repository's deploy history.",
+              "at": "14:18",
+              "by": "gecko"
+            },
+            {
+              "source": "GitHub",
+              "method": "Branch protection and rulesets of api, web and infra; merges without an approving review",
+              "result": "CC8.1. One review required, admin bypass allowed. 9 merges by admins without approval.",
+              "at": "14:21",
+              "by": "gecko"
+            },
+            {
+              "source": "AWS",
+              "method": "CloudTrail trails, their regions and the S3 lifecycle of the log bucket",
+              "result": "CC7.2. Organisation trail in all regions; logs kept 400 days.",
+              "at": "14:38",
+              "by": "kite"
+            },
+            {
+              "source": "AWS",
+              "method": "AWS Backup jobs and restore jobs for production databases, 1 April–30 September",
+              "result": "A1.2, A1.3. 183 daily backups per database, all completed; no restore jobs.",
+              "at": "14:40",
+              "by": "kite"
+            },
+            {
+              "source": "Avery Lin (HR export)",
+              "method": "Leavers with last working day, 1 April–30 September",
+              "result": "CC6.3, population. 17 leavers.",
+              "at": "14:55",
+              "by": "wren"
+            }
+          ],
+          "findings": [
+            {
+              "claim": "CC6.1 gap: two privileged accounts sign in with a password alone.",
+              "evidence": [
+                "V-1"
+              ],
+              "confidence": "high",
+              "entities": [
+                "breakglass-admin",
+                "svc-backup"
+              ],
+              "at": "13:55",
+              "by": "wren"
+            },
+            {
+              "claim": "CC8.1 exception: 9 of 1,146 changes reached production without an approving review, because admins can bypass branch protection.",
+              "evidence": [
+                "V-2",
+                "V-3"
+              ],
+              "confidence": "high",
+              "entities": [
+                "platform repositories"
+              ],
+              "at": "14:24",
+              "by": "gecko"
+            },
+            {
+              "claim": "A1.3 gap: backups ran all period but recovery was never tested.",
+              "evidence": [
+                "V-5"
+              ],
+              "confidence": "high",
+              "entities": [
+                "AWS Backup"
+              ],
+              "at": "14:42",
+              "by": "kite"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "key": "travel",
+      "group": {
+        "name": "Impossible travel for d.ross",
+        "members": [
+          "wren"
+        ]
+      },
+      "messages": [
+        {
+          "at": "-2d 11:05",
+          "from": "user",
+          "text": "Okta flagged impossible travel for d.ross. Please check it."
+        },
+        {
+          "at": "-2d 11:31",
+          "from": "wren",
+          "text": "Both sign-ins came from the company VPN, whose exit moved to Frankfurt that morning. No other sign of misuse. Recommend closing as a false positive."
+        }
+      ],
+      "investigation": {
+        "number": 57,
+        "title": "Impossible travel for d.ross",
+        "objective": "Confirm whether the flagged sign-in was d.ross.",
+        "severity": "low",
+        "status": "closed",
+        "outcome": "false-positive",
+        "closingNote": "VPN exit moved to Frankfurt; both sign-ins were d.ross.",
+        "opened": "-2d 11:05",
+        "lead": "wren"
+      }
+    }
+  ],
+  "present": {
+    "window": {
+      "size": [
+        1440,
+        880
+      ]
+    },
+    "select": "readiness",
+    "inspector": "case"
+  },
+  "timeline": [
+    {
+      "capture": "01-overview"
+    },
+    {
+      "waitFor": "key"
+    },
+    {
+      "wait": 0.8,
+      "agent": "wren",
+      "in": "readiness",
+      "status": {
+        "phase": "working",
+        "detail": "Checking j.marsh in AWS"
+      },
+      "reply": {
+        "text": "CC6.3: matched the 17 leavers to Okta. **14 were deactivated on their last day; 3 late**, by 6, 11 and 23 days.\n\nThe 23-day one matters beyond the audit: **j.marsh** left on 8 August and signed in to the AWS console through Okta on **12 August at 21:47**, from an address we haven't seen before."
+      },
+      "entity": {
+        "kind": "identity",
+        "name": "j.marsh",
+        "detail": "Left 8 August; deactivated 31 August; AWS sign-in 12 August"
+      },
+      "evidence": {
+        "source": "Okta",
+        "method": "Deactivation date and sign-ins after the last working day for each of the 17 leavers in V-6",
+        "result": "CC6.3. 14 deactivated on their last day; 3 late by 6, 11 and 23 days. j.marsh signed in to AWS on 12 August, 21:47."
+      }
+    },
+    {
+      "wait": 0.6,
+      "agent": "wren",
+      "in": "readiness",
+      "finding": {
+        "claim": "CC6.3 exception: 3 of 17 leavers kept access past their last day, and one of them used it.",
+        "evidence": [
+          "V-6",
+          "V-7"
+        ],
+        "confidence": "high",
+        "entities": [
+          "j.marsh"
+        ]
+      }
+    },
+    {
+      "wait": 0.8,
+      "agent": "sage",
+      "in": "readiness",
+      "status": {
+        "phase": "working",
+        "detail": "Drafting the readiness report"
+      },
+      "reply": {
+        "text": "@Avery, j.marsh's sign-in needs its own Investigation: what was done in AWS on 12 August, and from where. I recommend opening one today, separate from this readiness work.\n\nFor the audit, we now have **four gaps**: MFA on two privileged accounts (CC6.1), late deprovisioning (CC6.3), review bypass (CC8.1) and no restore test (A1.3). The last three are exceptions in the period that can't be fixed in time, only explained and remediated. Still waiting on the pen test report and AWS's SOC 2 report."
+      }
+    },
+    {
+      "present": {
+        "inspector": "case"
+      }
+    },
+    {
+      "capture": "02-case"
+    },
+    {
+      "waitFor": "key"
+    },
+    {
+      "present": {
+        "sheet": "edit"
+      }
+    },
+    {
+      "wait": 0.6,
+      "capture": "03-library"
+    },
+    {
+      "waitFor": "key"
+    },
+    {
+      "present": {
+        "sheet": "none",
+        "inspector": "audit"
+      }
+    },
+    {
+      "wait": 0.4,
+      "capture": "04-audit"
+    }
+  ]
+}

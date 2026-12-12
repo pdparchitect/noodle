@@ -1,0 +1,64 @@
+{
+ "dialect": "openapi-3",
+ "source": "Pion's own, written from https://developer.atlassian.com/cloud/jira/service-desk/rest/api-group-request/#api-rest-servicedeskapi-request-issueidorkey-approval-get and https://developer.atlassian.com/cloud/jira/service-desk/rest/api-group-servicedesk/#api-rest-servicedeskapi-servicedesk-get on 2026-12-08; not Atlassian's specification, whose document states no licence. It covers only the two reads Pion sends and the fields it reads, none of them promised.",
+ "openapi": "3.0.1",
+ "info": {"title": "Jira Service Management reads Pion sends", "version": "2026-12-08"},
+ "servers": [{"url": "https://api.atlassian.com/ex/jira/{cloudId}"}],
+ "paths": {
+  "/rest/servicedeskapi/request/{issueIdOrKey}/approval": {
+   "get": {
+    "summary": "The approvals on one customer request, a page at a time.",
+    "parameters": [
+     {"name": "issueIdOrKey", "in": "path", "required": true, "schema": {"type": "string"}},
+     {"name": "start", "in": "query", "schema": {"type": "integer"}},
+     {"name": "limit", "in": "query", "schema": {"type": "integer"}}
+    ],
+    "responses": {
+     "200": {"description": "A page of approvals.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ApprovalPage"}}}},
+     "401": {"description": "Not signed in.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Problem"}}}},
+     "403": {"description": "May not see the request.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Problem"}}}},
+     "404": {"description": "No such customer request.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Problem"}}}}
+    }
+   }
+  },
+  "/rest/servicedeskapi/servicedesk": {
+   "get": {
+    "summary": "The service desks the caller may see, a page at a time.",
+    "parameters": [
+     {"name": "start", "in": "query", "schema": {"type": "integer"}},
+     {"name": "limit", "in": "query", "schema": {"type": "integer"}}
+    ],
+    "responses": {
+     "200": {"description": "A page of service desks.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ServiceDeskPage"}}}},
+     "401": {"description": "Not signed in.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Problem"}}}}
+    }
+   }
+  }
+ },
+ "components": {
+  "schemas": {
+   "Problem": {"type": "object", "additionalProperties": false, "properties": {"errorMessage": {"type": "string"}}},
+   "When": {"type": "object", "additionalProperties": false, "properties": {
+    "iso8601": {"type": "string"}, "jira": {"type": "string"}, "friendly": {"type": "string"}, "epochMillis": {"type": "integer"}}},
+   "Person": {"type": "object", "additionalProperties": false, "properties": {
+    "accountId": {"type": "string"}, "displayName": {"type": "string"}, "emailAddress": {"type": "string"}, "active": {"type": "boolean"}}},
+   "Approver": {"type": "object", "additionalProperties": false, "properties": {
+    "approver": {"$ref": "#/components/schemas/Person"},
+    "approverDecision": {"type": "string", "enum": ["approved", "declined", "pending"]}}},
+   "Approval": {"type": "object", "additionalProperties": false, "properties": {
+    "id": {"type": "string"}, "name": {"type": "string"},
+    "finalDecision": {"type": "string", "enum": ["approved", "declined", "pending"]},
+    "canAnswerApproval": {"type": "boolean"},
+    "approvers": {"type": "array", "items": {"$ref": "#/components/schemas/Approver"}},
+    "createdDate": {"$ref": "#/components/schemas/When"}, "completedDate": {"$ref": "#/components/schemas/When"}}},
+   "ApprovalPage": {"type": "object", "additionalProperties": false, "properties": {
+    "size": {"type": "integer"}, "start": {"type": "integer"}, "limit": {"type": "integer"}, "isLastPage": {"type": "boolean"},
+    "values": {"type": "array", "items": {"$ref": "#/components/schemas/Approval"}}}},
+   "ServiceDesk": {"type": "object", "additionalProperties": false, "properties": {
+    "id": {"type": "string"}, "projectId": {"type": "string"}, "projectKey": {"type": "string"}, "projectName": {"type": "string"}}},
+   "ServiceDeskPage": {"type": "object", "additionalProperties": false, "properties": {
+    "size": {"type": "integer"}, "start": {"type": "integer"}, "limit": {"type": "integer"}, "isLastPage": {"type": "boolean"},
+    "values": {"type": "array", "items": {"$ref": "#/components/schemas/ServiceDesk"}}}}
+  }
+ }
+}

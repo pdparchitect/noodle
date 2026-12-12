@@ -579,6 +579,11 @@ import XCTest
         let shell = ComputerTemplate.shell.makeComputer(name: "Shell")
         XCTAssertEqual(ComputerDeletion.title(local), "Delete Ada and its account?")
         XCTAssertEqual(ComputerDeletion.action(local), "Delete Account")
+        var existing = local; existing.localMacAccount = "client"
+        XCTAssertEqual(ComputerDeletion.title(existing), "Remove Ada?")
+        XCTAssertEqual(ComputerDeletion.action(existing), "Remove")
+        XCTAssertEqual(ComputerDeletion.message(existing),
+            "Noodle Computer forgets the account client and its password. The account and its files stay on this Mac.")
         XCTAssertEqual(ComputerDeletion.title(ssh), "Delete Box?")
         XCTAssertEqual(ComputerDeletion.action(ssh), "Delete")
         XCTAssertEqual(ComputerDeletion.message(ssh), "Its key or password is removed from this Mac. Nothing changes on the server.")

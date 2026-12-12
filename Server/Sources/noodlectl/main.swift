@@ -19,6 +19,7 @@ COMMANDS:
                                         or a profile such as claude-code/Work, with the harness's own sign-in.
 \(ServerPeopleCommand.usage)
 \(ServerBotCommand.usage)
+\(ServerTransferCommand.usage)
 \(ServerToolCommand.usage)
 \(ServerNoticeCommand.usage)
 \(ServerUsageCommand.usage)
@@ -71,6 +72,8 @@ case ("user", _):
     exit(ServerPeopleCommand.run(Array(arguments.dropFirst()), socket: socket))
 case ("bot", _):
     exit(ServerBotCommand.run(Array(arguments.dropFirst()), socket: socket))
+case ("export", _), ("import", _):
+    exit(ServerTransferCommand.run(arguments, socket: socket))
 case ("tool", _):
     exit(ServerToolCommand.run(Array(arguments.dropFirst()), socket: socket))
 case ("notify", _):

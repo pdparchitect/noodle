@@ -129,6 +129,8 @@ let project = Project(
             infoPlist: .file(path: "Support/Info.plist"),
             sources: [
                 "Sources/RookApp/**",
+                // The window background and the effects behind it, the same in Pion and Rook.
+                "../Shared/**",
                 // Noodle's composer, @mention completion and dictation, the transcript's scrolling, the harness
                 // choosers, the Permissions pane, and attachments with their previews, capture and annotation.
                 // They depend on nothing else in Noodle's app; Rook's build fails if one ever does.
@@ -287,9 +289,9 @@ let project = Project(
             deploymentTargets: .macOS("26.0"),
             infoPlist: .default,
             // Test the model without launching the app or starting anyone's harnesses.
-            sources: ["Tests/RookAppTests/**", "Sources/RookApp/RookModel.swift", "Sources/RookApp/MessageBodyRenderer.swift",
+            sources: ["Tests/RookAppTests/**", "Sources/RookApp/RookModel.swift",
                       "../../Sources/Noodle/MessageMarkdownCache.swift",
-                      "Sources/RookApp/WindowState.swift", "../../Sources/Noodle/SheetControls.swift", "Sources/RookApp/BackdropGames.swift",
+                      "Sources/RookApp/WindowState.swift", "../../Sources/Noodle/SheetControls.swift", "../Shared/BackdropGames.swift",
                       "Sources/RookApp/MissionGraphView.swift",
                       "../../Sources/Noodle/AgentSettingsCheckpoint.swift"],
             dependencies: [.package(product: "NoodleCore"), .package(product: "NoodleRuntime"), .package(product: "RookCore"),

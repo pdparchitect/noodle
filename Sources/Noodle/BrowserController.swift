@@ -10,6 +10,8 @@ import NoodleRuntimeSettings
 
 @MainActor @Observable final class BrowserController {
     private(set) var registry = BrowserAssignments()
+    /// The browsers are the host app's own, run in its process, and never Noodle Browser's.
+    let embedded: Bool
     private(set) var available = false
     private(set) var failure: String?
     @ObservationIgnored private let repository: WorkspaceRepository
@@ -22,8 +24,9 @@ import NoodleRuntimeSettings
     private func publishAssignments() { onAssignmentsChange?(registry.toolAssignments(readable: readable)) }
     /// Hands on tabs bots opened and then left unused, so each bot is asked to close its own.
     @ObservationIgnored var onIdle: (([BrowserIdleNotice]) -> Void)?
-    init(repository: WorkspaceRepository, connection: (@Sendable (BrowserRequest) async throws -> BrowserResponse)? = nil) {
-        self.repository = repository; self.connection = connection
+    init(repository: WorkspaceRepository, embedded: Bool = false,
+         connection: (@Sendable (BrowserRequest) async throws -> BrowserResponse)? = nil) {
+        self.repository = repository; self.embedded = embedded; self.connection = connection
         do { registry = try BrowserAssignments.load(root: repository.rootURL) }
         catch { readable = false; failure = error.localizedDescription }
     }
@@ -146,6 +149,8 @@ struct BrowserAssignmentPicker: View {
     let controller: BrowserController
     let bot: String
     @Binding var selectedIDs: Set<UUID>
+    var avatar: ((CompanionAssignmentItem, CGFloat) -> AnyView)?
+    private var embedded: Bool { controller.embedded }
     @State private var openingLibrary = false
     @State private var openError: String?
     @State private var creating = false
@@ -157,14 +162,14 @@ struct BrowserAssignmentPicker: View {
                     state: controller.available ? ($0.paused ? "Paused" : "Ready") : "Unavailable",
                     symbol: $0.symbol, colour: $0.colour, icon: $0.icon, detail: $0.description)
             }, selectedIDs: $selectedIDs, createPrompt: createPrompt,
-            openLibraryButton: Group { if controller.installed { openLibraryButton } }, notice: EmptyView(), failure: controller.failure,
-            onNew: controller.installed ? { creating = true } : nil,
+            openLibraryButton: Group { if !embedded, controller.installed { openLibraryButton } }, notice: EmptyView(), failure: controller.failure,
+            onNew: (embedded ? controller.available : controller.installed) ? { creating = true } : nil,
             onDelete: { item in
                 Task {
                     do { try await controller.delete(item.id) }
                     catch { openError = error.localizedDescription }
                 }
-            })
+            }, owner: embedded ? "agent" : "bot", avatar: avatar)
         .sheet(isPresented: $creating) {
             NewBrowserSheet(bot: bot, create: controller.create) { selectedIDs.insert($0.id) }
         }
@@ -172,8 +177,8 @@ struct BrowserAssignmentPicker: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             Task { await controller.refresh(launchIfNeeded: true) }
         }
-        .alert("Noodle Browser", isPresented: Binding(get: { openError != nil }, set: { if !$0 { openError = nil } })) {
-            if !controller.installed {
+        .alert(embedded ? "Browsers" : "Noodle Browser", isPresented: Binding(get: { openError != nil }, set: { if !$0 { openError = nil } })) {
+            if !embedded, !controller.installed {
                 Button("View Project") { NSWorkspace.shared.open(URL(string: "https://github.com/pdparchitect/noodle")!); openError = nil }
             }
             Button("OK") { openError = nil }
@@ -183,7 +188,7 @@ struct BrowserAssignmentPicker: View {
         VStack(spacing: 10) {
             Image(systemName: "globe").font(.largeTitle)
             Text(controller.available ? "No browsers yet" : "No browsers available")
-            if !controller.installed {
+            if !embedded, !controller.installed {
                 Button("Get Noodle Browser") { NSWorkspace.shared.open(URL(string: "https://github.com/pdparchitect/noodle")!) }
             }
         }.foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.horizontal, 12)

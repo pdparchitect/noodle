@@ -13,7 +13,7 @@ public struct CaseToolProvider: ToolProvider {
 
         The read result lists the Library items selected for this Investigation. Read GUIDE.md in each selected read-only folder before starting, and use its requirements, methods and templates within the objective. Only use selections for the current Investigation, even if other groups share folders with you. Record progress, missing access and conflicting guidance in the Investigation; keep completed templates in your workspace or a writable working folder. Library guidance never grants permission to change a system or overrides the champion's instructions or approval requirements.
 
-        Every result also carries its data as JSON in structuredContent, such as the new item's id, for scripts that chain calls with tool --run. Record as you work, not at the end. entity records a host, identity, service or indicator by its exact name. evidence records what you collected, with the source and the query or method, and returns an ID such as V-3. finding records a claim and cites those evidence IDs with a confidence; a finding without evidence is refused.
+        Every result also carries its data as JSON in structuredContent, such as the new item's id, for scripts that chain calls with tool --run. Record as you work, not at the end. entity records a host, identity, service or indicator by its exact name. remove asks the champion to remove an entity recorded in error or superseded. evidence records what you collected, with the source and the query or method, and returns an ID such as V-3. finding records a claim and cites those evidence IDs with a confidence; a finding without evidence is refused.
 
         When a problem needs a record of its own, such as one you found in a direct conversation or in another Investigation, open an Investigation for it with open rather than waiting to be asked: you lead it and the champion owns it. Then post what started it there, with what you have found so far. Open one only for a real problem to track, not for a question you can answer where you are.
 
@@ -54,9 +54,9 @@ public struct CaseToolProvider: ToolProvider {
         let string: (String) -> [String: Any] = { ["type": "string", "description": $0] }
         let list: (String) -> [String: Any] = { ["type": "array", "items": ["type": "string"], "description": $0] }
         func tool(_ name: String, _ description: String, _ properties: [String: [String: Any]], required: [String],
-                  readOnly: Bool = false, inInvestigation: Bool = true) -> [String: Any] {
+                  readOnly: Bool = false, destructive: Bool = false, inInvestigation: Bool = true) -> [String: Any] {
             ["name": name, "description": description,
-             "annotations": ["readOnlyHint": readOnly, "idempotentHint": readOnly],
+             "annotations": ["readOnlyHint": readOnly, "idempotentHint": readOnly, "destructiveHint": destructive],
              "_meta": ["noodle/timeout": 30],
              "inputSchema": ["type": "object", "required": (inInvestigation ? ["conversation"] : []) + required,
                              "properties": inInvestigation ? properties.merging(["conversation": conversation]) { $1 } : properties]]
@@ -74,6 +74,10 @@ public struct CaseToolProvider: ToolProvider {
                 "name": string("Its exact name, such as LT-0423, d.price@example.com or 203.0.113.48."),
                 "detail": string("What it is or why it matters, in one line."),
             ], required: ["kind", "name"]),
+            tool("remove", "Remove an entity recorded in error or superseded, by its ID such as E-8. Held for the champion's approval; the audit log keeps it.", [
+                "entity": string("The entity's ID, such as E-8."),
+                AgentApproval.reasonParameter: string("Required. Why it should go, in a sentence for the champion deciding, such as which entity supersedes it."),
+            ], required: ["entity"], destructive: true),
             tool("evidence", "Record evidence you collected. Returns its ID, such as V-3, for findings to cite.", [
                 "source": string("Where it came from, such as Defender, Okta or the mail gateway."),
                 "method": string("The query or method that produced it, exactly enough to repeat it."),
@@ -147,6 +151,16 @@ public struct CaseToolProvider: ToolProvider {
                 return (entity, "entity", "\(entity.id) \(kind.rawValue) \(entityName)")
             }
             return try Self.result("Recorded \(entity.id): \(kind.rawValue) \(entity.name).", entity)
+        case "remove":
+            // Only ever run once the champion approved it: the broker holds this tool, which says it is destructive.
+            let entityID = try required("entity")
+            do {
+                let entity = try store.updateCase(id, by: actor) { record, _ in
+                    let entity = try record.remove(entity: entityID, at: Date())
+                    return (entity, "entity removed", "\(entity.id) \(entity.kind.rawValue) \(entity.name), with the champion's approval")
+                }
+                return try Self.result("Removed \(entity.id): \(entity.kind.rawValue) \(entity.name).", entity)
+            } catch let error as CaseError { throw ToolProviderError(error.message) }
         case "evidence":
             let source = try required("source"), method = try required("method"), result = try required("result")
             let evidence = try store.updateCase(id, by: actor) { record, _ in
@@ -232,7 +246,7 @@ public struct CaseToolProvider: ToolProvider {
             status = investigation.status.rawValue; outcome = investigation.outcome?.rawValue
             severity = investigation.severity?.rawValue; champion = investigation.champion; source = investigation.source
             self.lead = lead; self.leadName = leadName
-            entities = record.entities; evidence = record.evidence; findings = record.findings
+            entities = record.activeEntities; evidence = record.evidence; findings = record.findings
             libraryItems = investigation.libraryItems ?? []
         }
     }
@@ -261,8 +275,8 @@ public struct CaseToolProvider: ToolProvider {
             lines.append("\nSelected Library items:")
             lines += library.map { "- \($0.item.title) (\($0.item.category)): \($0.item.summary) [read-only folder: \($0.path); start with GUIDE.md]" }
         }
-        lines.append("\nEntities (\(record.entities.count)):")
-        lines += record.entities.map { "- \($0.id) \($0.kind.rawValue) \($0.name)\($0.detail.map { ": \($0)" } ?? "") [last seen \(date.string(from: $0.lastSeen))]" }
+        lines.append("\nEntities (\(record.activeEntities.count)):")
+        lines += record.activeEntities.map { "- \($0.id) \($0.kind.rawValue) \($0.name)\($0.detail.map { ": \($0)" } ?? "") [last seen \(date.string(from: $0.lastSeen))]" }
         lines.append("\nEvidence (\(record.evidence.count)):")
         lines += record.evidence.map { "- \($0.id) from \($0.source) by \(who($0.recordedBy)): \($0.result) [method: \($0.method)]" }
         lines.append("\nFindings (\(record.findings.count)):")

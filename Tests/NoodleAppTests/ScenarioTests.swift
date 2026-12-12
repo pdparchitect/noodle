@@ -219,7 +219,8 @@ import XCTest
         XCTAssertThrowsError(try Scenario.load(from: try fixture(timeline: "[ { \"agent\": \"grace\", \"status\": { \"phase\": \"ready\" } } ]"))) {
             XCTAssertTrue($0.localizedDescription.contains("grace"), $0.localizedDescription)
         }
-        XCTAssertThrowsError(try Scenario.load(from: try fixture(extra: "\"appearance\": \"light\",")))
+        XCTAssertThrowsError(try Scenario.load(from: try fixture(extra: "\"appearance\": \"sepia\",")))
+        XCTAssertNoThrow(try Scenario.load(from: try fixture(extra: "\"appearance\": \"light\",")), "light, to see the app as a light Mac shows it")
     }
 
     func testABotCanWearABuiltInFaceByName() throws {
