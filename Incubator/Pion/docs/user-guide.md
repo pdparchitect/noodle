@@ -31,6 +31,15 @@ account ID or hostname. Services can share an IP address behind a load
 balancer or CDN. Pion displays the address on each asset and keeps the
 services separate unless they also match by name and kind or another identifier.
 
+You can ask any agent to check the combined Assets and Threats views, even
+from the Team chat. For example, ask “Which records did Pion group under
+this hostname?” or “Which open threats involve this service?”
+
+All agents can see asset names, identifiers, Investigation references, routes
+and ratings across open and closed Investigations. These summaries are
+read-only. An agent needs to belong to an Investigation to read its messages,
+findings and supporting evidence or to change its case record.
+
 The bars show **risk**. The target shows **impact**, the harm that someone
 could cause with the access shown. A route through a service can continue
 only when the access granted matches the next step’s requirement exactly.

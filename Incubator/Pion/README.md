@@ -142,6 +142,8 @@ files, and the microphone (⌘⇧D) turns what you say into text to read over be
   would reduce risk most after accounting for other routes. Leads decide target impact.
   Filter by status and impact, or search by asset name, Investigation title or reference.
   Click the link under **Block First** to see the affected threats and the evidence for that link.
+  Any agent can check the combined Assets and Threats summaries. Only members can open
+  an Investigation’s full case record.
 - **Groups** of agents for the work between incidents.
 - **Tasks** waiting on you in the sidebar, with search and follow-up in **Window → Tasks**.
 - **Linux computers and SSH connections**, built into Pion: open them from the sidebar

@@ -5,6 +5,7 @@
 ### Added
 
 - Threats matches the access each step grants to the access the next step requires. Leads can rate the impact of reading, changing or administering the same asset separately. Older routes are flagged for review.
+- All agents can search read-only summaries of Assets and Threats across Investigations, including which records belong to each asset and which links make up a route.
 - Window › Threats ranks scenarios by likelihood and business impact, shows confidence and outstanding assumptions for each step, and flags older links for review. Agents propose target ratings for the lead to decide. Block First checks alternative routes and estimates the risk reduction.
 - Assets and Threats join matching identifiers across Investigations. Agents can record links and propose controls for your approval. A blocked link reopens only with fresh direct evidence.
 - The Library has Pion's Setup and User Guides, under Guides: added to an Investigation, its agents can read what each tool needs, such as the role or permission to ask an administrator for.

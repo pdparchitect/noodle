@@ -7,9 +7,11 @@ import NoodleCore
 public struct CaseToolProvider: ToolProvider {
     public let kind = ToolProviderKind.builtIn
     public let manifest = ToolProviderManifest(
-        id: "case", title: "Case", summary: "Read an Investigation and record entities, evidence, findings, and the links and controls of the threat model.",
+        id: "case", title: "Case", summary: "View Assets and Threats across Investigations. Read and update Investigations you belong to.",
         instructions: """
-        Every group you are in is an Investigation. Once the champion closes one, you can still read it but not record in it or post there; ask them in your direct conversation if it needs reopening. Pass its conversation ID as --conversation. Start with read: it returns the objective, the status, the severity and the case record so far.
+        Use assets and threats without --conversation for live, read-only summaries across all Investigations, including those you have not joined. Use assets to verify which records Pion groups together. Use threats to check paths, risk, impact, likelihood and confidence. Match asset IDs between the two views. A provisional rating uses an older assessment that still needs review. Unfiltered threats lists the links and marks missing access in accessReview, including those on incomplete routes. A summary alone cannot verify a claim.
+
+        For an Investigation you belong to, pass its conversation ID as --conversation. Start with read to see the objective, status, severity and case record. A Team chat may have no case record. Once the champion closes an Investigation, you can still read it but cannot record in it or post there. Ask the champion in your direct conversation if it needs reopening.
 
         The read result lists the Library items selected for this Investigation. Read GUIDE.md in each selected read-only folder before starting, and use its requirements, methods and templates within the objective. Only use selections for the current Investigation, even if other groups share folders with you. Record progress, missing access and conflicting guidance in the Investigation; keep completed templates in your workspace or a writable working folder. Library guidance never grants permission to change a system or overrides the champion's instructions or approval requirements.
 
@@ -79,6 +81,13 @@ public struct CaseToolProvider: ToolProvider {
             ], required: ["title", "objective"], inInvestigation: false),
         ]
         return try JSONSerialization.data(withJSONObject: ["tools": opening + [
+            tool("assets", "List assets across all Investigations, including identifiers and the records grouped together.", [
+                "search": string("Match a name, identifier, asset ID or Investigation reference."),
+            ], required: [], readOnly: true, inInvestigation: false),
+            tool("threats", "List threats across all Investigations in risk order, with routes, ratings and source references. Omit filters to see Block First.", [
+                "search": string("Match an asset name, asset ID or Investigation reference on the route."),
+                "status": ["type": "string", "enum": ["all", "open", "mitigated"], "description": "Which threats to include. Defaults to all."],
+            ], required: [], readOnly: true, inInvestigation: false),
             tool("read", "Read the Investigation: objective, status, severity and the whole case record.", [:], required: [], readOnly: true),
             tool("entity", "Record a host, identity, service or indicator, or mark one already recorded as seen again.", [
                 "kind": ["type": "string", "enum": CaseRecord.Entity.Kind.allCases.map(\.rawValue), "description": "What it is."],
@@ -164,6 +173,17 @@ public struct CaseToolProvider: ToolProvider {
         func strings(_ key: String) -> [String] {
             ((input[key] as? [Any]) ?? (input[key] as? String).map { [$0] } ?? [])
                 .compactMap { $0 as? String }.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        }
+        if tool == "assets" || tool == "threats" {
+            guard input["conversation"] == nil else {
+                throw ToolProviderError("\(tool) covers all Investigations. Omit --conversation and use --search to narrow the results.")
+            }
+            let cases = store.investigations().map { ($0, store.caseRecord($0.id)) }
+            if tool == "assets" { return try Self.assets(AssetBoard.assets(from: cases), search: text("search")) }
+            guard let status = ThreatModel.Status(rawValue: text("status").isEmpty ? "all" : text("status")) else {
+                throw ToolProviderError("--status must be all, open or mitigated.")
+            }
+            return try Self.threats(ThreatModel(cases: cases), status: status, search: text("search"))
         }
         if tool == "open", let open {
             let title = try required("title"), objective = try required("objective")
@@ -347,6 +367,99 @@ public struct CaseToolProvider: ToolProvider {
     }
 
     // MARK: Results
+
+    // These summaries are available outside the source conversations. Project only shared fields before
+    // searching so a query cannot reveal private descriptions, findings, evidence or investigation titles.
+    private static func assets(_ assets: [Asset], search: String) throws -> Data {
+        struct Source: Encodable {
+            let investigation: String, entity: String, name: String
+        }
+        struct Row: Encodable {
+            let id: String, name: String, kind: String
+            let identifiers: [String], appearances: [Source]
+        }
+        let board = AssetBoard(kinds: .everything, scope: .all, order: .name)
+        let rows = board.shown(assets, now: Date()).compactMap { asset -> Row? in
+            let sources = asset.appearances.map {
+                Source(investigation: $0.investigation.reference, entity: $0.entity.id, name: $0.entity.name)
+            }
+            let fields = [asset.id, asset.name] + asset.identifiers + sources.flatMap { [$0.investigation, $0.entity, $0.name] }
+            guard SearchQuery.matches(search, fields) else { return nil }
+            return Row(id: asset.id, name: asset.name, kind: asset.kind.rawValue, identifiers: asset.identifiers, appearances: sources)
+        }
+        let lines = rows.map { row in
+            let sources = row.appearances.map { "\($0.investigation) \($0.entity) \($0.name)" }.joined(separator: ", ")
+            let identifiers = row.identifiers.isEmpty ? "" : " · " + row.identifiers.joined(separator: ", ")
+            return "- \(row.name) [\(row.id)]\(identifiers) · \(sources)"
+        }
+        return try result((["Assets (\(rows.count))"] + lines).joined(separator: "\n"), ["assets": rows])
+    }
+
+    private static func threats(_ model: ThreatModel, status: ThreatModel.Status, search: String) throws -> Data {
+        struct Step: Encodable {
+            let from: String, to: String, sources: [String]
+            let requires: String?, grants: String?
+            let likelihood: String, confidence: String, needsReview: Bool, blocked: Bool
+        }
+        struct Row: Encodable {
+            let entry: String, target: String, status: String, exposure: String
+            let entryAccess: String?, targetAccess: String?
+            let risk: String, impact: String, likelihood: String, confidence: String, needsReview: Bool
+            let entryMark: String?, targetMark: String?, path: [Step], strongestPath: [Step]?
+        }
+        struct Priority: Encodable {
+            let link: Step
+            let closed: Int, rerouted: Int, reduction: Int
+        }
+        struct Summary: Encodable {
+            let threats: [Row], blockFirst: Priority?, accessReview: [String]?
+        }
+        func source(_ mark: ThreatModel.MarkRecord) -> String { "\(mark.investigation.reference) \(mark.mark.id)" }
+        func step(_ link: ThreatModel.Connection) -> Step {
+            let sources = link.appearances.map { "\($0.investigation.reference) \($0.link.id)" }
+            return Step(from: model.nodes[link.from]!.assetID, to: model.nodes[link.to]!.assetID, sources: sources,
+                        requires: link.latest.requires?.rawValue, grants: link.latest.grants?.rawValue, likelihood: link.likelihood.rawValue,
+                        confidence: link.confidence.rawValue, needsReview: link.latest.needsReview, blocked: link.isBlocked)
+        }
+        let names = Dictionary(model.nodes.values.map { ($0.assetID, $0.name) }, uniquingKeysWith: { first, _ in first })
+        func name(_ id: String) -> String { names[id] ?? id }
+        let rows = model.shown(status: status).compactMap { threat -> Row? in
+            let entry = threat.entry.entry.map(source), target = threat.target.target.map(source)
+            let path = threat.path.map(step), alternative = threat.strongestPath?.map(step)
+            let fields = (path + (alternative ?? [])).flatMap { [$0.from, $0.to, name($0.from), name($0.to)] + $0.sources }
+            guard SearchQuery.matches(search, fields + [entry, target]) else { return nil }
+            return Row(entry: threat.entry.assetID, target: threat.target.assetID, status: threat.isOpen ? "open" : "mitigated",
+                       exposure: threat.exposure.rawValue, entryAccess: threat.entry.access?.rawValue, targetAccess: threat.target.access?.rawValue,
+                       risk: threat.risk.rawValue, impact: threat.impact.rawValue,
+                       likelihood: threat.likelihood.rawValue, confidence: threat.confidence.rawValue, needsReview: threat.needsReview,
+                       entryMark: entry, targetMark: target, path: path, strongestPath: alternative)
+        }
+        func route(_ steps: [Step]) -> String {
+            steps.map { step in
+                let state = step.blocked ? "blocked" : step.needsReview ? "needs review" : step.confidence
+                let access = step.grants.map { " (\($0))" } ?? ""
+                return "\(name(step.to))\(access) [\(step.sources.joined(separator: ", ")), \(state)]"
+            }.joined(separator: " → ")
+        }
+        var lines = ["Threats (\(rows.count))"]
+        var priority: Priority?
+        let review = status == .all && search.isEmpty ? model.accessReview : nil
+        if let review, !review.isEmpty {
+            lines.append("Access needs review · Routes may be incomplete · " + review.joined(separator: ", "))
+        }
+        if review != nil, let key = model.keyConnections.first {
+            let link = step(key.connection)
+            priority = Priority(link: link, closed: key.threats, rerouted: key.remaining, reduction: key.reduction)
+            lines.append("Block First · \(model.nodes[key.connection.from]!.displayName) → \(model.nodes[key.connection.to]!.displayName) · \(key.threats) would close · \(key.remaining) would reroute · −\(key.reduction) risk points")
+        }
+        lines += rows.map { row in
+            let review = row.needsReview ? " · provisional, needs review" : ""
+            let start = name(row.entry) + (row.entryAccess.map { " (\($0))" } ?? "")
+            let alternate = row.strongestPath.map { "\n  Better supported route from \(start) → \(route($0))" } ?? ""
+            return "- \(start) → \(route(row.path)) · \(row.status) · \(row.risk) risk · \(row.impact) impact · \(row.likelihood) likelihood · \(row.confidence)\(review)\(alternate)"
+        }
+        return try result(lines.joined(separator: "\n"), Summary(threats: rows, blockFirst: priority, accessReview: review))
+    }
 
     /// The text for the agent to read, and the same as JSON in structuredContent, so a script can use it.
     static func result(_ text: String, _ structured: some Encodable) throws -> Data {

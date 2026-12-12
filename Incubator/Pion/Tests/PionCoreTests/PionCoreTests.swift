@@ -260,11 +260,161 @@ final class PionCoreTests: XCTestCase {
         XCTAssertTrue(read.contains("Lead: none"), read)
     }
 
+    func testPartialAccessReviewCannotLookLikeMitigation() async throws {
+        lead = agent
+        let inv = try open(), id = inv.id.uuidString, actor = CaseActor.agent(agent)
+        try store.updateCase(inv.id, by: actor) { record, _ in
+            let a = record.record(entity: .service, name: "Desk", detail: nil, by: actor, at: Date())
+            let b = record.record(entity: .service, name: "Orders", detail: nil, by: actor, at: Date())
+            try record.record(mark: a.id, entryPoint: true, exposure: .credentials, target: nil, why: "Staff", by: actor, at: Date())
+            try record.record(mark: b.id, entryPoint: nil, exposure: nil, target: .high, why: "Loss of orders", by: actor, at: Date())
+            try record.record(link: a.id, to: b.id, how: "Old grant", evidence: [], by: actor, at: Date())
+            return ((), "setup", "")
+        }
+        let before = try await structured("threats", [:])
+        XCTAssertEqual(before["accessReview"] as? [String], ["INV-0001 L-1", "INV-0001 M-1", "INV-0001 M-2"])
+        _ = try await call("link", ["conversation": id, "from": "E-1", "to": "E-2", "how": "View orders",
+                                    "requires": "use", "grants": "read", "likelihood": "possible",
+                                    "confidence": "assumed", "assumptions": "Membership unknown"])
+        let partial = try await structured("threats", [:])
+        XCTAssertEqual((partial["threats"] as? [Any])?.count, 0)
+        XCTAssertEqual(partial["accessReview"] as? [String], ["INV-0001 M-1", "INV-0001 M-2"])
+        _ = try await call("mark", ["conversation": id, "entity": "E-1", "entry": true, "access": "use",
+                                    "exposure": "credentials", "why": "Staff"])
+        _ = try await call("mark", ["conversation": id, "entity": "E-2", "target": "medium", "access": "read",
+                                    "why": "Limited data"])
+        let after = try await structured("threats", [:])
+        XCTAssertEqual(after["accessReview"] as? [String], [])
+        XCTAssertEqual((after["threats"] as? [[String: Any]])?.first?["status"] as? String, "open")
+    }
+
+    func testThreatsMatchAccessAtEntryBetweenStepsAndAtImpact() async throws {
+        lead = agent
+        let first = try open().id.uuidString, second = try open().id.uuidString
+        for (id, names) in [(first, ["Portal", "Orders"]), (second, ["Orders", "Records"])] {
+            for name in names {
+                _ = try await call("entity", ["conversation": id, "kind": "service", "name": name])
+            }
+        }
+        func step(_ id: String, _ requires: String, _ grants: String) async throws {
+            _ = try await call("link", ["conversation": id, "from": "E-1", "to": "E-2", "how": "Conditional grant",
+                                       "requires": requires, "grants": grants, "likelihood": "likely",
+                                       "confidence": "assumed", "assumptions": "Policy unconfirmed"])
+        }
+        func rows() async throws -> [[String: Any]] {
+            let result = try await structured("threats", [:])
+            return try XCTUnwrap(result["threats"] as? [[String: Any]])
+        }
+        _ = try await call("mark", ["conversation": first, "entity": "E-1", "entry": true, "access": "use",
+                                    "exposure": "credentials", "why": "Signed in"])
+        _ = try await call("mark", ["conversation": second, "entity": "E-1", "target": "critical", "access": "admin",
+                                    "why": "All operations stop"])
+        _ = try await call("mark", ["conversation": second, "entity": "E-2", "target": "high", "access": "read",
+                                    "why": "Order details disclosed"])
+        try await step(first, "use", "use")
+        try await step(second, "admin", "read")
+        let unmatched = try await rows()
+        XCTAssertTrue(unmatched.isEmpty, "Using Orders neither administers it nor grants the next prerequisite")
+        let empty = try await structured("threats", [:])
+        XCTAssertNil(empty["blockFirst"])
+
+        _ = try await call("mark", ["conversation": second, "entity": "E-1", "target": "low", "access": "use",
+                                    "why": "One order delayed"])
+        let limited = try await rows()
+        XCTAssertEqual(limited.count, 1)
+        XCTAssertEqual(limited.first?["impact"] as? String, "low")
+        XCTAssertEqual(limited.first?["target"] as? String, "service:orders")
+        XCTAssertEqual(limited.first?["targetAccess"] as? String, "use")
+        XCTAssertEqual(limited.first?["needsReview"] as? Bool, false)
+        try await step(first, "admin", "admin")
+        let wrongEntry = try await rows()
+        XCTAssertTrue(wrongEntry.isEmpty, "Ordinary entry access cannot start an admin step")
+        try await step(first, "use", "admin")
+        let matched = try await rows()
+        XCTAssertEqual(matched.compactMap { $0["impact"] as? String }, ["critical", "high"])
+        let path = try XCTUnwrap(matched.last?["path"] as? [[String: Any]])
+        XCTAssertEqual(path.compactMap { $0["requires"] as? String }, ["use", "admin"])
+        XCTAssertEqual(path.compactMap { $0["grants"] as? String }, ["admin", "read"])
+        let summary = try await structured("threats", [:])
+        XCTAssertEqual((summary["blockFirst"] as? [String: Any])?["closed"] as? Int, 2)
+
+        do {
+            try await step(first, "use", "unknown")
+            XCTFail("Invalid access accepted")
+        } catch { XCTAssertTrue(error.localizedDescription.contains("grants")) }
+    }
+
+    func testCombinedViewsKeepAssetMatchesAndThreatRatingsTogetherWithoutChangingCases() async throws {
+        let first = try open(), second = try open()
+        let actor = CaseActor.agent(agent)
+        try store.updateCase(first.id, by: actor) { record, _ in
+            let start = record.record(entity: .service, name: "Form", detail: nil, by: actor, at: Date())
+            let end = record.record(entity: .host, name: "Orders", detail: "Private detail", identifiers: ["orders.example", "192.0.2.9"], by: actor, at: Date())
+            try record.record(mark: start.id, entryPoint: true, exposure: .anyone, target: nil, why: "Public", by: actor, at: Date())
+            try record.record(link: start.id, to: end.id, how: "Private explanation", evidence: [], by: actor, at: Date())
+            return ((), "setup", "")
+        }
+        try store.updateCase(second.id, by: actor) { record, _ in
+            let orders = record.record(entity: .service, name: "Shop", detail: nil, identifiers: ["orders.example"], by: actor, at: Date())
+            record.record(entity: .service, name: "News", detail: nil, identifiers: ["192.0.2.9"], by: actor, at: Date())
+            try record.record(mark: orders.id, entryPoint: nil, exposure: nil, target: .critical, why: "Private reason", by: actor, at: Date())
+            return ((), "setup", "")
+        }
+        let before = [first, second].map { store.audit($0.id) }
+        let assets = try await structured("assets", ["search": "192.0.2.9"])
+        let rows = try XCTUnwrap(assets["assets"] as? [[String: Any]])
+        XCTAssertEqual(rows.count, 2, "Shared addresses stay on separate assets")
+        let joined = try XCTUnwrap(rows.first { ($0["identifiers"] as? [String])?.contains("orders.example") == true })
+        let sources = try XCTUnwrap(joined["appearances"] as? [[String: Any]])
+        XCTAssertEqual(Set(sources.compactMap { $0["investigation"] as? String }), [first.reference, second.reference])
+        XCTAssertFalse(String(describing: assets).contains("Private"))
+
+        let threats = try await structured("threats", ["search": "form"])
+        let threat = try XCTUnwrap((threats["threats"] as? [[String: Any]])?.first)
+        XCTAssertEqual(threat["target"] as? String, joined["id"] as? String)
+        XCTAssertEqual(threat["impact"] as? String, "critical")
+        XCTAssertEqual(threat["risk"] as? String, "high")
+        XCTAssertEqual(threat["likelihood"] as? String, "possible")
+        XCTAssertEqual(threat["confidence"] as? String, "assumed")
+        XCTAssertEqual(threat["needsReview"] as? Bool, true)
+        XCTAssertEqual(threat["status"] as? String, "open")
+        XCTAssertFalse(String(describing: threats).contains("Private"))
+        let summary = try await call("threats", [:])
+        XCTAssertTrue(summary.contains("INV-0001") && summary.contains("L-1") && summary.contains("Form"), summary)
+        XCTAssertFalse(summary.contains("Private"))
+        let none = try await structured("threats", ["status": "mitigated"])
+        XCTAssertEqual((none["threats"] as? [Any])?.count, 0)
+        let privateSearch = try await structured("threats", ["search": "Beaconing laptop"])
+        XCTAssertEqual((privateSearch["threats"] as? [Any])?.count, 0, "Case titles must not influence the shared search")
+        XCTAssertEqual([first, second].map { store.audit($0.id) }, before)
+
+        let all = try await structured("threats", [:])
+        let priority = all["blockFirst"] as? [String: Any]
+        XCTAssertEqual(priority?["closed"] as? Int, 1)
+        XCTAssertEqual(priority?["rerouted"] as? Int, 0)
+        try store.updateCase(first.id, by: actor) { record, _ in
+            let evidence = record.record(evidenceFrom: "Private source", method: "Audit", result: "Private result", by: actor, at: Date())
+            try record.record(control: "Private control", on: "L-1", evidence: [evidence.id], by: actor, at: Date())
+            return ((), "control", "")
+        }
+        let updated = try await structured("threats", [:])
+        XCTAssertNil(updated["blockFirst"])
+        XCTAssertEqual((updated["threats"] as? [[String: Any]])?.first?["status"] as? String, "mitigated")
+        XCTAssertFalse(String(describing: updated).contains("Private"))
+    }
+
     func testTheToolListDeclaresTheConversationForTheBroker() async throws {
         let provider = CaseToolProvider(store: store, leadOf: { _ in nil }) { _ in nil }
         let tools = try ToolDescriptor.list(mcp: try await provider.tools(context: ToolCallContext(agentID: agent, workspace: root)))
-        XCTAssertEqual(Set(tools.map(\.name)), ["read", "entity", "remove", "evidence", "finding", "link", "control", "mark", "status", "severity"])
+        XCTAssertEqual(Set(tools.map(\.name)), ["assets", "threats", "read", "entity", "remove", "evidence", "finding", "link", "control", "mark", "status", "severity"])
         XCTAssertEqual(Set(tools.filter(\.destructive).map(\.name)), ["remove", "control"], "only removing and controls wait for the champion")
-        XCTAssertTrue(tools.allSatisfy { $0.conversationParameter == "conversation" })
+        for tool in tools {
+            if ["assets", "threats"].contains(tool.name) {
+                XCTAssertNil(tool.conversationParameter)
+                XCTAssertTrue(tool.retryable)
+            } else {
+                XCTAssertEqual(tool.conversationParameter, "conversation")
+            }
+        }
     }
 }

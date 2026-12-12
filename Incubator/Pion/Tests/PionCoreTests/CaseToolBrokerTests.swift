@@ -54,6 +54,22 @@ final class CaseToolBrokerTests: XCTestCase {
             XCTFail("An agent outside the Investigation read it.")
         } catch {}
         XCTAssertEqual(store.caseRecord(investigation.id).evidence.count, 1)
+
+        _ = try await call("entity", ["conversation": id, "kind": "host", "name": "Billing", "detail": "Restricted description"],
+                           as: repository.directory(for: member))
+        let workspace = repository.directory(for: outsider)
+        let assets = try await call("assets", [:], as: workspace)
+        XCTAssertTrue(assets.contains("Billing") && assets.contains(investigation.reference), assets)
+        XCTAssertFalse(assets.contains("Restricted description"))
+        let hidden = try await call("assets", ["search": "Restricted description"], as: workspace)
+        XCTAssertFalse(hidden.contains("Billing"))
+        let threats = try await call("threats", [:], as: workspace)
+        XCTAssertFalse(threats.contains("beacon"))
+        do {
+            _ = try await call("entity", ["conversation": id, "kind": "host", "name": "Changed"], as: workspace)
+            XCTFail("Viewing a summary must not grant write access.")
+        } catch {}
+        XCTAssertEqual(store.caseRecord(investigation.id).activeEntities.map(\.name), ["Billing"])
     }
 
     /// Removing an entity waits for the champion, and then only marks it removed: the audit log keeps it.
