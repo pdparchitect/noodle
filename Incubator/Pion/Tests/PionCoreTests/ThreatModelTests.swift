@@ -152,6 +152,18 @@ final class ThreatModelTests: XCTestCase {
         XCTAssertEqual(model.columns.map { $0.map(\.name) }, [["Staff"], ["Workspace"], ["GitHub"], ["Database"]])
     }
 
+    /// An asset no drawn link touches is left off the graph, even one marked both an entry point and a target.
+    func testTheGraphLeavesOutAssetsNoLinkTouches() throws {
+        var record = CaseRecord()
+        let e = entities([(.identity, "Staff"), (.service, "Database"), (.host, "www.kestrel.example")], in: &record, at: day(-2))
+        _ = try record.record(link: e[0], to: e[1], how: "Signs in", evidence: [], by: agent, at: day(-2))
+        _ = try record.record(mark: e[0], entryPoint: true, exposure: .credentials, target: nil, why: "Phishable", by: agent, at: day(-2))
+        _ = try record.record(mark: e[1], entryPoint: nil, exposure: nil, target: .high, why: "Customer data", by: agent, at: day(-2))
+        _ = try record.record(mark: e[2], entryPoint: true, exposure: .anyone, target: .medium, why: "Public site", by: agent, at: day(-2))
+        let model = ThreatModel(cases: [(investigation(1), record)])
+        XCTAssertEqual(model.columns.map { $0.map(\.name) }, [["Staff"], ["Database"]])
+    }
+
     /// Investigations mark entry points and targets on their own entities; for each asset the newest mark of each decides,
     /// so a later Investigation can say an asset is no longer an entry point or matters more as a target.
     func testTheNewestMarkAcrossInvestigationsDecidesEntryPointsAndTargets() throws {

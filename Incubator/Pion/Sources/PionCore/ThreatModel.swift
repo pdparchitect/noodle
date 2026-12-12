@@ -187,8 +187,10 @@ public struct ThreatModel: Sendable {
             }
             return seen
         }
-        let shown = reached(from: entries, along: Dictionary(grouping: connections, by: \.from).mapValues { $0.map(\.to) })
+        let ways = reached(from: entries, along: Dictionary(grouping: connections, by: \.from).mapValues { $0.map(\.to) })
             .intersection(reached(from: targets, along: Dictionary(grouping: connections, by: \.to).mapValues { $0.map(\.from) }))
+        // Only what a drawn link touches: an asset marked both entry point and target is on no way by itself.
+        let shown = Set(connections.filter { ways.contains($0.from) && ways.contains($0.to) }.flatMap { [$0.from, $0.to] })
         guard !shown.isEmpty else { return [] }
         // The longest way from an entry point, so that links point right; a loop stops growing at the number of assets.
         let inner = connections.filter { shown.contains($0.from) && shown.contains($0.to) }
