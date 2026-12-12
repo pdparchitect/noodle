@@ -204,7 +204,7 @@ import Observation
     private func keeps(_ local: UUID) -> Bool { groups.contains { $0.conversation == local && $0.keptHere == true } }
 
     /// Gives this Hub's bots in groups kept here a copy of each on the Hub to take part from, keeps it as the group here
-    /// is, and takes it away once none of them is left in it.
+    /// is, and takes it away once none of them is left in it or the group is archived.
     public func reconcileLocalGroups() async {
         do {
             try await keepCopies()
@@ -221,7 +221,8 @@ import Observation
             let entry = groups.first { $0.conversation == conversation.id }
             // A group kept on the Hub follows the Hub.
             guard entry == nil || entry?.keptHere == true else { continue }
-            guard conversation.participantIDs.contains(where: standIns.contains) else {
+            // An archived group, as one exported to the Hub is, keeps no copy there.
+            guard conversation.archivedAt == nil, conversation.participantIDs.contains(where: standIns.contains) else {
                 if let entry { try await dropCopy(entry) }
                 continue
             }

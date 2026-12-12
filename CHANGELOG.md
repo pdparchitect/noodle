@@ -24,6 +24,7 @@ All notable changes to Noodle are documented here, following
 
 - Bots get a reminder to reread changed tool instructions even when the skill description stays the same.
 - Noodle stays responsive while a long conversation comes over from a Hub, and the history it brings no longer plays the message sound, marks messages unread or wakes bots.
+- An archived group, such as one exported to a Hub, no longer keeps a copy on the Hub for the Hub's bots in it, so the Hub no longer shows it twice. Copies already made are removed.
 
 ## [0.106.0] - 2026-12-10
 
