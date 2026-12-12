@@ -30,6 +30,17 @@ final class ComputerScenarioTests: XCTestCase {
         do { _ = try await runtime.openShell(); XCTFail("A scenario must never open a shell") } catch {}
     }
 
+    func testSecondKeyRunsTheReportThatDrawsTheUsageChart() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let data = try Data(contentsOf: root.appendingPathComponent("Scenarios/second-key/scenario.json"))
+        let scenario = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let computers = try XCTUnwrap(scenario["computers"] as? [[String: Any]])
+        let terminal = try XCTUnwrap(computers.first?["terminal"] as? String)
+        let lines = terminal.split(separator: "\n")
+        XCTAssertTrue(lines.first?.contains("./night-shift --session S-17 --redact") == true)
+        XCTAssertTrue(lines.dropFirst().contains { $0.contains("█") && $0.contains("PEAK") })
+    }
+
     func testComputerAnalysisHasAnAssignedComputerAndDistinctCaptureViews() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let data = try Data(contentsOf: root.appendingPathComponent("Scenarios/computer-analysis/scenario.json"))

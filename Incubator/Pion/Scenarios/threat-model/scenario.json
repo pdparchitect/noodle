@@ -36,7 +36,7 @@
     },
     {
       "key": "theo",
-      "name": "Steady Wren",
+      "name": "Silver Kite",
       "harness": "codex",
       "model": "gpt-5.2-codex",
       "description": "Cloud and infrastructure",
@@ -320,7 +320,7 @@
         {
           "at": "-14d 11:00",
           "from": "user",
-          "text": "How does code reach production? @Steady Wren, follow it from a pull request."
+          "text": "How does code reach production? @Silver Kite, follow it from a pull request."
         },
         {
           "at": "-14d 12:10",
@@ -793,7 +793,7 @@
         {
           "at": "-6d 10:00",
           "from": "user",
-          "text": "Engineering changed Atlantis. @Steady Wren, check it holds."
+          "text": "Engineering changed Atlantis. @Silver Kite, check it holds."
         },
         {
           "at": "-6d 10:50",
@@ -898,7 +898,7 @@
         {
           "at": "-4d 15:00",
           "from": "user",
-          "text": "@Steady Wren, do Vercel previews still see the live Stripe key?"
+          "text": "@Silver Kite, do Vercel previews still see the live Stripe key?"
         },
         {
           "at": "-4d 15:30",

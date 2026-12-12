@@ -4,6 +4,7 @@
 
 ### Added
 
+- The Second Key, a fictional investigation that follows an overnight spike in AI usage from a retired demo to an exposed customer key.
 - Click Access needs review in Threats to edit a suggested message and send it to the investigation that recorded the missing access details.
 - Threats matches the access each step grants to the access the next step requires. Leads can rate the impact of reading, changing or administering the same asset separately. Older routes are flagged for review.
 - All agents can search read-only summaries of Assets and Threats across Investigations, including which records belong to each asset and which links make up a route.
@@ -15,6 +16,7 @@
 
 ### Changed
 
+- The Second Key and Computer analysis scenarios use the frosted window’s Dither effect behind their terminals.
 - Square tool icons in the sidebar now have the same rounded corners as on tool pages.
 - High risk and severity now show three orange bars across Threats, Assets and Investigations. Hover over the bars to see the rating.
 - Click the link under Block First to see the affected threats and jump to the link in the graph and its evidence. Back restores your previous view.
