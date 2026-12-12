@@ -1,11 +1,26 @@
 import HubLink
 import NoodleCore
 import NoodleRuntimeSettings
+import SwiftUI
 import XCTest
 
 /// Noodle's sidebar order in Pion: pins on top in the order pinned and kept across launches, an Unread section
 /// when chosen, and the rest newest message first, with Investigations still by severity.
 @MainActor final class SidebarTests: XCTestCase {
+    func testSharedSeverityBarsShowTheLevelAndNameTheMeasure() {
+        let high = SeverityGlyph(severity: .high)
+        XCTAssertEqual(high.barColor, .orange)
+        XCTAssertEqual(high.label, "High severity")
+        let risk = SeverityGlyph(severity: .high, measure: "risk")
+        XCTAssertEqual(risk.label, "High risk")
+        XCTAssertEqual(risk.barColor, high.barColor)
+        XCTAssertEqual(SeverityGlyph(severity: .critical).barColor, .red)
+        XCTAssertEqual(SeverityGlyph(severity: .medium).barColor, Color.primary.opacity(0.75))
+        XCTAssertEqual(SeverityGlyph(severity: .low).barColor, Color.primary.opacity(0.75))
+        XCTAssertEqual(SeverityGlyph(severity: .high, closed: true).barColor, Color.secondary.opacity(0.6))
+        XCTAssertEqual(SeverityGlyph(severity: nil).label, "Severity unassessed")
+    }
+
     func testSwitchingBetweenToolAndConversationRows() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("PionSidebar-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }

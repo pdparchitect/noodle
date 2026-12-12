@@ -127,6 +127,8 @@ files, and the microphone (⌘⇧D) turns what you say into text to read over be
 ## Features
 
 - **Investigations** with a lead agent, a team, a severity and a status you control.
+  Hover over the bars in Investigations and Assets to see severity, or in Threats to see risk.
+  For open items, three orange bars mean High and four red bars mean Critical.
 - **A case record** beside each one: findings with the evidence they cite, evidence with the
   query that produced it, the entities involved, and the links between them: how one asset can
   reach another, and the controls that stop it.

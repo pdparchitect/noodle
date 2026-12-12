@@ -40,7 +40,11 @@ and ratings across open and closed Investigations. These summaries are
 read-only. An agent needs to belong to an Investigation to read its messages,
 findings and supporting evidence or to change its case record.
 
-The bars show **risk**. The target shows **impact**, the harm that someone
+Hover over the bars in Threats to see **risk**. Open threats show one neutral
+bar for Low, two for Medium, three orange bars for High and four red bars
+for Critical. In Assets and Investigations, the bars show **severity**.
+
+The target shows **impact**, the harm that someone
 could cause with the access shown. A route through a service can continue
 only when the access granted matches the next step’s requirement exactly.
 For example, ordinary use of a service cannot satisfy a step that requires

@@ -212,7 +212,7 @@ private struct ThreatRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            SeverityGlyph(severity: threat.risk, closed: !threat.isOpen)
+            SeverityGlyph(severity: threat.risk, closed: !threat.isOpen, measure: "risk")
             VStack(alignment: .leading, spacing: 1) {
                 Text("\(threat.entry.displayName) → \(threat.target.displayName)").lineLimit(2)
                     .foregroundStyle(threat.isOpen ? .primary : .secondary)
