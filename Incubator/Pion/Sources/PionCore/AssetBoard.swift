@@ -179,14 +179,17 @@ public struct AssetBoard: Equatable, Sendable {
     }
 }
 
-/// Which entities of which cases are one asset: those of the same kind and name, its case ignored, and those sharing an
-/// identifier, whatever their names and kinds, and so on through each. Assets and the threat model both ask it, so they
-/// always agree.
+/// Assets and Threats group entities by kind and name or by a shared identifying value across Investigations.
 public struct AssetIdentity: Sendable {
     private let keys: [UUID: [String: String]]
 
     /// How an entity is known without identifiers, such as service:github.
     public static func key(_ kind: CaseRecord.Entity.Kind, _ name: String) -> String { kind.rawValue + ":" + name.lowercased() }
+
+    /// A load balancer or CDN can put unrelated services on one address. Keep the observation on each asset.
+    static func identifiesAsset(_ value: String) -> Bool {
+        (try? ServiceInput.ip(value)) == nil
+    }
 
     public init(_ cases: [(Investigation, CaseRecord)]) {
         // Names and identifiers joined into groups, each group an asset, keyed by the first of its names in order.
@@ -204,7 +207,7 @@ public struct AssetIdentity: Sendable {
             for entity in record.activeEntities {
                 let name = Self.key(entity.kind, entity.name)
                 if parent[name] == nil { parent[name] = name }
-                for identifier in entity.identifiers {
+                for identifier in entity.identifiers where Self.identifiesAsset(identifier) {
                     // A character no name key starts with keeps identifiers from meeting names, and sorts them after.
                     let node = "~" + identifier.lowercased()
                     if parent[node] == nil { parent[node] = node }

@@ -43,8 +43,7 @@ public struct CaseRecord: Codable, Equatable, Sendable {
         public var kind: Kind
         public var name: String
         public var detail: String?
-        /// What names it exactly, such as an account ID, ARN, email address, hostname or repository: entities sharing one
-        /// are one asset across Investigations, whatever their names.
+        /// Identifiers and observed addresses. AssetIdentity decides which values join records across Investigations.
         public var identifiers: [String]
         public var firstSeen: Date
         public var lastSeen: Date

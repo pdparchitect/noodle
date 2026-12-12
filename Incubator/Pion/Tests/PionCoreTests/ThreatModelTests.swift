@@ -203,6 +203,28 @@ final class ThreatModelTests: XCTestCase {
         XCTAssertNotNil(model.nodes["service:github"]?.entry)
     }
 
+    func testSharedAddressesDoNotJoinServicesOrCreateThreats() throws {
+        for ip in ["192.0.2.10", "2001:db8::10"] {
+            var first = CaseRecord(), second = CaseRecord()
+            let entry = first.record(entity: .service, name: "Form", detail: nil, by: agent, at: now)
+            let api = first.record(entity: .host, name: "API", detail: nil, identifiers: ["api.example", ip], by: agent, at: now)
+            try first.record(mark: entry.id, entryPoint: true, exposure: .anyone, target: nil, why: "Public", by: agent, at: now)
+            try first.record(link: entry.id, to: api.id, how: "Submits orders", evidence: [], by: agent, at: now)
+
+            let orders = second.record(entity: .service, name: "Orders", detail: nil, identifiers: ["API.example"], by: agent, at: now)
+            let payroll = second.record(entity: .service, name: "Payroll", detail: nil, identifiers: ["payroll.example", ip], by: agent, at: now)
+            try second.record(mark: orders.id, entryPoint: nil, exposure: nil, target: .medium, why: "Order delays", by: agent, at: day(-1))
+            try second.record(mark: payroll.id, entryPoint: nil, exposure: nil, target: .critical, why: "Salary records", by: agent, at: now)
+
+            let cases = [(investigation(1), first), (investigation(2), second)]
+            let assets = AssetBoard.assets(from: cases)
+            XCTAssertEqual(assets.count, 3)
+            XCTAssertEqual(assets.filter { $0.identifiers.contains(ip) }.count, 2, "Keep both observations")
+            let model = ThreatModel(cases: cases)
+            XCTAssertEqual(model.threats.map(\.impact), [.medium], "Only the matching hostname connects to the form")
+        }
+    }
+
     /// Links and marks recorded under different names for one asset meet when its entities share an identifier.
     func testAnIdentifierJoinsLinksAndMarksRecordedUnderDifferentNames() throws {
         var first = CaseRecord(), second = CaseRecord()

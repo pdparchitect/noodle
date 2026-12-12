@@ -120,8 +120,11 @@ final class CaseToolBrokerTests: XCTestCase {
         let workspace = repository.directory(for: member), id = investigation.id.uuidString
 
         _ = try await call("entity", ["conversation": id, "kind": "service", "name": "GitHub", "identifiers": ["github.com/kestrel"]], as: workspace)
-        _ = try await call("entity", ["conversation": id, "kind": "service", "name": "Google Kubernetes Engine (GKE)"], as: workspace)
-        let near = try await call("entity", ["conversation": id, "kind": "service", "name": "GKE"], as: workspace)
+        _ = try await call("entity", ["conversation": id, "kind": "service", "name": "Google Kubernetes Engine (GKE)",
+                                      "identifiers": ["192.0.2.10"]], as: workspace)
+        // A shared address cannot bypass the check for similar names.
+        let near = try await call("entity", ["conversation": id, "kind": "service", "name": "GKE",
+                                             "identifiers": ["192.0.2.10"]], as: workspace)
         XCTAssertTrue(near.contains("Google Kubernetes Engine (GKE)"), near)
         XCTAssertEqual(store.caseRecord(investigation.id).activeEntities.count, 2, "pointed at the asset, not recorded beside it")
         _ = try await call("entity", ["conversation": id, "kind": "service", "name": "GKE", "distinct": true], as: workspace)

@@ -133,7 +133,8 @@ files, and the microphone (⌘⇧D) turns what you say into text to read over be
 - **An Audit Log** of every change to the case, only ever added to.
 - **Assets** in **Window → Assets**: every host, identity and service the investigations recorded,
   across all of them, ranked by the severity of the open investigations they are in, with the
-  findings and evidence that name each one. Filter by kind, severity and when they were last seen.
+  findings and evidence that name each one. Services that share only an IP address stay separate.
+  Filter by kind, severity and when they were last seen.
 - **Threats** in **Window → Threats**: every way an attacker could get from where they start to
   what you cannot afford to lose, worked out from the links all investigations recorded, open
   until a control blocks every way, with a graph of the assets on the way and each step's evidence.

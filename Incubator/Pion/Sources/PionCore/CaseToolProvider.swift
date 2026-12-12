@@ -15,7 +15,7 @@ public struct CaseToolProvider: ToolProvider {
 
         Every result also carries its data as JSON in structuredContent, such as the new item's id, for scripts that chain calls with tool --run. Record as you work, not at the end. entity records a host, identity, service or indicator by its exact name. remove asks the champion to remove an entity recorded in error or superseded. evidence records what you collected, with the source and the query or method, and returns an ID such as V-3. finding records a claim and cites those evidence IDs with a confidence; a finding without evidence is refused.
 
-        Give an entity its identifiers whenever you know them: an account ID, ARN, email address, hostname, IP address, repository or project ID, anything that names it exactly and nothing else, never a word such as production. Entities sharing an identifier are one asset in Assets and the threat model, whatever each Investigation called them.
+        Give an entity identifiers that name it uniquely, such as an account ID, ARN, email address, hostname, repository or project ID. Assets and Threats join records sharing one across Investigations. Pion keeps IP addresses for reference only. Services behind a load balancer or CDN can share an address. Never infer a link or common identity from that alone.
 
         The threat model is built from links. link records that one entity of this case can reach or act on another, such as a GitHub repository that deploys to a cluster, by their IDs, with how, and with the evidence IDs that show it works; without evidence it counts as assumed. To build on a link another Investigation recorded, record the same two entities here under the exact names Assets has, then the link; how may then be left out. One link joins two assets: when one reaches another in two separate ways, record what is between them as an entity. control records what stops a link being used, such as enforced 2-step verification or required reviews, on a link's ID with the evidence that it is in place; it is held for the champion's approval, and once approved it blocks the link until newer evidence shows the link working again. To show a control no longer holds, record the evidence and link the same two entities again citing it. Record a link the moment you establish it, not only in a finding.
 
@@ -79,7 +79,7 @@ public struct CaseToolProvider: ToolProvider {
                 "kind": ["type": "string", "enum": CaseRecord.Entity.Kind.allCases.map(\.rawValue), "description": "What it is."],
                 "name": string("Its exact name, such as LT-0423, d.price@example.com or 203.0.113.48."),
                 "detail": string("What it is or why it matters, in one line."),
-                "identifiers": list("What names it exactly and nothing else: an account ID, ARN, email address, hostname, IP address, repository or project ID. Repeat --identifiers for each. Entities sharing one are one asset in every Investigation."),
+                "identifiers": list("Give a unique account ID, ARN, email address, hostname, repository or project ID. Repeat --identifiers for each. IP addresses are kept for reference only and never join assets."),
                 "distinct": ["type": "boolean", "description": "True when it is a different asset from the one Assets already has under a close name."],
             ], required: ["kind", "name"]),
             tool("remove", "Remove an entity recorded in error or superseded, by its ID such as E-8, or a link that turned out not to exist, by its ID such as L-2. Held for the champion's approval; the audit log keeps it.", [
@@ -177,9 +177,8 @@ public struct CaseToolProvider: ToolProvider {
             let entityName = try required("name")
             let detail = text("detail"), identifiers = strings("identifiers")
             let assets = AssetBoard.assets(from: store.investigations().map { ($0, store.caseRecord($0.id)) })
-            // An identifier Assets has already joins it to that asset, whatever its name. Without one, a name close to an
-            // asset Assets has is most likely that one, whose name links must share to join up.
-            let known = assets.contains { asset in asset.identifiers.contains { have in identifiers.contains { $0.caseInsensitiveCompare(have) == .orderedSame } } }
+            let matching = identifiers.filter(AssetIdentity.identifiesAsset)
+            let known = assets.contains { asset in asset.identifiers.contains { have in matching.contains { $0.caseInsensitiveCompare(have) == .orderedSame } } }
             if !known, input["distinct"] as? Bool != true,
                let asset = ThreatModel.similarAsset(kind: kind, name: entityName, in: assets) {
                 return try Self.result("""

@@ -31,6 +31,7 @@ with the evidence that it works, or as assumed until there is some.
 Agents also record what identifies an asset exactly, such as an account ID, an
 email address, a hostname or a repository. Entities that share an identifier
 are one asset in Assets and Threats, whatever each Investigation called them.
+IP addresses are kept for reference only. Services sharing an address stay separate.
 
 Agents also mark which assets are **entry points**, where an attacker could
 start, such as a staff account, a laptop or a pull request anyone can open,
