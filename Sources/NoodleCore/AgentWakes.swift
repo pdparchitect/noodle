@@ -22,6 +22,11 @@ public struct AgentWake: Codable, Hashable, Sendable {
 }
 
 extension AgentWake {
+    public static func toolSkillsUpdatedNote(_ names: [String]) -> String {
+        let files = (["AGENTS.md"] + names.map { ".agents/skills/\($0)/SKILL.md" }).joined(separator: ", ")
+        return "Your available tools or their instructions changed. Reread \(files) now. Follow the current instructions and stop using any removed tools. Continue any unfinished work. If nothing else needs doing, finish silently."
+    }
+
     /// Left for a bot when it is made, so it greets the person before they write.
     public static func introductionNote(in conversationID: UUID) -> String {
         "You were just made. Introduce yourself in conversation \(conversationID): in a few sentences, say who you are, what you are best at and how you can help."

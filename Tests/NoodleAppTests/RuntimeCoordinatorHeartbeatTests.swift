@@ -327,6 +327,33 @@ import XCTest
         XCTAssertEqual(try f.repository.listWakes(agentID: agent.id).due, [kept])
     }
 
+    func testToolChangesRefreshTheIndexAndLeaveOneReminderForABusyBot() async throws {
+        let f = try fixture(), agent = try f.agent(), process = try f.start(agent)
+        let workspace = f.repository.directory(for: agent)
+        let broker = ToolBridgeBroker(registry: ToolProviderRegistry()) { _ in .none }
+        f.runtime.observeToolSkills(of: broker, repository: f.repository) { $0 == agent.id ? agent : nil }
+        let skills = ["case", "vision"]
+        ToolProviderSkills.synchronize(workspace: workspace, providers: skills.map {
+            (ToolProviderManifest(id: $0, title: $0, summary: "Fixture."), [])
+        })
+        broker.onSkillsChanged?(agent.id, skills)
+        try await f.clock.waitUntil { (try? f.repository.readWakeSchedule(agentID: agent.id).hasUnread) == true }
+        await f.runtime.settleWakes()
+        let index = try String(contentsOf: workspace.appendingPathComponent("AGENTS.md"), encoding: .utf8)
+        let notes = try f.repository.listWakes(agentID: agent.id).due.map(\.note)
+        XCTAssertEqual(notes.count, 1)
+        let note = try XCTUnwrap(notes.first)
+        for skill in skills {
+            let path = ".agents/skills/\(skill)/SKILL.md"
+            XCTAssertTrue(index.contains(path))
+            XCTAssertTrue(note.contains(path))
+        }
+        XCTAssertEqual(process.wakes, 0)
+        process.canReceiveHeartbeat = true
+        f.runtime.checkWakes(repository: f.repository)
+        XCTAssertEqual(process.wakes, 1)
+    }
+
     func testANoteFromNoodleWakesTheBotOnceItIsFree() async throws {
         let f = try fixture(), agent = try f.agent(), process = try f.start(agent)
         process.canReceiveHeartbeat = false

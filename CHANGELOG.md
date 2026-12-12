@@ -19,6 +19,10 @@ All notable changes to Noodle are documented here, following
 - In a group with a lead, a bot named by its full name without the @, as picking it after typing @ writes it, hears your message with the lead too, and the other bots now wait five seconds rather than three.
 - A bot running in Claude Code adds no Claude attribution to its commits or pull requests: no Co-Authored-By line, pull request text or session link.
 
+### Fixed
+
+- Bots get a reminder to reread changed tool instructions even when the skill description stays the same.
+
 ## [0.106.0] - 2026-12-10
 
 ### Added

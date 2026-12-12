@@ -83,9 +83,48 @@ final class ToolProviderSkillsTests: XCTestCase {
         XCTAssertNotNil(skill("late"))
     }
 
+    func testChangedGuidanceAndToolOptionsWithIdenticalHeadersEachNotifyOnce() async throws {
+        let agent = UUID(), changes = Counter()
+        let fixture = Fixture(manifest: vision)
+        let tools = try ToolDescriptor.list(mcp: try await fixture.tools(context: .init(agentID: agent, workspace: workspace)))
+        let previous = ToolProviderManifest(id: vision.id, title: vision.title, summary: vision.summary, instructions: "Earlier guidance.")
+        let unchanged = ToolProviderManifest(id: "other", title: "Other", summary: "Another tool.")
+        ToolProviderSkills.synchronize(workspace: workspace, providers: [(previous, tools), (unchanged, tools)])
+        let header = ToolProviderSkills.instructions(workspace: workspace)
+        broker.onSkillsChanged = { id, names in
+            XCTAssertEqual(id, agent)
+            XCTAssertEqual(names, ["vision"])
+            XCTAssertTrue(AgentWake.toolSkillsUpdatedNote(names).contains(".agents/skills/vision/SKILL.md"))
+            changes.increment()
+        }
+        try registry.register(fixture)
+        try registry.register(Fixture(manifest: unchanged))
+        try broker.start(agents: [ToolBridgeAgent(id: agent, workspace: workspace)])
+        await broker.synchronizeSkills().value
+        XCTAssertEqual(ToolProviderSkills.instructions(workspace: workspace), header)
+        XCTAssertTrue(try XCTUnwrap(skill("vision")).contains(vision.instructions))
+        XCTAssertEqual(changes.value, 1, "Revising provider guidance must reach an existing session.")
+
+        let oldSchema = try XCTUnwrap(skill("vision")).replacingOccurrences(of: "Image file.", with: "Earlier option.")
+        try oldSchema.write(to: workspace.appendingPathComponent(".agents/skills/vision/SKILL.md"), atomically: true, encoding: .utf8)
+        await broker.synchronizeSkills().value
+        XCTAssertEqual(changes.value, 2, "Tool option changes below the description count too.")
+        await broker.synchronizeSkills().value
+        XCTAssertEqual(changes.value, 2, "An identical rewrite must stay quiet.")
+
+        broker.onSkillsChanged = { _, names in
+            XCTAssertTrue(names.isEmpty, "A removed skill must not be listed for rereading.")
+            XCTAssertTrue(AgentWake.toolSkillsUpdatedNote(names).contains("AGENTS.md"))
+            changes.increment()
+        }
+        registry.unregister("vision")
+        await broker.synchronizeSkills().value
+        XCTAssertEqual(changes.value, 3, "Removal still changes the agent's tool index.")
+    }
+
     func testTheAppHearsWhenABotsGeneratedSkillsChangeAndOnlyThen() throws {
         let changes = Counter(), agent = UUID()
-        broker.onSkillsChanged = { id in if id == agent { changes.increment() } }
+        broker.onSkillsChanged = { id, _ in if id == agent { changes.increment() } }
         try registry.register(Fixture(manifest: vision))
         try broker.start(agents: [ToolBridgeAgent(id: agent, workspace: workspace)])
         wait("The first skill is a change.") { changes.value == 1 }

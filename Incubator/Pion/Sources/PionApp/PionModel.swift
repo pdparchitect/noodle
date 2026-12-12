@@ -312,14 +312,9 @@ import UniformTypeIdentifiers
             let broker = ToolBridgeBroker(registry: tools, host: host) {
                 assignments.assignments(for: $0)
             }
-            broker.onSkillsChanged = { [weak self] id in
-                Task { @MainActor in
-                    guard let self, let agent = self.agents.first(where: { $0.id == id }) else { return }
-                    _ = try? self.repository.synchronizeAgentWorkspace(agent)
-                    if self.running && !self.isScripted {
-                        self.runtime.wake(id, note: AgentWake.skillsUpdatedNote, repository: self.repository)
-                    }
-                }
+            runtime.observeToolSkills(of: broker, repository: repository) { [weak self] id in
+                guard let self, self.running, !self.isScripted else { return nil }
+                return self.agents.first { $0.id == id }
             }
             toolBroker = broker
         }

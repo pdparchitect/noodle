@@ -13,6 +13,7 @@
 
 ### Fixed
 
+- Agents get a reminder naming the updated tool skills to reread, even when their descriptions stay the same.
 - An evidence item's chevron stays beside its title when you open it, rather than sliding down the item.
 
 ## [0.14.0] - 2026-12-10

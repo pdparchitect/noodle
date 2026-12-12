@@ -380,11 +380,8 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
             }, approvalsChanged: { [weak self] id in Task { @MainActor in self?.approvalsChanged(of: id) } }) { assignments.assignments(for: $0) }
             let broker = ToolBridgeBroker(registry: connections.tools, host: host) { assignments.assignments(for: $0) }
             // A bot's AGENTS.md lists its tool skills once they are written.
-            broker.onSkillsChanged = { [weak self] id in
-                Task { @MainActor in
-                    guard let self, let agent = try? self.repository.loadAgents().first(where: { $0.id == id }) else { return }
-                    try? self.repository.synchronizeAgentWorkspace(agent)
-                }
+            runtime.observeToolSkills(of: broker, repository: repository) { [weak self] id in
+                try? self?.repository.loadAgents().first { $0.id == id }
             }
             toolBroker = broker
         }
