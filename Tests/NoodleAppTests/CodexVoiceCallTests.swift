@@ -190,9 +190,12 @@ import XCTest
         try await ready(f, wire, p)
         try await call(f, wire, p)
         realtime(wire, "error", ["message": "{\n  \"error\": {\n    \"message\": \"Invalid SDP offer.\",\n    \"code\": \"invalid_offer\"\n  }\n}"])
-        await f.drain()
+        // The error reaches the process through tasks on the main actor, which a busy machine can leave queued past a
+        // fixed number of yields: the next call would then find this one still open. Wait for it to end instead.
+        try await f.wait { self.events.count == 1 }
         try await call(f, wire, p)
         realtime(wire, "error", ["message": "realtime voice `marin` is not supported for v3"])
+        try await f.wait { self.events.count == 2 }
         await f.drain()
         XCTAssertEqual(events, [.ended("Invalid SDP offer."), .ended("realtime voice `marin` is not supported for v3")])
     }
@@ -205,6 +208,7 @@ import XCTest
         }
         try await f.wait { wire.count("thread/realtime/start") > 0 }
         try wire.reply("thread/realtime/start", error: ["code": -32600, "message": "Invalid SDP offer."])
+        try await f.wait { !self.events.isEmpty }
         await f.drain()
         XCTAssertEqual(events, [.ended("Invalid SDP offer.")])
         XCTAssertEqual(p.snapshot.phase, .ready)
