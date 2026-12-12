@@ -47,12 +47,20 @@ final class TranscriptArrivalsTests: XCTestCase {
         let copy = BotConversation(displayName: "Team", kind: .group, participantIDs: [bot], createdAt: madeHere)
         let history = ChatMessage(conversationID: copy.id, author: .agent(bot), body: "Last month.",
                                   createdAt: madeHere.addingTimeInterval(-86_400), delivery: .delivered)
-        let sameSecond = ChatMessage(conversationID: copy.id, author: .agent(bot), body: "As it was copied.",
-                                     createdAt: madeHere, delivery: .delivered)
         let reply = ChatMessage(conversationID: copy.id, author: .agent(bot), body: "Just now.",
                                 createdAt: madeHere.addingTimeInterval(5), delivery: .delivered)
 
-        let arrivals = TranscriptArrivals(before: [], after: [history, sameSecond, reply], conversations: [copy])
+        let arrivals = TranscriptArrivals(before: [], after: [history, reply], conversations: [copy])
         XCTAssertEqual(arrivals.messages.map(\.body), ["Just now."])
+    }
+
+    /// Times are kept to the whole second, so a reply in the second its conversation was made reads back as made then.
+    func testAReplyInTheSecondItsConversationWasMadeArrives() {
+        let bot = UUID(), madeHere = Date(timeIntervalSince1970: 1_000_000)
+        let group = BotConversation(displayName: "Team", kind: .group, participantIDs: [bot], createdAt: madeHere)
+        let reply = ChatMessage(conversationID: group.id, author: .agent(bot), body: "Hello.", createdAt: madeHere,
+                                delivery: .delivered)
+
+        XCTAssertEqual(TranscriptArrivals(before: [], after: [reply], conversations: [group]).messages.map(\.body), ["Hello."])
     }
 }
