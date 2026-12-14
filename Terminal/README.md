@@ -125,6 +125,8 @@ Bots and groups:
   can talk to it. In these lists, Space checks and unchecks, and Return saves.
 - `/session` starts a bot on a fresh context, `/organize` asks it to tidy its workspace and
   memory, and `/kick` starts it again when it's stuck.
+- `/activity` lists what one of your bots is doing on its Hub, newest first, as it happens.
+  Return copies a line.
 
 Hubs: `/join`, `/hub`, `/pair` to invite another of your devices, and `/user` to manage
 the people on your Hub if you're its admin. `/quit` leaves Noodle Terminal.

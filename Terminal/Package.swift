@@ -18,5 +18,5 @@ let package = Package(name: "NoodleTerminal", platforms: [.macOS("26.0")],
             swiftSettings: hooks),
         .testTarget(name: "TerminalCoreTests", dependencies: ["TerminalCore", .product(name: "HubClient", package: "HubLink"),
                                                              .product(name: "HubLink", package: "HubLink")]),
-        .testTarget(name: "TerminalScreenTests", dependencies: ["TerminalScreen"])
+        .testTarget(name: "TerminalScreenTests", dependencies: ["TerminalScreen", .product(name: "HubLink", package: "HubLink")])
     ], swiftLanguageModes: [.v6])
