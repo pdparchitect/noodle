@@ -18,6 +18,7 @@ struct MainWindow: View {
     @Environment(\.openWindow) private var openWindow
     /// The browsers there when New Browser opened, so the one it made is shown after.
     @State private var browsersBeforeCreating: Set<UUID> = []
+    @State private var threatsContainerSize = CGSize(width: 1000, height: 760)
 
     var body: some View {
         Group {
@@ -96,7 +97,7 @@ struct MainWindow: View {
                 .id(tool.id)
             } else if let conversation = model.conversation(model.selection) {
                 // Kept while the selection changes, as Noodle's is: only the transcript is replaced.
-                ConversationView(model: model, window: window, conversation: conversation)
+                ConversationView(model: model, window: window, conversation: conversation, presentsThreatsSheet: false)
             } else if model.agents.isEmpty {
                 ContentUnavailableView {
                     Label("No Agents", systemImage: "person.2")
@@ -112,6 +113,10 @@ struct MainWindow: View {
                 ContentUnavailableView("No Conversation Selected", systemImage: "shield.lefthalf.filled")
             }
         }
+        .onGeometryChange(for: CGSize.self, of: \.size) { threatsContainerSize = $0 }
+        // A native sheet makes the whole window, its toolbar included, modal.
+        .modifier(InvestigationThreatsSheet(model: model, window: window, investigation: model.investigation(model.selection),
+                                            containerSize: threatsContainerSize))
         // As in Noodle: the toolbar draws no band of its own over the content beneath it.
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .modifier(ConversationSheets(model: model, window: window, selection: $model.selection))

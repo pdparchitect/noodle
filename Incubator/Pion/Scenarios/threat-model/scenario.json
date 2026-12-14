@@ -1,7 +1,7 @@
 {
   "version": 1,
   "title": "A threat model across Investigations",
-  "summary": "Six Investigations record how a company's assets reach one another, by name and identifier, which are entry points, how exposed each is, and which are targets. Three record controls that block a way in, a later one shows a control not to hold, and one says GitHub is no longer an entry point. Window › Threats ranks the open ways by exposure and impact.",
+  "summary": "Six Investigations record how a company's assets reach one another, by name and identifier, which are entry points, how exposed each is, and which are targets. Three record controls that block a way in, a later one shows a control not to hold, and one says the code host is no longer an entry point. Window › Threats ranks the open ways by exposure and impact.",
   "clock": "16:20",
   "champion": "Avery Lin",
   "settings": {
@@ -76,12 +76,12 @@
         {
           "at": "-20d 10:05",
           "from": "ines",
-          "text": "Workspace is the identity provider for GitHub, Google Cloud and Slack through SAML. Vercel and Stripe use **Sign in with Google**; I could not read their settings, so those two are assumed."
+          "text": "The staff directory is the identity provider for the code host, the cloud platform and team chat through SAML. The preview host and payments use **directory sign-in**; I could not read their settings, so those two are assumed."
         },
         {
           "at": "-20d 10:20",
           "from": "margot",
-          "text": "Recorded as links. Whoever holds a staff Google account holds all of these."
+          "text": "Recorded as links. Whoever holds a staff account holds all of these."
         }
       ],
       "investigation": {
@@ -91,21 +91,21 @@
         "severity": "medium",
         "status": "closed",
         "outcome": "resolved",
-        "closingNote": "Inventory recorded; Vercel and Stripe sign-in still unverified.",
+        "closingNote": "Inventory recorded; Preview host and payments sign-in still unverified.",
         "opened": "-20d 09:10",
         "lead": "margot",
         "case": {
           "entities": [
             {
               "kind": "identity",
-              "name": "Staff Google account",
+              "name": "Staff account",
               "detail": "Any @kestrel.example account",
               "at": "-20d 09:30",
               "by": "ines"
             },
             {
               "kind": "service",
-              "name": "Google Workspace",
+              "name": "Staff directory",
               "detail": "Identity provider",
               "at": "-20d 09:30",
               "by": "ines",
@@ -115,17 +115,17 @@
             },
             {
               "kind": "service",
-              "name": "GitHub",
+              "name": "Code host",
               "detail": "kestrel org, SAML",
               "at": "-20d 09:40",
               "by": "ines",
               "identifiers": [
-                "github.com/kestrel"
+                "git.kestrel.example/kestrel"
               ]
             },
             {
               "kind": "service",
-              "name": "Google Cloud",
+              "name": "Cloud platform",
               "detail": "Organisation kestrel.example",
               "at": "-20d 09:40",
               "by": "ines",
@@ -135,14 +135,14 @@
             },
             {
               "kind": "service",
-              "name": "Slack",
+              "name": "Team chat",
               "detail": "Workspace kestrel",
               "at": "-20d 09:45",
               "by": "ines"
             },
             {
               "kind": "service",
-              "name": "Vercel",
+              "name": "Preview host",
               "detail": "Team kestrel",
               "at": "-20d 09:50",
               "by": "ines",
@@ -152,7 +152,7 @@
             },
             {
               "kind": "service",
-              "name": "Stripe",
+              "name": "Payments",
               "detail": "Live account",
               "at": "-20d 09:50",
               "by": "ines",
@@ -163,21 +163,21 @@
           ],
           "evidence": [
             {
-              "source": "Google Admin",
+              "source": "Directory admin",
               "method": "Security › SSO apps",
-              "result": "SAML apps: GitHub Enterprise, Google Cloud, Slack.",
+              "result": "SAML apps: code host, cloud platform, team chat.",
               "at": "-20d 09:35",
               "by": "ines"
             },
             {
-              "source": "GitHub",
+              "source": "Code host",
               "method": "org settings › authentication security",
-              "result": "SAML SSO required, IdP accounts.google.com.",
+              "result": "SAML SSO required, the staff directory as identity provider.",
               "at": "-20d 09:42",
               "by": "ines"
             },
             {
-              "source": "Google Admin",
+              "source": "Directory admin",
               "method": "Users › all",
               "result": "212 accounts; 2-step verification optional.",
               "at": "-20d 09:55",
@@ -186,8 +186,8 @@
           ],
           "links": [
             {
-              "from": "Staff Google account",
-              "to": "Google Workspace",
+              "from": "Staff account",
+              "to": "Staff directory",
               "requires": "use",
               "grants": "use",
               "how": "Signs in with a password and optional 2-step verification",
@@ -200,8 +200,8 @@
               "by": "ines"
             },
             {
-              "from": "Google Workspace",
-              "to": "GitHub",
+              "from": "Staff directory",
+              "to": "Code host",
               "requires": "use",
               "grants": "use",
               "how": "SAML single sign-on to the kestrel org",
@@ -215,8 +215,8 @@
               "by": "ines"
             },
             {
-              "from": "Google Workspace",
-              "to": "Google Cloud",
+              "from": "Staff directory",
+              "to": "Cloud platform",
               "requires": "use",
               "grants": "use",
               "how": "Cloud identities are Workspace accounts",
@@ -229,8 +229,8 @@
               "by": "ines"
             },
             {
-              "from": "Google Workspace",
-              "to": "Slack",
+              "from": "Staff directory",
+              "to": "Team chat",
               "requires": "use",
               "grants": "use",
               "how": "SAML single sign-on",
@@ -243,11 +243,11 @@
               "by": "ines"
             },
             {
-              "from": "Google Workspace",
-              "to": "Vercel",
+              "from": "Staff directory",
+              "to": "Preview host",
               "requires": "use",
               "grants": "use",
-              "how": "Sign in with Google",
+              "how": "Directory sign-in",
               "confidence": "assumed",
               "likelihood": "possible",
               "assumptions": "Sign-in settings have not been checked.",
@@ -256,11 +256,11 @@
               "by": "ines"
             },
             {
-              "from": "Google Workspace",
-              "to": "Stripe",
+              "from": "Staff directory",
+              "to": "Payments",
               "requires": "use",
               "grants": "use",
-              "how": "Sign in with Google to the dashboard",
+              "how": "Directory sign-in to the dashboard",
               "confidence": "assumed",
               "likelihood": "possible",
               "assumptions": "Dashboard access has not been confirmed.",
@@ -271,15 +271,15 @@
           ],
           "findings": [
             {
-              "claim": "Workspace is the single identity for GitHub, Google Cloud and Slack, and 2-step verification is optional.",
+              "claim": "The staff directory is the single identity for the code host, the cloud platform and team chat, and 2-step verification is optional.",
               "evidence": [
                 "V-1",
                 "V-3"
               ],
               "confidence": "high",
               "entities": [
-                "Google Workspace",
-                "Staff Google account"
+                "Staff directory",
+                "Staff account"
               ],
               "at": "-20d 10:15",
               "by": "margot"
@@ -287,7 +287,7 @@
           ],
           "marks": [
             {
-              "entity": "Staff Google account",
+              "entity": "Staff account",
               "access": "use",
               "why": "Any of 212 staff accounts can be phished.",
               "at": "-20d 10:10",
@@ -296,7 +296,7 @@
               "exposure": "credentials"
             },
             {
-              "entity": "Stripe",
+              "entity": "Payments",
               "access": "use",
               "why": "Moves customer money and holds card data.",
               "at": "-20d 10:12",
@@ -325,12 +325,12 @@
         {
           "at": "-14d 12:10",
           "from": "theo",
-          "text": "Two ways. Atlantis runs `terraform apply` on a PR comment with a service account that is **Owner** on the production project. GitHub Actions deploys to GKE with a cluster-admin key. Vercel builds every PR, forks included."
+          "text": "Two ways. The infra runner applies infrastructure changes on a PR comment with a service account that is **Owner** on the production project. CI deploys to the cluster with a cluster-admin key. The preview host builds every PR, forks included."
         },
         {
           "at": "-14d 12:30",
           "from": "theo",
-          "text": "The GKE nodes run as the default compute account, which has Editor; I have not confirmed a pod can reach its token, so that one is assumed. Preview builds get the production environment variables, Stripe's key among them, as far as `vercel.json` says."
+          "text": "The cluster nodes run as the default compute account, which can edit the project; I have not confirmed a pod can reach its token, so that one is assumed. Preview builds get the production environment variables, the payments key among them, as far as the preview config says."
         },
         {
           "at": "-14d 12:45",
@@ -345,7 +345,7 @@
         "severity": "high",
         "status": "closed",
         "outcome": "resolved",
-        "closingNote": "Pipeline mapped; Atlantis and preview secrets handed to engineering.",
+        "closingNote": "Pipeline mapped; the infra runner and preview secrets handed to engineering.",
         "opened": "-14d 11:00",
         "lead": "margot",
         "case": {
@@ -359,27 +359,27 @@
             },
             {
               "kind": "service",
-              "name": "GitHub",
+              "name": "Code host",
               "detail": "kestrel/platform, kestrel/web",
               "at": "-14d 11:20",
               "by": "theo",
               "identifiers": [
-                "github.com/kestrel"
+                "git.kestrel.example/kestrel"
               ]
             },
             {
               "kind": "service",
-              "name": "Atlantis",
-              "detail": "atlantis.kestrel.example",
+              "name": "Infra runner",
+              "detail": "infra.kestrel.example",
               "at": "-14d 11:30",
               "by": "theo",
               "identifiers": [
-                "atlantis.kestrel.example"
+                "infra.kestrel.example"
               ]
             },
             {
               "kind": "service",
-              "name": "Google Cloud",
+              "name": "Cloud platform",
               "detail": "Project kestrel-prod",
               "at": "-14d 11:30",
               "by": "theo",
@@ -389,27 +389,27 @@
             },
             {
               "kind": "service",
-              "name": "GKE production cluster",
+              "name": "Production cluster",
               "detail": "prod-eu1",
               "at": "-14d 11:40",
               "by": "theo",
               "identifiers": [
-                "gke_kestrel-prod_europe-west1_prod-eu1"
+                "kestrel-prod/prod-eu1"
               ]
             },
             {
               "kind": "service",
-              "name": "Production Cloud SQL",
+              "name": "Production database",
               "detail": "orders, customers",
               "at": "-14d 11:45",
               "by": "theo",
               "identifiers": [
-                "kestrel-prod:europe-west1:orders"
+                "kestrel-prod/orders"
               ]
             },
             {
               "kind": "service",
-              "name": "BigQuery analytics",
+              "name": "Analytics warehouse",
               "detail": "Dataset analytics_prod",
               "at": "-14d 11:45",
               "by": "theo",
@@ -419,7 +419,7 @@
             },
             {
               "kind": "service",
-              "name": "Vercel",
+              "name": "Preview host",
               "detail": "kestrel-web project",
               "at": "-14d 11:50",
               "by": "theo",
@@ -429,7 +429,7 @@
             },
             {
               "kind": "service",
-              "name": "Stripe",
+              "name": "Payments",
               "detail": "Live account",
               "at": "-14d 11:55",
               "by": "theo",
@@ -440,42 +440,42 @@
           ],
           "evidence": [
             {
-              "source": "GitHub",
-              "method": "read .github/workflows/deploy.yml",
-              "result": "kubectl apply with GKE_ADMIN_KEY on push to main.",
+              "source": "Code host",
+              "method": "read ci/deploy.yml",
+              "result": "Deploys with CLUSTER_ADMIN_KEY on push to main.",
               "at": "-14d 11:35",
               "by": "theo"
             },
             {
-              "source": "Atlantis",
-              "method": "read atlantis.yaml and server flags",
-              "result": "apply_requirements: []; allow-fork-prs: true; runs as terraform@kestrel-prod (roles/owner).",
+              "source": "Infra runner",
+              "method": "read the runner's config and server flags",
+              "result": "No approval required; fork pull requests allowed; runs as deploy@kestrel-prod (owner).",
               "at": "-14d 11:40",
               "by": "theo"
             },
             {
-              "source": "Google Cloud",
+              "source": "Cloud platform",
               "method": "gcloud projects get-iam-policy kestrel-prod",
-              "result": "terraform@ Owner; Cloud SQL and BigQuery in the same project.",
+              "result": "deploy@ Owner; the database and warehouse in the same project.",
               "at": "-14d 11:50",
               "by": "theo"
             },
             {
-              "source": "Vercel",
+              "source": "Preview host",
               "method": "project settings › Git",
               "result": "Preview deployments for all branches and forks.",
               "at": "-14d 11:55",
               "by": "theo"
             },
             {
-              "source": "Kubernetes",
-              "method": "kubectl get secret orders-db -o yaml",
+              "source": "Cluster",
+              "method": "read the orders-db secret",
               "result": "Plain database password mounted into the orders service.",
               "at": "-14d 12:05",
               "by": "theo"
             },
             {
-              "source": "GitHub",
+              "source": "Code host",
               "method": "repository settings › visibility",
               "result": "kestrel/platform and kestrel/web are public; anyone may fork and open pull requests.",
               "at": "-14d 11:25",
@@ -485,7 +485,7 @@
           "links": [
             {
               "from": "Public pull request",
-              "to": "GitHub",
+              "to": "Code host",
               "requires": "use",
               "grants": "use",
               "how": "Anyone may open a pull request on a public repository",
@@ -498,11 +498,11 @@
               "by": "theo"
             },
             {
-              "from": "GitHub",
-              "to": "Atlantis",
+              "from": "Code host",
+              "to": "Infra runner",
               "requires": "use",
               "grants": "execute",
-              "how": "A pull request comment runs terraform apply",
+              "how": "A pull request comment applies infrastructure changes",
               "confidence": "inferred",
               "likelihood": "possible",
               "evidence": [
@@ -512,11 +512,11 @@
               "by": "theo"
             },
             {
-              "from": "Atlantis",
-              "to": "Google Cloud",
+              "from": "Infra runner",
+              "to": "Cloud platform",
               "requires": "execute",
               "grants": "admin",
-              "how": "Applies as terraform@, Owner on kestrel-prod",
+              "how": "Applies as deploy@, Owner on kestrel-prod",
               "confidence": "inferred",
               "likelihood": "likely",
               "evidence": [
@@ -527,8 +527,8 @@
               "by": "theo"
             },
             {
-              "from": "GitHub",
-              "to": "GKE production cluster",
+              "from": "Code host",
+              "to": "Production cluster",
               "requires": "write",
               "grants": "admin",
               "how": "Deploy workflow holds a cluster-admin key",
@@ -541,8 +541,8 @@
               "by": "theo"
             },
             {
-              "from": "GKE production cluster",
-              "to": "Production Cloud SQL",
+              "from": "Production cluster",
+              "to": "Production database",
               "requires": "admin",
               "grants": "read",
               "how": "The orders service has the database password",
@@ -555,8 +555,8 @@
               "by": "theo"
             },
             {
-              "from": "GKE production cluster",
-              "to": "Google Cloud",
+              "from": "Production cluster",
+              "to": "Cloud platform",
               "requires": "admin",
               "grants": "write",
               "how": "Nodes run as the default compute account with Editor",
@@ -568,8 +568,8 @@
               "by": "theo"
             },
             {
-              "from": "Google Cloud",
-              "to": "Production Cloud SQL",
+              "from": "Cloud platform",
+              "to": "Production database",
               "requires": "admin",
               "grants": "read",
               "how": "Owner and Editor can export any database",
@@ -582,8 +582,8 @@
               "by": "theo"
             },
             {
-              "from": "Google Cloud",
-              "to": "BigQuery analytics",
+              "from": "Cloud platform",
+              "to": "Analytics warehouse",
               "requires": "admin",
               "grants": "read",
               "how": "Owner and Editor read every dataset",
@@ -596,8 +596,8 @@
               "by": "theo"
             },
             {
-              "from": "GitHub",
-              "to": "Vercel",
+              "from": "Code host",
+              "to": "Preview host",
               "requires": "use",
               "grants": "execute",
               "how": "Every pull request builds a preview",
@@ -610,11 +610,11 @@
               "by": "theo"
             },
             {
-              "from": "Vercel",
-              "to": "Stripe",
+              "from": "Preview host",
+              "to": "Payments",
               "requires": "execute",
               "grants": "use",
-              "how": "Preview builds get the live Stripe secret key",
+              "how": "Preview builds get the live payments key",
               "confidence": "assumed",
               "likelihood": "unlikely",
               "assumptions": "The preview environment has not been checked.",
@@ -625,15 +625,15 @@
           ],
           "findings": [
             {
-              "claim": "A pull request reaches the production project through Atlantis without review, and Atlantis applies as Owner.",
+              "claim": "A pull request reaches the production project through the infra runner without review, and it applies as Owner.",
               "evidence": [
                 "V-2",
                 "V-3"
               ],
               "confidence": "high",
               "entities": [
-                "Atlantis",
-                "Google Cloud"
+                "Infra runner",
+                "Cloud platform"
               ],
               "at": "-14d 12:40",
               "by": "margot"
@@ -650,7 +650,7 @@
               "exposure": "anyone"
             },
             {
-              "entity": "GitHub",
+              "entity": "Code host",
               "access": "write",
               "why": "A leaked personal access token pushes straight to main.",
               "at": "-14d 12:21",
@@ -659,7 +659,7 @@
               "exposure": "credentials"
             },
             {
-              "entity": "Production Cloud SQL",
+              "entity": "Production database",
               "access": "read",
               "why": "Every customer's orders and personal data.",
               "at": "-14d 12:22",
@@ -667,7 +667,7 @@
               "target": "critical"
             },
             {
-              "entity": "BigQuery analytics",
+              "entity": "Analytics warehouse",
               "access": "read",
               "why": "A copy of customer data, pseudonymised.",
               "at": "-14d 12:23",
@@ -695,7 +695,7 @@
         {
           "at": "-10d 14:40",
           "from": "ines",
-          "text": "Enforced for the **All staff** organisational unit since 09:00; the 2SV report shows 212 of 212 enrolled. Recorded as a control on the sign-in link."
+          "text": "Enforced for the **All staff** organisational unit since 09:00; the 2-step verification report shows 212 of 212 enrolled. Recorded as a control on the sign-in link."
         }
       ],
       "investigation": {
@@ -712,14 +712,14 @@
           "entities": [
             {
               "kind": "identity",
-              "name": "Staff Google account",
+              "name": "Staff account",
               "detail": null,
               "at": "-10d 14:10",
               "by": "ines"
             },
             {
               "kind": "service",
-              "name": "Google Workspace",
+              "name": "Staff directory",
               "detail": null,
               "at": "-10d 14:10",
               "by": "ines",
@@ -730,15 +730,15 @@
           ],
           "evidence": [
             {
-              "source": "Google Admin",
+              "source": "Directory admin",
               "method": "Security › 2-step verification › All staff",
               "result": "Enforcement on, security keys only, from today 09:00.",
               "at": "-10d 14:20",
               "by": "ines"
             },
             {
-              "source": "Google Admin",
-              "method": "Reports › user accounts › 2SV enrolled",
+              "source": "Directory admin",
+              "method": "2-step verification enrolment report",
               "result": "212 of 212 enrolled.",
               "at": "-10d 14:25",
               "by": "ines"
@@ -746,8 +746,8 @@
           ],
           "links": [
             {
-              "from": "Staff Google account",
-              "to": "Google Workspace",
+              "from": "Staff account",
+              "to": "Staff directory",
               "requires": "use",
               "grants": "use",
               "how": "",
@@ -769,7 +769,7 @@
           ],
           "marks": [
             {
-              "entity": "Staff Google account",
+              "entity": "Staff account",
               "access": "use",
               "entry": true,
               "exposure": "credentials-and-mfa",
@@ -782,9 +782,9 @@
       }
     },
     {
-      "key": "atlantis",
+      "key": "infra-runner",
       "group": {
-        "name": "Atlantis lockdown",
+        "name": "Infra runner lockdown",
         "members": [
           "theo"
         ]
@@ -793,67 +793,67 @@
         {
           "at": "-6d 10:00",
           "from": "user",
-          "text": "Engineering changed Atlantis. @Silver Kite, check it holds."
+          "text": "Engineering changed the infra runner. @Silver Kite, check it holds."
         },
         {
           "at": "-6d 10:50",
           "from": "theo",
-          "text": "`apply_requirements: [approved, mergeable]`, fork pull requests off, and CODEOWNERS on `terraform/`. A test comment from a fork was refused. Recorded as a control; the cluster-admin key in the deploy workflow is unchanged."
+          "text": "Applies need an approved, mergeable pull request, fork pull requests are off, and the infrastructure folder has required owners. A test comment from a fork was refused. Recorded as a control; the cluster-admin key in the deploy workflow is unchanged."
         }
       ],
       "investigation": {
         "number": 49,
-        "title": "Atlantis lockdown",
-        "objective": "Verify Atlantis no longer applies unreviewed changes.",
+        "title": "Infra runner lockdown",
+        "objective": "Verify the infra runner no longer applies unreviewed changes.",
         "severity": "high",
         "status": "closed",
         "outcome": "resolved",
-        "closingNote": "Atlantis apply now needs an approved review.",
+        "closingNote": "Infra runner applies now need an approved review.",
         "opened": "-6d 10:00",
         "lead": "theo",
         "case": {
           "entities": [
             {
               "kind": "service",
-              "name": "GitHub",
+              "name": "Code host",
               "detail": null,
               "at": "-6d 10:10",
               "by": "theo",
               "identifiers": [
-                "github.com/kestrel"
+                "git.kestrel.example/kestrel"
               ]
             },
             {
               "kind": "service",
-              "name": "Atlantis",
+              "name": "Infra runner",
               "detail": null,
               "at": "-6d 10:10",
               "by": "theo",
               "identifiers": [
-                "atlantis.kestrel.example"
+                "infra.kestrel.example"
               ]
             }
           ],
           "evidence": [
             {
-              "source": "Atlantis",
+              "source": "Infra runner",
               "method": "read repos.yaml",
               "result": "apply_requirements: [approved, mergeable]; allow-fork-prs: false.",
               "at": "-6d 10:20",
               "by": "theo"
             },
             {
-              "source": "GitHub",
-              "method": "comment 'atlantis apply' on test PR #412 from a fork",
-              "result": "Atlantis: Apply Failed: Pull request must be approved.",
+              "source": "Code host",
+              "method": "comment 'apply' on test PR #412 from a fork",
+              "result": "Apply refused: the pull request must be approved.",
               "at": "-6d 10:35",
               "by": "theo"
             }
           ],
           "links": [
             {
-              "from": "GitHub",
-              "to": "Atlantis",
+              "from": "Code host",
+              "to": "Infra runner",
               "requires": "use",
               "grants": "execute",
               "how": "",
@@ -875,7 +875,7 @@
           ],
           "marks": [
             {
-              "entity": "GitHub",
+              "entity": "Code host",
               "access": "write",
               "why": "Personal access tokens are revoked and pushes need SSO.",
               "at": "-6d 10:48",
@@ -898,12 +898,12 @@
         {
           "at": "-4d 15:00",
           "from": "user",
-          "text": "@Silver Kite, do Vercel previews still see the live Stripe key?"
+          "text": "@Silver Kite, do previews still see the live payments key?"
         },
         {
           "at": "-4d 15:30",
           "from": "theo",
-          "text": "No. `STRIPE_SECRET_KEY` is now scoped to Production; previews get a test-mode key. Recorded as a control."
+          "text": "No. `PAYMENTS_SECRET_KEY` is now scoped to Production; previews get a test-mode key. Recorded as a control."
         }
       ],
       "investigation": {
@@ -913,14 +913,14 @@
         "severity": "medium",
         "status": "closed",
         "outcome": "resolved",
-        "closingNote": "Live Stripe key scoped to Production.",
+        "closingNote": "Live payments key scoped to Production.",
         "opened": "-4d 15:00",
         "lead": "theo",
         "case": {
           "entities": [
             {
               "kind": "service",
-              "name": "Vercel",
+              "name": "Preview host",
               "detail": null,
               "at": "-4d 15:05",
               "by": "theo",
@@ -930,8 +930,8 @@
             },
             {
               "kind": "service",
-              "name": "Stripe live account",
-              "detail": "sk_live key",
+              "name": "Payments live account",
+              "detail": "live key",
               "at": "-4d 15:05",
               "by": "theo",
               "identifiers": [
@@ -941,17 +941,17 @@
           ],
           "evidence": [
             {
-              "source": "Vercel",
-              "method": "vercel env ls",
-              "result": "STRIPE_SECRET_KEY: Production only (sk_live); Preview: sk_test.",
+              "source": "Preview host",
+              "method": "list environment variables",
+              "result": "PAYMENTS_SECRET_KEY: Production only (live); Preview: test.",
               "at": "-4d 15:20",
               "by": "theo"
             }
           ],
           "links": [
             {
-              "from": "Vercel",
-              "to": "Stripe live account",
+              "from": "Preview host",
+              "to": "Payments live account",
               "requires": "execute",
               "grants": "use",
               "how": "",
@@ -987,7 +987,7 @@
         {
           "at": "-2d 08:30",
           "from": "user",
-          "text": "A contractor's Google session was used from a VPS overnight. @Lunar Fox, lead it."
+          "text": "A contractor's sign-in session was used from a VPS overnight. @Lunar Fox, lead it."
         },
         {
           "at": "-2d 09:15",
@@ -997,12 +997,12 @@
         {
           "at": "-2d 09:40",
           "from": "ines",
-          "text": "The contractor is in the **Contractors** OU, which was left out of security-key enforcement. They signed in with a password only. So the 2SV control does not hold for everyone; I recorded the evidence on the sign-in link."
+          "text": "The contractor is in the **Contractors** group, which was left out of security-key enforcement. They signed in with a password only. So the 2-step verification control does not hold for everyone; I recorded the evidence on the sign-in link."
         },
         {
           "at": "-2d 10:10",
           "from": "margot",
-          "text": "The stolen session reached GitHub and Slack. Status is open until the Contractors OU is enforced and sessions are reset."
+          "text": "The stolen session reached the code host and team chat. Status is open until the Contractors group is enforced and sessions are reset."
         }
       ],
       "investigation": {
@@ -1011,7 +1011,7 @@
         "objective": "Find what the stolen session reached and close the gap.",
         "severity": "high",
         "status": "triaging",
-        "source": "Google Workspace alert: suspicious session",
+        "source": "Staff directory alert: suspicious session",
         "opened": "-2d 08:30",
         "lead": "margot",
         "case": {
@@ -1025,14 +1025,14 @@
             },
             {
               "kind": "identity",
-              "name": "Staff Google account",
+              "name": "Staff account",
               "detail": "contractor j.okafor@kestrel.example",
               "at": "-2d 09:20",
               "by": "ines"
             },
             {
               "kind": "service",
-              "name": "Google Workspace",
+              "name": "Staff directory",
               "detail": null,
               "at": "-2d 09:20",
               "by": "ines",
@@ -1042,17 +1042,17 @@
             },
             {
               "kind": "service",
-              "name": "GitHub",
+              "name": "Code host",
               "detail": null,
               "at": "-2d 09:50",
               "by": "margot",
               "identifiers": [
-                "github.com/kestrel"
+                "git.kestrel.example/kestrel"
               ]
             },
             {
               "kind": "service",
-              "name": "Slack",
+              "name": "Team chat",
               "detail": null,
               "at": "-2d 09:50",
               "by": "margot"
@@ -1069,26 +1069,26 @@
             {
               "source": "Contractor",
               "method": "stealer log shared by the contractor",
-              "result": "Chrome cookies for accounts.google.com exfiltrated Sunday 23:10.",
+              "result": "Browser cookies for the staff directory exfiltrated Sunday 23:10.",
               "at": "-2d 09:10",
               "by": "rafe"
             },
             {
-              "source": "Google Admin",
+              "source": "Directory admin",
               "method": "Reports › login audit, j.okafor",
-              "result": "Password-only sign-in Monday 02:14 from 198.51.100.23; no 2SV challenge.",
+              "result": "Password-only sign-in Monday 02:14 from 198.51.100.23; no 2-step verification challenge.",
               "at": "-2d 09:35",
               "by": "ines"
             },
             {
-              "source": "Google Admin",
+              "source": "Directory admin",
               "method": "Security › 2-step verification › Contractors",
-              "result": "Enforcement off for the Contractors OU.",
+              "result": "Enforcement off for the Contractors group.",
               "at": "-2d 09:38",
               "by": "ines"
             },
             {
-              "source": "GitHub",
+              "source": "Code host",
               "method": "audit log actor j.okafor",
               "result": "git clone kestrel/platform from 198.51.100.23 at 02:31.",
               "at": "-2d 09:55",
@@ -1098,10 +1098,10 @@
           "links": [
             {
               "from": "Contractor laptop",
-              "to": "Staff Google account",
+              "to": "Staff account",
               "requires": "use",
               "grants": "use",
-              "how": "Stolen browser cookies replay the Google session",
+              "how": "Stolen browser cookies replay the directory session",
               "confidence": "inferred",
               "likelihood": "possible",
               "evidence": [
@@ -1111,8 +1111,8 @@
               "by": "rafe"
             },
             {
-              "from": "Staff Google account",
-              "to": "Google Workspace",
+              "from": "Staff account",
+              "to": "Staff directory",
               "requires": "use",
               "grants": "use",
               "how": "",
@@ -1126,8 +1126,8 @@
               "by": "ines"
             },
             {
-              "from": "Google Workspace",
-              "to": "GitHub",
+              "from": "Staff directory",
+              "to": "Code host",
               "requires": "use",
               "grants": "use",
               "how": "",
@@ -1142,7 +1142,7 @@
           ],
           "findings": [
             {
-              "claim": "A stolen contractor session signed in without 2-step verification because the Contractors OU was left out of enforcement, and cloned kestrel/platform.",
+              "claim": "A stolen contractor session signed in without 2-step verification because the Contractors group was left out of enforcement, and cloned kestrel/platform.",
               "evidence": [
                 "V-2",
                 "V-3",
@@ -1150,8 +1150,8 @@
               ],
               "confidence": "high",
               "entities": [
-                "Staff Google account",
-                "GitHub"
+                "Staff account",
+                "Code host"
               ],
               "at": "-2d 10:05",
               "by": "margot"
@@ -1168,11 +1168,11 @@
               "exposure": "inside"
             },
             {
-              "entity": "Staff Google account",
+              "entity": "Staff account",
               "access": "use",
               "entry": true,
               "exposure": "credentials",
-              "why": "The Contractors OU is exempt from security keys, so a password alone signs in.",
+              "why": "The Contractors group is exempt from security keys, so a password alone signs in.",
               "at": "-2d 09:42",
               "by": "ines"
             }
@@ -1196,11 +1196,24 @@
     },
     {
       "present": {
+        "threats": true
+      }
+    },
+    {
+      "capture": "02-investigation-threats"
+    },
+    {
+      "present": {
+        "threats": false
+      }
+    },
+    {
+      "present": {
         "opens": "threats"
       }
     },
     {
-      "capture": "02-threats"
+      "capture": "03-threats"
     },
     {
       "present": {
@@ -1208,7 +1221,7 @@
       }
     },
     {
-      "capture": "03-assets"
+      "capture": "04-assets"
     }
   ]
 }

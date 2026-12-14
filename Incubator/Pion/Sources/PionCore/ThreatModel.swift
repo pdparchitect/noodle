@@ -281,6 +281,97 @@ public struct ThreatModel: Sendable {
                                    + [mark(threat.target.target, "\(threat.impact.title) target \(threat.target.displayName)")])
     }
 
+    /// The threats an Investigation recorded a part of: an end it marked, or a link or control on the way shown.
+    public func threats(of investigation: UUID) -> [Threat] {
+        threats.filter { threat in
+            [threat.entry.entry, threat.target.target].contains { $0?.investigation.id == investigation }
+                || threat.path.contains { link in
+                    link.appearances.contains { $0.investigation.id == investigation } || link.controls.contains { $0.investigation.id == investigation }
+                }
+        }
+    }
+
+    /// The threats shown, as a flow from their entry points on the left to their targets on the right: a band for each
+    /// link on one of their ways, as wide as the threats through it. Nothing else is drawn, so a link no threat uses
+    /// is left out, and filtering the list reshapes the flow.
+    public struct Flow: Sendable {
+        public struct Band: Identifiable, Sendable {
+            public let connection: Connection
+            /// The threats whose way uses it, in list order.
+            public let threats: [Threat]
+            public var id: String { connection.id }
+            /// The worst risk among the open threats through it; nil when every one of them is mitigated.
+            public var risk: Investigation.Severity? { threats.filter(\.isOpen).map(\.risk).max() }
+        }
+
+        /// Entry points first and targets last, each column top to bottom in the order that crosses the fewest bands.
+        public let columns: [[Node]]
+        public let bands: [Band]
+        private let place: [String: (column: Int, row: Int)]
+
+        public init(_ threats: [Threat], in model: ThreatModel) {
+            var through: [String: [Threat]] = [:], links: [String: Connection] = [:], order: [String] = []
+            for threat in threats {
+                for link in threat.path {
+                    if links[link.id] == nil { order.append(link.id) }
+                    links[link.id] = link
+                    through[link.id, default: []].append(threat)
+                }
+            }
+            let bands = order.map { Band(connection: links[$0]!, threats: through[$0]!) }
+            var columns = ThreatModel.columns(nodes: model.nodes, connections: bands.map(\.connection),
+                                              entries: Set(threats.map(\.entry.id)), targets: Set(threats.map(\.target.id)))
+            // Sweep right then left a few times, each column sorted by where its bands lead from or to, weighted by
+            // their width: the usual way to untangle a layered drawing.
+            func positions() -> [String: Double] {
+                var result: [String: Double] = [:]
+                for column in columns {
+                    for (row, node) in column.enumerated() { result[node.id] = (Double(row) + 0.5) / Double(column.count) }
+                }
+                return result
+            }
+            for sweep in 0..<4 where columns.count > 1 {
+                let rightward = sweep.isMultiple(of: 2)
+                for index in rightward ? Array(1..<columns.count) : Array((0..<columns.count - 1).reversed()) {
+                    let position = positions()
+                    let keys = columns[index].map { node -> Double in
+                        let neighbours = bands.filter { rightward ? $0.connection.to == node.id : $0.connection.from == node.id }
+                        let weight = neighbours.reduce(0) { $0 + $1.threats.count }
+                        guard weight > 0 else { return position[node.id]! }
+                        return neighbours.reduce(0.0) {
+                            $0 + position[rightward ? $1.connection.from : $1.connection.to]! * Double($1.threats.count)
+                        } / Double(weight)
+                    }
+                    columns[index] = columns[index].indices.sorted { (keys[$0], $0) < (keys[$1], $1) }.map { columns[index][$0] }
+                }
+            }
+            var place: [String: (column: Int, row: Int)] = [:]
+            for (column, nodes) in columns.enumerated() {
+                for (row, node) in nodes.enumerated() { place[node.id] = (column, row) }
+            }
+            self.columns = columns
+            self.bands = bands
+            self.place = place
+        }
+
+        /// As many threats as the most that arrive at it or leave it.
+        public func load(_ id: String) -> Int {
+            max(incoming(id).reduce(0) { $0 + $1.threats.count }, outgoing(id).reduce(0) { $0 + $1.threats.count })
+        }
+
+        /// The bands leaving it, top to bottom by where they go.
+        public func outgoing(_ id: String) -> [Band] {
+            bands.filter { $0.connection.from == id }.sorted { rank($0.connection.to) < rank($1.connection.to) }
+        }
+
+        /// The bands arriving at it, top to bottom by where they come from.
+        public func incoming(_ id: String) -> [Band] {
+            bands.filter { $0.connection.to == id }.sorted { rank($0.connection.from) < rank($1.connection.from) }
+        }
+
+        private func rank(_ id: String) -> Int { place[id].map { $0.column * 100_000 + $0.row } ?? .max }
+    }
+
     public struct Mitigation: Sendable {
         public let connection: Connection
         /// Open threats using this connection, in list order, including those with another route.
@@ -356,7 +447,7 @@ public struct ThreatModel: Sendable {
         return paths
     }
 
-    private static func columns(nodes: [String: Node], connections: [Connection], entries: Set<String>, targets: Set<String>) -> [[Node]] {
+    fileprivate static func columns(nodes: [String: Node], connections: [Connection], entries: Set<String>, targets: Set<String>) -> [[Node]] {
         func reached(from starts: Set<String>, along next: [String: [String]]) -> Set<String> {
             var seen = starts, queue = Array(starts)
             while let node = queue.popLast() {

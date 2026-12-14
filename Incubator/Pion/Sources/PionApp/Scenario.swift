@@ -144,6 +144,9 @@ struct PionScenario: Decodable {
         var window: Window?
         var select: String?
         var inspector: String?
+        /// Opens the selected Investigation's threats, or closes them with false. Selecting another conversation closes
+        /// them, so open them in a step after the one that selects.
+        var threats: Bool?
         /// edit, new-investigation, new-group, new-agent, or none to dismiss.
         var sheet: String?
         /// A window to open over the main one, such as assets or tasks; the shots after it show that window.
@@ -756,6 +759,7 @@ struct PionScenario: Decodable {
             opened = id
             Self.openWindow?(id)
         }
+        if let threats = present.threats { window?.showsThreats = threats }
         if let inspector = present.inspector {
             window?.showsInspector = inspector != "hidden"
             window?.inspectorTab = inspector == "audit" ? .audit : .caseRecord

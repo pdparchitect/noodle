@@ -6,10 +6,12 @@
 
 - An agent can withdraw a call it is still waiting for you to approve, such as one it no longer needs; it leaves Approvals, and the Investigation's audit log says it withdrew it.
 - Ask… in the Threats and Assets toolbars: pick a record on the selected threat or asset and message the agent who recorded it, in your direct conversation with them, with the record attached as an annotation.
+- Threats in an Investigation's toolbar shows the threats it recorded a part of, over its conversation, as in Window › Threats.
 - GitGuardian and Tracebit in Settings › Tools: their own MCP servers, signed in through the browser. Choose GitGuardian's US or EU region, or give your Tracebit tenant.
 
 ### Changed
 
+- Window › Threats draws the threats as a flow from their entry points to their targets: each link a band as wide as the threats through it, coloured by the worst. Point at an asset to light the threats through it; click it to list only those.
 - Tables in messages look as they do in Noodle, with a line between rows and long cells wrapping to three lines.
 - Signing in to an MCP server that has no client registration now also works when the server refuses Pion's published client details but takes any client ID: Pion checks this before the browser opens and signs in with its own name as the client ID.
 

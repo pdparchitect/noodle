@@ -63,6 +63,78 @@ final class ThreatModelTests: XCTestCase {
         XCTAssertTrue(record.contains("Shared admin token"), record)
     }
 
+    /// The flow view: a band for each link on a shown threat's way, as wide as the threats through it, coloured by the
+    /// worst open one; a link on no threat's way is left out.
+    func testFlowBandsCountTheThreatsThroughEachLink() throws {
+        var record = CaseRecord()
+        let e = entities([(.service, "Portal"), (.service, "Gateway"), (.service, "Orders"), (.service, "Billing"), (.service, "Kiosk"),
+                          (.service, "Wiki")], in: &record, at: day(-9))
+        let seen = record.record(evidenceFrom: "Console", method: "settings", result: "seen", by: agent, at: day(-9))
+        _ = try record.record(link: e[0], to: e[1], how: "Calls", evidence: [seen.id], by: agent, at: day(-9))
+        _ = try record.record(link: e[1], to: e[2], how: "Writes", evidence: [seen.id], by: agent, at: day(-9))
+        _ = try record.record(link: e[1], to: e[3], how: "Charges", evidence: [seen.id], by: agent, at: day(-9))
+        let kiosk = try record.record(link: e[4], to: e[3], how: "Refunds", evidence: [seen.id], by: agent, at: day(-9))
+        _ = try record.record(control: "Refunds need a second person", on: kiosk.id, evidence: [seen.id], by: agent, at: day(-8))
+        _ = try record.record(link: e[0], to: e[5], how: "Links to", evidence: [seen.id], by: agent, at: day(-9))
+        _ = try record.record(mark: e[0], entryPoint: true, exposure: .anyone, target: nil, why: "Public", by: agent, at: day(-9))
+        _ = try record.record(mark: e[4], entryPoint: true, exposure: .anyone, target: nil, why: "In the shop", by: agent, at: day(-9))
+        _ = try record.record(mark: e[2], entryPoint: nil, exposure: nil, target: .high, why: "Orders", by: agent, at: day(-9))
+        _ = try record.record(mark: e[3], entryPoint: nil, exposure: nil, target: .critical, why: "Money", by: agent, at: day(-9))
+        let model = ThreatModel(cases: [(investigation(1), record)])
+        let flow = ThreatModel.Flow(model.threats, in: model)
+        func band(_ from: String, _ to: String) -> ThreatModel.Flow.Band? { flow.bands.first { $0.id == "service:\(from)→service:\(to)" } }
+        XCTAssertEqual(band("portal", "gateway")?.threats.count, 2)
+        XCTAssertEqual(band("portal", "gateway")?.risk, model.threats.filter(\.isOpen).map(\.risk).max())
+        XCTAssertNil(band("kiosk", "billing")?.risk, "only a mitigated threat uses it")
+        XCTAssertEqual(band("kiosk", "billing")?.connection.isBlocked, true)
+        XCTAssertFalse(flow.bands.contains { $0.id.contains("wiki") }, "no threat goes that way")
+        XCTAssertFalse(flow.columns.joined().contains { $0.name == "Wiki" })
+        XCTAssertEqual(flow.load("service:gateway"), 2)
+        XCTAssertEqual(flow.load("service:billing"), 2)
+        XCTAssertEqual(flow.columns.first.map { Set($0.map(\.name)) }, ["Portal", "Kiosk"])
+        XCTAssertEqual(flow.columns.last.map { Set($0.map(\.name)) }, ["Orders", "Billing"])
+        let open = ThreatModel.Flow(model.threats.filter(\.isOpen), in: model)
+        XCTAssertFalse(open.bands.contains { $0.id.contains("kiosk") }, "the flow shows only the threats the list shows")
+    }
+
+    /// An Investigation's own threats: those it marked an end of, or recorded a link or control on the way of.
+    func testAnInvestigationsThreatsAreThoseItRecordedAPartOf() throws {
+        var first = CaseRecord(), second = CaseRecord(), third = CaseRecord()
+        let a = entities([(.service, "Portal"), (.service, "Orders")], in: &first, at: day(-2))
+        _ = try first.record(link: a[0], to: a[1], how: "Writes", evidence: [], by: agent, at: day(-2))
+        let b = entities([(.service, "Portal"), (.service, "Orders"), (.service, "Wiki")], in: &second, at: day(-1))
+        _ = try second.record(mark: b[0], entryPoint: true, exposure: .anyone, target: nil, why: "Public", by: agent, at: day(-1))
+        _ = try second.record(mark: b[1], entryPoint: nil, exposure: nil, target: .high, why: "Orders", by: agent, at: day(-1))
+        _ = try second.record(mark: b[2], entryPoint: nil, exposure: nil, target: .low, why: "Docs", by: agent, at: day(-1))
+        let c = entities([(.service, "Portal"), (.service, "Wiki")], in: &third, at: day(-1))
+        _ = try third.record(link: c[0], to: c[1], how: "Edits", evidence: [], by: agent, at: day(-1))
+        let one = investigation(1), two = investigation(2), three = investigation(3), four = investigation(4)
+        let model = ThreatModel(cases: [(one, first), (two, second), (three, third), (four, CaseRecord())])
+        XCTAssertEqual(model.threats(of: one.id).map(\.target.name), ["Orders"], "its link is on the way")
+        XCTAssertEqual(Set(model.threats(of: two.id).map(\.target.name)), ["Orders", "Wiki"], "it marked both ends")
+        XCTAssertEqual(model.threats(of: three.id).map(\.target.name), ["Wiki"])
+        XCTAssertTrue(model.threats(of: four.id).isEmpty)
+    }
+
+    /// Each column is ordered so that bands cross as little as they can, not by name.
+    func testFlowOrdersColumnsToAvoidCrossings() throws {
+        var record = CaseRecord()
+        let e = entities([(.service, "Alpha"), (.service, "Beta"), (.service, "Yard"), (.service, "Zinc")], in: &record, at: day(-2))
+        _ = try record.record(link: e[0], to: e[3], how: "Ships", evidence: [], by: agent, at: day(-2))
+        _ = try record.record(link: e[1], to: e[2], how: "Ships", evidence: [], by: agent, at: day(-2))
+        for entry in [e[0], e[1]] {
+            _ = try record.record(mark: entry, entryPoint: true, exposure: .anyone, target: nil, why: "Public", by: agent, at: day(-2))
+        }
+        for target in [e[2], e[3]] {
+            _ = try record.record(mark: target, entryPoint: nil, exposure: nil, target: .high, why: "Stock", by: agent, at: day(-2))
+        }
+        let model = ThreatModel(cases: [(investigation(1), record)])
+        let flow = ThreatModel.Flow(model.threats, in: model)
+        XCTAssertEqual(flow.columns.map { $0.map(\.name) }, [["Alpha", "Beta"], ["Zinc", "Yard"]])
+        XCTAssertEqual(flow.outgoing("service:alpha").map(\.id), ["service:alpha→service:zinc"])
+        XCTAssertEqual(flow.incoming("service:yard").map(\.id), ["service:beta→service:yard"])
+    }
+
     func testOldCitationAloneDoesNotVerifyAClaimOrReopenAControl() throws {
         var record = CaseRecord()
         let e = entities([(.service, "Portal"), (.service, "Orders")], in: &record, at: day(-5))

@@ -100,54 +100,115 @@ func summaryStat(_ title: String, _ value: String, wide: Bool = false) -> some V
     .padding(.horizontal, 16)
 }
 
-/// Spread the cards across the window, growing the canvas when the cards and links no longer fit.
-struct ThreatGraphLayout {
+/// Where the Threats flow draws everything: entry points as cards down the left, targets down the right, the assets
+/// between as bars in their columns, and each band as a ribbon from one to the next. Bands thin to fit the window and,
+/// past the thinnest, the flow grows taller and scrolls.
+struct ThreatFlowLayout {
+    static let margin: CGFloat = 20
+    static let cardSize = CGSize(width: 150, height: 40)
+    /// The least room from one column to the next, before the flow scrolls sideways.
+    static let narrowestColumn: CGFloat = 90
+    static let barWidth: CGFloat = 12
+    /// The corners of cards and bars. Each reaches past the bands meeting it by more than its corner, above and below.
+    static let cardCorner: CGFloat = 8
+    static let barCorner: CGFloat = 3
+    /// How far a bar reaches past its bands.
+    static let inset: CGFloat = 5
+    /// Room above a bar for its name and what it carries.
+    static let label: CGFloat = 30
+    static let gap: CGFloat = 14
+    /// The thickest and thinnest a threat's share of a band can be.
+    static let thickest: CGFloat = 14
+    static let thinnest: CGFloat = 3
+
     let size: CGSize
-    let nodeSize: CGSize
-    let firstX: CGFloat
-    let columnStep: CGFloat
+    /// As wide as a bar's name can be without running into the next column's.
+    let labelWidth: CGFloat
+    /// How thick one threat makes a band.
+    let unit: CGFloat
+    /// Each asset's card or bar.
+    let frames: [String: CGRect]
+    /// Each band's ribbon, where it leaves its start and reaches its end, and the middle of its run, for a label.
+    let ribbons: [String: Path]
+    let spans: [String: (from: ClosedRange<CGFloat>, to: ClosedRange<CGFloat>)]
+    let middles: [String: CGPoint]
 
-    init(viewport: CGSize, columns: Int, rows: Int) {
-        let count = CGFloat(max(columns, 1))
-        let margin: CGFloat = 24
-        let columnGap: CGFloat = 36
-        let rowGap: CGFloat = 14
-        let spacing = 2 * margin + (count - 1) * columnGap
-        let width = max(viewport.width, count * 144 + spacing)
-        nodeSize = CGSize(width: min(168, (width - spacing) / count), height: 58)
-        size = CGSize(width: width,
-                      height: max(viewport.height, CGFloat(rows) * (nodeSize.height + rowGap) + rowGap))
-        firstX = columns > 1 ? nodeSize.width / 2 + margin : size.width / 2
-        columnStep = columns > 1 ? (size.width - firstX * 2) / (count - 1) : 0
-    }
-}
+    /// Entry points and targets are cards; whatever lies between is a bar.
+    static func isCard(column: Int, of count: Int) -> Bool { column == 0 || column == count - 1 }
 
-/// A link in the Threats graph. The line and its tip are drawn separately so only the line is dashed.
-struct ThreatArrow {
-    let shaft: Path
-    let head: Path
+    init(_ flow: ThreatModel.Flow, viewport: CGSize) {
+        let columns = flow.columns, count = columns.count
+        let card = Self.cardSize
+        func height(_ node: ThreatModel.Node, _ column: Int, _ unit: CGFloat) -> CGFloat {
+            let band = CGFloat(flow.load(node.id)) * unit
+            return Self.isCard(column: column, of: count) ? max(card.height, band + 2 * (Self.cardCorner + 2)) : band + 2 * Self.inset
+        }
+        func extra(_ column: Int) -> CGFloat { Self.isCard(column: column, of: count) ? Self.gap : Self.label + Self.gap }
+        func needed(_ unit: CGFloat) -> CGFloat {
+            columns.enumerated().map { column, nodes in
+                nodes.reduce(Self.gap) { $0 + height($1, column, unit) + extra(column) }
+            }.max() ?? 0
+        }
+        let room = viewport.height - 2 * Self.margin
+        var unit = Self.thickest
+        while unit > Self.thinnest, needed(unit) > room { unit -= 0.5 }
+        self.unit = unit
+        size = CGSize(width: max(viewport.width, 2 * Self.margin + 2 * card.width + CGFloat(max(count - 1, 0)) * Self.narrowestColumn),
+                      height: max(viewport.height, needed(unit) + 2 * Self.margin))
+        labelWidth = min(160, (size.width - 2 * Self.margin - 2 * card.width) / CGFloat(max(count - 1, 1)) - 8)
 
-    init(from start: CGPoint, to end: CGPoint) {
-        let run = (end.x - start.x) / 2
-        let rise = (end.y - start.y) / 2
-        // Tilt both handles together. Limit steep approaches so both wings clear the card.
-        let tilt = run > 0 ? min(1.5 * run, max(-1.5 * run, rise / 2)) : rise
-        let angle = atan2(tilt, run)
-        // Stop the rounded stroke inside the arrowhead to keep its point sharp.
-        let inset = min(5, hypot(run, tilt) / 2)
-        var path = Path()
-        path.move(to: start)
-        path.addCurve(to: CGPoint(x: end.x - inset * cos(angle), y: end.y - inset * sin(angle)),
-                      control1: CGPoint(x: start.x + run, y: start.y + tilt),
-                      control2: CGPoint(x: end.x - run, y: end.y - tilt))
+        var frames: [String: CGRect] = [:]
+        let left = Self.margin + card.width, right = size.width - Self.margin - card.width
+        for (column, nodes) in columns.enumerated() {
+            let x: CGFloat = column == 0 ? Self.margin
+                : column == count - 1 ? right
+                : left + (right - left) * CGFloat(column) / CGFloat(count - 1) - Self.barWidth / 2
+            let total = nodes.reduce(0) { $0 + height($1, column, unit) + extra(column) }
+            let spare = (size.height - 2 * Self.margin - total) / CGFloat(nodes.count + 1)
+            var y = Self.margin + spare
+            for node in nodes {
+                if !Self.isCard(column: column, of: count) { y += Self.label }
+                let h = height(node, column, unit)
+                frames[node.id] = CGRect(x: x, y: y, width: Self.isCard(column: column, of: count) ? card.width : Self.barWidth, height: h)
+                y += h + Self.gap + spare
+            }
+        }
 
-        var head = Path()
-        head.move(to: end)
-        head.addLine(to: CGPoint(x: end.x - 9 * cos(angle - 0.45), y: end.y - 9 * sin(angle - 0.45)))
-        head.addLine(to: CGPoint(x: end.x - 9 * cos(angle + 0.45), y: end.y - 9 * sin(angle + 0.45)))
-        head.closeSubpath()
-        self.shaft = path
-        self.head = head
+        // Each asset's bands sit together in the middle of its card or bar, those leaving in the order they go,
+        // those arriving in the order they come from.
+        var leaving: [String: CGFloat] = [:], arriving: [String: CGFloat] = [:]
+        for (id, frame) in frames {
+            let top = frame.midY - CGFloat(flow.load(id)) * unit / 2
+            leaving[id] = top + (CGFloat(flow.load(id)) - CGFloat(flow.outgoing(id).reduce(0) { $0 + $1.threats.count })) * unit / 2
+            arriving[id] = top + (CGFloat(flow.load(id)) - CGFloat(flow.incoming(id).reduce(0) { $0 + $1.threats.count })) * unit / 2
+        }
+        var ribbons: [String: Path] = [:], spans: [String: (from: ClosedRange<CGFloat>, to: ClosedRange<CGFloat>)] = [:]
+        var middles: [String: CGPoint] = [:]
+        for id in frames.keys.sorted() {
+            for band in flow.outgoing(id) {
+                guard let start = frames[band.connection.from], let end = frames[band.connection.to],
+                      let y0 = leaving[band.connection.from] else { continue }
+                let thickness = CGFloat(band.threats.count) * unit
+                leaving[band.connection.from] = y0 + thickness
+                let y1 = arriving[band.connection.to]!
+                arriving[band.connection.to] = y1 + thickness
+                let x0 = start.maxX, x1 = end.minX, mid = (x0 + x1) / 2
+                var path = Path()
+                path.move(to: CGPoint(x: x0, y: y0))
+                path.addCurve(to: CGPoint(x: x1, y: y1), control1: CGPoint(x: mid, y: y0), control2: CGPoint(x: mid, y: y1))
+                path.addLine(to: CGPoint(x: x1, y: y1 + thickness))
+                path.addCurve(to: CGPoint(x: x0, y: y0 + thickness), control1: CGPoint(x: mid, y: y1 + thickness),
+                              control2: CGPoint(x: mid, y: y0 + thickness))
+                path.closeSubpath()
+                ribbons[band.id] = path
+                spans[band.id] = (y0...y0 + thickness, y1...y1 + thickness)
+                middles[band.id] = CGPoint(x: mid, y: (y0 + y1 + thickness) / 2)
+            }
+        }
+        self.frames = frames
+        self.ribbons = ribbons
+        self.spans = spans
+        self.middles = middles
     }
 }
 

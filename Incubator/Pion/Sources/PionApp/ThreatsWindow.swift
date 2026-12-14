@@ -26,9 +26,9 @@ struct ThreatsWindowScene: Scene {
 }
 
 /// The threat model: every way from an entry point to a target, worked out from the links the Investigations recorded.
-/// The counts across the top, the threats on the left with the open and worst first, and on the right the graph of
-/// every asset on a way in, with the selected threat's path drawn over it and its links one by one beneath. Nothing
-/// here changes a case; agents mark entry points and targets in Investigations.
+/// The counts across the top, the threats on the left with the open and worst first, and on the right their flow, with
+/// the selected threat's links one by one beneath. Nothing here changes a case; agents mark entry points and targets in
+/// Investigations.
 struct ThreatsView: View {
     static let windowID = "threats"
 
@@ -80,8 +80,7 @@ struct ThreatsView: View {
 
     private func content(_ threatModel: ThreatModel, shown: [ThreatModel.Threat], selection: Binding<String?>,
                          focus: ThreatModel.Connection?) -> some View {
-        let selected = shown.first { $0.id == selection.wrappedValue }
-        return VStack(spacing: 0) {
+        VStack(spacing: 0) {
             summary(threatModel)
             if let first = threatModel.reviewRequests.first {
                 let records = threatModel.accessReview
@@ -103,25 +102,8 @@ struct ThreatsView: View {
             if shown.isEmpty {
                 empty(threatModel)
             } else {
-                HStack(spacing: 0) {
-                    List(selection: selection) {
-                        ForEach(shown) { threat in ThreatRow(threat: threat).tag(threat.id) }
-                    }
-                    .frame(width: 340)
-                    Divider()
-                    VStack(spacing: 0) {
-                        ThreatGraph(threatModel: threatModel, highlighted: selected, focus: focus)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        Divider()
-                        if let selected {
-                            ThreatChain(model: model, threat: selected, focusedID: focus?.id, openConversation: openConversation)
-                                .frame(height: 300)
-                                .id(selected.id)
-                        }
-                    }
-                    .frame(maxWidth: .infinity)
-                }
-                .frame(maxHeight: .infinity)
+                ThreatBrowser(model: model, threatModel: threatModel, threats: shown, selection: selection, focus: focus,
+                              openConversation: openConversation)
             }
         }
         .frame(minWidth: 1000, minHeight: 640)
@@ -130,9 +112,6 @@ struct ThreatsView: View {
         }
         .sheet(isPresented: Binding(get: { !asking.isEmpty }, set: { if !$0 { asking = [] } })) {
             MessageSheet(model: model, asking: asking)
-        }
-        .onChange(of: shown.map(\.id), initial: true) {
-            if selected == nil { selection.wrappedValue = shown.first?.id }
         }
     }
 
@@ -240,148 +219,238 @@ private struct ThreatRow: View {
     }
 }
 
-/// Every asset on a way from an entry point to a target, in columns from the entry points on the left to the targets on
-/// the right, with the links between them: solid when verified, dashed when inferred, dotted when assumed, grey when blocked. The
-/// selected threat's path is drawn over the rest. It only shows; nothing here is chosen or moved.
-private struct ThreatGraph: View {
-    let threatModel: ThreatModel
-    let highlighted: ThreatModel.Threat?
-    let focus: ThreatModel.Connection?
+/// An Investigation's own threats over its conversation, as Rook shows a Mission's graph: those it marked an end of or
+/// recorded a link or control on, as the Threats window shows them.
+struct InvestigationThreats: View {
+    let model: PionModel
+    let investigation: Investigation
+    let close: () -> Void
+    @State private var selection: String?
 
-    @State private var scroll = ScrollPosition(edge: .top)
+    static func sheetSize(in parent: CGSize) -> CGSize {
+        CGSize(width: max(1, parent.width - 96), height: max(1, parent.height - 96))
+    }
+
+    var body: some View {
+        let threatModel = model.threatModel
+        let threats = threatModel.threats(of: investigation.id)
+        VStack(spacing: 0) {
+            HStack {
+                Text("Threats").font(.headline)
+                Text("\(investigation.reference) \(investigation.title)").foregroundStyle(.secondary).lineLimit(1)
+                Spacer()
+                Button(action: close) { Image(systemName: "xmark.circle.fill").imageScale(.large) }
+                    .buttonStyle(.plain).foregroundStyle(.secondary)
+                    .keyboardShortcut(.cancelAction)
+                    .help("Close")
+            }
+            .padding(.horizontal, 16).padding(.vertical, 12)
+            Divider()
+            if threats.isEmpty {
+                ContentUnavailableView("No Threats", systemImage: "point.3.connected.trianglepath.dotted")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ThreatBrowser(model: model, threatModel: threatModel, threats: threats, selection: $selection) { id in
+                    close()
+                    if id != investigation.id { (NSApp.delegate as? PionDelegate)?.showConversation(id) }
+                }
+            }
+        }
+    }
+}
+
+/// The threats in a list, their flow beside it and the selected one's links beneath it: the Threats window's, and an
+/// Investigation's own over its conversation. Clicking an asset in the flow keeps the list and flow to the threats
+/// through it until it is clicked again.
+struct ThreatBrowser: View {
+    let model: PionModel
+    let threatModel: ThreatModel
+    let threats: [ThreatModel.Threat]
+    @Binding var selection: String?
+    var focus: ThreatModel.Connection?
+    let openConversation: (UUID) -> Void
+    @State private var through: String?
+
+    var body: some View {
+        let listed = through.map { id in threats.filter { $0.passes(through: id) } } ?? threats
+        let selected = listed.first { $0.id == selection }
+        HStack(spacing: 0) {
+            VStack(spacing: 0) {
+                if let through, let node = threatModel.nodes[through] {
+                    HStack {
+                        Label("Through \(node.displayName)", systemImage: "line.3.horizontal.decrease")
+                            .lineLimit(1).truncationMode(.middle)
+                        Spacer(minLength: 4)
+                        Button("Show All") { self.through = nil }.buttonStyle(.accentLink)
+                    }
+                    .font(.callout)
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    Divider()
+                }
+                List(selection: $selection) {
+                    ForEach(listed) { threat in ThreatRow(threat: threat).tag(threat.id) }
+                }
+            }
+            .frame(width: 340)
+            Divider()
+            VStack(spacing: 0) {
+                ThreatFlow(flow: ThreatModel.Flow(listed, in: threatModel), selected: selected, focus: focus, through: $through)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                Divider()
+                if let selected {
+                    ThreatChain(model: model, threat: selected, focusedID: focus?.id, openConversation: openConversation)
+                        .frame(height: 300)
+                        .id(selected.id)
+                }
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .frame(maxHeight: .infinity)
+        .onChange(of: listed.map(\.id), initial: true) {
+            if selected == nil { selection = listed.first?.id }
+        }
+    }
+}
+
+extension ThreatModel.Threat {
+    func passes(through id: String) -> Bool { path.contains { $0.from == id || $0.to == id } }
+}
+
+/// The threats as a flow from their entry points on the left to their targets on the right: each link a band as wide
+/// as the threats through it, red when one is critical, orange when high, grey with a lock when blocked. Pointing at an
+/// asset lights the threats through it; otherwise the selected threat's way is lit, its links numbered.
+private struct ThreatFlow: View {
+    let flow: ThreatModel.Flow
+    let selected: ThreatModel.Threat?
+    let focus: ThreatModel.Connection?
+    @Binding var through: String?
+    @State private var hovered: String?
 
     var body: some View {
         GeometryReader { geometry in
-            let layout = ThreatGraphLayout(viewport: geometry.size, columns: threatModel.columns.count,
-                                           rows: threatModel.columns.map(\.count).max() ?? 0)
-            let nodeSize = layout.nodeSize
-            let size = layout.size
-            let places = positions(in: layout)
-            let onPath = Set(highlighted?.path.map(\.id) ?? [])
-            let pathNodes = Set((highlighted?.path ?? []).flatMap { [$0.from, $0.to] })
+            let layout = ThreatFlowLayout(flow, viewport: geometry.size)
+            let lit = lit
             ScrollView([.horizontal, .vertical]) {
                 ZStack {
                     Canvas { context, _ in
-                        for connection in threatModel.connections where connection.id != focus?.id {
-                            guard let from = places[connection.from], let to = places[connection.to] else { continue }
-                            draw(connection, from: from, to: to, nodeSize: nodeSize, emphasised: onPath.contains(connection.id), dimmed: highlighted != nil && !onPath.contains(connection.id),
-                                 in: &context)
-                        }
-                        if let focus, let from = places[focus.from], let to = places[focus.to] {
-                            draw(focus, from: from, to: to, nodeSize: nodeSize, emphasised: true, dimmed: false, in: &context)
+                        for band in flow.bands { draw(band, layout: layout, lit: lit, in: &context) }
+                    }
+                    ForEach(Array(flow.columns.enumerated()), id: \.offset) { column, nodes in
+                        ForEach(nodes) { node in
+                            if let frame = layout.frames[node.id] {
+                                asset(node, frame: frame, layout: layout, card: ThreatFlowLayout.isCard(column: column, of: flow.columns.count),
+                                      dimmed: lit.map { lit in !flow.bands.contains { lit.contains($0.id) && [$0.connection.from, $0.connection.to].contains(node.id) } } ?? false)
+                            }
                         }
                     }
-                    ForEach(threatModel.columns.flatMap { $0 }) { node in
-                        if let place = places[node.id] {
-                            NodeCard(node: node, dimmed: highlighted != nil && !pathNodes.contains(node.id))
-                                .frame(width: nodeSize.width, height: nodeSize.height)
-                                .overlay {
-                                    if node.id == focus?.from || node.id == focus?.to {
-                                        RoundedRectangle(cornerRadius: 9).strokeBorder(Color.accentColor, lineWidth: 3)
-                                    }
-                                }
-                                .position(place)
+                    if hovered == nil, through == nil, let selected {
+                        ForEach(Array(selected.path.enumerated()), id: \.offset) { index, link in
+                            if let middle = layout.middles[link.id] {
+                                Text(link.how.isEmpty ? "\(index + 1)" : "\(index + 1) · \(link.how)")
+                                    .font(.caption2.weight(.medium)).lineLimit(1)
+                                    .padding(.horizontal, 6).padding(.vertical, 2)
+                                    .background(.background, in: .capsule)
+                                    .overlay { Capsule().strokeBorder(Color.primary.opacity(0.15)) }
+                                    .frame(maxWidth: 130)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .help("\(link.how)\n\(link.confidence.title)")
+                                    .position(middle)
+                            }
                         }
                     }
                 }
-                .frame(width: size.width, height: size.height)
+                .frame(width: layout.size.width, height: layout.size.height)
             }
-            .scrollDisabled(size == geometry.size)
-            .scrollPosition($scroll)
-            // Keep the recommended link in view even when the rest of the path spans several screens.
-            .onChange(of: highlighted?.id, initial: true) {
-                let links = focus.map { [$0] } ?? highlighted?.path ?? []
-                let path = links.flatMap { [$0.from, $0.to] }.compactMap { places[$0] }
-                guard size != geometry.size, let left = path.map(\.x).min(), let right = path.map(\.x).max(),
-                      let top = path.map(\.y).min(), let bottom = path.map(\.y).max() else { return }
-                // Start at the first card when the path is too wide to show in full.
-                let x = min(left - layout.firstX, (left + right - geometry.size.width) / 2)
-                let y = (top + bottom - geometry.size.height) / 2
-                scroll.scrollTo(x: min(max(0, x), size.width - geometry.size.width),
-                                y: min(max(0, y), size.height - geometry.size.height))
-            }
+            .scrollDisabled(layout.size == geometry.size)
         }
-        .padding(.vertical, 12)
         .background(Color.primary.opacity(0.02))
     }
 
-    /// Columns spread across the width, each column's assets spread down its height.
-    private func positions(in layout: ThreatGraphLayout) -> [String: CGPoint] {
-        var places: [String: CGPoint] = [:]
-        for (index, column) in threatModel.columns.enumerated() {
-            let x = layout.firstX + layout.columnStep * CGFloat(index)
-            let gap = layout.size.height / CGFloat(column.count)
-            for (row, node) in column.enumerated() {
-                places[node.id] = CGPoint(x: x, y: gap * (CGFloat(row) + 0.5))
-            }
+    /// The bands lit: those of the threats through the asset pointed at or picked, else the selected threat's.
+    private var lit: Set<String>? {
+        if let node = hovered ?? through {
+            let threats = Set(flow.bands.flatMap(\.threats).filter { $0.passes(through: node) }.map(\.id))
+            return Set(flow.bands.filter { $0.threats.contains { threats.contains($0.id) } }.map(\.id))
         }
-        return places
+        return selected.map { Set($0.path.map(\.id)) }
     }
 
-    private func draw(_ connection: ThreatModel.Connection, from: CGPoint, to: CGPoint, nodeSize: CGSize, emphasised: Bool, dimmed: Bool,
-                      in context: inout GraphicsContext) {
-        let forward = to.x > from.x
-        let start = CGPoint(x: from.x + (forward ? nodeSize.width / 2 : 0), y: from.y + (forward ? 0 : nodeSize.height / 2))
-        let end = CGPoint(x: to.x - (forward ? nodeSize.width / 2 : 0), y: to.y + (forward ? 0 : -nodeSize.height / 2))
-        let arrow = ThreatArrow(from: start, to: end)
-
-        let focused = connection.id == focus?.id
-        let color: Color = focused ? .accentColor : connection.isBlocked ? .secondary : (highlightedIsOpen ? .red : .orange)
-        let shading = Color(color).opacity(dimmed ? 0.18 : (emphasised ? 1 : 0.55))
-        let dash: [CGFloat] = switch connection.confidence {
-        case .verified: []
-        case .inferred: [7, 5]
-        case .assumed: [1, 5]
+    private func draw(_ band: ThreatModel.Flow.Band, layout: ThreatFlowLayout, lit: Set<String>?, in context: inout GraphicsContext) {
+        guard let ribbon = layout.ribbons[band.id] else { return }
+        let focused = band.id == focus?.id
+        let risk: Color = switch band.risk {
+        case .critical: .red
+        case .high: .orange
+        case nil: .secondary
+        default: .primary
         }
-        let style = StrokeStyle(lineWidth: focused ? 5 : emphasised ? 3 : 1.5, lineCap: .round, dash: connection.isBlocked ? [6, 5] : dash)
-        let ink = GraphicsContext.Shading.color(connection.isBlocked ? Color.secondary.opacity(dimmed ? 0.18 : 0.6) : shading)
-        context.stroke(arrow.shaft, with: ink, style: style)
-        context.fill(arrow.head, with: ink)
-
-        if connection.isBlocked {
-            let middle = CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2)
+        let color = focused ? Color.accentColor : risk
+        let shown = lit.map { $0.contains(band.id) } ?? true
+        let opacity: Double = !shown ? 0.07 : lit == nil ? (band.risk == nil ? 0.18 : 0.32) : 0.6
+        context.fill(ribbon, with: .color(color.opacity(focused ? 0.7 : opacity)))
+        if band.connection.isBlocked, let middle = layout.middles[band.id] {
             let mark = Path(ellipseIn: CGRect(x: middle.x - 9, y: middle.y - 9, width: 18, height: 18))
             context.fill(mark, with: .color(Color(nsColor: .windowBackgroundColor)))
-            context.stroke(mark, with: .color(.green.opacity(dimmed ? 0.3 : 1)), lineWidth: emphasised ? 2 : 1.2)
-            context.draw(Text(Image(systemName: "lock.fill")).font(.system(size: 9, weight: .bold)).foregroundStyle(.green.opacity(dimmed ? 0.3 : 1)),
-                         at: middle)
+            context.stroke(mark, with: .color(.green.opacity(shown ? 1 : 0.3)), lineWidth: 1.2)
+            context.draw(Text(Image(systemName: "lock.fill")).font(.system(size: 9, weight: .bold))
+                .foregroundStyle(.green.opacity(shown ? 1 : 0.3)), at: middle)
         }
     }
 
-    private var highlightedIsOpen: Bool { highlighted?.isOpen ?? true }
-}
-
-/// An asset on the graph: its name and kind, or that it is an entry point, or as a target its impact.
-private struct NodeCard: View {
-    let node: ThreatModel.Node
-    let dimmed: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(node.name).font(.caption.weight(.semibold)).lineLimit(2)
-            Text(caption).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+    /// An entry point or target as a card; an asset between as a bar with its name above it.
+    @ViewBuilder
+    private func asset(_ node: ThreatModel.Node, frame: CGRect, layout: ThreatFlowLayout, card: Bool, dimmed: Bool) -> some View {
+        let threats = Set((flow.incoming(node.id) + flow.outgoing(node.id)).flatMap(\.threats))
+        let open = threats.filter(\.isOpen)
+        let count = threats.count == 1 ? "1 threat" : "\(threats.count) threats"
+        let picked = through == node.id || [focus?.from, focus?.to].contains(node.id)
+        let label = ThreatFlowLayout.label + 2
+        // Sized to the asset alone and only then placed, so it answers to the pointer only over itself.
+        Group {
+            if card {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(node.name).font(.caption.weight(.semibold)).lineLimit(1)
+                    Text("\(caption(node)) · \(count)").font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                .padding(.horizontal, 10)
+                .background(.background, in: RoundedRectangle(cornerRadius: ThreatFlowLayout.cardCorner))
+                .overlay {
+                    RoundedRectangle(cornerRadius: ThreatFlowLayout.cardCorner)
+                        .strokeBorder(picked ? Color.accentColor : node.impact?.color ?? Color.primary.opacity(0.2),
+                                      lineWidth: picked ? 2.5 : node.impact == .critical ? 1.5 : 1)
+                }
+                .frame(width: frame.width, height: frame.height)
+            } else {
+                VStack(spacing: 2) {
+                    VStack(spacing: 0) {
+                        Text(node.name).font(.caption.weight(.semibold))
+                        Text(node.access.map { "\($0.rawValue.capitalized) · \(count)" } ?? count)
+                            .font(.caption2).foregroundStyle(.secondary)
+                    }
+                    .lineLimit(1).truncationMode(.middle)
+                    .frame(width: layout.labelWidth, height: ThreatFlowLayout.label, alignment: .bottom)
+                    RoundedRectangle(cornerRadius: ThreatFlowLayout.barCorner).fill(picked ? Color.accentColor : Color.primary.opacity(0.55))
+                        .frame(width: frame.width, height: frame.height)
+                }
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 10)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.background, in: RoundedRectangle(cornerRadius: 9))
-        .overlay {
-            RoundedRectangle(cornerRadius: 9)
-                .strokeBorder(node.impact?.color ?? (node.isEntryPoint ? .orange : Color.primary.opacity(0.15)),
-                              lineWidth: node.impact != nil || node.isEntryPoint ? 1.5 : 1)
+        .opacity(dimmed ? 0.35 : 1)
+        .contentShape(Rectangle())
+        .onHover { inside in
+            if inside { hovered = node.id } else if hovered == node.id { hovered = nil }
         }
-        .opacity(dimmed ? 0.4 : 1)
-        .help(node.displayName)
+        .onTapGesture { through = through == node.id ? nil : node.id }
+        .help("\(node.displayName)\n\(open.count) open of \(count) · \(open.filter { $0.risk >= .high }.count) high or critical")
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .position(x: frame.midX, y: card ? frame.midY : frame.midY - label / 2)
     }
 
-    private var caption: String {
-        if let access = node.access {
-            if let impact = node.impact { return "\(access.rawValue.capitalized) · \(impact.title)" }
-            return access.rawValue.capitalized + (node.isEntryPoint ? " · Entry" : "")
-        }
-        if node.isEntryPoint { return "Entry point" }
-        if let impact = node.impact { return "\(impact.title) impact" }
-        return node.kind.title
+    /// That it is an entry point, or as a target its impact, with its access, short enough to leave room for the count.
+    private func caption(_ node: ThreatModel.Node) -> String {
+        let role = node.impact?.title ?? (node.isEntryPoint ? "Entry" : node.kind.title)
+        return node.access.map { "\($0.rawValue.capitalized) · \(role)" } ?? role
     }
 }
 
