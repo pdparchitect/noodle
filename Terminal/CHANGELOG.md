@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- `/activity` lists what one of your bots is doing on its Hub, newest first, as it happens, on a Hub that offers it. Return copies a line.
+
 ## [0.4.3] - 2026-12-12
 
 ### Fixed

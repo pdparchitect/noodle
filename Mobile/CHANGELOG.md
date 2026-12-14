@@ -6,12 +6,17 @@
 
 - Tasks show an arrow for high or low priority, and the conversation list puts higher-priority tasks first within each group. A task’s details show when it was created, when the Hub provides it.
 - Open Conversation in a task’s details shows the message the task is about, highlighted for a moment, when the Hub provides it.
+- Show Activity for your own bots on a Noodle Hub that offers it. Touch and hold a bot in the list, or tap Activity in its profile in a group, to see what it is doing as it happens. Touch and hold a line to copy it; Copy All and Clear are in the menu, and Clear clears only the screen.
 
 ### What to Test
 
 - With an updated Hub, ask a bot to keep one high, one normal and one low priority task, and show all open tasks in the conversation list. Check that the conversation list shows them in that order with arrows on the high and low ones, and that each task’s details show when it was created.
 - With a Hub that hasn’t been updated, check that tasks still appear, most recently changed first, with no creation time.
 - With an updated Hub, ask a bot to take on a task from a message well back in a long conversation, then mark it waiting on your answer to a question. Tap the task in the conversation list and choose Open Conversation. Check that the conversation opens at the bot’s question, highlighted for a moment, and that new replies don’t pull it to the end until you scroll there.
+- With a Hub on this build, touch and hold one of your bots and choose Show Activity. Send it a message that makes it reply at length: the reply's line grows in place and the screen stays at the end. Scroll up and it stays where you are.
+- Copy one line, then Copy All, and paste both somewhere. Clear the screen: new lines keep coming.
+- Leave the app with the screen open, have the bot do something, and come back: what it did meanwhile shows.
+- A bot someone shared with you doesn't offer Show Activity, and neither does a bot on an older Hub.
 
 ## [0.64.3] - 2026-12-12
 
