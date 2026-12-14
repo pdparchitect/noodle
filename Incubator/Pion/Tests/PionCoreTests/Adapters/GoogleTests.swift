@@ -2037,7 +2037,7 @@ final class GoogleTests: XCTestCase {
                       mail(5, "b@kestrel.example", "10"), mail(6, "a@kestrel.example", "17"), mail(7, "c@kestrel.example", "13"), mail(8, "b@kestrel.example", "21"),
                       mail(9, "d@kestrel.example", "2", id: "<lunch@kestrel.example>", subject: "Lunch", from: "chef@kestrel.example")]
         service.answers["/admin/reports/v1/activity/users/all/applications/gmail"] = (200, #"{"items":[\#(events.reversed().joined(separator: ","))]}"#)
-        let trace = try await callTool(GoogleWorkspace.adapter, "mail-trace", #"{"messageId":"<ABC@evil.example>","since":"2026-11-13T00:00:00Z"}"#, on: service, in: workspace)
+        let trace = try await callTool(GoogleWorkspace.adapter, "mail-trace", #"{"messageId":"<ABC@evil.example>","since":"2026-11-13T00:00:00Z","until":"2026-11-20T00:00:00Z"}"#, on: service, in: workspace)
         XCTAssertFalse(trace.isError, trace.text)
         let lines = trace.text.split(separator: "\n").map(String.init)
         for expected in ["received (3): a@kestrel.example, b@kestrel.example, c@kestrel.example", "opened or viewed (1): a@kestrel.example",
@@ -2051,9 +2051,9 @@ final class GoogleTests: XCTestCase {
         XCTAssertEqual(sent["eventName"], "delivery")
         XCTAssertNotNil(sent["endTime"], "Google takes Gmail events only with an end")
         XCTAssertNil(sent["filters"], "the message's details are matched here, as Google has not named them")
-        let bySender = try await callTool(GoogleWorkspace.adapter, "mail-trace", #"{"sender":"evil.example","since":"2026-11-13T00:00:00Z"}"#, on: service, in: workspace)
+        let bySender = try await callTool(GoogleWorkspace.adapter, "mail-trace", #"{"sender":"evil.example","since":"2026-11-13T00:00:00Z","until":"2026-11-20T00:00:00Z"}"#, on: service, in: workspace)
         XCTAssertTrue(bySender.text.hasPrefix("8 Gmail events"), bySender.text)
-        let byRecipient = try await callTool(GoogleWorkspace.adapter, "mail-trace", #"{"recipient":"c@kestrel.example","subject":"invoice","since":"2026-11-13T00:00:00Z"}"#, on: service, in: workspace)
+        let byRecipient = try await callTool(GoogleWorkspace.adapter, "mail-trace", #"{"recipient":"c@kestrel.example","subject":"invoice","since":"2026-11-13T00:00:00Z","until":"2026-11-20T00:00:00Z"}"#, on: service, in: workspace)
         XCTAssertTrue(byRecipient.text.hasPrefix("2 Gmail events") && !byRecipient.text.contains("a@kestrel.example"), byRecipient.text)
         let nothing = try await callTool(GoogleWorkspace.adapter, "mail-trace", #"{"user":"a@kestrel.example"}"#, on: service, in: workspace)
         XCTAssertTrue(nothing.isError)
@@ -2309,19 +2309,19 @@ final class GoogleTests: XCTestCase {
                       mail(5, "g@kestrel.example", "15", id: "<other2@kestrel.example>", link: "https://mail.example/?q=one@evil.example"),
                       mail(6, "h@kestrel.example", "2", id: "<one@evil.example.org>")]
         service.answers["/admin/reports/v1/activity/users/all/applications/gmail"] = (200, #"{"items":[\#(events.reversed().joined(separator: ","))]}"#)
-        let byID = try await callTool(GoogleWorkspace.adapter, "mail-trace", #"{"messageId":" <ONE@evil.example> ","since":"2026-11-13T00:00:00Z"}"#, on: service, in: workspace)
+        let byID = try await callTool(GoogleWorkspace.adapter, "mail-trace", #"{"messageId":" <ONE@evil.example> ","since":"2026-11-13T00:00:00Z","until":"2026-11-20T00:00:00Z"}"#, on: service, in: workspace)
         XCTAssertTrue(byID.text.hasPrefix("2 Gmail events"), byID.text)
         for other in ["f@kestrel.example", "g@kestrel.example", "h@kestrel.example"] { XCTAssertFalse(byID.text.contains(other), "\(other): \(byID.text)") }
         XCTAssertFalse(byID.text.contains("likely still in the mailbox"), "its one recipient deleted it: \(byID.text)")
         // By sender, one mailbox deleted one of two messages and still holds the other.
-        let bySender = try await callTool(GoogleWorkspace.adapter, "mail-trace", #"{"sender":"evil.example","since":"2026-11-13T00:00:00Z"}"#, on: service, in: workspace)
+        let bySender = try await callTool(GoogleWorkspace.adapter, "mail-trace", #"{"sender":"evil.example","since":"2026-11-13T00:00:00Z","until":"2026-11-20T00:00:00Z"}"#, on: service, in: workspace)
         XCTAssertTrue(bySender.text.contains("so likely still in the mailbox: e@kestrel.example, f@kestrel.example, h@kestrel.example"), bySender.text)
         // Events that carry no ID detail: an ID cannot be matched, and nothing is said of what mailboxes still hold.
         let bare = FakeService()
         bare.answers["/admin/reports/v1/activity/users/all/applications/gmail"] = (200, #"{"items":[\#(mail(1, "e@kestrel.example", "2", id: nil, subject: "<one@evil.example>"))]}"#)
-        let unmatched = try await callTool(GoogleWorkspace.adapter, "mail-trace", #"{"messageId":"one@evil.example","since":"2026-11-13T00:00:00Z"}"#, on: bare, in: workspace)
+        let unmatched = try await callTool(GoogleWorkspace.adapter, "mail-trace", #"{"messageId":"one@evil.example","since":"2026-11-13T00:00:00Z","until":"2026-11-20T00:00:00Z"}"#, on: bare, in: workspace)
         XCTAssertTrue(unmatched.text.hasPrefix("0 Gmail events") && unmatched.text.contains("could not be matched reliably"), unmatched.text)
-        let unsaid = try await callTool(GoogleWorkspace.adapter, "mail-trace", #"{"sender":"evil.example","since":"2026-11-13T00:00:00Z"}"#, on: bare, in: workspace)
+        let unsaid = try await callTool(GoogleWorkspace.adapter, "mail-trace", #"{"sender":"evil.example","since":"2026-11-13T00:00:00Z","until":"2026-11-20T00:00:00Z"}"#, on: bare, in: workspace)
         XCTAssertTrue(unsaid.text.contains("Which mailboxes still hold it is not said"), unsaid.text)
         XCTAssertTrue(unsaid.structured?["likelyStillHeldBy"] == nil || unsaid.structured?["likelyStillHeldBy"] is NSNull)
     }
