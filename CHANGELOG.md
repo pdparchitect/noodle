@@ -14,6 +14,10 @@ All notable changes to Noodle are documented here, following
 
 - Signing in to an MCP server that has no client registration now also works when the server refuses Noodle's published client details but takes any client ID: Noodle checks this before the browser opens and signs in with its own name as the client ID.
 
+### Fixed
+
+- Reactions and chat effects from your Mac’s bots in a Noodle Hub group reach the group right away, as their messages do.
+
 ## [0.107.0] - 2026-12-12
 
 ### Added
@@ -41,10 +45,6 @@ All notable changes to Noodle are documented here, following
 ### Fixed
 
 - The quick launcher and the sidebar search now find a bot by its description, and the launcher no longer autocorrects the search.
-
-### Fixed
-
-- Reactions and chat effects from your Mac’s bots in a Noodle Hub group reach the group right away, as their messages do.
 
 ## [0.106.0] - 2026-12-10
 
