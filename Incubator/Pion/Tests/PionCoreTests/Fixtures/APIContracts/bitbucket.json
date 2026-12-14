@@ -1,0 +1,1251 @@
+{
+ "dialect": "openapi-3",
+ "source": "Pion's own, written from https://developer.atlassian.com/cloud/bitbucket/rest/api-group-workspaces/, https://developer.atlassian.com/cloud/bitbucket/rest/api-group-repositories/, https://developer.atlassian.com/cloud/bitbucket/rest/api-group-pullrequests/, https://developer.atlassian.com/cloud/bitbucket/rest/api-group-branch-restrictions/, https://developer.atlassian.com/cloud/bitbucket/rest/api-group-branching-model/ and https://developer.atlassian.com/cloud/bitbucket/rest/intro/ (pagination, filtering and sorting) on 2026-12-08; not Atlassian's specification. Atlassian publishes https://api.bitbucket.org/swagger.json (Swagger 2.0, info.version 2.0) without a licence, under its customer agreement, so none of it is copied. It covers only the reads Pion sends and the fields it reads; Bitbucket answers with more, and promises none of them.",
+ "openapi": "3.0.1",
+ "info": {
+  "title": "Bitbucket Cloud reads Pion sends",
+  "version": "2026-12-08"
+ },
+ "servers": [
+  {
+   "url": "https://api.bitbucket.org/2.0"
+  }
+ ],
+ "paths": {
+  "/workspaces/{workspace}": {
+   "get": {
+    "summary": "One workspace.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/workspace"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "The workspace.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Workspace"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "The credentials were not accepted.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "The credentials may not read this.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "No such workspace, repository or pull request, or none the caller may see.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/user/workspaces/{workspace}/permission": {
+   "get": {
+    "summary": "The caller's own highest role in a workspace.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/workspace"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "The caller's membership.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/WorkspaceMembership"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "The credentials were not accepted.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "The credentials may not read this.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/workspaces/{workspace}/permissions": {
+   "get": {
+    "summary": "The workspace's members and their roles, a page at a time.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/workspace"
+     },
+     {
+      "name": "q",
+      "in": "query",
+      "schema": {
+       "type": "string"
+      },
+      "description": "A filter such as permission=\"owner\"."
+     },
+     {
+      "$ref": "#/components/parameters/page"
+     },
+     {
+      "$ref": "#/components/parameters/pagelen"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "A page of memberships.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MembershipPage"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "The credentials were not accepted.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "The credentials may not read this.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/repositories/{workspace}": {
+   "get": {
+    "summary": "The workspace's repositories the caller may see, a page at a time.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/workspace"
+     },
+     {
+      "name": "role",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "admin",
+        "contributor",
+        "member",
+        "owner"
+       ]
+      },
+      "description": "Only repositories the caller holds this role on."
+     },
+     {
+      "name": "q",
+      "in": "query",
+      "schema": {
+       "type": "string"
+      },
+      "description": "A filter in Bitbucket's query language."
+     },
+     {
+      "name": "sort",
+      "in": "query",
+      "schema": {
+       "type": "string"
+      },
+      "description": "A field to sort by, descending with a leading hyphen, such as -updated_on."
+     },
+     {
+      "$ref": "#/components/parameters/page"
+     },
+     {
+      "$ref": "#/components/parameters/pagelen"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "A page of repositories.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RepositoryPage"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "The credentials were not accepted.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "The credentials may not read this.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "No such workspace, repository or pull request, or none the caller may see.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/repositories/{workspace}/{repo_slug}": {
+   "get": {
+    "summary": "One repository.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/workspace"
+     },
+     {
+      "$ref": "#/components/parameters/repo_slug"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "The repository.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Repository"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "The credentials were not accepted.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "The credentials may not read this.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "No such workspace, repository or pull request, or none the caller may see.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/repositories/{workspace}/{repo_slug}/pullrequests": {
+   "get": {
+    "summary": "A repository's pull requests, open ones unless a state is given, a page at a time.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/workspace"
+     },
+     {
+      "$ref": "#/components/parameters/repo_slug"
+     },
+     {
+      "name": "state",
+      "in": "query",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "OPEN",
+        "MERGED",
+        "DECLINED",
+        "SUPERSEDED"
+       ]
+      },
+      "description": "Only pull requests in this state; may be repeated."
+     },
+     {
+      "name": "q",
+      "in": "query",
+      "schema": {
+       "type": "string"
+      },
+      "description": "A filter in Bitbucket's query language, such as updated_on >= 2026-01-01."
+     },
+     {
+      "name": "sort",
+      "in": "query",
+      "schema": {
+       "type": "string"
+      },
+      "description": "A field to sort by, descending with a leading hyphen, such as -updated_on."
+     },
+     {
+      "$ref": "#/components/parameters/page"
+     },
+     {
+      "$ref": "#/components/parameters/pagelen"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "A page of pull requests.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PullRequestPage"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "The credentials were not accepted.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "The credentials may not read this.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "No such workspace, repository or pull request, or none the caller may see.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/repositories/{workspace}/{repo_slug}/pullrequests/{pull_request_id}": {
+   "get": {
+    "summary": "One pull request, with its participants and their approvals.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/workspace"
+     },
+     {
+      "$ref": "#/components/parameters/repo_slug"
+     },
+     {
+      "name": "pull_request_id",
+      "in": "path",
+      "schema": {
+       "type": "integer"
+      },
+      "description": "The pull request's number in its repository.",
+      "required": true
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "The pull request.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/PullRequest"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "The credentials were not accepted.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "The credentials may not read this.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "No such workspace, repository or pull request, or none the caller may see.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/repositories/{workspace}/{repo_slug}/branch-restrictions": {
+   "get": {
+    "summary": "A repository's branch restrictions, a page at a time. Needs admin:repository:bitbucket and Admin on the repository.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/workspace"
+     },
+     {
+      "$ref": "#/components/parameters/repo_slug"
+     },
+     {
+      "name": "kind",
+      "in": "query",
+      "schema": {
+       "type": "string"
+      },
+      "description": "Only restrictions of this kind."
+     },
+     {
+      "name": "pattern",
+      "in": "query",
+      "schema": {
+       "type": "string"
+      },
+      "description": "Only restrictions on this branch pattern."
+     },
+     {
+      "$ref": "#/components/parameters/page"
+     },
+     {
+      "$ref": "#/components/parameters/pagelen"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "A page of branch restrictions.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/BranchRestrictionPage"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "The credentials were not accepted.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "The credentials may not read this.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "No such workspace, repository or pull request, or none the caller may see.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/repositories/{workspace}/{repo_slug}/effective-branching-model": {
+   "get": {
+    "summary": "The branching model in force on a repository.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/workspace"
+     },
+     {
+      "$ref": "#/components/parameters/repo_slug"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "The repository's effective branching model.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/BranchingModel"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "The credentials were not accepted.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "The credentials may not read this.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "No such workspace, repository or pull request, or none the caller may see.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "components": {
+  "parameters": {
+   "workspace": {
+    "name": "workspace",
+    "in": "path",
+    "schema": {
+     "type": "string"
+    },
+    "description": "The workspace's ID (slug), or its UUID in braces.",
+    "required": true
+   },
+   "repo_slug": {
+    "name": "repo_slug",
+    "in": "path",
+    "schema": {
+     "type": "string"
+    },
+    "description": "The repository's slug, or its UUID in braces.",
+    "required": true
+   },
+   "page": {
+    "name": "page",
+    "in": "query",
+    "schema": {
+     "type": "string"
+    },
+    "description": "Which page, as the next link gives it: a number, or an opaque value for lists read by iterator."
+   },
+   "pagelen": {
+    "name": "pagelen",
+    "in": "query",
+    "schema": {
+     "type": "integer",
+     "minimum": 10,
+     "maximum": 100
+    },
+    "description": "How many to a page: between 10 and 100 globally."
+   }
+  },
+  "schemas": {
+   "Error": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "type"
+    ],
+    "properties": {
+     "type": {
+      "type": "string"
+     },
+     "error": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "message": {
+        "type": "string"
+       },
+       "detail": {
+        "type": "string"
+       },
+       "data": {
+        "type": "object"
+       }
+      },
+      "required": [
+       "message"
+      ]
+     }
+    }
+   },
+   "Account": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "type": {
+      "type": "string"
+     },
+     "uuid": {
+      "type": "string"
+     },
+     "display_name": {
+      "type": "string"
+     },
+     "nickname": {
+      "type": "string"
+     },
+     "account_id": {
+      "type": "string"
+     }
+    },
+    "description": "A person; Bitbucket gives nickname and account_id for users."
+   },
+   "Workspace": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "type": {
+      "type": "string"
+     },
+     "uuid": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "slug": {
+      "type": "string"
+     },
+     "is_private": {
+      "type": "boolean"
+     },
+     "is_personal": {
+      "type": "boolean"
+     },
+     "is_privacy_enforced": {
+      "type": "boolean",
+      "description": "Whether the workspace allows only private content."
+     },
+     "forking_mode": {
+      "type": "string",
+      "enum": [
+       "allow_forks",
+       "internal_only"
+      ]
+     },
+     "enforced_signed_commits": {
+      "type": "boolean",
+      "description": "Whether signed commits are required; enforced only on Premium."
+     },
+     "created_on": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "updated_on": {
+      "type": "string",
+      "format": "date-time"
+     }
+    }
+   },
+   "WorkspaceMembership": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "type": {
+      "type": "string"
+     },
+     "permission": {
+      "type": "string",
+      "enum": [
+       "owner",
+       "create-project",
+       "collaborator",
+       "member"
+      ],
+      "description": "The member's role; collaborator is being removed."
+     },
+     "user": {
+      "$ref": "#/components/schemas/Account"
+     },
+     "workspace": {
+      "$ref": "#/components/schemas/Workspace"
+     },
+     "added_on": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Absent once the workspace is administered in Atlassian Administration."
+     },
+     "last_accessed": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Absent once the workspace is administered in Atlassian Administration."
+     }
+    }
+   },
+   "Repository": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "type": {
+      "type": "string"
+     },
+     "uuid": {
+      "type": "string"
+     },
+     "full_name": {
+      "type": "string",
+      "description": "The workspace and the repository's slug, joined by a slash."
+     },
+     "name": {
+      "type": "string"
+     },
+     "is_private": {
+      "type": "boolean"
+     },
+     "fork_policy": {
+      "type": "string",
+      "enum": [
+       "allow_forks",
+       "no_public_forks",
+       "no_forks"
+      ]
+     },
+     "created_on": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "updated_on": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "mainbranch": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "type": {
+        "type": "string"
+       },
+       "name": {
+        "type": "string"
+       }
+      }
+     },
+     "project": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "type": {
+        "type": "string"
+       },
+       "uuid": {
+        "type": "string"
+       },
+       "key": {
+        "type": "string"
+       },
+       "name": {
+        "type": "string"
+       }
+      }
+     }
+    }
+   },
+   "PullRequestEndpoint": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "branch": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "name": {
+        "type": "string"
+       }
+      }
+     },
+     "commit": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "hash": {
+        "type": "string"
+       }
+      }
+     }
+    }
+   },
+   "Participant": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "type": {
+      "type": "string"
+     },
+     "user": {
+      "$ref": "#/components/schemas/Account"
+     },
+     "role": {
+      "type": "string",
+      "enum": [
+       "PARTICIPANT",
+       "REVIEWER"
+      ]
+     },
+     "approved": {
+      "type": "boolean"
+     },
+     "state": {
+      "type": "string",
+      "enum": [
+       "approved",
+       "changes_requested"
+      ],
+      "nullable": true
+     },
+     "participated_on": {
+      "type": "string",
+      "format": "date-time",
+      "nullable": true,
+      "description": "For an approver, when they approved."
+     }
+    }
+   },
+   "PullRequest": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "type": {
+      "type": "string"
+     },
+     "id": {
+      "type": "integer"
+     },
+     "title": {
+      "type": "string"
+     },
+     "state": {
+      "type": "string",
+      "enum": [
+       "OPEN",
+       "MERGED",
+       "DECLINED",
+       "SUPERSEDED"
+      ]
+     },
+     "author": {
+      "$ref": "#/components/schemas/Account"
+     },
+     "closed_by": {
+      "$ref": "#/components/schemas/Account"
+     },
+     "created_on": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "updated_on": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "closed_on": {
+      "type": "string",
+      "format": "date-time",
+      "nullable": true,
+      "description": "When it was merged, declined or superseded."
+     },
+     "source": {
+      "$ref": "#/components/schemas/PullRequestEndpoint"
+     },
+     "destination": {
+      "$ref": "#/components/schemas/PullRequestEndpoint"
+     },
+     "participants": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Participant"
+      },
+      "description": "Given on a single pull request."
+     }
+    }
+   },
+   "Group": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "type": {
+      "type": "string"
+     },
+     "name": {
+      "type": "string"
+     },
+     "slug": {
+      "type": "string"
+     },
+     "full_slug": {
+      "type": "string"
+     }
+    }
+   },
+   "BranchRestriction": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "type": {
+      "type": "string"
+     },
+     "id": {
+      "type": "integer"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "push",
+       "delete",
+       "force",
+       "restrict_merges",
+       "require_tasks_to_be_completed",
+       "require_approvals_to_merge",
+       "require_review_group_approvals_to_merge",
+       "require_default_reviewer_approvals_to_merge",
+       "require_no_changes_requested",
+       "require_passing_builds_to_merge",
+       "require_commits_behind",
+       "reset_pullrequest_approvals_on_change",
+       "smart_reset_pullrequest_approvals",
+       "reset_pullrequest_changes_requested_on_change",
+       "require_all_dependencies_merged",
+       "enforce_merge_checks",
+       "allow_auto_merge_when_builds_pass",
+       "require_all_comments_resolved"
+      ]
+     },
+     "branch_match_kind": {
+      "type": "string",
+      "enum": [
+       "branching_model",
+       "glob"
+      ]
+     },
+     "branch_type": {
+      "type": "string",
+      "enum": [
+       "feature",
+       "bugfix",
+       "release",
+       "hotfix",
+       "development",
+       "production"
+      ]
+     },
+     "pattern": {
+      "type": "string"
+     },
+     "value": {
+      "type": "integer",
+      "nullable": true
+     },
+     "users": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Account"
+      }
+     },
+     "groups": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Group"
+      }
+     }
+    },
+    "required": [
+     "kind",
+     "branch_match_kind",
+     "pattern"
+    ]
+   },
+   "BranchTarget": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "name": {
+      "type": "string",
+      "nullable": true
+     },
+     "use_mainbranch": {
+      "type": "boolean"
+     },
+     "branch": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "type": {
+        "type": "string"
+       },
+       "name": {
+        "type": "string"
+       }
+      }
+     }
+    },
+    "required": [
+     "name",
+     "use_mainbranch"
+    ]
+   },
+   "BranchingModel": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "type": {
+      "type": "string"
+     },
+     "development": {
+      "$ref": "#/components/schemas/BranchTarget"
+     },
+     "production": {
+      "$ref": "#/components/schemas/BranchTarget"
+     },
+     "branch_types": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "kind": {
+         "type": "string"
+        },
+        "prefix": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "kind",
+        "prefix"
+       ]
+      }
+     }
+    }
+   },
+   "MembershipPage": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "size": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "page": {
+      "type": "integer",
+      "minimum": 1
+     },
+     "pagelen": {
+      "type": "integer",
+      "minimum": 1
+     },
+     "next": {
+      "type": "string",
+      "format": "uri",
+      "description": "The next page's address, absent on the last page."
+     },
+     "previous": {
+      "type": "string",
+      "format": "uri"
+     },
+     "values": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/WorkspaceMembership"
+      }
+     }
+    },
+    "description": "A page of workspace memberships."
+   },
+   "RepositoryPage": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "size": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "page": {
+      "type": "integer",
+      "minimum": 1
+     },
+     "pagelen": {
+      "type": "integer",
+      "minimum": 1
+     },
+     "next": {
+      "type": "string",
+      "format": "uri",
+      "description": "The next page's address, absent on the last page."
+     },
+     "previous": {
+      "type": "string",
+      "format": "uri"
+     },
+     "values": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/Repository"
+      }
+     }
+    },
+    "description": "A page of repositories."
+   },
+   "PullRequestPage": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "size": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "page": {
+      "type": "integer",
+      "minimum": 1
+     },
+     "pagelen": {
+      "type": "integer",
+      "minimum": 1
+     },
+     "next": {
+      "type": "string",
+      "format": "uri",
+      "description": "The next page's address, absent on the last page."
+     },
+     "previous": {
+      "type": "string",
+      "format": "uri"
+     },
+     "values": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/PullRequest"
+      }
+     }
+    },
+    "description": "A page of pull requests."
+   },
+   "BranchRestrictionPage": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "size": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "page": {
+      "type": "integer",
+      "minimum": 1
+     },
+     "pagelen": {
+      "type": "integer",
+      "minimum": 1
+     },
+     "next": {
+      "type": "string",
+      "format": "uri",
+      "description": "The next page's address, absent on the last page."
+     },
+     "previous": {
+      "type": "string",
+      "format": "uri"
+     },
+     "values": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/BranchRestriction"
+      }
+     }
+    },
+    "description": "A page of branch restrictions."
+   }
+  }
+ }
+}

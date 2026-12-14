@@ -1,9 +1,11 @@
 import AppKit
+import BrowserBridge
 import ComputerBridge
 import Foundation
 import HubLink
 import HubWire
 import NoodleBrand
+import NoodleBrowserTools
 import NoodleCore
 import NoodleComputerTools
 import NoodleRuntime
@@ -24,19 +26,23 @@ import UniformTypeIdentifiers
     /// Each agent's spending budget, counted from `usage`, as in Noodle.
     let budgets: BotBudgets
     let computers: ComputerController
+    let browsers: BrowserController
     let connectionsController: ToolConnectionsController
     @ObservationIgnored var selectComputerFromProfile: ((UUID) throws -> Void)?
+    @ObservationIgnored var selectBrowserFromProfile: ((UUID) throws -> Void)?
 
     struct AgentResources {
         var folders: [AgentFolder] = []
         var connections: Set<UUID> = []
         var computers: Set<UUID> = []
+        var browsers: Set<UUID> = []
         var profile: UUID?
     }
 
     func resources(for agent: AgentRecord) throws -> AgentResources {
         AgentResources(folders: try repository.loadAgentFolders(agent), connections: connectionsController.selectedIDs(for: agent),
-                       computers: computers.selectedIDs(for: agent), profile: try repository.loadAgentHarnessProfile(agent))
+                       computers: computers.selectedIDs(for: agent), browsers: browsers.selectedIDs(for: agent),
+                       profile: try repository.loadAgentHarnessProfile(agent))
     }
 
     func toolManifests(for agent: UUID) -> [ToolProviderManifest] { tools.manifests(assignments: toolAssignments.assignments(for: agent)) }
@@ -118,9 +124,13 @@ import UniformTypeIdentifiers
          harnessDefaults: UserDefaults = .standard, computerStagingRoot: URL? = nil,
          computerConnection: @escaping @Sendable (ComputerRequest) async throws -> ComputerResponse = { _ in
              throw ComputerBridgeError("Pion’s computer library is unavailable.")
+         }, browserStagingRoot: URL? = nil,
+         browserConnection: @escaping @Sendable (BrowserRequest) async throws -> BrowserResponse = { _ in
+             throw BrowserError("Pion’s browser library is unavailable.")
          }) {
         repository = WorkspaceRepository(rootURL: root, launcherExecutableURL: launcher)
         computers = ComputerController(repository: repository, embedded: true, connection: computerConnection)
+        browsers = BrowserController(repository: repository, embedded: true, connection: browserConnection)
         connectionsController = ToolConnectionsController(repository: repository)
         transcriptPositions = TranscriptPositionStore(fileURL: root.appendingPathComponent("scroll-positions.json"))
         store = PionStore(root: root.appendingPathComponent("Pion", isDirectory: true))
@@ -160,6 +170,7 @@ import UniformTypeIdentifiers
         }
         store.onChange = { [weak self] in Task { @MainActor in self?.reloadPion() } }
         messenger.onTasksChanged = { [weak self] id in Task { @MainActor in self?.reloadTasks(of: id) } }
+        messenger.onApprovalsChanged = { [weak self] id in Task { @MainActor in self?.approvals.reload(agent: id) } }
         connectApprovals()
         messenger.onWakesChanged = { [weak self] id in
             Task { @MainActor in guard let self else { return }; self.runtime.refreshWakes(for: id, repository: self.repository) }
@@ -185,6 +196,22 @@ import UniformTypeIdentifiers
         computers.onAssignmentsChange = { [weak self, toolAssignments] granted in
             toolAssignments.replace("computer", with: granted)
             self?.toolBroker?.synchronizeSkills()
+        }
+        if let browserStagingRoot {
+            let browsing = BrowserToolProvider(embedded: true, stagingRoot: { browserStagingRoot }) { request in
+                try await BrowserController.requireAllowed()
+                return try await browserConnection(request)
+            }
+            do { try tools.register(browsing) } catch { problem = error.localizedDescription }
+        }
+        browsers.onAssignmentsChange = { [weak self, toolAssignments] granted in
+            toolAssignments.replace("browser", with: granted)
+            self?.toolBroker?.synchronizeSkills()
+        }
+        // As in Noodle: an agent hears about the tabs it opened and then left unused.
+        browsers.onIdle = { [weak self] notices in
+            guard let self else { return }
+            for notice in notices { self.runtime.wake(notice.agentID, note: notice.note, repository: self.repository) }
         }
         connectionsController.toolRegistry = tools
         connectionsController.serve(PionAdapters.all, triggers: PionCatalogue.triggers)
@@ -254,6 +281,7 @@ import UniformTypeIdentifiers
         loop = nil
         connectionsController.stopWatching()
         computers.start(agents: agents, monitoring: false)
+        browsers.start(agents: agents, monitoring: false)
         if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
         wakeObserver = nil
         toolBroker?.stop()
@@ -275,22 +303,19 @@ import UniformTypeIdentifiers
 
     private func startTools() throws {
         computers.start(agents: agents, monitoring: !isScripted)
+        browsers.start(agents: agents, monitoring: !isScripted)
         connectionsController.start(agents: agents)
         if toolBroker == nil {
             // Every agent has the case tool; the broker refuses conversations it is not in.
             let assignments = toolAssignments
             let held: @Sendable (UUID) -> Void = { [weak self] id in Task { @MainActor in self?.approvals.reload(agent: id) } }
-            let broker = ToolBridgeBroker(registry: tools, host: .repository(repository, approvalsChanged: held) { assignments.assignments(for: $0) }) {
+            let host = ToolHostServices.repository(repository, approvalsChanged: held, grants: approvals.grants) { assignments.assignments(for: $0) }
+            let broker = ToolBridgeBroker(registry: tools, host: host) {
                 assignments.assignments(for: $0)
             }
-            broker.onSkillsChanged = { [weak self] id in
-                Task { @MainActor in
-                    guard let self, let agent = self.agents.first(where: { $0.id == id }) else { return }
-                    _ = try? self.repository.synchronizeAgentWorkspace(agent)
-                    if self.running && !self.isScripted {
-                        self.runtime.wake(id, note: AgentWake.skillsUpdatedNote, repository: self.repository)
-                    }
-                }
+            runtime.observeToolSkills(of: broker, repository: repository) { [weak self] id in
+                guard let self, self.running, !self.isScripted else { return nil }
+                return self.agents.first { $0.id == id }
             }
             toolBroker = broker
         }
@@ -553,10 +578,37 @@ import UniformTypeIdentifiers
     func setArchived(_ archived: Bool, agentID: UUID) {
         do {
             _ = try repository.setAgentArchived(archived, agentID: agentID)
+            if archived { approvals.endGrants(of: agentID) }
             if archived, let direct = conversations.first(where: { $0.kind == .direct && $0.participantIDs == [agentID] }) {
                 leave(direct.id)
             }
             reload()
+        } catch { problem = error.localizedDescription }
+    }
+
+    var exportableGroups: [BotConversation] {
+        NoodleExport.groups(in: groupsInSettings, movable: Set(agents.map(\.id)))
+    }
+
+    /// Moves the selected agents and groups together, leaving their archived conversations here.
+    func moveOut(_ ids: [UUID], groups: [UUID], into folder: URL) throws -> URL {
+        let directs = conversations.filter { $0.kind == .direct && $0.participantIDs.count == 1 && ids.contains($0.participantIDs[0]) }
+        defer { reload() }
+        let bundle = try runtime.moveOut(bots: ids, groups: groups, into: folder, repository: repository)
+        for direct in directs { leave(direct.id) }
+        for id in groups { leave(id) }
+        return bundle
+    }
+
+    /// Imports agents and groups from another Mac, each under its own ID.
+    func importAgents(from bundle: URL) {
+        do {
+            let contents = try runtime.importExport(from: bundle, repository: repository)
+            reload()
+            if running {
+                restartBrokers()
+                for agent in contents.bots { runtime.start(agent: agent, repository: repository) }
+            }
         } catch { problem = error.localizedDescription }
     }
 
@@ -659,6 +711,26 @@ import UniformTypeIdentifiers
     func caseRecord(_ id: UUID) -> CaseRecord {
         _ = caseRevision
         return store.caseRecord(id)
+    }
+
+    @ObservationIgnored private var assetCache: (revision: Int, assets: [Asset])?
+    @ObservationIgnored private var threatCache: (revision: Int, model: ThreatModel)?
+
+    /// The links and marks every Investigation recorded and the threats they make, worked out again when a case changes.
+    var threatModel: ThreatModel {
+        _ = caseRevision
+        if let threatCache, threatCache.revision == caseRevision { return threatCache.model }
+        let model = ThreatModel(cases: investigations.map { ($0, store.caseRecord($0.id)) })
+        threatCache = (caseRevision, model)
+        return model
+    }
+
+    /// What every Investigation recorded about each host, identity, service and indicator, read again when a case changes.
+    var assets: [Asset] {
+        if let assetCache, assetCache.revision == caseRevision { return assetCache.assets }
+        let assets = AssetBoard.assets(from: investigations.map { ($0, store.caseRecord($0.id)) })
+        assetCache = (caseRevision, assets)
+        return assets
     }
 
     func audit(_ id: UUID) -> [AuditEntry] {
@@ -909,6 +981,9 @@ import UniformTypeIdentifiers
                 if computers.selectedIDs(for: updated) != resources.computers {
                     try computers.assign(resources.computers, to: updated, synchronizeWorkspace: false)
                 }
+                if browsers.selectedIDs(for: updated) != resources.browsers {
+                    try browsers.assign(resources.browsers, to: updated, synchronizeWorkspace: false)
+                }
             } else if profile != nil, harnessProfiles.validProfile(profile, harnessIdentifier: updated.harnessIdentifier) == nil {
                 // A profile belongs to its harness; a new harness uses its own default login.
                 try repository.updateAgentHarnessProfile(updated, profile: nil)
@@ -922,6 +997,7 @@ import UniformTypeIdentifiers
             return updated
         }, undo: {
             try computers.reloadAssignments()
+            try browsers.reloadAssignments()
             try connectionsController.reloadAssignments()
             try repository.synchronizeAgentWorkspace(current)
         })
@@ -965,9 +1041,14 @@ import UniformTypeIdentifiers
             if !resources.computers.isSubset(of: previous) { try ComputerController.requireAllowed() }
             try computers.validate(resources.computers, for: agent)
         }
+        let previousBrowsers = agent.map(browsers.selectedIDs(for:)) ?? []
+        if previousBrowsers != resources.browsers {
+            if !resources.browsers.isSubset(of: previousBrowsers) { try BrowserController.requireAllowed() }
+            try browsers.validate(resources.browsers, for: agent)
+        }
         // As in Noodle: a profile of another harness gives way to the harness's default login.
         return AgentResources(folders: folders, connections: resources.connections, computers: resources.computers,
-                              profile: harnessProfiles.validProfile(resources.profile, harnessIdentifier: provider?.rawValue))
+                              browsers: resources.browsers, profile: harnessProfiles.validProfile(resources.profile, harnessIdentifier: provider?.rawValue))
     }
 
     /// Folder grants are copied into agent configuration and fixed when its sandbox launches.
@@ -1001,9 +1082,11 @@ import UniformTypeIdentifiers
             try repository.updateAgentHarnessProfile(created.agent, profile: resources.profile)
             try connectionsController.assign(resources.connections, to: created.agent, synchronizeWorkspace: false)
             if !resources.computers.isEmpty { try computers.assign(resources.computers, to: created.agent, synchronizeWorkspace: false) }
+            if !resources.browsers.isEmpty { try browsers.assign(resources.browsers, to: created.agent, synchronizeWorkspace: false) }
             try repository.synchronizeAgentWorkspace(created.agent)
         }, undo: {
             try computers.reloadAssignments()
+            try browsers.reloadAssignments()
             try connectionsController.reloadAssignments()
             try repository.deleteAgent(created.agent)
         })
@@ -1017,6 +1100,50 @@ import UniformTypeIdentifiers
     }
 
     // MARK: Conversations
+
+    func accessReviewProblem(_ review: ThreatModel.AccessReview) -> String? {
+        guard let investigation = investigation(review.id), let group = conversation(review.id) else {
+            return "This investigation is unavailable."
+        }
+        if investigation.isClosed { return "\(investigation.reference) is closed." }
+        if let reason = composerUnavailableReason(for: group) { return reason }
+        guard threatModel.reviewRequests.contains(where: { $0.id == review.id && $0.recordIDs == review.recordIDs }) else {
+            return "The records needing review have changed. Reopen Access Review to refresh the message."
+        }
+        return nil
+    }
+
+    func sendAccessReview(_ text: String, to review: ThreatModel.AccessReview) throws {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw CaseError("Enter a message.") }
+        reloadPion()
+        if let reason = accessReviewProblem(review) { throw CaseError(reason) }
+        try send(text, in: review.id)
+    }
+
+    /// Why a question cannot go to the agent who recorded the record now.
+    func askProblem(_ question: CaseQuestion) -> String? {
+        guard let agent = everyAgent.first(where: { $0.id == question.agentID }),
+              let direct = everyConversation.first(where: { $0.kind == .direct && $0.participantIDs == [agent.id] }) else {
+            return "The agent who recorded \(question.recordID) was deleted."
+        }
+        return composerUnavailableReason(for: direct)
+    }
+
+    /// Ask…, from Threats or Assets: the person's words to the direct conversation of the agent who recorded it, not to
+    /// its Investigation, with the record as an annotation quoting it, as a selection in a message is annotated.
+    func ask(_ text: String, about question: CaseQuestion) throws {
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !words.isEmpty else { throw CaseError("Enter a message.") }
+        if let reason = askProblem(question) { throw CaseError(reason) }
+        guard let agent = agent(question.agentID), let direct = directConversation(of: agent) else { return }
+        let source = try repository.importAttachment(data: Data(question.record.utf8),
+            originalFilename: "\(question.investigation.reference) \(question.recordID).txt", into: direct.id, mediaType: "text/plain")
+        let note = AttachmentAnnotation(source: source, quote: question.summary, comment: "The record this message is about.")
+        let annotation = try repository.importAnnotation(note, content: Data(note.textRepresentation.utf8), on: source)
+        remember([source, annotation])
+        try personMessage(words, files: [annotation], to: direct)
+        onSent?(direct.id, words, [annotation.originalFilename])
+    }
 
     /// `waking` false leaves the members asleep, for a message they have nothing to answer, such as a closing.
     func send(_ text: String, in id: UUID, waking: Bool = true) throws {
@@ -1089,6 +1216,14 @@ import UniformTypeIdentifiers
         approvals.onPending = { [weak self] approval, agent in
             self?.store.logApproval(approval, agent: agent.id, agentName: agent.displayName)
             self?.onApprovalHeld?(approval, agent)
+        }
+        approvals.person = { [weak self] in self?.champion ?? "" }
+        // A call the champion approved the tool for, for a while, goes into the audit log once it ran.
+        approvals.onAutoApproved = { [weak self] approval, agent in
+            self?.store.logApproval(approval, agent: agent.id, agentName: agent.displayName)
+        }
+        approvals.onWithdrawn = { [weak self] approval, agent in
+            self?.store.logApproval(approval, agent: agent.id, agentName: agent.displayName)
         }
         approvals.onDecided = { [weak self] approval, agent in
             guard let self else { return }

@@ -124,8 +124,9 @@ import WinUI
         let sound = ToggleSwitch()
         sound.header = "Play a sound for new replies"
         sound.isOn = Self.playsReplySound
-        sound.toggled.addHandler { [weak sound] _, _ in
-            if let sound { Self.playsReplySound = sound.isOn }
+        // The switch from the event: a weak reference to its Swift wrapper is gone once this returns.
+        sound.toggled.addHandler { sender, _ in
+            if let sound = sender as? ToggleSwitch { Self.playsReplySound = sound.isOn }
         }
         content.children.append(sound)
     }
@@ -142,9 +143,9 @@ import WinUI
         box.items.append("For All Messages")
         box.items.append("For Mentions Only")
         box.selectedIndex = joined.first?.pairing.status?.groupNotifications == .mentions ? 1 : 0
-        box.selectionChanged.addHandler { [weak box] _, _ in
+        box.selectionChanged.addHandler { sender, _ in
             MainActor.assumeIsolated {
-                guard let box else { return }
+                guard let box = sender as? ComboBox else { return }
                 let level: LinkNotifications = box.selectedIndex == 1 ? .mentions : .all
                 Task { @MainActor in await self.perform { for chats in joined { try await chats.setGroupNotifications(level) } } }
             }

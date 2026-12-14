@@ -4,7 +4,34 @@
 
 ### Added
 
+- A bot can withdraw a call it is still waiting for you to approve, such as one it no longer needs; it leaves Approvals on your devices.
 - The Hub writes to the Mac's log each time a bot's harness starts, is stopped and exits: the bot, its harness and profile, why it was stopped, and the exit status or signal, as a warning when the harness ended by itself. Read them with `log stream --predicate 'subsystem ENDSWITH ".runtime" AND category == "lifecycle"'`. A profile's name shows as `<private>`; logins and what bots say are never written.
+
+### Changed
+
+- Signing in to an MCP server that has no client registration now also works when the server refuses the Hub's published client details but takes any client ID: the Hub checks this before the browser opens and signs in with its own name as the client ID.
+
+## [0.67.1] - 2026-12-12
+
+### Changed
+
+- An archived bot's or group's picture in Settings now opens its profile, with Unarchive and Delete, which asks first.
+
+### Fixed
+
+- Bots get a reminder to reread changed tool instructions even when the skill description stays the same.
+
+## [0.67.0] - 2026-12-10
+
+### Changed
+
+- **Export…** in the menu saves the Hub's groups along with its bots, in one `.noodleexport`, and **Import…** takes such an export from Noodle or another Hub for one of the Hub's people. `.noodlebot` bundles can no longer be imported.
+
+## [0.66.1] - 2026-12-08
+
+### Fixed
+
+- Agents no longer wait about two seconds each time they run python3, git or another of macOS's developer tools from /usr/bin.
 
 ## [0.66.0] - 2026-12-05
 

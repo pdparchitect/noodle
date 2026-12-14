@@ -61,6 +61,17 @@ let computerRuntime: TargetScript = .post(
     name: "Computer Runtime", basedOnDependencyAnalysis: false
 )
 
+/// Pion's Setup and User Guides, from docs/, into the Library item agents read them in: copied, as a link would lead
+/// outside the folder an agent may read. docs/ stays their one source.
+let libraryGuides: TargetScript = .post(script: """
+    set -euo pipefail
+    guides="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Pion_PionCore.bundle/Contents/Resources/Library/pion-guides"
+    [[ -f "$guides/GUIDE.md" ]] || { echo "error: the Library's pion-guides item is missing from $guides"; exit 1; }
+    rm -rf "$guides/tools"
+    ditto "$SRCROOT/docs/tools" "$guides/tools"
+    for page in setup-guide.md user-guide.md getting-help.md; do ditto "$SRCROOT/docs/$page" "$guides/$page"; done
+    """, name: "Library Guides", basedOnDependencyAnalysis: false)
+
 /// A command-line helper the app runs from Contents/Helpers. The app signs it when it embeds it.
 func helper(_ name: String, sources: SourceFilesList, dependencies: [TargetDependency],
             settings: SettingsDictionary = [:]) -> Target {
@@ -92,6 +103,8 @@ let project = Project(
         .local(path: "../../Computer/Core"),
         .local(path: "../../Computer/Containers"),
         .local(path: "../../Computer/LocalMac"),
+        .local(path: "../../Browser"),
+        .local(path: "../../Browser/BrowserProtocol"),
         .remote(url: "https://github.com/sparkle-project/Sparkle", requirement: .exact("2.9.4")),
     ],
     settings: .settings(
@@ -130,6 +143,8 @@ let project = Project(
             infoPlist: .file(path: "Support/Info.plist"),
             sources: [
                 "Sources/PionApp/**",
+                // The window background and the effects behind it, the same in Pion and Rook.
+                "../Shared/**",
                 // Noodle's composer, @mention completion and dictation, the transcript's scrolling, the harness
                 // choosers, the Permissions pane, and attachments with their previews, capture and annotation.
                 // They depend on nothing else in Noodle's app; Pion's build fails if one ever does.
@@ -194,6 +209,7 @@ let project = Project(
                 "../../Sources/Noodle/SidebarItemLayout.swift",
                 "../../Sources/Noodle/SidebarTasks.swift",
                 "../../Sources/Noodle/ComputerController.swift",
+                "../../Sources/Noodle/BrowserController.swift",
                 "../../Sources/Noodle/CompanionAssignmentPicker.swift",
                 "../../Sources/Noodle/TaskBoard.swift",
                 "../../Sources/Noodle/TasksWindow.swift",
@@ -217,6 +233,13 @@ let project = Project(
                 "../../Computer/Sources/NoodleComputer/ComputerImageUpdateButton.swift",
                 "../../Computer/Sources/NoodleComputer/LocalMacView.swift",
                 "../../Computer/Sources/NoodleComputer/StorageView.swift",
+                // Noodle Browser's views of one browser, over the browsers Pion runs itself.
+                "../../Browser/Sources/NoodleBrowser/BrowserViews.swift",
+                "../../Browser/Sources/NoodleBrowser/BrowserPresentation.swift",
+                "../../Browser/Sources/NoodleBrowser/BrowserRecordsView.swift",
+                "../../Browser/Sources/NoodleBrowser/BrowserProfileEditor.swift",
+                "../../Browser/Sources/NoodleBrowser/BrowserIconView.swift",
+                "../../Browser/Sources/NoodleBrowser/BrowserBackgroundSheet.swift",
             ],
             resources: [
                 "Support/Assets.xcassets",
@@ -229,11 +252,16 @@ let project = Project(
                 "Images/brand/desktop-wallpaper.png",
             ],
             entitlements: .file(path: "Support/Pion.entitlements"),
-            scripts: [embedHelpers, trimSparkle, computerRuntime],
+            scripts: [embedHelpers, trimSparkle, computerRuntime, libraryGuides],
             dependencies: [
                 .package(product: "PionCore"),
                 .package(product: "ComputerEngine"),
                 .package(product: "ComputerCore"),
+                .package(product: "BrowserEngine"),
+                .package(product: "BrowserCore"),
+                .package(product: "BrowserBridge"),
+                .package(product: "BrowserExternal"),
+                .package(product: "NoodleBrowserTools"),
                 .package(product: "NoodleBrand"),
                 .package(product: "NoodleCore"),
                 .package(product: "NoodleRuntime"),
@@ -288,15 +316,17 @@ let project = Project(
             deploymentTargets: .macOS("26.0"),
             infoPlist: .default,
             // Test the model without launching the app or starting anyone's harnesses.
-            sources: ["Tests/PionAppTests/**", "Sources/PionApp/PionModel.swift", "Sources/PionApp/MessageBodyRenderer.swift",
+            sources: ["Tests/PionAppTests/**", "Sources/PionApp/PionModel.swift", "../Shared/MessageBodyRenderer.swift", "../Shared/AuditLog.swift",
                       "../../Sources/Noodle/AgentApprovalDesk.swift", "../../Sources/Noodle/MessageMarkdownCache.swift",
-                      "Sources/PionApp/WindowState.swift", "../../Sources/Noodle/SheetControls.swift", "Sources/PionApp/BackdropGames.swift",
+                      "Sources/PionApp/WindowState.swift", "Sources/PionApp/Style.swift", "../../Sources/Noodle/SheetControls.swift", "../Shared/BackdropGames.swift",
                       "../../Sources/Noodle/AgentSettingsCheckpoint.swift", "../../Sources/Noodle/ComputerController.swift",
+                      "../../Sources/Noodle/BrowserController.swift",
                       "../../Sources/Noodle/CompanionAssignmentPicker.swift", "Sources/PionApp/ScenarioComputers.swift"],
             dependencies: [.package(product: "NoodleCore"), .package(product: "NoodleRuntime"), .package(product: "PionCore"),
                            .package(product: "HubLink"), .package(product: "NoodleBrand"), .package(product: "NoodleRuntimeSettings"),
                            .package(product: "ComputerBridge"), .package(product: "ComputerCore"), .package(product: "ComputerEngine"),
-                           .package(product: "NoodleComputerTools"), .package(product: "NoodleHubClient")],
+                           .package(product: "NoodleComputerTools"), .package(product: "NoodleHubClient"),
+                           .package(product: "BrowserBridge"), .package(product: "NoodleBrowserTools")],
             settings: .settings(base: ["CODE_SIGNING_ALLOWED": "NO", "SWIFT_ACTIVE_COMPILATION_CONDITIONS": "$(inherited) PION_DEV_HOOKS"])
         ),
         // Send to Pion: Noodle's Share extension, sharing only the app group it hands items over in.

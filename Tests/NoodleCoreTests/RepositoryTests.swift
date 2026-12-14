@@ -776,6 +776,22 @@ final class RepositoryTests: XCTestCase {
         XCTAssertEqual(loadedURL, source.standardizedFileURL)
     }
 
+    func testAPageOfMessagesIsAppendedAtOnce() throws {
+        let created = try repository.createAgent(named: "Build Bot")
+        let id = created.conversation.id
+        // Saved to the second, as transcripts are.
+        let at = Date(timeIntervalSince1970: 1_000_000)
+        let first = ChatMessage(conversationID: id, author: .agent(created.agent.id), body: "One.", createdAt: at, delivery: .delivered)
+        try repository.append(first)
+
+        let page = (2...4).map {
+            ChatMessage(conversationID: id, author: .agent(created.agent.id), body: "\($0).", createdAt: at, delivery: .delivered)
+        }
+        try repository.append(contentsOf: page)
+
+        XCTAssertEqual(try repository.loadMessages(conversationID: id), [first] + page)
+    }
+
     func testSendUserMessagePersistsCommandAndUpdatesConversation() throws {
         let created = try repository.createAgent(named: "Build Bot")
         let sentAt = Date(timeIntervalSince1970: (created.conversation.updatedAt.timeIntervalSince1970 + 60).rounded(.up))

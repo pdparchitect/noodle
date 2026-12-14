@@ -211,6 +211,91 @@ struct MessageTaskLabel: View {
     }
 }
 
+/// A table's sortable grid of selectable cells, in Noodle's bubbles and Pion's and Rook's frames alike.
+struct MessageTableGrid: View {
+    let table: MessageTable
+    /// Its cells' text is the message's, to annotate with the shortcut like the rest of it.
+    var message: ChatMessage?
+    var rowLimit: Int?
+    @Binding var sort: MessageTableSort?
+
+    var body: some View {
+        // Rows keep their identity while sorting, or selectable cells would hold stale text.
+        let order = Array(table.rowOrder(by: sort).prefix(rowLimit ?? table.rows.count))
+        Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
+            GridRow {
+                ForEach(table.header.indices, id: \.self) { column in
+                    header(column)
+                        .messageTableHeaderCell()
+                }
+            }
+            ForEach(order, id: \.self) { row in
+                Divider().opacity(0.6)
+                GridRow {
+                    ForEach(table.header.indices, id: \.self) { column in
+                        MessageTableCellLayout(maxWidth: 260) {
+                            Text(MessageMarkdownCache.render(table.rows[row][column]))
+                                .font(.system(size: 12.5).monospacedDigit())
+                                .lineLimit(3)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .gridColumnAlignment(alignment(column).horizontal)
+                        .textSelection(.enabled)
+                    }
+                }
+            }
+        }
+        .fixedSize()
+        .padding(.horizontal, 4)
+        .messageTableHeaderBackground()
+        .background { if let message { ConversationAnnotationText(message: message) } }
+    }
+
+    private func alignment(_ column: Int) -> Alignment {
+        switch table.alignment(column) {
+        case .trailing: .trailing
+        case .center: .center
+        case .leading, .automatic: .leading
+        }
+    }
+
+    private func header(_ column: Int) -> some View {
+        let active = sort?.column == column
+        let name = MessageTable.plainText(table.header[column])
+        let trailing = table.alignment(column) == .trailing
+        return Button {
+            withAnimation(.snappy(duration: 0.2)) { sort = MessageTableSort.next(after: sort, column: column) }
+        } label: {
+            HStack(spacing: 3) {
+                if trailing { indicator(active) }
+                Text(MessageMarkdownCache.render(table.header[column])).lineLimit(1)
+                if !trailing { indicator(active) }
+            }
+            .font(.system(size: 11.5, weight: .semibold))
+            .foregroundStyle(active ? .primary : .secondary)
+            .frame(maxWidth: 260, alignment: alignment(column))
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .gridColumnAlignment(alignment(column).horizontal)
+        .help("Sort by \(name)")
+        .accessibilityLabel("Sort by \(name)")
+        .accessibilityValue(active ? (sort?.ascending == true ? "Ascending" : "Descending") : "")
+    }
+
+    // Always laid out, so a column keeps its width when it becomes the sorted one.
+    private func indicator(_ active: Bool) -> some View {
+        Image(systemName: sort?.ascending == false ? "chevron.down" : "chevron.up")
+            .font(.system(size: 8, weight: .bold))
+            .opacity(active ? 1 : 0)
+            .accessibilityHidden(true)
+    }
+}
+
 /// A table's Copy as CSV and Save as CSV…, in its corner while the pointer is over it, in every app.
 struct MessageTableActions: View {
     let table: MessageTable

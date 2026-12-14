@@ -13,13 +13,19 @@ struct NewLocalMacView: View {
     @State private var appearance = ComputerAppearance()
     @State private var failure: String?
     @State private var registration: LocalMacRegistrationStatus?
+    @State private var usesExistingAccount = false
+    @State private var accountName = ""
+    @State private var password = ""
     private var creating: Bool { store.creationStatus != nil }
     private var draft: Computer {
         var computer = Computer(name: name, kind: .localMac)
         computer.appearance = appearance
+        if usesExistingAccount { computer.localMacAccount = accountName.trimmingCharacters(in: .whitespaces) }
         return computer
     }
-    private var canCreate: Bool { !creating && (try? draft.validate()) != nil }
+    private var canCreate: Bool {
+        !creating && (try? draft.validate()) != nil && (!usesExistingAccount || (draft.localMacAccount?.isEmpty == false && !password.isEmpty))
+    }
     var body: some View {
         VStack(spacing: 0) {
             HStack {
@@ -31,7 +37,7 @@ struct NewLocalMacView: View {
                 Button("Create") {
                     Task {
                         let computer = draft
-                        if await store.create(computer, source: nil) {
+                        if await store.create(computer, source: nil, localMacPassword: usesExistingAccount ? password : nil) {
                             dismiss()
                             if startNewComputersAutomatically,
                                let session = store.sessions.first(where: { $0.id == computer.id }) {
@@ -52,8 +58,22 @@ struct NewLocalMacView: View {
                     TextField("Name", text: $name).textFieldStyle(.roundedBorder)
                         .autocorrectionDisabled().lineLimit(1)
                 }.padding(12).background(Color.secondary.opacity(0.075), in: RoundedRectangle(cornerRadius: 12))
-                Text("A separate account on this Mac, with its own desktop and files. It shares this Mac’s operating system, storage and network.")
-                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Picker("Account", selection: $usesExistingAccount) {
+                    Text("New Account").tag(false)
+                    Text("Existing Account").tag(true)
+                }.pickerStyle(.segmented).labelsHidden()
+                if usesExistingAccount {
+                    VStack(spacing: 8) {
+                        TextField("Account name", text: $accountName).textFieldStyle(.roundedBorder)
+                            .autocorrectionDisabled().lineLimit(1)
+                        SecureField("Password", text: $password).textFieldStyle(.roundedBorder)
+                    }
+                    Text("Signs into a standard account already on this Mac, by its short name. Log out of it first. \(ComputerAppIdentity.name) keeps its password and never changes or deletes the account.")
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("A separate account on this Mac, with its own desktop and files. It shares this Mac’s operating system, storage and network.")
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
                 if let registration {
                     HStack {
                         Label(registration.setupTitle, systemImage: registration == .enabled ? "checkmark.circle" : "lock.shield")
@@ -127,6 +147,34 @@ struct LocalMacDesktopView: View {
 
 /// Recovery instructions live in the existing computer settings, not above and
 /// below the desktop at the same time. Only offer the permission still missing.
+/// A lent account whose password changed gets the new one here; the service checks it before keeping it.
+struct LocalMacAccountPasswordSettings: View {
+    let computerID: UUID
+    let account: String
+    @State private var password = ""
+    @State private var saving = false
+    @State private var result: (text: String, failed: Bool)?
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Signs into the account \(account) on this Mac.").font(.callout).foregroundStyle(.secondary)
+            HStack {
+                SecureField("Password", text: $password).textFieldStyle(.roundedBorder)
+                Button("Update Password") {
+                    saving = true; result = nil
+                    Task {
+                        defer { saving = false }
+                        do {
+                            try await LocalMacSetup.adopt(computerID, name: account, password: password)
+                            password = ""; result = ("Password updated.", false)
+                        } catch { result = (error.localizedDescription, true) }
+                    }
+                }.disabled(password.isEmpty || saving)
+            }
+            if let result { Text(result.text).font(.callout).foregroundStyle(result.failed ? .red : .secondary) }
+        }
+    }
+}
+
 struct LocalMacPermissionsSettings: View {
     @ObservedObject var runtime: LocalMacComputer
     @State private var preparing = false

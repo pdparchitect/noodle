@@ -12,7 +12,8 @@ struct Composer: View {
     let conversation: BotConversation
     let mission: Mission?
     let actions: ComposerActions
-    @StateObject private var completion = ComposerNameCompletion()
+    /// The @ menu shows each agent's own mark, as everywhere else in the app.
+    @StateObject private var completion = ComposerNameCompletion { AnyView(AgentSigil(seed: $0.id, size: 16)) }
     @State private var focused = false
     @State private var showingAttachmentMenu = false
 
