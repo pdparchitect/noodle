@@ -22,8 +22,6 @@ import WinSDK
     let owner: HubUser
     private let coordinator: AgentRuntimeCoordinator
     private let installations: [HarnessProvider: String]
-    /// Why tool sign-ins cannot be kept on this PC, when they cannot.
-    let toolCredentialProblem: String?
 
     init(root: URL, messenger: URL) throws {
         let repository = WorkspaceRepository(rootURL: root, launcherExecutableURL: messenger)
@@ -56,18 +54,16 @@ import WinSDK
         coordinator = runtime
         let access = HubAccess(url: root.appendingPathComponent("access.json"), personal: true)
         guard let owner = access.users.first else { throw CocoaError(.fileReadCorruptFile) }
-        // Tool sign-ins are encrypted on this PC with a key DPAPI keeps for the person; without it, none are kept.
-        let toolService: ToolConnectionService
-        do {
-            toolService = ToolConnectionService(namespace: "com.pdparchitect.noodle.windows",
-                                                credentialDirectory: root.appendingPathComponent("ToolCredentials", isDirectory: true),
-                                                credentialKey: try ToolCredentialKey.load(), credentialEnvironment: [:])
-            toolCredentialProblem = nil
-        } catch {
+        // Tool sign-ins are encrypted on this PC with a key DPAPI keeps for the person. Without the key the store stays
+        // locked, with no systemd key to fall back on: saved sign-ins can still be removed, and no new one is accepted.
+        let credentialKey: Data?
+        do { credentialKey = try ToolCredentialKey.load() } catch {
             NoodleApp.log.error("Tool sign-ins are unavailable: \(error.localizedDescription, privacy: .public)")
-            toolCredentialProblem = error.localizedDescription
-            toolService = ToolConnectionService(namespace: "com.pdparchitect.noodle.windows")
+            credentialKey = nil
         }
+        let toolService = ToolConnectionService(namespace: "com.pdparchitect.noodle.windows",
+                                                credentialDirectory: root.appendingPathComponent("ToolCredentials", isDirectory: true),
+                                                credentialKey: credentialKey, credentialEnvironment: [:])
         let connections = HubConnections(root: root, access: access, service: toolService,
                                          tools: ToolProviderRegistry(), assignments: ToolAssignmentStore())
         hub = HubBots(repository: repository, runtime: runtime, access: access, connections: connections,

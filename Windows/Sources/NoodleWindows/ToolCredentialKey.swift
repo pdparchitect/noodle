@@ -27,20 +27,20 @@ import WinSDK
     }
 
     private static func protect(_ data: Data) throws -> Data {
-        try transform(data) { input, output in CryptProtectData(input, nil, nil, nil, nil, DWORD(CRYPTPROTECT_UI_FORBIDDEN), output) }
+        try transform(data, "Windows could not protect the key for tool sign-ins") { input, output in CryptProtectData(input, nil, nil, nil, nil, DWORD(CRYPTPROTECT_UI_FORBIDDEN), output) }
     }
 
     private static func unprotect(_ data: Data) throws -> Data {
-        try transform(data) { input, output in CryptUnprotectData(input, nil, nil, nil, nil, DWORD(CRYPTPROTECT_UI_FORBIDDEN), output) }
+        try transform(data, "Windows could not unlock the key for tool sign-ins. It was kept as it is") { input, output in CryptUnprotectData(input, nil, nil, nil, nil, DWORD(CRYPTPROTECT_UI_FORBIDDEN), output) }
     }
 
-    private static func transform(_ data: Data, _ call: (UnsafeMutablePointer<DATA_BLOB>, UnsafeMutablePointer<DATA_BLOB>) -> Bool) throws -> Data {
+    private static func transform(_ data: Data, _ failure: String, _ call: (UnsafeMutablePointer<DATA_BLOB>, UnsafeMutablePointer<DATA_BLOB>) -> Bool) throws -> Data {
         var bytes = [UInt8](data)
         return try bytes.withUnsafeMutableBufferPointer { buffer in
             var input = DATA_BLOB(cbData: DWORD(buffer.count), pbData: buffer.baseAddress)
             var output = DATA_BLOB()
             guard call(&input, &output) else {
-                throw ToolCredentialKeyError("Windows could not unlock the key for tool sign-ins (error \(GetLastError())). It was kept as it is.")
+                throw ToolCredentialKeyError("\(failure) (error \(GetLastError())).")
             }
             defer { LocalFree(output.pbData) }
             return Data(bytes: output.pbData, count: Int(output.cbData))
