@@ -60,6 +60,9 @@ struct ConversationView: View {
     let model: PionModel
     @Bindable var window: WindowState
     let conversation: BotConversation
+    /// The main window presents an Investigation's threats itself; conversations in their own windows present them here.
+    var presentsThreatsSheet = true
+    @State private var threatsContainerSize = CGSize(width: 1000, height: 760)
     @Environment(PionCalls.self) private var calls
     @Environment(PionSettingsHost.self) private var host
     @Environment(\.openSettings) private var openSettings
@@ -105,6 +108,11 @@ struct ConversationView: View {
             }
         }
         .animation(.snappy(duration: 0.25), value: window.showsInspector)
+        .onGeometryChange(for: CGSize.self, of: \.size) { threatsContainerSize = $0 }
+        .modifier(InvestigationThreatsSheet(model: model, window: window, investigation: presentsThreatsSheet ? investigation : nil,
+                                            containerSize: threatsContainerSize))
+        // Leaving the Investigation closes its threats, so they never linger over another conversation.
+        .onChange(of: conversation.id) { window.showsThreats = false }
         // As in Noodle: files dropped anywhere on the conversation wait in its message field.
         .conversationFileDrop(isEnabled: { investigation?.isClosed != true }) { model.attachDropped($0, to: conversation.id) }
         // As in Noodle: a picture or file pasted with the message field out of focus waits there too.
@@ -253,6 +261,12 @@ struct ConversationView: View {
             }
             // Apart from the export menu, so each sits in its own glass.
             ToolbarSpacer(.fixed)
+            ToolbarItem {
+                let none = model.threatModel.threats(of: investigation.id).isEmpty
+                Button { window.showsThreats.toggle() } label: { Label("Threats", systemImage: "point.3.connected.trianglepath.dotted") }
+                    .disabled(none)
+                    .help(none ? "No threats recorded in this Investigation" : "Show the Investigation's threats")
+            }
             ToolbarItem {
                 Button { window.showsInspector.toggle() } label: { Label("Case", systemImage: "sidebar.trailing") }
                     .help(KeyboardBindings.shared.help("Show or hide the case record", for: PionShortcuts.showInspector))
@@ -639,7 +653,7 @@ struct MessageBody: View {
             ForEach(Array(MessageBodyRenderer.shared.render(text).enumerated()), id: \.offset) { _, segment in
                 switch segment {
                 case .prose(let blocks): MessageBlocksView(blocks: blocks, message: message)
-                case .table(let table): MarkdownTable(table: table, failed: failed)
+                case .table(let table): MarkdownTable(table: table, message: message, failed: failed)
                 }
             }
         }
@@ -672,5 +686,24 @@ struct RecoveryConfirmations: ViewModifier {
         content
             .modifier(AgentKickConfirmation(store: host, request: $window.kickRequest))
             .modifier(NewSessionConfirmation(store: host, agent: $window.newSessionAgent))
+    }
+}
+
+/// An Investigation's threats as a sheet just inside the window, as Rook's Mission graph is.
+struct InvestigationThreatsSheet: ViewModifier {
+    let model: PionModel
+    @Bindable var window: WindowState
+    let investigation: Investigation?
+    let containerSize: CGSize
+
+    func body(content: Content) -> some View {
+        content.sheet(isPresented: Binding(get: { investigation != nil && window.showsThreats }, set: { window.showsThreats = $0 })) {
+            if let investigation {
+                let size = InvestigationThreats.sheetSize(in: containerSize)
+                InvestigationThreats(model: model, investigation: investigation) { window.showsThreats = false }
+                    .frame(width: size.width, height: size.height)
+                    .noodleSheetSizing()
+            }
+        }
     }
 }

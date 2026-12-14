@@ -58,6 +58,21 @@ final class AssetBoardTests: XCTestCase {
         XCTAssertNil(assets.first { $0.kind == .service }?.openSeverity, "only in a closed case")
     }
 
+    /// Ask… in Assets offers what agents recorded about the asset: the entity, and the findings and evidence naming it.
+    func testAskingAboutAnAssetOffersOnlyWhatAgentsRecorded() throws {
+        let scout = UUID()
+        var record = CaseRecord()
+        record.record(entity: .host, name: "LT-0423", detail: "Finance laptop", by: .agent(scout), at: day(-3))
+        record.record(evidenceFrom: "Okta", method: "system-log", result: "sign-in from 203.0.113.7", by: .champion("Ada"), at: day(-2))
+        try record.record(finding: "Signed in from a bad address", evidence: ["V-1"], confidence: .high, entities: ["LT-0423"],
+                          by: .agent(scout), at: day(-1))
+        let asset = try XCTUnwrap(AssetBoard.assets(from: [(investigation(1, "Phishing", severity: .high), record)]).first)
+        let questions = asset.questions
+        XCTAssertEqual(questions.map(\.recordID), ["E-1", "F-1"], "the champion collected V-1")
+        XCTAssertEqual(Set(questions.map(\.agentID)), [scout])
+        XCTAssertTrue(questions[1].record.contains("Signed in from a bad address"), questions[1].record)
+    }
+
     func testFiltersNarrowAndOrderTheAssets() throws {
         let assets = AssetBoard.assets(from: try cases())
         func names(_ board: AssetBoard) -> [String] { board.shown(assets, now: now).map(\.name) }
@@ -91,4 +106,28 @@ final class AssetBoardTests: XCTestCase {
         XCTAssertEqual(summary.highOrCritical, 2, "high or critical among open cases")
         XCTAssertEqual(summary.seenThisWeek, 1)
     }
+
+    /// Entities sharing an identifier are one asset whatever their names or kinds, and one asset gathers every identifier
+    /// recorded for it; without one, the kind and name decide as before.
+    func testEntitiesSharingAnIdentifierAreOneAsset() throws {
+        var first = CaseRecord(), second = CaseRecord(), third = CaseRecord()
+        first.record(entity: .service, name: "AWS 762074681397", detail: nil, identifiers: ["762074681397"], by: agent, at: day(-9))
+        second.record(entity: .other, name: "AWS account 762074681397", detail: "Production", identifiers: [" 762074681397 ", "arn:aws:iam::762074681397:root"],
+                      by: agent, at: day(-3))
+        third.record(entity: .service, name: "aws 762074681397", detail: nil, by: agent, at: day(-5))
+        third.record(entity: .service, name: "AWS sandbox", detail: nil, identifiers: ["111122223333"], by: agent, at: day(-5))
+        let assets = AssetBoard.assets(from: [(investigation(1, "A", severity: .low), first), (investigation(2, "B", severity: .high), second),
+                                              (investigation(3, "C", severity: nil), third)])
+        XCTAssertEqual(assets.count, 2)
+        let account = try XCTUnwrap(assets.first { $0.appearances.count == 3 })
+        XCTAssertEqual(account.name, "AWS account 762074681397", "the newest name")
+        XCTAssertEqual(account.identifiers, ["762074681397", "arn:aws:iam::762074681397:root"])
+        XCTAssertEqual(account.id, "other:aws account 762074681397", "the first of its kinds and names, in order, stands for it")
+
+        var record = CaseRecord()
+        record.record(entity: .host, name: "web-1", detail: nil, identifiers: ["10.0.0.5"], by: agent, at: day(-2))
+        let again = record.record(entity: .host, name: "WEB-1", detail: nil, identifiers: ["i-0abc", "10.0.0.5"], by: agent, at: day(-1))
+        XCTAssertEqual(again.identifiers, ["10.0.0.5", "i-0abc"], "recording it again adds what is new")
+    }
+
 }

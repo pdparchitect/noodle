@@ -445,6 +445,7 @@ final class NoodleStore {
             // Devices this Mac serves list its bots again to see the change.
             Task { @MainActor in self?.reloadTasks(of: id); self?.thisMac.hub?.bots.tasksChanged(of: id) }
         }
+        messenger.onApprovalsChanged = { id in Task { @MainActor in approvals.reload(agent: id) } }
         messenger.noodletHasPreview = { [applets] url in await applets.hasPreview(url) }
         messenger.onGroupMembersChanged = { [weak self] before, after, _ in
             Task { @MainActor in
@@ -773,7 +774,7 @@ final class NoodleStore {
         let byID = Dictionary(uniqueKeysWithValues: listed.map { ($0.id, $0) })
         let sections = search.sections(listed.map { conversation in
             ConversationSearch.Candidate(id: conversation.id, isGroup: conversation.kind == .group, name: title(for: conversation),
-                about: conversation.publicDescription ?? "",
+                about: publicDescription(for: conversation),
                 members: conversation.kind == .group ? participants(for: conversation).map(\.displayName) : [])
         })
         var result = SidebarSearch(bots: sections.bots.compactMap { byID[$0] }, groups: sections.groups.compactMap { byID[$0] })
@@ -1019,11 +1020,8 @@ final class NoodleStore {
             if connectsServices {
                 try messenger.start(agents: agents)
                 // Provider skills appear after discovery; a bot's AGENTS.md lists them once they do.
-                tools.onSkillsChanged = { [weak self] id in
-                    Task { @MainActor in
-                        guard let self, let agent = self.agents.first(where: { $0.id == id }) else { return }
-                        try? self.repository.synchronizeAgentWorkspace(agent)
-                    }
+                runtime.observeToolSkills(of: tools, repository: repository) { [weak self] id in
+                    self?.agents.first { $0.id == id }
                 }
                 try tools.start(agents: toolAgents)
                 toolExtensions.start()
@@ -2854,7 +2852,8 @@ final class NoodleStore {
 
         // Read before the new transcripts replace them.
         let arrivals = snapshot.messagesChanged
-            ? TranscriptArrivals(before: messagesByConversation.values.joined(), after: snapshot.messages.values.joined())
+            ? TranscriptArrivals(before: messagesByConversation.values.joined(), after: snapshot.messages.values.joined(),
+                                 conversations: snapshot.conversations)
             : nil
 
         if snapshot.conversationsChanged {
@@ -2871,12 +2870,12 @@ final class NoodleStore {
         }
         registerUnreadMessages(arrivals.messages)
         postNotifications(for: arrivals.messages)
-        // What this Mac's own bots said in a Hub's group goes to the Hub.
+        // What this Mac's own bots said in a group the Hub has goes to the Hub: one kept there, or its copy of one kept here.
         let posted = Set(arrivals.messages.compactMap { message -> UUID? in
             guard case .agent(let id) = message.author, runsHere(id) else { return nil }
             return message.conversationID
         })
-        for mirror in hubMirrors where posted.contains(where: { mirror.owns(conversation: $0) }) { Task { await mirror.pushPending() } }
+        for mirror in hubMirrors where posted.contains(where: { mirror.relays(conversation: $0) }) { Task { await mirror.pushPending() } }
     }
 
     func participants(for conversation: BotConversation) -> [AgentRecord] {
@@ -3042,6 +3041,15 @@ final class NoodleStore {
 
     func title(for conversation: BotConversation) -> String {
         conversation.title(among: agents)
+    }
+
+    /// What a bot or group is about, as searches find it: a bot's description lives with the bot, where Edit Bot and
+    /// the Hub save it, and a group's with the group.
+    func publicDescription(for conversation: BotConversation) -> String {
+        if conversation.kind == .direct, let about = participants(for: conversation).first?.publicDescription {
+            return about
+        }
+        return conversation.publicDescription ?? ""
     }
 
     /// What was last said, by the person or a bot; the app's own notices, such as a bot being back on its first

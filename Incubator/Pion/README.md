@@ -92,8 +92,8 @@ Assign it to an agent in the agent’s **Computers** tab. To add a browser, choo
 
 The sidebar lists your Investigations, most severe first, then your groups and your agents.
 Tasks waiting on you appear by default. In **View → Sidebar**, you can hide tasks or show
-all open tasks. You can also show closed Investigations and your tools, with a red dot on
-any tool that needs you to sign in.
+all open tasks. You can also show closed Investigations and your tools. Tool icons have
+the same rounded corners as on their pages. A red dot marks a tool that needs you to sign in.
 
 An Investigation is a conversation with its team, with an objective, a status, a severity
 and a case record. One agent leads it; you own it. It starts unassessed until the lead sets
@@ -106,12 +106,18 @@ or handed off, with a note; its agents can still read it, but no longer post or 
 Choose **Library** when creating or editing an Investigation to add guidance from
 Compliance, Best Practices, Assessments and Procedures. Combine SOC 2 or ISO 27001
 readiness, AWS or Google Workspace reviews, post-quantum readiness and containment
-guidance. Search or use the **Category** menu to browse a category or show **Selected**
+guidance. Add **Pion Setup and User Guides** from Guides so the team can say what a
+tool needs, such as the role or permission to ask an administrator for. Search or use the **Category** menu to browse a category or show **Selected**
 items, and use the switches to add or remove them. Each includes requirements and a report template that the team can read;
 the selected guidance stays read only, and completed work belongs to the Investigation.
 
 A group is a standing team you talk to outside any Investigation, such as detection
 engineering or threat research. Each agent also has a conversation of its own with you.
+
+To move agents or groups to another Mac, choose **File → Export…**. Selecting a group
+includes its messages and all its agents. Click **Export…** and choose a folder.
+Pion archives the exported agents and groups on this Mac. On the other Mac,
+choose **File → Import…** to bring them in.
 
 Write in the field at the bottom; Return sends. Mention an agent with @. The plus attaches
 files, and the microphone (⌘⇧D) turns what you say into text to read over before sending.
@@ -121,12 +127,28 @@ files, and the microphone (⌘⇧D) turns what you say into text to read over be
 ## Features
 
 - **Investigations** with a lead agent, a team, a severity and a status you control.
+  Hover over the bars in Investigations and Assets to see severity, or in Threats to see risk.
+  For open items, three orange bars mean High and four red bars mean Critical.
 - **A case record** beside each one: findings with the evidence they cite, evidence with the
-  query that produced it, and the entities involved.
+  query that produced it, the entities involved, and the links between them: how one asset can
+  reach another, and the controls that stop it.
+  Evidence IDs, link IDs and asset icons sit beside the first line of each item.
 - **An Audit Log** of every change to the case, only ever added to.
 - **Assets** in **Window → Assets**: every host, identity and service the investigations recorded,
   across all of them, ranked by the severity of the open investigations they are in, with the
-  findings and evidence that name each one. Filter by kind, severity and when they were last seen.
+  findings and evidence that name each one. Services that share only an IP address stay separate.
+  Filter by kind, severity and when they were last seen.
+- **Threats** in **Window → Threats** ranks scenarios by likelihood and business impact.
+  Follow the arrows along the highlighted route from the entry point to the target.
+  Each step must grant the access the next one requires. A lead can rate ordinary use
+  and administrative access to the same asset separately.
+  See how well each step is supported, what the team still assumes and which single change
+  would reduce risk most after accounting for other routes. Leads decide target impact.
+  Filter by status and impact, or search by asset name, Investigation title or reference.
+  Click **Access needs review** to edit and send a follow-up to the relevant Investigation.
+  Click the link under **Block First** to see the affected threats and the evidence for that link.
+  Any agent can check the combined Assets and Threats summaries. Only members can open
+  an Investigation’s full case record.
 - **Groups** of agents for the work between incidents.
 - **Tasks** waiting on you in the sidebar, with search and follow-up in **Window → Tasks**.
 - **Linux computers and SSH connections**, built into Pion: open them from the sidebar
@@ -177,11 +199,11 @@ Many built-in tools can also check their access and tell you what is missing.
 | **Attack surface** | crt.sh, DNS, NVD, cve.now, SecurityContext, Tenable |
 | **Identity** | Okta Detection, Okta Containment, Microsoft Entra ID Detection, Microsoft Entra ID Containment, Google Workspace Detection, Google Workspace Containment, Duo Detection, Duo Containment |
 | **Endpoint and email** | CrowdStrike Falcon Detection, CrowdStrike Falcon Containment, Microsoft Defender XDR Detection, Microsoft Defender XDR Containment, SentinelOne Detection, SentinelOne Containment, Proofpoint TAP |
-| **Logs and monitoring** | Splunk, Elastic, Microsoft Sentinel, Sumo Logic, Grafana, Sentry, Datadog Audit |
+| **Logs and monitoring** | Splunk, Elastic, Microsoft Sentinel, Sumo Logic, Grafana, Sentry, Datadog Audit, Tracebit |
 | **Tickets, on-call and policies** | Jira, Linear Audit, ServiceNow, PagerDuty, Opsgenie, Confluence, Notion Audit |
 | **Devices and passwords** | Jamf Pro, Kandji, 1Password |
 | **Compliance platforms** | Vanta, Drata |
-| **Cloud and code** | AWS Detection, AWS Containment, Google Cloud Detection, Google Cloud Containment, Microsoft Azure Detection, Microsoft Azure Containment, Cloudflare Detection, Cloudflare Containment, Vercel Detection, Vercel Containment, Vercel, Wiz, GitHub Detection, GitHub Audit, GitHub Containment, GitLab, Bitbucket |
+| **Cloud and code** | AWS Detection, AWS Containment, Google Cloud Detection, Google Cloud Containment, Microsoft Azure Detection, Microsoft Azure Containment, Cloudflare Detection, Cloudflare Containment, Vercel Detection, Vercel Containment, Vercel, Wiz, GitGuardian, GitHub Detection, GitHub Audit, GitHub Containment, GitLab, Bitbucket |
 
 You can also connect any MCP server. For services with separate detection and containment
 connections, set each up with its own account or credentials and the access its Setup Steps

@@ -736,7 +736,7 @@ import XCTest
         controller.toolRegistry = registry
         controller.onAssignmentsChange = { assignments.replace(ConnectionToolProvider.grantKind, with: $0); broker.synchronizeSkills() }
         let repository = repository, agents = [a, b]
-        broker.onSkillsChanged = { id in
+        broker.onSkillsChanged = { id, _ in
             Task { @MainActor in if let agent = agents.first(where: { $0.id == id }) { try? repository.synchronizeAgentWorkspace(agent) } }
         }
     }

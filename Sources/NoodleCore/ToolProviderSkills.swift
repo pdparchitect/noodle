@@ -1,5 +1,10 @@
 import Foundation
 import ProductIdentity
+#if canImport(CryptoKit)
+import CryptoKit
+#else
+import Crypto
+#endif
 
 /// One generated skill per active provider, so bots find tools the way they find
 /// every other skill. The text comes from the provider's manifest and tool list.
@@ -65,12 +70,25 @@ public enum ToolProviderSkills {
         return body.range(of: "\n## Tools\n").map { body[..<$0.lowerBound] } ?? body
     }
 
-    /// The skills Noodle generated in this workspace, with the one-line description from each.
-    public static func generated(workspace: URL) -> [(name: String, description: String)] {
+    private static func readGenerated<T>(workspace: URL, _ read: (String, Data) -> T) -> [T] {
         guard let skills = try? WorkspaceMailbox(workspace: workspace, path: ".agents/skills"), let names = try? skills.names() else { return [] }
         return names.sorted().compactMap { name in
             guard let folder = try? WorkspaceMailbox(workspace: workspace, path: ".agents/skills/" + name), folder.contains(marker),
-                  let text = try? String(decoding: folder.read("SKILL.md", limit: 1_048_576), as: UTF8.self) else { return nil }
+                  let data = try? folder.read("SKILL.md", limit: ToolBridgeClient.maxResponseBytes) else { return nil }
+            return read(name, data)
+        }
+    }
+
+    /// Include the full guidance and tool options, even when the summary in AGENTS.md stays the same.
+    static func digests(workspace: URL) -> [String: SHA256.Digest] {
+        let entries = readGenerated(workspace: workspace) { ($0, SHA256.hash(data: $1)) }
+        return Dictionary(entries, uniquingKeysWith: { first, _ in first })
+    }
+
+    /// The skills Noodle generated in this workspace, with the one-line description from each.
+    public static func generated(workspace: URL) -> [(name: String, description: String)] {
+        readGenerated(workspace: workspace) { name, data in
+            let text = String(decoding: data, as: UTF8.self)
             let line = text.split(separator: "\n").prefix(8).first { $0.hasPrefix("description: ") }.map { String($0.dropFirst(13)) } ?? ""
             return (name, (try? JSONDecoder().decode(String.self, from: Data(line.utf8))) ?? line)
         }
@@ -106,7 +124,7 @@ public enum ToolProviderSkills {
             // While tools cannot be listed, keep the last good skill, unless its title or guidance
             // changed: a rename or new instructions must still reach the bot.
             if provider.tools == nil, let existing = try? WorkspaceMailbox(workspace: workspace, path: ".agents/skills/" + name),
-               existing.contains(marker), let current = try? String(decoding: existing.read("SKILL.md", limit: 1_048_576), as: UTF8.self),
+               existing.contains(marker), let current = try? String(decoding: existing.read("SKILL.md", limit: ToolBridgeClient.maxResponseBytes), as: UTF8.self),
                guidance(current) == guidance(document(provider.manifest, tools: [])) { continue }
             do {
                 try WorkspaceMailbox.synchronizeSkill(workspace: workspace, name: name, enabled: true,

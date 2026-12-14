@@ -11,6 +11,8 @@ struct ProfileCardAction: Identifiable {
         case button(title: String, systemImage: String, help: String, disabled: Bool, action: () -> Void)
         /// Unsuspend for one suspended; otherwise Suspend, offering how long. Nil lifts a suspension.
         case suspend(isSuspended: Bool, noun: String, set: (Date?) -> Void)
+        /// Delete, which asks first, saying `message`; `noun` is what is deleted, such as "Bot".
+        case delete(noun: String, message: String, delete: () -> Void)
         case custom(AnyView)
     }
 
@@ -54,6 +56,14 @@ extension ProfileCardAction {
     static func usage(_ action: @escaping () -> Void) -> Self {
         .button("Usage", systemImage: "chart.bar", help: "Show Usage", action: action)
     }
+
+    /// An archived bot's or group's profile: nothing else applies until it is brought back, so it offers that, or
+    /// deleting it, which asks first. `noun` is what the app calls it, such as "Bot".
+    static func archived(_ noun: String, deletionMessage: String, unarchive: @escaping () -> Void,
+                         delete: @escaping () -> Void) -> [Self] {
+        [.button("Unarchive", systemImage: "archivebox", help: "Unarchive \(noun)", action: unarchive),
+         Self(id: "Delete", kind: .delete(noun: noun, message: deletionMessage, delete: delete))]
+    }
 }
 
 /// A bot's, agent's or group's profile, the same in every app: its picture and name, a status, what it is for, and
@@ -68,6 +78,7 @@ struct ProfileCard: View {
     let actions: [ProfileCardAction]
     let closeLabel: String
     let close: () -> Void
+    @State private var confirmsDeletion = false
 
     var body: some View {
         VStack(spacing: 16) {
@@ -138,6 +149,19 @@ struct ProfileCard: View {
                 .help("Suspend \(noun)")
                 .accessibilityLabel("Suspend \(noun)")
             }
+        case let .delete(noun, message, delete):
+            Button { confirmsDeletion = true } label: { ProfileActionLabel(title: "Delete", systemImage: "trash") }
+                .help("Delete \(noun)")
+                .accessibilityLabel("Delete \(noun)")
+                .confirmationDialog("Delete \(noun)?", isPresented: $confirmsDeletion, titleVisibility: .visible) {
+                    Button("Delete \(noun)", role: .destructive) {
+                        close()
+                        delete()
+                    }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text(message)
+                }
         case let .custom(view):
             view
         }

@@ -283,6 +283,21 @@ import XCTest
         XCTAssertEqual(removed.participantIDs, [avery.id], "An archived member can be removed")
     }
 
+    func testExportMovesTheGroupAndItsAgents() throws {
+        let avery = try agent("Avery"), morgan = try agent("Morgan")
+        let group = try model.createGroup(name: "Team", description: nil, members: [avery.id, morgan.id])
+        _ = try model.open(.init(title: "Beacon", lead: avery.id))
+        XCTAssertEqual(model.exportableGroups.map(\.id), [group.id])
+        model.selection = group.id
+        let bundle = try model.moveOut(group.participantIDs, groups: [group.id], into: root.appendingPathComponent("Exports"))
+        XCTAssertNil(model.selection)
+        XCTAssertNil(model.conversation(group.id))
+        let destination = WorkspaceRepository(rootURL: root.appendingPathComponent("Destination"))
+        let imported = try destination.importExport(from: bundle)
+        XCTAssertEqual(imported.groups.map(\.id), [group.id])
+        XCTAssertEqual(Set(imported.bots.map(\.id)), [avery.id, morgan.id])
+    }
+
     /// Settings > Groups lists archived groups, but not Missions, which close instead, and brings one back.
     func testArchivedGroupsLeaveTheSidebarButStayInSettings() throws {
         let avery = try agent("Avery")

@@ -26,6 +26,7 @@ WORKDIR /workspace
 ENV HOME=/home/agent TERM=xterm-256color LANG=C.UTF-8
 ENV ENV=/etc/noodle/interactive-shell.sh
 COPY --from=shared --chmod=0755 noodle-welcome /usr/local/bin/noodle-welcome
+COPY --chmod=0644 brand/welcome.txt /usr/local/bin/noodle-welcome.txt
 COPY --from=shared interactive-shell.sh /etc/noodle/interactive-shell.sh
 COPY --from=shared verify.sh /usr/local/lib/noodle-image-check
 RUN ln -s /etc/noodle/interactive-shell.sh /etc/profile.d/noodle-welcome.sh \

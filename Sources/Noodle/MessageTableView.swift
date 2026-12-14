@@ -31,9 +31,7 @@ struct MessageTableView<Menu: View>: View {
     private var content: some View {
         VStack(alignment: .leading, spacing: 0) {
             ScrollView(.horizontal, showsIndicators: false) {
-                MessageTableGrid(table: table, rowLimit: table.folds ? MessageTable.foldedRowCount : nil, sort: $sort)
-                    // Its cells' text is the message's, to annotate with the shortcut like the rest of it.
-                    .background(ConversationAnnotationText(message: message))
+                MessageTableGrid(table: table, message: message, rowLimit: table.folds ? MessageTable.foldedRowCount : nil, sort: $sort)
                     .onGeometryChange(for: CGFloat.self, of: \.size.width) { gridWidth = $0 }
             }
             .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
@@ -54,87 +52,6 @@ struct MessageTableView<Menu: View>: View {
                 }
             }
         }
-    }
-}
-
-struct MessageTableGrid: View {
-    let table: MessageTable
-    var rowLimit: Int?
-    @Binding var sort: MessageTableSort?
-
-    var body: some View {
-        // Rows keep their identity while sorting, or selectable cells would hold stale text.
-        let order = Array(table.rowOrder(by: sort).prefix(rowLimit ?? table.rows.count))
-        Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
-            GridRow {
-                ForEach(table.header.indices, id: \.self) { column in
-                    header(column)
-                        .messageTableHeaderCell()
-                }
-            }
-            ForEach(order, id: \.self) { row in
-                Divider().opacity(0.6)
-                GridRow {
-                    ForEach(table.header.indices, id: \.self) { column in
-                        MessageTableCellLayout(maxWidth: 260) {
-                            Text(MessageMarkdownCache.render(table.rows[row][column]))
-                                .font(.system(size: 12.5).monospacedDigit())
-                                .lineLimit(3)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 5)
-                        .gridColumnAlignment(alignment(column).horizontal)
-                        .textSelection(.enabled)
-                    }
-                }
-            }
-        }
-        .fixedSize()
-        .padding(.horizontal, 4)
-        .messageTableHeaderBackground()
-    }
-
-    private func alignment(_ column: Int) -> Alignment {
-        switch table.alignment(column) {
-        case .trailing: .trailing
-        case .center: .center
-        case .leading, .automatic: .leading
-        }
-    }
-
-    private func header(_ column: Int) -> some View {
-        let active = sort?.column == column
-        let name = MessageTable.plainText(table.header[column])
-        let trailing = table.alignment(column) == .trailing
-        return Button {
-            withAnimation(.snappy(duration: 0.2)) { sort = MessageTableSort.next(after: sort, column: column) }
-        } label: {
-            HStack(spacing: 3) {
-                if trailing { indicator(active) }
-                Text(MessageMarkdownCache.render(table.header[column])).lineLimit(1)
-                if !trailing { indicator(active) }
-            }
-            .font(.system(size: 11.5, weight: .semibold))
-            .foregroundStyle(active ? .primary : .secondary)
-            .frame(maxWidth: 260, alignment: alignment(column))
-            .padding(.horizontal, 9)
-            .padding(.vertical, 5)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .gridColumnAlignment(alignment(column).horizontal)
-        .help("Sort by \(name)")
-        .accessibilityLabel("Sort by \(name)")
-        .accessibilityValue(active ? (sort?.ascending == true ? "Ascending" : "Descending") : "")
-    }
-
-    // Always laid out, so a column keeps its width when it becomes the sorted one.
-    private func indicator(_ active: Bool) -> some View {
-        Image(systemName: sort?.ascending == false ? "chevron.down" : "chevron.up")
-            .font(.system(size: 8, weight: .bold))
-            .opacity(active ? 1 : 0)
-            .accessibilityHidden(true)
     }
 }
 
@@ -161,8 +78,7 @@ struct MessageTableReader: View {
             .padding(16)
             Divider()
             ScrollView([.vertical, .horizontal]) {
-                MessageTableGrid(table: table, sort: $sort)
-                    .background(ConversationAnnotationText(message: message))
+                MessageTableGrid(table: table, message: message, sort: $sort)
                     .padding(12)
             }
         }
