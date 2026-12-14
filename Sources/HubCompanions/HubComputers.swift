@@ -97,7 +97,18 @@ import NoodleCore
         request.computer = draft
         guard let made = try await manage(request).computers?.first else { throw LinkError("Noodle Computer did not return the new computer.") }
         access.setOwner(user, ofComputer: made.id)
-        try remember(made)
+        do {
+            try remember(made)
+        } catch let saveError {
+            // Keep ownership until the provider confirms removal, so refresh can recover a surviving computer.
+            do { _ = try await call(ComputerRequest(.delete, computerID: made.id)).checked() }
+            catch {
+                throw LinkError("The Hub could not save the new computer or confirm its removal. "
+                    + "Check Noodle Computer for \(made.id.uuidString) before retrying. \(error.localizedDescription)")
+            }
+            access.setOwner(nil, ofComputer: made.id)
+            throw saveError
+        }
         return made
     }
 

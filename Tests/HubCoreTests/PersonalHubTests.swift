@@ -58,7 +58,7 @@ import XCTest
         addTeardownBlock { await MainActor.run { personal.stop() } }
         guard case .listening = personal.link.state else { throw XCTSkip("Could not listen: \(personal.link.state)") }
         let device = HubPairing(directory: root.appendingPathComponent("Phone"), deviceName: "iPhone")
-        await device.join(personal.link.invite(personal.owner).url().absoluteString)
+        await device.join(try personal.link.invite(personal.owner).url().absoluteString)
         XCTAssertNil(device.error)
         return (Fixture(personal: personal, repository: repository, device: device, computer: computer, browser: browser,
                         hubDirectory: root.appendingPathComponent("Remote")), made)

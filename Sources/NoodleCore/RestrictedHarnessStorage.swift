@@ -21,7 +21,7 @@ public enum RestrictedHarnessStorage {
     public static func home(workspace: URL) -> URL { workspace.appendingPathComponent(".noodle/home") }
 
     public static func prepare(provider: HarnessProvider, workspace: URL, loginHome: URL, settingsHome: URL? = nil,
-                               now: Date = Date(),
+                               profileID: UUID? = nil, now: Date = Date(),
                                secret: (String, String) throws -> Data? = readSecret) throws {
         _ = try WorkspaceMailbox(workspace: workspace, path: ".noodle/home", create: true)
         _ = try WorkspaceMailbox(workspace: workspace, path: ".noodle/tmp", create: true)
@@ -44,21 +44,23 @@ public enum RestrictedHarnessStorage {
             try destination.writeData(data, named: name)
             try runtime.writeData(fingerprint, named: stamp)
         }
-        func share(_ name: String, from origin: SharedLogin.Origin = .file) throws {
-            guard try shared.exchange(name, from: origin, destination: destination, runtime: runtime)
+        @discardableResult func share(_ name: String, from origin: SharedLogin.Origin = .file) throws -> Data {
+            guard let handed = try shared.exchange(name, from: origin, destination: destination, runtime: runtime)
             else { throw missing(provider) }
+            return handed
         }
         func sourceData(_ name: String, in home: URL? = nil) throws -> Data? {
             let source = try WorkspaceMailbox(workspace: home ?? loginHome, path: accountPath)
             return source.contains(name) ? try source.read(name, limit: 1_048_576) : nil
         }
+        var preparedClaude: Data?
         switch provider {
         case .claudeCode:
             // Noodle's sign-in uses the standard Claude.ai account. The native
             // CLI prefers this exact Keychain item, with a file fallback.
             guard let data = try secret("Claude Code-credentials", NSUserName()) ?? sourceData(".credentials.json"),
                   let login = try claudeLogin(data) else { throw missing(provider) }
-            try share(".credentials.json", from: .item(login))
+            preparedClaude = try share(".credentials.json", from: .item(login))
         case .codex, .grokBuild:
             try share("auth.json")
             if provider == .codex {
@@ -132,6 +134,10 @@ public enum RestrictedHarnessStorage {
                 continue
             }
             if now < note.until { throw refused(provider) }
+        }
+        if let preparedClaude {
+            let file = try? destination.read(".credentials.json", limit: 1_048_576)
+            HarnessLoginLog.preparedClaude(bot: shared.bot, profile: profileID, expected: preparedClaude, file: file, now: now)
         }
     }
 
@@ -210,23 +216,36 @@ public enum RestrictedHarnessStorage {
         try? FileManager.default.removeItem(at: folder)
     }
 
+    /// Identifies the prepared login without reading credentials. A turn may finish after a newer login arrives.
+    public static func claudeLoginStamp(workspace: URL) -> Data? {
+        guard let runtime = try? WorkspaceMailbox(workspace: AgentStorageLayout(workspace: workspace).package, path: "runtime") else { return nil }
+        return try? runtime.read(SharedLogin.stamp(.claudeCode, ".credentials.json"), limit: 256)
+    }
+
     /// Notes that the login the bot holds was refused. Starting again on it at once
     /// would only show the bot as ready, so `prepare` refuses it for a while: five
     /// minutes, twice as long after each further refusal of the same login, up to
     /// four hours, and never past the moment its access token expires, when it is
     /// renewed. A new sign-in or a renewal ends that at once.
-    public static func loginFailed(provider: HarnessProvider, workspace: URL, now: Date = Date()) throws {
+    /// Returns false if the login has changed since the turn began and deserves its own try.
+    @discardableResult
+    public static func loginFailed(provider: HarnessProvider, workspace: URL, matching turnLogin: Data? = nil,
+                                   now: Date = Date()) throws -> Bool {
         let runtime = try WorkspaceMailbox(workspace: AgentStorageLayout(workspace: workspace).package, path: "runtime")
         let expiry = provider == .claudeCode ? claudeExpiry(workspace: workspace) : nil
         for name in loginNames(provider) where runtime.contains(SharedLogin.stamp(provider, name)) {
             let login = try runtime.read(SharedLogin.stamp(provider, name), limit: 256)
+            if let turnLogin, turnLogin != login { return false }
             let previous = RefusedLogin(runtime, provider, name)
             let refusals = previous?.login == login ? (previous?.refusals ?? 0) + 1 : 1
             var until = now.addingTimeInterval(min(5 * 60 * pow(2, Double(min(refusals, 16) - 1)), 4 * 60 * 60))
             if let expiry, expiry > now { until = min(until, expiry) }
             try runtime.writeData(RefusedLogin(login: login, until: until, refusals: refusals).data, named: failedStamp(provider, name))
-            HarnessLoginLog.logger.error("login-refused bot=\(HarnessLoginLog.bot(workspace), privacy: .public) harness=\(provider.rawValue, privacy: .public) login=\(HarnessLoginLog.fingerprint(stamp: login), privacy: .public) refusals=\(refusals) expires-in=\(Int((expiry ?? now).timeIntervalSince(now)))s")
+            let seconds = expiry.flatMap { ClaudeLoginRefresh.seconds(until: $0, now: now) }
+            let countdown = seconds.map { "\($0)s" } ?? "unknown"
+            HarnessLoginLog.logger.error("login-refused bot=\(HarnessLoginLog.bot(workspace), privacy: .public) harness=\(provider.rawValue, privacy: .public) login=\(HarnessLoginLog.fingerprint(stamp: login), privacy: .public) refusals=\(refusals) expires-in=\(countdown, privacy: .public)")
         }
+        return true
     }
 
     /// Whether the next start would hand the bot the login it was refused with, while
@@ -244,8 +263,7 @@ public enum RestrictedHarnessStorage {
         guard let data = (try? secret("Claude Code-credentials", NSUserName())) ?? file,
               let login = try? claudeLogin(data) else { return false }
         let destination = try? WorkspaceMailbox(workspace: workspace, path: ".noodle/home/" + accountPath)
-        return shared.next(".credentials.json", from: .item(login), destination: destination, runtime: runtime)
-            .map(shared.tag) == note.login
+        return shared.tag(shared.nextItem(".credentials.json", from: login, destination: destination, runtime: runtime)) == note.login
     }
 
     /// When a start on the login the harness refused is allowed again, past once that
@@ -256,9 +274,10 @@ public enum RestrictedHarnessStorage {
     }
 
     /// Lets the next start use the refused login: the person asked to retry, or the login worked after all.
-    public static func forgetRefusedLogin(provider: HarnessProvider, workspace: URL) {
+    public static func forgetRefusedLogin(provider: HarnessProvider, workspace: URL, matching turnLogin: Data? = nil) {
         guard let runtime = try? WorkspaceMailbox(workspace: AgentStorageLayout(workspace: workspace).package, path: "runtime") else { return }
         for name in loginNames(provider) where runtime.contains(failedStamp(provider, name)) {
+            if let turnLogin, RefusedLogin(runtime, provider, name)?.login != turnLogin { continue }
             runtime.remove(failedStamp(provider, name))
         }
     }
@@ -341,6 +360,20 @@ public enum RestrictedHarnessStorage {
               let oauth = payload["claudeAiOauth"] as? [String: Any],
               let token = oauth["accessToken"] as? String, !token.isEmpty else { return nil }
         return try JSONSerialization.data(withJSONObject: ["claudeAiOauth": oauth], options: [.sortedKeys])
+    }
+
+    /// Settings inspects the same renewal a bot would receive. A new sign-in takes precedence
+    /// immediately, even if no bot has started on it yet.
+    static func claudeLoginForInspection(_ data: Data, loginHome: URL, storageRoot: URL?) throws -> Data? {
+        guard let login = try claudeLogin(data) else { return nil }
+        guard let storageRoot, let accountPath = accountPath(.claudeCode) else { return login }
+        let key = SharedLogin.key(provider: .claudeCode, loginHome: loginHome, accountPath: accountPath)
+        guard let copies = try? WorkspaceMailbox(workspace: storageRoot, path: "HarnessLogins/" + key) else { return login }
+        var current = login
+        copies.withLock(".lock", wait: true) {
+            current = SharedLogin.storedItem(login, name: ".credentials.json", key: key, copies: copies) ?? login
+        }
+        return current
     }
 
     /// Codex routes every model through the one provider its config selects, so
@@ -514,9 +547,9 @@ public enum RestrictedHarnessStorage {
             return String(decoding: stamp, as: UTF8.self).hasPrefix(key + ":")
         }
 
-        /// False when there is no login to share.
-        func exchange(_ name: String, from origin: Origin, destination: WorkspaceMailbox, runtime: WorkspaceMailbox) throws -> Bool {
-            var result = false
+        /// The credential data the bot should now hold, including a refresh the bot handed back.
+        func exchange(_ name: String, from origin: Origin, destination: WorkspaceMailbox, runtime: WorkspaceMailbox) throws -> Data? {
+            var result: Data?
             try copies.withLock(".lock", wait: true) {
                 let store = try self.store(name, from: origin)
                 let shared = store.flatMap { $0.contains(name) ? try? $0.read(name, limit: 1_048_576) : nil }
@@ -527,7 +560,7 @@ public enum RestrictedHarnessStorage {
                     try store.writeData(copy, named: name)
                     try runtime.writeData(tag(copy), named: stamp(name))
                     HarnessLoginLog.logger.notice("login-taken-back bot=\(bot, privacy: .public) harness=\(provider.rawValue, privacy: .public) login=\(HarnessLoginLog.fingerprint(copy), privacy: .public) replaced=\(HarnessLoginLog.fingerprint(shared), privacy: .public)")
-                    result = true
+                    result = copy
                     return
                 }
                 guard let shared else { return }
@@ -537,7 +570,7 @@ public enum RestrictedHarnessStorage {
                     HarnessLoginLog.logger.notice("login-handed bot=\(bot, privacy: .public) harness=\(provider.rawValue, privacy: .public) login=\(HarnessLoginLog.fingerprint(shared), privacy: .public) replaced=\(copy.map { HarnessLoginLog.fingerprint($0) } ?? "none", privacy: .public)")
                 }
                 if agreed != tag(shared) { try runtime.writeData(tag(shared), named: stamp(name)) }
-                result = true
+                result = handed
             }
             return result
         }
@@ -585,19 +618,11 @@ public enum RestrictedHarnessStorage {
         }
 
         /// The login `exchange` would leave the bot holding, without exchanging anything.
-        func next(_ name: String, from origin: Origin, destination: WorkspaceMailbox?, runtime: WorkspaceMailbox) -> Data? {
-            let store: WorkspaceMailbox?
-            switch origin {
-            case .file: store = source
-            case .unknown: store = copies.contains(name) ? copies : source
-            case .item(let login):
-                if (try? copies.read(name + ".origin", limit: 256)) != tag(login) { return login }
-                store = copies
-            }
-            let shared = store.flatMap { $0.contains(name) ? try? $0.read(name, limit: 1_048_576) : nil }
+        func nextItem(_ name: String, from login: Data, destination: WorkspaceMailbox?, runtime: WorkspaceMailbox) -> Data {
+            guard let shared = Self.storedItem(login, name: name, key: key, copies: copies) else { return login }
             let agreed = try? runtime.read(stamp(name), limit: 256)
             let copy = destination.flatMap { $0.contains(name) ? try? $0.read(name, limit: 1_048_576) : nil }
-            if let shared, let copy, takesBack(copy, shared: shared, agreed: agreed) { return copy }
+            if let copy, takesBack(copy, shared: shared, agreed: agreed) { return copy }
             return shared
         }
 
@@ -620,6 +645,15 @@ public enum RestrictedHarnessStorage {
         }
 
         func tag(_ data: Data) -> Data {
+            Self.tag(data, key: key)
+        }
+
+        static func storedItem(_ login: Data, name: String, key: String, copies: WorkspaceMailbox) -> Data? {
+            guard (try? copies.read(name + ".origin", limit: 256)) == tag(login, key: key) else { return nil }
+            return try? copies.read(name, limit: 1_048_576)
+        }
+
+        private static func tag(_ data: Data, key: String) -> Data {
             Data((key + ":" + SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()).utf8)
         }
 
@@ -768,6 +802,15 @@ public enum HarnessLoginLog {
         String(String(decoding: stamp, as: UTF8.self).split(separator: ":").last?.prefix(8) ?? "none")
     }
 
+    /// Compare the projected login with a read of the bot's file, even on a restart with no handover.
+    static func preparedClaude(bot: String, profile: UUID?, expected: Data, file: Data?, now: Date) {
+        func countdown(_ data: Data?) -> String {
+            data.flatMap { ClaudeLoginRefresh.expiresIn($0, now: now) }.map { "\($0)s" } ?? "unknown"
+        }
+        let observed = file.map { fingerprint($0) } ?? "unreadable"
+        logger.notice("login-prepared bot=\(bot, privacy: .public) harness=claude-code profile=\(profile?.uuidString ?? "user-home", privacy: .public) expected=\(fingerprint(expected), privacy: .public) file=\(observed, privacy: .public) expected-expires-in=\(countdown(expected), privacy: .public) file-expires-in=\(countdown(file), privacy: .public)")
+    }
+
     /// The bot's ID, the name of the folder that holds its workspace.
     public static func bot(_ workspace: URL) -> String { workspace.deletingLastPathComponent().lastPathComponent }
 }
@@ -783,7 +826,11 @@ public enum ClaudeLoginRefresh {
     public static func expiresIn(_ login: Data, now: Date = Date()) -> Int? {
         guard let expires = (((try? JSONSerialization.jsonObject(with: login) as? [String: Any])?["claudeAiOauth"] as? [String: Any])?["expiresAt"] as? NSNumber)?.doubleValue
         else { return nil }
-        return Int(Date(timeIntervalSince1970: expires / 1000).timeIntervalSince(now))
+        return seconds(until: Date(timeIntervalSince1970: expires / 1000), now: now)
+    }
+
+    fileprivate static func seconds(until expiry: Date, now: Date) -> Int? {
+        Int(exactly: expiry.timeIntervalSince(now).rounded(.towardZero))
     }
 
     /// Reads only the expiry, never a token.
@@ -797,9 +844,9 @@ public enum ClaudeLoginRefresh {
     /// Has Claude Code renew `login` itself. It renews a login about to expire when it
     /// starts, so a private copy marked as expiring within the minute is started and left
     /// idle until it is renewed. Claude Code tries the Keychain first through `security`,
-    /// found on the path; there is no keychain in the private home, so macOS would ask the
-    /// person to reset theirs. Leaving `/usr/bin` off the path keeps the login in its file,
-    /// as the bots' sandbox does. Nil when Claude Code did not renew it in time.
+    /// found on the path. A private stand-in reports no item, allowing its file fallback
+    /// without reaching the person's Keychain. An unavailable command is a storage failure
+    /// in current Claude Code and prevents renewal. Nil when it did not renew in time.
     public static func refresh(_ login: Data, executable: URL, timeout: TimeInterval = 30) throws -> Data? {
         guard var payload = try JSONSerialization.jsonObject(with: login) as? [String: Any],
               var oauth = payload["claudeAiOauth"] as? [String: Any],
@@ -814,12 +861,23 @@ public enum ClaudeLoginRefresh {
         try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]).write(to: file, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
 
+        var path = "/bin:/usr/sbin:/sbin"
+        #if os(macOS)
+        let bin = home.appendingPathComponent("bin", isDirectory: true)
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let security = bin.appendingPathComponent("security")
+        // errSecItemNotFound for reads, writes and deletes: nothing can reach or change the Keychain.
+        try Data("#!/bin/sh\nexit 44\n".utf8).write(to: security)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: security.path)
+        path = bin.path + ":" + path
+        #endif
+
         let process = Process(), input = Pipe()
         BrowserlessLaunch.configure(process, executable: executable,
                                     arguments: ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"])
         process.currentDirectoryURL = home
         process.environment = ["HOME": home.path, "CLAUDE_CONFIG_DIR": account.path, "USER": NSUserName(), "LOGNAME": NSUserName(),
-                               "PATH": "/bin:/usr/sbin:/sbin", "TMPDIR": home.path, "DISABLE_AUTOUPDATER": "1"]
+                               "PATH": path, "TMPDIR": home.path, "DISABLE_AUTOUPDATER": "1"]
         process.standardInput = input
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice

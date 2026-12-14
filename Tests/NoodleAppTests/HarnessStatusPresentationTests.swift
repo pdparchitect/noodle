@@ -74,6 +74,26 @@ import NoodleCore
         XCTAssertFalse(hasControl("Install the native harness to use it with Noodle.", in: view))
     }
 
+    func testProfilesLinkCountsOnlyAdditionalProfilesForItsHarness() async throws {
+        let f = try fixture()
+        let profiles = f.store.harnessProfiles
+        _ = try profiles.create(provider: .claudeCode, named: "Work")
+        let installation = HarnessInstallation(provider: .codex, executablePath: "/fixtures/codex")
+        let setup = HarnessSetupController(providers: [:], defaults: f.runtime.defaults)
+        let view = host(HarnessInstallationRow(store: f.store, installation: installation, liveInstallation: installation,
+            isRefreshing: false, setup: setup, install: {}).environment(f.store))
+
+        _ = try await control("Profiles", in: view)
+        let work = try profiles.create(provider: .codex, named: "Work")
+        _ = try await control("Profiles (1)", in: view)
+        let personal = try profiles.create(provider: .codex, named: "Personal")
+        _ = try await control("Profiles (2)", in: view)
+        try profiles.delete(work)
+        _ = try await control("Profiles (1)", in: view)
+        try profiles.delete(personal)
+        _ = try await control("Profiles", in: view)
+    }
+
     func testSignInSharesTheRowOfTheOtherHarnessButtons() async throws {
         let f = try fixture()
         let installation = HarnessInstallation(provider: .codex, executablePath: "/fixtures/codex")

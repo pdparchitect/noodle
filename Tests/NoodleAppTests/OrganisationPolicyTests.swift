@@ -198,12 +198,12 @@ struct TestOrganisationPolicy: OrganisationPolicy {
         let ada = try studio.access.addUser(named: "Ada")
 
         TestOrganisationPolicy.enforce { $0 == .hubAddress("::1") }
-        await f.store.joinHub(link.invite(ada).url().absoluteString)
+        await f.store.joinHub(try link.invite(ada).url().absoluteString)
         XCTAssertTrue(f.store.hubs.hubs.isEmpty)
         XCTAssertEqual(f.store.hubs.joinError, "Your organisation doesn't allow this Noodle Hub.")
 
         Organisation.enforce(UnmanagedPolicy())
-        await f.store.joinHub(link.invite(ada).url().absoluteString)
+        await f.store.joinHub(try link.invite(ada).url().absoluteString)
         let joined = try XCTUnwrap(f.store.hubs.hubs.first)
         TestOrganisationPolicy.enforce { $0 == .hubConnections || $0 == .hubAddress("::1") }
         await joined.refresh()

@@ -102,11 +102,13 @@ struct AgentConfiguration: Codable {
         return backstory
     }
 
+    private static let maximumBytes = 32 * 1_048_576
+
     static func load(from layout: AgentStorageLayout) throws -> Self {
         try AgentStorageLayout.requireDirectory(layout.package)
         let files = try WorkspaceMailbox(workspace: layout.package, path: "")
         let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .iso8601
-        let configuration = try decoder.decode(Self.self, from: files.read("agent.json", limit: 32 * 1_048_576))
+        let configuration = try decoder.decode(Self.self, from: files.read("agent.json", limit: maximumBytes))
         guard layout.package.lastPathComponent == configuration.agent.id.uuidString.lowercased() else {
             throw AgentStorageError("The bot identifier does not match its storage folder. Restore the original UUID folder name.")
         }
@@ -119,7 +121,9 @@ struct AgentConfiguration: Codable {
         let files = try WorkspaceMailbox(workspace: layout.package, path: "")
         let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        try files.writeData(encoder.encode(self), named: "agent.json")
+        let data = try encoder.encode(self)
+        guard data.count <= Self.maximumBytes else { throw AgentStorageError("The bot configuration exceeds 32 MiB.") }
+        try files.writeData(data, named: "agent.json")
     }
 }
 

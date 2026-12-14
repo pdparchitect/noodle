@@ -34,13 +34,12 @@ tar xzf Noodle-Server-linux-*.tar.gz
 sudo noodled/noodled setup
 ```
 
-Setup checks the machine and offers to install what is missing: bubblewrap, msquic, and Claude
+Setup checks the machine and offers to install what is missing: bubblewrap and Claude
 Code or Codex. It asks what to call the server, which interface or IP accepts devices, how devices away from home reach it, and your
 name; writes the configuration; installs the service; signs the server in to each harness; starts
 it; and prints a link and QR code that pair your first device. It asks before every change. Run
 it again on a server already set up and it keeps your configuration, or moves it aside with the
-date in its name if you choose to start over. On Linux other than Ubuntu and Debian, install msquic
-first, as [Other Linux distributions](#other-linux-distributions) says.
+date in its name if you choose to start over.
 
 The rest of this page is what setup does, for doing it by hand, and how to run the server after.
 
@@ -48,12 +47,10 @@ The rest of this page is what setup does, for doing it by hand, and how to run t
 
 These steps are for Ubuntu 24.04; elsewhere, install the same packages.
 
-Install the packages it needs, and msquic from Microsoft's packages:
+Install the packages it needs:
 
 ```
 sudo apt install bubblewrap curl libcurl4t64 libxml2 libsqlite3-0
-curl -fsSL https://packages.microsoft.com/config/ubuntu/24.04/packages-microsoft-prod.deb -o /tmp/microsoft.deb
-sudo dpkg -i /tmp/microsoft.deb && sudo apt update && sudo apt install libmsquic
 ```
 
 Download Noodle Server for
@@ -67,14 +64,16 @@ cd noodled
 sudo useradd --system --no-create-home --shell /usr/sbin/nologin noodled
 sudo install -d -m 700 -o noodled -g noodled /var/lib/noodled
 sudo install -m 755 noodled /usr/local/bin/
+sudo install -m 755 noodlectl /usr/local/bin/
 sudo install -D -m 644 noodled.yaml /etc/noodled/noodled.yaml
 sudo install -m 644 noodled.service /etc/systemd/system/
 ```
 
-To update, download it again and replace `/usr/local/bin/noodled` and the service, then restart it:
+To update, download it again and replace the commands and the service, then restart it:
 
 ```
 sudo install -m 755 noodled /usr/local/bin/
+sudo install -m 755 noodlectl /usr/local/bin/
 sudo install -m 644 noodled.service /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl restart noodled
 ```
@@ -87,14 +86,9 @@ Noodle Server runs on any Linux with systemd. It needs the same things as on Ubu
 same names:
 
 - **bubblewrap**, 0.8 or later, from your distribution's packages.
-- **msquic**: from Microsoft's packages where there are some for your distribution; on Arch Linux,
-  the `msquic` package in the AUR; otherwise built from Microsoft's source. Noodle Server looks for
-  `libmsquic.so.2`.
 - **curl, libxml2 and SQLite**, which most distributions have already.
 
 Setup installs bubblewrap, and Node.js for the harnesses it installs, with apt, dnf, zypper or pacman.
-msquic it installs only on Ubuntu and Debian: elsewhere, install it first, and setup says where to get
-it if it is missing.
 
 Name each harness in the configuration by its full path, where the `noodled` account can run it. A
 harness installed under your home folder, as mise, nvm or a harness's own installer puts it, is out
@@ -440,27 +434,38 @@ latest activity, and none from before it started.
 Name a bot by its name, adding `--person` when several people's bots share it, or by
 its ID. Its owner's devices see the change, and the server's activity log says who made it.
 
-## Moving a bot from a Mac
+## Moving bots and groups
 
-A bot can move from Noodle on a Mac to the server with its memory, files and its chat with you.
-In Noodle, choose **File → Export Bots…**, pick the bots and a folder, and choose **Export**. Each
-bot is saved as a `.noodlebot` folder and archived on the Mac, so it stops working there. Copy the
-folder to the server, somewhere the server's account can read, and import it for its person:
+Bots can move from Noodle on a Mac to the server with their memory, files and their chats with you,
+and groups with their messages. In Noodle, choose **File → Export…** and select the groups and bots
+to move. Selecting a group includes every bot in it. You can search without losing your selections.
+Click **Export…**, choose a folder, then click **Export**. Noodle saves them together in one
+`.noodleexport` folder and archives them on the Mac, so they stop working there. Copy the folder to the
+server, somewhere the server's account can read, and import it for its person:
 
 ```
-scp -r ~/Desktop/Diego.noodlebot server:/tmp/
-sudo -u noodled noodlectl bot import /tmp/Diego.noodlebot --person Ada
+scp -r ~/Desktop/"CBK Dev.noodleexport" server:/tmp/
+sudo -u noodled noodlectl import "/tmp/CBK Dev.noodleexport" --person Ada
 ```
 
-It keeps its name, model and effort. If the person's plan doesn't lend the harness or model it
-ran on, give one it does with `--harness`, `--model` and `--effort`. It starts fresh with its
-harness: sign-ins and session history stay behind.
+Each bot keeps its name, model and effort. If the person's plan doesn't lend the harness or model
+one ran on, give one it does with `--harness`, `--model` and `--effort`. Each starts fresh with its
+harness: sign-ins and session history stay behind, as do the folders a group shared on the Mac.
+When any bot or group in the export is already on the server, nothing of it is imported.
 
-Groups stay on the Mac. Once the bot shows up there from the server, it takes its place in its
-groups again, and its earlier messages are still its own. A bot that is already on the server is
-not imported again.
+A bot moved without its group: once it shows up on the Mac from the server, it takes its place in
+its groups there again, and its earlier messages are still its own.
 
-Noodle can also open the export window from a script with `open noodle://export-bots`. When that
+To move someone's bots off the server, export them with their groups into a folder the server's
+account can write to, then import that export on the other server or Hub:
+
+```
+sudo -u noodled noodlectl export /tmp/moving --person Ada
+```
+
+They are archived on the server, so none runs in two places.
+
+Noodle can also open the export window from a script with `open noodle://export`. When that
 opens Noodle, its bots stay stopped until the window closes.
 
 ## Seeing what bots use

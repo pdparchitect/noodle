@@ -265,9 +265,14 @@ final class LinkQUICConnection: @unchecked Sendable {
     let handle: OpaquePointer
     let endpoint: LinkEndpoint
 
-    init(handle: OpaquePointer, endpoint: LinkEndpoint) {
+    let peer: LinkCertificatePeer
+    let localAuthenticationKey: Data?
+
+    init(handle: OpaquePointer, endpoint: LinkEndpoint, peer: LinkCertificatePeer, identity: LinkIdentity) {
         self.handle = handle
         self.endpoint = endpoint
+        self.peer = peer
+        self.localAuthenticationKey = identity.postQuantumPrivateKey?.publicKey.rawRepresentation
     }
 
     deinit {
@@ -297,7 +302,7 @@ enum LinkSessions {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var connections: [Key: LinkQUICConnection] = [:]
     /// Each identity's certificate, made once: making one signs it.
-    nonisolated(unsafe) private static var certificates: [LinkPublicKey: (certificate: String, key: String)] = [:]
+    nonisolated(unsafe) private static var certificates: [Data: (certificate: String, key: String)] = [:]
 
     static func frame(_ payload: Data) -> Data {
         withUnsafeBytes(of: UInt32(payload.count).bigEndian) { Data($0) } + payload
@@ -308,7 +313,10 @@ enum LinkSessions {
                      timeout: Duration, ownConnection: Bool = false) async throws -> (LinkQUICStream, LinkEndpoint) {
         guard !endpoints.isEmpty else { throw LinkError("The Hub has no addresses to try.", isUnreachable: true) }
         let key = Key(device: identity.publicKey, hub: hubKey)
-        if !ownConnection, let kept = lock.withLock({ connections[key] }), kept.isOpen, let stream = kept.open(bytes, finish: finish) {
+        if !ownConnection, let kept = lock.withLock({ connections[key] }), kept.isOpen,
+           kept.localAuthenticationKey == identity.postQuantumPrivateKey?.publicKey.rawRepresentation,
+           (try? identity.peerTrust.commit(kept.peer.key, postQuantumKey: kept.peer.postQuantumKey)) != nil,
+           let stream = kept.open(bytes, finish: finish) {
             return (stream, kept.endpoint)
         }
         let connection = try await connect(identity: identity, hubKey: hubKey, endpoints: endpoints, timeout: timeout)
@@ -349,14 +357,32 @@ enum LinkSessions {
     }
 
     /// Whom a handshake is with: the key its certificate must carry.
-    private final class Pin { let key: LinkPublicKey; init(_ key: LinkPublicKey) { self.key = key } }
+    private final class Pin {
+        let key: LinkPublicKey
+        let trust: LinkPeerTrust
+        // nq_connect synchronizes the verify callback and its return with the client mutex.
+        var verified: LinkCertificatePeer?
+
+        init(_ key: LinkPublicKey, trust: LinkPeerTrust) {
+            self.key = key
+            self.trust = trust
+        }
+
+        func verify(_ certificate: [UInt8]) -> Bool {
+            guard let peer = LinkCertificate.peer(of: certificate), peer.key == key,
+                  trust.allows(key, postQuantumKey: peer.postQuantumKey) else { return false }
+            verified = peer
+            return true
+        }
+    }
 
     private static func connect(identity: LinkIdentity, hubKey: LinkPublicKey, endpoints: [LinkEndpoint],
                                 timeout: Duration) async throws -> LinkQUICConnection {
         let pem = try lock.withLock { () throws -> (certificate: String, key: String) in
-            if let made = certificates[identity.publicKey] { return made }
+            let certificateKey = identity.publicKey.x963 + (identity.postQuantumPrivateKey?.publicKey.rawRepresentation ?? Data())
+            if let made = certificates[certificateKey] { return made }
             let made = try LinkCertificate.pem(for: identity)
-            certificates[identity.publicKey] = made
+            certificates[certificateKey] = made
             return made
         }
         let milliseconds = Int32(clamping: timeout.components.seconds * 1_000 + timeout.components.attoseconds / 1_000_000_000_000_000)
@@ -365,16 +391,22 @@ enum LinkSessions {
             let race = Race(continuation, entrants: entrants.count)
             for endpoint in entrants {
                 DispatchQueue.global().async {
-                    let pin = Unmanaged.passRetained(Pin(hubKey))
+                    let pin = Unmanaged.passRetained(Pin(hubKey, trust: identity.peerTrust))
                     defer { pin.release() }
                     var answered: Int32 = 0
                     var error = [CChar](repeating: 0, count: 256)
-                    let handle = nq_connect(endpoint.host, endpoint.port, pem.certificate, pem.key, { context, bytes, length in
+                    let handle = nq_connect(endpoint.host, endpoint.port, pem.certificate, pem.key, identity.postQuantumPrivateKey == nil ? 0 : 1, { context, bytes, length in
                         guard let context, let bytes else { return 0 }
-                        let wanted = Unmanaged<Pin>.fromOpaque(context).takeUnretainedValue().key
-                        return LinkCertificate.key(of: Array(UnsafeBufferPointer(start: bytes, count: length))) == wanted ? 1 : 0
+                        let pin = Unmanaged<Pin>.fromOpaque(context).takeUnretainedValue()
+                        return pin.verify(Array(UnsafeBufferPointer(start: bytes, count: length))) ? 1 : 0
                     }, pin.toOpaque(), milliseconds, &answered, &error, error.count)
-                    race.finish(handle.map { LinkQUICConnection(handle: $0, endpoint: endpoint) }, answered: answered != 0)
+                    guard let handle else { return race.finish(nil, answered: answered != 0) }
+                    guard let peer = pin.takeUnretainedValue().verified,
+                          (try? identity.peerTrust.commit(peer.key, postQuantumKey: peer.postQuantumKey)) != nil else {
+                        nq_client_close(handle)
+                        return race.finish(nil, answered: true)
+                    }
+                    race.finish(LinkQUICConnection(handle: handle, endpoint: endpoint, peer: peer, identity: identity), answered: true)
                 }
             }
         }

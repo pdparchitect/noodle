@@ -61,6 +61,31 @@ public struct BotBudget: Codable, Hashable, Sendable {
         self.resetAt = resetAt
     }
 
+    private enum CodingKeys: String, CodingKey { case limit, resetAt, resetFraction }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        limit = try values.decode(TokenLimit.self, forKey: .limit)
+        resetAt = try values.decodeIfPresent(Date.self, forKey: .resetAt)
+        if let date = resetAt, let fraction = try values.decodeIfPresent(Double.self, forKey: .resetFraction) {
+            guard (0..<1).contains(fraction) else {
+                throw DecodingError.dataCorruptedError(forKey: .resetFraction, in: values, debugDescription: "Expected a fraction of a second.")
+            }
+            resetAt = date.addingTimeInterval(fraction)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(limit, forKey: .limit)
+        guard let resetAt else { return }
+        // agent.json stores ISO dates to whole seconds. The usage ledger records individual calls within that second.
+        let seconds = resetAt.timeIntervalSinceReferenceDate
+        let whole = seconds.rounded(.down)
+        try values.encode(Date(timeIntervalSinceReferenceDate: whole), forKey: .resetAt)
+        if seconds != whole { try values.encode(seconds - whole, forKey: .resetFraction) }
+    }
+
     /// The earliest moment whose tokens count now.
     public func start(now: Date) -> Date {
         max(now.addingTimeInterval(-limit.period), resetAt ?? .distantPast)

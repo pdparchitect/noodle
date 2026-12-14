@@ -58,6 +58,9 @@ public final class HarnessSetupController {
     @ObservationIgnored private(set) var operations: [HarnessProvider: Task<Void, Never>] = [:]
     @ObservationIgnored private var signInAttempts: [HarnessProvider: (id: UUID, installation: HarnessInstallation)] = [:]
     @ObservationIgnored private var statusChecks: [HarnessProvider: (id: UUID, installation: HarnessInstallation)] = [:]
+    /// Background checks for the same default login can serve several bots. A foreground check
+    /// or account change invalidates replies still in flight for that harness.
+    @ObservationIgnored private var statusRevision: [HarnessProvider: UInt64] = [:]
     /// Who each harness's default login is signed in as, when its check could tell. Kept only
     /// while the app runs, never in the presentation cache.
     public private(set) var accounts: [HarnessProvider: String] = [:]
@@ -204,10 +207,12 @@ public final class HarnessSetupController {
     /// A sign-in check without the Checking state, so a bot waiting on sign-in can ask in the background.
     public func signedIn(_ installation: HarnessInstallation) async -> Bool? {
         let id = installation.provider
+        guard installation.isAvailable, operations[id] == nil, statusChecks[id] == nil,
+              !Task.isCancelled, let provider = providers[id] else { return nil }
+        let revision = statusRevision[id]
         reportedAccounts[id] = nil
-        guard installation.isAvailable, operations[id] == nil, let provider = providers[id],
-              let status = try? await provider.status(for: installation),
-              operations[id] == nil else { return nil }
+        guard let status = try? await provider.status(for: installation),
+              !Task.isCancelled, statusRevision[id] == revision else { return nil }
         record(installation, authentication: status)
         return status != .unauthenticated
     }
@@ -216,11 +221,11 @@ public final class HarnessSetupController {
         let id = installation.provider
         guard operations[id] == nil, let provider = providers[id] else { return }
         errors[id] = nil
+        retireStatusCheck(id)
         if let command = provider.terminalSignIn(for: installation) {
             terminalSignIns[id] = command
             return
         }
-        retireStatusCheck(id)
         let token = UUID()
         signInAttempts[id] = (token, installation)
         activity[id] = "Starting sign-in…"
@@ -455,7 +460,11 @@ public final class HarnessSetupController {
         installs[id] = nil; installProgress[id] = nil; activity[id] = nil; operations[id] = nil
     }
 
-    private func retireStatusCheck(_ id: HarnessProvider) { statusChecks[id] = nil; checking.remove(id) }
+    private func retireStatusCheck(_ id: HarnessProvider) {
+        statusRevision[id, default: 0] += 1
+        statusChecks[id] = nil
+        checking.remove(id)
+    }
     private func finishSignIn(_ id: HarnessProvider, token: UUID) {
         guard signInAttempts[id]?.id == token else { return }
         signInAttempts[id] = nil; activity[id] = nil; challenges[id] = nil; operations[id] = nil

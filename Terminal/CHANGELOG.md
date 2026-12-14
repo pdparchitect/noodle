@@ -2,6 +2,28 @@
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-12
+
+### Fixed
+
+- On a Mac, files you open or save from a message are marked as downloaded, so macOS checks them before they run, as it does for files from a web browser.
+- On Windows, a file from a message that cannot be marked as downloaded, such as a read-only file or one on a FAT32 drive, is still saved instead of failing.
+
+## [0.4.2] - 2026-12-05
+
+### Fixed
+
+- Saving a Hub file now waits for the download to finish before choosing its name. Windows also picks a free name when another file already exists. An interrupted save leaves other files in the Downloads folder intact.
+- Hub attachment uploads stop with an error if the source file shrinks. Downloads report an error if the bytes received do not match the promised file size.
+
+## [0.4.1] - 2026-12-04
+
+### Changed
+
+- The Linux `noodle` command includes its connection library, so you can copy the executable on its own.
+- Linux and Windows Hub connections prefer hybrid post-quantum key exchange while remaining compatible with older Hubs.
+- Updated Linux and Windows peers authenticate each other with ML-DSA-65 and select P-256 for older apps during migration. Once a pairing authenticates with ML-DSA-65, subsequent connections require the same post-quantum key.
+
 ## [0.4.0] - 2026-12-01
 
 ### Changed

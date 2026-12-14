@@ -23,6 +23,33 @@ final class LinkTransportTests: XCTestCase {
         XCTAssertEqual(response, device.publicKey.x963 + Data("hello".utf8))
     }
 
+    func testNewStreamsFollowTheCurrentPinOnEitherSide() async throws {
+        for pinHub in [true, false] {
+            let hub = LinkIdentity(), device = LinkIdentity(), requests = FrameBox()
+            let listener = try LinkServer(identity: hub, port: 0, admits: { $0 == device.publicKey }) { _, request in
+                requests.append(request)
+                return .response(request)
+            }
+            try await listener.start()
+            defer { listener.stop() }
+            let endpoint = LinkEndpoint(host: "::1", port: try XCTUnwrap(listener.port))
+            func exchange(_ text: String) async throws -> Data {
+                try await LinkClient.exchange(Data(text.utf8), identity: device, hubKey: hub.publicKey,
+                                              endpoints: [endpoint], timeout: .seconds(3)).response
+            }
+            let first = try await exchange("first")
+            XCTAssertEqual(first, Data("first".utf8))
+            // Another connection has authenticated this peer with its post-quantum key.
+            let peer = pinHub ? hub : device
+            try (pinHub ? device : hub).peerTrust.commit(peer.publicKey, postQuantumKey: try XCTUnwrap(peer.postQuantumPrivateKey?.publicKey.rawRepresentation))
+            do {
+                _ = try await exchange("second")
+                XCTFail("Opened a P-256 stream after the pairing required ML-DSA")
+            } catch {}
+            XCTAssertEqual(requests.frames, [Data("first".utf8)])
+        }
+    }
+
     /// An answer can outgrow a request, as a bot list carrying photo avatars does.
     func testTheDeviceTakesAnAnswerLargerThanARequest() async throws {
         let hub = LinkIdentity()

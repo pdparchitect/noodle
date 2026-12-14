@@ -1,6 +1,6 @@
 import Foundation
 import NoodleCore
-import NoodleRuntime
+@testable import NoodleRuntime
 import XCTest
 @testable import Noodle
 
@@ -65,6 +65,32 @@ import XCTest
         XCTAssertNotNil(try f.repository.loadAgentBudget(f.a)?.resetAt, "The reset outlives Noodle quitting")
     }
 
+    func testRepeatedCodexUsageDoesNotPauseABotBeforeItSpendsItsBudget() throws {
+        let f = try fixture()
+        f.store.startAgents()
+        f.store.setBudget(TokenLimit(tokens: 100), for: f.a)
+        let process = try XCTUnwrap(processes(f).last)
+        process.transition(.working)
+        func report(turn: String, total: Int) {
+            process.launch.onActivity(["method": "thread/tokenUsage/updated", "params": [
+                "threadId": "build", "turnId": turn,
+                "tokenUsage": ["last": ["inputTokens": 60, "totalTokens": 60],
+                               "total": ["inputTokens": total, "totalTokens": total]]]])
+        }
+        // A resumed thread already had 500 tokens before this runtime began observing it.
+        report(turn: "first", total: 560)
+        report(turn: "first", total: 560)
+        report(turn: "second", total: 560)
+        XCTAssertEqual(f.store.budgets.used(by: f.a.id), 60)
+        XCTAssertNil(f.store.budgets.holds[f.a.id])
+
+        // A genuinely new call can use exactly the same number of tokens.
+        report(turn: "second", total: 620)
+        report(turn: "first", total: 560)
+        XCTAssertEqual(f.store.budgets.used(by: f.a.id), 120)
+        XCTAssertNotNil(f.store.budgets.holds[f.a.id])
+    }
+
     func testTheBotContinuesOnItsOwnOnceItsTokensLeaveThePeriod() throws {
         let f = try fixture()
         f.store.startAgents()
@@ -103,5 +129,31 @@ import XCTest
         XCTAssertNotNil(f.store.budgets.holds[f.a.id])
         XCTAssertTrue(processes(f).isEmpty, "A bot out of budget does not start")
         XCTAssertFalse(f.runtime.factory.processes.filter { $0.configuration.id == f.b.id }.isEmpty)
+    }
+
+    func testReloadCountsOnlyUsageAfterASubsecondBudgetReset() throws {
+        let f = try fixture()
+        f.store.setBudget(TokenLimit(tokens: 100), for: f.a)
+        use(f, input: 100, at: 0.25)
+        XCTAssertNotNil(f.store.budgets.holds[f.a.id])
+        now = start.addingTimeInterval(0.5)
+        f.store.resetBudget(for: f.a)
+        now = start.addingTimeInterval(0.75)
+        use(f, input: 20, at: 0.75)
+        XCTAssertEqual(f.store.budgets.used(by: f.a.id), 20)
+        f.store.reload()
+        XCTAssertEqual(f.store.budgets.used(by: f.a.id), 20)
+        XCTAssertNil(f.store.budgets.holds[f.a.id])
+    }
+
+    func testBudgetsSavedWithWholeSecondOrMissingResetDatesStillLoad() throws {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let saved = Data(#"{"limit":{"tokens":100,"length":1,"unit":"days"},"resetAt":"2026-01-01T00:00:00Z"}"#.utf8)
+        let budget = try decoder.decode(BotBudget.self, from: saved)
+        XCTAssertEqual(budget.limit, TokenLimit(tokens: 100, unit: .days))
+        XCTAssertEqual(budget.resetAt, Date(timeIntervalSince1970: 1_767_225_600))
+        let neverReset = Data(#"{"limit":{"tokens":100,"length":1,"unit":"days"}}"#.utf8)
+        XCTAssertNil(try decoder.decode(BotBudget.self, from: neverReset).resetAt)
     }
 }

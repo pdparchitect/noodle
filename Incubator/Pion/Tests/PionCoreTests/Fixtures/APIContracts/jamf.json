@@ -1,0 +1,641 @@
+{
+ "openapi": "3.0.3",
+ "dialect": "openapi-3",
+ "source": "Pion's own, written from https://developer.jamf.com/jamf-pro/reference/get_v4-computers-inventory, https://developer.jamf.com/jamf-pro/reference/get_v2-mobile-devices-detail, https://developer.jamf.com/jamf-pro/reference/get_v1-auth and https://developer.jamf.com/jamf-pro/reference/get_v1-jamf-pro-version (Jamf Pro API reference 11.34.0) on 2026-12-08; not Jamf's specification. It covers only the operations, parameters and response fields Pion uses; the reference marks none of these fields required except a mobile device's deviceType.",
+ "info": {
+  "title": "Jamf Pro API: the reads Pion makes",
+  "version": "11.34.0"
+ },
+ "servers": [
+  {
+   "url": "https://yourServer.jamfcloud.com/api"
+  }
+ ],
+ "paths": {
+  "/v4/computers-inventory": {
+   "get": {
+    "summary": "Computer inventory records, a page at a time. Needs the Read Computers privilege.",
+    "parameters": [
+     {
+      "name": "section",
+      "in": "query",
+      "required": false,
+      "style": "form",
+      "explode": true,
+      "description": "Which sections of each record to return; General when left out. Repeated for several.",
+      "schema": {
+       "type": "array",
+       "items": {
+        "$ref": "#/components/schemas/ComputerSection"
+       },
+       "default": [
+        "GENERAL"
+       ]
+      }
+     },
+     {
+      "name": "page",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "default": 0
+      }
+     },
+     {
+      "name": "page-size",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "default": 100
+      }
+     },
+     {
+      "name": "filter",
+      "in": "query",
+      "required": false,
+      "description": "An RSQL query over fields the reference lists, among them general.name and hardware.serialNumber.",
+      "schema": {
+       "type": "string",
+       "default": ""
+      }
+     },
+     {
+      "name": "sort",
+      "in": "query",
+      "required": false,
+      "style": "form",
+      "explode": true,
+      "description": "Sorting criteria as property:asc or property:desc, several separated by commas; general.name:asc when left out. Only the fields the reference allows in the sort.",
+      "schema": {
+       "type": "array",
+       "items": {
+        "type": "string",
+        "pattern": "^(general\\.name|udid|id|general\\.assetTag|general\\.jamfBinaryVersion|general\\.lastCheckIn|general\\.lastContact|general\\.lastEnrolledDate|general\\.lastCloudBackupDate|general\\.reportDate|general\\.mdmCertificateExpiration|general\\.platform|general\\.lastLoggedInUsernameSelfService|general\\.lastLoggedInUsernameSelfServiceTimestamp|general\\.lastLoggedInUsernameBinary|general\\.lastLoggedInUsernameBinaryTimestamp|general\\.lastLoggedInUsernameMdm|general\\.lastLoggedInUsernameMdmTimestamp|hardware\\.make|hardware\\.model|operatingSystem\\.build|operatingSystem\\.supplementalBuildVersion|operatingSystem\\.rapidSecurityResponse|operatingSystem\\.name|operatingSystem\\.version|userAndLocation\\.realname|purchasing\\.lifeExpectancy|purchasing\\.warrantyDate):(asc|desc)$"
+       },
+       "default": [
+        "general.name:asc"
+       ]
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "A page of computers",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ComputerInventorySearchResults"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v2/mobile-devices/detail": {
+   "get": {
+    "summary": "Mobile device inventory records, a page at a time. Needs the Read Mobile Devices privilege.",
+    "parameters": [
+     {
+      "name": "section",
+      "in": "query",
+      "required": false,
+      "style": "form",
+      "explode": true,
+      "description": "Which sections of each record to return; General when left out. Repeated for several.",
+      "schema": {
+       "type": "array",
+       "items": {
+        "$ref": "#/components/schemas/MobileDeviceSection"
+       },
+       "default": [
+        "GENERAL"
+       ]
+      }
+     },
+     {
+      "name": "page",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "default": 0
+      }
+     },
+     {
+      "name": "page-size",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "default": 100
+      }
+     },
+     {
+      "name": "sort",
+      "in": "query",
+      "required": false,
+      "style": "form",
+      "explode": true,
+      "description": "Sorting criteria as property:asc or property:desc, several separated by commas; displayName:asc when left out. Only the fields the reference allows in the sort.",
+      "schema": {
+       "type": "array",
+       "items": {
+        "type": "string",
+        "pattern": "^(airPlayPassword|appAnalyticsEnabled|assetTag|availableSpaceMb|batteryLevel|batteryHealth|bluetoothLowEnergyCapable|bluetoothMacAddress|capacityMb|lostModeEnabledDate|declarativeDeviceManagementEnabled|deviceId|deviceLocatorServiceEnabled|devicePhoneNumber|diagnosticAndUsageReportingEnabled|displayName|doNotDisturbEnabled|enrollmentSessionTokenValid|exchangeDeviceId|cloudBackupEnabled|osBuild|osSupplementalBuildVersion|osVersion|osRapidSecurityResponse|ipAddress|itunesStoreAccountActive|mobileDeviceId|managementId|languages|lastBackupDate|lastContactDate|lastEnrolledDate|lastCloudBackupDate|lastInventoryUpdateDate|locales|locationServicesForSelfServiceMobileEnabled|lostModeEnabled|managed|mdmProfileExpirationDate|model|modelIdentifier|modelNumber|modemFirmwareVersion|preferredVoiceNumber|quotaSize|residentUsers|serialNumber|sharedIpad|supervised|tethered|timeZone|udid|usedSpacePercentage|wifiMacAddress|deviceOwnershipType|building|department|emailAddress|fullName|userPhoneNumber|position|room|username|appleCareId|leaseExpirationDate|lifeExpectancyYears|poDate|poNumber|purchasePrice|purchasedOrLeased|purchasingAccount|purchasingContact|vendor|warrantyExpirationDate|activationLockEnabled|blockEncryptionCapable|dataProtection|fileEncryptionCapable|hardwareEncryptionSupported|jailbreakStatus|passcodeCompliant|passcodeCompliantWithProfile|passcodeLockGracePeriodEnforcedSeconds|passcodePresent|carrierSettingsVersion|cellularTechnology|currentCarrierNetwork|currentMobileCountryCode|currentMobileNetworkCode|dataRoamingEnabled|eid|network|homeMobileCountryCode|homeMobileNetworkCode|iccid|imei|imei2|meid|personalHotspotEnabled|voiceRoamingEnabled|roaming|lastLoggedInUsernameSelfService|lastLoggedInUsernameSelfServiceTimestamp|lastLoggedInUsernameMdm|lastLoggedInUsernameMdmTimestamp):(asc|desc)$"
+       },
+       "default": [
+        "displayName:asc"
+       ]
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "A page of mobile devices",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MobileDeviceInventorySearchResults"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/auth": {
+   "get": {
+    "summary": "What the current token is authorised for. Needs no privilege.",
+    "responses": {
+     "200": {
+      "description": "The token's authorisation",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Authorization"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/jamf-pro-version": {
+   "get": {
+    "summary": "The server's Jamf Pro version. Needs no privilege.",
+    "responses": {
+     "200": {
+      "description": "The version",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "version": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "components": {
+  "schemas": {
+   "ComputerSection": {
+    "type": "string",
+    "enum": [
+     "GENERAL",
+     "DISK_ENCRYPTION",
+     "PURCHASING",
+     "APPLICATIONS",
+     "STORAGE",
+     "USER_AND_LOCATION",
+     "CONFIGURATION_PROFILES",
+     "PRINTERS",
+     "SERVICES",
+     "HARDWARE",
+     "LOCAL_USER_ACCOUNTS",
+     "CERTIFICATES",
+     "ATTACHMENTS",
+     "PACKAGE_RECEIPTS",
+     "SECURITY",
+     "OPERATING_SYSTEM",
+     "LICENSED_SOFTWARE",
+     "IBEACONS",
+     "SOFTWARE_UPDATES",
+     "EXTENSION_ATTRIBUTES",
+     "CONTENT_CACHING",
+     "GROUP_MEMBERSHIPS"
+    ]
+   },
+   "ComputerInventorySearchResults": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "totalCount": {
+      "type": "integer"
+     },
+     "results": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/ComputerInventory"
+      }
+     }
+    }
+   },
+   "ComputerInventory": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "general": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "name": {
+        "type": "string"
+       },
+       "lastContact": {
+        "type": "string",
+        "format": "date-time"
+       },
+       "reportDate": {
+        "type": "string",
+        "format": "date-time"
+       },
+       "lastEnrolledDate": {
+        "type": "string",
+        "format": "date-time"
+       },
+       "remoteManagement": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+         "managed": {
+          "type": "boolean"
+         }
+        }
+       },
+       "supervised": {
+        "type": "boolean"
+       },
+       "userApprovedMdm": {
+        "type": "boolean"
+       },
+       "enrolledViaAutomatedDeviceEnrollment": {
+        "type": "boolean"
+       }
+      }
+     },
+     "hardware": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "serialNumber": {
+        "type": "string"
+       },
+       "model": {
+        "type": "string"
+       }
+      }
+     },
+     "operatingSystem": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "name": {
+        "type": "string"
+       },
+       "version": {
+        "type": "string"
+       },
+       "build": {
+        "type": "string"
+       },
+       "fileVault2Status": {
+        "type": "string",
+        "enum": [
+         "NOT_APPLICABLE",
+         "NOT_ENCRYPTED",
+         "BOOT_ENCRYPTED",
+         "SOME_ENCRYPTED",
+         "ALL_ENCRYPTED"
+        ]
+       }
+      }
+     },
+     "diskEncryption": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "bootPartitionEncryptionDetails": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+         "partitionFileVault2State": {
+          "type": "string",
+          "enum": [
+           "UNKNOWN",
+           "UNENCRYPTED",
+           "INELIGIBLE",
+           "DECRYPTED",
+           "DECRYPTING",
+           "ENCRYPTED",
+           "ENCRYPTING",
+           "RESTART_NEEDED",
+           "OPTIMIZING",
+           "DECRYPTING_PAUSED",
+           "ENCRYPTING_PAUSED"
+          ]
+         },
+         "partitionFileVault2Percent": {
+          "type": "integer"
+         }
+        }
+       },
+       "individualRecoveryKeyValidityStatus": {
+        "type": "string",
+        "enum": [
+         "VALID",
+         "INVALID",
+         "UNKNOWN",
+         "NOT_APPLICABLE"
+        ]
+       }
+      }
+     },
+     "security": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "sipStatus": {
+        "type": "string",
+        "enum": [
+         "NOT_COLLECTED",
+         "NOT_AVAILABLE",
+         "DISABLED",
+         "ENABLED"
+        ]
+       },
+       "gatekeeperStatus": {
+        "type": "string",
+        "enum": [
+         "NOT_COLLECTED",
+         "DISABLED",
+         "APP_STORE_AND_IDENTIFIED_DEVELOPERS",
+         "APP_STORE"
+        ]
+       },
+       "firewallEnabled": {
+        "type": "boolean"
+       },
+       "autoLoginDisabled": {
+        "type": "boolean"
+       }
+      }
+     },
+     "userAndLocation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "username": {
+        "type": "string"
+       },
+       "realname": {
+        "type": "string"
+       },
+       "email": {
+        "type": "string"
+       }
+      }
+     },
+     "configurationProfiles": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "displayName": {
+         "type": "string"
+        },
+        "profileIdentifier": {
+         "type": "string"
+        },
+        "lastInstalled": {
+         "type": "string",
+         "format": "date-time"
+        }
+       }
+      }
+     },
+     "localUserAccounts": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "username": {
+         "type": "string"
+        },
+        "fullName": {
+         "type": "string"
+        },
+        "admin": {
+         "type": "boolean"
+        },
+        "fileVault2Enabled": {
+         "type": "boolean"
+        }
+       }
+      }
+     }
+    }
+   },
+   "MobileDeviceSection": {
+    "type": "string",
+    "enum": [
+     "GENERAL",
+     "HARDWARE",
+     "USER_AND_LOCATION",
+     "PURCHASING",
+     "SECURITY",
+     "APPLICATIONS",
+     "EBOOKS",
+     "NETWORK",
+     "SERVICE_SUBSCRIPTIONS",
+     "CERTIFICATES",
+     "PROFILES",
+     "USER_PROFILES",
+     "PROVISIONING_PROFILES",
+     "SHARED_USERS",
+     "GROUPS",
+     "EXTENSION_ATTRIBUTES"
+    ]
+   },
+   "MobileDeviceInventorySearchResults": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "totalCount": {
+      "type": "integer"
+     },
+     "results": {
+      "type": "array",
+      "items": {
+       "$ref": "#/components/schemas/MobileDeviceInventory"
+      }
+     }
+    }
+   },
+   "MobileDeviceInventory": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "mobileDeviceId": {
+      "type": "string"
+     },
+     "deviceType": {
+      "type": "string",
+      "enum": [
+       "iOS",
+       "tvOS",
+       "watchOS",
+       "visionOS"
+      ]
+     },
+     "general": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "displayName": {
+        "type": "string"
+       },
+       "osVersion": {
+        "type": "string"
+       },
+       "lastInventoryUpdateDate": {
+        "type": "string",
+        "format": "date-time"
+       },
+       "lastContactDate": {
+        "type": "string",
+        "format": "date-time"
+       },
+       "managed": {
+        "type": "boolean"
+       },
+       "supervised": {
+        "type": "boolean"
+       },
+       "deviceOwnershipType": {
+        "type": "string",
+        "enum": [
+         "Institutional",
+         "UserEnrollment",
+         "AccountDrivenUserEnrollment",
+         "AccountDrivenDeviceEnrollment"
+        ]
+       }
+      }
+     },
+     "hardware": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "serialNumber": {
+        "type": "string"
+       },
+       "model": {
+        "type": "string"
+       }
+      }
+     },
+     "security": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "dataProtected": {
+        "type": "boolean"
+       },
+       "passcodePresent": {
+        "type": "boolean"
+       },
+       "passcodeCompliant": {
+        "type": "boolean"
+       },
+       "jailBreakDetected": {
+        "type": "boolean"
+       }
+      }
+     },
+     "userAndLocation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "username": {
+        "type": "string"
+       },
+       "realName": {
+        "type": "string"
+       },
+       "emailAddress": {
+        "type": "string"
+       }
+      }
+     }
+    },
+    "required": [
+     "deviceType"
+    ]
+   },
+   "Authorization": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "account": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "privilegesBySite": {
+        "type": "object",
+        "additionalProperties": {
+         "type": "array",
+         "items": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     },
+     "authenticationType": {
+      "type": "string",
+      "enum": [
+       "JSS",
+       "LDAP",
+       "SAML",
+       "INVITE",
+       "NATIVE_APP_API_INTEGRATION",
+       "DEVICE_SIGNATURE",
+       "CLOUD_CONNECTOR",
+       "SYSTEM_ACCOUNT",
+       "USER_ENROLLMENT",
+       "CLIENT_CREDENTIALS",
+       "OIDC",
+       "M2M"
+      ]
+     }
+    }
+   }
+  }
+ }
+}

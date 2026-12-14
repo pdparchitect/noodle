@@ -9,7 +9,6 @@ import NoodleSettingsUI
 
 /// The sidebar of Missions, groups and agents beside the conversation that is selected.
 struct MainWindow: View {
-    @AppStorage(WindowSurface.tintKey) private var tinted = true
     let model: RookModel
     @Bindable var window: WindowState
     let setup: HarnessSetupController
@@ -72,7 +71,7 @@ struct MainWindow: View {
                 MissionGraphView(model: model, mission: mission) { window.showsGraph = false }
                     .frame(width: size.width, height: size.height)
                     // Frosted whatever the window's surface, with Rook's crimson wash, as a sheet's own material has nothing to blur.
-                    .presentationBackground { ZStack { FrostedWindowBackground(); if tinted { Color.windowWash } } }
+                    .presentationBackground { ZStack { FrostedWindowBackground(); WindowWash() } }
                     .noodleSheetSizing()
             }
         }
@@ -162,7 +161,7 @@ struct Sidebar: View {
         .modifier(SidebarToolDialogs(controller: model.connectionsController))
         .environment(\.sidebarItemDensity, .compact)
         // As in Noodle: Tab in the list goes to the message field, and Shift-Tab there comes back.
-        .modifier(ConversationListKeyboardNavigation(hasSelection: model.selection != nil, searchIsFocused: searchFocused,
+        .modifier(ConversationListKeyboardNavigation(hasSelection: model.selection != nil, selection: model.selection, searchIsFocused: searchFocused,
             focusComposer: { window.composerFocusRequest = UUID() }, focusRequest: window.sidebarFocusRequest))
         // As Noodle's: the list draws no background of its own, so the window's backdrop carries on under it, a
         // little darker.

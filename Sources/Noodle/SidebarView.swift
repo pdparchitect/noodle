@@ -110,6 +110,7 @@ private struct SidebarList: View {
         }
         .modifier(ConversationListKeyboardNavigation(
             hasSelection: store.selectedConversationID != nil,
+            selection: store.selectedConversationID,
             searchIsFocused: searchIsFocused,
             focusComposer: focusComposer,
             focusRequest: focusRequest

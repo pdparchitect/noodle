@@ -46,7 +46,7 @@ import XCTest
         hub.access.move(ada, to: family)
         let folder = root.appendingPathComponent("Noodle/Hubs/one")
         let device = HubPairing(directory: folder, deviceName: "Mac")
-        await device.join(link.invite(ada).url().absoluteString)
+        await device.join(try link.invite(ada).url().absoluteString)
         XCTAssertNil(device.error)
         let local = WorkspaceRepository(rootURL: root.appendingPathComponent("Noodle"))
         try local.prepare()
@@ -102,7 +102,7 @@ import XCTest
         let root = f.folder.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let graceFolder = root.appendingPathComponent("Grace/Hubs/one")
         let device = HubPairing(directory: graceFolder, deviceName: "Grace")
-        await device.join(f.link.invite(grace).url().absoluteString)
+        await device.join(try f.link.invite(grace).url().absoluteString)
         let local = WorkspaceRepository(rootURL: root.appendingPathComponent("Grace"))
         try local.prepare()
         let graces = HubMirror(pairing: device, repository: local, directory: graceFolder)
@@ -219,7 +219,7 @@ import XCTest
         let root = f.folder.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let graceFolder = root.appendingPathComponent("Grace/Hubs/one")
         let device = HubPairing(directory: graceFolder, deviceName: "Grace")
-        await device.join(f.link.invite(grace).url().absoluteString)
+        await device.join(try f.link.invite(grace).url().absoluteString)
         let local = WorkspaceRepository(rootURL: root.appendingPathComponent("Grace"))
         try local.prepare()
         let graces = HubMirror(pairing: device, repository: local, directory: graceFolder)
@@ -369,6 +369,23 @@ import XCTest
         XCTAssertNil(mirror.error)
         let local = try conversation(of: agent.id, in: f.local)
         XCTAssertEqual(try f.local.loadMessages(conversationID: local.id).count, 40)
+    }
+
+    /// History spanning several pages comes over in order, all of it older than the copy made here, so the app does
+    /// not take it for news.
+    func testAHubConversationsHistoryComesOverOlderThanItsCopyHere() async throws {
+        let f = try await fixture()
+        let mirror = f.mirror()
+        let bot = try f.hub.bots.create(LinkBotDraft(name: "Jeeves", provider: "claude-code"), for: f.ada)
+        let remote = try conversation(of: bot.id, in: f.hub.repository)
+        for index in 0..<250 { _ = try f.hub.repository.sendAgentMessage(agentID: bot.id, conversationID: remote.id, body: "\(index)") }
+        await mirror.sync()
+        XCTAssertNil(mirror.error)
+        let agent = try XCTUnwrap(mirror.localAgentIDs.first)
+        let local = try conversation(of: agent, in: f.local)
+        let messages = try f.local.loadMessages(conversationID: local.id)
+        XCTAssertEqual(messages.map(\.body), (0..<250).map { "\($0)" })
+        XCTAssertTrue(messages.allSatisfy { $0.createdAt <= local.createdAt })
     }
 
     func testTheMirrorSurvivesARelaunchWithoutDoubling() async throws {
@@ -694,6 +711,27 @@ import XCTest
 
         let again = try await mirror.file(for: two)
         XCTAssertEqual(try Data(contentsOf: again), Data(repeating: 1, count: 1000))
+    }
+
+    func testOpenedFileCountsTowardsTheMirrorCacheLimit() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let repository = WorkspaceRepository(rootURL: folder)
+        let bot = try repository.createAgent(named: "Alfred")
+        let room = bot.conversation.id
+        let files = try ["old", "opened"].map { name in
+            try repository.importAttachment(data: Data(repeating: 7, count: 100), originalFilename: name,
+                                            into: room, mediaType: "application/octet-stream")
+        }
+        _ = try repository.sendAgentMessage(agentID: bot.agent.id, conversationID: room, body: "Reports", attachmentIDs: files.map(\.id))
+        let entry: [String: Any] = ["remote": UUID().uuidString, "remoteConversation": UUID().uuidString,
+                                    "agent": bot.agent.id.uuidString, "conversation": room.uuidString, "synced": 1]
+        try JSONSerialization.data(withJSONObject: [entry]).write(to: folder.appendingPathComponent("mirror.json"))
+        let mirror = HubMirror(pairing: HubPairing(directory: folder, deviceName: "Mac"), repository: repository, directory: folder)
+        XCTAssertEqual(mirror.localConversationIDs, [room])
+        mirror.dropOldFiles(over: 100, keeping: files[1].id)
+        XCTAssertTrue(mirror.isOnHubOnly(files[0]))
+        XCTAssertEqual(try Data(contentsOf: repository.attachmentFileURL(files[1])), Data(repeating: 7, count: 100))
     }
 
     private func redPicture(width: Int, height: Int) throws -> Data {

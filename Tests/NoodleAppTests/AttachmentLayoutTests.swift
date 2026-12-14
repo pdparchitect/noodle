@@ -187,6 +187,18 @@ final class AttachmentLayoutTests: XCTestCase {
         }
     }
 
+    @MainActor func testAnnotationBorderPreservesTheGapAboveTheCard() throws {
+        let note = AttachmentAnnotation(source: attachment("text/plain"), quote: "Selection", comment: "Review")
+        let card = AttachmentInlinePreview(attachment: attachment("text/plain", annotation: note),
+            fileURL: URL(fileURLWithPath: "/missing-layout-fixture"), shouldLoad: false,
+            isSelected: false, select: {}, preview: {})
+        let image = try XCTUnwrap(ImageRenderer(content: card.padding(.top, 3)).cgImage)
+        let bitmap = NSBitmapImageRep(cgImage: image)
+        let x = image.width / 2
+        XCTAssertEqual(try XCTUnwrap(bitmap.colorAt(x: x, y: 2)).alphaComponent, 0)
+        XCTAssertGreaterThan(try XCTUnwrap(bitmap.colorAt(x: x, y: 3)).alphaComponent, 0)
+    }
+
     @MainActor func testAnnotationHeavyMessageUsesTheSavedLayoutForBothAuthors() throws {
         let f = try StoreFixture()
         defer { f.cleanUp() }

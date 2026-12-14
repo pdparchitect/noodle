@@ -56,6 +56,7 @@ import NoodleCore
     private nonisolated(unsafe) var stopped = false
     #else
     private var source: (any DispatchSourceRead)?
+    private var boundSocket: stat?
     #endif
 
     /// Serves at `socket`, where the file says, as ncomputerd serves at its own.
@@ -159,28 +160,43 @@ import NoodleCore
     }
 
     #if !os(Windows)
+    private func removeSocket(matching previous: stat) throws {
+        var current = stat()
+        guard lstat(path, &current) == 0, current.st_mode & S_IFMT == S_IFSOCK,
+              current.st_dev == previous.st_dev, current.st_ino == previous.st_ino,
+              unlink(path) == 0 else { throw ServerControlError("Could not remove the original socket at \(path).") }
+    }
+
     public func start() throws {
-        // A socket that answers belongs to a server still running; one that does not was left by one that stopped.
-        if let running = try? Self.connect(path) {
-            close(running)
-            throw ServerControlError("noodled is already running, answering at \(path).")
-        }
+        var address = try Self.address(path)
         // Its folder, made for noodled alone where nobody made it, as a person's runtime folder or systemd's are.
         try? FileManager.default.createDirectory(at: URL(fileURLWithPath: path).deletingLastPathComponent(),
                                                  withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        unlink(path)
+        var item = stat()
+        if lstat(path, &item) == 0 {
+            guard item.st_mode & S_IFMT == S_IFSOCK, item.st_uid == geteuid() else {
+                throw ServerControlError("noodled cannot replace the existing item at \(path).")
+            }
+            do {
+                let running = try Self.connect(path)
+                close(running)
+                throw ServerControlError("noodled is already running, answering at \(path).")
+            } catch let error as POSIXError where error.code == .ECONNREFUSED {
+                try removeSocket(matching: item)
+            }
+        }
         let descriptor = try Self.socket()
-        var address = try Self.address(path)
         let previous = umask(0o177)
         let bound = withUnsafePointer(to: &address) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
         }
         umask(previous)
-        guard bound == 0, listen(descriptor, 8) == 0 else {
+        guard bound == 0, lstat(path, &item) == 0, listen(descriptor, 8) == 0 else {
             let reason = String(cString: strerror(errno))
             close(descriptor)
             throw ServerControlError("noodled could not open \(path): \(reason).")
         }
+        boundSocket = item
         let source = DispatchSource.makeReadSource(fileDescriptor: descriptor, queue: .main)
         source.setEventHandler { [weak self] in
             let client = accept(descriptor, nil, nil)
@@ -195,7 +211,8 @@ import NoodleCore
     public func stop() {
         source?.cancel()
         source = nil
-        unlink(path)
+        if let boundSocket { try? removeSocket(matching: boundSocket) }
+        boundSocket = nil
     }
 
     /// Reads the request away from the main thread, so a client that says nothing holds up nothing.
@@ -204,7 +221,7 @@ import NoodleCore
             let refusal = (try? JSONEncoder().encode(Reply(error: "noodled answers only the account it runs as, and root."))) ?? Data()
             DispatchQueue.global().async {
                 let handle = FileHandle(fileDescriptor: client, closeOnDealloc: true)
-                try? handle.write(contentsOf: refusal)
+                try? Self.write(refusal, to: handle)
             }
             return
         }
@@ -213,10 +230,11 @@ import NoodleCore
         // Held while it answers, a few seconds at most; the server holds it as long as it runs.
         DispatchQueue.global().async { [self] in
             let handle = FileHandle(fileDescriptor: client, closeOnDealloc: true)
-            let request = (try? handle.readToEnd()).flatMap { try? JSONDecoder().decode(Request.self, from: $0) }
+            guard let data = try? handle.readToEnd(), !data.isEmpty else { return }
+            let request = try? JSONDecoder().decode(Request.self, from: data)
             Task { @MainActor in
                 let reply = if let request { await answer(request) } else { Reply(error: "noodled did not understand the request.") }
-                DispatchQueue.global().async { try? handle.write(contentsOf: JSONEncoder().encode(reply)) }
+                DispatchQueue.global().async { try? Self.write(JSONEncoder().encode(reply), to: handle) }
             }
         }
     }
@@ -232,12 +250,26 @@ import NoodleCore
         guard let server = peer(of: descriptor), trusts(server: server, at: socket) else {
             throw ServerControlError("Another account answers at \(socket.path); noodlectl talks only to noodled running as this account or root.")
         }
-        try handle.write(contentsOf: JSONEncoder().encode(request))
+        try write(JSONEncoder().encode(request), to: handle)
         shutdown(descriptor, Int32(SHUT_WR))
         guard let data = try handle.readToEnd(), let reply = try? JSONDecoder().decode(Reply.self, from: data) else {
             throw ServerControlError("noodled did not answer.")
         }
         return reply
+    }
+
+    /// A client can leave while the server prepares its reply, and a server can stop before a request is sent.
+    private nonisolated static func write(_ data: Data, to handle: FileHandle) throws {
+        try data.withUnsafeBytes { buffer in
+            guard let start = buffer.baseAddress else { return }
+            var offset = 0
+            while offset < buffer.count {
+                let count = send(handle.fileDescriptor, start.advanced(by: offset), buffer.count - offset, Int32(MSG_NOSIGNAL))
+                if count < 0, errno == EINTR { continue }
+                guard count > 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+                offset += count
+            }
+        }
     }
 
     private nonisolated static func socket() throws -> Int32 {
@@ -265,8 +297,8 @@ import NoodleCore
     }
 
     private nonisolated static func connect(_ path: String) throws -> Int32 {
-        let descriptor = try socket()
         var address = try address(path)
+        let descriptor = try socket()
         let connected = withUnsafePointer(to: &address) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
                 #if os(Linux)
@@ -277,8 +309,9 @@ import NoodleCore
             }
         }
         guard connected == 0 else {
+            let reason = POSIXErrorCode(rawValue: errno) ?? .EIO
             close(descriptor)
-            throw ServerControlError(String(cString: strerror(errno)))
+            throw POSIXError(reason)
         }
         return descriptor
     }

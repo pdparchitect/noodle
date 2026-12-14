@@ -1,8 +1,33 @@
 import Foundation
+import NoodleAgentBridge
 import NoodleCore
 import XCTest
 @testable import Noodle
 @testable import NoodleRuntime
+
+/// A local Agent Host endpoint with the same wire interfaces as the app's signed service.
+class AgentHostServiceFixture: NSObject, NSXPCListenerDelegate {
+    func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
+        connection.exportedInterface = NSXPCInterface(with: AgentHostService.self)
+        connection.remoteObjectInterface = NSXPCInterface(with: AgentHostClient.self)
+        connection.exportedObject = self
+        connection.resume()
+        return true
+    }
+
+    @MainActor func connect(in test: XCTestCase) -> ExtendedAgentConnection {
+        let listener = NSXPCListener.anonymous()
+        listener.delegate = self
+        listener.resume()
+        let connection = ExtendedAgentConnection(endpoint: listener.endpoint)
+        test.addTeardownBlock { [self] in
+            connection.invalidate()
+            listener.invalidate()
+            withExtendedLifetime(self) {}
+        }
+        return connection
+    }
+}
 
 @MainActor final class HarnessWire: HarnessRuntimeConnection {
     var onData: ((Data, Bool) -> Void)?

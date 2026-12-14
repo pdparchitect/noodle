@@ -7,6 +7,10 @@ import NoodleRuntime
 import XCTest
 #if os(Windows)
 import WinSDK
+#elseif os(Linux)
+import Glibc
+#else
+import Darwin
 #endif
 
 /// `noodlectl user invite` asks the running server, through a socket only its own account can open, for a link
@@ -46,6 +50,63 @@ import WinSDK
     }
 
     #if !os(Windows)
+    func testServerCanRestartOnItsStaleSocket() async throws {
+        let path = root.appendingPathComponent("stale.sock")
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: path.path.utf8) }
+        #if os(Linux)
+        let fd = socket(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0)
+        let bindSocket = Glibc.bind
+        #else
+        address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        let bindSocket = Darwin.bind
+        #endif
+        XCTAssertGreaterThanOrEqual(fd, 0)
+        let bound = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bindSocket(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+        }
+        close(fd)
+        XCTAssertEqual(bound, 0)
+
+        let control = ServerControl(hub: hub, socket: path)
+        try control.start()
+        defer { control.stop() }
+        let invitation = try await invite("Ada", socket: path)
+        XCTAssertFalse(invitation.isEmpty)
+    }
+
+    func testControlSocketCannotReplaceAnExistingFile() throws {
+        let path = root.appendingPathComponent("existing")
+        let contents = Data("keep this file".utf8)
+        try contents.write(to: path)
+        let control = ServerControl(hub: hub, socket: path)
+        XCTAssertThrowsError(try control.start())
+        control.stop()
+        XCTAssertEqual(try Data(contentsOf: path), contents)
+    }
+
+    func testStoppingASecondControlLeavesTheRunningServerReachable() async throws {
+        let socket = root.appendingPathComponent("noodled.sock")
+        let second = ServerControl(hub: hub, socket: socket)
+        XCTAssertThrowsError(try second.start())
+        second.stop()
+        let invitation = try await invite("Ada")
+        XCTAssertFalse(invitation.isEmpty)
+    }
+
+    func testStoppingAfterTheSocketWasReplacedPreservesItsReplacement() throws {
+        let path = root.appendingPathComponent("other.sock")
+        let control = ServerControl(hub: hub, socket: path)
+        try control.start()
+        try FileManager.default.removeItem(at: path)
+        let contents = Data("replacement".utf8)
+        try contents.write(to: path)
+        control.stop()
+        XCTAssertEqual(try Data(contentsOf: path), contents)
+    }
+
     /// Whoever can reach the socket, only noodled's own account and root are answered, as ncomputerd answers only
     /// those it serves: where the socket is no longer decides who may ask.
     func testOnlyTheServersOwnAccountAndRootAreAnswered() {
@@ -59,8 +120,69 @@ import WinSDK
         let invitation = try LinkInvitation(text: try await invite("Ada"))
         XCTAssertEqual(invitation.userName, "Ada")
         XCTAssertEqual(invitation.hubName, "Test Server")
-        XCTAssertEqual(invitation.hubKey, hub.link.key)
+        XCTAssertEqual(invitation.hubKey, try hub.link.key)
         XCTAssertTrue(invitation.endpoints.isEmpty, "No addresses before the listener starts")
+    }
+
+    func testInviteCommandOnlyCreatesAPictureForAKnownPerson() async throws {
+        let picture = root.appendingPathComponent("person.png")
+        let socket = root.appendingPathComponent("noodled.sock")
+        func issue(to person: String) async -> Int32 {
+            await Task.detached {
+                ServerInviteCommand.run([person, "--png", picture.path], socket: socket, command: "noodlectl user")
+            }.value
+        }
+        let missing = await issue(to: "Nobody")
+        XCTAssertNotEqual(missing, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: picture.path))
+        let issued = await issue(to: "Ada")
+        XCTAssertEqual(issued, 0)
+        XCTAssertTrue(try Data(contentsOf: picture).starts(with: [137, 80, 78, 71, 13, 10, 26, 10]))
+    }
+
+    func testInviteCommandWritesTheAdvertisedPictureAndReportsOutputErrors() async throws {
+        let config = root.appendingPathComponent("config.yaml")
+        try Data("data: \(root.path)\nsocket: \(root.path)/noodled.sock\n".utf8).write(to: config)
+        #if os(macOS)
+        let tool = Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appendingPathComponent("noodlectl")
+        #elseif os(Windows)
+        let tool = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent().appendingPathComponent("noodlectl.exe")
+        #else
+        let tool = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent().appendingPathComponent("noodlectl")
+        #endif
+        func inviteCommand(_ options: [String]) async throws -> (Int32, Data, Data) {
+            try await Task.detached {
+                let process = Process(), output = Pipe(), errors = Pipe()
+                process.executableURL = tool
+                process.arguments = ["--config", config.path, "--json", "user", "invite", "Ada", "--png"] + options
+                process.standardOutput = output
+                process.standardError = errors
+                try process.run()
+                process.waitUntilExit()
+                return (process.terminationStatus, output.fileHandleForReading.readDataToEndOfFile(),
+                        errors.fileHandleForReading.readDataToEndOfFile())
+            }.value
+        }
+        let picture = root.appendingPathComponent("invite.png")
+        let (status, data, errors) = try await inviteCommand([picture.path])
+        XCTAssertEqual(status, 0, String(decoding: errors, as: UTF8.self))
+        let document = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let link = try XCTUnwrap(document["link"] as? String)
+        XCTAssertEqual(try LinkInvitation(text: link).userName, "Ada")
+        XCTAssertEqual(document["picture"] as? String, picture.path)
+        XCTAssertEqual(try Data(contentsOf: picture), try InvitationCode(link: link).png())
+        #if !os(Windows)
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: picture.path)[.posixPermissions] as? Int, 0o600)
+        #endif
+        for (options, expectedStatus, code) in [([], Int32(64), "invalid"), ([root.path], 1, "refused")] {
+            let (status, output, error) = try await inviteCommand(options)
+            XCTAssertEqual(status, expectedStatus)
+            XCTAssertTrue(output.isEmpty)
+            // The Swift runtime can write startup diagnostics to stderr before noodlectl runs.
+            let start = try XCTUnwrap(error.firstIndex(of: UInt8(ascii: "{")), String(decoding: error, as: UTF8.self))
+            let failure = try XCTUnwrap(JSONSerialization.jsonObject(with: error[start...]) as? [String: Any])
+            XCTAssertEqual(failure["code"] as? String, code)
+        }
     }
 
     func testOnlyTheServersOwnAccountCanAsk() throws {
@@ -299,9 +421,10 @@ import WinSDK
         XCTAssertEqual(refused, 1, "Nothing is deleted without a yes")
     }
 
-    /// noodlectl bot import takes a bot packed on a Mac, under its own ID, for the person named: on its own login and
-    /// model when their plan lends them, or on one given when it does not. A bundle whose bot is there already is refused.
-    func testTheAdminImportsABotPackedOnAMac() async throws {
+    /// noodlectl import takes bots and groups exported on a Mac, under their own IDs, for the person named: on their own
+    /// login and model when their plan lends them, or on one given when it does not. An export whose bot is there
+    /// already is refused. noodlectl export packs them again, with their group, and archives them on the server.
+    func testTheAdminImportsAndExportsBotsAndGroups() async throws {
         let configuration = try ServerConfiguration(yaml: """
         name: Test Server
         data: \(root.appendingPathComponent("Imports").path)
@@ -321,7 +444,7 @@ import WinSDK
         func run(_ words: [String]) async -> (code: Int32, said: String) {
             await Task.detached {
                 var said: [String] = []
-                let code = ServerBotCommand.run(words, socket: socket, confirm: { _ in false },
+                let code = ServerTransferCommand.run(words, socket: socket, confirm: { _ in false },
                                                 say: { said.append($0) }, complain: { said.append($0) })
                 return (code, said.joined(separator: "\n"))
             }.value
@@ -329,23 +452,40 @@ import WinSDK
         let mac = WorkspaceRepository(rootURL: root.appendingPathComponent("Mac"))
         try mac.prepare()
         let diego = try mac.createAgent(named: "Diego", harnessIdentifier: "claude-code", modelIdentifier: "opus").agent
-        let bundle = try mac.exportBot(diego.id, into: root.appendingPathComponent("Bundles"))
+        let theo = try mac.createAgent(named: "Theo", harnessIdentifier: "claude-code", modelIdentifier: "opus").agent
+        let group = try mac.createGroup(named: "CBK Dev", participantIDs: [diego.id, theo.id], existingAgents: mac.loadAgents())
+        let bundle = try mac.export(bots: [], groups: [group.id], into: root.appendingPathComponent("Bundles"))
 
         var result = await run(["import", bundle.path, "--person", "Ada"])
         XCTAssertEqual(result.code, 1, result.said)
-        XCTAssertTrue(result.said.hasPrefix("Ada's plan does not lend the harness Diego runs on"), result.said)
-        XCTAssertFalse(try hub.repository.loadAgents().contains { $0.id == diego.id }, "Nothing is left of a refused import")
+        XCTAssertTrue(result.said.hasPrefix("Ada's plan does not lend the harness"), result.said)
+        XCTAssertFalse(try hub.repository.loadAgents().contains { [diego.id, theo.id].contains($0.id) }, "Nothing is left of a refused import")
+        XCTAssertFalse(try hub.repository.loadConversations().contains { $0.id == group.id })
 
         result = await run(["import", bundle.path, "--person", "Ada", "--harness", "codex"])
         XCTAssertEqual(result.code, 0, result.said)
-        XCTAssertEqual(result.said, "Imported Diego for Ada, on codex.")
+        XCTAssertTrue(result.said.hasSuffix(", with the group CBK Dev for Ada, on codex."), result.said)
         let imported = try XCTUnwrap(hub.repository.loadAgents().first { $0.id == diego.id })
         XCTAssertEqual(imported.harnessIdentifier, "codex")
         XCTAssertEqual(hub.access.owner(ofBot: diego.id), ada.id)
-        XCTAssertEqual(hub.access.log?.entries.last?.what, "Imported Ada's bot Diego")
+        XCTAssertEqual(hub.access.owner(ofBot: theo.id), ada.id)
+        XCTAssertEqual(Set(try XCTUnwrap(hub.repository.loadConversations().first { $0.id == group.id }).participantIDs), [diego.id, theo.id])
 
         result = await run(["import", bundle.path, "--person", "Ada", "--harness", "codex"])
-        XCTAssertEqual(result.said, "Diego is here already. Delete it here first to import it again.")
+        XCTAssertTrue(result.said.hasSuffix(" is here already. Delete it here first to import this."), result.said)
+
+        result = await run(["export", root.appendingPathComponent("Out").path, "--person", "Ada"])
+        XCTAssertEqual(result.code, 1, "Nothing is exported without a yes")
+        result = await run(["export", root.appendingPathComponent("Out").path, "--person", "Ada", "--yes"])
+        XCTAssertEqual(result.code, 0, result.said)
+        XCTAssertTrue(result.said.contains(", with the group CBK Dev to "), result.said)
+        XCTAssertTrue(hub.repository.isMovedOut(diego.id))
+        let again = WorkspaceRepository(rootURL: root.appendingPathComponent("Again"))
+        try again.prepare()
+        // By path: on Windows, Foundation lists a folder named without a drive, as root is, as empty by URL.
+        let packed = try XCTUnwrap(FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("Out").path).first)
+        let out = root.appendingPathComponent("Out").appendingPathComponent(packed)
+        XCTAssertEqual(Set(try again.importExport(from: out).bots.map(\.id)), [diego.id, theo.id])
     }
 
     /// noodlectl bot create makes a bot for someone, bot edit changes it, as its owner would in the apps, and bot

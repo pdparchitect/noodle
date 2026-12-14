@@ -74,18 +74,18 @@ public struct HarnessHostInspection {
     }
 }
 
-/// A bot running on another profile or harness from Settings because its own login ran out of usage.
-/// It uses the selected login, and goes back at an idle point after `returnAfter`.
+/// A bot temporarily using another login after a quota limit or sign-in failure.
 public struct HarnessFallback: Equatable, Sendable {
-    public let primary: HarnessProvider
+    let savedLogin: HarnessFallbackTarget
+    public var primary: HarnessProvider { savedLogin.provider }
     public var current: HarnessProvider
     public var profile: UUID?
-    var unavailable: Set<HarnessFallbackTarget> = []
-    public let returnAfter: Date
+    var refusedUntil: [HarnessFallbackTarget: Date]
+    public fileprivate(set) var returnAfter: Date
     /// How many times in a row the bot's own harness ran out again soon after it came back.
     let flaps: Int
     /// The bot's own login, keyed like SubscriptionUsageStore.
-    let primaryKey: String
+    @MainActor var primaryKey: String { SubscriptionUsageStore.key(primary, profile: savedLogin.profile) }
 }
 
 /// A confirmation is valid only for this bot configuration, runtime, and failure.
@@ -233,7 +233,9 @@ public final class AgentRuntimeCoordinator {
     public private(set) var heldAgents: [UUID: String] = [:] {
         didSet {
             for (id, reason) in heldAgents where oldValue[id] != reason { hold(id) }
-            for id in oldValue.keys where heldAgents[id] == nil && processes[id] == nil { snapshots[id] = nil }
+            for id in oldValue.keys where heldAgents[id] == nil && processes[id] == nil && !blockedRestarts.contains(id) {
+                snapshots[id] = nil
+            }
         }
     }
 
@@ -255,15 +257,25 @@ public final class AgentRuntimeCoordinator {
     private func hold(_ id: UUID) {
         guard let reason = heldAgents[id], !remoteAgentIDs.contains(id), !archivedAgentIDs.contains(id) else { return }
         if let process = processes[id] {
+            messageDelivery.cancel(for: id)
             guard process.snapshot.phase != .working else { return }
-            runtimeIDs[id] = nil
-            cancelSupervision(for: id)
-            processes[id] = nil
-            if process.hasInterruptedWork { recoveryPending.insert(id) }
-            // At once, before the process could take the next message waiting for it.
-            process.stop { _ in }
+            stopForPolicy(process)
         }
-        snapshots[id] = AgentRuntimeSnapshot(agentID: id, phase: .offline, detail: reason)
+        if !blockedRestarts.contains(id) { snapshots[id] = AgentRuntimeSnapshot(agentID: id, phase: .offline, detail: reason) }
+    }
+
+    /// A hold or policy change may end before the old process confirms its stop.
+    private func stopForPolicy(_ process: any AgentRuntimeProcess) {
+        let id = process.configuration.id
+        runtimeIDs[id] = nil
+        cancelSupervision(for: id)
+        if process.hasInterruptedWork { recoveryPending.insert(id) }
+        stopProcess(id) { [weak self] stopped in
+            guard !stopped, let self, self.unconfirmedStops[id] === process, !self.changingAccess.contains(id),
+                  !self.isStoppingAll, self.snapshots[id] != nil else { return }
+            self.blockedRestarts.insert(id)
+            self.snapshots[id] = .init(agentID: id, phase: .failed, detail: "The previous runtime could not be stopped. Use Kick to retry.")
+        }
     }
     /// Receives what each model call cost. Nothing is kept here.
     @ObservationIgnored public var onUsage: (@MainActor (UsageSample) -> Void)?
@@ -311,7 +323,8 @@ public final class AgentRuntimeCoordinator {
     @ObservationIgnored public var checkSignIn: (@MainActor (AgentRecord) async -> Bool?)?
     /// The app's harness logins; the model lists come from the default ones, which bots without a profile use.
     @ObservationIgnored public var harnessProfiles: HarnessProfileStore?
-    @ObservationIgnored private var signInChecks: Set<UUID> = []
+    /// Bot ID to the runtime whose login is being checked. A replaced runtime may still be waiting for its reply.
+    @ObservationIgnored private var signInChecks: [UUID: UUID] = [:]
     @ObservationIgnored private var nextSignInCheck: [UUID: Date] = [:]
     /// Restarts since the bot was last seen signed out or finished a turn.
     @ObservationIgnored private var signInRetries: [UUID: Int] = [:]
@@ -328,7 +341,7 @@ public final class AgentRuntimeCoordinator {
     }
     private var pendingRestarts: [UUID: PendingRestart] = [:]
     private var blockedRestarts: Set<UUID> = []
-    private var failedStops: [UUID: any AgentRuntimeProcess] = [:]
+    private var unconfirmedStops: [UUID: any AgentRuntimeProcess] = [:]
     private var restartAttempts: [UUID: Int] = [:]
     // Startup success alone does not reset this budget: a turn must finish,
     // or the user must explicitly retry.
@@ -352,6 +365,8 @@ public final class AgentRuntimeCoordinator {
     @ObservationIgnored private var heartbeatScheduler: AgentHeartbeatScheduler
     /// Each bot's soonest scheduled wake, read from its package when it starts or Messenger changes it.
     @ObservationIgnored private var wakeDates: [UUID: Date] = [:]
+    /// A failed startup read still needs to recover notes the previous process left unread.
+    @ObservationIgnored private var unreadWakeChecks: Set<UUID> = []
     /// Wakes taken from storage whose turn could not start, because the bot became busy meanwhile.
     @ObservationIgnored private var owedWakes: Set<UUID> = []
     /// Wake storage is read and written off the main thread, one change per bot at a time.
@@ -600,7 +615,6 @@ public final class AgentRuntimeCoordinator {
             saveBotSettings(agent.id, repository: repository)
         }
         runtimeIDs[agent.id] = nil
-        let old = processes.removeValue(forKey: agent.id)
         snapshots[agent.id] = .init(agentID: agent.id, phase: .starting, detail: "Changing agent access…")
         let finish: (Bool) -> Void = { [weak self] stopped in
             guard let self else { return }
@@ -610,7 +624,6 @@ public final class AgentRuntimeCoordinator {
             let pending = self.pendingRestarts.removeValue(forKey: agent.id)
             guard stopped else {
                 if pending?.resetThread == true { self.pendingRestarts[agent.id] = pending }
-                self.failedStops[agent.id] = old
                 self.blockedRestarts.insert(agent.id)
                 self.snapshots[agent.id] = .init(agentID: agent.id, phase: .failed, detail: "Could not confirm that the old runtime stopped. Use Kick to retry.")
                 return
@@ -623,7 +636,7 @@ public final class AgentRuntimeCoordinator {
                 self.start(agent: agent, repository: repository)
             }
         }
-        if let old { old.stop(completion: finish) } else { finish(true) }
+        stopProcess(agent.id, completion: finish)
     }
 
     public func configureHeartbeats(enabled: Bool? = nil, intervalMinutes: Int? = nil) {
@@ -799,8 +812,26 @@ public final class AgentRuntimeCoordinator {
     }
 
     public func refreshWakes(for agentID: UUID, repository: WorkspaceRepository) {
-        changeWakes(of: agentID) { _ in
-            await Task.detached { repository.nextWakeDate(agentID: agentID) }.value
+        changeWakes(of: agentID) { coordinator in
+            let schedule = await Task.detached { try? repository.readWakeSchedule(agentID: agentID) }.value
+            guard !Task.isCancelled else { return nil }
+            guard let schedule else { return coordinator.now().addingTimeInterval(60) }
+            if coordinator.unreadWakeChecks.remove(agentID) != nil, schedule.hasUnread {
+                coordinator.owedWakes.insert(agentID)
+            }
+            return schedule.next
+        }
+    }
+
+    /// Refresh the tool index and tell a resumed session which generated instructions to reread.
+    public func observeToolSkills(of broker: ToolBridgeBroker, repository: WorkspaceRepository,
+                                  agent: @escaping @MainActor @Sendable (UUID) -> AgentRecord?) {
+        broker.onSkillsChanged = { [weak self] id, names in
+            Task { @MainActor in
+                guard let self, let bot = agent(id) else { return }
+                _ = try? repository.synchronizeAgentWorkspace(bot)
+                self.wake(id, note: AgentWake.toolSkillsUpdatedNote(names), repository: repository)
+            }
         }
     }
 
@@ -808,11 +839,14 @@ public final class AgentRuntimeCoordinator {
     public func wake(_ agentID: UUID, note: String, repository: WorkspaceRepository) {
         let date = now()
         changeWakes(of: agentID) { coordinator in
-            let (delivered, next) = await Task.detached {
-                ((try? repository.deliverWake(agentID: agentID, note: note, at: date)) != nil, repository.nextWakeDate(agentID: agentID))
+            let (delivered, schedule) = await Task.detached {
+                ((try? repository.deliverWake(agentID: agentID, note: note, at: date)) != nil,
+                 try? repository.readWakeSchedule(agentID: agentID))
             }.value
             if delivered { coordinator.owedWakes.insert(agentID) }
-            return next
+            // If the schedule could not be read, keep the deadline (or retry) already armed for this bot.
+            guard let schedule else { return coordinator.wakeDates[agentID] }
+            return schedule.next
         }
     }
 
@@ -824,25 +858,32 @@ public final class AgentRuntimeCoordinator {
     /// Wakes a bot whose scheduled wake is due once it can take a turn; a busy bot keeps it.
     /// Checking only reads dates held in memory, so it can run every second.
     public func checkWakes(repository: WorkspaceRepository) {
-        for id in owedWakes {
-            guard let process = processes[id], process.canReceiveHeartbeat else { continue }
-            owedWakes.remove(id)
-            process.wake()
-        }
         let date = now()
         for (id, due) in wakeDates where due <= date {
             guard let process = processes[id], process.canReceiveHeartbeat else { continue }
             wakeDates[id] = nil
+            if unreadWakeChecks.contains(id) {
+                refreshWakes(for: id, repository: repository)
+                continue
+            }
+            // The bot reads all due notes together, including any left unread before it restarted.
+            let alreadyOwed = owedWakes.remove(id) != nil
             changeWakes(of: id) { coordinator in
                 let (fired, next) = await Task.detached {
-                    ((try? repository.takeDueWakes(agentID: id, at: date)) == true, repository.nextWakeDate(agentID: id))
+                    // A failed read or write leaves the wake pending. Retry without polling disk every tick.
+                    (try? repository.takeDueWakesAndNextDate(agentID: id, at: date)) ?? (false, date.addingTimeInterval(60))
                 }.value
-                if fired {
+                if fired || alreadyOwed {
                     if let process = coordinator.processes[id], process.canReceiveHeartbeat { process.wake() }
                     else { coordinator.owedWakes.insert(id) }
                 }
                 return next
             }
+        }
+        for id in owedWakes {
+            guard let process = processes[id], process.canReceiveHeartbeat else { continue }
+            owedWakes.remove(id)
+            process.wake()
         }
     }
 
@@ -991,19 +1032,19 @@ public final class AgentRuntimeCoordinator {
     public func refresh(agents: [AgentRecord], repository: WorkspaceRepository? = nil) {
         installations = discoveredInstallations()
         let liveIDs = Set(agents.map(\.id))
+        heldForLead = heldForLead.filter { liveIDs.contains($0.key) }
         activity.retain(liveIDs)
         usageMeters = usageMeters.filter { liveIDs.contains($0.key) }
         let trackedIDs = Set(processes.keys).union(restartTasks.keys).union(stabilityTasks.keys)
             .union(changingAccess).union(recoveryPending).union(blockedRecoveries).union(blockedRestarts)
         for id in trackedIDs where !liveIDs.contains(id) {
             runtimeIDs[id] = nil
-            processes.removeValue(forKey: id)?.stop { _ in }
-            failedStops.removeValue(forKey: id)?.stop { _ in }
+            transitionIDs[id] = nil
+            stopProcess(id)
             blockedRestarts.remove(id)
             cancelSupervision(for: id)
             connectionRecoveryAttempts[id] = nil
             changingAccess.remove(id)
-            transitionIDs[id] = nil
             pendingRestarts[id] = nil
             recoveryPending.remove(id)
             blockedRecoveries.remove(id)
@@ -1019,17 +1060,9 @@ public final class AgentRuntimeCoordinator {
 
         harnessFallbacks = harnessFallbacks.filter { liveIDs.contains($0.key) }
         fallbackReturns = fallbackReturns.filter { liveIDs.contains($0.key) }
+        var changedSelections = Set<UUID>()
         for agent in agents {
-            // Editing the saved harness or profile replaces the temporary fallback choice.
-            if let fallback = harnessFallbacks[agent.id] {
-                let profileChanged = repository.map {
-                    let target = HarnessFallbackTarget(provider: fallback.primary, profile: try? $0.loadAgentHarnessProfile(agent))
-                    return SubscriptionUsageStore.key(fallback.primary, profile: target.profile) != fallback.primaryKey
-                } ?? false
-                if agent.harnessIdentifier != fallback.primary.rawValue || profileChanged {
-                    harnessFallbacks[agent.id] = nil
-                }
-            }
+            if discardFallbackAfterEdit(agent, repository: repository) { changedSelections.insert(agent.id) }
             // Archived bots never run, so they have nothing to report until unarchived.
             if archivedAgentIDs.contains(agent.id) || agent.archivedAt != nil { snapshots[agent.id] = nil; continue }
             if blockedRestarts.contains(agent.id) { continue }
@@ -1061,7 +1094,7 @@ public final class AgentRuntimeCoordinator {
         snapshots = snapshots.filter { liveIDs.contains($0.key) }
 
         if let repository {
-            for agent in agents where processes[agent.id]?.runs(runningAgent(agent)) != true
+            for agent in agents where (changedSelections.contains(agent.id) || processes[agent.id]?.runs(runningAgent(agent)) != true)
                 && !blockedRestarts.contains(agent.id)
                 && !(blockedRecoveries.contains(agent.id) && connectionRecoveryAttempts[agent.id] != nil) {
                 restart(agent: agent, repository: repository)
@@ -1166,12 +1199,17 @@ public final class AgentRuntimeCoordinator {
     }
 
     public func start(agent configured: AgentRecord, repository: WorkspaceRepository) {
+        guard !isStoppingAll else { return }
         let agent = runningAgent(configured)
         loadBotSettings(agent.id, repository: repository)
         // Whoever lets a held bot go starts it with its unread messages.
         if heldAgents[agent.id] != nil { quietStarts.remove(agent.id); hold(agent.id); return }
         guard !neverStarts(agent.id), processes[agent.id] == nil, !changingAccess.contains(agent.id), !blockedRestarts.contains(agent.id),
               !blockedRecoveries.contains(agent.id), !cleaningAgents.contains(agent.id) else { return }
+        if unconfirmedStops[agent.id] != nil {
+            restart(agent: configured, repository: repository, sessionRecovery: nil)
+            return
+        }
         if HarnessProvider(rawValue: agent.harnessIdentifier ?? "")?.supportsRestrictedAccess == false,
            !accessConfiguration.isExtended(for: agent) {
             snapshots[agent.id] = .init(agentID: agent.id, phase: .failed,
@@ -1184,6 +1222,7 @@ public final class AgentRuntimeCoordinator {
                 detail: "Could not prepare the bot's workspace. Check its managed skill directories before retrying.")
             return
         }
+        unreadWakeChecks.insert(agent.id)
         refreshWakes(for: agent.id, repository: repository)
         guard let installation = installation(for: agent),
               let executablePath = installation.executablePath else {
@@ -1221,7 +1260,7 @@ public final class AgentRuntimeCoordinator {
                 self.recordHeartbeat(for: agent.id)
             },
             onUnexpectedTermination: { [weak self] terminated, detail, needsRecovery in
-                self?.runtimeTerminated(terminated, agent: agent, repository: repository,
+                self?.runtimeTerminated(terminated, agent: configured, repository: repository,
                     detail: detail, needsRecovery: needsRecovery)
             },
             onActivity: { [weak self] message in
@@ -1382,10 +1421,16 @@ public final class AgentRuntimeCoordinator {
     /// `profile` is nil for the harness's Default login.
     public func retryAfterSignIn(provider: HarnessProvider, profile: UUID?, agents: [AgentRecord], repository: WorkspaceRepository) {
         guard !isStoppingAll else { return }
-        for agent in agents where snapshot(for: agent.id).phase == .failed && snapshot(for: agent.id).failure == .authenticationRequired {
-            guard !changingAccess.contains(agent.id),
+        let target = HarnessFallbackTarget(provider: provider, profile: profile)
+        for agent in agents {
+            if var fallback = harnessFallbacks[agent.id], fallback.refusedUntil.removeValue(forKey: target) != nil {
+                if target == fallback.savedLogin { fallback.returnAfter = now() }
+                harnessFallbacks[agent.id] = fallback
+            }
+            guard snapshot(for: agent.id).phase == .failed, snapshot(for: agent.id).failure == .authenticationRequired,
+                  !changingAccess.contains(agent.id),
                   runningAgent(agent).harnessIdentifier == provider.rawValue,
-                  runningProfile(for: agent, repository: repository) == profile else { continue }
+                  runningProfile(for: agent, repository: repository) == target.profile else { continue }
             forgetSignInRetries(agent.id)
             RestrictedHarnessStorage.forgetRefusedLogin(provider: provider, workspace: repository.directory(for: agent))
             restart(agent: agent, repository: repository, sessionRecovery: sessionRecovery(.retry, for: agent))
@@ -1429,6 +1474,7 @@ public final class AgentRuntimeCoordinator {
         repository: WorkspaceRepository,
         resetThread: Bool = false
     ) {
+        discardFallbackAfterEdit(agent, repository: repository)
         connectionRecoveryAttempts[agent.id] = nil
         if queueRestartIfStopping(agent, resetThread: resetThread) { return }
         restart(agent: agent, repository: repository, resetThread: resetThread, sessionRecovery: nil)
@@ -1474,7 +1520,7 @@ public final class AgentRuntimeCoordinator {
         let lifecycle = lifecycleID
         let recoveryHarness = runningAgent(agent).harnessIdentifier
         runtimeIDs[agent.id] = nil
-        let old = processes.removeValue(forKey: agent.id) ?? failedStops[agent.id]
+        let old = processes[agent.id] ?? unconfirmedStops[agent.id]
         // A stopped turn is over: the bot does not resume it.
         if discardTurn { recoveryPending.remove(agent.id) }
         else if !resetThread, old?.hasInterruptedWork == true { recoveryPending.insert(agent.id) }
@@ -1487,7 +1533,6 @@ public final class AgentRuntimeCoordinator {
             let agent = pending?.agent ?? agent
             let resetThread = resetThread || pending?.resetThread == true
             if stopped {
-                self.failedStops[agent.id] = nil
                 self.blockedRestarts.remove(agent.id)
                 if pending != nil { self.blockedRecoveries.remove(agent.id) }
                 // Only once the harness is gone, so it cannot mark the turn unfinished again.
@@ -1546,16 +1591,17 @@ public final class AgentRuntimeCoordinator {
                 if resetThread {
                     self.pendingRestarts[agent.id] = PendingRestart(agent: agent, resetThread: true)
                 }
-                self.failedStops[agent.id] = old
                 self.blockedRestarts.insert(agent.id)
                 self.snapshots[agent.id] = .init(agentID: agent.id, phase: .failed, detail: "The previous runtime could not be stopped. Use Kick to retry.")
             }
         }
-        if let old { old.stop(completion: finish) } else { finish(true) }
+        stopProcess(agent.id, completion: finish)
     }
 
     public func notify(_ agents: [AgentRecord], repository: WorkspaceRepository, interrupting: Set<UUID> = []) {
-        for agent in agents {
+        guard !isStoppingAll else { return }
+        for agent in agents where !neverStarts(agent.id) {
+            heldForLead[agent.id] = nil
             quietStarts.remove(agent.id)
             recordActivity(for: agent.id)
             recordInteraction(for: agent.id)
@@ -1572,14 +1618,15 @@ public final class AgentRuntimeCoordinator {
     /// message names at once, the others after `GroupLead.headStart`.
     public func notify(_ agents: [AgentRecord], in conversation: BotConversation, body: String,
                        repository: WorkspaceRepository, interrupt: Bool = false) {
+        guard !isStoppingAll else { return }
         let order = GroupLead.wakeOrder(agents, in: conversation, body: body)
         let targets = interrupt ? GroupLead.interruptionTargets(agents, in: conversation, body: body) : []
         notify(order.now, repository: repository, interrupting: targets)
         guard !order.later.isEmpty else { return }
         let hold = UUID()
         for agent in order.later { heldForLead[agent.id] = hold }
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(for: GroupLead.headStart)
+        Task { @MainActor [weak self, sleep] in
+            do { try await sleep(GroupLead.headStart) } catch { return }
             guard let self else { return }
             // A newer message holds them again, and wakes them itself.
             let released = order.later.filter { self.heldForLead[$0.id] == hold }
@@ -1617,8 +1664,7 @@ public final class AgentRuntimeCoordinator {
         pendingRestarts[agentID] = nil
         // Its agent.json goes with it.
         if revokeAccess { accessConfiguration.remove(agentID) }
-        processes.removeValue(forKey: agentID)?.stop { _ in }
-        failedStops.removeValue(forKey: agentID)?.stop { _ in }
+        stopProcess(agentID)
         blockedRestarts.remove(agentID)
         snapshots.removeValue(forKey: agentID)
         harnessFallbacks.removeValue(forKey: agentID)
@@ -1630,8 +1676,20 @@ public final class AgentRuntimeCoordinator {
         lastActiveDates.removeValue(forKey: agentID)
         saveLastActiveDates()
         wakeDates.removeValue(forKey: agentID)
+        unreadWakeChecks.remove(agentID)
         owedWakes.remove(agentID)
         wakeTasks.removeValue(forKey: agentID)?.cancel()
+    }
+
+    /// Retain the child across releases, edits and host shutdown until its harness confirms exit.
+    /// The harness coalesces concurrent stop requests and lets all waiters know the result.
+    private func stopProcess(_ id: UUID, completion: @escaping (Bool) -> Void = { _ in }) {
+        guard let process = processes.removeValue(forKey: id) ?? unconfirmedStops[id] else { completion(true); return }
+        unconfirmedStops[id] = process
+        process.stop { [weak self] stopped in
+            if stopped, self?.unconfirmedStops[id] === process { self?.unconfirmedStops[id] = nil }
+            completion(stopped)
+        }
     }
 
     public func stopAll() {
@@ -1640,6 +1698,7 @@ public final class AgentRuntimeCoordinator {
         fxProfileTasks.values.forEach { $0.cancel() }
         hostCapabilityTasks.values.forEach { $0.cancel() }
         isStoppingAll = true
+        heldForLead.removeAll()
         lifecycleID = UUID()
         runtimeIDs.removeAll()
         changingAccess = []
@@ -1655,15 +1714,9 @@ public final class AgentRuntimeCoordinator {
         connectionRecoveryAttempts.removeAll()
         recoveryPending.removeAll()
         blockedRecoveries.removeAll()
-        processes.values.forEach { $0.stop { _ in } }
-        processes.removeAll()
-        for (id, process) in failedStops {
-            process.stop { [weak self] stopped in
-                guard let self, stopped, self.failedStops[id] === process else { return }
-                self.failedStops[id] = nil
-                self.blockedRestarts.remove(id)
-            }
-        }
+        // A subsequent start retries a failed stop before launching another process.
+        blockedRestarts.removeAll()
+        for id in Set(processes.keys).union(unconfirmedStops.keys) { stopProcess(id) }
         snapshots = snapshots.mapValues {
             AgentRuntimeSnapshot(agentID: $0.agentID, phase: .offline, detail: "Stopped")
         }
@@ -1672,7 +1725,9 @@ public final class AgentRuntimeCoordinator {
     public func reconcile(agents: [AgentRecord], repository: WorkspaceRepository, immediately: Bool = false) {
         guard !isStoppingAll else { return }
         applyOrganisationPolicy(agents: agents, repository: repository)
-        for agent in agents where installation(for: runningAgent(agent)) != nil && !neverStarts(agent.id) {
+        for agent in agents where !neverStarts(agent.id) {
+            if returnFromFallbackIfReady(agent, repository: repository) { continue }
+            guard installation(for: runningAgent(agent)) != nil else { continue }
             // A bot waiting on the person for a reported failure keeps it until Kick; restarting
             // cannot answer a safety stop. A sign-in or usage coming back restarts it by itself.
             if let process = processes[agent.id], process.snapshot.phase == .failed, let failure = process.snapshot.failure {
@@ -1707,7 +1762,6 @@ public final class AgentRuntimeCoordinator {
             scheduleRestart(agent: agent, repository: repository, detail: "Runtime connection was lost", immediately: immediately)
         }
         checkSessionRollovers(agents: agents, repository: repository)
-        checkFallbackReturns(agents: agents, repository: repository)
     }
 
     /// Stops what the organisation's policy no longer allows, keeping everything for when it does again: a bot
@@ -1732,16 +1786,29 @@ public final class AgentRuntimeCoordinator {
             if let fallback = harnessFallbacks[agent.id], !allowed.contains(fallback.current) { harnessFallbacks[agent.id] = nil }
             guard let process = processes[agent.id], !changingAccess.contains(agent.id) else { continue }
             if let provider = HarnessProvider(rawValue: process.configuration.harnessIdentifier ?? ""), !allowed.contains(provider) {
-                runtimeIDs[agent.id] = nil
-                cancelSupervision(for: agent.id)
-                processes[agent.id] = nil
-                if process.hasInterruptedWork { recoveryPending.insert(agent.id) }
-                process.stop { _ in }
-                snapshots[agent.id] = .init(agentID: agent.id, phase: .failed, detail: unstartableDetail(runningAgent(agent)))
+                stopForPolicy(process)
+                if !blockedRestarts.contains(agent.id) {
+                    snapshots[agent.id] = .init(agentID: agent.id, phase: .failed, detail: unstartableDetail(runningAgent(agent)))
+                }
             } else if accessChanged, accessConfiguration.isGranted(for: process.configuration) {
                 restart(agent: agent, repository: repository, sessionRecovery: nil)
             }
         }
+    }
+
+    /// Editing the saved login supersedes the fallback, even when both use the same harness.
+    @discardableResult
+    private func discardFallbackAfterEdit(_ agent: AgentRecord, repository: WorkspaceRepository?) -> Bool {
+        guard let fallback = harnessFallbacks[agent.id] else { return false }
+        if agent.harnessIdentifier == fallback.primary.rawValue {
+            guard let repository else { return false }
+            do {
+                let profile = try repository.loadAgentHarnessProfile(agent)
+                guard HarnessFallbackTarget(provider: fallback.primary, profile: profile) != fallback.savedLogin else { return false }
+            } catch { return false }
+        }
+        harnessFallbacks[agent.id] = nil
+        return true
     }
 
     /// A profile switch keeps the bot's model and effort; a harness switch uses the new defaults.
@@ -1772,23 +1839,25 @@ public final class AgentRuntimeCoordinator {
             let reset = (snapshot.usageResetsAt ?? reportedReset(currentKey, at: date)).flatMap { $0 > date ? $0 : nil }
             usageExhaustedUntil[currentKey] = reset ?? date.addingTimeInterval(Self.unknownUsageReset)
         }
-        var unavailable = harnessFallbacks[agent.id]?.unavailable ?? []
-        // Sign-in refusals stay skipped for this fallback cycle; usage limits expire by account.
-        if failure == .authenticationRequired { unavailable.insert(current) }
-        guard let next = nextFallback(after: current, primary: primaryTarget, unavailable: unavailable,
+        var refusedUntil = harnessFallbacks[agent.id]?.refusedUntil ?? [:]
+        if failure == .authenticationRequired {
+            let hostDeadline = snapshot.signInRefusedUntil ?? refusedLogin(of: agent, repository: repository)
+            refusedUntil[current] = max(hostDeadline ?? date, date.addingTimeInterval(Self.fallbackCooldown))
+            if harnessFallbacks[agent.id] != nil { harnessFallbacks[agent.id]?.refusedUntil = refusedUntil }
+        }
+        guard let next = nextFallback(after: current, primary: primaryTarget, refusedUntil: refusedUntil,
                                       agent: agent, repository: repository, at: date) else { return false }
         if var fallback = harnessFallbacks[agent.id] {
             fallback.current = next.provider
             fallback.profile = next.profile
-            fallback.unavailable = unavailable
             harnessFallbacks[agent.id] = fallback
         } else {
             // Increase the stay away after a quick repeat failure to avoid flapping between logins.
             let flaps = fallbackReturns[agent.id].map { date.timeIntervalSince($0.date) < Self.fallbackCooldown ? $0.flaps + 1 : 0 } ?? 0
             let cooldown = min(Self.fallbackCooldown * pow(2, Double(flaps)), Self.longestFallbackCooldown)
             let reset = usageExhaustedUntil[primaryKey] ?? date.addingTimeInterval(Self.unknownUsageReset)
-            harnessFallbacks[agent.id] = HarnessFallback(primary: primary, current: next.provider, profile: next.profile,
-                unavailable: unavailable, returnAfter: max(reset, date.addingTimeInterval(cooldown)), flaps: flaps, primaryKey: primaryKey)
+            harnessFallbacks[agent.id] = HarnessFallback(savedLogin: primaryTarget, current: next.provider, profile: next.profile,
+                refusedUntil: refusedUntil, returnAfter: max(reset, date.addingTimeInterval(cooldown)), flaps: flaps)
         }
         let reason = failure == .usageLimit ? "is out of usage" : "needs you to sign in"
         activity.log(for: agent.id).fallbackLogin = fallbackName(next, repository: repository)
@@ -1809,11 +1878,13 @@ public final class AgentRuntimeCoordinator {
 
     /// An eligible login on the current harness, then the next usable choice in the ordered fallback list.
     private func nextFallback(after current: HarnessFallbackTarget, primary: HarnessFallbackTarget,
-                              unavailable: Set<HarnessFallbackTarget>, agent: AgentRecord,
+                              refusedUntil: [HarnessFallbackTarget: Date], sameHarnessOnly: Bool = false, agent: AgentRecord,
                               repository: WorkspaceRepository, at date: Date) -> HarnessFallbackTarget? {
         func usable(_ target: HarnessFallbackTarget) -> Bool {
             let provider = target.provider
-            guard target != primary, target != current, !unavailable.contains(target), harnesses.isOn(provider),
+            guard target != primary, target != current, (refusedUntil[target] ?? .distantPast) <= date,
+                  !sameHarnessOnly || provider == current.provider, harnesses.isOn(provider),
+                  !isOutOfUsage(SubscriptionUsageStore.key(provider, profile: target.profile), at: date),
                   installations.contains(where: { $0.provider == provider && $0.isAvailable }),
                   fallbackAllowed?(agent, target) ?? true else { return false }
             if let id = target.profile {
@@ -1822,30 +1893,35 @@ public final class AgentRuntimeCoordinator {
             } else if capabilityErrors[provider] != nil { return false }
             var running = agent
             running.harnessIdentifier = provider.rawValue
-            guard provider.supportsRestrictedAccess || accessConfiguration.isExtended(for: running) else { return false }
-            return !isOutOfUsage(SubscriptionUsageStore.key(provider, profile: target.profile), at: date)
+            return provider.supportsRestrictedAccess || accessConfiguration.isExtended(for: running)
         }
 
         // Try profiles in stable creation order, wrapping after the current login. A profile
         // on another harness never enters this pool; Default also requires explicit opt-in.
-        let profiles = (try? repository.harnessProfiles.load()) ?? []
-        let local = [HarnessFallbackTarget(provider: current.provider)] + profiles
-            .filter { $0.provider == current.provider }
-            .map { HarnessFallbackTarget(provider: $0.provider, profile: $0.id) }
-        let localStart = local.firstIndex(of: current).map { $0 + 1 } ?? 0
-        let localOrder = Array(local[localStart...]) + Array(local[..<localStart])
-        if let next = localOrder.first(where: { harnesses.allowsUsageRetries($0) && usable($0) }) { return next }
+        let eligible = harnesses.usageRetryTargets.filter { $0.provider == current.provider && usable($0) }
+        if eligible.count == 1 { return eligible.first }
+        if !eligible.isEmpty {
+            let profiles = (try? repository.harnessProfiles.load()) ?? []
+            let local = [HarnessFallbackTarget(provider: current.provider)] + profiles
+                .filter { $0.provider == current.provider }
+                .map { HarnessFallbackTarget(provider: $0.provider, profile: $0.id) }
+            let localStart = local.firstIndex(of: current).map { $0 + 1 } ?? 0
+            let localOrder = Array(local[localStart...]) + Array(local[..<localStart])
+            if let next = localOrder.first(where: eligible.contains) { return next }
+        }
 
-        let list: [HarnessFallbackTarget]
+        let list: [HarnessFallbackTarget], otherHarnesses: [HarnessFallbackTarget]
         if let own = fallbackTargets?(agent) {
-            // As on the Mac: another login on the same harness first, then the others, each in the list's order.
-            list = own.filter { $0.provider == current.provider } + own.filter { $0.provider != current.provider }
+            // Wrap within the current harness before trying the plan's other harnesses in order.
+            list = own.filter { $0.provider == current.provider }
+            otherHarnesses = own.filter { $0.provider != current.provider }
         } else {
             guard harnesses.fallbackIsOn else { return nil }
             list = harnesses.fallbackTargets
+            otherHarnesses = []
         }
         let start = list.firstIndex(of: current).map { $0 + 1 } ?? 0
-        return (Array(list[start...]) + Array(list[..<start])).first(where: usable)
+        return (Array(list[start...]) + Array(list[..<start])).first(where: usable) ?? otherHarnesses.first(where: usable)
     }
 
     /// When this login has usage again; nil while it has usage left.
@@ -1864,21 +1940,33 @@ public final class AgentRuntimeCoordinator {
         subscriptionUsage.accounts[key]?.current(at: date).filter { ($0.usedPercent ?? 0) >= 100 }.compactMap(\.resetsAt).max()
     }
 
-    /// Takes bots on a fallback back to their own harness once its usage is back and the cooldown has passed,
-    /// only while idle or paused, never in the middle of a turn.
-    private func checkFallbackReturns(agents: [AgentRecord], repository: WorkspaceRepository) {
+    /// At an idle point prefer the saved login, then an allowed login on the saved harness.
+    private func returnFromFallbackIfReady(_ agent: AgentRecord, repository: WorkspaceRepository) -> Bool {
+        guard var fallback = harnessFallbacks[agent.id], !changingAccess.contains(agent.id),
+              let process = processes[agent.id], process.canReceiveHeartbeat && process.snapshot.failure == nil
+                || process.snapshot.phase == .failed && (process.snapshot.failure == .usageLimit || process.snapshot.failure == .authenticationRequired)
+        else { return false }
         let date = now()
-        for agent in agents {
-            guard let fallback = harnessFallbacks[agent.id], date >= fallback.returnAfter,
-                  !changingAccess.contains(agent.id), !neverStarts(agent.id), let process = processes[agent.id],
-                  process.canReceiveHeartbeat && process.snapshot.failure == nil
-                    || process.snapshot.phase == .failed && (process.snapshot.failure == .usageLimit || process.snapshot.failure == .authenticationRequired),
-                  !isOutOfUsage(fallback.primaryKey, at: date) else { continue }
+        let target: HarnessFallbackTarget
+        if date >= fallback.returnAfter, date >= (fallback.refusedUntil[fallback.savedLogin] ?? .distantPast),
+           !isOutOfUsage(fallback.primaryKey, at: date) {
+            target = fallback.savedLogin
             harnessFallbacks[agent.id] = nil
             fallbackReturns[agent.id] = (date, fallback.flaps)
-            announceHarnessSwitch(agent.id, "Back on \(fallback.primary.displayName)")
-            restart(agent: agent, repository: repository, sessionRecovery: nil)
+        } else {
+            guard fallback.current != fallback.primary,
+                  let next = nextFallback(after: fallback.savedLogin, primary: fallback.savedLogin,
+                      refusedUntil: fallback.refusedUntil, sameHarnessOnly: true, agent: agent,
+                      repository: repository, at: date) else { return false }
+            target = next
+            fallback.current = next.provider
+            fallback.profile = next.profile
+            harnessFallbacks[agent.id] = fallback
+            activity.log(for: agent.id).fallbackLogin = fallbackName(next, repository: repository)
         }
+        announceHarnessSwitch(agent.id, "Back on \(fallbackName(target, repository: repository))")
+        restart(agent: agent, repository: repository, sessionRecovery: nil)
+        return true
     }
 
     /// A bot parked on sign-in restarts by itself, as Kick would, once its harness reports a
@@ -1887,16 +1975,16 @@ public final class AgentRuntimeCoordinator {
     /// Where the refusal of a login is noted, the host refuses starts on it until that note
     /// lapses, which spaces out the real tries, so the restarts go on.
     private func retryOnceSignedIn(_ agent: AgentRecord, repository: WorkspaceRepository) {
-        guard let checkSignIn, !signInChecks.contains(agent.id), let runtimeID = runtimeIDs[agent.id],
+        guard let checkSignIn, let runtimeID = runtimeIDs[agent.id], signInChecks[agent.id] != runtimeID,
               processes[agent.id]?.runs(runningAgent(agent)) == true else { return }
         if let next = nextSignInCheck[agent.id], now() < next { return }
         nextSignInCheck[agent.id] = now().addingTimeInterval(Self.signInCheckInterval)
-        signInChecks.insert(agent.id)
+        signInChecks[agent.id] = runtimeID
         let lifecycle = lifecycleID, running = runningAgent(agent)
         Task { [weak self] in
             let signedIn = await checkSignIn(running)
-            guard let self else { return }
-            self.signInChecks.remove(agent.id)
+            guard let self, self.signInChecks[agent.id] == runtimeID else { return }
+            self.signInChecks[agent.id] = nil
             guard !self.isStoppingAll, self.lifecycleID == lifecycle, self.runtimeIDs[agent.id] == runtimeID,
                   self.snapshot(for: agent.id).failure == .authenticationRequired else { return }
             if signedIn == false { self.signInRetries[agent.id] = nil }
@@ -1919,14 +2007,12 @@ public final class AgentRuntimeCoordinator {
         guard let paused = usagePausedAt[agent.id],
               let provider = HarnessProvider(rawValue: runningAgent(agent).harnessIdentifier ?? "") else { return }
         let date = now()
-        // Prefer the primary when it is already due, rather than starting the fallback only to stop it again.
-        if let fallback = harnessFallbacks[agent.id], date >= fallback.returnAfter,
-           !isOutOfUsage(fallback.primaryKey, at: date) { return }
         let key = SubscriptionUsageStore.key(provider, profile: runningProfile(for: agent, repository: repository))
         // The harness's own reading at the pause may not show the limit yet, so only a later one counts.
-        let usageLeft = subscriptionUsage.accounts[key].map {
-            $0.updatedAt >= paused.addingTimeInterval(Self.usageReadingDelay)
-                && !$0.current(at: date).contains { ($0.usedPercent ?? 0) >= 100 }
+        let usageLeft = subscriptionUsage.accounts[key].map { usage in
+            let windows = usage.current(at: date)
+            return usage.updatedAt >= paused.addingTimeInterval(Self.usageReadingDelay)
+                && !windows.isEmpty && windows.allSatisfy { ($0.usedPercent ?? 100) < 100 }
         } ?? false
         let reset = snapshot.usageResetsAt ?? paused.addingTimeInterval(Self.unknownUsageReset)
         guard usageLeft || date >= reset && reportedReset(key, at: date) == nil else { return }
@@ -1965,6 +2051,11 @@ public final class AgentRuntimeCoordinator {
         guard !isStoppingAll,
               let current = processes[agent.id],
               ObjectIdentifier(current) == ObjectIdentifier(terminated) else { return }
+        // A reported pause owns its retry policy even if the child exits afterward.
+        if current.snapshot.phase == .failed, current.snapshot.failure != nil, stoppingTurns[agent.id] == nil {
+            if needsRecovery { recoveryPending.insert(agent.id) }
+            return
+        }
         processes.removeValue(forKey: agent.id)
         runtimeIDs[agent.id] = nil
         stabilityTasks.removeValue(forKey: agent.id)?.cancel()
@@ -2117,6 +2208,24 @@ extension AgentRuntimeCoordinator {
 
 #if canImport(AppKit)
 extension AgentRuntimeCoordinator {
+    /// Packs these bots and groups, with every bot in those groups, into one export in `folder`, a folder the person
+    /// chose, to move to another machine, and archives them here, each bot marked as moved, so none runs in two places.
+    public func moveOut(bots: [UUID], groups: [UUID], into folder: URL, repository: WorkspaceRepository) throws -> URL {
+        let access = folder.startAccessingSecurityScopedResource()
+        defer { if access { folder.stopAccessingSecurityScopedResource() } }
+        let members = try repository.loadConversations().filter { groups.contains($0.id) }.flatMap(\.participantIDs)
+        for id in Set(bots + members) { stop(agentID: id) }
+        return try repository.moveOut(bots: bots, groups: groups, into: folder)
+    }
+
+    /// Takes bots and groups exported on another machine here, each under its own ID, from a bundle the person chose.
+    /// The app starts the bots, if its bots are running.
+    public func importExport(from bundle: URL, repository: WorkspaceRepository) throws -> NoodleExport.Contents {
+        let access = bundle.startAccessingSecurityScopedResource()
+        defer { if access { bundle.stopAccessingSecurityScopedResource() } }
+        return try repository.importExport(from: bundle)
+    }
+
     /// Starts again, as soon as the Mac wakes, the agents that sleep stopped, rather than waiting out their backoff.
     /// Keep the observer for as long as it should watch.
     public func reconcileOnWake(agents: @escaping @MainActor () -> [AgentRecord],

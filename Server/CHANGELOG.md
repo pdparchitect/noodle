@@ -2,6 +2,73 @@
 
 ## [Unreleased]
 
+### Added
+
+- A bot can withdraw a call it is still waiting for you to approve, such as one it no longer needs; it leaves Approvals on your devices.
+
+## [0.11.1] - 2026-12-12
+
+### Fixed
+
+- Bots get a reminder to reread changed tool instructions even when the skill description stays the same.
+
+## [0.11.0] - 2026-12-10
+
+### Changed
+
+- `noodlectl import` takes the bots and groups of a `.noodleexport` from Noodle or a Hub for someone, replacing `noodlectl bot import`; `.noodlebot` bundles can no longer be imported. `noodlectl export` packs someone's bots and groups into one to move them to another server or Hub, and archives them here.
+
+## [0.10.3] - 2026-12-05
+
+### Fixed
+
+- Fixed the Windows Server build and its handling of an occupied listening port.
+- Changing a bot’s harness saves its provider and login together. A configuration that exceeds the size limit leaves the previous settings readable.
+- Hub bots on token-limited plans wait when usage history is unavailable. Once spending can be verified, bots with tokens left resume automatically. Unlimited plans keep running.
+- Retrying computer creation after a registry write fails no longer leaves a duplicate when the provider can undo the first creation.
+
+- A notice that arrives while a bot’s wake schedule is unreadable no longer makes the bot miss an existing follow-up.
+- Bots retry overdue wakes when their saved schedule becomes readable again, including when the first read after a restart fails. Recurring follow-ups keep their next deadline.
+- Retrying a failed switch between harnesses preserves unfinished work. A restarted bot can check its login while the previous runtime is still waiting for a reply.
+- When Claude Code or Codex cannot report its sign-in status, `noodlectl harness` shows that the status is unavailable and bots waiting for sign-in stay paused.
+- A bot waiting for a missing harness profile now stays paused even when the default account is signed in. Incomplete login names in plans and sign-in commands report an error.
+- On Linux and macOS, starting or stopping Noodle Server preserves other files at the control socket path. Starting a second server leaves the first one reachable.
+- JSON attachments keep their original contents when sent or downloaded. Files with the same attachment ID in different conversations open the correct copy.
+- Messenger confirms saved messages and keeps their files if the inbox check or conversation timestamp update fails. An interrupted file import can be retried with the same ID.
+- Recording a delayed voice call or shared message keeps the conversation’s most recent activity time.
+- Reactions on a message that also appears in imported history now update the visible copy.
+- Bots can read a large Messenger inbox in batches. Messages and reactions stay unread until their batch is collected.
+- Bots can page through older Messenger history even when an earlier import duplicated a message. Messenger reports an error if the requested page boundary is missing.
+- Importing group history preserves the 12-wake limit and lets a bot schedule follow-ups when someone writes to it.
+- Repeated Codex token reports during a session no longer inflate recorded usage or trigger spending limits early.
+- Removing a tool connection preserves other pending sign-in deletions. Cleanup checks which connections are still saved before deleting credentials.
+- When a bot restarts, it is notified of wakes that fired before it could read them.
+- Importing group history preserves unread live messages. Overlapping or retried imports keep one copy of each message.
+- If a restricted Claude Code bot receives a new login during a turn, a late authentication error retries the interrupted turn on that login before switching harnesses. A launch that never reaches Claude leaves the previous login eligible.
+- Restricted Claude Code starts record the selected profile and the credential file’s fingerprint and expiry for troubleshooting. Out-of-range expiry timestamps no longer crash the credential countdown.
+- Running bots now receive updated credentials while another profile is waiting for renewal. A queued Codex renewal that times out can no longer overwrite a later sign-in.
+- Bots can start on an available login while another profile is waiting for its credentials to renew.
+- Replacing a Claude Code or Codex login after a failed renewal lets bots renew the replacement immediately.
+- Claude Code now retries an eligible login and keeps the interrupted turn when it reports an expired OAuth access token without its usual sign-in prefix.
+- A late profile check can no longer tell a bot to retry a login after sign-out.
+- Bots on a fallback pick up edits to their saved login. A plan tries its available profiles on the current harness before moving to another harness.
+- A delayed group wake no longer wakes a bot twice after a mention or restarts a bot removed from the runtime roster.
+- Held bots wait for their previous process to exit before resuming. Bots preserve their saved settings across fallback crashes and their pause reason across late exits.
+- Idle bots can return from another harness to an available login allowed by their plan while their saved login is still out of usage.
+- Claude Code profile status follows the renewed access token used by bots and reports an expired token as signed out.
+
+## [0.10.2] - 2026-12-04
+
+### Changed
+
+- The Linux server can run from the `noodled` executable alone. Its connection library is built in.
+- Linux and Windows connections prefer hybrid post-quantum key exchange while accepting older devices. Linux downloads include their connection library, and setup no longer installs system MsQuic. Existing pairings keep working.
+- Updated Linux and Windows peers authenticate each other with ML-DSA-65 and select P-256 for older apps during migration. Once a pairing authenticates with ML-DSA-65, subsequent connections require the same post-quantum key.
+
+### Fixed
+
+- The Hub reports an unreadable pairing identity at startup and keeps its listener closed until the identity is restored.
+
 ## [0.10.1] - 2026-12-03
 
 ### Added

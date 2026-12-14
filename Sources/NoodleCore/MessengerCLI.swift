@@ -92,25 +92,8 @@ public enum MessengerCLI {
                 return .json(MessengerEffectReceipt(effect: event))
 
             case .getLatest(let consumes):
-                var response = MessengerCommandResult.json([MessengerDelivery]())
-                do {
-                    let deliveries = try repository.latestMessages(for: agentID, consuming: consumes, preparing: { original in
-                        let visible = try brokered ? project(original, repository: repository, agentID: agentID) : original
-                        response = .json(visible)
-                        // Encoding escapes at most every other character, so only a reply near the limit is encoded again to measure it.
-                        if brokered, response.standardOutput.utf8.count * 2 + 1024 > MessengerBridgeClient.maxResponseBytes,
-                           try JSONEncoder().encode(response).count > MessengerBridgeClient.maxResponseBytes {
-                            throw HarnessSetupError("The inbox is too large. Read individual conversations with --list-messages; no inbox offsets were advanced.")
-                        }
-                    })
-                    RuntimeDiagnostics.inboxRead(agentID: agentID, workspace: repository.directory(forAgentID: agentID),
-                                                 count: deliveries.count, consuming: consumes)
-                    return response
-                } catch {
-                    RuntimeDiagnostics.inboxRead(agentID: agentID, workspace: repository.directory(forAgentID: agentID),
-                                                 count: nil, consuming: consumes)
-                    throw error
-                }
+                return try readInbox(for: agentID, repository: repository, consuming: consumes, brokered: brokered,
+                                     responseLimit: MessengerBridgeClient.maxResponseBytes)
 
             case .listConversations:
                 let conversations = try repository.loadConversations()
@@ -128,7 +111,11 @@ public enum MessengerCLI {
                     for: agentID, consuming: false, in: conversationID, includingRead: true
                 )
                 // One page, ending before the given message or at the newest. Only its attachments are copied.
-                let end = before.flatMap { id in all.firstIndex { $0.message.id == id } } ?? all.count
+                var end = all.endIndex
+                if let before {
+                    guard let index = all.firstIndex(where: { $0.message.id == before }) else { throw WorkspaceError.missingMessage(before) }
+                    end = index
+                }
                 let deliveries = Array(all[max(0, end - messagePageSize)..<end])
                 return .json(try brokered ? project(deliveries, repository: repository, agentID: agentID) : deliveries)
 
@@ -142,6 +129,7 @@ public enum MessengerCLI {
                 // Check membership before importing anything, including URLs.
                 _ = try repository.participantRoster(for: agentID, conversationID: conversationID)
                 var importedAttachments: [ConversationAttachment] = []
+                let message: ChatMessage
                 do {
                     for sourceURL in attachmentURLs {
                         let mediaType = Pictures.mediaType(forFilenameExtension: sourceURL.pathExtension)
@@ -160,20 +148,21 @@ public enum MessengerCLI {
                             importedAttachments.append(try repository.importAttachment(from: sourceURL, into: conversationID, mediaType: mediaType))
                         }
                     }
-                    let message = try repository.sendAgentMessage(
+                    message = try repository.sendAgentMessage(
                         agentID: agentID,
                         conversationID: conversationID,
                         body: body,
                         attachmentIDs: importedAttachments.map(\.id)
                     )
-                    let unread = try repository.latestMessages(for: agentID, consuming: false)
-                    return .json(MessengerSendReceipt(message: message, unread: unread))
                 } catch {
                     for attachment in importedAttachments {
                         try? repository.removeAttachment(attachment)
                     }
                     throw error
                 }
+                // The send is committed. Reading the inbox only supplies the next-step hint.
+                let unread = try? repository.latestMessages(for: agentID, consuming: false)
+                return .json(MessengerSendReceipt(message: message, unread: unread))
 
             case .scheduleWake(let dueAt, let delay, let note):
                 let now = Date()
@@ -206,6 +195,9 @@ public enum MessengerCLI {
             case .listApprovals:
                 return .json(try repository.currentApprovals(agentID: agentID))
 
+            case .withdrawApproval(let id):
+                return .json(try repository.withdrawApproval(agentID: agentID, id: id))
+
             case .listToolCatalogue:
                 return .json(try ToolCatalogueListing.rows(repository: repository, agentID: agentID))
 
@@ -232,15 +224,57 @@ public enum MessengerCLI {
         } catch { return .init(exitCode: 2, standardError: "messenger: \(error.localizedDescription)\n") }
     }
 
+    static func readInbox(for agentID: UUID, repository: WorkspaceRepository, consuming consumes: Bool,
+                          brokered: Bool, responseLimit: Int) throws -> MessengerCommandResult {
+        struct OversizedBatch: Error { let count: Int }
+        var limit = Int.max
+        var partial = false
+        var delivered: Int?
+        defer {
+            RuntimeDiagnostics.inboxRead(agentID: agentID, workspace: repository.directory(forAgentID: agentID),
+                                         count: delivered, consuming: consumes)
+        }
+        while true {
+            var response = MessengerCommandResult.json([MessengerDelivery]())
+            do {
+                let deliveries = try repository.latestMessages(for: agentID, consuming: consumes, deliveryLimit: limit) { original in
+                    let visible = try brokered ? project(original, repository: repository, agentID: agentID) : original
+                    response = .json(visible, prettyPrinted: limit == .max)
+                    guard response.exitCode == 0 else { throw HarnessSetupError(response.standardError) }
+                    if partial {
+                        response = MessengerCommandResult(exitCode: 0, standardOutput: response.standardOutput,
+                            standardError: "Partial inbox. Run --get-latest to read the remaining deliveries.\n")
+                    }
+                    if brokered {
+                        let bytes = response.standardOutput.utf8.count
+                        if bytes * 2 + 1024 > responseLimit,
+                           try bytes > responseLimit || JSONEncoder().encode(response).count > responseLimit {
+                            throw OversizedBatch(count: original.count)
+                        }
+                    }
+                }
+                delivered = deliveries.count
+                return response
+            } catch let batch as OversizedBatch {
+                guard limit > 1, batch.count > 0 else {
+                    throw HarnessSetupError("A single inbox delivery exceeds the Messenger response limit. It remains unread.")
+                }
+                // The failed preparation advanced no cursors. Retry a smaller prefix of the stored messages and reactions.
+                partial = partial || batch.count > 1
+                limit = max(1, batch.count / 2)
+            }
+        }
+    }
+
     private static func project(_ deliveries: [MessengerDelivery], repository: WorkspaceRepository,
                                 agentID: UUID) throws -> [MessengerDelivery] {
         let workspace = repository.directory(forAgentID: agentID)
-        var copies: [UUID: String] = [:]
+        var copies: [UUID: [UUID: String]] = [:]
         return try deliveries.map { original in
             var delivery = original
             delivery.attachments = try original.attachments.map { attachment in
                 var item = attachment
-                if let path = copies[item.id] { item.absolutePath = path; return item }
+                if let path = copies[item.conversationID]?[item.id] { item.absolutePath = path; return item }
                 let folder = try WorkspaceMailbox(workspace: workspace,
                     path: ".noodle/messenger-attachments/" + item.conversationID.uuidString.lowercased(), create: true)
                 let source = repository.attachmentsDirectory(conversationID: item.conversationID).appendingPathComponent(item.storedFilename)
@@ -248,7 +282,7 @@ public enum MessengerCLI {
                       source.resolvingSymlinksInPath() == source.standardizedFileURL else { throw WorkspaceError.invalidAttachment }
                 try folder.copyUnlessPresent(from: source, named: item.storedFilename)
                 item.absolutePath = folder.url.appendingPathComponent(item.storedFilename).path
-                copies[item.id] = item.absolutePath
+                copies[item.conversationID, default: [:]][item.id] = item.absolutePath
                 return item
             }
             return delivery
@@ -330,8 +364,9 @@ public enum MessengerCLI {
                 guard let raw = Self.option("--conversation", in: values),
                       let id = UUID(uuidString: raw) else { throw MessengerCLIError.invalidArguments }
                 var before: UUID?
-                if let rawBefore = Self.option("--before", in: values) {
-                    guard let id = UUID(uuidString: rawBefore) else { throw MessengerCLIError.invalidArguments }
+                if values.contains("--before") {
+                    guard let rawBefore = Self.option("--before", in: values),
+                          let id = UUID(uuidString: rawBefore) else { throw MessengerCLIError.invalidArguments }
                     before = id
                 }
                 action = .listMessages(conversationID: id, before: before)
@@ -410,6 +445,11 @@ public enum MessengerCLI {
                 action = .listTasks
             case .listApprovals:
                 action = .listApprovals
+            case .withdrawApproval:
+                guard let raw = Self.option("--withdraw-approval", in: values), let id = UUID(uuidString: raw) else {
+                    throw MessengerCLIError.invalidArguments
+                }
+                action = .withdrawApproval(id)
             case .listToolCatalogue:
                 action = .listToolCatalogue
             case .listBots:
@@ -569,8 +609,12 @@ private struct MessengerSendReceipt: Encodable {
     let message: ChatMessage
     let next: String
 
-    init(message: ChatMessage, unread: [MessengerDelivery]) {
+    init(message: ChatMessage, unread: [MessengerDelivery]?) {
         self.message = message
+        guard let unread else {
+            next = "Message sent. The inbox could not be checked. Run --get-latest before finishing."
+            return
+        }
         let here = unread.filter { $0.conversation.id == message.conversationID }.count
         let conversations = Set(unread.map(\.conversation.id)).count
         next = unread.isEmpty
@@ -606,11 +650,12 @@ private enum MessengerCLIError: LocalizedError {
 }
 
 extension MessengerCommandResult {
-    static func json<Value: Encodable>(_ value: Value) -> MessengerCommandResult {
+    static func json<Value: Encodable>(_ value: Value, prettyPrinted: Bool = true) -> MessengerCommandResult {
         do {
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .iso8601
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+            encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+            if prettyPrinted { encoder.outputFormatting.insert(.prettyPrinted) }
             let data = try encoder.encode(value)
             return MessengerCommandResult(
                 exitCode: 0,
@@ -647,6 +692,7 @@ public enum MessengerAction: Codable, Sendable {
                         priority: AgentTask.Priority?)
         case listTasks
         case listApprovals
+        case withdrawApproval(UUID)
         /// The app's whole tool catalogue, each entry only as set up and given out as the bot may know; see `ToolCatalogueListing`.
         case listToolCatalogue
         /// The bots a lead knows; see `WorkspaceRepository.knownBots`.

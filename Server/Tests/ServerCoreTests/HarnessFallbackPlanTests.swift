@@ -1,5 +1,7 @@
 import Foundation
 import HubCore
+import HubWire
+import NoodleHarnessExecution
 @testable import ServerCore
 import NoodleCore
 @testable import NoodleRuntime
@@ -21,9 +23,9 @@ import XCTest
             self.launch = launch
             snapshot = .init(agentID: launch.agent.id, phase: .offline, detail: "Stand-in")
         }
-        func runOutOfUsage() {
+        func fail(_ failure: AgentRuntimeFailure) {
             snapshot.phase = .failed
-            snapshot.failure = .usageLimit
+            snapshot.failure = failure
             launch.onSnapshot(snapshot)
         }
         func start() {
@@ -46,7 +48,7 @@ import XCTest
 
     /// A Hub whose fallback list is Claude Code, and Ada's bot on Codex; her plan lends Codex, and Claude Code
     /// when `lendsClaude`.
-    private func hub(lendsClaude: Bool) throws -> (bots: HubBots, runtime: AgentRuntimeCoordinator, repository: WorkspaceRepository, bot: AgentRecord) {
+    private func hub(lendsClaude: Bool, primary: HarnessProvider = .codex) throws -> (bots: HubBots, runtime: AgentRuntimeCoordinator, repository: WorkspaceRepository, bot: AgentRecord) {
         try FileManager.default.createDirectory(at: root.appendingPathComponent("bin"), withIntermediateDirectories: true)
         addTeardownBlock { [root] in try? FileManager.default.removeItem(at: root) }
         var harnesses: [HarnessProvider: String] = [:]
@@ -74,7 +76,7 @@ import XCTest
         if lendsClaude { access.set(HubHarness(provider: .claudeCode, profile: nil), included: true, in: plan) }
         let ada = try access.addUser(named: "Ada")
         access.move(ada, to: plan)
-        let bot = try repository.createAgent(named: "Alfred", harnessIdentifier: HarnessProvider.codex.rawValue).agent
+        let bot = try repository.createAgent(named: "Alfred", harnessIdentifier: primary.rawValue).agent
         access.setOwner(ada, ofBot: bot.id)
         let tools = ToolProviderRegistry(), assignments = ToolAssignmentStore()
         let bots = HubBots(repository: repository, runtime: runtime, access: access,
@@ -88,7 +90,7 @@ import XCTest
     func testABotDoesNotFallBackToALoginItsOwnersPlanDoesNotLend() throws {
         let (bots, runtime, repository, bot) = try hub(lendsClaude: false)
         runtime.start(agent: bot, repository: repository)
-        try XCTUnwrap(processes.last).runOutOfUsage()
+        try XCTUnwrap(processes.last).fail(.usageLimit)
 
         XCTAssertNil(runtime.runningHarness(for: bot.id), "Ada's plan lends no Claude Code, so her bot waits for Codex")
         XCTAssertFalse(processes.contains { $0.launch.provider == .claudeCode })
@@ -98,7 +100,7 @@ import XCTest
     func testABotFallsBackToALoginItsOwnersPlanLends() throws {
         let (bots, runtime, repository, bot) = try hub(lendsClaude: true)
         runtime.start(agent: bot, repository: repository)
-        try XCTUnwrap(processes.last).runOutOfUsage()
+        try XCTUnwrap(processes.last).fail(.usageLimit)
 
         XCTAssertEqual(runtime.runningHarness(for: bot.id), .claudeCode)
         XCTAssertEqual(processes.last?.launch.provider, .claudeCode)
@@ -114,7 +116,7 @@ import XCTest
         let plan = try XCTUnwrap(access.plans.first { $0.name == "Codex" })
         access.setFallback([HubHarness(provider: .claudeCode, profile: nil)], in: plan)
         runtime.start(agent: bot, repository: repository)
-        try XCTUnwrap(processes.last).runOutOfUsage()
+        try XCTUnwrap(processes.last).fail(.usageLimit)
         XCTAssertEqual(runtime.runningHarness(for: bot.id), .claudeCode, "The plan's list, though the Hub's is off")
 
         runtime.harnesses.setFallback(on: true)
@@ -122,7 +124,7 @@ import XCTest
         let other = try repository.createAgent(named: "Jeeves", harnessIdentifier: HarnessProvider.codex.rawValue).agent
         access.setOwner(try XCTUnwrap(access.users.first { $0.name == "Ada" }), ofBot: other.id)
         runtime.start(agent: other, repository: repository)
-        try XCTUnwrap(processes.last).runOutOfUsage()
+        try XCTUnwrap(processes.last).fail(.usageLimit)
         XCTAssertNil(runtime.runningHarness(for: other.id), "An empty list falls back nowhere, whatever the Hub's says")
         withExtendedLifetime(bots) {}
     }
@@ -137,12 +139,110 @@ import XCTest
         access.setFallback([HubHarness(provider: .claudeCode, profile: nil), HubHarness(provider: .codex, profile: work.id)],
                            in: try XCTUnwrap(access.plans.first { $0.name == "Codex" }))
         runtime.start(agent: bot, repository: repository)
-        try XCTUnwrap(processes.last).runOutOfUsage()
+        try XCTUnwrap(processes.last).fail(.usageLimit)
 
         XCTAssertEqual(runtime.runningHarness(for: bot.id), .codex, "Codex's Work login comes before Claude Code")
         XCTAssertEqual(processes.last?.launch.profileOverride, work.id)
         withExtendedLifetime(bots) {}
     }
+
+    func testRefusedClaudeAccountsTryBothPlanProfilesBeforeCodex() throws {
+        let (bots, runtime, repository, bot) = try hub(lendsClaude: true, primary: .claudeCode)
+        defer { withExtendedLifetime(bots) {} }
+        let configuration = try ServerConfiguration(yaml: """
+        harnesses:
+          claude-code: { path: /bin/sh, profiles: [First, Second] }
+          codex: /bin/sh
+        plans:
+          Codex:
+            harnesses: [claude-code, claude-code/First, claude-code/Second, codex]
+            fallback: [codex, claude-code/First, claude-code/Second]
+        """)
+        let profiles = repository.harnessProfiles
+        try ServerAccess.apply(configuration, to: access, profiles: profiles)
+        runtime.harnessProfiles = profiles
+        let logins = ServerLogins(configuration: configuration, profiles: profiles)
+        runtime.start(agent: bot, repository: repository)
+        for name in ["First", "Second"] {
+            try XCTUnwrap(processes.last).fail(.authenticationRequired)
+            let launch = try XCTUnwrap(processes.last?.launch)
+            XCTAssertEqual(launch.provider, .claudeCode)
+            XCTAssertEqual(launch.profileOverride, try logins.login(.claudeCode, profile: name).id)
+        }
+        XCTAssertEqual(processes.map(\.launch.provider), [.claudeCode, .claudeCode, .claudeCode])
+        try XCTUnwrap(processes.last).fail(.authenticationRequired)
+        XCTAssertEqual(processes.map(\.launch.provider), [.claudeCode, .claudeCode, .claudeCode, .codex])
+    }
+
+    #if os(macOS) || os(Linux)
+    func testServerRetriesTheInterruptedTurnWithEachProfilesActualClaudeCredential() async throws {
+        if let problem = PlatformHarnessIsolation().problem() { throw XCTSkip(problem) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let program = root.appendingPathComponent("claude")
+        let script = #"""
+        #!/bin/sh
+        while IFS= read -r line; do
+          case "$line" in
+            *'"user"'*)
+              credential=
+              IFS= read -r credential < "$CLAUDE_CONFIG_DIR/.credentials.json"
+              case "$credential" in
+                *accepted-second*) account=second ;;
+                *refused-first*) account=first ;;
+                *refused-default*) account=default ;;
+                *) account=unexpected ;;
+              esac
+              echo "$account" >> attempts
+              if [ "$account" = second ]; then
+                echo '{"type":"result","is_error":false,"result":"done"}'
+              else
+                echo '{"type":"result","is_error":true,"result":"API Error: 401 OAuth access token has expired."}'
+              fi ;;
+          esac
+        done
+        """#
+        try Data(script.utf8).write(to: program)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program.path)
+        let configuration = try ServerConfiguration(yaml: """
+        data: \(root.path)/data
+        harnesses:
+          claude-code: { path: \(program.path), profiles: [First, Second] }
+          codex: /bin/false
+        plans:
+          Work:
+            harnesses: [claude-code, claude-code/First, claude-code/Second, codex]
+            fallback: [codex, claude-code/First, claude-code/Second]
+        """)
+        let hub = try ServerHub(configuration: configuration, listen: { _, _, _, _ in throw LinkError("unused") })
+        defer { hub.runtime.stopAll() }
+        let repository = hub.repository
+        let logins = ServerLogins(configuration: configuration, profiles: repository.harnessProfiles)
+        for (name, token) in [(nil as String?, "refused-default"), ("First", "refused-first"), ("Second", "accepted-second")] {
+            let folder = logins.profiles.accountHome(try logins.login(.claudeCode, profile: name))
+            try Data(#"{"claudeAiOauth":{"accessToken":"\#(token)","expiresAt":4102444800000}}"#.utf8)
+                .write(to: folder.appendingPathComponent(".credentials.json"))
+        }
+        let person = try hub.access.addUser(named: "Ada")
+        hub.access.move(person, to: try XCTUnwrap(hub.access.plans.first { $0.name == "Work" }))
+        let bot = try repository.createAgent(named: "Alfred", harnessIdentifier: "claude-code").agent
+        hub.access.setOwner(person, ofBot: bot.id)
+        var turn = AgentTurnRecovery(sessionStateURL: repository.storage(for: bot.id).sessionState(provider: .claudeCode, extendedAccess: false))
+        try turn.begin()
+        hub.runtime.start(agent: bot, repository: repository)
+        let deadline = ContinuousClock.now + .seconds(15)
+        while turn.hasUnfinishedTurn, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let activity = hub.runtime.activity.log(for: bot.id)
+        XCTAssertFalse(activity.entries.contains { $0.title == "Starting Codex" }, activity.text)
+        let attempts = repository.directory(for: bot).appendingPathComponent("attempts")
+        XCTAssertEqual(try String(contentsOf: attempts, encoding: .utf8).split(separator: "\n"), ["default", "first", "second"])
+        XCTAssertEqual(hub.runtime.runningProfile(for: bot, repository: repository), try logins.login(.claudeCode, profile: "Second").id)
+        XCTAssertEqual(hub.runtime.snapshot(for: bot.id).phase, .ready)
+        XCTAssertFalse(turn.hasUnfinishedTurn, activity.text)
+    }
+    #endif
 
     /// noodled fills each plan's list from its file, each entry the Hub's login for the harness or profile it names;
     /// a plan whose file has none has no list of its own.

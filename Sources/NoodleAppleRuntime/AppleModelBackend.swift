@@ -269,6 +269,29 @@ struct AppleTurnProfile<Model: FoundationModels.LanguageModel>: LanguageModelSes
 }
 
 @available(macOS 27, *)
+extension AppleModelBackend {
+    static func localModelFactory(for type: String) -> LLMModelFactory {
+        type == "qwen4_moe" ? qwen4Factory : .shared
+    }
+
+    // Qwen4 uses the Flash-Next text architecture. Transformers also serializes
+    // its sparse attention layers as "indexed_attention".
+    private static let qwen4Factory = LLMModelFactory(typeRegistry: .init(creators: ["qwen4_moe": { data in
+        var normalized = data
+        if var config = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+           var text = config["text_config"] as? [String: Any],
+           let layers = text["layer_types"] as? [String], layers.contains("indexed_attention") {
+            text["layer_types"] = layers.map { $0 == "indexed_attention" ? "full_attention" : $0 }
+            config["text_config"] = text
+            normalized = try JSONSerialization.data(withJSONObject: config)
+        }
+        let configuration = try JSONDecoder().decode(Qwen4ExpConfiguration.self, from: normalized)
+        try configuration.validateModelConfiguration()
+        return Qwen4ExpModel(configuration)
+    }]), modelRegistry: LLMRegistry.shared)
+}
+
+@available(macOS 27, *)
 private actor AppleMLXCache {
     static let shared = AppleMLXCache()
     private var selected: MLXLanguageModel?
@@ -287,10 +310,10 @@ private actor AppleMLXCache {
         try store.validateResources(id: descriptor.id)
         let folder = try store.folder(id: descriptor.id)
         var capabilities: [LanguageModelCapabilities.Capability] = [.guidedGeneration, .toolCalling]
-        if descriptor.modelType.hasPrefix("qwen3") { capabilities.append(.reasoning) }
+        if descriptor.modelType.hasPrefix("qwen3") || descriptor.modelType == "qwen4_moe" { capabilities.append(.reasoning) }
         let model = MLXLanguageModel(configuration: ModelConfiguration(directory: folder), capabilities: capabilities,
             weightsLocation: { _ in folder }, load: { _, _ in
-                try await LLMModelFactory.shared.loadContainer(from: folder, using: AppleTokenizerLoader())
+                try await AppleModelBackend.localModelFactory(for: descriptor.modelType).loadContainer(from: folder, using: AppleTokenizerLoader(modelType: descriptor.modelType))
             })
         do {
             try await model.preload()
@@ -306,15 +329,35 @@ private actor AppleMLXCache {
 }
 
 @available(macOS 27, *)
-private struct AppleTokenizerLoader: MLXLMCommon.TokenizerLoader {
+struct AppleTokenizerLoader: MLXLMCommon.TokenizerLoader {
+    let modelType: String
+
     func load(from directory: URL) async throws -> any MLXLMCommon.Tokenizer {
-        AppleTokenizer(upstream: try await Tokenizers.AutoTokenizer.from(modelFolder: directory))
+        let tokenizer = try await Tokenizers.AutoTokenizer.from(modelFolder: directory)
+        var template: String?
+        if modelType == "qwen4_moe",
+           let source = try? String(contentsOf: directory.appendingPathComponent("chat_template.jinja"), encoding: .utf8) {
+            // Swift Jinja reserves "call". Rename only the loop variable in Qwen's
+            // tool-result ordering block, preserving the text sent to the model.
+            let loop = """
+                {%- for call in message.get('tool_calls') or [] -%}
+                                    {%- if call is mapping and call.get('id') is not none -%}
+                                        {%- set order.call_ids = order.call_ids + [call.id | string] -%}
+                """
+            let normalized = source.replacingOccurrences(of: "\r\n", with: "\n")
+            if let range = normalized.range(of: loop) {
+                let renamed = loop.replacingOccurrences(of: #"\bcall\b"#, with: "pending_call", options: .regularExpression)
+                template = normalized.replacingCharacters(in: range, with: renamed)
+            }
+        }
+        return AppleTokenizer(upstream: tokenizer, template: template)
     }
 }
 
 @available(macOS 27, *)
 private struct AppleTokenizer: MLXLMCommon.Tokenizer {
     let upstream: any Tokenizers.Tokenizer
+    let template: String?
     func encode(text: String, addSpecialTokens: Bool) -> [Int] { upstream.encode(text: text, addSpecialTokens: addSpecialTokens) }
     func decode(tokenIds: [Int], skipSpecialTokens: Bool) -> String { upstream.decode(tokens: tokenIds, skipSpecialTokens: skipSpecialTokens) }
     func convertTokenToId(_ token: String) -> Int? { upstream.convertTokenToId(token) }
@@ -323,7 +366,11 @@ private struct AppleTokenizer: MLXLMCommon.Tokenizer {
     var eosToken: String? { upstream.eosToken }
     var unknownToken: String? { upstream.unknownToken }
     func applyChatTemplate(messages: [[String: any Sendable]], tools: [[String: any Sendable]]?, additionalContext: [String: any Sendable]?) throws -> [Int] {
-        do { return try upstream.applyChatTemplate(messages: messages, tools: tools, additionalContext: additionalContext) }
+        do {
+            return try upstream.applyChatTemplate(messages: messages, chatTemplate: template.map { .literal($0) },
+                                                  addGenerationPrompt: true, truncation: false, maxLength: nil,
+                                                  tools: tools, additionalContext: additionalContext)
+        }
         catch Tokenizers.TokenizerError.missingChatTemplate { throw MLXLMCommon.TokenizerError.missingChatTemplate }
     }
 }

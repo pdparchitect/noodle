@@ -46,8 +46,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install SQLite's headers
-        run: apt-get update && apt-get install -y --no-install-recommends libsqlite3-dev
+      - name: Install build dependencies
+        run: apt-get update && apt-get install -y --no-install-recommends libsqlite3-dev cmake build-essential perl git ca-certificates
 
       - name: Build and pack
         run: bash scripts/package-server-release.sh

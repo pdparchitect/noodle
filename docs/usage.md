@@ -141,6 +141,9 @@ access keeps its sessions in your own home folder, and those are left alone.
 
 ## Review your bots' tasks
 
+The sidebar shows tasks waiting on you by default. Choose **View → Sidebar** to
+hide tasks or show all open tasks.
+
 Bots keep a list of the work they take on. Choose **Window → Tasks** (**⌥⌘T**)
 to see every bot's tasks in one place. The top of the window counts the tasks
 that are open, waiting on you, waiting on someone else and done this week.

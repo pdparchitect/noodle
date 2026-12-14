@@ -51,7 +51,8 @@ import XCTest
             if success { isAlive = false; hasExited = true }
             let replies = stopReplies; stopReplies = []; replies.forEach { $0(success) }
         }
-        func notify(immediately: Bool) -> UUID { UUID() }
+        var notifications = 0
+        func notify(immediately: Bool) -> UUID { notifications += 1; return UUID() }
         func promoteNotification(_ id: UUID) {}
         func heartbeat() {}
         func wake() {}
@@ -111,6 +112,146 @@ import XCTest
         f.runtime.reconcile(agents: [f.agent], repository: f.repository)
         XCTAssertEqual(f.factory.processes.count, 3, "The fallback has usage again; the bot must not wait three hours for the primary")
         XCTAssertEqual(f.factory.processes.last?.launch.provider, .claudeCode)
+    }
+
+    func testStoppedHostRejectsStartsAndDeliveriesUntilStartAll() throws {
+        let f = try fixture()
+        _ = try f.start()
+        f.runtime.stopAll()
+        f.runtime.notify([f.agent], repository: f.repository)
+        f.runtime.start(agent: f.agent, repository: f.repository)
+        XCTAssertEqual(f.factory.processes.count, 1)
+        XCTAssertEqual(f.runtime.snapshot(for: f.agent.id).phase, .offline)
+        f.runtime.startAll(agents: [f.agent], repository: f.repository)
+        XCTAssertEqual(f.factory.processes.count, 2)
+        XCTAssertEqual(f.runtime.snapshot(for: f.agent.id).phase, .ready)
+    }
+
+    func testHeldBotFinishesItsTurnWithoutReceivingAnotherNotification() throws {
+        let f = try fixture(), process = try f.start()
+        process.snapshot.phase = .working
+        process.launch.onSnapshot(process.snapshot)
+        f.runtime.hold([f.agent.id: "Budget reached"], for: .budget)
+        f.runtime.notify([f.agent], repository: f.repository, interrupting: [f.agent.id])
+        XCTAssertEqual(process.notifications, 0)
+        XCTAssertEqual(process.stops, 0)
+        process.snapshot.phase = .ready
+        process.launch.onSnapshot(process.snapshot)
+        XCTAssertEqual(process.stops, 1)
+        XCTAssertEqual(f.runtime.snapshot(for: f.agent.id).phase, .offline)
+    }
+
+    func testReleasingAHoldWaitsForConfirmedStopEvenWhenDeliveryArrives() throws {
+        for stopped in [true, false] {
+            let f = try fixture(), old = try f.start()
+            old.delaysStop = true
+            old.hasInterruptedWork = true
+            f.runtime.hold([f.agent.id: "Budget reached"], for: .budget)
+            XCTAssertEqual(f.runtime.hold([:], for: .budget), [f.agent.id])
+            f.runtime.start(agent: f.agent, repository: f.repository)
+            f.runtime.notify([f.agent], repository: f.repository)
+            XCTAssertEqual(f.factory.processes.count, 1)
+            old.finishStop(stopped)
+            if !stopped {
+                f.runtime.reconcile(agents: [f.agent], repository: f.repository, immediately: true)
+                XCTAssertEqual(f.factory.processes.count, 1)
+                XCTAssertEqual(f.runtime.snapshot(for: f.agent.id).phase, .failed)
+                _ = f.runtime.kick(agent: f.agent, repository: f.repository)
+                old.finishStop(true)
+            }
+            XCTAssertEqual(f.factory.processes.count, 2)
+            XCTAssertTrue(try XCTUnwrap(f.factory.processes.last).launch.recoverInterruptedWork)
+        }
+    }
+
+    func testHostRelaunchWaitsForExitIncludingAnAlreadyPendingRestart() throws {
+        for restarting in [false, true] {
+            let f = try fixture(), old = try f.start()
+            old.delaysStop = true
+            if restarting { f.runtime.restart(agent: f.agent, repository: f.repository) }
+            f.runtime.stopAll()
+            f.runtime.startAll(agents: [f.agent], repository: f.repository)
+            XCTAssertEqual(f.factory.processes.count, 1)
+            old.finishStop(true)
+            XCTAssertEqual(f.factory.processes.count, 2)
+            XCTAssertEqual(f.runtime.snapshot(for: f.agent.id).phase, .ready)
+        }
+    }
+
+    func testStoppingAndImmediatelyStartingABotWaitsForItsOldProcess() throws {
+        let f = try fixture(), old = try f.start()
+        old.delaysStop = true
+        f.runtime.stop(agentID: f.agent.id, revokeAccess: false)
+        f.runtime.start(agent: f.agent, repository: f.repository)
+        XCTAssertEqual(f.factory.processes.count, 1)
+        old.finishStop(true)
+        XCTAssertEqual(f.factory.processes.count, 2)
+        XCTAssertTrue(old.hasExited)
+    }
+
+    func testTerminationAfterAReportedFailureKeepsThePauseAndAllowsExplicitRetry() throws {
+        for failure in [AgentRuntimeFailure.safetyStop, .authenticationRequired, .usageLimit, .missingSession("thread")] {
+            let f = try fixture()
+            f.runtime.harnesses.setFallback(on: false)
+            let old = try f.start()
+            old.fail(failure)
+            old.isAlive = false
+            old.launch.onUnexpectedTermination(old, "exited", false)
+            f.runtime.reconcile(agents: [f.agent], repository: f.repository, immediately: true)
+            XCTAssertEqual(f.runtime.snapshot(for: f.agent.id).failure, failure)
+            XCTAssertEqual(f.factory.processes.count, 1)
+            let retry = try XCTUnwrap(f.runtime.kick(agent: f.agent, repository: f.repository))
+            f.runtime.confirmKick(retry, repository: f.repository)
+            XCTAssertEqual(f.factory.processes.count, 2)
+            XCTAssertEqual(f.runtime.snapshot(for: f.agent.id).phase, .ready)
+        }
+    }
+
+    func testCrashedFallbackKeepsSavedModelWhenSwitchingBackToAnotherLogin() async throws {
+        let f = try fixture()
+        var agent = f.agent
+        agent.modelIdentifier = "saved-model"
+        agent.reasoningEffort = "high"
+        f.runtime.start(agent: agent, repository: f.repository)
+        try XCTUnwrap(f.factory.processes.last).fail(.usageLimit)
+        let fallback = try XCTUnwrap(f.factory.processes.last)
+        XCTAssertEqual(fallback.launch.provider, .claudeCode)
+        let recovered = expectation(description: "fallback relaunched after its crash")
+        f.factory.onLaunch = { recovered.fulfill() }
+        let sleeping = expectation(description: "crash retry scheduled")
+        f.clock.onSleep = { if $0 == .seconds(1) { sleeping.fulfill() } }
+        fallback.isAlive = false
+        fallback.launch.onUnexpectedTermination(fallback, "exited", true)
+        await fulfillment(of: [sleeping], timeout: 3)
+        try f.clock.resume(.seconds(1))
+        await fulfillment(of: [recovered], timeout: 3)
+        f.factory.onLaunch = nil
+        let retry = try XCTUnwrap(f.factory.processes.last)
+        XCTAssertTrue(retry.launch.recoverInterruptedWork)
+        let profile = try f.repository.harnessProfiles.create(provider: .codex, named: "Spare")
+        f.runtime.harnesses.setFallbackTargets([.init(provider: .codex, profile: profile.id)])
+        retry.fail(.authenticationRequired)
+        let next = try XCTUnwrap(f.factory.processes.last)
+        XCTAssertEqual(next.launch.provider, .codex)
+        XCTAssertEqual(next.launch.profileOverride, profile.id)
+        XCTAssertEqual(next.configuration, agent)
+    }
+
+    func testIncompleteUsageReadingKeepsBotPausedUntilItsReset() throws {
+        for used in [nil, 20.0] as [Double?] {
+            let f = try fixture(), start = f.clock.date
+            f.runtime.harnesses.setFallback(on: false)
+            try f.start().fail(.usageLimit, reset: start + 3600)
+            f.clock.date = start + 600
+            let window = SubscriptionUsageWindow(id: "weekly", minutes: 10080, usedPercent: used,
+                resetsAt: used == nil ? start + 7200 : start + 300)
+            f.runtime.subscriptionUsage.record(.init(windows: [window], updatedAt: f.clock.date), provider: .codex, profile: nil)
+            f.runtime.reconcile(agents: [f.agent], repository: f.repository)
+            XCTAssertEqual(f.factory.processes.count, 1)
+            f.clock.date = start + 3600
+            f.runtime.reconcile(agents: [f.agent], repository: f.repository)
+            XCTAssertEqual(f.factory.processes.count, 2)
+        }
     }
 
     func testPrimaryReturnDoesNotOverrideAPausedSafetyStop() throws {

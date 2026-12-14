@@ -326,6 +326,42 @@ import XCTest
         XCTAssertTrue(controller.output.autohidesScrollers)
     }
 
+    func testOverlayScrollerThumbHasSymmetricRoundedEnds() throws {
+        _ = NSApplication.shared
+        let log = ActivityLog()
+        for index in 0..<200 { log.record(.init(title: "Line \(index)", detail: "A short line of output")) }
+        let controller = ActivityWindowController(log: log)
+        defer { controller.close() }
+        let content = try XCTUnwrap(controller.window?.contentView)
+        let output = controller.output
+        output.scrollerStyle = .overlay
+        controller.refresh()
+        content.layoutSubtreeIfNeeded()
+        output.contentView.scroll(to: NSPoint(x: 0, y: 1800))
+        output.reflectScrolledClipView(output.contentView)
+        output.flashScrollers()
+        content.display()
+
+        let scroller = try XCTUnwrap(output.verticalScroller)
+        let thumb = scroller.convert(scroller.rect(for: .knob), to: content)
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(content.bounds.width),
+            pixelsHigh: Int(content.bounds.height), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+            isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        content.cacheDisplay(in: content.bounds, to: bitmap)
+
+        let left = Int(thumb.minX), right = Int(thumb.maxX) - 1
+        let top = Int(content.bounds.maxY - thumb.maxY)
+        func red(_ x: Int, _ y: Int) throws -> CGFloat {
+            try XCTUnwrap(bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB)).redComponent
+        }
+        let centerY = top + Int(thumb.height / 2)
+        let contrast = try abs(red((left + right) / 2, centerY) - red(left - 2, centerY))
+        XCTAssertGreaterThan(contrast, 0.05, "The overlay thumb was drawn")
+        for row in top..<(top + Int(thumb.width / 2)) {
+            XCTAssertEqual(try red(left, row), try red(right, row), accuracy: contrast * 0.15)
+        }
+    }
+
     func testScrollerAndFollowLatestShowTheArrowCursor() throws {
         _ = NSApplication.shared
         let log = ActivityLog(entryLimit: 200)

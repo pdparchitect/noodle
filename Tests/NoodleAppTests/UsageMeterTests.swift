@@ -67,6 +67,24 @@ import XCTest
         XCTAssertTrue(meter.readings(["method": "item/completed", "params": [:]], provider: .codex).isEmpty)
     }
 
+    func testCodexCountsAnUnseenLateCallAndScopesReplaysToItsThread() {
+        var meter = UsageMeter()
+        func read(thread: String, total: Int?) -> [UsageReading] {
+            var usage = ["last": ["inputTokens": 10, "totalTokens": 10]]
+            if let total { usage["total"] = ["inputTokens": total, "totalTokens": total] }
+            return meter.readings(["method": "thread/tokenUsage/updated", "params": [
+                "threadId": thread, "turnId": "turn", "tokenUsage": usage]], provider: .codex)
+        }
+        XCTAssertEqual(read(thread: "a", total: 10).count, 1)
+        XCTAssertEqual(read(thread: "a", total: 30).count, 1)
+        XCTAssertEqual(read(thread: "a", total: 20).count, 1)
+        XCTAssertTrue(read(thread: "a", total: 20).isEmpty)
+        XCTAssertEqual(read(thread: "b", total: 20).count, 1)
+        // Without a cumulative count, equal-sized calls cannot be distinguished.
+        XCTAssertEqual(read(thread: "b", total: nil).count, 1)
+        XCTAssertEqual(read(thread: "b", total: nil).count, 1)
+    }
+
     /// ACP's per-turn usage arrives with the prompt response; its session cost is cumulative and not used.
     func testACPPromptUsageKeepsCachedTokensApart() {
         var meter = UsageMeter()

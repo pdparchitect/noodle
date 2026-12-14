@@ -295,6 +295,42 @@ import XCTest
         XCTAssertNotNil(RestrictedHarnessStorage.refusedUntil(provider: .claudeCode, workspace: f.workspace))
     }
 
+    func testMissingLoginAtLaunchCannotMarkThePreviousLoginAsRefused() async throws {
+        for errorFromChild in [false, true] {
+            let f = try fixture(), wire = HarnessWire(), p = f.claude(wire, extended: false)
+            let runtime = try WorkspaceMailbox(workspace: AgentStorageLayout(workspace: f.workspace).package, path: "runtime", create: true)
+            try runtime.writeData(Data("login-key:previous".utf8), named: "auth-seed-claude-code-.credentials.json.sha256")
+            let missing = RestrictedHarnessStorage.missingLogin("No login is available").localizedDescription
+            if errorFromChild {
+                try await ready(f, wire, p)
+                wire.onData?(Data(missing.utf8), true)
+                await f.drain()
+                wire.onExit?(1)
+            } else {
+                wire.automaticStart = false
+                p.start()
+                wire.startReply?(0, missing)
+            }
+            try await f.wait { p.snapshot.phase == .failed }
+            XCTAssertEqual(p.snapshot.failure, .authenticationRequired)
+            XCTAssertNil(RestrictedHarnessStorage.refusedUntil(provider: .claudeCode, workspace: f.workspace))
+        }
+    }
+
+    func testSuccessFromAnOlderTurnKeepsTheNewerLoginsRefusal() async throws {
+        let f = try fixture(), wire = HarnessWire(), p = f.claude(wire, extended: false)
+        let runtime = try WorkspaceMailbox(workspace: AgentStorageLayout(workspace: f.workspace).package, path: "runtime", create: true)
+        let seed = "auth-seed-claude-code-.credentials.json.sha256"
+        try runtime.writeData(Data("login-key:old".utf8), named: seed)
+        try await ready(f, wire, p)
+        p.notify(); try await f.wait { wire.count("user") == 1 }
+        try runtime.writeData(Data("login-key:new".utf8), named: seed)
+        try RestrictedHarnessStorage.loginFailed(provider: .claudeCode, workspace: f.workspace)
+        let deadline = try XCTUnwrap(RestrictedHarnessStorage.refusedUntil(provider: .claudeCode, workspace: f.workspace))
+        try complete(wire); try await f.wait { p.canReceiveHeartbeat }
+        XCTAssertEqual(RestrictedHarnessStorage.refusedUntil(provider: .claudeCode, workspace: f.workspace), deadline)
+    }
+
     /// The host refuses to start a bot again on the login Claude Code refused, so the bot keeps waiting for sign-in.
     /// Nothing reached Claude Code, so the refusal is not noted again, and the runtime learns when it lapses.
     func testStartRefusedOnTheFailedLoginWaitsForSignIn() async throws {

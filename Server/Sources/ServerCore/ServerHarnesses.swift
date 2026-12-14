@@ -8,6 +8,8 @@ public struct ServerLoginStatus: Codable, Equatable, Sendable {
     public var harness: String
     public var profile: String?
     public var signedIn: Bool
+    /// Older control clients require a boolean. A failed check carries this extra field alongside signedIn=false.
+    public var statusUnavailable: Bool?
     /// The account's email address, where the harness says.
     public var account: String?
     public var plans: [String]
@@ -39,7 +41,8 @@ public enum ServerHarnesses {
                 let reading = await logins.status(login)
                 let heard = reported?(provider, profile) ?? []
                 statuses.append(ServerLoginStatus(
-                    harness: provider.rawValue, profile: name, signedIn: reading.signedIn, account: reading.account, plans: plans,
+                    harness: provider.rawValue, profile: name, signedIn: reading.signedIn == true,
+                    statusUnavailable: reading.signedIn == nil ? true : nil, account: reading.account, plans: plans,
                     windows: reading.usage?.windows ?? (heard.isEmpty ? nil : heard), usableAgain: returns?(provider, profile)))
             }
         }
@@ -57,6 +60,7 @@ public enum ServerHarnesses {
         calendar.timeZone = timeZone
         return statuses.map { status in
             let name = status.name.padding(toLength: nameWidth, withPad: " ", startingAt: 0)
+            if status.statusUnavailable == true { return "\(name)  sign-in status unavailable" }
             guard status.signedIn else { return "\(name)  not signed in: noodlectl harness login \(status.name)" }
             let who = (status.account ?? "signed in").padding(toLength: whoWidth, withPad: " ", startingAt: 0)
             let plans = status.plans.joined(separator: ", ").padding(toLength: planWidth, withPad: " ", startingAt: 0)

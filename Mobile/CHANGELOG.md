@@ -2,6 +2,53 @@
 
 ## [Unreleased]
 
+## [0.64.3] - 2026-12-12
+
+### Changed
+
+- Tasks and approvals show a bot's Markdown as plain text.
+
+### What to Test
+
+- Ask a bot to make a task with **bold** text and a list in its note, and to ask approval for a tool call with Markdown in its reason. Open both and check they read as plain text, without asterisks or other Markdown marks.
+
+## [0.64.2] - 2026-12-05
+
+### Changed
+
+- The conversation list shows tasks waiting on you by default.
+
+### Fixed
+
+- Mobile keeps updates and read positions from different chat windows when conversations reopen offline.
+- Deleting a queued message in another window while its attachment uploads now stops the message from being sent. A message already received by the Hub stays visible.
+- Mobile cache cleanup keeps unsent files available and included in backups.
+- Queued mobile messages stay available after a restart or changes in another chat window. If the saved outbox is unreadable, a new send leaves it intact.
+- Opening Hub files with the same attachment ID in different conversations now returns each conversation’s own file.
+- Shared cards keep their own titles and pictures in each chat after relaunch. A failed outbox write keeps the draft available, and deleting one queued message preserves files another still needs.
+- Opening Hub attachment thumbnails in two conversations at once now shows the correct picture in each.
+- Hub attachment uploads stop with an error if the source file shrinks. Downloads report an error if the bytes received do not match the promised file size.
+
+### What to Test
+
+- Read new replies in two different chats in separate windows, then reopen offline. Check that both replies are visible and both chats stay read.
+- Open the same chat in two windows. While one uploads a queued attachment, delete the message in the other. Reopen the chat and check that the message stays gone.
+- On a fresh install, open a Hub with a task waiting on you and an open task. Only the task waiting on you should appear in the conversation list.
+- Queue a message with a file while offline. Reopen the app and check that the message and file are available to edit or retry.
+- Open files and shared cards in two chats, then reopen both after relaunch. Queue two messages with the same file and delete one before editing the other.
+- Open pictures in two Hub conversations, then reopen both chats after relaunch and check their thumbnails.
+- Send an empty attachment and a file larger than 512 KB to a Hub conversation. Open both on another device and check their contents.
+
+## [0.64.1] - 2026-12-04
+
+### Fixed
+
+- When a paired Hub requires a post-quantum authentication key, Mobile checks that requirement before sending another request over an existing connection.
+
+### What to Test
+
+- Update Mobile on an iPhone or iPad already paired with a Hub. Open a chat and send a message. After updating the Hub, send another message using the same pairing.
+
 ## [0.64.0] - 2026-12-02
 
 ### Changed

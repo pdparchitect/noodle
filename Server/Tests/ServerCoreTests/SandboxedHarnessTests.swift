@@ -3,7 +3,9 @@
 import Glibc
 #endif
 import Foundation
+import HubLink
 import NoodleCore
+import NoodleRuntime
 @testable import NoodleHarnessExecution
 @testable import ServerCore
 import XCTest
@@ -292,6 +294,65 @@ import XCTest
         XCTAssertTrue(text.contains(#""refreshToken":"""#), text)
         XCTAssertFalse(text.contains("r2"), text)
         XCTAssertFalse(text.contains("the-login"), text)
+    }
+
+    func testInterruptedTurnRunsOnceOnTheNextClaudeCredential() async throws {
+        let program = try harness(#"""
+        while IFS= read -r request; do
+          login=$(cat "$CLAUDE_CONFIG_DIR/.credentials.json")
+          case "$login" in
+            *the-login*) token=first; result='{"type":"result","is_error":true,"result":"API Error: 401 OAuth access token has expired."}' ;;
+            *next-login*) token=second; result='{"type":"result","is_error":false,"result":"done"}' ;;
+            *) exit 1 ;;
+          esac
+          printf '%s %s\n' "$token" "$request" >> turn-receipts
+          printf '%s\n' "$result"
+        done
+        """#)
+        let config = try ServerConfiguration(yaml: """
+        data: \(root.path)
+        harnesses:
+          claude-code: { path: '\(program.path)', profiles: [Second] }
+          codex: /bin/false
+        plans:
+          Team:
+            harnesses: [claude-code, claude-code/Second, codex]
+            fallback: [codex, claude-code/Second]
+        """)
+        let hub = try ServerHub(configuration: config, listen: { _, _, _, _ in throw LinkError("not listening") })
+        defer { hub.runtime.stopAll() }
+        let owner = try hub.add("Ada", plan: "Team")
+        hub.access.setOwner(owner, ofBot: bot.id)
+        let accounts = ServerLogins(configuration: config, profiles: repository.harnessProfiles)
+        let second = try accounts.login(.claudeCode, profile: "Second")
+        try Data(#"{"claudeAiOauth":{"accessToken":"next-login","expiresAt":4102444800000}}"#.utf8)
+            .write(to: accounts.profiles.accountHome(second).appendingPathComponent(".credentials.json"))
+        let state = AgentStorageLayout(workspace: workspace).sessionState(provider: .claudeCode, extendedAccess: false)
+        var recovery = AgentTurnRecovery(sessionStateURL: state)
+        try recovery.begin()
+        var switches: [HarnessProvider] = []
+        hub.runtime.onHarnessSwitch = { id, _ in
+            if let provider = hub.runtime.runningHarness(for: id) { switches.append(provider) }
+        }
+        defer { hub.runtime.onHarnessSwitch = nil }
+        hub.runtime.start(agent: bot, repository: repository)
+        let deadline = ContinuousClock.now + .seconds(15)
+        while recovery.hasUnfinishedTurn && !switches.contains(.codex) && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertFalse(recovery.hasUnfinishedTurn, hub.runtime.snapshot(for: bot.id).detail)
+        XCTAssertEqual(switches, [.claudeCode])
+        XCTAssertEqual(hub.runtime.runningProfile(for: bot, repository: repository), second.id)
+        let receipts = try String(contentsOf: workspace.appendingPathComponent("turn-receipts"), encoding: .utf8)
+        let lines = receipts.split(separator: "\n").map { $0.split(separator: " ", maxSplits: 1) }
+        XCTAssertEqual(lines.compactMap(\.first).map(String.init), ["first", "second"])
+        for line in lines {
+            let data = Data(try XCTUnwrap(line.last).utf8)
+            let request = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            let message = try XCTUnwrap(request["message"] as? [String: Any])
+            let content = try XCTUnwrap(message["content"] as? [[String: String]])
+            XCTAssertEqual(content.first?["text"]?.contains(AgentWakeReason.runtimeRecovered.eventText), true)
+        }
     }
 
     func testABotOnALoginNobodySignedInToDoesNotStart() async throws {

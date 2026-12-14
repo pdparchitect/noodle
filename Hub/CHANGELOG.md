@@ -2,6 +2,91 @@
 
 ## [Unreleased]
 
+### Added
+
+- A bot can withdraw a call it is still waiting for you to approve, such as one it no longer needs; it leaves Approvals on your devices.
+
+### Changed
+
+- Signing in to an MCP server that has no client registration now also works when the server refuses the Hub's published client details but takes any client ID: the Hub checks this before the browser opens and signs in with its own name as the client ID.
+
+## [0.67.1] - 2026-12-12
+
+### Changed
+
+- An archived bot's or group's picture in Settings now opens its profile, with Unarchive and Delete, which asks first.
+
+### Fixed
+
+- Bots get a reminder to reread changed tool instructions even when the skill description stays the same.
+
+## [0.67.0] - 2026-12-10
+
+### Changed
+
+- **Export…** in the menu saves the Hub's groups along with its bots, in one `.noodleexport`, and **Import…** takes such an export from Noodle or another Hub for one of the Hub's people. `.noodlebot` bundles can no longer be imported.
+
+## [0.66.1] - 2026-12-08
+
+### Fixed
+
+- Agents no longer wait about two seconds each time they run python3, git or another of macOS's developer tools from /usr/bin.
+
+## [0.66.0] - 2026-12-05
+
+### Added
+
+- Local Models offers Qwen4 35B-A3B and its OpenUncensored and OBLITERATED editions for text and tool calls on Macs with at least 48 GB of memory.
+
+### Changed
+
+- In Harness settings, the Profiles link shows how many additional profiles you’ve configured for each harness.
+
+### Fixed
+
+- Changing a bot’s harness saves its provider and login together. A configuration that exceeds the size limit leaves the previous settings readable.
+- Hub bots on token-limited plans wait when usage history is unavailable. Once spending can be verified, bots with tokens left resume automatically. Unlimited plans keep running.
+- Retrying computer creation after a registry write fails no longer leaves a duplicate when the provider can undo the first creation.
+
+- JSON attachments keep their original contents when sent or downloaded. Files with the same attachment ID in different conversations open the correct copy.
+- Messenger confirms saved messages and keeps their files if the inbox check or conversation timestamp update fails. An interrupted file import can be retried with the same ID.
+- Recording a delayed voice call or shared message keeps the conversation’s most recent activity time.
+- Reactions on a message that also appears in imported history now update the visible copy.
+- Bots can read a large Messenger inbox in batches. Messages and reactions stay unread until their batch is collected.
+- Bots can page through older Messenger history even when an earlier import duplicated a message. Messenger reports an error if the requested page boundary is missing.
+- Noodle Hub opens in each macOS account with Fast User Switching and can use a separate device pairing port for each account.
+- Importing group history preserves the 12-wake limit and lets a bot schedule follow-ups when someone writes to it.
+- Repeated Codex token reports during a session no longer inflate recorded usage or trigger spending limits early.
+- Removing a tool connection preserves other pending sign-in deletions. Cleanup checks which connections are still saved before deleting credentials.
+- When a bot restarts, it is notified of wakes that fired before it could read them.
+- Importing group history preserves unread live messages. Overlapping or retried imports keep one copy of each message.
+- On macOS, changing a bot’s saved profile during startup now takes effect on the next launch. The launch already in progress uses the profile whose credentials were checked.
+- If a restricted Claude Code bot receives a new login during a turn, a late authentication error retries the interrupted turn on that login before switching harnesses. A launch that never reaches Claude leaves the previous login eligible.
+- Restricted Claude Code starts record the selected profile and the credential file’s fingerprint and expiry for troubleshooting. Out-of-range expiry timestamps no longer crash the credential countdown.
+- Running bots now receive updated credentials while another profile is waiting for renewal. A queued Codex renewal that times out can no longer overwrite a later sign-in.
+- Bots can start on an available login while another profile is waiting for its credentials to renew.
+- Signing in to a Claude Code profile during renewal now preserves the new sign-in for running bots. Replacement Claude Code and Codex logins can renew immediately after a previous login failed.
+- Claude Code now retries an eligible login and keeps the interrupted turn when it reports an expired OAuth access token without its usual sign-in prefix.
+- Cancelling image generation now reports cancellation. If the helper exits while receiving a prompt, the bot gets the helper’s error message.
+- A late harness login check can no longer show a profile as signed in after sign-out or tell a bot to retry that old login.
+- The Activity window’s scrollbar thumb has fully rounded ends.
+- Bots on a fallback pick up edits to their saved login. A plan tries its available profiles on the current harness before moving to another harness.
+- A delayed group wake no longer wakes a bot twice after a mention or restarts a bot removed from the runtime roster.
+- Cancelling a sign-out before it starts now keeps the profile signed in. Sign-in prompts are checked against the selected harness.
+- Held bots wait for their previous process to exit before resuming. Bots preserve their saved settings across fallback crashes and their pause reason across late exits.
+- Idle bots can return from another harness to an allowed profile while their saved login is still out of usage.
+
+## [0.65.3] - 2026-12-04
+
+### Changed
+
+- On supported Macs, Hub connections can negotiate hybrid post-quantum key exchange while continuing to authenticate paired devices with P-256.
+
+### Fixed
+
+- Mac Hub connections check the current authentication pin before sending or accepting another stream on an open connection.
+- The Hub reports an unreadable pairing identity at startup and keeps its listener closed until the identity is restored.
+
 ## [0.65.2] - 2026-12-03
 
 ### Changed

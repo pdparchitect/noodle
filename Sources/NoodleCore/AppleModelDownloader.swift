@@ -53,8 +53,8 @@ public struct AppleModelDownloader: Sendable {
                   ["json", "safetensors", "model", "txt", "jinja"].contains((file.name as NSString).pathExtension) else {
                 throw HarnessSetupError("The model download contains an invalid resource.")
             }
-            let url = downloadable.sourceURL.appendingPathComponent("resolve")
-                .appendingPathComponent(downloadable.revision).appendingPathComponent(file.name)
+            let revision = downloadable.sourceURL.appendingPathComponent("resolve").appendingPathComponent(downloadable.revision)
+            let url = file.url(relativeTo: revision)
             let destination = source.appendingPathComponent(file.name)
             let previous = completed
             progress(.init(phase: .downloading, completedBytes: previous, totalBytes: downloadable.byteCount))

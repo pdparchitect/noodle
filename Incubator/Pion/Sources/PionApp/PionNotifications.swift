@@ -1,5 +1,6 @@
 import AppKit
 import NoodleCore
+import NoodleRuntimeSettings
 import SwiftUI
 import UserNotifications
 

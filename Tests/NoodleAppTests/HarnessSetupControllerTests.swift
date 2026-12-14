@@ -140,6 +140,75 @@ import XCTest
         XCTAssertEqual(HarnessPresentationCache.load(from: f.defaults)[.codex]?.authentication, .authenticated)
     }
 
+    func testDefaultLoginRetryDiscardsSuccessAfterSignOutFinishes() async throws {
+        let f = fixture(), gate = f.heldStatus()
+        let controller = HarnessSetupController(providers: [.codex: f.provider], defaults: f.defaults, signOut: { _ in })
+        let retry = Task { await controller.signedIn(f.installation) }
+        await fulfillment(of: [gate.entered], timeout: 2)
+        controller.signOut(f.installation)
+        let signOut = try XCTUnwrap(controller.operations[.codex])
+        await signOut.value
+        XCTAssertEqual(controller.authentication[.codex], .unauthenticated)
+        gate.resolve(.success(.authenticated))
+        let result = await retry.value
+        XCTAssertNil(result, "A bot cannot restart on the pre-sign-out reply")
+        XCTAssertEqual(controller.authentication[.codex], .unauthenticated)
+        XCTAssertEqual(HarnessPresentationCache.load(from: f.defaults)[.codex]?.authentication, .unauthenticated)
+        f.provider.statusResult = .authenticated
+        let fresh = await controller.signedIn(f.installation)
+        XCTAssertEqual(fresh, true)
+    }
+
+    func testDefaultLoginRetryDiscardsReplyAfterHarnessReplacement() async {
+        let f = fixture(), gate = f.heldStatus()
+        let retry = Task { await f.controller.signedIn(f.installation) }
+        await fulfillment(of: [gate.entered], timeout: 2)
+        let replacement = HarnessInstallation(provider: .codex, executablePath: "/fixtures/replacement")
+        await f.controller.refresh([replacement])
+        gate.resolve(.success(.authenticated))
+        let result = await retry.value
+        XCTAssertNil(result)
+        XCTAssertEqual(f.controller.snapshots[.codex]?.installation, replacement)
+        XCTAssertEqual(f.controller.authentication[.codex], .unauthenticated)
+    }
+
+    func testCancelledDefaultLoginRetryDiscardsItsReply() async {
+        let f = fixture(), gate = f.heldStatus()
+        let retry = Task { await f.controller.signedIn(f.installation) }
+        await fulfillment(of: [gate.entered], timeout: 2)
+        retry.cancel()
+        gate.resolve(.success(.unauthenticated))
+        let result = await retry.value
+        XCTAssertNil(result)
+        XCTAssertEqual(f.controller.authentication[.codex], .authenticated)
+    }
+
+    func testDefaultLoginRetryCannotDismissANewerTerminalSignIn() async {
+        let f = fixture(), gate = f.heldStatus()
+        let retry = Task { await f.controller.signedIn(f.installation) }
+        await fulfillment(of: [gate.entered], timeout: 2)
+        f.provider.terminal = "fixture-login"
+        f.controller.signIn(f.installation)
+        gate.resolve(.success(.authenticated))
+        let result = await retry.value
+        XCTAssertNil(result)
+        XCTAssertEqual(f.controller.terminalSignIns[.codex], "fixture-login")
+    }
+
+    func testTwoBotsCanCheckOneDefaultLoginWhileAnotherHarnessChanges() async {
+        let f = fixture(), gate = f.heldStatus()
+        let first = Task { await f.controller.signedIn(f.installation) }
+        await fulfillment(of: [gate.entered], timeout: 2)
+        await f.controller.refresh([f.claude])
+        f.provider.statusResult = .authenticated
+        let second = await f.controller.signedIn(f.installation)
+        gate.resolve(.success(.authenticated))
+        let firstResult = await first.value
+        XCTAssertEqual(firstResult, true)
+        XCTAssertEqual(second, true)
+        XCTAssertTrue(f.controller.checking.isEmpty)
+    }
+
     func testNewInstallationSupersedesPendingStatusFromOldPath() async {
         let f = fixture(), gate = f.heldStatus(), c = f.controller
         let refresh = Task { await c.refresh([f.installation]) }

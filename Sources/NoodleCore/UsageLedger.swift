@@ -248,10 +248,13 @@ public final class UsageLedger: @unchecked Sendable {
             bind(id.uuidString, to: statement, at: 1)
             sqlite3_bind_double(statement, 2, start.timeIntervalSince1970)
             var spending: [UsageSpend] = []
-            while sqlite3_step(statement) == SQLITE_ROW {
+            var result = sqlite3_step(statement)
+            while result == SQLITE_ROW {
                 spending.append(UsageSpend(date: Date(timeIntervalSince1970: sqlite3_column_double(statement, 0)),
                                            tokens: Int(sqlite3_column_int64(statement, 1))))
+                result = sqlite3_step(statement)
             }
+            guard result == SQLITE_DONE else { throw UsageLedgerError("Could not read spending: \(reason).") }
             return spending
         }
     }

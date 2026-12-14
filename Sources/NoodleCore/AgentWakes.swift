@@ -22,6 +22,11 @@ public struct AgentWake: Codable, Hashable, Sendable {
 }
 
 extension AgentWake {
+    public static func toolSkillsUpdatedNote(_ names: [String]) -> String {
+        let files = (["AGENTS.md"] + names.map { ".agents/skills/\($0)/SKILL.md" }).joined(separator: ", ")
+        return "Your available tools or their instructions changed. Reread \(files) now. Follow the current instructions and stop using any removed tools. Continue any unfinished work. If nothing else needs doing, finish silently."
+    }
+
     /// Left for a bot when it is made, so it greets the person before they write.
     public static func introductionNote(in conversationID: UUID) -> String {
         "You were just made. Introduce yourself in conversation \(conversationID): in a few sentences, say who you are, what you are best at and how you can help."
@@ -228,15 +233,30 @@ extension WorkspaceRepository {
     }
 
     public func nextWakeDate(agentID: UUID) -> Date? {
-        (try? readWakes(agentID: agentID))?.pending.first?.dueAt
+        wakeSchedule(agentID: agentID).next
+    }
+
+    /// Reading the schedule leaves fired notes available for Messenger to collect.
+    public func wakeSchedule(agentID: UUID) -> (next: Date?, hasUnread: Bool) {
+        (try? readWakeSchedule(agentID: agentID)) ?? (nil, false)
+    }
+
+    public func readWakeSchedule(agentID: UUID) throws -> (next: Date?, hasUnread: Bool) {
+        let state = try readWakes(agentID: agentID)
+        return (state.pending.first?.dueAt, !state.due.isEmpty)
     }
 
     /// Moves wakes that are due to the ones the bot is shown and puts recurring ones back for
     /// their next time. Returns whether any were due.
     public func takeDueWakes(agentID: UUID, at now: Date) throws -> Bool {
+        try takeDueWakesAndNextDate(agentID: agentID, at: now).fired
+    }
+
+    /// The next deadline and the firing decision come from the same saved schedule.
+    public func takeDueWakesAndNextDate(agentID: UUID, at now: Date) throws -> (fired: Bool, next: Date?) {
         try updateWakes(agentID: agentID) { state in
             let due = state.pending.filter { $0.dueAt <= now }
-            guard !due.isEmpty else { return false }
+            guard !due.isEmpty else { return (false, state.pending.first?.dueAt) }
             state.pending.removeAll { $0.dueAt <= now }
             state.due += due
             for wake in due {
@@ -247,7 +267,7 @@ extension WorkspaceRepository {
             state.pending.sort { $0.dueAt < $1.dueAt }
             // A recurring wake was asked for once, so only one-off wakes count as waking in a row.
             if due.contains(where: { $0.schedule == nil }) { state.fired.append(now) }
-            return true
+            return (true, state.pending.first?.dueAt)
         }
     }
 
@@ -284,7 +304,7 @@ extension WorkspaceRepository {
 
     private func lastOutsideMessageDate(agentID: UUID) throws -> Date? {
         try loadConversations().filter { $0.participantIDs.contains(agentID) }.compactMap { conversation in
-            try loadMessages(conversationID: conversation.id).last { $0.author != .agent(agentID) }?.createdAt
+            try loadMessages(conversationID: conversation.id).last { $0.imported != true && $0.author != .agent(agentID) }?.createdAt
         }.max()
     }
 }

@@ -271,6 +271,117 @@ final class HarnessSetupTests: XCTestCase {
         return executable
     }
 
+    @MainActor func testCodexRenewalThatTimedOutBeforeStartingCannotSpendAReplacementLogin() async throws {
+        let home = try XCTUnwrap(root)
+        let files = try WorkspaceMailbox(workspace: home, path: ".codex", create: true)
+        let executable = home.appendingPathComponent("codex")
+        try Data("""
+        #!/bin/sh
+        echo launched > "$CODEX_HOME/attempt"
+        echo '{}' > "$CODEX_HOME/auth.json"
+        """.utf8).write(to: executable)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        let due = Data(#"{"tokens":{"refresh_token":"expired"},"last_refresh":"2000-01-01T00:00:00Z"}"#.utf8)
+        try files.writeData(due, named: "auth.json")
+        var completion: DispatchSemaphore?
+        let logins = SharedLogins(waitForCodex: { done in completion = done; return .timedOut })
+        // Hold the main actor until the calling thread has run out of time and the user has signed in again.
+        logins.refreshCodexIfDue(loginHome: home, executable: executable, environment: ["HOME": home.path])
+        let replacement = Data(#"{"tokens":{"refresh_token":"replacement"},"last_refresh":"2099-01-01T00:00:00Z"}"#.utf8)
+        try files.writeData(replacement, named: "auth.json")
+        let done = try XCTUnwrap(completion)
+        let settled = await withCheckedContinuation { continuation in
+            DispatchQueue.global().async {
+                continuation.resume(returning: done.wait(timeout: .now() + 5) == .success)
+            }
+        }
+        XCTAssertTrue(settled)
+        XCTAssertFalse(files.contains("attempt"))
+        XCTAssertEqual(try files.read("auth.json", limit: 4096), replacement)
+    }
+
+    /// Waits for the Codex process itself to end, however it is ended. A shell's own SIGTERM trap is not reliable: one that
+    /// arrives just as the shell goes back to `read` waits for the next line, and the renewal's SIGKILL a second later then
+    /// ends the shell before the trap has said anything.
+    func testCodexTimeoutStopsAnAlreadyRunningRenewal() async throws {
+        let home = try XCTUnwrap(root)
+        let files = try WorkspaceMailbox(workspace: home, path: ".codex", create: true)
+        let executable = home.appendingPathComponent("codex")
+        try Data(#"""
+        #!/bin/sh
+        echo $$ > "$CODEX_HOME/pid"
+        while IFS= read -r line; do
+          case "$line" in
+            *'"id":1'*) echo '{"id":1,"result":{}}' ;;
+            *'"refreshToken":true'*) touch "$CODEX_HOME/refreshing" ;;
+          esac
+        done
+        """#.utf8).write(to: executable)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        let due = Data(#"{"tokens":{"refresh_token":"due"},"last_refresh":"2000-01-01T00:00:00Z"}"#.utf8)
+        try files.writeData(due, named: "auth.json")
+        let refreshing = DispatchSemaphore(value: 0)
+        let changes = try files.observeChanges(on: .global()) {
+            if files.contains("refreshing") { refreshing.signal() }
+        }
+        defer { changes.cancel() }
+        let stopped = expectation(description: "Codex process terminates after the caller times out")
+        var exit: DispatchSourceProcess?
+        let logins = SharedLogins(waitForCodex: { _ in
+            XCTAssertEqual(refreshing.wait(timeout: .now() + 5), .success)
+            // Watched from while it surely runs, waiting for the answer to its refresh.
+            let said = (try? files.read("pid", limit: 32)).map { String(decoding: $0, as: UTF8.self) } ?? ""
+            if let pid = pid_t(said.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .global())
+                source.setEventHandler { stopped.fulfill() }
+                source.resume()
+                exit = source
+            } else {
+                XCTFail("Codex did not say which process it is")
+            }
+            return .timedOut
+        })
+        await Task.detached {
+            logins.refreshCodexIfDue(loginHome: home, executable: executable, environment: ["HOME": home.path])
+        }.value
+        await fulfillment(of: [stopped], timeout: 5)
+        exit?.cancel()
+    }
+
+    func testCodexRenewsAReplacementLoginDuringTheFailedLoginsCooldown() async throws {
+        let home = try XCTUnwrap(root)
+        let files = try WorkspaceMailbox(workspace: home, path: ".codex", create: true)
+        let executable = home.appendingPathComponent("codex")
+        try Data(#"""
+        #!/bin/sh
+        while IFS= read -r line; do
+          case "$line" in
+            *'"id":1'*) echo '{"id":1,"result":{}}' ;;
+            *'"refreshToken":true'*)
+              echo attempt >> "$CODEX_HOME/attempts"
+              if /usr/bin/grep -q replacement "$CODEX_HOME/auth.json"; then
+                echo '{"tokens":{"access_token":"renewed"},"last_refresh":"2099-01-01T00:00:00Z"}' > "$CODEX_HOME/auth.json"
+                echo '{"id":2,"result":{"account":{"type":"chatgpt"},"requiresOpenaiAuth":true}}'
+              else
+                echo '{"id":2,"result":{"account":null,"requiresOpenaiAuth":true}}'
+              fi ;;
+          esac
+        done
+        """#.utf8).write(to: executable)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        let logins = SharedLogins()
+        for token in ["spent", "replacement"] {
+            try files.writeData(Data(#"{"tokens":{"refresh_token":"\#(token)"},"last_refresh":"2000-01-01T00:00:00Z"}"#.utf8), named: "auth.json")
+            for _ in 0..<2 {
+                await Task.detached {
+                    logins.refreshCodexIfDue(loginHome: home, executable: executable, environment: ["HOME": home.path])
+                }.value
+            }
+            let attempts = try files.read("attempts", limit: 100)
+            XCTAssertEqual(String(decoding: attempts, as: UTF8.self), token == "spent" ? "attempt\n" : "attempt\nattempt\n")
+        }
+        XCTAssertFalse(CodexLoginRefresh.isDue(try files.read("auth.json", limit: 4096)))
+    }
 
     func testCodexLoginRefreshIsDueADayBeforeCodexWouldRefreshItSelf() {
         func login(_ refreshed: String) -> Data {

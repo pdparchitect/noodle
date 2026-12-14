@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-10
+
+### Added
+
+- A Local Mac can sign into a standard account you already have: choose Existing Account and enter its name and password. Noodle Computer never changes that account, and removing the Local Mac leaves it and its files on your Mac.
+
+### Fixed
+
+- A Local Mac's desktop is sharp in a large or full-screen window. It is shown at up to the display's own resolution instead of a 1280-wide picture enlarged, and without black bars above and below.
+
+## [0.37.2] - 2026-12-05
+
+### Fixed
+
+- On Linux hosts with less than 16 GiB of memory, Noodle Computer gives new Windows guests and their installer 4 GiB of RAM, matching the Mac default.
+- Noodle Computer opens in each macOS account with Fast User Switching.
+
 ## [0.37.1] - 2026-12-03
 
 ### Fixed

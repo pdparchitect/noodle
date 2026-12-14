@@ -105,9 +105,25 @@ public struct ManagedHarnessStore: Sendable {
             .appendingPathComponent(id.uuidString.lowercased(), isDirectory: true)
     }
 
-    /// Interrupted downloads are never resumed.
+    /// Interrupted downloads are never resumed. A live download or pending publication keeps its files.
     public func removeAbandonedStaging() {
-        try? FileManager.default.removeItem(at: directory.appendingPathComponent(Self.stagingName, isDirectory: true))
+        guard AgentStorageLayout.exists(directory) else { return }
+        _ = try? beginStaging()
+    }
+
+    fileprivate func beginStaging() throws -> FileHandle {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try AgentStorageLayout.requireDirectory(directory)
+        let descriptor = open(directory.appendingPathComponent(".staging.lock").path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        // Only a downloader with exclusive access may sweep. Each active download then
+        // holds shared access until its host finishes publishing, including across processes.
+        if flock(descriptor, LOCK_EX | LOCK_NB) == 0 {
+            try? FileManager.default.removeItem(at: directory.appendingPathComponent(Self.stagingName, isDirectory: true))
+        }
+        guard flock(descriptor, LOCK_SH) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        return handle
     }
 
     func folder(_ provider: HarnessProvider) -> URL {
@@ -319,6 +335,11 @@ public struct StagedHarness: Equatable, Sendable {
     public let provider: HarnessProvider
     public let version: String
     public let staging: UUID
+    fileprivate let stagingLock: FileHandle
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.provider == rhs.provider && lhs.version == rhs.version && lhs.staging == rhs.staging
+    }
 }
 
 /// Runs in the sandboxed app: network and unpacking stay inside its sandbox, and
@@ -362,7 +383,8 @@ public struct HarnessDownloader: Sendable {
             }
         }
 
-        store.removeAbandonedStaging()
+        let stagingLock = try store.beginStaging()
+        defer { withExtendedLifetime(stagingLock) {} }
         let id = UUID(), staged = store.staging(id)
         try FileManager.default.createDirectory(at: staged, withIntermediateDirectories: true)
         var finished = false
@@ -397,7 +419,7 @@ public struct HarnessDownloader: Sendable {
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
         try Task.checkCancellation()
         finished = true
-        return StagedHarness(provider: provider, version: release.version, staging: id)
+        return StagedHarness(provider: provider, version: release.version, staging: id, stagingLock: stagingLock)
     }
 
     static func digest(_ url: URL, _ algorithm: HarnessDistribution.Expectation.Algorithm) throws -> String {

@@ -3,7 +3,7 @@ public enum TaskListFilter: String, CaseIterable, Identifiable, Sendable {
     case hidden, waitingOnMe, allOpen
 
     public static let key = "sidebarTasks"
-    public static let standard = Self.hidden
+    public static let standard = Self.waitingOnMe
     public var id: String { rawValue }
 
     public var name: String {

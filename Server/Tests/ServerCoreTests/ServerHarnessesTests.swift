@@ -72,4 +72,10 @@ import XCTest
         XCTAssertNil(ServerAdminCommands.target([]))
         XCTAssertNil(ServerAdminCommands.target(["grok"]))
     }
+
+    func testIncompleteCommandLineLoginCannotSelectTheDefaultAccount() {
+        for arguments in [["codex/"], ["/codex"], ["/"], [""], ["codex", "--profile", ""]] {
+            XCTAssertNil(ServerAdminCommands.target(arguments), "\(arguments)")
+        }
+    }
 }

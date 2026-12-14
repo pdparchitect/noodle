@@ -53,6 +53,9 @@ public enum DefaultLinuxInstaller {
 public struct Computer: Codable, Identifiable, Equatable, Sendable {
     public static var desktopImage: String { ComputerTemplate.desktop.imageReference }
     public static var shellImage: String { ComputerTemplate.shell.imageReference }
+    public static func defaultWindowsMemoryGiB(hostMemory: UInt64 = ProcessInfo.processInfo.physicalMemory) -> Int {
+        hostMemory >= 16 << 30 ? 8 : 4
+    }
     public var hasDesktop: Bool { template?.type == .desktop }
     public var hasDisplay: Bool { hasDesktop || kind == .localMac || kind == .windows }
     /// Its screen can follow the window's size.
@@ -80,6 +83,9 @@ public struct Computer: Codable, Identifiable, Equatable, Sendable {
     public var macAddress: String?
     public var appearance: ComputerAppearance?
     public var localMacSetupRequested: Bool?
+    /// The short name of an account the person made, which this Local Mac signs into; nil when
+    /// Noodle Computer made the account. A lent account is never changed or deleted.
+    public var localMacAccount: String?
     /// Kept for Noodle Hub's bots rather than this Mac's own; listed apart.
     public var hub: Bool?
     /// Whom Noodle Hub keeps it for, as the Hub last said; listed under them.

@@ -12,14 +12,16 @@ public struct HarnessLoginInspection: Sendable {
 
     /// Nil for a harness this does not cover, or a login nobody has signed in to. `secret` reads the Keychain item
     /// Claude Code keeps a login in on a Mac, which comes before its file there.
-    public init?(provider: HarnessProvider, loginHome: URL,
+    public init?(provider: HarnessProvider, loginHome: URL, storageRoot: URL? = nil,
                  secret: (String, String) throws -> Data? = { _, _ in nil }) {
         guard provider == .claudeCode || provider == .codex, let folder = provider.accountFolder else { return nil }
         let source = loginHome.appendingPathComponent(folder, isDirectory: true)
         let name = provider == .claudeCode ? ".credentials.json" : "auth.json"
         let file = try? Data(contentsOf: source.appendingPathComponent(name))
         let found = provider == .claudeCode
-            ? ((try? secret("Claude Code-credentials", NSUserName())) ?? file).flatMap { try? RestrictedHarnessStorage.claudeLogin($0) }
+            ? ((try? secret("Claude Code-credentials", NSUserName())) ?? file).flatMap {
+                try? RestrictedHarnessStorage.claudeLoginForInspection($0, loginHome: loginHome, storageRoot: storageRoot)
+            }
             : file
         guard let found, let login = try? RestrictedHarnessStorage.withoutRefreshToken(found, provider: provider) else { return nil }
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("noodle-login-\(UUID().uuidString)", isDirectory: true)

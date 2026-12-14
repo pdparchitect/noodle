@@ -105,12 +105,11 @@ public final class ToolBridgeBroker: @unchecked Sendable {
     private var claimed: [UUID: Date] = [:]
     private var running = 0
     private let mailboxMonitor = WorkspaceMailboxMonitor()
-    private var skillsObserver: (@Sendable (UUID) -> Void)?
+    private var skillsObserver: (@Sendable (UUID, [String]) -> Void)?
     /// Counts skill rewrites, so a listing that was overtaken by a newer one is not written.
     private var skillsGeneration = 0
-    /// Called when the set or text of a bot's generated skills changed, so the app can
-    /// refresh what that bot's AGENTS.md lists.
-    public var onSkillsChanged: (@Sendable (UUID) -> Void)? {
+    /// One notification per bot, naming the skills to reread. A removal alone leaves the list empty.
+    public var onSkillsChanged: (@Sendable (UUID, [String]) -> Void)? {
         get { queue.sync { skillsObserver } }
         set { queue.sync { skillsObserver = newValue } }
     }
@@ -140,10 +139,13 @@ public final class ToolBridgeBroker: @unchecked Sendable {
                     queue.async { [weak self] in
                         defer { written.resume() }
                         guard let self, generation == self.skillsGeneration, self.agents.contains(where: { $0.id == agent.id }) else { return }
-                        let before = ToolProviderSkills.generated(workspace: agent.workspace).map { $0.name + "\n" + $0.description }
+                        let before = ToolProviderSkills.digests(workspace: agent.workspace)
                         ToolProviderListing.synchronize(workspace: agent.workspace, listings: listings)
-                        if before != ToolProviderSkills.generated(workspace: agent.workspace).map({ $0.name + "\n" + $0.description }) {
-                            self.skillsObserver?(agent.id)
+                        let after = ToolProviderSkills.digests(workspace: agent.workspace)
+                        if before != after {
+                            // Only registered provider IDs belong in a wake, never arbitrary workspace filenames.
+                            let changed = listings.map(\.manifest.id).filter { after[$0] != nil && before[$0] != after[$0] }
+                            self.skillsObserver?(agent.id, changed)
                         }
                     }
                 }

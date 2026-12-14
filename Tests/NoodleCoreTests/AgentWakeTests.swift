@@ -95,22 +95,50 @@ final class AgentWakeTests: XCTestCase {
         XCTAssertTrue(refused.standardError.contains("3"), refused.standardError)
     }
 
-    func testTwelveWakesInARowNeedAMessageFromSomeoneElse() throws {
-        let created = try repository.createAgent(named: "Build Bot")
-        let bot = created.agent
-        var now = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded())
-        for index in 1...12 {
+    private func exhaustOneOffWakes(for bot: AgentRecord) throws -> Date {
+        var now = bot.createdAt
+        for index in 1...AgentWakeLimits.withoutOutsideMessages {
             _ = try repository.scheduleWake(agentID: bot.id, at: now.addingTimeInterval(300), note: "Wake \(index)", now: now)
             now.addTimeInterval(300)
             XCTAssertTrue(try repository.takeDueWakes(agentID: bot.id, at: now))
         }
-        _ = try repository.sendAgentMessage(agentID: bot.id, conversationID: created.conversation.id, body: "Still going")
+        return now
+    }
+
+    func testTwelveWakesInARowNeedAMessageFromSomeoneElse() throws {
+        let created = try repository.createAgent(named: "Build Bot", now: Date(timeIntervalSince1970: 1_800_000_000))
+        let bot = created.agent
+        let now = try exhaustOneOffWakes(for: bot)
+        _ = try repository.sendAgentMessage(agentID: bot.id, conversationID: created.conversation.id, body: "Still going", now: now)
         XCTAssertThrowsError(try repository.scheduleWake(agentID: bot.id, at: now.addingTimeInterval(300), note: "13", now: now)) {
             XCTAssertTrue($0.localizedDescription.contains("12"), $0.localizedDescription)
         }
         try repository.append(ChatMessage(conversationID: created.conversation.id, author: .user, body: "Carry on",
                                           createdAt: now, delivery: .queued))
         XCTAssertNoThrow(try repository.scheduleWake(agentID: bot.id, at: now.addingTimeInterval(300), note: "13", now: now))
+    }
+
+    func testOlderGroupHistoryDoesNotHideALiveReplyFromTheWakeLimit() throws {
+        let bot = try repository.createAgent(named: "Builder", now: Date(timeIntervalSince1970: 1_800_000_000)).agent
+        let group = try repository.createGroup(named: "Build", participantIDs: [bot.id], existingAgents: [bot], now: bot.createdAt)
+        let now = try exhaustOneOffWakes(for: bot)
+        _ = try repository.sendUserMessage(conversationID: group.id, body: "Check again later", now: now)
+        let history = ChatMessage(conversationID: group.id, author: .user, body: "Yesterday's request",
+                                  createdAt: now.addingTimeInterval(-86_400), delivery: .delivered)
+        try repository.importMessages([history], into: group.id)
+        XCTAssertNoThrow(try repository.scheduleWake(agentID: bot.id, at: now.addingTimeInterval(300), note: "Check the build", now: now))
+    }
+
+    func testImportingHistoryAloneDoesNotRenewTheWakeAllowance() throws {
+        let bot = try repository.createAgent(named: "Builder", now: Date(timeIntervalSince1970: 1_800_000_000)).agent
+        let now = try exhaustOneOffWakes(for: bot).addingTimeInterval(60)
+        let group = try repository.createGroup(named: "Build", participantIDs: [bot.id], existingAgents: [bot], now: now)
+        let history = ChatMessage(conversationID: group.id, author: .user, body: "From before this group was copied",
+                                  createdAt: now.addingTimeInterval(-1), delivery: .delivered)
+        try repository.importMessages([history], into: group.id)
+        XCTAssertThrowsError(try repository.scheduleWake(agentID: bot.id, at: now.addingTimeInterval(300), note: "Check again", now: now)) {
+            XCTAssertTrue($0.localizedDescription.contains("12"), $0.localizedDescription)
+        }
     }
 
     private var utc: Calendar {

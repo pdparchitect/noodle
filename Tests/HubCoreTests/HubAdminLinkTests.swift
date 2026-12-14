@@ -41,9 +41,9 @@ import XCTest
         let ada = try hub.access.addUser(named: "Ada")
         hub.access.move(ada, to: family)
         let admin = HubPairing(directory: root.appendingPathComponent("Admin"), deviceName: "Grace’s iPhone")
-        await admin.join(link.invite(grace).url().absoluteString)
+        await admin.join(try link.invite(grace).url().absoluteString)
         let phone = HubPairing(directory: root.appendingPathComponent("Phone"), deviceName: "Ada’s iPhone")
-        await phone.join(link.invite(ada).url().absoluteString)
+        await phone.join(try link.invite(ada).url().absoluteString)
         XCTAssertNil(admin.error)
         XCTAssertNil(phone.error)
         return Fixture(hub: hub, link: link, root: root, grace: try XCTUnwrap(hub.access.users.first), ada: ada, family: family,
@@ -235,7 +235,7 @@ import XCTest
         addTeardownBlock { await MainActor.run { link.stop() } }
         guard case .listening = link.state else { throw XCTSkip("Could not listen: \(link.state)") }
         let phone = HubPairing(directory: root.appendingPathComponent("Phone"), deviceName: "iPhone")
-        await phone.join(link.invite(try XCTUnwrap(access.users.first)).url().absoluteString)
+        await phone.join(try link.invite(XCTUnwrap(access.users.first)).url().absoluteString)
         XCTAssertNil(phone.error)
         XCTAssertEqual(phone.status?.isAdmin, false)
         let refused = await refusal(.users, from: phone)
@@ -407,9 +407,9 @@ import XCTest
         hub.access.setAdmin(true, for: grace)
         let ada = try hub.access.addUser(named: "Ada")
         let admin = HubPairing(directory: root.appendingPathComponent("Admin"), deviceName: "Grace’s Mac")
-        await admin.join(link.invite(grace).url().absoluteString)
+        await admin.join(try link.invite(grace).url().absoluteString)
         let phone = HubPairing(directory: root.appendingPathComponent("Phone"), deviceName: "Ada’s iPhone")
-        await phone.join(link.invite(ada).url().absoluteString)
+        await phone.join(try link.invite(ada).url().absoluteString)
         return Fixture(hub: hub, root: root, grace: grace, ada: ada, family: family, admin: admin, phone: phone)
     }
 

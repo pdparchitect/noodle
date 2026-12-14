@@ -7,18 +7,25 @@ import ProductIdentity
 @MainActor public final class ManagedHarnessInstaller: HarnessInstalling {
     private let store: ManagedHarnessStore
     private let log = ProductLog(.runtime, .lifecycle)
-    public init(store: ManagedHarnessStore) { self.store = store }
+    private let downloader: HarnessDownloader
+    private let connect: () throws -> ExtendedAgentConnection
+    public convenience init(store: ManagedHarnessStore) {
+        self.init(store: store, downloader: HarnessDownloader(), connect: { try ExtendedAgentConnection() })
+    }
+    init(store: ManagedHarnessStore, downloader: HarnessDownloader, connect: @escaping () throws -> ExtendedAgentConnection) {
+        self.store = store
+        self.downloader = downloader
+        self.connect = connect
+    }
 
     public func manages(_ installation: HarnessInstallation) -> Bool { store.manages(installation) }
 
     public func install(_ provider: HarnessProvider, progress: @escaping @MainActor (HarnessDownloadProgress) -> Void) async throws {
-        let store = store, log = log
+        let store = store, log = log, downloader = downloader
         log.notice("install \(provider.rawValue, privacy: .public): staging into \(store.directory.path)")
         let staged: StagedHarness?
         do {
-            staged = try await Task.detached(priority: .utility) {
-                try await HarnessDownloader().stage(provider, into: store) { update in Task { @MainActor in progress(update) } }
-            }.value
+            staged = try await downloader.stage(provider, into: store) { update in Task { @MainActor in progress(update) } }
         } catch {
             log.error("install \(provider.rawValue, privacy: .public): staging failed: \(error.localizedDescription)")
             throw error
@@ -27,9 +34,11 @@ import ProductIdentity
             log.notice("install \(provider.rawValue, privacy: .public): current release already installed")
             return
         }
+        defer { withExtendedLifetime(staged) {} }
         progress(.init(phase: .installing, completedBytes: 0, totalBytes: 0))
         do {
-            let published = try await HarnessPublishOperation().run(staged)
+            try Task.checkCancellation()
+            let published = try await HarnessPublishOperation(connection: connect()).run(staged)
             let found = store.executable(provider)?.path ?? "nothing"
             log.notice("install \(provider.rawValue, privacy: .public): published \(published); discovery sees \(found)")
         } catch {
@@ -50,7 +59,7 @@ import ProductIdentity
     private let connection: ExtendedAgentConnection
     private var continuation: CheckedContinuation<String, Error>?
     private var timeout: Task<Void, Never>?
-    init() throws { connection = try ExtendedAgentConnection() }
+    init(connection: ExtendedAgentConnection) { self.connection = connection }
 
     /// The published executable's path, as the Agent Host reports it.
     func run(_ staged: StagedHarness) async throws -> String {

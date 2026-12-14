@@ -75,6 +75,28 @@ import XCTest
                        "Its agent.json, with the grant, goes with it")
     }
 
+    /// File › Export and Import in Noodle, Pion and Rook: a bot moving out, chosen or in a group chosen, stops and is
+    /// archived here, marked as moved, so it never runs in two places; the export brings it back under its own ID,
+    /// running again where it lands.
+    func testMovingABotOutStopsAndArchivesItAndItsExportImportsUnderItsOwnID() throws {
+        let f = try fixture(), agent = try f.agent("Diego"), process = try f.start(agent)
+        let group = try f.repository.createGroup(named: "CBK Dev", participantIDs: [agent.id], existingAgents: f.repository.loadAgents())
+        let folder = f.root.appendingPathComponent("Bundles")
+
+        let bundle = try f.runtime.moveOut(bots: [], groups: [group.id], into: folder, repository: f.repository)
+
+        XCTAssertEqual(bundle.lastPathComponent, "CBK Dev.\(NoodleExport.fileExtension)")
+        XCTAssertEqual(process.stops, 1)
+        XCTAssertTrue(f.repository.isMovedOut(agent.id))
+        XCTAssertThrowsError(try f.runtime.importExport(from: bundle, repository: f.repository), "It is here already")
+
+        try f.repository.deleteAgent(agent)
+        try f.repository.deleteConversation(id: group.id)
+        let imported = try XCTUnwrap(f.runtime.importExport(from: bundle, repository: f.repository).bots.first)
+        XCTAssertEqual(imported.id, agent.id)
+        XCTAssertNil(imported.archivedAt)
+    }
+
     func testUnrestrictedAccessStaysOffUntilTurnedOnOutsideTheApp() throws {
         let f = try fixture(), agent = try f.agent()
         f.defaults.removeObject(forKey: "AllowUnrestrictedAccess")
@@ -171,11 +193,13 @@ import XCTest
         let f = try fixture(), agent = try f.agent(), old = try f.start(agent)
         old.automaticallyStops = false
         f.runtime.setExtendedAccess(true, agent: agent, repository: f.repository)
+        let staleReply = try XCTUnwrap(old.stopCompletions.first)
         f.runtime.stop(agentID: agent.id)
+        old.finishStop(true)
         let current = try f.start(agent)
         current.automaticallyStops = false
         f.runtime.setExtendedAccess(true, agent: agent, repository: f.repository)
-        old.finishStop(true)
+        staleReply(true)
         XCTAssertEqual(f.factory.processes.count, 2)
         XCTAssertFalse(f.runtime.accessConfiguration.isExtended(for: agent))
         XCTAssertTrue(f.runtime.changingAccess.contains(agent.id))
@@ -188,17 +212,33 @@ import XCTest
         let f = try fixture(), agent = try f.agent(), old = try f.start(agent)
         old.automaticallyStops = false
         f.runtime.restart(agent: agent, repository: f.repository)
+        let staleReply = try XCTUnwrap(old.stopCompletions.first)
         f.runtime.stop(agentID: agent.id)
+        old.finishStop(true)
         let current = try f.start(agent)
         current.automaticallyStops = false
         var updated = agent
         updated.modelIdentifier = "replacement-model"
         f.runtime.restart(agent: updated, repository: f.repository)
-        old.finishStop(true)
+        staleReply(true)
         XCTAssertEqual(f.factory.processes.count, 2)
         XCTAssertTrue(f.runtime.changingAccess.contains(agent.id))
         current.finishStop(true)
         XCTAssertEqual(f.factory.processes.count, 3)
         XCTAssertEqual(f.factory.processes.last?.configuration.modelIdentifier, "replacement-model")
+    }
+}
+
+@MainActor final class ExportRequestTests: XCTestCase {
+    /// The export link opens the window once: a main window opened later, after the window was closed, finds
+    /// nothing left to open.
+    func testTheExportLinkOpensTheWindowOnce() throws {
+        let fixture = try StoreFixture()
+        defer { fixture.cleanUp() }
+        let store = fixture.store
+        XCTAssertFalse(store.takeExportRequest(), "Nothing asked for yet")
+        XCTAssertTrue(store.openExportLink(URL(string: "noodle://\(NoodleStore.exportHost)")!))
+        XCTAssertTrue(store.takeExportRequest(), "The first main window opens it")
+        XCTAssertFalse(store.takeExportRequest(), "A main window opened later does not open it again")
     }
 }

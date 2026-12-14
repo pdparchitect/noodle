@@ -51,8 +51,9 @@ public final class ClaudeAgentProcess: AgentRuntimeProcess {
     private var usageResetsAt: Date?
     /// Held for Kick after a safety stop; new messages wait instead of starting Claude again.
     private var paused = false
-    /// A turn finished on the login since this runtime started, so no refusal of it is noted.
-    private var loginWorked = false
+    /// The login present when this turn started, before a renewal can replace it.
+    private var turnLogin: Data?
+    private var lastSuccessfulLogin: Data?
     private lazy var trace = RuntimeTrace(agentID: configuration.id, provider: .claudeCode, workspace: workspaceURL)
 
 
@@ -95,6 +96,8 @@ public final class ClaudeAgentProcess: AgentRuntimeProcess {
         guard connection == nil, !paused, !shutdown.isPending else { return }
         intentionallyStopped = false
         terminationReported = false
+        turnLogin = nil
+        lastSuccessfulLogin = nil
         lastErrorText = nil
         update(.starting, "Starting Claude Code")
         trace.runtimeStarting()
@@ -149,7 +152,7 @@ public final class ClaudeAgentProcess: AgentRuntimeProcess {
                     if let error {
                         // The host refuses a start on a login Claude Code already refused.
                         if ClaudeProtocol.isAuthenticationFailure(error) {
-                            self.pauseForSignIn(refused: RestrictedHarnessStorage.isRefusal(error),
+                            self.pauseForSignIn(reachedHarness: false, refused: RestrictedHarnessStorage.isRefusal(error),
                                                 detail: RestrictedHarnessStorage.isMissingLogin(error) ? error : nil)
                         } else {
                             self.reportUnexpectedTermination(error)
@@ -332,6 +335,7 @@ public final class ClaudeAgentProcess: AgentRuntimeProcess {
         do {
             let data = try Self.userMessage(reason.eventText + handoff.context())
             try turnRecovery.begin()
+            captureTurnLogin()
             connection.write(data)
             handoff.clear()
             trace.record(.wakeSubmitted)
@@ -422,9 +426,9 @@ public final class ClaudeAgentProcess: AgentRuntimeProcess {
             return
         }
         // Claude Code answered on the login, so a refusal noted earlier no longer holds.
-        if !failed, !extendedAccess, !loginWorked {
-            loginWorked = true
-            RestrictedHarnessStorage.forgetRefusedLogin(provider: .claudeCode, workspace: workspaceURL)
+        if !failed, let turnLogin, turnLogin != lastSuccessfulLogin {
+            lastSuccessfulLogin = turnLogin
+            RestrictedHarnessStorage.forgetRefusedLogin(provider: .claudeCode, workspace: workspaceURL, matching: turnLogin)
         }
         if failed, usageRejected || detail.map(ClaudeProtocol.isUsageLimit) == true {
             // Restarting cannot restore usage. The unfinished turn stays recorded, so the bot picks it up when usage is back, on Kick or on another harness.
@@ -453,9 +457,14 @@ public final class ClaudeAgentProcess: AgentRuntimeProcess {
         sendPendingNotificationIfPossible()
     }
 
+    private func captureTurnLogin() {
+        turnLogin = extendedAccess ? nil : RestrictedHarnessStorage.claudeLoginStamp(workspace: workspaceURL)
+    }
+
     private func beginSelfStartedTurn() {
         do { try turnRecovery.begin() }
         catch { reportUnexpectedTermination(error.localizedDescription); return }
+        captureTurnLogin()
         turnIsActive = true
         update(.working, "Following up on background work")
     }
@@ -470,7 +479,8 @@ public final class ClaudeAgentProcess: AgentRuntimeProcess {
 
     private func didTerminate(status: Int32) {
         if let lastErrorText, ClaudeProtocol.isAuthenticationFailure(lastErrorText) {
-            pauseForSignIn(refused: RestrictedHarnessStorage.isRefusal(lastErrorText))
+            pauseForSignIn(reachedHarness: !RestrictedHarnessStorage.isMissingLogin(lastErrorText),
+                           refused: RestrictedHarnessStorage.isRefusal(lastErrorText))
             return
         }
         reportUnexpectedTermination(lastErrorText ?? "Claude Code exited with status \(status)")
@@ -480,14 +490,18 @@ public final class ClaudeAgentProcess: AgentRuntimeProcess {
     /// A start `refused` on the login Claude Code already refused reached no one, so it is not noted
     /// again, and the runtime learns when that refusal lapses.
     /// `detail` is the host's own, where it says how to sign in there, such as on a server.
-    private func pauseForSignIn(refused: Bool = false, detail: String? = nil) {
+    private func pauseForSignIn(reachedHarness: Bool = true, refused: Bool = false, detail: String? = nil) {
         guard !intentionallyStopped, !terminationReported else { return }
-        loginWorked = false
         var refusedUntil: Date?
         if refused {
             refusedUntil = RestrictedHarnessStorage.refusedUntil(provider: .claudeCode, workspace: workspaceURL) ?? Date()
-        } else if !extendedAccess {
-            try? RestrictedHarnessStorage.loginFailed(provider: .claudeCode, workspace: workspaceURL)
+        } else if reachedHarness, !extendedAccess {
+            let recorded = try? RestrictedHarnessStorage.loginFailed(provider: .claudeCode, workspace: workspaceURL,
+                                                                     matching: turnIsActive ? turnLogin : nil)
+            if recorded == false {
+                reportUnexpectedTermination("Claude Code’s login changed during the turn")
+                return
+            }
         }
         trace.finish(.turnFailed)
         disconnect()

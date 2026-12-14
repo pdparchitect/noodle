@@ -25,7 +25,7 @@ import XCTest
     /// Stop asked the harness to cancel its turn this many times; one that cannot is restarted at once.
     var cancels = 0
     var cancelsTurns = true
-    private var stopCompletions: [(Bool) -> Void] = []
+    private(set) var stopCompletions: [(Bool) -> Void] = []
     func cancelTurn() -> Bool { cancels += 1; return cancelsTurns }
 
     init(_ launch: AgentRuntimeLaunch) {
@@ -183,8 +183,8 @@ import XCTest
         return waits.dropFirst(index).first { $0.0 == duration }!.1
     }
     func releaseAll() { waits.forEach { $0.1.resolve(.failure(CancellationError())) } }
-    func waitUntil(_ predicate: () -> Bool) async throws {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+    func waitUntil(timeout: Duration = .seconds(2), _ predicate: () -> Bool) async throws {
+        let deadline = ContinuousClock.now.advanced(by: timeout)
         while !predicate() {
             guard ContinuousClock.now < deadline else {
                 XCTFail("Runtime transition did not complete")

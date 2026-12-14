@@ -6,10 +6,161 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Added
+
+- A bot can withdraw a call it is still waiting for you to approve, such as one it no longer needs; it leaves Approvals and its notification goes away.
+
+### Changed
+
+- Signing in to an MCP server that has no client registration now also works when the server refuses Noodle's published client details but takes any client ID: Noodle checks this before the browser opens and signs in with its own name as the client ID.
+
 ### Fixed
 
+- Reactions and chat effects from your Mac’s bots in a Noodle Hub group reach the group right away, as their messages do.
+- What your Mac’s bots say in a group kept on your Mac reaches the Noodle Hub bots in it right away, not only at the next sync.
+
+## [0.107.0] - 2026-12-12
+
+### Added
+
+- incident.io in Add Tools: its MCP server, signed in to in the browser, for incidents, alerts, on-call and status pages.
+- Approvals list a bot's calls to the same tool together and show the first five, with Show More for the rest. Click one to see the call; there, the ⋯ menu beside Decline and Approve decides all of a bot's calls to that tool at once, or every waiting call, and can also keep approving a bot's calls to that tool for 15 minutes, an hour, four hours or the rest of the day, until you stop it from the same menu or quit Noodle; each of those calls runs at once and is still recorded as approved by you.
+
+### Changed
+
+- Square tool icons in the Mac sidebar now have the same rounded corners as on tool pages.
+- You can search for bots and groups in **File → Export…** without losing your selections. Click **Export…** to choose a destination folder.
+- Searching for bots or tool connections to add also looks in their descriptions, and finds every word you type in any order, as the computer and browser searches now do too.
+- Tasks and approvals show a bot's Markdown as plain text, on the Mac and the iPhone.
+- In a group with a lead, a bot named by its full name without the @, as picking it after typing @ writes it, hears your message with the lead too, and the other bots now wait five seconds rather than three.
+- A bot running in Claude Code adds no Claude attribution to its commits or pull requests: no Co-Authored-By line, pull request text or session link.
+- An archived bot's or group's picture in Settings stays gray but now opens its profile, with Unarchive and Delete, which asks first; there is no need to bring it back just to delete it.
+
+### Fixed
+
+- Bots get a reminder to reread changed tool instructions even when the skill description stays the same.
+- Noodle stays responsive while a long conversation comes over from a Hub, and the history it brings no longer plays the message sound, marks messages unread or wakes bots.
+- An archived group, such as one exported to a Hub, no longer keeps a copy on the Hub for the Hub's bots in it, so the Hub no longer shows it twice. Copies already made are removed.
+- A group kept on your Mac that has a Hub's bots in it now shows in This Mac rather than in that Hub's space.
+
+### Fixed
+
+- The quick launcher and the sidebar search now find a bot by its description, and the launcher no longer autocorrects the search.
+
+## [0.106.0] - 2026-12-10
+
+### Added
+
+- A bot named in a message, with @ or by its full name, shows in the accent colour, and clicking the name opens the bot's profile.
+
+### Changed
+
+- **File → Export…** saves groups along with bots, together in one `.noodleexport`, to move to a Noodle Hub or Server; picking a group picks every bot in it, and each group keeps its messages. **File → Import…** brings an export in. Bots saved as `.noodlebot` by earlier versions can no longer be imported. Scripts open the window with `open noodle://export`.
+
+### Fixed
+
+- Browser tool guidance tells bots that tab tools take a tab from open or tab, the tool's current name.
+- Closing Export and then the main window no longer brings Export back when the main window opens again.
+
+## [0.105.1] - 2026-12-08
+
+### Changed
+
+- The Tasks window opens with its first task selected.
+
+### Fixed
+
+- Switching the Mac between light and dark while Noodle is open redraws the conversation and its background in the new appearance, rather than leaving white text on grey.
+- Dragging an attachment out of a conversation no longer fails with “couldn't be saved in the folder NoodleAttachmentDrag…”.
+- Agents no longer wait about two seconds each time they run python3, git or another of macOS's developer tools from /usr/bin.
+- The quick launcher finds bots by their description and groups by the bots in them, as the sidebar search does.
+
+## [0.105.0] - 2026-12-05
+
+### Added
+
+- Local Models offers Qwen4 35B-A3B and its OpenUncensored and OBLITERATED editions for text and tool calls on Macs with at least 48 GB of memory.
+
+### Changed
+
+- In Harness settings, the Profiles link shows how many additional profiles you’ve configured for each harness.
+- The sidebar shows tasks waiting on you by default.
+
+### Fixed
+
+- Changing a bot’s harness saves its provider and login together. A configuration that exceeds the size limit leaves the previous settings readable.
+- Hub bots on token-limited plans wait when usage history is unavailable. Once spending can be verified, bots with tokens left resume automatically. Unlimited plans keep running.
+- Retrying computer creation after a registry write fails no longer leaves a duplicate when the provider can undo the first creation.
+
+- A notice that arrives while a bot’s wake schedule is unreadable no longer makes the bot miss an existing follow-up.
+- Mobile keeps updates and read positions from different chat windows when conversations reopen offline.
+- On Mobile, deleting a queued message from another window during an attachment upload now stops it from being sent.
+- Bots retry overdue wakes when their saved schedule becomes readable again, including when the first read after a restart fails. Recurring follow-ups keep their next deadline.
+- Retrying a failed switch between harnesses preserves unfinished work. A restarted bot can check its login while the previous runtime is still waiting for a reply.
+- On Mac, signing out, replacing a harness, or starting Terminal sign-in now discards pending checks of the previous default login.
+- Noodle Server keeps bots paused when their harness cannot verify a saved login. The harness list reports that the sign-in status is unavailable.
+- On Mac, a named harness profile shows its sign-in status as unknown when its latest check fails. A successful check restores the signed-in indicator.
+- Annotation cards in Mac chats keep the same visible gap below a text bubble as grouped text bubbles.
+- Noodle Server keeps a bot paused when its selected harness profile is missing and rejects incomplete login names in plans and sign-in commands.
+- Starting or stopping Noodle Server on Linux and macOS preserves other files at the control socket path and leaves an existing server reachable.
+- Mobile cache cleanup keeps unsent files available and included in backups.
+- Queued mobile messages stay available after a restart or changes in another chat window. If the saved outbox is unreadable, a new send leaves it intact.
+- Opening Hub files with the same attachment ID in different conversations now returns each conversation’s own file.
+- The Mac counts the currently open Hub file against the download cache limit when clearing older files.
+- Saving a Hub file now waits for the download to finish before choosing its name. Windows also picks a free name when another file already exists. An interrupted save leaves other files in the Downloads folder intact.
+- Opening Hub attachment thumbnails in two conversations at once now shows the correct picture in each.
+- Hub attachment uploads stop with an error if the source file shrinks. Downloads report an error if the bytes received do not match the promised file size.
+- JSON attachments keep their original contents when sent or downloaded. Files with the same attachment ID in different conversations open the correct copy.
+- Messenger confirms saved messages and keeps their files if the inbox check or conversation timestamp update fails. An interrupted file import can be retried with the same ID.
+- Recording a delayed voice call or shared message keeps the conversation’s most recent activity time.
+- Reactions on a message that also appears in imported history now update the visible copy.
+- Bots can read a large Messenger inbox in batches. Messages and reactions stay unread until their batch is collected.
+- Bots can page through older Messenger history even when an earlier import duplicated a message. Messenger reports an error if the requested page boundary is missing.
+- Noodle opens in each macOS account with Fast User Switching. Device sharing can use a separate port for each account.
+- Importing group history preserves the 12-wake limit and lets a bot schedule follow-ups when someone writes to it.
+- Repeated Codex token reports during a session no longer inflate recorded usage or trigger spending limits early.
+- Reloading after a bot’s spending budget is reset no longer counts usage from just before the reset and pauses the bot again.
+- Removing a tool connection preserves other pending sign-in deletions. Cleanup checks which connections are still saved before deleting credentials.
+- When a bot restarts, it is notified of wakes that fired before it could read them.
+- Importing group history preserves unread live messages. Overlapping or retried imports keep one copy of each message.
+- A damaged item in the Share queue no longer blocks delivery of other items.
+- On macOS, changing a bot’s saved profile during startup now takes effect on the next launch. The launch already in progress uses the profile whose credentials were checked.
+- If a restricted Claude Code bot receives a new login during a turn, a late authentication error retries the interrupted turn on that login before switching harnesses. A launch that never reaches Claude leaves the previous login eligible.
+- Restricted Claude Code starts record the selected profile and the credential file’s fingerprint and expiry for troubleshooting. Out-of-range expiry timestamps no longer crash the credential countdown.
+- Running bots now receive updated credentials while another profile is waiting for renewal. A queued Codex renewal that times out can no longer overwrite a later sign-in.
+- Bots can start on an available login while another profile is waiting for its credentials to renew.
+- Signing in to a Claude Code profile during renewal now preserves the new sign-in for running bots. Replacement Claude Code and Codex logins can renew immediately after a previous login failed.
+- Claude Code now retries an eligible login and keeps the interrupted turn when it reports an expired OAuth access token without its usual sign-in prefix.
+- Cancelling image generation now reports cancellation. If the helper exits while receiving a prompt, the bot gets the helper’s error message.
+- Idle groups keep their grayscale portraits with a clean overlap.
+- A late harness login check can no longer show a profile as signed in after sign-out or tell a bot to retry that old login.
+- The Activity window’s scrollbar thumb has fully rounded ends.
+- Editing a bot’s saved login while it is on a fallback now restarts it on the selected login. Hub fallback plans retry available profiles on the current harness before switching harnesses.
+- A delayed group wake no longer wakes a bot twice after a mention or restarts a bot removed from the runtime roster.
+- Cancelling a harness installation before publication stops the download or discards the staged release. Overlapping installations keep their files until the Agent Host finishes with them.
+- When saved Images assignments cannot be read, bot settings now show the same access that the tool broker grants.
+- Cancelling a sign-out before it starts now keeps the profile signed in. Sign-in prompts are checked against the selected harness.
+- Bots keep their saved model and effort when a fallback crashes. A late process exit preserves a reported pause, and incomplete usage readings no longer restart a bot early.
+- Held bots finish their current turn and wait for their previous process to exit before resuming. Messages arriving during shutdown leave bots stopped.
+- An idle bot on a fallback harness returns to an allowed profile on its saved harness when that profile can run again, even while the saved login is out of usage.
+- Windows devices keep their Hub pairing keys across restarts.
+- Fixed a macOS Claude Code renewal timeout that made bots try each profile and fall back to another harness with subscription usage still available.
+- Claude Code’s sign-in status checks the access token bots receive, including a renewal kept by Noodle, and shows when it has expired.
 - Deleting a bot on Windows waits for its harness to end, instead of failing with a permission error while it still uses the bot's folder.
 - Bots whose saved harness login expires try their allowed retry profiles and fallback harnesses before asking for sign-in, preserving unfinished work.
+
+## [0.104.1] - 2026-12-04
+
+### Changed
+
+- The Linux server and terminal include their connection library in each executable. Moving either command on its own now preserves Hub connections.
+- Linux and Windows Hub connections prefer hybrid post-quantum key exchange, with classical compatibility for older peers. Downloads include their own connection library and existing pairings keep working.
+- Updated Linux and Windows peers authenticate each other with ML-DSA-65 and select P-256 for older apps during migration. Once a pairing authenticates with ML-DSA-65, subsequent connections require the same post-quantum key.
+
+### Fixed
+
+- Mac Hub connections check the current authentication pin before sending or accepting another stream on an open connection.
+- The Hub reports an unreadable pairing identity at startup and keeps its listener closed until the identity is restored.
 
 ## [0.104.0] - 2026-12-03
 

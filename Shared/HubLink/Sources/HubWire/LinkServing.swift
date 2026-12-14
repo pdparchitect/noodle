@@ -33,6 +33,12 @@ public enum LinkReply: Sendable {
     case stream(@Sendable (any LinkServerStream) -> Void)
 }
 
+public enum LinkListenError: LocalizedError {
+    case addressInUse
+
+    public var errorDescription: String? { "The local address and port are already in use." }
+}
+
 /// Where the Hub takes devices' requests, admitting only the keys `admits` lets in.
 public protocol LinkListening: AnyObject, Sendable {
     /// Set before start. Nil accepts all addresses; a literal IP restricts accepted connections to that address.

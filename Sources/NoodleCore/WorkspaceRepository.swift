@@ -328,6 +328,7 @@ public struct WorkspaceRepository: Sendable {
         )
     }
 
+    /// Omitting the profile keeps the current login. Passing .some(nil) selects the harness default.
     public func updateAgent(
         _ agent: AgentRecord,
         displayName rawName: String,
@@ -338,6 +339,7 @@ public struct WorkspaceRepository: Sendable {
         avatarSymbolName: String? = nil,
         avatarColorIndex: Int? = nil,
         avatarImageData: Data? = nil,
+        harnessProfile: UUID?? = nil,
         now: Date = Date()
     ) throws -> AgentRecord {
         var renamed = agent
@@ -350,7 +352,7 @@ public struct WorkspaceRepository: Sendable {
         renamed.avatarSymbolName = avatarSymbolName
         renamed.avatarColorIndex = avatarColorIndex
         renamed.avatarImageData = avatarImageData
-        try saveAgentRecord(renamed)
+        try saveAgentRecord(renamed, harnessProfile: harnessProfile)
         return renamed
     }
 
@@ -659,7 +661,7 @@ public struct WorkspaceRepository: Sendable {
                 setAside.sorted { ($0.displayName ?? "", $0.id?.uuidString ?? "") < ($1.displayName ?? "", $1.id?.uuidString ?? "") })
     }
 
-    private func saveAgentRecord(_ agent: AgentRecord) throws {
+    private func saveAgentRecord(_ agent: AgentRecord, harnessProfile: UUID?? = nil) throws {
         let layout = storage(for: agent.id)
         var configuration = try AgentConfiguration.load(from: layout)
         // Only the bot sets its status, so an edit from an older copy keeps the one it has now.
@@ -670,6 +672,7 @@ public struct WorkspaceRepository: Sendable {
         configuration.agent.status = status
         configuration.agent.statusSetAt = statusSetAt
         configuration.agent.archivedAt = archivedAt
+        if let harnessProfile { configuration.harnessProfile = harnessProfile }
         try configuration.save(to: layout)
     }
 
@@ -1277,7 +1280,7 @@ public struct WorkspaceRepository: Sendable {
             at: sourceURL,
             to: directory.appendingPathComponent(attachment.storedFilename)
         )
-        try write(attachment, to: directory.appendingPathComponent("\(attachment.id.uuidString.lowercased()).json"))
+        try finishAttachmentImport(attachment)
         return attachment
     }
 
@@ -1386,13 +1389,19 @@ public struct WorkspaceRepository: Sendable {
             to: directory.appendingPathComponent(attachment.storedFilename),
             options: .atomic
         )
+        try finishAttachmentImport(attachment)
+        return attachment
+    }
+
+    /// A copied file belongs to the conversation once its record has been published.
+    private func finishAttachmentImport(_ attachment: ConversationAttachment) throws {
+        let directory = attachmentsDirectory(conversationID: attachment.conversationID)
         do {
             try write(attachment, to: directory.appendingPathComponent("\(attachment.id.uuidString.lowercased()).json"))
         } catch {
-            try? FileManager.default.removeItem(at: directory.appendingPathComponent(attachment.storedFilename))
+            try? FileManager.default.removeItem(at: attachmentFileURL(attachment))
             throw error
         }
-        return attachment
     }
 
     /// A web link, or a link to a companion's browser tab, computer or noodlet with its card.
@@ -1462,12 +1471,19 @@ public struct WorkspaceRepository: Sendable {
         let directory = attachmentsDirectory(conversationID: conversationID)
         guard FileManager.default.fileExists(atPath: directory.path) else { return [] }
         let folder = directory.path
-        let entries = try FileManager.default.contentsOfDirectory(
+        let files = try FileManager.default.contentsOfDirectory(
             at: directory,
             includingPropertiesForKeys: nil,
             options: [.skipsHiddenFiles]
         )
-        .filter { $0.pathExtension == "json" }
+        let names = Set(files.map(\.lastPathComponent))
+        let entries = files.filter { url in
+            guard url.pathExtension.lowercased() == "json", UUID(uuidString: url.deletingPathExtension().lastPathComponent) != nil else { return false }
+            if url.pathExtension == "json" { return true }
+            // A case-insensitive volume can retain the payload's spelling when metadata replaces it.
+            let metadata = url.deletingPathExtension().appendingPathExtension("json")
+            return !names.contains(metadata.lastPathComponent) && FileManager.default.fileExists(atPath: metadata.path)
+        }
         let attachments = try entries.map { metadataURL in
             let metadata = metadataURL.path
             if let cached = attachmentRecords.value(at: metadata, matching: { [folder] in
@@ -1478,7 +1494,12 @@ public struct WorkspaceRepository: Sendable {
             let metadataStamp = FileRecordCache<ConversationAttachment>.stamp(directories: [folder], files: [metadata])
             attachmentRecords.read()
             let record = try read(ConversationAttachment.self, from: metadataURL)
-            let attachment = Self.listed(record)
+            // Never offer the record itself as file contents. A separate uppercase JSON file can exist on a case-sensitive volume.
+            let name = metadataURL.lastPathComponent
+            let sharesRecord = record.storedFilename.caseInsensitiveCompare(name) == .orderedSame
+                && (record.storedFilename == name || !names.contains(record.storedFilename))
+            let payloadName = sharesRecord ? storedAttachmentName(id: record.id, originalFilename: record.storedFilename) : record.storedFilename
+            let attachment = Self.listed(record, storedFilename: payloadName)
             let fileStamp = FileRecordCache<ConversationAttachment>.stamp(directories: [], files: [folder + "/" + attachment.storedFilename])
             let remember = { if let metadataStamp, let fileStamp { attachmentRecords.store(attachment, at: metadata, stamp: metadataStamp + fileStamp) } }
             if attachment.url != nil { remember(); return attachment }
@@ -1507,11 +1528,13 @@ public struct WorkspaceRepository: Sendable {
     }
 
     /// An attachment as listed: its card without the picture, which `cardImage` reads when the card is shown.
-    private static func listed(_ attachment: ConversationAttachment) -> ConversationAttachment {
-        guard var card = attachment.card, card.image != nil else { return attachment }
-        card.image = nil
+    private static func listed(_ attachment: ConversationAttachment, storedFilename: String? = nil) -> ConversationAttachment {
+        let name = storedFilename ?? attachment.storedFilename
+        guard attachment.card?.image != nil || name != attachment.storedFilename else { return attachment }
+        var card = attachment.card
+        card?.image = nil
         return ConversationAttachment(id: attachment.id, conversationID: attachment.conversationID,
-            originalFilename: attachment.originalFilename, storedFilename: attachment.storedFilename,
+            originalFilename: attachment.originalFilename, storedFilename: name,
             mediaType: attachment.mediaType, byteCount: attachment.byteCount, createdAt: attachment.createdAt,
             url: attachment.url, voice: attachment.voice, card: card, annotation: attachment.annotation)
     }
@@ -1559,16 +1582,40 @@ public struct WorkspaceRepository: Sendable {
 
     private func storedAttachmentName(id: UUID, originalFilename: String) -> String {
         let suffix = URL(fileURLWithPath: originalFilename).pathExtension
+        if suffix.lowercased() == "json" { return id.uuidString.lowercased() + ".file." + suffix }
         return id.uuidString.lowercased() + (suffix.isEmpty ? "" : ".\(suffix)")
     }
 
     public func append(_ message: ChatMessage) throws {
+        try append(message, updatingActivity: false)
+    }
+
+    /// Appends a page of messages, reading and writing each conversation's transcript once rather than per message.
+    public func append(contentsOf messages: [ChatMessage]) throws {
+        for (conversationID, page) in Dictionary(grouping: messages, by: \.conversationID) {
+            let file = conversationDirectory(id: conversationID).appendingPathComponent("messages.json")
+            try withConversationLock(conversationID) {
+                try write(try loadMessages(conversationID: conversationID) + page, to: file)
+            }
+        }
+    }
+
+    private func append(_ message: ChatMessage, updatingActivity: Bool) throws {
         let file = conversationDirectory(id: message.conversationID).appendingPathComponent("messages.json")
         try withConversationLock(message.conversationID) {
             var messages = try loadMessages(conversationID: message.conversationID)
             messages.append(message)
             try write(messages, to: file)
+            if updatingActivity { recordActivity(of: message) }
         }
+    }
+
+    /// Called under the conversation lock after the transcript is saved. A failed timestamp update cannot undo delivery.
+    private func recordActivity(of message: ChatMessage) {
+        guard var conversation = try? loadConversation(id: message.conversationID),
+              message.createdAt > conversation.updatedAt else { return }
+        conversation.updatedAt = message.createdAt
+        try? updateConversation(conversation)
     }
 
     /// Says in the bot's own conversation with its owner that they stopped it. The bot finds it unread when it
@@ -1657,30 +1704,29 @@ public struct WorkspaceRepository: Sendable {
         return message
     }
 
-    /// Adds messages written before the conversation was here, marked as imported, and moves each of its bots' reading
-    /// on past them, so none is woken by them; each can still read back through them.
+    /// Adds earlier conversation history once. Imported rows can be read back without consuming anyone’s live inbox.
     public func importMessages(_ messages: [ChatMessage], into conversationID: UUID, now: Date = Date()) throws {
-        guard var conversation = try loadConversations().first(where: { $0.id == conversationID }) else {
+        guard messages.allSatisfy({ $0.conversationID == conversationID }) else { throw CocoaError(.coderInvalidValue) }
+        guard FileManager.default.fileExists(atPath: conversationDirectory(id: conversationID).path) else {
             throw WorkspaceError.missingConversation(conversationID)
         }
-        for var message in messages {
-            message.imported = true
-            try append(message)
+        try withConversationLock(conversationID) {
+            var conversation = try loadConversation(id: conversationID)
+            var stored = try loadMessages(conversationID: conversationID)
+            let originalCount = stored.count
+            var ids = Set(stored.map(\.id))
+            for var message in messages where ids.insert(message.id).inserted {
+                message.imported = true
+                stored.append(message)
+            }
+            if stored.count != originalCount {
+                try write(stored, to: conversationDirectory(id: conversationID).appendingPathComponent("messages.json"))
+            }
+            if let latest = stored.map(\.createdAt).max(), latest > conversation.updatedAt {
+                conversation.updatedAt = latest
+                try updateConversation(conversation)
+            }
         }
-        let count = try loadMessages(conversationID: conversationID).count
-        let key = conversationID.uuidString.lowercased()
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        for agentID in conversation.participantIDs {
-            var inbox = try loadInbox(for: agentID)
-            inbox.conversationOffsets[key] = max(inbox.conversationOffsets[key] ?? 0, count)
-            let file = inboxURL(for: agentID)
-            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try encoder.encode(inbox).write(to: file, options: .atomic)
-        }
-        conversation.updatedAt = max(conversation.updatedAt, messages.map(\.createdAt).max() ?? conversation.updatedAt)
-        try updateConversation(conversation)
     }
 
     private func inboxURL(for agentID: UUID) -> URL {
@@ -1708,6 +1754,7 @@ public struct WorkspaceRepository: Sendable {
         consuming: Bool = true,
         in conversationID: UUID? = nil,
         includingRead: Bool = false,
+        deliveryLimit: Int = .max,
         preparing: (([MessengerDelivery]) throws -> Void)? = nil
     ) throws -> [MessengerDelivery] {
         let agents = try loadAgents()
@@ -1740,6 +1787,7 @@ public struct WorkspaceRepository: Sendable {
         }
 
         for conversation in conversations {
+            if deliveries.count >= deliveryLimit { break }
             let messages = try loadMessages(conversationID: conversation.id)
             let key = conversation.id.uuidString.lowercased()
             let offset = includingRead ? 0 : min(inbox.conversationOffsets[key, default: 0], messages.count)
@@ -1775,7 +1823,14 @@ public struct WorkspaceRepository: Sendable {
                 return delivery
             }
 
-            for message in messages.dropFirst(offset) {
+            let indexByMessageID = Self.messageIndicesByID(messages)
+            var readThrough = offset
+            for index in messages.indices.dropFirst(offset) {
+                if deliveries.count >= deliveryLimit { break }
+                readThrough = index + 1
+                let message = messages[index]
+                if includingRead, indexByMessageID[message.id] != index { continue }
+                if !includingRead, message.imported == true { continue }
                 if !includingRead, case .agent(let authorID) = message.author, authorID == agentID { continue }
                 // The bot was on the call; its card is the person's record of it.
                 if !includingRead, message.call != nil { continue }
@@ -1784,12 +1839,14 @@ public struct WorkspaceRepository: Sendable {
 
             let changes = messages.flatMap { $0.reactionChanges ?? [] }
             let reactionOffset = inbox.reactionOffsets?[key] ?? 0
+            var reactionsReadThrough = min(reactionOffset, changes.map(\.sequence).max() ?? 0)
             if !includingRead {
-                let byMessageID = Dictionary(uniqueKeysWithValues: messages.map { ($0.id, $0) })
                 for change in changes.sorted(by: { $0.sequence < $1.sequence }) where change.sequence > reactionOffset {
+                    if deliveries.count >= deliveryLimit { break }
+                    reactionsReadThrough = change.sequence
                     if change.author == .agent(agentID) { continue }
-                    guard let message = byMessageID[change.messageID] else { continue }
-                    var item = delivery(for: message)
+                    guard let index = indexByMessageID[change.messageID] else { continue }
+                    var item = delivery(for: messages[index])
                     item.reactionChange = MessengerReactionChange(
                         id: change.id, emoji: change.emoji, removed: change.removed,
                         sender: identity(for: change.author, in: conversation), createdAt: change.createdAt
@@ -1798,11 +1855,11 @@ public struct WorkspaceRepository: Sendable {
                 }
             }
             if consuming && !includingRead {
-                inbox.conversationOffsets[key] = messages.count
+                inbox.conversationOffsets[key] = readThrough
                 if inbox.reactionOffsets == nil { inbox.reactionOffsets = [:] }
-                inbox.reactionOffsets?[key] = changes.map(\.sequence).max() ?? 0
-                if messages.contains(where: { $0.author == .user && $0.delivery == .queued }) {
-                    fetched.append((conversation.id, messages.count))
+                inbox.reactionOffsets?[key] = reactionsReadThrough
+                if messages.prefix(readThrough).contains(where: { $0.author == .user && $0.delivery == .queued }) {
+                    fetched.append((conversation.id, readThrough))
                 }
             }
         }
@@ -1897,7 +1954,8 @@ public struct WorkspaceRepository: Sendable {
 
     /// The person's reaction, picked again, comes off; otherwise it goes on.
     public func togglePersonReaction(_ emoji: String, on message: ChatMessage) throws {
-        let latest = try loadMessages(conversationID: message.conversationID).first { $0.id == message.id }
+        let messages = try loadMessages(conversationID: message.conversationID)
+        let latest = Self.messageIndicesByID(messages)[message.id].map { messages[$0] }
         let present = latest?.reactions?.contains { $0.author == .user && $0.emoji == emoji } ?? false
         try setReaction(conversationID: message.conversationID, messageID: message.id, author: .user, emoji: emoji, present: !present)
     }
@@ -1935,7 +1993,7 @@ public struct WorkspaceRepository: Sendable {
         }
         return try withConversationLock(conversationID) {
             var messages = try loadMessages(conversationID: conversationID)
-            guard let index = messages.firstIndex(where: { $0.id == messageID }) else {
+            guard let index = Self.messageIndicesByID(messages)[messageID] else {
                 throw WorkspaceError.missingMessage(messageID)
             }
             var reactions = messages[index].reactions ?? []
@@ -1957,6 +2015,13 @@ public struct WorkspaceRepository: Sendable {
             try write(messages, to: conversationDirectory(id: conversationID).appendingPathComponent("messages.json"))
             return messages[index]
         }
+    }
+
+    /// Older imports could repeat an ID. Reads and reactions must identify the same live row.
+    private static func messageIndicesByID(_ messages: [ChatMessage]) -> [UUID: Int] {
+        Dictionary(messages.indices.map { (messages[$0].id, $0) }, uniquingKeysWith: { first, next in
+            messages[first].imported == true ? next : first
+        })
     }
 
     public func sendAgentMessage(
@@ -1991,11 +2056,7 @@ public struct WorkspaceRepository: Sendable {
             delivery: .delivered,
             attachmentIDs: attachmentIDs
         )
-        try append(message)
-        var updated = conversation
-        // A message written earlier and kept only now does not take the conversation back in time.
-        updated.updatedAt = max(conversation.updatedAt, now)
-        try updateConversation(updated)
+        try append(message, updatingActivity: true)
         return message
     }
 
@@ -2029,7 +2090,7 @@ public struct WorkspaceRepository: Sendable {
         interrupt: Bool = false
     ) throws -> ChatMessage {
         let text = try validatedName(body)
-        guard var conversation = try loadConversations().first(where: { $0.id == conversationID }) else {
+        guard let conversation = try loadConversations().first(where: { $0.id == conversationID }) else {
             throw WorkspaceError.missingConversation(conversationID)
         }
         try requireActive(conversation)
@@ -2044,15 +2105,13 @@ public struct WorkspaceRepository: Sendable {
         )
         message.task = task
         message.interrupt = interrupt ? true : nil
-        try append(message)
-        conversation.updatedAt = max(conversation.updatedAt, now)
-        try updateConversation(conversation)
+        try append(message, updatingActivity: true)
         return message
     }
 
     /// The call's card in the person's conversation with the bot they called.
     public func recordVoiceCall(agentID: UUID, conversationID: UUID, now: Date = Date()) throws -> ChatMessage {
-        guard var conversation = try loadConversations().first(where: { $0.id == conversationID }),
+        guard let conversation = try loadConversations().first(where: { $0.id == conversationID }),
               conversation.participantIDs.contains(agentID) else {
             throw WorkspaceError.missingConversation(conversationID)
         }
@@ -2060,9 +2119,7 @@ public struct WorkspaceRepository: Sendable {
         var message = ChatMessage(conversationID: conversationID, author: .user, body: "Voice call",
                                   createdAt: now, delivery: .delivered)
         message.call = VoiceCallRecord(agentID: agentID)
-        try append(message)
-        conversation.updatedAt = now
-        try updateConversation(conversation)
+        try append(message, updatingActivity: true)
         return message
     }
 
@@ -2081,7 +2138,7 @@ public struct WorkspaceRepository: Sendable {
 
     /// Queue retries reuse the request UUID, so restarting after delivery never sends twice.
     public func sendSharedMessage(_ request: SharedRequest, files: [URL]) throws -> ChatMessage {
-        guard var conversation = try loadConversations().first(where: { $0.id == request.conversationID }),
+        guard let conversation = try loadConversations().first(where: { $0.id == request.conversationID }),
               request.filenames.count == files.count else { throw SharedInboxError.invalidRequest }
         try requireActive(conversation)
         return try withConversationLock(conversation.id) {
@@ -2098,8 +2155,7 @@ public struct WorkspaceRepository: Sendable {
                     delivery: .queued, attachmentIDs: imported.map(\.id))
                 messages.append(message)
                 try write(messages, to: conversationDirectory(id: conversation.id).appendingPathComponent("messages.json"))
-                conversation.updatedAt = message.createdAt
-                try? updateConversation(conversation)
+                recordActivity(of: message)
                 return message
             } catch {
                 for attachment in imported { try? removeAttachment(attachment) }
@@ -2125,7 +2181,7 @@ public struct WorkspaceRepository: Sendable {
         return value.isEmpty ? nil : value
     }
 
-    private func write<Value: Encodable>(_ value: Value, to url: URL) throws {
+    func write<Value: Encodable>(_ value: Value, to url: URL) throws {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]

@@ -35,7 +35,7 @@ import XCTest
         let ada = try access.addUser(named: "Ada")
         access.move(ada, to: plan)
         let device = HubPairing(directory: root.appendingPathComponent("Device"), deviceName: "Mac")
-        await device.join(link.invite(ada).url().absoluteString)
+        await device.join(try link.invite(ada).url().absoluteString)
         XCTAssertNil(device.error)
 
         guard case .bot(let bot) = try await device.request(.createBot(LinkBotDraft(name: "Alfred", provider: "claude-code"))) else {

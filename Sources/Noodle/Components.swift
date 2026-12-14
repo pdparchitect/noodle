@@ -35,6 +35,8 @@ struct ConversationAvatar: View {
             }
         }
         .frame(width: size, height: size)
+        // Dim the assembled picture together so the front portrait still covers the ones behind it.
+        .compositingGroup()
     }
 
     private func member(_ agent: AgentRecord, in frame: CGRect) -> some View {
@@ -418,6 +420,7 @@ struct MessageBubble: View {
                         restyle: isUser ? Self.underliningLinks : { $0 })
                 .foregroundStyle(isUser ? .white : .primary)
                 .tint(isUser ? .white : nil)
+                .environment(\.mentionColour, isUser ? .white : .markInk)
                 .padding(.horizontal, 13)
                 .padding(.vertical, 8)
                 .background { messageBackground }

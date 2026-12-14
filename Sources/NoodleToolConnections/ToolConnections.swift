@@ -209,9 +209,9 @@ import Observation
     /// Deletes removed connections' sign-ins; one that fails is tried again on the next removal or start.
     @discardableResult private func deleteRemovedSignIns() async -> Error? {
         await deletions.run { id in
-            // A removal whose registry write failed keeps its connection, so it keeps its sign-in too.
-            guard isReadable else { throw ToolConnectionError.message("Saved tool connections could not be read.") }
-            guard !registry.connections.contains(where: { $0.id == id }) else { return }
+            // The app and personal Hub share this registry. Only a removal committed to disk clears its sign-in.
+            let saved = try ToolConnectionRegistry.load(root: root)
+            guard !saved.connections.contains(where: { $0.id == id }) else { return }
             try await service.disconnect(id)
         }
     }

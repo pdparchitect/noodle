@@ -1,10 +1,17 @@
 import Foundation
 
-/// Whether Claude Code's login works and whose it is, as `claude auth status --json` says: what Noodle's Agent Host
-/// on the Mac and Noodle Server both ask, never a look for the login's files, which an expired login keeps.
+/// The account check shared by the Mac's Agent Host and Noodle Server. Claude Code's status command can report a
+/// saved sign-in whose access token has expired, so the inspected copy's expiry must agree with it too.
 public enum ClaudeAccountStatus {
     /// `environment` points Claude Code at the login, as the host runs it there.
     public static func read(executable: URL, environment: [String: String]) throws -> (loggedIn: Bool, email: String?) {
+        // Inspect the credential before starting the CLI, which may change its disposable copy while answering.
+        if let directory = environment["CLAUDE_CONFIG_DIR"],
+           let files = try? WorkspaceMailbox(workspace: URL(fileURLWithPath: directory), path: ""),
+           let login = try? files.read(".credentials.json", limit: 1_048_576),
+           let remaining = ClaudeLoginRefresh.expiresIn(login), remaining <= 0 {
+            return (false, nil)
+        }
         let process = Process(), output = Pipe()
         BrowserlessLaunch.configure(process, executable: executable, arguments: ["auth", "status", "--json"])
         process.currentDirectoryURL = FileManager.default.temporaryDirectory

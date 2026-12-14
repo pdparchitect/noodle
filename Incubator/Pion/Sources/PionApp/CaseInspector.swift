@@ -27,7 +27,7 @@ struct CaseInspector: View {
     }
 }
 
-private struct Heading: View {
+struct Heading: View {
     let title: String
     var count: Int?
     var body: some View {
@@ -65,15 +65,23 @@ struct CaseRecordView: View {
                         ForEach(record.evidence) { item in EvidenceRow(model: model, evidence: item) }
                     }
                 }
-                if !record.entities.isEmpty {
+                if !record.activeLinks.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
-                        Heading(title: "Entities", count: record.entities.count)
-                        ForEach(record.entities) { entity in
-                            EntityRow(entity: entity)
+                        Heading(title: "Links", count: record.activeLinks.count)
+                        ForEach(record.activeLinks) { link in LinkRow(link: link, record: record) }
+                    }
+                }
+                if !record.activeEntities.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Heading(title: "Entities", count: record.activeEntities.count)
+                        ForEach(record.activeEntities) { entity in
+                            EntityRow(entity: entity, marks: record.marks.filter { $0.entity == entity.id }.map {
+                                ThreatModel.MarkRecord(investigation: investigation, mark: $0)
+                            })
                         }
                     }
                 }
-                if record.entities.isEmpty && record.evidence.isEmpty && record.findings.isEmpty {
+                if record.activeEntities.isEmpty && record.evidence.isEmpty && record.findings.isEmpty && record.activeLinks.isEmpty {
                     Text("No records yet.").font(.callout).foregroundStyle(.secondary)
                 }
             }
@@ -82,24 +90,25 @@ struct CaseRecordView: View {
     }
 }
 
-private struct FindingRow: View {
+struct FindingRow: View {
     let model: PionModel
     let finding: CaseRecord.Finding
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 6) {
                 Text(finding.id).font(.caption.monospaced()).foregroundStyle(.secondary)
                 Tag(text: finding.confidence.title + " confidence", color: .secondary)
                 Spacer()
-                Text(model.name(of: finding.recordedBy)).font(.caption).foregroundStyle(.secondary)
+                Text(model.name(of: finding.recordedBy)).font(.caption).foregroundStyle(.tertiary)
             }
-            Text(finding.claim).font(.callout).textSelection(.enabled)
-            Text("Evidence: " + finding.evidence.joined(separator: ", ")).font(.caption.monospaced()).foregroundStyle(.secondary)
+            // Spaced and a little softer than the headings, so a column of long claims reads as text, not a wall.
+            Text(finding.claim).font(.callout).lineSpacing(2.5).foregroundStyle(.primary.opacity(0.88)).textSelection(.enabled)
+            Text("Evidence  " + finding.evidence.joined(separator: ", ")).font(.caption.monospaced()).foregroundStyle(.tertiary)
         }
-        .padding(8)
-        .background(Color.secondary.opacity(0.06), in: .rect(cornerRadius: 8, style: .continuous))
-        .contentShape(.rect(cornerRadius: 8))
+        .padding(12)
+        .background(Color.secondary.opacity(0.06), in: .rect(cornerRadius: 10, style: .continuous))
+        .contentShape(.rect(cornerRadius: 10))
         .contextMenu {
             Button("Copy", systemImage: "doc.on.doc") {
                 copyText("\(finding.id) (\(finding.confidence.rawValue) confidence): \(finding.claim)\nEvidence: \(finding.evidence.joined(separator: ", "))")
@@ -112,33 +121,42 @@ private struct FindingRow: View {
     }
 }
 
-private struct EvidenceRow: View {
+struct EvidenceRow: View {
     let model: PionModel
     let evidence: CaseRecord.Evidence
     @State private var expanded = false
 
     var body: some View {
-        DisclosureGroup(isExpanded: $expanded) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(evidence.method).font(.caption.monospaced()).textSelection(.enabled)
-                    .padding(6).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.secondary.opacity(0.08), in: .rect(cornerRadius: 4))
-                Text("Collected \(evidence.collectedAt.pionShort) by \(model.name(of: evidence.recordedBy))")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            .padding(.top, 4)
-        } label: {
-            // The whole label opens it, not only the chevron.
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(evidence.id).font(.caption.monospaced()).foregroundStyle(.secondary)
-                    Text(evidence.source).font(.callout.weight(.medium))
+        VStack(alignment: .leading, spacing: 4) {
+            // Its own chevron, not a DisclosureGroup's: that one centres on the whole label, so it slid down as the
+            // row opened. The title and summary open it, not only the chevron.
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+                    .rotationEffect(.degrees(expanded ? 90 : 0)).frame(width: 12)
+                VStack(alignment: .leading, spacing: 2) {
+                    // One text, not the ID and the source side by side: in that row, inside the chevron's, a source
+                    // within a few points of wrapping was measured a line taller or shorter than it was drawn, cut short
+                    // and leaving a gap.
+                    Text("\(Text(evidence.id).font(.caption.monospaced()).foregroundStyle(.secondary))  \(evidence.source)")
+                        .font(.callout.weight(.medium))
+                    Text(evidence.result).font(.callout).foregroundStyle(.secondary).lineLimit(expanded ? nil : 2)
                 }
-                Text(evidence.result).font(.callout).foregroundStyle(.secondary).lineLimit(expanded ? nil : 2)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .onTapGesture { withAnimation(.easeInOut(duration: 0.2)) { expanded.toggle() } }
+            .accessibilityAddTraits(.isButton)
+            .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+            if expanded {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(evidence.method).font(.caption.monospaced()).textSelection(.enabled)
+                        .padding(6).frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.secondary.opacity(0.08), in: .rect(cornerRadius: 4))
+                    Text("Collected \(evidence.collectedAt.pionShort) by \(model.name(of: evidence.recordedBy))")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                .padding(.leading, 18)
+            }
         }
         .contextMenu {
             Button("Copy", systemImage: "doc.on.doc") {
@@ -157,15 +175,68 @@ private struct EvidenceRow: View {
     }
 }
 
-private struct EntityRow: View {
-    let entity: CaseRecord.Entity
+/// A link of this case: its two entities, how one reaches the other, its evidence or that it is assumed, and its controls.
+private struct LinkRow: View {
+    let link: CaseRecord.Link
+    let record: CaseRecord
 
     var body: some View {
-        HStack(spacing: 8) {
+        let names = Dictionary(record.entities.map { ($0.id, $0.name) }) { first, _ in first }
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(link.id).font(.caption.monospaced()).foregroundStyle(.secondary).fixedSize()
+                Text("\(names[link.from] ?? link.from)  →  \(names[link.to] ?? link.to)").font(.callout.monospaced())
+                    .lineLimit(2).textSelection(.enabled)
+            }
+            if !link.how.isEmpty { Text(link.how).font(.caption).foregroundStyle(.secondary) }
+            Text(link.summary)
+                .font(.caption.monospaced()).foregroundStyle(.tertiary)
+            ForEach(link.controls) { control in
+                Label("\(control.id)  \(control.description)", systemImage: "lock.shield")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 2)
+        .contentShape(Rectangle())
+        .contextMenu {
+            Button("Copy", systemImage: "doc.on.doc") {
+                copyText("\(link.id) \(names[link.from] ?? link.from) → \(names[link.to] ?? link.to): \(link.how)")
+            }
+        }
+    }
+}
+
+/// An entity of this case, with what this case last marked it as for the threat model.
+private struct EntityRow: View {
+    let entity: CaseRecord.Entity
+    let marks: [ThreatModel.MarkRecord]
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
             Image(systemName: entity.kind.symbol).foregroundStyle(.secondary).frame(width: 16)
             VStack(alignment: .leading, spacing: 1) {
                 Text(entity.name).font(.callout.monospaced()).textSelection(.enabled)
                 if let detail = entity.detail { Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
+                if !entity.identifiers.isEmpty {
+                    Text(entity.identifiers.joined(separator: ", ")).font(.caption.monospaced()).foregroundStyle(.tertiary)
+                        .lineLimit(2).textSelection(.enabled)
+                }
+                ForEach([nil] + CaseRecord.Access.allCases.map(Optional.some), id: \.self) { access in
+                    let current = ThreatModel.currentMarks(marks, access: access)
+                    let suffix = access.map { " · " + $0.rawValue } ?? " · Needs review"
+                    if current.entry != nil || current.target != nil {
+                        HStack(spacing: 4) {
+                            if let entry = current.entry?.mark { Tag(text: "Entry Point" + suffix, color: .secondary).help(entry.why) }
+                            if let decision = current.target?.mark, let impact = decision.target?.impact {
+                                Tag(text: "\(impact.title) Target" + suffix, color: .secondary).help(decision.why)
+                            }
+                        }
+                    }
+                    if let proposal = current.proposal?.mark {
+                        Text("Awaiting lead · \(CaseToolProvider.describe(proposal))").font(.caption).foregroundStyle(.orange)
+                            .help(proposal.why)
+                    }
+                }
             }
             Spacer()
         }
@@ -181,10 +252,14 @@ private struct EntityRow: View {
 struct AuditLogView: View {
     let model: PionModel
     let investigation: Investigation
+    @AppStorage(AuditLog.hiddenKey) private var hiddenKinds = ""
 
     var body: some View {
         // Newest first; entries made at the same moment keep the order they were logged in.
-        let entries = model.audit(investigation.id).enumerated().sorted { ($0.element.at, $0.offset) > ($1.element.at, $1.offset) }.map(\.element)
+        let logged = model.audit(investigation.id)
+        // The kinds hidden in View › Audit Log stay out of every log.
+        let hidden = AuditLog.hidden(hiddenKinds)
+        let entries = logged.filter { !hidden.contains($0.event) }.enumerated().sorted { ($0.element.at, $0.offset) > ($1.element.at, $1.offset) }.map(\.element)
         let days = Dictionary(grouping: entries) { Calendar.current.startOfDay(for: $0.at) }.sorted { $0.key > $1.key }
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0, pinnedViews: .sectionHeaders) {
@@ -212,7 +287,14 @@ struct AuditLogView: View {
             }
             .padding(.bottom, 14)
         }
-        .overlay { if entries.isEmpty { Text("Nothing logged yet.").font(.callout).foregroundStyle(.secondary) } }
+        .overlay {
+            if logged.isEmpty {
+                Text("Nothing logged yet.").font(.callout).foregroundStyle(.secondary)
+            } else if entries.isEmpty {
+                Text("Every entry here is of a kind hidden in View › Audit Log.")
+                    .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).padding()
+            }
+        }
         .help("Append-only: every change to this Investigation, with who made it.")
     }
 }
@@ -236,7 +318,7 @@ private struct AuditRow: View {
                 if !last {
                     Rectangle().fill(Color.primary.opacity(0.1)).frame(width: 1).padding(.top, 20)
                 }
-                Image(systemName: Self.symbol(entry.event))
+                Image(systemName: AuditLog.symbol(entry.event))
                     .font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(Color.primary.opacity(0.75))
                     .frame(width: 20, height: 20)
@@ -246,16 +328,11 @@ private struct AuditRow: View {
             .frame(maxHeight: .infinity, alignment: .top)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(Self.title(entry.event)).font(.callout.weight(.semibold))
+                    Text(AuditLog.title(entry.event)).font(.callout.weight(.semibold))
                     Spacer(minLength: 6)
                     Text(actor).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
-                Text(entry.detail)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .lineSpacing(1.5)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
+                AuditDetail(text: entry.detail)
             }
             .padding(.top, 1)
             .padding(.bottom, 14)
@@ -265,7 +342,7 @@ private struct AuditRow: View {
         .contentShape(Rectangle())
         .contextMenu {
             Button("Copy", systemImage: "doc.on.doc") {
-                copyText("\(entry.at.formatted(date: .abbreviated, time: .shortened)) \(Self.title(entry.event)) by \(actor): \(entry.detail)")
+                copyText("\(entry.at.formatted(date: .abbreviated, time: .shortened)) \(AuditLog.title(entry.event)) by \(actor): \(entry.detail)")
             }
             if let agent = model.agent(of: entry.actor) {
                 Divider()
@@ -275,32 +352,6 @@ private struct AuditRow: View {
             Button("Show in Finder", systemImage: "folder") {
                 NSWorkspace.shared.activateFileViewerSelecting([model.store.auditURL(investigationID)])
             }
-        }
-    }
-
-    static func title(_ event: String) -> String {
-        switch event {
-        case "status": "Status Changed"
-        case "finding": "Finding"
-        case "evidence": "Evidence"
-        case "entity": "Entity"
-        case "severity": "Severity Set"
-        case "staff": "Team Changed"
-        case "opened": "Opened"
-        default: event.replacingOccurrences(of: "_", with: " ").capitalized
-        }
-    }
-
-    static func symbol(_ event: String) -> String {
-        switch event {
-        case "status": "arrow.triangle.swap"
-        case "finding": "exclamationmark"
-        case "evidence": "doc.text.magnifyingglass"
-        case "entity": "cube"
-        case "severity": "exclamationmark.triangle"
-        case "staff": "person.2.fill"
-        case "opened": "flag.fill"
-        default: "circle.fill"
         }
     }
 }

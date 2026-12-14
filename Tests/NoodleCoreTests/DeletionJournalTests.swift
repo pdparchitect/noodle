@@ -43,4 +43,41 @@ import XCTest
         XCTAssertEqual(calls.value, 1)
         XCTAssertEqual(journal.scheduled, [])
     }
+
+    func testAppAndHubRemovalsSurviveAnOverlappingCleanupAndRestart() async throws {
+        let url = journalURL(), first = UUID(), retry = UUID(), later = UUID()
+        let app = DeletionJournal<UUID>(url: url)
+        let hub = DeletionJournal<UUID>(url: url)
+        try app.schedule([first, retry])
+        let failure = await app.run { id in
+            if id == retry { throw Refused() }
+            try hub.schedule([later])
+            XCTAssertEqual(DeletionJournal<UUID>(url: url).scheduled, [first, retry, later])
+        }
+        XCTAssertTrue(failure is Refused)
+        let restarted = DeletionJournal<UUID>(url: url)
+        var deleted: [UUID] = []
+        let result = await restarted.run { deleted.append($0) }
+        XCTAssertNil(result)
+        XCTAssertEqual(deleted, [retry, later])
+    }
+
+    func testUnreadableCleanupListSurvivesANewRemovalAndCanBeRetriedAfterRepair() async throws {
+        let url = journalURL(), earlier = UUID(), later = UUID()
+        try DeletionJournal<UUID>(url: url).schedule([earlier])
+        let intact = try Data(contentsOf: url)
+        let damaged = intact.dropLast()
+        try damaged.write(to: url)
+        let journal = DeletionJournal<UUID>(url: url)
+        XCTAssertThrowsError(try journal.schedule([later]))
+        let failure = await journal.run { _ in XCTFail("Unreadable cleanup records should be retained") }
+        XCTAssertNotNil(failure)
+        XCTAssertEqual(try Data(contentsOf: url), damaged)
+        try intact.write(to: url)
+        try journal.schedule([later])
+        var deleted: [UUID] = []
+        let result = await journal.run { deleted.append($0) }
+        XCTAssertNil(result)
+        XCTAssertEqual(deleted, [earlier, later])
+    }
 }

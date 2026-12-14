@@ -102,6 +102,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Install build dependencies
+        run: apt-get update && apt-get install -y --no-install-recommends cmake build-essential perl git ca-certificates
+
       - name: Build and pack
         run: bash scripts/package-terminal-linux-release.sh
 

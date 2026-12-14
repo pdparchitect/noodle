@@ -1,4 +1,5 @@
 import AppKit
+import HubLink
 import SwiftUI
 import XCTest
 import NoodleCore
@@ -286,6 +287,31 @@ private final class KeyedWindow: NSWindow {
         try pressMouse(on: try await control("Town 10", in: content), in: readerWindow, controller: annotations)
         XCTAssertEqual(annotations.selectedText?.message?.id, message.id)
         XCTAssertEqual(annotations.conversationID, message.conversationID)
+    }
+
+    /// The table grid itself carries its message, so Pion's and Rook's tables, drawn with the same grid in their own
+    /// frame, can be annotated with ⇧⌘A as Noodle's are.
+    func testTheTableGridOnItsOwnBelongsToItsMessage() async throws {
+        let f = try fixture()
+        NSApplication.shared.setActivationPolicy(.accessory)
+        let message = ChatMessage(conversationID: f.directA.id, author: .agent(f.a.id),
+            body: "| City | Note |\n|---|---|\n| Paris | **capital** city |", delivery: .delivered)
+        guard case .table(let table) = try XCTUnwrap(MessageSegment.split(message.body).first) else { return XCTFail("no table") }
+        let controller = ConversationAnnotationController()
+        let view = host(MessageTableGrid(table: table, message: message, sort: .constant(nil))
+            .padding().environment(\.conversationAnnotations, controller))
+        let window = try XCTUnwrap(view.window)
+        window.orderFront(nil)
+        defer { window.orderOut(nil) }
+        controller.attach(to: window)
+
+        let cell = try await control("capital city", in: view)
+        let frame = try XCTUnwrap((cell.value(forKey: "accessibilityFrame") as? NSValue)?.rectValue)
+        let event = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown,
+            location: window.convertPoint(fromScreen: NSPoint(x: frame.midX, y: frame.midY)), modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        XCTAssertTrue(controller.handle(event) === event)
+        XCTAssertEqual(controller.selectedText?.message?.id, message.id)
     }
 
     private func assertAnnotatable(_ target: HubSurfaceTarget, in panels: HubSurfacePanels, store: NoodleStore) throws {

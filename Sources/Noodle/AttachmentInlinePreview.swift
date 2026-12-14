@@ -310,7 +310,7 @@ struct AttachmentInlinePreview: View {
         }
         .padding(14).frame(idealWidth: 280, maxWidth: 280, alignment: .leading)
         .background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 13))
-        .overlay(RoundedRectangle(cornerRadius: 13).stroke(.orange.opacity(0.2)))
+        .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(.orange.opacity(0.2)))
     }
 
     private var imagePreview: some View {

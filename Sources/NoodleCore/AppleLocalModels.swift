@@ -96,9 +96,9 @@ public struct AppleLocalModelStore: Sendable {
         let configURL = source.appendingPathComponent("config.json")
         try Self.regularFile(configURL, maximumSize: 4_194_304)
         // These families have tool-aware templates supported by MLX. Gemma 4 and
-        // Qwen3.5 checkpoints are multimodal; MLX loads their text weights only
+        // Qwen3.5 and Qwen4 checkpoints are multimodal; MLX loads their text weights only
         // and their text settings sit under `text_config`.
-        let multimodal = ["gemma4", "qwen3_5", "qwen3_5_moe"]
+        let multimodal = ["gemma4", "qwen3_5", "qwen3_5_moe", "qwen4_moe"]
         guard let config = try JSONSerialization.jsonObject(with: Data(contentsOf: configURL)) as? [String: Any],
               let modelType = config["model_type"] as? String,
               (["qwen2", "qwen3", "qwen3_moe", "qwen3_next", "llama", "gpt_oss"] + multimodal).contains(modelType),

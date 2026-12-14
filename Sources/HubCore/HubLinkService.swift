@@ -49,7 +49,7 @@ import ProductIdentity
     public private(set) var router = RouterState.off
     /// Bumped whenever an interface comes or goes or a Tailscale name turns up, so views reading the endpoints draw them again.
     private var networkChanges = 0
-    public let key: LinkPublicKey
+    public var key: LinkPublicKey { get throws { try identity.get().publicKey } }
     /// What devices call this Hub: the owner's own name for it, or else the Mac's.
     public var hubName: String { customName.isEmpty ? macName : customName }
     /// The Mac's name, which the Hub goes by until the owner names it.
@@ -67,7 +67,7 @@ import ProductIdentity
     @ObservationIgnored public var hubSharing: ((UUID) async throws -> [LinkHubSharing])?
     /// On the owner's own Mac: shares one of its bots with exactly these people on one of those Hubs.
     @ObservationIgnored public var shareOnHub: ((UUID, String, [UUID]) async throws -> [LinkHubSharing])?
-    @ObservationIgnored private let identity: LinkIdentity
+    @ObservationIgnored private let identity: Result<LinkIdentity, LinkError>
     @ObservationIgnored private let directory: URL
     @ObservationIgnored let access: HubAccess
     @ObservationIgnored private let profiles: HarnessProfilesController
@@ -79,6 +79,8 @@ import ProductIdentity
     /// Open event streams, by the key of the device holding each.
     @ObservationIgnored private var streams: [ObjectIdentifier: any LinkServerStream] = [:]
     @ObservationIgnored private let port: UInt16
+    /// Keep an alternate port once paired devices have been told where to find this Hub.
+    @ObservationIgnored private var alternatePort: UInt16?
     @ObservationIgnored private let localEndpoints: (UInt16) -> [LinkEndpoint]
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private let listen: LinkListen
@@ -116,6 +118,7 @@ import ProductIdentity
         var opensRouterPort: Bool?
         var uploadLimit: Int?
         var name: String?
+        var alternatePort: UInt16?
     }
 
     public init(hubName: String, directory: URL, access: HubAccess, profiles: HarnessProfilesController,
@@ -155,16 +158,21 @@ import ProductIdentity
         self.pushes = pushes
         self.pushDelay = pushDelay
         if pushes == nil { Self.pushLog.notice("Devices away are not notified: this build is not signed for iCloud") }
-        // A Hub that cannot keep its key cannot be paired with; a fresh key each launch would say so loudly.
-        identity = (try? LinkIdentity.loadOrCreate(at: directory.appendingPathComponent("hub.key"))) ?? LinkIdentity()
-        key = identity.publicKey
-        let signer = identity.privateKey
-        callPusher = callPushes.map { CallPusher(key: signer, transport: $0, now: now, log: callPushLog) }
+        let identityFile = directory.appendingPathComponent("hub.key")
+        identity = Result { try LinkIdentity.loadOrCreate(at: identityFile) }.mapError {
+            LinkError("Could not load the Hub identity at \(identityFile.path) and its authentication key. \($0.localizedDescription)")
+        }
+        if let signer = try? identity.get().privateKey, let callPushes {
+            callPusher = CallPusher(key: signer, transport: callPushes, now: now, log: callPushLog)
+        } else {
+            callPusher = nil
+        }
         let settings = try? JSONDecoder().decode(Settings.self, from: Data(contentsOf: directory.appendingPathComponent("link.json")))
         manualAddress = settings?.manualAddress ?? ""
         opensRouterPort = settings?.opensRouterPort ?? true
         uploadLimit = settings?.uploadLimit ?? Self.defaultUploadLimit
         customName = settings?.name ?? ""
+        alternatePort = settings?.alternatePort
         bots?.placeName = hubName
         bots?.onChange = { [weak self] user, event in
             self?.push(event, to: user)
@@ -197,16 +205,33 @@ import ProductIdentity
         state = .starting
         for user in access.users { pushedApprovals[user.id] = bots?.pendingApprovalIDs(of: user.id) ?? [] }
         do {
-            let policy = networkPolicy ?? LinkNetwork(bindings: [.init(interface: "all", port: port)])
-            let bindings = try policy.resolve(interfaces: interfaces())
-            let server = LinkListenerSet(identity: identity, bindings: bindings, listen: listen, admits: gate.admits) { [weak self] key, request in
-                await self?.reply(to: request, from: key) ?? .response(Data())
+            let identity = try identity.get()
+            let preferredPort = alternatePort ?? port
+            var candidate = preferredPort
+            while true {
+                let policy = networkPolicy ?? LinkNetwork(bindings: [.init(interface: "all", port: candidate)])
+                let bindings = try policy.resolve(interfaces: interfaces())
+                let server = LinkListenerSet(identity: identity, bindings: bindings, listen: listen, admits: gate.admits) { [weak self] key, request in
+                    await self?.reply(to: request, from: key) ?? .response(Data())
+                }
+                self.server = server
+                do {
+                    try await server.start()
+                } catch LinkListenError.addressInUse where networkPolicy == nil && candidate != 0 {
+                    guard listenerGeneration == ticket else { return }
+                    candidate = 0
+                    continue
+                }
+                guard listenerGeneration == ticket else { server.stop(); return }
+                let boundPort = server.port ?? candidate
+                if networkPolicy == nil, candidate != preferredPort, boundPort != 0 {
+                    alternatePort = boundPort
+                    saveSettings()
+                }
+                state = .listening(port: boundPort)
+                watchNetwork()
+                break
             }
-            self.server = server
-            try await server.start()
-            guard listenerGeneration == ticket else { server.stop(); return }
-            state = .listening(port: server.port ?? port)
-            watchNetwork()
         } catch {
             guard listenerGeneration == ticket else { return }
             server?.stop()
@@ -249,7 +274,7 @@ import ProductIdentity
     public var manualEndpoint: LinkEndpoint? { LinkEndpoint(text: manualAddress, defaultPort: listeningPort) }
 
     private var listeningPort: UInt16 {
-        if case .listening(let port) = state { port } else { port }
+        if case .listening(let port) = state { port } else { alternatePort ?? port }
     }
 
     /// Noodle checks in every minute while it runs, so a device quiet for longer is gone.
@@ -268,7 +293,8 @@ import ProductIdentity
         return access.users.filter { ids.contains($0.id) }
     }
 
-    public func invite(_ user: HubUser) -> LinkInvitation {
+    public func invite(_ user: HubUser) throws -> LinkInvitation {
+        let key = try self.key
         // Only the invitation carries the private half; the Hub keeps the public one to let it in.
         let join = LinkIdentity()
         let expires = now().addingTimeInterval(LinkInvitation.lifetime)
@@ -470,6 +496,7 @@ import ProductIdentity
             invitation.value.expires > now() && access.users.contains { $0.id == invitation.value.user && !$0.isSuspended }
         }
         let devices = access.devices.filter { access.user(for: $0)?.isSuspended == false }
+        (try? identity.get())?.peerTrust.setTemporaryPeers(Set(invitations.keys))
         gate.update(keys: Set(devices.map(\.key)), invitations: invitations.mapValues(\.expires))
         server?.disconnectRefused()
     }
@@ -704,7 +731,7 @@ import ProductIdentity
             return try logged(request, from: key) {
                 let user = try user(key)
                 guard user.canPairDevices else { throw LinkError("You cannot pair devices with \(hubName). Ask whoever keeps it.") }
-                return .invitation(invite(user))
+                return .invitation(try invite(user))
             }
         case .users:
             return try logged(request, from: key) { .users(try admin(key).users()) }
@@ -728,7 +755,7 @@ import ProductIdentity
                 return .done
             }
         case .inviteUser(let id):
-            return try logged(request, from: key) { .invitation(invite(try admin(key).managedUser(id))) }
+            return try logged(request, from: key) { .invitation(try invite(admin(key).managedUser(id))) }
         case .subscribe:
             throw LinkError("Subscriptions open a stream.")
         case .bots:
@@ -1256,7 +1283,8 @@ import ProductIdentity
     private func saveSettings() {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try? JSONEncoder().encode(Settings(manualAddress: manualAddress, opensRouterPort: opensRouterPort,
-                                                  uploadLimit: uploadLimit, name: customName)).write(to: directory.appendingPathComponent("link.json"), options: .atomic)
+                                                  uploadLimit: uploadLimit, name: customName, alternatePort: alternatePort))
+            .write(to: directory.appendingPathComponent("link.json"), options: .atomic)
     }
 }
 

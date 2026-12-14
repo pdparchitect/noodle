@@ -289,6 +289,42 @@ import XCTest
         XCTAssertFalse(f.factory.processes.last!.launch.recoverInterruptedWork, "Nothing was interrupted, so no turn is started")
     }
 
+    func testReplacementRuntimeCanCheckItsLoginWhileTheOldCheckIsStillPending() async throws {
+        let f = try fixture(), agent = try f.agent(harness: .claudeCode)
+        let oldReply = RoutingGate<Bool?>(), currentReply = RoutingGate<Bool?>()
+        let oldReturned = expectation(description: "Old probe returned")
+        defer { oldReply.resolve(.success(nil)); currentReply.resolve(.success(nil)) }
+        var checks = 0
+        f.runtime.checkSignIn = { _ in
+            checks += 1
+            if checks == 1 {
+                defer { oldReturned.fulfill() }
+                return try? await oldReply.value()
+            }
+            guard checks == 2 else { XCTFail("Duplicate check on the replacement"); return nil }
+            return try? await currentReply.value()
+        }
+        try f.start(agent).transition(.failed, failure: .authenticationRequired)
+        f.runtime.reconcile(agents: [agent], repository: f.repository)
+        await fulfillment(of: [oldReply.entered], timeout: 2)
+
+        f.runtime.restart(agent: agent, repository: f.repository)
+        let replacement = try XCTUnwrap(f.factory.processes.last)
+        replacement.transition(.failed, failure: .authenticationRequired)
+        f.clock.date += 120
+        f.runtime.reconcile(agents: [agent], repository: f.repository)
+        await fulfillment(of: [currentReply.entered], timeout: 2)
+        oldReply.resolve(.success(true))
+        await fulfillment(of: [oldReturned], timeout: 2)
+        XCTAssertEqual(f.factory.processes.count, 2, "An old login result cannot restart the replacement")
+        f.clock.date += 120
+        f.runtime.reconcile(agents: [agent], repository: f.repository)
+        currentReply.resolve(.success(true))
+        try await f.clock.waitUntil { f.factory.processes.count == 3 }
+        XCTAssertEqual(checks, 2)
+        XCTAssertEqual(f.runtime.snapshot(for: agent.id).phase, .ready)
+    }
+
     func testBotPausedOnUsageComesBackByItselfOnceTheReportedResetPasses() throws {
         for provider in [HarnessProvider.codex, .claudeCode] {
             let f = try fixture(), agent = try f.agent(harness: provider), process = try f.start(agent)

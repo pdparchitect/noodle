@@ -555,7 +555,7 @@ import SurfaceWire
         }
         if let problem = windows.unavailable() { throw ComputerBridgeError(problem) }
         var computer = Computer(name: draft.name, kind: .windows, cpuCount: min(6, max(2, ProcessInfo.processInfo.activeProcessorCount)),
-                                memoryGiB: 8, diskGiB: 128)
+                                memoryGiB: Computer.defaultWindowsMemoryGiB(), diskGiB: 128)
         computer.description = draft.description
         var appearance = ComputerAppearance()
         appearance.iconSymbol = draft.symbol ?? Self.windowsTemplate.symbol

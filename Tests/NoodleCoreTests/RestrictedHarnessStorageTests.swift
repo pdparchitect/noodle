@@ -1,7 +1,79 @@
+import ProductIdentity
 import XCTest
 @testable import NoodleCore
 
 final class RestrictedHarnessStorageTests: XCTestCase {
+    func testClaudePreparationLogsTheSelectedProfileAndPreparedFileOnEveryStart() throws {
+        let (home, workspace, _) = try fixture()
+        let profile = UUID(), bot = HarnessLoginLog.bot(workspace)
+        let now = Date(timeIntervalSince1970: 1_000)
+        let source = Data(#"{"claudeAiOauth":{"accessToken":"private-access","expiresAt":990000,"refreshToken":"private-refresh"}}"#.utf8)
+        let lock = NSLock()
+        nonisolated(unsafe) var lines: [String] = []
+        let previous = ProductLog.sink
+        defer { ProductLog.sink = previous }
+        ProductLog.sink = { entry in
+            guard entry.line.hasPrefix("login-prepared bot=" + bot + " ") else { return }
+            XCTAssertEqual(entry.line, entry.shown)
+            lock.withLock { lines.append(entry.line) }
+        }
+        func prepare() throws {
+            try RestrictedHarnessStorage.prepare(provider: .claudeCode, workspace: workspace, loginHome: home,
+                                                 profileID: profile, now: now, secret: { _, _ in source })
+        }
+        func expectedLine(seconds: Int) throws -> String {
+            let file = try WorkspaceMailbox(workspace: workspace, path: ".noodle/home/.claude").read(".credentials.json", limit: 4096)
+            let fingerprint = HarnessLoginLog.fingerprint(file)
+            return "login-prepared bot=\(bot) harness=claude-code profile=\(profile.uuidString) expected=\(fingerprint) file=\(fingerprint) expected-expires-in=\(seconds)s file-expires-in=\(seconds)s"
+        }
+        try prepare()
+        let initial = try expectedLine(seconds: -10)
+        try prepare() // A restart with exactly the same login still needs its own record.
+        let fresh = Data(#"{"claudeAiOauth":{"accessToken":"renewed-private","expiresAt":1120000,"refreshToken":"renewed-refresh"}}"#.utf8)
+        XCTAssertTrue(try RestrictedHarnessStorage.refreshLogin(provider: .claudeCode, workspace: workspace, loginHome: home,
+                                                               secret: { _, _ in source }, refresh: { _ in fresh }))
+        try prepare() // The source item still has the old credentials; the bot gets Noodle's renewal.
+        let renewed = try expectedLine(seconds: 120)
+        try RestrictedHarnessStorage.loginFailed(provider: .claudeCode, workspace: workspace, now: now)
+        XCTAssertThrowsError(try prepare())
+        XCTAssertEqual(lock.withLock { lines }, [initial, initial, renewed])
+    }
+
+    func testClaudePreparationReportsWhenTheFileChangedAfterHandoff() throws {
+        let (home, workspace, _) = try fixture()
+        let expected = Data(#"{"claudeAiOauth":{"accessToken":"intended","expiresAt":1200000}}"#.utf8)
+        let changed = Data(#"{"claudeAiOauth":{"accessToken":"replaced","expiresAt":900000}}"#.utf8)
+        let bot = HarnessLoginLog.bot(workspace)
+        let folder = try WorkspaceMailbox(workspace: workspace, path: ".noodle/home/.claude", create: true)
+        let recorded = expectation(description: "Prepared login read back from the workspace")
+        let previous = ProductLog.sink
+        defer { ProductLog.sink = previous }
+        ProductLog.sink = { entry in
+            if entry.line.hasPrefix("login-handed bot=" + bot + " ") {
+                do { try folder.writeData(changed, named: ".credentials.json") }
+                catch { XCTFail("Replacing the fixture login failed: " + error.localizedDescription) }
+            }
+            if entry.line.hasPrefix("login-prepared bot=" + bot + " ") {
+                XCTAssertTrue(entry.shown.hasSuffix("expected=\(HarnessLoginLog.fingerprint(expected)) file=\(HarnessLoginLog.fingerprint(changed)) expected-expires-in=200s file-expires-in=-100s"))
+                recorded.fulfill()
+            }
+        }
+        try RestrictedHarnessStorage.prepare(provider: .claudeCode, workspace: workspace, loginHome: home,
+                                             now: Date(timeIntervalSince1970: 1_000), secret: { _, _ in expected })
+        wait(for: [recorded], timeout: 1)
+    }
+
+    func testClaudeExpiryOutsideTheIntegerRangeHasNoDiagnosticCountdown() throws {
+        let beyondRange = Data(#"{"claudeAiOauth":{"accessToken":"fixture","expiresAt":1e30}}"#.utf8)
+        XCTAssertNil(ClaudeLoginRefresh.expiresIn(beyondRange))
+        let (home, workspace, _) = try fixture()
+        let now = Date(timeIntervalSince1970: 1_000)
+        try RestrictedHarnessStorage.prepare(provider: .claudeCode, workspace: workspace, loginHome: home,
+                                             now: now, secret: { _, _ in beyondRange })
+        try RestrictedHarnessStorage.loginFailed(provider: .claudeCode, workspace: workspace, now: now)
+        XCTAssertEqual(RestrictedHarnessStorage.refusedUntil(provider: .claudeCode, workspace: workspace), now + 300)
+    }
+
     func testClaudeCopiesOnlyOAuthFromItsExactKeychainItemWithoutTheRefreshToken() throws {
         let (home, first, second) = try fixture()
         // A Keychain login does not need a shared config directory to exist.
@@ -486,6 +558,175 @@ final class RestrictedHarnessStorageTests: XCTestCase {
         XCTAssertFalse(ClaudeLoginRefresh.isDue(Data(#"{"claudeAiOauth":{"accessToken":"a"}}"#.utf8), now: now), "Nothing to renew with")
     }
 
+    func testHealthyClaudeProfileCanStartWhileAnotherProfilesRenewalIsBlocked() throws {
+        let (home, first, second) = try fixture()
+        let profiles = HarnessProfileStore(root: home.deletingLastPathComponent().appendingPathComponent("Noodle"))
+        let slow = try profiles.create(provider: .claudeCode, named: "Slow")
+        let ready = try profiles.create(provider: .claudeCode, named: "Ready")
+        let slowHome = profiles.loginHome(slow), readyHome = profiles.loginHome(ready)
+        let login = Data(#"{"claudeAiOauth":{"accessToken":"ready","expiresAt":4102444800000}}"#.utf8)
+        let logins = SharedLogins()
+        let entered = expectation(description: "First profile is reading its credentials")
+        let release = DispatchSemaphore(value: 0)
+        let finished = expectation(description: "First profile finished")
+        DispatchQueue.global().async {
+            logins.refreshClaudeIfDue(workspace: first, loginHome: slowHome, executable: home) { _, _ in
+                entered.fulfill()
+                release.wait()
+                return nil
+            }
+            finished.fulfill()
+        }
+        wait(for: [entered], timeout: 5)
+        let started = expectation(description: "Second profile passed its renewal check independently")
+        DispatchQueue.global().async {
+            logins.refreshClaudeIfDue(workspace: second, loginHome: readyHome, executable: home) { _, _ in login }
+            started.fulfill()
+        }
+        let outcome = XCTWaiter.wait(for: [started], timeout: 5)
+        release.signal()
+        wait(for: [finished], timeout: 5)
+        XCTAssertEqual(outcome, .completed)
+    }
+
+    func testRunningBotReceivesChangedCredentialsWhileAnotherProfileIsBlocked() throws {
+        let (home, first, second) = try fixture()
+        let profiles = HarnessProfileStore(root: home.deletingLastPathComponent().appendingPathComponent("Noodle"))
+        let slow = try profiles.create(provider: .claudeCode, named: "Slow")
+        let ready = try profiles.create(provider: .claudeCode, named: "Ready")
+        let slowHome = profiles.loginHome(slow), readyHome = profiles.loginHome(ready)
+        let old = Data(#"{"claudeAiOauth":{"accessToken":"old","expiresAt":4102444800000}}"#.utf8)
+        let new = Data(#"{"claudeAiOauth":{"accessToken":"new","expiresAt":4102444800000}}"#.utf8)
+        try RestrictedHarnessStorage.prepare(provider: .claudeCode, workspace: first, loginHome: slowHome) { _, _ in old }
+        try RestrictedHarnessStorage.prepare(provider: .claudeCode, workspace: second, loginHome: readyHome) { _, _ in old }
+        let logins = SharedLogins(updateInterval: .milliseconds(20))
+        let slowOwner = NSObject(), readyOwner = NSObject()
+        let entered = DispatchSemaphore(value: 0)
+        let release = DispatchGroup()
+        release.enter()
+        defer {
+            logins.remove(slowOwner)
+            logins.remove(readyOwner)
+            release.leave()
+        }
+        let account = try WorkspaceMailbox(workspace: second, path: ".noodle/home/.claude")
+        let changed = expectation(description: "Running bot received its profile's new sign-in")
+        changed.assertForOverFulfill = false
+        let changes = try account.observeChanges(on: .global()) {
+            if let data = try? account.read(".credentials.json", limit: 4096), data == new { changed.fulfill() }
+        }
+        defer { changes.cancel() }
+        let readyItem = home.deletingLastPathComponent().appendingPathComponent("ready-login")
+        try old.write(to: readyItem, options: .atomic)
+        let readyRead = DispatchSemaphore(value: 0)
+        logins.add(readyOwner, provider: .claudeCode, workspace: second, loginHome: readyHome,
+                   secret: { _, _ in
+                       let item = try Data(contentsOf: readyItem)
+                       readyRead.signal()
+                       return item
+                   }, writeSecret: nil, restricted: true, executable: home, environment: [:])
+        XCTAssertEqual(readyRead.wait(timeout: .now() + 5), .success)
+        logins.add(slowOwner, provider: .claudeCode, workspace: first, loginHome: slowHome,
+                   secret: { _, _ in entered.signal(); release.wait(); return old }, writeSecret: nil,
+                   restricted: true, executable: home, environment: [:])
+        XCTAssertEqual(entered.wait(timeout: .now() + 5), .success)
+        try new.write(to: readyItem, options: .atomic)
+        wait(for: [changed], timeout: 5)
+        XCTAssertEqual(try claudeOAuth(account.read(".credentials.json", limit: 4096))["accessToken"] as? String, "new")
+    }
+
+    func testConcurrentStartsOnOneClaudeProfileSpendTheRefreshTokenOnce() throws {
+        let (home, first, second) = try fixture()
+        let root = home.deletingLastPathComponent()
+        let (executable, attempts) = (root.appendingPathComponent("claude"), root.appendingPathComponent("attempts"))
+        try Data("""
+        #!/bin/sh
+        echo attempt >> "${0%/*}/attempts"
+        printf '%s' '{"claudeAiOauth":{"accessToken":"renewed","refreshToken":"next","expiresAt":4102444800000}}' > "$CLAUDE_CONFIG_DIR/.credentials.json"
+        exec /bin/sleep 30
+        """.utf8).write(to: executable)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        let login = Data(#"{"claudeAiOauth":{"accessToken":"expired","refreshToken":"once","expiresAt":1}}"#.utf8)
+        let logins = SharedLogins()
+        DispatchQueue.concurrentPerform(iterations: 2) { index in
+            logins.refreshClaudeIfDue(workspace: index == 0 ? first : second, loginHome: home, executable: executable) { _, _ in login }
+        }
+        XCTAssertEqual(try String(contentsOf: attempts, encoding: .utf8), "attempt\n")
+        for workspace in [first, second] {
+            try RestrictedHarnessStorage.prepare(provider: .claudeCode, workspace: workspace, loginHome: home) { _, _ in login }
+            let copy = try WorkspaceMailbox(workspace: workspace, path: ".noodle/home/.claude").read(".credentials.json", limit: 4096)
+            XCTAssertEqual(try claudeOAuth(copy)["accessToken"] as? String, "renewed")
+        }
+    }
+
+    func testPeriodicRenewalPreservesASignInMadeWhileClaudeWasRunning() throws {
+        let (home, first, second) = try fixture()
+        let root = home.deletingLastPathComponent()
+        let item = root.appendingPathComponent("fixture-item")
+        let executable = root.appendingPathComponent("claude")
+        let original = #"{"claudeAiOauth":{"accessToken":"original","refreshToken":"one","expiresAt":1}}"#
+        let newSignIn = #"{"claudeAiOauth":{"accessToken":"signed-in","refreshToken":"two","expiresAt":4102444800000}}"#
+        let lateRenewal = #"{"claudeAiOauth":{"accessToken":"late","refreshToken":"three","expiresAt":4102444800000}}"#
+        try Data(original.utf8).write(to: item)
+        // The fake Keychain changes after renewal starts, before the CLI hands back its result.
+        try Data("""
+        #!/bin/sh
+        printf '%s' '\(newSignIn)' > "${0%/*}/fixture-item"
+        printf '%s' '\(lateRenewal)' > "$CLAUDE_CONFIG_DIR/.credentials.json"
+        exec /bin/sleep 30
+        """.utf8).write(to: executable)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        let read: (String, String) throws -> Data? = { _, _ in try Data(contentsOf: item) }
+        var writes = 0
+        let write: (String, String, Data) throws -> Void = { _, _, data in writes += 1; try data.write(to: item) }
+        let bots = try [first, second].map { workspace in
+            try RestrictedHarnessStorage.prepare(provider: .claudeCode, workspace: workspace, loginHome: home, secret: read)
+            return SharedLogins.Bot(provider: .claudeCode, workspace: workspace, loginHome: home, secret: read,
+                                    writeSecret: write, restricted: true, executable: executable, environment: [:])
+        }
+        SharedLogins().keepCurrent(bots)
+        XCTAssertEqual(writes, 0)
+        XCTAssertEqual(try Data(contentsOf: item), Data(newSignIn.utf8))
+        for workspace in [first, second] {
+            let copy = try WorkspaceMailbox(workspace: workspace, path: ".noodle/home/.claude").read(".credentials.json", limit: 4096)
+            XCTAssertEqual(try claudeOAuth(copy)["accessToken"] as? String, "signed-in")
+        }
+    }
+
+    func testFailedClaudeRenewalOnlyDelaysTheLoginThatFailed() throws {
+        let (home, workspace, _) = try fixture()
+        let root = home.deletingLastPathComponent()
+        let executable = root.appendingPathComponent("claude")
+        let attempts = root.appendingPathComponent("attempts")
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        let source = try WorkspaceMailbox(workspace: home, path: ".claude", create: true)
+        let name = ".credentials.json"
+        let expired = #"{"claudeAiOauth":{"accessToken":"old","refreshToken":"spent","expiresAt":1}}"#
+        let replacement = #"{"claudeAiOauth":{"accessToken":"replacement","refreshToken":"valid","expiresAt":1}}"#
+        try source.writeData(Data(expired.utf8), named: name)
+        try Data("""
+        #!/bin/sh
+        echo attempt >> "${0%/*}/attempts"
+        f="$CLAUDE_CONFIG_DIR/.credentials.json"
+        /usr/bin/grep -q '"refreshToken":"valid"' "$f" || exit 1
+        printf '%s' '{"claudeAiOauth":{"accessToken":"renewed","refreshToken":"next","expiresAt":4102444800000}}' > "$f"
+        exec /bin/sleep 30
+        """.utf8).write(to: executable)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        let logins = SharedLogins()
+        func renew() { logins.refreshClaudeIfDue(workspace: workspace, loginHome: home, executable: executable) }
+        renew()
+        renew()
+        XCTAssertEqual(try String(contentsOf: attempts, encoding: .utf8), "attempt\n")
+        try source.writeData(Data(replacement.utf8), named: name)
+        renew()
+        renew()
+        XCTAssertEqual(try String(contentsOf: attempts, encoding: .utf8), "attempt\nattempt\n")
+        try RestrictedHarnessStorage.prepare(provider: .claudeCode, workspace: workspace, loginHome: home, secret: { _, _ in nil })
+        let copy = try WorkspaceMailbox(workspace: workspace, path: ".noodle/home/.claude").read(name, limit: 4096)
+        XCTAssertEqual(try claudeOAuth(copy)["accessToken"] as? String, "renewed")
+    }
+
     /// Bots hold no refresh token, so the host renews the login it keeps, once, and every bot gets the new access token.
     func testTheHostRenewsAClaudeLoginOnceAndEveryBotGetsItsNewAccessToken() throws {
         let (home, first, second) = try fixture()
@@ -525,16 +766,17 @@ final class RestrictedHarnessStorageTests: XCTestCase {
         XCTAssertEqual(kept, "r2")
     }
 
-    /// Claude Code saves a renewal to the Keychain first, through `security`. With the
-    /// private home there is no keychain, so macOS asks the person to reset theirs, and the
-    /// renewal may never reach the file. Bots cannot run `security` either.
+    /// Claude Code's Keychain command reports no item in the private renewal home,
+    /// so its file fallback works without reading or changing the person's Keychain.
     func testARenewalCannotReachTheKeychain() throws {
         let login = Data(#"{"claudeAiOauth":{"accessToken":"one","refreshToken":"r1","expiresAt":1}}"#.utf8)
         let claude = FileManager.default.temporaryDirectory.appendingPathComponent("claude-\(UUID())")
         defer { try? FileManager.default.removeItem(at: claude) }
         try Data(#"""
             #!/bin/sh
-            command -v security >/dev/null && exit 1
+            [ "$(command -v security)" = "$HOME/bin/security" ] || exit 1
+            security find-generic-password -s noodle-test-item >/dev/null 2>&1
+            [ "$?" -eq 44 ] || exit 1
             printf '%s' '{"claudeAiOauth":{"accessToken":"two","refreshToken":"r2","expiresAt":1}}' > "$CLAUDE_CONFIG_DIR/.credentials.json"
             exec /bin/sleep 30
             """#.utf8).write(to: claude)
@@ -589,6 +831,33 @@ final class RestrictedHarnessStorageTests: XCTestCase {
         }
     }
 
+    func testFileBackedClaudeRenewalReachesSettingsAndTheNextBot() throws {
+        let (home, first, second) = try fixture()
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        let files = try WorkspaceMailbox(workspace: home, path: ".claude", create: true)
+        let name = ".credentials.json"
+        let original = Data(#"{"claudeAiOauth":{"accessToken":"expired","refreshToken":"first","expiresAt":1},"other":"keep"}"#.utf8)
+        try files.writeData(original, named: name)
+        let renewed = Data(#"{"claudeAiOauth":{"accessToken":"usable","refreshToken":"second","expiresAt":4102444800000}}"#.utf8)
+        XCTAssertTrue(try RestrictedHarnessStorage.refreshLogin(provider: .claudeCode, workspace: first, loginHome: home) { _ in renewed })
+        let root = home.deletingLastPathComponent().appendingPathComponent("Noodle")
+        let inspection = try XCTUnwrap(HarnessLoginInspection(provider: .claudeCode, loginHome: home, storageRoot: root))
+        defer { inspection.discard() }
+        XCTAssertEqual(try claudeOAuth(Data(contentsOf: inspection.account.appendingPathComponent(name)))["accessToken"] as? String, "usable")
+        let persisted = try JSONSerialization.jsonObject(with: files.read(name, limit: 4096)) as? [String: Any]
+        XCTAssertEqual(persisted?["other"] as? String, "keep")
+        try RestrictedHarnessStorage.prepare(provider: .claudeCode, workspace: second, loginHome: home, secret: { _, _ in nil })
+        let bot = try WorkspaceMailbox(workspace: second, path: ".noodle/home/.claude")
+        XCTAssertEqual(try claudeOAuth(bot.read(name, limit: 4096))["accessToken"] as? String, "usable")
+        XCTAssertEqual(try claudeOAuth(bot.read(name, limit: 4096))["refreshToken"] as? String, "")
+        try files.writeData(Data(#"{"claudeAiOauth":{"accessToken":"new-sign-in","refreshToken":"third"}}"#.utf8), named: name)
+        let changed = try XCTUnwrap(HarnessLoginInspection(provider: .claudeCode, loginHome: home, storageRoot: root))
+        defer { changed.discard() }
+        XCTAssertEqual(try claudeOAuth(Data(contentsOf: changed.account.appendingPathComponent(name)))["accessToken"] as? String, "new-sign-in")
+        files.remove(name)
+        XCTAssertNil(HarnessLoginInspection(provider: .claudeCode, loginHome: home, storageRoot: root))
+    }
+
     func testARenewalIsWrittenBackIntoTheKeychainItemOnlyWhenItIsSafe() throws {
         func oauth(_ data: Data) throws -> [String: String] {
             let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
@@ -612,6 +881,11 @@ final class RestrictedHarnessStorageTests: XCTestCase {
         // Where nobody may write the Keychain, as on a Hub, a renewal stays among the bots.
         XCTAssertTrue(try renew(#"{"claudeAiOauth":{"accessToken":"hub","refreshToken":"hub"}}"#, writeBack: false))
         XCTAssertTrue(writes.isEmpty)
+        let inspection = try XCTUnwrap(HarnessLoginInspection(provider: .claudeCode, loginHome: home,
+            storageRoot: home.deletingLastPathComponent().appendingPathComponent("Noodle"), secret: secret))
+        defer { inspection.discard() }
+        XCTAssertEqual(try oauth(Data(contentsOf: inspection.account.appendingPathComponent(".credentials.json"))),
+                       ["accessToken": "hub", "refreshToken": ""])
         try exchange()
         XCTAssertEqual(try oauth(copy.read(".credentials.json", limit: 4096)), ["accessToken": "hub", "refreshToken": ""])
 

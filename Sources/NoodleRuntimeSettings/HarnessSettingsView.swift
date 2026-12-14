@@ -487,7 +487,8 @@ public struct HarnessInstallationRow: View {
         if (available && id.supportsProfiles) || updateAvailable || managed || id == .apple || needsSignIn || setup.activity[id] != nil {
             HStack(spacing: 12) {
                 if available, id.supportsProfiles {
-                    Button("Profiles") { showsProfiles = true }
+                    let count = store.harnessProfiles.profiles(for: id).count
+                    Button(count == 0 ? "Profiles" : "Profiles (\(count))") { showsProfiles = true }
                         .buttonStyle(.accentLink)
                         .sheet(isPresented: $showsProfiles) {
                             HarnessProfilesView(store: store, installation: liveInstallation ?? installation)

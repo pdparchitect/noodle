@@ -421,6 +421,9 @@ struct EditComputerView: View {
         .padding(12)
         .background(Color.secondary.opacity(0.075), in: RoundedRectangle(cornerRadius: 12))
         if case .localMac(let local) = session.surface { LocalMacPermissionsSettings(runtime: local) }
+        if let account = session.computer.localMacAccount {
+          LocalMacAccountPasswordSettings(computerID: session.id, account: account)
+        }
         if session.imageUpdateAvailable && session.phase != .updating {
           Text("A newer image is available.").font(.caption).foregroundStyle(.orange)
         }
@@ -623,7 +626,7 @@ struct NewWindowsView: View {
   @AppStorage("StartNewComputersAutomatically") private var startNewComputersAutomatically = true
   @State private var name = "Windows"
   @State private var cpus = min(4, max(2, ProcessInfo.processInfo.processorCount))
-  @State private var memory = ProcessInfo.processInfo.physicalMemory >= 16 << 30 ? 8 : 4
+  @State private var memory = Computer.defaultWindowsMemoryGiB()
   @State private var disk = 64
   @State private var network = true
   @State private var advanced = false

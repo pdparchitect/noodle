@@ -209,14 +209,30 @@ struct MCPOAuth {
             .flatMap { try? ToolConnection.validatedEndpoint($0) }
         guard let registrationString = metadata["registration_endpoint"] as? String,
               let registration = URL(string: registrationString) else {
-            // Without registration, a service may instead read Noodle's published client
-            // metadata, which only allows https addresses: hence the relay pages.
-            guard metadata["client_id_metadata_document_supported"] as? Bool == true,
-                  (metadata["token_endpoint_auth_methods_supported"] as? [String])?.contains("none") ?? true,
-                  let relay = Self.relays[redirect.absoluteString] else { throw ToolConnectionServiceError.registrationUnsupported }
-            return MCPCredentials(endpoint: endpoint, issuer: issuer, authorizationEndpoint: authorization,
-                                  tokenEndpoint: token, clientID: Self.metadataDocument.absoluteString, redirectURI: redirect,
-                                  relayURI: relay, revocationEndpoint: revocation, resource: resource, scope: scope)
+            // Without registration, a service may instead read Noodle's published client metadata, which only
+            // allows https addresses: hence the relay pages. Others read it only from domains they
+            // approved but take any client ID with a loopback address. The sign-in page is asked about each
+            // before the browser opens; when it refuses both, the browser still shows it refusing the metadata.
+            guard (metadata["token_endpoint_auth_methods_supported"] as? [String])?.contains("none") ?? true else {
+                throw ToolConnectionServiceError.registrationUnsupported
+            }
+            func client(_ id: String, relay: URL) -> MCPCredentials {
+                MCPCredentials(endpoint: endpoint, issuer: issuer, authorizationEndpoint: authorization, tokenEndpoint: token,
+                               clientID: id, redirectURI: redirect, relayURI: relay, revocationEndpoint: revocation,
+                               resource: resource, scope: scope)
+            }
+            var clients: [MCPCredentials] = []
+            if metadata["client_id_metadata_document_supported"] as? Bool == true, let relay = Self.relays[redirect.absoluteString] {
+                clients.append(client(Self.metadataDocument.absoluteString, relay: relay))
+            }
+            clients.append(client(clientName.replacingOccurrences(of: "—", with: "-"), relay: Self.loopbackRelay()))
+            for candidate in clients {
+                if await accepts(candidate) { return candidate }
+            }
+            guard let first = clients.first, first.clientID == Self.metadataDocument.absoluteString else {
+                throw ToolConnectionServiceError.registrationUnsupported
+            }
+            return first
         }
         // Public desktop clients use PKCE, never embedded client secrets.
         await progress("Registering this connection…")
@@ -233,10 +249,10 @@ struct MCPOAuth {
             registered = try await register(redirect)
         } catch ToolConnectionServiceError.network(400) {
             // Some services, such as Cloudflare, register only https addresses; the relay page is one
-            // and hands the result on to the app's own address.
-            guard let known = Self.relays[redirect.absoluteString] else { throw ToolConnectionServiceError.network(400) }
-            relay = known
+            // and hands the result on to the app's own address. A branded build has no relay page.
             do {
+                guard let known = Self.relays[redirect.absoluteString] else { throw ToolConnectionServiceError.network(400) }
+                relay = known
                 registered = try await register(known)
             } catch ToolConnectionServiceError.network(400) {
                 // Others, such as Vercel, register only apps they approved and loopback addresses; the app
@@ -322,6 +338,15 @@ struct MCPOAuth {
             canonical.query == nil
     }
 
+    /// Whether the sign-in page takes this client: one that refuses a client ID or its address says so at once, with an
+    /// HTTP error, and never sees a sign-in. Any other answer, or none, counts as taken.
+    func accepts(_ credentials: MCPCredentials) async -> Bool {
+        guard let state = try? Self.nonce(), let challenge = try? Self.nonce(),
+              let url = try? authorizationURL(credentials, configuration: nil, state: state, challenge: challenge),
+              let (status, _) = try? await answer(to: URLRequest(url: url)) else { return true }
+        return !(400..<500).contains(status)
+    }
+
     func authorize(_ credentials: MCPCredentials, configuration: MCPOAuthConfiguration? = nil,
                    browser: @Sendable (URL) async throws -> URL) async throws -> MCPCredentials {
         try validateConfiguration(credentials, configuration: configuration)
@@ -329,24 +354,7 @@ struct MCPOAuth {
         let state = try Self.nonce()
         let challenge = Data(SHA256.hash(data: Data(verifier.utf8))).base64EncodedString()
             .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
-        var components = URLComponents(url: credentials.authorizationEndpoint, resolvingAgainstBaseURL: false)!
-        components.queryItems = [
-            .init(name: "response_type", value: "code"), .init(name: "client_id", value: credentials.clientID),
-            .init(name: "redirect_uri", value: (credentials.relayURI ?? credentials.redirectURI).absoluteString),
-            .init(name: "state", value: state), .init(name: "code_challenge", value: challenge),
-            .init(name: "code_challenge_method", value: "S256")
-        ]
-        if configuration?.usesResourceIndicator ?? true {
-            components.queryItems?.append(.init(name: "resource", value: credentials.resource.absoluteString))
-        }
-        if let scope = credentials.scope, !scope.isEmpty { components.queryItems?.append(.init(name: "scope", value: scope)) }
-        let reserved = Set((components.queryItems ?? []).map(\.name)).union(["scope", "resource", "client_secret"])
-        for (name, value) in (configuration?.authorizationParameters ?? [:]).sorted(by: { $0.key < $1.key }) {
-            guard !reserved.contains(name) else { throw ToolConnectionServiceError.invalidMetadata }
-            components.queryItems?.append(.init(name: name, value: value))
-        }
-        guard let authorizationURL = components.url else { throw ToolConnectionServiceError.invalidMetadata }
-        let callback = try await browser(authorizationURL)
+        let callback = try await browser(try authorizationURL(credentials, configuration: configuration, state: state, challenge: challenge))
         let expected = URLComponents(url: credentials.redirectURI, resolvingAgainstBaseURL: false)!
         guard let actual = URLComponents(url: callback, resolvingAgainstBaseURL: false),
               actual.scheme == expected.scheme, actual.host == expected.host,
@@ -373,6 +381,29 @@ struct MCPOAuth {
         return try updated(credentials, response: response, configuration: configuration)
     }
 
+    /// The sign-in page's address for this client, with the PKCE challenge, state and any parameters the service adds.
+    private func authorizationURL(_ credentials: MCPCredentials, configuration: MCPOAuthConfiguration?, state: String,
+                                  challenge: String) throws -> URL {
+        var components = URLComponents(url: credentials.authorizationEndpoint, resolvingAgainstBaseURL: false)!
+        components.queryItems = [
+            .init(name: "response_type", value: "code"), .init(name: "client_id", value: credentials.clientID),
+            .init(name: "redirect_uri", value: (credentials.relayURI ?? credentials.redirectURI).absoluteString),
+            .init(name: "state", value: state), .init(name: "code_challenge", value: challenge),
+            .init(name: "code_challenge_method", value: "S256")
+        ]
+        if configuration?.usesResourceIndicator ?? true {
+            components.queryItems?.append(.init(name: "resource", value: credentials.resource.absoluteString))
+        }
+        if let scope = credentials.scope, !scope.isEmpty { components.queryItems?.append(.init(name: "scope", value: scope)) }
+        let reserved = Set((components.queryItems ?? []).map(\.name)).union(["scope", "resource", "client_secret"])
+        for (name, value) in (configuration?.authorizationParameters ?? [:]).sorted(by: { $0.key < $1.key }) {
+            guard !reserved.contains(name) else { throw ToolConnectionServiceError.invalidMetadata }
+            components.queryItems?.append(.init(name: name, value: value))
+        }
+        guard let url = components.url else { throw ToolConnectionServiceError.invalidMetadata }
+        return url
+    }
+
     /// One trimmed line of at most 300 characters, or nil when nothing printable is left.
     static func displayable(_ value: String?) -> String? {
         guard let value else { return nil }
@@ -383,13 +414,13 @@ struct MCPOAuth {
 
     /// Exchanges a client ID and secret for an access token: the client-credentials grant, the secret sent in
     /// the form. A response without a lifetime is taken to last 30 minutes.
-    func clientToken(_ secret: ConnectionClientSecret, scope: String?, parameters: [String: String]? = nil,
+    func clientToken(_ secret: ConnectionClientSecret, scope: String?, parameters: [String: String]? = nil, json: Bool = false,
                      requireExpiry: Bool = false) async throws -> ConnectionClientSecret {
         var form = ["grant_type": "client_credentials", "client_id": secret.clientID, "client_secret": secret.clientSecret]
         if let scope { form["scope"] = scope }
         // The service's own fields never replace the standard ones.
         form.merge(parameters ?? [:]) { standard, _ in standard }
-        let response = try await request(secret.tokenEndpoint, form: form)
+        let response = json ? try await request(secret.tokenEndpoint, json: form) : try await request(secret.tokenEndpoint, form: form)
         guard let token = response["access_token"] as? String, !token.isEmpty,
               (response["token_type"] as? String)?.lowercased() ?? "bearer" == "bearer" else { throw ToolConnectionServiceError.invalidMetadata }
         let reportedLifetime = (response["expires_in"] as? Double).flatMap { $0.isFinite && $0 > 0 ? $0 : nil }

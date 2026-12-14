@@ -48,6 +48,33 @@ final class HarnessLoginInspectionTests: XCTestCase {
         XCTAssertFalse(text.contains(#""refreshToken":"r""#))
     }
 
+    #if !os(Windows)
+    func testClaudeStatusDoesNotReportAnExpiredAccessTokenAsSignedIn() throws {
+        try write("""
+        #!/bin/sh
+        # Status may clear its disposable copy while answering.
+        printf '%s' '{"claudeAiOauth":{"expiresAt":0}}' > "$CLAUDE_CONFIG_DIR/.credentials.json"
+        printf '%s' '{"loggedIn":true,"email":"ada@example.com"}'
+        """, to: "claude")
+        let claude = root.appendingPathComponent("claude")
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: claude.path)
+        let environment = ["HOME": root.appendingPathComponent("home").path,
+                           "CLAUDE_CONFIG_DIR": root.appendingPathComponent("home/.claude").path]
+        // auth status reports the saved sign-in even though API calls on this token fail with 401.
+        try write(#"{"claudeAiOauth":{"accessToken":"a","refreshToken":"r","expiresAt":1}}"#,
+                  to: "home/.claude/.credentials.json")
+        let expired = try ClaudeAccountStatus.read(executable: claude, environment: environment)
+        XCTAssertFalse(expired.loggedIn)
+        XCTAssertNil(expired.email)
+
+        try write(#"{"claudeAiOauth":{"accessToken":"a","refreshToken":"r","expiresAt":4102444800000}}"#,
+                  to: "home/.claude/.credentials.json")
+        let current = try ClaudeAccountStatus.read(executable: claude, environment: environment)
+        XCTAssertTrue(current.loggedIn)
+        XCTAssertEqual(current.email, "ada@example.com")
+    }
+    #endif
+
     func testACodexLoginIsAskedAboutAsACopyWithoutItsRefreshToken() throws {
         let login = #"{"tokens":{"access_token":"a","refresh_token":"r","id_token":"i"}}"#
         try write(login, to: "home/.codex/auth.json")
