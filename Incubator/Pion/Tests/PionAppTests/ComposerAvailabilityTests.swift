@@ -36,6 +36,35 @@ import XCTest
         XCTAssertEqual(model.messages(in: target.id).count, original + 1)
     }
 
+    /// Ask… sends to the direct conversation of the agent who recorded the record, not to its Investigation.
+    func testAskingSendsToTheAgentWhoRecordedIt() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("PionAsk-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = PionModel(root: root, messenger: nil, isScripted: true)
+        model.start()
+        let agent = try model.createAgent(name: "Avery", description: nil, instructions: "", provider: .codex, model: nil)
+        let investigation = try model.open(.init(title: "Orders", staff: [agent.id]))
+        try model.store.updateCase(investigation.id, by: .agent(agent.id)) { record, _ in
+            record.record(entity: .service, name: "Portal", detail: nil, by: .agent(agent.id), at: Date())
+            return ((), "setup", "")
+        }
+        model.reload()
+        let question = try XCTUnwrap(model.assets.first?.questions.first)
+        let direct = try XCTUnwrap(model.directConversation(of: agent))
+        let original = model.messages(in: direct.id).count
+        let inInvestigation = model.messages(in: investigation.id).count
+        XCTAssertThrowsError(try model.ask("  \n ", about: question))
+        try model.ask("Where did you see it?", about: question)
+        XCTAssertEqual(model.messages(in: direct.id).count, original + 1)
+        XCTAssertEqual(model.messages(in: direct.id).last?.body, "Where did you see it?")
+        XCTAssertEqual(model.messages(in: investigation.id).count, inInvestigation)
+
+        _ = try model.repository.setAgentArchived(true, agentID: agent.id)
+        model.reload()
+        XCTAssertEqual(model.askProblem(question), "Avery is archived")
+        XCTAssertThrowsError(try model.ask("Still there?", about: question))
+    }
+
     func testArchivedAgentsSayWhyTheMessageFieldIsOff() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("PionComposer-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }

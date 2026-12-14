@@ -97,53 +97,77 @@ private struct SheetNoteEditor: View {
     }
 }
 
-/// Keep the destinations stable while the team updates the case records.
-struct AccessReviewSheet: View {
-    let model: PionModel
-    @State private var requests: [ThreatModel.AccessReview]
+/// A message to one of the places picked here, starting from a suggested text: Access Review to an Investigation, Ask
+/// to the agent who recorded something. The choices stay as they were when it opened while the team updates the cases.
+struct MessageSheet<Item: Identifiable>: View {
+    let heading: String
+    let picker: String
+    @State private var items: [Item]
+    let label: (Item) -> String
+    let message: (Item) -> String
+    let problem: (Item) -> String?
+    let send: (String, Item) throws -> Void
     @State private var selected = 0
-    @State private var drafts: [UUID: String] = [:]
+    @State private var drafts: [Item.ID: String] = [:]
     @State private var error: String?
     @Environment(\.dismiss) private var dismiss
 
-    init(model: PionModel, first: ThreatModel.AccessReview) {
-        self.model = model
-        _requests = State(initialValue: [first] + model.threatModel.reviewRequests.filter { $0.id != first.id })
+    init(heading: String, picker: String, items: [Item], label: @escaping (Item) -> String, message: @escaping (Item) -> String,
+         problem: @escaping (Item) -> String?, send: @escaping (String, Item) throws -> Void) {
+        (self.heading, self.picker, self.label, self.message, self.problem, self.send) = (heading, picker, label, message, problem, send)
+        _items = State(initialValue: items)
     }
 
     var body: some View {
-        let request = requests[selected]
-        let message = Binding(get: { drafts[request.id] ?? request.message }, set: { drafts[request.id] = $0 })
-        let problem = model.accessReviewProblem(request)
-        let canSend = problem == nil && !message.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let item = items[selected]
+        let text = Binding(get: { drafts[item.id] ?? message(item) }, set: { drafts[item.id] = $0 })
+        let problem = problem(item)
+        let canSend = problem == nil && !text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         VStack(spacing: 0) {
-            SheetHeader(heading: "Access Review", title: "Send", enabled: canSend) {
+            SheetHeader(heading: heading, title: "Send", enabled: canSend) {
                 do {
-                    try model.sendAccessReview(message.wrappedValue, to: request)
+                    try send(text.wrappedValue, item)
                     dismiss()
                 } catch { self.error = error.localizedDescription }
             }
             Divider()
             VStack(alignment: .leading, spacing: 16) {
-                if requests.count == 1 {
-                    Text("\(request.investigation.reference) · \(request.investigation.title)").font(.headline)
+                if items.count == 1 {
+                    Text(label(item)).font(.headline)
                 } else {
-                    Picker("Investigation", selection: $selected) {
-                        ForEach(requests.indices, id: \.self) { index in
-                            let investigation = requests[index].investigation
-                            Text("\(investigation.reference) · \(investigation.title)").tag(index)
-                        }
+                    Picker(picker, selection: $selected) {
+                        ForEach(items.indices, id: \.self) { index in Text(label(items[index])).tag(index) }
                     }
                     .onChange(of: selected) { error = nil }
                 }
-                SheetNoteEditor(title: "Message", prompt: "Write a message…", text: message)
-                    .id(request.id)
+                SheetNoteEditor(title: "Message", prompt: "Write a message…", text: text)
+                    .id(item.id)
                 if let problem = problem ?? error { Text(problem).foregroundStyle(.red) }
             }
             .padding(20)
         }
         .frame(width: 500)
         .noodleSheetSizing()
+    }
+}
+
+extension MessageSheet where Item == CaseQuestion {
+    /// Ask…: about one of these records, to the agent who recorded it.
+    init(model: PionModel, asking questions: [CaseQuestion]) {
+        self.init(heading: "Ask", picker: "About", items: questions, label: { question in
+            let agent = model.everyAgent.first { $0.id == question.agentID }?.displayName ?? "Deleted agent"
+            let summary = question.summary.count > 60 ? String(question.summary.prefix(59)) + "…" : question.summary
+            return "\(question.investigation.reference) \(question.recordID) · \(summary) · \(agent)"
+        }, message: \.message, problem: model.askProblem, send: { try model.ask($0, about: $1) })
+    }
+}
+
+extension MessageSheet where Item == ThreatModel.AccessReview {
+    init(model: PionModel, reviewing first: ThreatModel.AccessReview) {
+        self.init(heading: "Access Review", picker: "Investigation",
+                  items: [first] + model.threatModel.reviewRequests.filter { $0.id != first.id },
+                  label: { "\($0.investigation.reference) · \($0.investigation.title)" }, message: \.message,
+                  problem: model.accessReviewProblem, send: { try model.sendAccessReview($0, to: $1) })
     }
 }
 

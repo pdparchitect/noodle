@@ -42,6 +42,7 @@ struct AssetsView: View {
     @AppStorage("assetsSeenWithin") private var seenWithin = 0
     @State private var search = ""
     @State private var selection: String?
+    @State private var asking: [CaseQuestion] = []
 
     private var board: AssetBoard {
         AssetBoard(kinds: kinds, scope: scope, minimumSeverity: Investigation.Severity(rawValue: minimumSeverity),
@@ -67,7 +68,10 @@ struct AssetsView: View {
         .frame(minWidth: 900, minHeight: 560)
         .navigationSubtitle(shown.count == 1 ? "1 asset" : "\(shown.count) assets")
         .searchable(text: $search, placement: .toolbar, prompt: "Search")
-        .toolbar { toolbar() }
+        .toolbar { toolbar(selected: shown.first { $0.id == selection }) }
+        .sheet(isPresented: Binding(get: { !asking.isEmpty }, set: { if !$0 { asking = [] } })) {
+            MessageSheet(model: model, asking: asking)
+        }
     }
 
     private func summary(_ summary: AssetBoard.Summary) -> some View {
@@ -128,7 +132,13 @@ struct AssetsView: View {
     }
 
     @ToolbarContentBuilder
-    private func toolbar() -> some ToolbarContent {
+    private func toolbar(selected: Asset?) -> some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            let questions = selected?.questions ?? []
+            Button("Ask…", systemImage: "questionmark.bubble") { asking = questions }
+                .disabled(questions.isEmpty)
+                .help("Ask the agent who recorded something about this asset")
+        }
         ToolbarItem(placement: .primaryAction) {
             Picker("Kind", selection: $kinds) {
                 Text(AssetBoard.Kinds.assets.title).tag(AssetBoard.Kinds.assets)

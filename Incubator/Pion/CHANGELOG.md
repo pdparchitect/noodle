@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Ask… in the Threats and Assets toolbars: pick a record on the selected threat or asset and message the agent who recorded it, in your direct conversation with them.
+
 ## [0.21.0] - 2026-12-12
 
 ### Added

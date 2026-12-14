@@ -264,6 +264,23 @@ public struct ThreatModel: Sendable {
         }
     }
 
+    /// What agents recorded on a threat, to ask them about: its entry point, each step and control along the ways shown, then its target.
+    public func questions(about threat: Threat) -> [CaseQuestion] {
+        func name(_ id: String) -> String { nodes[id]?.name ?? id }
+        func mark(_ record: MarkRecord?, _ role: String) -> CaseQuestion? {
+            record.flatMap { CaseQuestion($0.investigation, $0.mark.id, by: $0.mark.recordedBy, "\(role): \($0.mark.why)") }
+        }
+        let steps = (threat.path + (threat.strongestPath ?? [])).flatMap { connection -> [CaseQuestion?] in
+            let step = "\(name(connection.from)) → \(name(connection.to))"
+            return connection.appearances.reversed().map { appearance in
+                CaseQuestion(appearance.investigation, appearance.link.id, by: appearance.link.recordedBy,
+                             appearance.link.how.isEmpty ? step : "\(step): \(appearance.link.how)")
+            } + connection.controls.map { CaseQuestion($0.investigation, $0.control.id, by: $0.control.recordedBy, "Control on \(step): \($0.control.description)") }
+        }
+        return CaseQuestion.unique([mark(threat.entry.entry, "Entry point \(threat.entry.displayName)")] + steps
+                                   + [mark(threat.target.target, "\(threat.impact.title) target \(threat.target.displayName)")])
+    }
+
     public struct Mitigation: Sendable {
         public let connection: Connection
         /// Open threats using this connection, in list order, including those with another route.

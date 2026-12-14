@@ -39,6 +39,30 @@ final class ThreatModelTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(model.reviewRequests.last).message.contains("L-1"))
     }
 
+    /// Ask… in Threats offers each record on the threat that an agent wrote, once, to ask that agent about it.
+    func testAskingAboutAThreatOffersEachAgentRecordOnItOnce() throws {
+        let scout = UUID(), warden = UUID()
+        var first = CaseRecord(), second = CaseRecord()
+        let portal = first.record(entity: .service, name: "Portal", detail: nil, by: .agent(scout), at: day(-3)).id
+        let orders = first.record(entity: .service, name: "Orders", detail: nil, by: .agent(scout), at: day(-3)).id
+        _ = try first.record(mark: portal, entryPoint: true, exposure: .anyone, target: nil, why: "Public login", by: .agent(scout), at: day(-3))
+        let link = try first.record(link: portal, to: orders, how: "Shared admin token", evidence: [], by: .agent(scout), at: day(-2))
+        let rotation = first.record(evidenceFrom: "Vault", method: "policy", result: "rotates weekly", by: .champion("Ada"), at: day(-3))
+        _ = try first.record(control: "Token rotated", on: link.id, evidence: [rotation.id], by: .champion("Ada"), at: day(-3))
+        let kept = second.record(entity: .service, name: "Orders", detail: nil, by: .agent(warden), at: day(-1)).id
+        _ = try second.record(mark: kept, entryPoint: nil, exposure: nil, target: .high, why: "Customer data", by: .agent(warden), at: day(-1))
+        let one = investigation(1), two = investigation(2)
+        let model = ThreatModel(cases: [(one, first), (two, second)])
+        let questions = model.questions(about: try XCTUnwrap(model.threats.first))
+        XCTAssertEqual(questions.map { "\($0.investigation.reference) \($0.recordID)" }, ["INV-0001 M-1", "INV-0001 L-1", "INV-0002 M-1"],
+                       "the champion's control is theirs, so there is no agent to ask")
+        XCTAssertEqual(questions.map(\.agentID), [scout, scout, warden])
+        XCTAssertEqual(Set(questions.map(\.id)).count, questions.count)
+        let message = questions[1].message
+        XCTAssertTrue(message.contains("L-1") && message.contains("INV-0001") && message.contains(one.id.uuidString), message)
+        XCTAssertTrue(message.contains("Shared admin token"), message)
+    }
+
     func testOldCitationAloneDoesNotVerifyAClaimOrReopenAControl() throws {
         var record = CaseRecord()
         let e = entities([(.service, "Portal"), (.service, "Orders")], in: &record, at: day(-5))

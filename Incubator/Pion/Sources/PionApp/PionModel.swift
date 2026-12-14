@@ -1119,6 +1119,23 @@ import UniformTypeIdentifiers
         try send(text, in: review.id)
     }
 
+    /// Why a question cannot go to the agent who recorded the record now.
+    func askProblem(_ question: CaseQuestion) -> String? {
+        guard let agent = everyAgent.first(where: { $0.id == question.agentID }),
+              let direct = everyConversation.first(where: { $0.kind == .direct && $0.participantIDs == [agent.id] }) else {
+            return "The agent who recorded \(question.recordID) was deleted."
+        }
+        return composerUnavailableReason(for: direct)
+    }
+
+    /// Ask…, from Threats or Assets: to the direct conversation of the agent who recorded it, not to its Investigation.
+    func ask(_ text: String, about question: CaseQuestion) throws {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw CaseError("Enter a message.") }
+        if let reason = askProblem(question) { throw CaseError(reason) }
+        guard let agent = agent(question.agentID), let direct = directConversation(of: agent) else { return }
+        try send(text, in: direct.id)
+    }
+
     /// `waking` false leaves the members asleep, for a message they have nothing to answer, such as a closing.
     func send(_ text: String, in id: UUID, waking: Bool = true) throws {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)

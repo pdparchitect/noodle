@@ -41,6 +41,7 @@ struct ThreatsView: View {
     @State private var focusedID: String?
     @State private var affectedSelection: String?
     @State private var review: ThreatModel.AccessReview?
+    @State private var asking: [CaseQuestion] = []
 
     var body: some View {
         let threatModel = model.threatModel
@@ -111,7 +112,18 @@ struct ThreatsView: View {
         }
         .frame(minWidth: 1000, minHeight: 640)
         .sheet(item: $review) { first in
-            AccessReviewSheet(model: model, first: first)
+            MessageSheet(model: model, reviewing: first)
+        }
+        .sheet(isPresented: Binding(get: { !asking.isEmpty }, set: { if !$0 { asking = [] } })) {
+            MessageSheet(model: model, asking: asking)
+        }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                let questions = selected.map(threatModel.questions(about:)) ?? []
+                Button("Ask…", systemImage: "questionmark.bubble") { asking = questions }
+                    .disabled(questions.isEmpty)
+                    .help("Ask the agent who recorded something on this threat")
+            }
         }
         .onChange(of: shown.map(\.id), initial: true) {
             if selected == nil { selection.wrappedValue = shown.first?.id }

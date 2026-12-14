@@ -22,6 +22,36 @@ public enum CaseActor: Codable, Hashable, Sendable {
     }
 }
 
+/// A record an agent wrote into a case, to ask that agent about from Threats or Assets. The question goes to the agent's
+/// direct conversation, so it names the Investigation's conversation for the agent to read the case there again.
+public struct CaseQuestion: Identifiable, Hashable, Sendable {
+    public let investigation: Investigation
+    /// Such as L-3, in that Investigation.
+    public let recordID: String
+    public let agentID: UUID
+    /// What the record says.
+    public let summary: String
+    public var id: String { investigation.id.uuidString + "|" + recordID }
+
+    /// What the message to the agent starts as.
+    public var message: String {
+        "About \(recordID), which you recorded in \(investigation.reference) \(investigation.title) (conversation \(investigation.id.uuidString)): "
+            + "\(summary)\n\nWhat else do you know about it, and what is it based on?"
+    }
+
+    /// Nil for what the champion recorded: there is no agent to ask.
+    init?(_ investigation: Investigation, _ recordID: String, by actor: CaseActor, _ summary: String) {
+        guard case .agent(let agentID) = actor else { return nil }
+        (self.investigation, self.recordID, self.agentID, self.summary) = (investigation, recordID, agentID, summary)
+    }
+
+    /// Each record once, in the order first given.
+    static func unique(_ questions: [CaseQuestion?]) -> [CaseQuestion] {
+        var seen = Set<String>()
+        return questions.compactMap { $0 }.filter { seen.insert($0.id).inserted }
+    }
+}
+
 /// The structured part of an Investigation, written by its agents through the case tool and
 /// shown beside the transcript. Every item cites who recorded it and when.
 public struct CaseRecord: Codable, Equatable, Sendable {

@@ -26,6 +26,15 @@ public struct Asset: Identifiable, Hashable, Sendable {
     public var firstSeen: Date { appearances.map(\.entity.firstSeen).min()! }
     public var lastSeen: Date { appearances.map(\.entity.lastSeen).max()! }
     public var openAppearances: [Appearance] { appearances.filter { !$0.investigation.isClosed } }
+    /// What agents recorded about it, to ask them about: in each Investigation the entity, then the findings and evidence.
+    public var questions: [CaseQuestion] {
+        CaseQuestion.unique(appearances.flatMap { appearance -> [CaseQuestion?] in
+            let investigation = appearance.investigation, entity = appearance.entity
+            return [CaseQuestion(investigation, entity.id, by: entity.recordedBy, entity.name + (entity.detail.map { ", \($0)" } ?? ""))]
+                + appearance.findings.map { CaseQuestion(investigation, $0.id, by: $0.recordedBy, $0.claim) }
+                + appearance.evidence.map { CaseQuestion(investigation, $0.id, by: $0.recordedBy, "\($0.source): \($0.result)") }
+        })
+    }
     public var findingCount: Int { appearances.reduce(0) { $0 + $1.findings.count } }
     public var highConfidenceFindings: Int { appearances.reduce(0) { $0 + $1.findings.filter { $0.confidence == .high }.count } }
     /// The worst assessed severity among the open Investigations it is in.

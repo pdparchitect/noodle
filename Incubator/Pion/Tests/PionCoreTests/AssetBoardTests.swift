@@ -58,6 +58,21 @@ final class AssetBoardTests: XCTestCase {
         XCTAssertNil(assets.first { $0.kind == .service }?.openSeverity, "only in a closed case")
     }
 
+    /// Ask… in Assets offers what agents recorded about the asset: the entity, and the findings and evidence naming it.
+    func testAskingAboutAnAssetOffersOnlyWhatAgentsRecorded() throws {
+        let scout = UUID()
+        var record = CaseRecord()
+        record.record(entity: .host, name: "LT-0423", detail: "Finance laptop", by: .agent(scout), at: day(-3))
+        record.record(evidenceFrom: "Okta", method: "system-log", result: "sign-in from 203.0.113.7", by: .champion("Ada"), at: day(-2))
+        try record.record(finding: "Signed in from a bad address", evidence: ["V-1"], confidence: .high, entities: ["LT-0423"],
+                          by: .agent(scout), at: day(-1))
+        let asset = try XCTUnwrap(AssetBoard.assets(from: [(investigation(1, "Phishing", severity: .high), record)]).first)
+        let questions = asset.questions
+        XCTAssertEqual(questions.map(\.recordID), ["E-1", "F-1"], "the champion collected V-1")
+        XCTAssertEqual(Set(questions.map(\.agentID)), [scout])
+        XCTAssertTrue(questions[1].message.contains("Signed in from a bad address"), questions[1].message)
+    }
+
     func testFiltersNarrowAndOrderTheAssets() throws {
         let assets = AssetBoard.assets(from: try cases())
         func names(_ board: AssetBoard) -> [String] { board.shown(assets, now: now).map(\.name) }
