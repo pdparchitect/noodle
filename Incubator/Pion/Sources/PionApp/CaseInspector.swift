@@ -134,10 +134,11 @@ struct EvidenceRow: View {
                 Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
                     .rotationEffect(.degrees(expanded ? 90 : 0)).frame(width: 12)
                 VStack(alignment: .leading, spacing: 2) {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(evidence.id).font(.caption.monospaced()).foregroundStyle(.secondary).fixedSize()
-                        Text(evidence.source).font(.callout.weight(.medium))
-                    }
+                    // One text, not the ID and the source side by side: in that row, inside the chevron's, a source
+                    // within a few points of wrapping was measured a line taller or shorter than it was drawn, cut short
+                    // and leaving a gap.
+                    Text("\(Text(evidence.id).font(.caption.monospaced()).foregroundStyle(.secondary))  \(evidence.source)")
+                        .font(.callout.weight(.medium))
                     Text(evidence.result).font(.callout).foregroundStyle(.secondary).lineLimit(expanded ? nil : 2)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

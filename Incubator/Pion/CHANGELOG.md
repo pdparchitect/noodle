@@ -17,6 +17,7 @@
 
 ### Fixed
 
+- A long evidence title in the case record no longer comes out cut short with an empty line after it at some panel widths.
 - Add Annotation (⇧⌘A) works on text selected in a table, as it does in the rest of a message.
 
 ## [0.21.0] - 2026-12-12
