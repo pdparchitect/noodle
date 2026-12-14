@@ -818,6 +818,33 @@ private actor RecordedSubscriptions: PushSubscriptions {
         #expect(try await listed().isEmpty)
     }
 
+    /// Tasks waiting on the person stay first; within each group the higher priority comes first, then the most
+    /// recently changed. Tasks from a Hub without priorities keep their order by change, and a task without a creation
+    /// time arrives without one.
+    @Test func tasksRankByPriorityWithinEachGroup() async throws {
+        let hub = FakeHub()
+        let (chats, server) = try await paired(to: hub)
+        defer { server.stop() }
+        let conversationID = await hub.bot.conversationID
+        let began = Date(timeIntervalSince1970: 1_700_000_000)
+        func task(_ title: String, waiting: Bool = false, _ priority: LinkTask.Priority?, _ updated: TimeInterval,
+                  createdAt: Date? = nil) -> LinkTask {
+            LinkTask(id: UUID(), title: title, state: waiting ? .waiting : .open, waitingOn: waiting ? .you : nil,
+                     conversationID: conversationID, updatedAt: began.addingTimeInterval(updated), priority: priority, createdAt: createdAt)
+        }
+        for listed in [task("Tidy up", .low, 6), task("Write the notes", nil, 5), task("Fix the build", .high, 1, createdAt: began),
+                       task("Approve the plan", waiting: true, nil, 4), task("Sign the form", waiting: true, .high, 2)] {
+            await hub.give(listed)
+        }
+        try await chats.reload()
+
+        let listed = TaskEntry.listed(in: chats.threads.map { (chats: chats, thread: $0) }, filter: .allOpen)
+        #expect(listed.map(\.task.title) == ["Sign the form", "Approve the plan", "Fix the build", "Write the notes", "Tidy up"])
+        #expect(listed.first { $0.task.title == "Fix the build" }?.task.createdAt == began)
+        #expect(listed.first { $0.task.title == "Write the notes" }?.task.createdAt == nil)
+        #expect(listed.first { $0.task.title == "Tidy up" }?.task.rank == .low)
+    }
+
     @Test func sendingShowsMyMessageAndTheReply() async throws {
         let hub = FakeHub()
         let (chats, server) = try await paired(to: hub)

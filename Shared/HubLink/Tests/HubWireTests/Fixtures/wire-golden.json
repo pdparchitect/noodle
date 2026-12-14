@@ -3453,5 +3453,14 @@
         ]
       }
     }
+  },
+  "task.ranked" : {
+    "conversationID" : "00000000-0000-0000-0000-000000000011",
+    "createdAt" : 1700000005,
+    "id" : "00000000-0000-0000-0000-000000000044",
+    "priority" : "high",
+    "state" : "open",
+    "title" : "Fix the outage",
+    "updatedAt" : 1700000050
   }
 }

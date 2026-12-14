@@ -18,6 +18,7 @@ All notable changes to Noodle are documented here, following
 
 - Reactions and chat effects from your Mac’s bots in a Noodle Hub group reach the group right away, as their messages do.
 - What your Mac’s bots say in a group kept on your Mac reaches the Noodle Hub bots in it right away, not only at the next sync.
+- Tasks of bots on a Hub show their priority and when they were created, once the Hub is updated.
 
 ## [0.107.0] - 2026-12-12
 

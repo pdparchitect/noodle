@@ -1620,6 +1620,26 @@ public struct LinkTask: Codable, Equatable, Identifiable, Sendable {
     public enum State: String, Codable, Sendable { case open, waiting }
     public enum Waiting: Codable, Hashable, Sendable { case you, bot(UUID) }
 
+    /// How much a task matters next to the bot's others, as `AgentTask.Priority` in NoodleCore, which this module
+    /// cannot use.
+    public enum Priority: String, Codable, Sendable {
+        case high, normal, low
+
+        /// A value from a newer Hub reads as normal rather than losing the bot's tasks.
+        public init(from decoder: any Decoder) throws {
+            self = (try? decoder.singleValueContainer().decode(String.self)).flatMap(Self.init(rawValue:)) ?? .normal
+        }
+
+        /// Where it sorts in a list: high first, low last.
+        var order: Int {
+            switch self {
+            case .high: 0
+            case .normal: 1
+            case .low: 2
+            }
+        }
+    }
+
     public var id: UUID
     public var title: String
     public var state: State
@@ -1629,11 +1649,25 @@ public struct LinkTask: Codable, Equatable, Identifiable, Sendable {
     /// Where to write about it: the conversation it came from, or the bot's own.
     public var conversationID: UUID
     public var updatedAt: Date
+    /// Nil for normal, so a task the bot never ranked goes out as before priorities; also nil from a Hub without them.
+    public var priority: Priority?
+    /// When the bot took it on; nil from a Hub that does not send it.
+    public var createdAt: Date?
 
     public init(id: UUID, title: String, state: State, waitingOn: Waiting? = nil, note: String? = nil,
-                conversationID: UUID, updatedAt: Date) {
+                conversationID: UUID, updatedAt: Date, priority: Priority? = nil, createdAt: Date? = nil) {
         self.id = id; self.title = title; self.state = state; self.waitingOn = waitingOn; self.note = note
         self.conversationID = conversationID; self.updatedAt = updatedAt
+        self.priority = priority == .normal ? nil : priority; self.createdAt = createdAt
+    }
+
+    /// Normal when the bot never ranked it, or the Hub does not send priorities.
+    public var rank: Priority { priority ?? .normal }
+
+    /// The order lists keep among tasks that wait the same way: higher priority first, then the most recently
+    /// changed. From a Hub without priorities every task is normal, so they keep their order by change.
+    public static func precedes(_ a: LinkTask, _ b: LinkTask) -> Bool {
+        a.rank != b.rank ? a.rank.order < b.rank.order : a.updatedAt > b.updatedAt
     }
 }
 
