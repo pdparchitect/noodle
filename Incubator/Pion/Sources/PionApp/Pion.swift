@@ -71,7 +71,7 @@ struct PionApp: App {
         .restorationBehavior(.disabled)
         .windowResizability(.contentMinSize)
         .windowToolbarStyle(.unified(showsTitle: false))
-        TasksWindowScene(store: delegate.model, openConversation: delegate.showConversation)
+        TasksWindowScene(store: delegate.model, openConversation: { id, _ in delegate.showConversation(id) })
         AssetsWindowScene(model: delegate.model, openConversation: delegate.showConversation)
         ThreatsWindowScene(model: delegate.model, openConversation: delegate.showConversation)
         Window("Usage", id: UsageView.windowID) {

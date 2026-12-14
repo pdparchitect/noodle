@@ -6,6 +6,8 @@
 
 - A bot can withdraw a call it is still waiting for you to approve, such as one it no longer needs; it leaves Approvals on your devices.
 - The Hub writes to the Mac's log each time a bot's harness starts, is stopped and exits: the bot, its harness and profile, why it was stopped, and the exit status or signal, as a warning when the harness ended by itself. Read them with `log stream --predicate 'subsystem ENDSWITH ".runtime" AND category == "lifecycle"'`. A profile's name shows as `<private>`; logins and what bots say are never written.
+- Paired devices receive each task’s priority and creation time. Devices that haven’t been updated still list tasks as before.
+- Paired devices receive the message each task is about, so opening the task shows it.
 
 ### Changed
 
