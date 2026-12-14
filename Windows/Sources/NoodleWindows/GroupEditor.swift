@@ -15,8 +15,15 @@ import WinUI
     private var leads: [LinkBot] = []
     private var leadID: UUID?
 
+    /// Set while an editor is open.
+    private static var isOpen = false
+
+    /// Opens the editor; nothing while one is already open, as for New Group asked for twice.
     static func run(_ group: LinkGroup?, on chats: any ConversationEditing, over root: UIElement) async -> LinkGroup? {
-        await GroupEditor(group, on: chats, over: root).run()
+        guard !isOpen else { return nil }
+        isOpen = true
+        defer { isOpen = false }
+        return await GroupEditor(group, on: chats, over: root).run()
     }
 
     private init(_ group: LinkGroup?, on chats: any ConversationEditing, over root: UIElement) {
