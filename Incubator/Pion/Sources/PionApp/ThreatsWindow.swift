@@ -53,6 +53,7 @@ struct ThreatsView: View {
                         Button("Back", systemImage: "chevron.backward") { focusedID = nil }
                             .help("Back to Threats")
                     }
+                    ask(key.affected.first { $0.id == affectedSelection }, threatModel)
                 }
         } else {
             let shown = threatModel.shown(status: status, minimumImpact: Investigation.Severity(rawValue: minimumImpact), search: search)
@@ -60,7 +61,20 @@ struct ThreatsView: View {
                 .onAppear { focusedID = nil }
                 .navigationSubtitle(shown.count == 1 ? "1 threat" : "\(shown.count) threats")
                 .searchable(text: $search, placement: .toolbar, prompt: "Search")
-                .toolbar { filters }
+                .toolbar {
+                    ask(shown.first { $0.id == selection }, threatModel)
+                    filters
+                }
+        }
+    }
+
+    /// Before the filters, as in Assets.
+    private func ask(_ threat: ThreatModel.Threat?, _ threatModel: ThreatModel) -> some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            let questions = threat.map(threatModel.questions(about:)) ?? []
+            Button("Ask…", systemImage: "questionmark.bubble") { asking = questions }
+                .disabled(questions.isEmpty)
+                .help("Ask the agent who recorded something on this threat")
         }
     }
 
@@ -116,14 +130,6 @@ struct ThreatsView: View {
         }
         .sheet(isPresented: Binding(get: { !asking.isEmpty }, set: { if !$0 { asking = [] } })) {
             MessageSheet(model: model, asking: asking)
-        }
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                let questions = selected.map(threatModel.questions(about:)) ?? []
-                Button("Ask…", systemImage: "questionmark.bubble") { asking = questions }
-                    .disabled(questions.isEmpty)
-                    .help("Ask the agent who recorded something on this threat")
-            }
         }
         .onChange(of: shown.map(\.id), initial: true) {
             if selected == nil { selection.wrappedValue = shown.first?.id }
