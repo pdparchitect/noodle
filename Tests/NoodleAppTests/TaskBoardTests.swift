@@ -176,6 +176,20 @@ final class TaskBoardTests: XCTestCase {
         XCTAssertNil(excerpt.pinnedID)
     }
 
+    /// The message the bot pointed the task to is the one set apart, over the latest written about it.
+    func testMessagesShowAroundTheOneTheTaskIsAbout() {
+        var task = entry("Book the venue", alfred, hoursAgo: 1).task
+        let all = messages(12, about: task, at: [9], in: directs["Alfred"]!)
+        task.messageID = all[3].id
+        let excerpt = TaskMessageExcerpt(task: task, in: all)
+        XCTAssertEqual(excerpt.messages.map(\.body), ["Message 1", "Message 2", "Message 3", "Message 4", "Message 5", "Message 6"])
+        XCTAssertEqual(excerpt.pinnedID, all[3].id)
+
+        // Once that message is gone, the latest about the task is.
+        task.messageID = UUID()
+        XCTAssertEqual(TaskMessageExcerpt(task: task, in: all).pinnedID, all[9].id)
+    }
+
     func testMessageTextDrawsItsMarkdown() {
         let message = ChatMessage(conversationID: directs["Alfred"]!, author: .agent(alfred.id),
                                   body: "**Release 61 (#9745)** is ready", delivery: .delivered)
@@ -185,6 +199,61 @@ final class TaskBoardTests: XCTestCase {
             run.inlinePresentationIntent?.contains(.stronglyEmphasized) == true
                 && String(text[run.range].characters) == "Release 61 (#9745)"
         })
+    }
+
+    // MARK: Opening a task
+
+    /// Opening a task from the Tasks window lands on the message it is about, which is only in its own conversation.
+    func testOpeningATaskLandsOnItsMessageInItsOwnConversation() {
+        var opened: [(UUID, UUID?)] = []
+        func open(_ entry: TaskBoardEntry) { entry.open { opened.append(($0, $1)) } }
+        let message = UUID()
+        var task = AgentTask(title: "Book the venue", conversationID: offsite, createdAt: now, messageID: message)
+        open(TaskBoardEntry(agent: alfred, task: task, conversationID: offsite, conversationTitle: "Offsite", place: .thisMac))
+        // A task whose own conversation is not here opens the bot's, where its message is not.
+        open(TaskBoardEntry(agent: alfred, task: task, conversationID: directs["Alfred"]!, conversationTitle: "Alfred", place: .thisMac))
+        task.messageID = nil
+        open(TaskBoardEntry(agent: alfred, task: task, conversationID: offsite, conversationTitle: "Offsite", place: .thisMac))
+        open(TaskBoardEntry(agent: alfred, task: task, conversationID: nil, conversationTitle: "Alfred", place: .thisMac))
+        XCTAssertEqual(opened.map(\.0), [offsite, directs["Alfred"]!, offsite])
+        XCTAssertEqual(opened.map(\.1), [message, nil, nil])
+    }
+
+    /// Opening a task from the sidebar or the Tasks window shows its conversation at the message the task is about, tinted
+    /// for a moment; a task pointing to none, or to a message that is gone, opens where the conversation was.
+    @MainActor
+    func testOpeningATaskShowsTheMessageItIsAbout() throws {
+        let f = try StoreFixture()
+        defer { f.cleanUp() }
+        let sent = try (0..<3).map { try f.repository.sendUserMessage(conversationID: f.directA.id, body: "Message \($0)") }
+        f.store.refreshTranscripts()
+        let task = try f.repository.addTask(agentID: f.a.id, title: "Book the venue", conversationID: f.directA.id, messageID: sent[1].id)
+
+        f.store.openConversation(for: task, of: f.a.id)
+        XCTAssertEqual(f.store.selectedConversationID, f.directA.id)
+        XCTAssertEqual(f.store.transcriptViewport(for: f.directA), TranscriptViewport(isAtBottom: false, messageID: sent[1].id))
+        XCTAssertEqual(f.store.highlightedMessageID, sent[1].id)
+
+        // From the Tasks window.
+        f.store.selectedConversationID = f.directB.id
+        f.store.openNotification(conversationID: f.directA.id, messageID: sent[0].id, highlights: true)
+        XCTAssertEqual(f.store.selectedConversationID, f.directA.id)
+        XCTAssertEqual(f.store.transcriptViewport(for: f.directA), TranscriptViewport(isAtBottom: false, messageID: sent[0].id))
+        XCTAssertEqual(f.store.highlightedMessageID, sent[0].id)
+
+        // A notification shows its message without the tint.
+        f.store.highlightedMessageID = nil
+        f.store.openNotification(conversationID: f.directA.id, messageID: sent[1].id)
+        XCTAssertNil(f.store.highlightedMessageID)
+
+        f.store.saveTranscriptViewport(TranscriptViewport(), for: f.directA.id)
+        let notes = try f.repository.addTask(agentID: f.a.id, title: "Tidy the notes", conversationID: f.directA.id)
+        for other in [notes, AgentTask(title: "Gone", conversationID: f.directA.id, createdAt: now, messageID: UUID())] {
+            f.store.openConversation(for: other, of: f.a.id)
+            XCTAssertEqual(f.store.selectedConversationID, f.directA.id, other.title)
+            XCTAssertEqual(f.store.transcriptViewport(for: f.directA), TranscriptViewport(), other.title)
+            XCTAssertNil(f.store.highlightedMessageID, other.title)
+        }
     }
 
     // MARK: The list's width

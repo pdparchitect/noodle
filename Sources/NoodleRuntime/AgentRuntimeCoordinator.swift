@@ -291,6 +291,8 @@ public final class AgentRuntimeCoordinator {
     @ObservationIgnored public var onFailed: (@MainActor (UUID, String) -> Void)?
     /// Called with the line to show in the bot's conversation when it moves to another harness, or back to its own.
     @ObservationIgnored public var onHarnessSwitch: (@MainActor (UUID, String) -> Void)?
+    /// Called when the person changes a bot's access, with what it was and is now.
+    @ObservationIgnored public var onAccessChanged: (@MainActor (AgentRecord, AgentAccessConfiguration, AgentAccessConfiguration) -> Void)?
     /// Bots running on another harness because their own ran out of usage. Runtime state only:
     /// agent.json and Edit Bot keep each bot's own harness.
     /// Whether the host lets `agent` continue on `target` when its own login runs out: a Hub answers from the bot's
@@ -523,8 +525,15 @@ public final class AgentRuntimeCoordinator {
     }
 
     public func authorizeSelectedHarness(_ agent: AgentRecord, repository: WorkspaceRepository) {
-        accessConfiguration.authorizeSelectedHarness(for: agent)
+        applyAccess(to: agent) { $0.authorizeSelectedHarness(for: agent) }
         saveBotSettings(agent.id, repository: repository)
+    }
+
+    /// Applies the person's change to a bot's access, and tells `onAccessChanged` when it changed anything.
+    private func applyAccess(to agent: AgentRecord, _ apply: (inout AgentAccessConfiguration) -> Void) {
+        let before = accessConfiguration
+        apply(&accessConfiguration)
+        if accessConfiguration != before { onAccessChanged?(agent, before, accessConfiguration) }
     }
 
     /// Takes the bot's heartbeat and access from its agent.json, which is what it runs with: a copied or edited
@@ -611,7 +620,7 @@ public final class AgentRuntimeCoordinator {
         // Persist revocation before stopping so relaunch cannot restore access.
         // Grants are saved only after the previous process has stopped.
         if !enabled {
-            apply(&accessConfiguration)
+            applyAccess(to: agent, apply)
             saveBotSettings(agent.id, repository: repository)
         }
         runtimeIDs[agent.id] = nil
@@ -628,7 +637,7 @@ public final class AgentRuntimeCoordinator {
                 self.snapshots[agent.id] = .init(agentID: agent.id, phase: .failed, detail: "Could not confirm that the old runtime stopped. Use Kick to retry.")
                 return
             }
-            apply(&self.accessConfiguration)
+            self.applyAccess(to: agent, apply)
             self.saveBotSettings(agent.id, repository: repository)
             if let pending {
                 self.restart(agent: pending.agent, repository: repository, resetThread: pending.resetThread, sessionRecovery: nil)

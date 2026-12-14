@@ -114,6 +114,14 @@ enum LinkWireSamples {
         LinkTask(id: id(0x42), title: "Ask Bo", state: .waiting, waitingOn: .bot(id(0x02)), conversationID: id(0x12), updatedAt: date(30)),
     ]
 
+    /// A task from a Hub that sends priorities and when the task began; the others above go out as before them.
+    static let rankedTask = LinkTask(id: id(0x44), title: "Fix the outage", state: .open, conversationID: id(0x11), updatedAt: date(50),
+                                     priority: .high, createdAt: date(5))
+
+    /// A task the bot pointed to the message it is about, which opening it lands on.
+    static let anchoredTask = LinkTask(id: id(0x45), title: "Answer the venue question", state: .waiting, waitingOn: .you,
+                                       conversationID: id(0x11), updatedAt: date(60), messageID: id(0x46))
+
     static let approvals = [
         LinkApproval(id: id(0x43), conversationID: id(0x11), providerTitle: "Google Workspace Containment", tool: "suspend",
                      toolDescription: "Suspend a user", input: #"{"user":"m.okafor@kestrel.example"}"#,
@@ -527,6 +535,8 @@ enum LinkWireSamples {
             S.caller("noExpiry", LinkCallPushCaller(botID: id(0x01), botName: "Ada", conversationID: id(0x11))),
             S.value("publicKey", hubKey),
             S.value("endpoint", LinkEndpoint(host: "100.64.0.1", port: 38_415)),
+            S.value("task.ranked", rankedTask),
+            S.value("task.anchored", anchoredTask),
             // What a `watchActivity` channel carries, one per frame.
             S.value("activityFrame", activity),
             S.invitationLink("standard", invitation),
