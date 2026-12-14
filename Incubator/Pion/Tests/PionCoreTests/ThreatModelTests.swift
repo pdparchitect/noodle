@@ -58,9 +58,9 @@ final class ThreatModelTests: XCTestCase {
                        "the champion's control is theirs, so there is no agent to ask")
         XCTAssertEqual(questions.map(\.agentID), [scout, scout, warden])
         XCTAssertEqual(Set(questions.map(\.id)).count, questions.count)
-        let message = questions[1].message
-        XCTAssertTrue(message.contains("L-1") && message.contains("INV-0001") && message.contains(one.id.uuidString), message)
-        XCTAssertTrue(message.contains("Shared admin token"), message)
+        let record = questions[1].record
+        XCTAssertTrue(record.contains("L-1") && record.contains("INV-0001") && record.contains(one.id.uuidString), record)
+        XCTAssertTrue(record.contains("Shared admin token"), record)
     }
 
     func testOldCitationAloneDoesNotVerifyAClaimOrReopenAControl() throws {

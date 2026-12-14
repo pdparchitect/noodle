@@ -36,7 +36,8 @@ import XCTest
         XCTAssertEqual(model.messages(in: target.id).count, original + 1)
     }
 
-    /// Ask… sends to the direct conversation of the agent who recorded the record, not to its Investigation.
+    /// Ask… sends the person's words to the direct conversation of the agent who recorded the record, not to its
+    /// Investigation, with the record as an annotation quoting it.
     func testAskingSendsToTheAgentWhoRecordedIt() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("PionAsk-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
@@ -56,7 +57,15 @@ import XCTest
         XCTAssertThrowsError(try model.ask("  \n ", about: question))
         try model.ask("Where did you see it?", about: question)
         XCTAssertEqual(model.messages(in: direct.id).count, original + 1)
-        XCTAssertEqual(model.messages(in: direct.id).last?.body, "Where did you see it?")
+        let sent = try XCTUnwrap(model.messages(in: direct.id).last)
+        XCTAssertEqual(sent.body, "Where did you see it?")
+        let note = try XCTUnwrap(model.files(of: sent).first?.annotation)
+        XCTAssertEqual(model.files(of: sent).count, 1)
+        XCTAssertEqual(note.quote, question.summary)
+        let source = try XCTUnwrap(model.attachment(note.sourceAttachmentID, in: direct.id))
+        let record = try String(contentsOf: model.attachmentFileURL(source), encoding: .utf8)
+        XCTAssertEqual(record, question.record)
+        XCTAssertEqual(CaseQuestion.question, "What else do you know about it, and what is it based on?")
         XCTAssertEqual(model.messages(in: investigation.id).count, inInvestigation)
 
         _ = try model.repository.setAgentArchived(true, agentID: agent.id)

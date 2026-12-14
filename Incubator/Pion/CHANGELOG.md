@@ -4,7 +4,7 @@
 
 ### Added
 
-- Ask… in the Threats and Assets toolbars: pick a record on the selected threat or asset and message the agent who recorded it, in your direct conversation with them.
+- Ask… in the Threats and Assets toolbars: pick a record on the selected threat or asset and message the agent who recorded it, in your direct conversation with them, with the record attached as an annotation.
 
 ### Changed
 

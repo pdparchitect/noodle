@@ -158,7 +158,7 @@ extension MessageSheet where Item == CaseQuestion {
             let agent = model.everyAgent.first { $0.id == question.agentID }?.displayName ?? "Deleted agent"
             let summary = question.summary.count > 60 ? String(question.summary.prefix(59)) + "…" : question.summary
             return "\(question.investigation.reference) \(question.recordID) · \(summary) · \(agent)"
-        }, message: \.message, problem: model.askProblem, send: { try model.ask($0, about: $1) })
+        }, message: { _ in CaseQuestion.question }, problem: model.askProblem, send: { try model.ask($0, about: $1) })
     }
 }
 

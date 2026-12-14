@@ -23,7 +23,8 @@ public enum CaseActor: Codable, Hashable, Sendable {
 }
 
 /// A record an agent wrote into a case, to ask that agent about from Threats or Assets. The question goes to the agent's
-/// direct conversation, so it names the Investigation's conversation for the agent to read the case there again.
+/// direct conversation with the record as an annotation, which names the Investigation's conversation for the agent to
+/// read the case there again.
 public struct CaseQuestion: Identifiable, Hashable, Sendable {
     public let investigation: Investigation
     /// Such as L-3, in that Investigation.
@@ -34,9 +35,11 @@ public struct CaseQuestion: Identifiable, Hashable, Sendable {
     public var id: String { investigation.id.uuidString + "|" + recordID }
 
     /// What the message to the agent starts as.
-    public var message: String {
-        "About \(recordID), which you recorded in \(investigation.reference) \(investigation.title) (conversation \(investigation.id.uuidString)): "
-            + "\(summary)\n\nWhat else do you know about it, and what is it based on?"
+    public static let question = "What else do you know about it, and what is it based on?"
+
+    /// The file the annotation quotes: where the record is, so the agent can read the case again.
+    public var record: String {
+        "\(recordID), which you recorded in \(investigation.reference) \(investigation.title) (conversation \(investigation.id.uuidString)):\n\(summary)\n"
     }
 
     /// Nil for what the champion recorded: there is no agent to ask.

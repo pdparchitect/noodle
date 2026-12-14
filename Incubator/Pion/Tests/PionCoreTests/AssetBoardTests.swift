@@ -70,7 +70,7 @@ final class AssetBoardTests: XCTestCase {
         let questions = asset.questions
         XCTAssertEqual(questions.map(\.recordID), ["E-1", "F-1"], "the champion collected V-1")
         XCTAssertEqual(Set(questions.map(\.agentID)), [scout])
-        XCTAssertTrue(questions[1].message.contains("Signed in from a bad address"), questions[1].message)
+        XCTAssertTrue(questions[1].record.contains("Signed in from a bad address"), questions[1].record)
     }
 
     func testFiltersNarrowAndOrderTheAssets() throws {

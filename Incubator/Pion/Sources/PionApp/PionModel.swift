@@ -1128,12 +1128,20 @@ import UniformTypeIdentifiers
         return composerUnavailableReason(for: direct)
     }
 
-    /// Ask…, from Threats or Assets: to the direct conversation of the agent who recorded it, not to its Investigation.
+    /// Ask…, from Threats or Assets: the person's words to the direct conversation of the agent who recorded it, not to
+    /// its Investigation, with the record as an annotation quoting it, as a selection in a message is annotated.
     func ask(_ text: String, about question: CaseQuestion) throws {
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw CaseError("Enter a message.") }
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !words.isEmpty else { throw CaseError("Enter a message.") }
         if let reason = askProblem(question) { throw CaseError(reason) }
         guard let agent = agent(question.agentID), let direct = directConversation(of: agent) else { return }
-        try send(text, in: direct.id)
+        let source = try repository.importAttachment(data: Data(question.record.utf8),
+            originalFilename: "\(question.investigation.reference) \(question.recordID).txt", into: direct.id, mediaType: "text/plain")
+        let note = AttachmentAnnotation(source: source, quote: question.summary, comment: "The record this message is about.")
+        let annotation = try repository.importAnnotation(note, content: Data(note.textRepresentation.utf8), on: source)
+        remember([source, annotation])
+        try personMessage(words, files: [annotation], to: direct)
+        onSent?(direct.id, words, [annotation.originalFilename])
     }
 
     /// `waking` false leaves the members asleep, for a message they have nothing to answer, such as a closing.
