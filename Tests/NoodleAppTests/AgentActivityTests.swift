@@ -232,6 +232,42 @@ import XCTest
         XCTAssertTrue(registry.controllers.isEmpty)
     }
 
+    /// A bot kept on a Noodle Hub: its window shows what the Hub sends, a line that grew in place, until it closes. Opening it
+    /// again while it is open follows nothing more, and Clear clears only the window.
+    func testAHubBotsWindowShowsWhatItsHubSendsUntilItCloses() async throws {
+        _ = NSApplication.shared
+        let registry = ActivityWindows(), agent = AgentRecord(displayName: "Kept on a Hub")
+        let line = UUID(), date = Date(timeIntervalSince1970: 1_800_000_000)
+        let closed = expectation(description: "The Hub is no longer followed"), again = expectation(description: "Followed twice")
+        again.isInverted = true
+        let controller = registry.show(agent: agent) { log in
+            log.show(id: line, date: date, title: "Reply", detail: "Good ")
+            log.show(id: line, date: date, title: "Reply", detail: "Good evening.")
+            try? await Task.sleep(for: .seconds(60))
+            closed.fulfill()
+        }
+        for _ in 0..<100 where controller.log.entries.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(controller.log.entries.map(\.id), [line])
+        XCTAssertEqual(controller.log.entries.map(\.detail), ["Good evening."])
+        controller.refresh()
+        XCTAssertTrue(controller.output.textView.string.contains("Good evening."))
+        XCTAssertTrue(registry.show(agent: agent) { _ in again.fulfill() } === controller)
+
+        let menu = controller.makeContextMenu()
+        let clear = try XCTUnwrap(menu.items.first { $0.title == "Clear" })
+        XCTAssertTrue(clear.isEnabled)
+        menu.performActionForItem(at: menu.index(of: clear))
+        XCTAssertTrue(controller.log.entries.isEmpty)
+        XCTAssertFalse(controller.output.textView.string.contains("Good evening."))
+        controller.log.show(id: UUID(), date: date, title: "Done", detail: "")
+        controller.refresh()
+        XCTAssertTrue(controller.output.textView.string.contains("Done"))
+
+        controller.close()
+        await fulfillment(of: [closed, again], timeout: 5)
+        XCTAssertTrue(registry.controllers.isEmpty)
+    }
+
     func testOpeningActivityScrollsToLatest() throws {
         _ = NSApplication.shared
         let agent = AgentRecord(displayName: "Scroller")

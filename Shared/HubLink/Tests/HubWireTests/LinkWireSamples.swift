@@ -238,7 +238,12 @@ enum LinkWireSamples {
         protocolVersion: 1, canPairDevices: true, isAdmin: true, canShareBots: true, userID: id(0xC0), avatar: avatar,
         imageModel: "flux", keepsAnnotations: true, signsInToBrowsers: true, ringsThroughPush: true, callPushExpiresAt: date(86_400),
         explainsPauses: true, mutesGroups: true, notifiesMentions: true, groupNotifications: .mentions, suspendsBots: true,
-        stopsBots: true, hostsGroupMembers: true)
+        stopsBots: true, hostsGroupMembers: true, showsActivity: true)
+    static let activity = LinkActivity(lines: [
+        HubActivityLine(id: id(0xF5), date: date(30), title: "Running command", detail: "swift test\nBuilding…"),
+        HubActivityLine(id: id(0xF6), date: date(31), title: "Reading files", detail: ""),
+    ], revision: 12)
+
     static let minimalStatus = LinkStatus(hubName: "Hub", userName: "", planName: "", harnesses: [], endpoints: [])
 
     static let invitation = LinkInvitation(hubName: "Home Hub", hubKey: hubKey,
@@ -386,6 +391,9 @@ enum LinkWireSamples {
             S.request("takeEffect", .takeEffect(conversationID: id(0x11))),
             S.request("declineCall", .declineCall(id: id(0xE9))),
             S.request("hostedMembers", .hostedMembers),
+            S.request("activity", .activity(LinkActivityQuery(botID: id(0x01), after: 7))),
+            S.request("activity.all", .activity(LinkActivityQuery(botID: id(0x01)))),
+            S.request("watchActivity", .watchActivity(LinkActivityQuery(botID: id(0x01), after: 7))),
         ]
     }
 
@@ -427,6 +435,8 @@ enum LinkWireSamples {
             S.response("group", .group(fullGroup)),
             S.response("group.hosted", .group(hostedGroup)),
             S.response("hostedMembers", .hostedMembers([hostedMember])),
+            S.response("activity", .activity(activity)),
+            S.response("activity.none", .activity(LinkActivity(lines: [], revision: 0))),
             S.response("messages", .messages(LinkMessages(messages: [fullMessage, minimalMessage, systemMessage], count: 3, start: 0))),
             S.response("messages.noStart", .messages(LinkMessages(messages: [], count: 0))),
             S.response("messageMatches", .messageMatches([LinkMessageMatch(conversationID: id(0x11), messageID: id(0x80),
@@ -527,6 +537,8 @@ enum LinkWireSamples {
             S.value("endpoint", LinkEndpoint(host: "100.64.0.1", port: 38_415)),
             S.value("task.ranked", rankedTask),
             S.value("task.anchored", anchoredTask),
+            // What a `watchActivity` channel carries, one per frame.
+            S.value("activityFrame", activity),
             S.invitationLink("standard", invitation),
         ]
     }

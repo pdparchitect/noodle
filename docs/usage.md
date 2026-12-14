@@ -98,14 +98,16 @@ conversation then closes the open one and takes its exact place and size.
 Right-click a bot in the sidebar or its avatar in a conversation and choose
 **Show Activity**. Each bot has one floating log window showing its runtime
 status, tool activity, and output across direct and group conversations.
-Bots kept on a Noodle Hub run there and have no activity on this Mac.
+For a bot of yours kept on a Noodle Hub, the window shows what it does there;
+nobody you share it with sees its activity.
 Drag the header to move it, resize it from its edges, and close it with the close control, **Esc**, or **⌘W**.
 
 Scroll up or select text to pause automatic following. Right-click the log for
 **Copy**, **Copy All**, **Select All**, **Follow Latest**, and **Clear**.
 Selected text also supports the standard **⌘C** shortcut.
 Recent activity is kept while Noodle is open, even with the window closed. Older
-entries and long output are trimmed. Quitting Noodle clears the log.
+entries and long output are trimmed. Quitting Noodle clears the log. A Hub keeps
+its bots’ activity until it restarts, and **Clear** clears only your window.
 
 Available detail depends on the harness. Apple currently reports working and
 lifecycle status; other harnesses also expose tool activity and text output.

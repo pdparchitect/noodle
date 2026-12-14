@@ -36,6 +36,21 @@ public final class ActivityWindows {
         return controller
     }
 
+    /// Shows the activity of a bot another host runs, such as a Noodle Hub: `follow` fills the window's own log while it
+    /// is open and is cancelled once it closes. Clear clears only the window.
+    @discardableResult
+    public func show(agent: AgentRecord, following follow: @escaping @MainActor (ActivityLog) async -> Void) -> ActivityWindowController {
+        if let open = controllers[agent.id] { return show(agent: agent, log: open.log) }
+        let controller = show(agent: agent, log: ActivityLog())
+        let following = Task { await follow(controller.log) }
+        let closed = controller.onClose
+        controller.onClose = {
+            following.cancel()
+            closed?()
+        }
+        return controller
+    }
+
     public func synchronize(agents: [AgentRecord]) {
         synchronize(names: Dictionary(uniqueKeysWithValues: agents.map { ($0.id, $0.displayName) }))
     }
