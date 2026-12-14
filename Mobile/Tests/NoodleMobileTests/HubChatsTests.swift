@@ -68,6 +68,11 @@ private actor FakeHub {
 
     func endStreams() { followers.forEach { $0.close() } }
 
+    /// Whether the Hub turns live streams down, ending each at once, before taking it on.
+    var refusesFollows = false
+
+    func refuseFollows(_ refusing: Bool) { refusesFollows = refusing }
+
     /// Conversations whose messages do not load, as on a lossy link.
     var failingConversations: Set<UUID> = []
 
@@ -454,7 +459,12 @@ private actor RecordedSubscriptions: PushSubscriptions {
                         admits: @escaping @Sendable (LinkPublicKey) -> Bool = { _ in true }) async throws -> (HubChats, LinkServer) {
         let identity = LinkIdentity()
         let server = try LinkServer(identity: identity, port: 0, admits: admits) { _, data in
-            if case .success(.subscribe) = LinkProtocol.decode(data) { return .stream { stream in Task { await hub.follow(stream) } } }
+            if case .success(.subscribe) = LinkProtocol.decode(data) {
+                // Ended before a word, not refused in so many words: a phone takes any first word, a
+                // refusal too, as the Hub having taken the stream on, and starts its backoff over.
+                if await hub.refusesFollows { return .stream { stream in stream.close() } }
+                return .stream { stream in Task { await hub.follow(stream) } }
+            }
             return .response(LinkProtocol.encode(await hub.answer(data)))
         }
         try await server.start()
@@ -497,9 +507,12 @@ private actor RecordedSubscriptions: PushSubscriptions {
     /// again, the next wait starts over from a second.
     @Test func reconnectingWaitsLongerEachTimeAndStartsOverOnceConnected() async throws {
         let hub = FakeHub()
-        let door = Door()
-        let (phone, server) = try await paired(to: hub, admits: { _ in door.isOpen })
+        let (phone, server) = try await paired(to: hub)
         defer { server.stop() }
+        // The Hub ends each stream before taking it on, so every try fails as soon as it is
+        // answered. A key refused in the handshake instead, on a busy machine, can go unheard until
+        // the connect timeout, up to 10 s a try.
+        await hub.refuseFollows(true)
         let pauses = Pauses()
         let chats = HubChats(pairing: phone.pairing, networkChanges: { AsyncStream { _ in } },
                              pause: { pause in
@@ -507,22 +520,27 @@ private actor RecordedSubscriptions: PushSubscriptions {
                                  try await Task.sleep(for: .milliseconds(20))
                              },
                              backoff: HubBackoff(jitter: { 1 }))
-        door.set(open: false)
         let following = Task { await chats.follow() }
         defer { following.cancel() }
-        for _ in 0..<100 where pauses.all.count < 6 { try await Task.sleep(for: .milliseconds(100)) }
+        try await Self.waitUntil { pauses.all.count >= 6 }
         #expect(Array(pauses.all.prefix(6)) == [.seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(16), .seconds(30)])
         #expect(chats.connectionProblem != nil)
         #expect(!chats.isConnected)
 
-        door.set(open: true)
-        for _ in 0..<100 where !chats.isConnected { try await Task.sleep(for: .milliseconds(100)) }
+        await hub.refuseFollows(false)
+        try await Self.waitUntil { chats.isConnected }
         #expect(chats.isConnected)
         #expect(chats.connectionProblem == nil)
         let connected = pauses.all.count
         await hub.endStreams()
-        for _ in 0..<100 where pauses.all.count == connected { try await Task.sleep(for: .milliseconds(100)) }
+        try await Self.waitUntil { pauses.all.count > connected }
         #expect(pauses.all.dropFirst(connected).first == .seconds(1))
+    }
+
+    /// Waits until a condition holds, for as long as a busy CI machine may need; the caller then asserts it.
+    private static func waitUntil(within limit: Duration = .seconds(60), _ condition: () -> Bool) async throws {
+        let end = ContinuousClock.now.advanced(by: limit)
+        while ContinuousClock.now < end, !condition() { try await Task.sleep(for: .milliseconds(10)) }
     }
 
     /// A change of network, as on joining Wi-Fi, connects at once instead of waiting out the pause.
