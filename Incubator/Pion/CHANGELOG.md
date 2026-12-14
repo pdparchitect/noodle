@@ -6,6 +6,14 @@
 
 - Ask… in the Threats and Assets toolbars: pick a record on the selected threat or asset and message the agent who recorded it, in your direct conversation with them.
 
+### Changed
+
+- Tables in messages look as they do in Noodle, with a line between rows and long cells wrapping to three lines.
+
+### Fixed
+
+- Add Annotation (⇧⌘A) works on text selected in a table, as it does in the rest of a message.
+
 ## [0.21.0] - 2026-12-12
 
 ### Added

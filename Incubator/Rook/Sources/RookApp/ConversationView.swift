@@ -664,7 +664,7 @@ struct MessageBody: View {
             ForEach(Array(MessageBodyRenderer.shared.render(text).enumerated()), id: \.offset) { _, segment in
                 switch segment {
                 case .prose(let blocks): MessageBlocksView(blocks: blocks, message: message)
-                case .table(let table): MarkdownTable(table: table, failed: failed)
+                case .table(let table): MarkdownTable(table: table, message: message, failed: failed)
                 }
             }
         }

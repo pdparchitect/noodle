@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Tables in messages look as they do in Noodle, with a line between rows and long cells wrapping to three lines.
+
+### Fixed
+
+- Add Annotation (⇧⌘A) works on text selected in a table, as it does in the rest of a message.
+
 ## [0.14.1] - 2026-12-12
 
 ### Changed
