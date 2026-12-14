@@ -90,8 +90,14 @@ public enum ToolBroker {
                                                assignments: assignments)
         let (arguments, conversation) = try conversation(descriptor, arguments: authorized, agent: context.agentID, host: host)
         let links = try linked(descriptor, arguments: arguments, conversation: conversation, agent: context.agentID, host: host)
-        // A connection's destructive tool waits for the person; `approved` is their decision, made in the app.
-        if descriptor.destructive, provider.kind == .connection, !approved {
+        // A destructive tool waits for the person; `approved` is their decision, made in the app. One they approved the
+        // tool for, for a while, runs now instead, recorded as their decision.
+        if descriptor.destructive, !approved {
+            if let grant = host.granted(context.agentID, provider.manifest.id, descriptor.name), let finish = host.finish {
+                return try await runGranted(grant, descriptor, provider: provider.manifest, arguments: arguments, conversation: conversation,
+                                            currentDirectory: request.currentDirectory, registry: registry, assignments: current,
+                                            context: base, host: host, finish: finish)
+            }
             return try hold(descriptor, provider: provider.manifest, arguments: arguments, conversation: conversation,
                             currentDirectory: request.currentDirectory, agent: context.agentID, host: host)
         }

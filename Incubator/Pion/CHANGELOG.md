@@ -2,6 +2,110 @@
 
 ## [Unreleased]
 
+### Added
+
+- An agent can withdraw a call it is still waiting for you to approve, such as one it no longer needs; it leaves Approvals, and the Investigation's audit log says it withdrew it.
+- Ask… in the Threats and Assets toolbars: pick a record on the selected threat or asset and message the agent who recorded it, in your direct conversation with them, with the record attached as an annotation.
+- Threats in an Investigation's toolbar shows the threats it recorded a part of, over its conversation, as in Window › Threats. It is dimmed while the Investigation has none.
+- GitGuardian and Tracebit in Settings › Tools: their own MCP servers, signed in through the browser. Choose GitGuardian's US or EU region, or give your Tracebit tenant.
+
+### Changed
+
+- Window › Threats draws the threats as a flow from their entry points to their targets: each link a band as wide as the threats through it, coloured by the worst. Point at an asset to light the threats through it; click it to list only those.
+- Tables in messages look as they do in Noodle, with a line between rows and long cells wrapping to three lines.
+- Signing in to an MCP server that has no client registration now also works when the server refuses Pion's published client details but takes any client ID: Pion checks this before the browser opens and signs in with its own name as the client ID.
+
+### Fixed
+
+- A long evidence title in the case record no longer comes out cut short with an empty line after it at some panel widths.
+- Add Annotation (⇧⌘A) works on text selected in a table, as it does in the rest of a message.
+
+## [0.21.0] - 2026-12-12
+
+### Added
+
+- The Second Key, a fictional investigation that follows an overnight spike in AI usage from a retired demo to an exposed customer key.
+- Click Access needs review in Threats to edit a suggested message and send it to the investigation that recorded the missing access details.
+- Threats matches the access each step grants to the access the next step requires. Leads can rate the impact of reading, changing or administering the same asset separately. Older routes are flagged for review.
+- All agents can search read-only summaries of Assets and Threats across Investigations, including which records belong to each asset and which links make up a route.
+- Window › Threats ranks scenarios by likelihood and business impact, shows confidence and outstanding assumptions for each step, and flags older links for review. Agents propose target ratings for the lead to decide. Block First checks alternative routes and estimates the risk reduction.
+- Assets and Threats join matching identifiers across Investigations. Agents can record links and propose controls for your approval. A blocked link reopens only with fresh direct evidence.
+- The Library has Pion's Setup and User Guides, under Guides: added to an Investigation, its agents can read what each tool needs, such as the role or permission to ask an administrator for.
+- incident.io in Add Tools: its MCP server, signed in to in the browser as the person who adds it, for incidents, alerts, on-call and status pages.
+- Approvals list an agent's calls to the same tool together and show the first five, with Show More for the rest. Click one to see the call; there, the ⋯ menu beside Decline and Approve decides all of an agent's calls to that tool at once, or every waiting call, and can also keep approving an agent's calls to that tool for 15 minutes, an hour, four hours or the rest of the day, until you stop it from the same menu or quit Pion; each of those calls runs at once and goes into the Investigation's audit log as approved by you, with the agent's reason.
+
+### Changed
+
+- The Second Key and Computer analysis scenarios use the frosted window’s Dither effect behind their terminals.
+- Square tool icons in the sidebar now have the same rounded corners as on tool pages.
+- High risk and severity now show three orange bars across Threats, Assets and Investigations. Hover over the bars to see the rating.
+- Click the link under Block First to see the affected threats and jump to the link in the graph and its evidence. Back restores your previous view.
+- The Threats toolbar lets you filter by status and impact and search by asset name, Investigation title or reference.
+- File › Export… now lets you search for agents and groups, then choose a folder. A group moves with its messages and all its agents. File › Import… brings them in on another Mac.
+- The Audit Log shows the first three lines of a long entry, with Show More for the rest. View › Audit Log hides kinds of entry, such as approvals, from every Investigation's log until you show them again.
+- Searching for agents, tools, computers, browsers or Library items to add looks in their names and descriptions and finds every word you type in any order.
+- Tasks and approvals show an agent's Markdown as plain text.
+- With a lead, an agent named by its full name without the @, as picking it after typing @ writes it, hears your message with the lead too, and the other agents now wait five seconds rather than three.
+- An agent running in Claude Code adds no Claude attribution to its commits or pull requests: no Co-Authored-By line, pull request text or session link.
+- An archived agent's or group's picture in Settings stays gray but now opens its profile, with Unarchive and Delete, which asks first.
+
+### Fixed
+
+- Built-in computers now use `pion-computer` as the hostname in the terminal prompt.
+- The Threats summary keeps the same margins as Assets in small windows, with all four counts and the Block First button visible.
+- Wide Threats graphs scroll horizontally so asset cards stay readable and arrows have room between columns.
+- In the case record, evidence IDs, link IDs and asset icons stay aligned with the first line when text wraps.
+- Arrowheads in Threats follow the curve as it reaches each asset, including on steep links.
+- Assets and Threats keep services separate when they share only an IP address. Existing Investigations keep their addresses and links.
+- The Threats summary stays at the top of the window when a search or filter finds no matches.
+- Agents get a reminder naming the updated tool skills to reread, even when their descriptions stay the same.
+- Connecting Vercel, or another MCP service that accepts only approved apps, works in a branded Pion build such as Pion Isometric, rather than failing with HTTP 400.
+- An evidence item's chevron stays beside its title when you open it, rather than sliding down the item.
+
+## [0.20.0] - 2026-12-10
+
+### Added
+
+- An agent named in a message, with @ or by its full name, shows in the accent colour, and clicking the name opens the agent's profile.
+- Browsers, run by Pion itself: File › New Browser makes one, and each is its own WebKit profile, with its own sign-ins, history, bookmarks and downloads, shown in the sidebar where you can browse in it. Assign one to an agent under Browsers when editing the agent, and the agent can open pages, read them, fill forms and take screenshots in it, and nowhere else.
+- Agents can ask to remove an entity recorded in error or superseded, such as an unnamed service once its name is known. The removal waits under Approvals until you approve it, then takes the entity out of the Case inspector, Assets and what agents read; the Audit Log keeps it, and recording it again brings it back.
+- GitHub Audit, a third GitHub tool with its own read-only GitHub App: agents review how the organisation is set up, list its repositories, see their GitHub Actions runs with the step a failed job stopped at and the errors it reported, read every check and status on a commit, and read security alerts for one repository. With your approval they get a token to clone the code of the repositories the App is installed on and analyse it.
+
+### Changed
+
+- GitHub's check-access, setup steps and agent guidance name the least role each part needs, such as security manager for alerts and repositories, instead of asking for an organisation owner for everything.
+- File › Export Agents… packs the agents chosen into one `.noodleexport`, and File › Import Agents… brings in all of them; `.noodlebot` bundles can no longer be imported.
+- GitHub Detection now reads only what an investigation needs: the audit log, people, teams and security alerts. Organisation settings, two-factor gaps, App installations, webhooks, repository security, deploy keys, fine-grained tokens, Actions settings and SAML authorizations moved to GitHub Audit; add it to keep them. Detection's App needs fewer permissions, and check-access says which it holds beyond them.
+
+### Fixed
+
+- The @ menu in the message field shows each agent's own mark, as everywhere else in the app, rather than a coloured picture from Noodle.
+- Bold, italic, code and links in a table's cells and headings show as they do in the rest of a message, rather than as the Markdown that wrote them.
+
+## [0.19.0] - 2026-12-08
+
+### Added
+
+- Window › Assets: every host, identity and service the Investigations recorded, gathered across them, with the severity of the open Investigations each is in, how many findings name it and when it was last seen; select one to see each Investigation it came up in with those findings and their evidence. Filter by kind, open or any Investigation, severity and when last seen, sort, and search by name or Investigation.
+- Read-only tools for gathering SOC 2 and ISO 27001 evidence: Jira, Linear Audit and ServiceNow for change, incident and access tickets with their approvals and history; Confluence and Notion Audit for policies, their owners and when each was last reviewed; GitLab and Bitbucket for branch protection, unapproved merges, members and two-factor; Jamf Pro and Kandji for each Mac's encryption, OS version and last check-in; Vanta and Drata for controls, failing tests and people; Datadog Audit for monitors, the audit trail and log retention; PagerDuty and Opsgenie for incident timelines and on-call; and 1Password for sign-in attempts and admin changes. Each lists the least access it needs, links the page where you grant it, and can check that access.
+- File › Export Agents… and Import Agent…, as in Noodle: exporting packs agents to move to another Mac and archives them here, and importing brings one in under its own ID, with its memory and its conversation.
+- The SOC 2 and ISO 27001 Library items include an evidence questionnaire covering every Trust Services criterion, every ISO 27001 clause and every Annex A control. Each entry gives the questions to ask, the typical evidence, who to ask and which tools can collect it. The questionnaires also give the common pitfalls, how recent evidence must be, and sample sizes. Their report templates add a list of requests to owners and a column for evidence that counts toward both frameworks.
+- A Cyber Essentials Readiness item in the Library, following the UK's Cyber Essentials requirements v3.3 (April 2026). It checks the scope and every requirement of the five technical controls, says who to ask and which tools can check each one, and lists the common reasons for failing and what a Cyber Essentials Plus assessor tests.
+- SecurityContext in Settings › Tools, with nothing to set up: agents read the security context of open-source repositories, packages, libraries, NVD products and CVEs, and search them, through ProjectDiscovery's free MCP server.
+
+### Changed
+
+- Findings in the Case inspector are easier to read: more space between lines and around each card, softer claim text, and the recorder and evidence quieter.
+- View › Background chooses the window's tint: Blue, as before, or Black, each keeping the window dark whatever the Mac's appearance, or None, which follows the Mac. A tint turned off before is None.
+- View › Background's Glyphs effect is now Dither: drifting clouds drawn in fine dots, as a one-bit picture is, with a soft band sweeping across them. It is the background a new window starts with, and the one Glyphs becomes if it was chosen.
+- Agent and group pictures are quieter: each chess piece is now a simple shape (the pawn a sphere, the knight an L, the bishop a diamond, the rook a cube, the queen a pyramid, the king a cone) on a faint, see-through disc of Pion's blue.
+
+### Fixed
+
+- Switching the Mac between light and dark while the app is open redraws the conversation in the new appearance, rather than leaving white text on a light window.
+- Dragging an attachment out of a conversation no longer fails with “couldn't be saved in the folder NoodleAttachmentDrag…”.
+- Agents no longer wait about two seconds each time they run python3, git or another of macOS's developer tools from /usr/bin.
+
 ## [0.18.0] - 2026-12-05
 
 ### Added

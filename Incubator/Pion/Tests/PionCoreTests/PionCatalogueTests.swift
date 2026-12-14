@@ -9,14 +9,16 @@ final class PionCatalogueTests: XCTestCase {
         XCTAssertTrue(ids.allSatisfy { UUID(uuidString: $0) != nil }, "an entry is not identified by a UUID")
         let names = Set(PionCatalogue.entries.map(\.name))
         for security in ["VirusTotal", "Shodan", "Okta Detection", "Okta Containment", "Microsoft Entra ID Detection", "Microsoft Entra ID Containment", "Microsoft Defender XDR Detection", "Microsoft Defender XDR Containment", "CrowdStrike Falcon Detection", "CrowdStrike Falcon Containment", "SentinelOne Detection", "SentinelOne Containment",
-                         "Splunk", "Elastic", "Microsoft Sentinel", "Cloudflare Detection", "Cloudflare Containment", "Cloudflare Radar", "Wiz", "AbuseIPDB", "GreyNoise", "CrowdSec CTI", "NVD", "crt.sh", "cve.now", "AWS Detection", "AWS Containment", "Microsoft Azure Detection", "Microsoft Azure Containment",
+                         "Splunk", "Elastic", "Microsoft Sentinel", "Cloudflare Detection", "Cloudflare Containment", "Cloudflare Radar", "Wiz", "AbuseIPDB", "GreyNoise", "CrowdSec CTI", "NVD", "crt.sh", "cve.now", "SecurityContext", "AWS Detection", "AWS Containment", "Microsoft Azure Detection", "Microsoft Azure Containment",
                          "Google Cloud Detection", "Google Workspace Detection", "Google Workspace Containment", "Grafana Cloud", "Self-Hosted Grafana", "Sentry", "Self-Hosted Sentry",
-                         "Vercel Detection", "Vercel Containment", "Vercel", "Duo Detection", "Duo Containment", "Hunt.io Detection", "Hunt.io", "GitHub Detection", "GitHub Containment"] {
+                         "Vercel Detection", "Vercel Containment", "Vercel", "Duo Detection", "Duo Containment", "Hunt.io Detection", "Hunt.io", "GitHub Detection", "GitHub Containment",
+                         "Jira", "Confluence", "Linear Audit", "ServiceNow", "Notion Audit", "Jamf Pro", "Self-Hosted Jamf Pro", "Kandji", "Vanta", "Drata",
+                         "Datadog Audit", "PagerDuty", "Opsgenie", "1Password", "GitLab", "Self-Managed GitLab", "Bitbucket", "GitGuardian", "Tracebit"] {
             XCTAssertTrue(names.contains(security), security)
         }
         // Noodle's own entries, by their icons' names.
         let fromNoodle = Set(PionCatalogue.entries.filter { entry in ToolCatalog.noodle.contains { $0.id == entry.id } }.map(\.iconName))
-        for kept in ["atlassian", "linear", "notion", "axiom", "datadog", "grafana", "sentry", "semgrep", "perplexity"] {
+        for kept in ["atlassian", "linear", "notion", "axiom", "datadog", "grafana", "sentry", "semgrep", "perplexity", "incident-io"] {
             XCTAssertTrue(fromNoodle.contains(kept), kept)
         }
         for dropped in ["canva", "stripe", "calendly", "gmail", "klaviyo", "otter"] {
@@ -27,6 +29,26 @@ final class PionCatalogueTests: XCTestCase {
                       "kept presets Noodle no longer has: \(PionCatalogue.keptFromNoodle.subtracting(noodle).sorted())")
         XCTAssertTrue(PionCatalogue.entries.allSatisfy { $0.adapter == nil || PionAdapters.all[$0.adapter!] != nil },
                       "an entry names an adapter Pion does not have")
+    }
+
+    /// GitGuardian's MCP server is at one host per region, and Tracebit's at each customer's own tenant; both sign in
+    /// in the browser at the address the account's fields make, which only names the service's own hosts.
+    func testRegionalAndTenantMCPServersBuildEachAccountsAddress() throws {
+        let us = try GitGuardian.preset.makeConnection(name: "GitGuardian", values: ["region": "mcp.gitguardian.com"])
+        XCTAssertEqual(us.endpoint.absoluteString, "https://mcp.gitguardian.com/mcp")
+        let eu = try GitGuardian.preset.makeConnection(name: "GitGuardian EU", values: ["region": "mcp.eu1.gitguardian.com"])
+        XCTAssertEqual(eu.endpoint.absoluteString, "https://mcp.eu1.gitguardian.com/mcp")
+        XCTAssertThrowsError(try GitGuardian.preset.makeConnection(name: "Elsewhere", values: ["region": "mcp.example.com"]))
+
+        let tenant = try Tracebit.preset.makeConnection(name: "Tracebit", values: ["tenant": " adhk7eji "])
+        XCTAssertEqual(tenant.endpoint.absoluteString, "https://adhk7eji.tracebit.com/mcp")
+        for bad in ["", "evil.com/x", "a@b", "acme.tracebit.com:8443"] {
+            XCTAssertThrowsError(try Tracebit.preset.makeConnection(name: "Bad", values: ["tenant": bad]), bad)
+        }
+        for account in [us, eu, tenant] {
+            XCTAssertEqual(account.authentication, .oauth, account.name)
+            XCTAssertNil(account.adapter, account.name)
+        }
     }
 
     /// Each of Pion's own services that asks for a key or account says how to get one, as Markdown the form can show;

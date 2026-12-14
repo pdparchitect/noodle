@@ -10,7 +10,7 @@ final class ToolJobTests: XCTestCase {
     func testCredentialIssuanceIsAnOrdinaryExplicitAdapterOperationInEveryMode() async throws {
         for name in ["aws", "aws-containment", "google-cloud", "google-cloud-containment", "azure", "azure-containment", "grafana", "splunk", "vercel", "vercel-containment",
                      "entra", "entra-containment", "defender", "defender-containment", "okta", "okta-containment", "cloudflare", "cloudflare-containment",
-                     "crowdstrike", "crowdstrike-containment", "google-workspace", "google-workspace-containment", "github", "github-containment", "sentry", "wiz", "sentinel"] {
+                     "crowdstrike", "crowdstrike-containment", "google-workspace", "google-workspace-containment", "github", "github-audit", "github-containment", "sentry", "wiz", "sentinel"] {
             let connection = try ToolConnection(name: name, endpoint: URL(string: "https://fixture.invalid")!, adapter: name)
             let data = try await XCTUnwrap(PionAdapters.all[name]).tools(for: connection)
             let tools = try XCTUnwrap((JSONSerialization.jsonObject(with: data) as? [String: Any])?["tools"] as? [[String: Any]])
@@ -30,6 +30,9 @@ final class ToolJobTests: XCTestCase {
         let detectionRequests: Int?, containmentRequests: Int?
         /// The Detection tool the alert watch names.
         var watched = "security-events"
+        /// The service's own Audit tool, which then holds the reads only Audit is for, if it has one.
+        var audit: OperationAdapter? = nil
+        var auditTools: Set<String> = []
     }
 
     private static let services = [
@@ -113,15 +116,16 @@ final class ToolJobTests: XCTestCase {
                                    "remove-security-key", "send-enrollment", "send-activation", "check-access"],
                 detectionRequests: 2, containmentRequests: 2),
         Service(name: "GitHub", operations: GitHub.operations, detection: GitHub.adapter, containment: GitHub.containmentAdapter,
-                detectionTools: ["audit-log", "people", "teams", "security-alerts", "check-access", "org-settings", "members-without-2fa",
-                                 "app-installations", "webhooks", "repo-security", "deploy-keys", "fine-grained-tokens", "actions-settings",
-                                 "credential-authorizations"],
+                detectionTools: ["audit-log", "people", "teams", "security-alerts", "check-access"],
                 containmentTools: ["remove-member", "reinstate-member", "remove-outside-collaborator", "restore-collaborator", "cancel-invitation",
                                    "block-user", "unblock-user", "demote-owner", "restore-owner", "remove-from-team", "restore-team-membership",
                                    "revoke-fine-grained-token", "delete-deploy-key", "restore-deploy-key", "disable-webhook", "enable-webhook",
                                    "revoke-sso-credential", "disable-actions", "enable-actions", "cancel-workflow-run", "report-leaked-token",
                                    "check-access", "undo-records"],
-                detectionRequests: 8, containmentRequests: 2, watched: "security-alerts"),
+                detectionRequests: 8, containmentRequests: 2, watched: "security-alerts", audit: GitHub.auditAdapter,
+                auditTools: ["people", "teams", "security-alerts", "check-access", "org-settings", "members-without-2fa", "app-installations", "webhooks",
+                             "repo-security", "deploy-keys", "fine-grained-tokens", "actions-settings", "credential-authorizations", "repositories",
+                             "workflow-runs", "workflow-run", "commit-checks"]),
     ]
 
     private let connection = try! ToolConnection(name: "Any", endpoint: URL(string: "https://api.example.com")!, tokenHeader: "x-api-key", adapter: "any")
@@ -177,6 +181,12 @@ final class ToolJobTests: XCTestCase {
             XCTAssertNil(service.containment.watchedTool, service.name)
             XCTAssertEqual(service.detection.simultaneousRequests, service.detectionRequests, service.name)
             XCTAssertEqual(service.containment.simultaneousRequests, service.containmentRequests, service.name)
+            if let audit = service.audit {
+                let offered = try await tools(audit)
+                XCTAssertEqual(Set(offered), service.auditTools.union(credentials), "\(service.name) Audit")
+                XCTAssertEqual(offered.count, Set(offered).count, "\(service.name) Audit offers a name twice")
+                XCTAssertNil(audit.watchedTool, service.name)
+            }
         }
     }
 
@@ -206,6 +216,9 @@ final class ToolJobTests: XCTestCase {
         XCTAssertFalse(ToolJob.containment.offers([.detection, .audit]))
         XCTAssertTrue(ToolJob.audit.offers([.detection, .audit]))
         XCTAssertFalse(ToolJob.audit.offers([.detection]))
+        // A service with an Audit tool of its own keeps the reads only Audit is for there.
+        XCTAssertFalse(ToolJob.detection.offers([.audit], auditTool: true))
+        XCTAssertTrue(ToolJob.detection.offers([.detection, .audit], auditTool: true))
     }
 
     /// Where a tool's sign-in names its scopes, Detection's only read.

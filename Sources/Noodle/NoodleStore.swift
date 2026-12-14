@@ -361,7 +361,8 @@ final class NoodleStore {
         let approvals = AgentApprovalDesk()
         self.approvals = approvals
         let toolHost = ToolHostServices.repository(self.repository, revoked: { revocations.handle($0, $1, $2) },
-                                                   approvalsChanged: { id in Task { @MainActor in approvals.reload(agent: id) } }) {
+                                                   approvalsChanged: { id in Task { @MainActor in approvals.reload(agent: id) } },
+                                                   grants: approvals.grants) {
             toolAssignments.assignments(for: $0)
         }
         self.toolHost = toolHost
@@ -444,6 +445,7 @@ final class NoodleStore {
             // Devices this Mac serves list its bots again to see the change.
             Task { @MainActor in self?.reloadTasks(of: id); self?.thisMac.hub?.bots.tasksChanged(of: id) }
         }
+        messenger.onApprovalsChanged = { id in Task { @MainActor in approvals.reload(agent: id) } }
         messenger.noodletHasPreview = { [applets] url in await applets.hasPreview(url) }
         messenger.onGroupMembersChanged = { [weak self] before, after, _ in
             Task { @MainActor in
@@ -772,7 +774,7 @@ final class NoodleStore {
         let byID = Dictionary(uniqueKeysWithValues: listed.map { ($0.id, $0) })
         let sections = search.sections(listed.map { conversation in
             ConversationSearch.Candidate(id: conversation.id, isGroup: conversation.kind == .group, name: title(for: conversation),
-                about: conversation.publicDescription ?? "",
+                about: publicDescription(for: conversation),
                 members: conversation.kind == .group ? participants(for: conversation).map(\.displayName) : [])
         })
         var result = SidebarSearch(bots: sections.bots.compactMap { byID[$0] }, groups: sections.groups.compactMap { byID[$0] })
@@ -1018,11 +1020,8 @@ final class NoodleStore {
             if connectsServices {
                 try messenger.start(agents: agents)
                 // Provider skills appear after discovery; a bot's AGENTS.md lists them once they do.
-                tools.onSkillsChanged = { [weak self] id in
-                    Task { @MainActor in
-                        guard let self, let agent = self.agents.first(where: { $0.id == id }) else { return }
-                        try? self.repository.synchronizeAgentWorkspace(agent)
-                    }
+                runtime.observeToolSkills(of: tools, repository: repository) { [weak self] id in
+                    self?.agents.first { $0.id == id }
                 }
                 try tools.start(agents: toolAgents)
                 toolExtensions.start()
@@ -1159,6 +1158,7 @@ final class NoodleStore {
             if let index = agents.firstIndex(where: { $0.id == agentID }) { agents[index] = updated }
             runtime.archivedAgentIDs = Set(agents.filter { $0.archivedAt != nil }.map(\.id))
             dropCallsOfGoneBots()
+            if archived { approvals.endGrants(of: agentID) }
             // Out of the sidebar, an unread chat could never be read.
             if archived, let direct = conversations.first(where: { $0.kind == .direct && $0.participantIDs == [agentID] }) {
                 markConversationRead(direct.id)
@@ -1401,24 +1401,38 @@ final class NoodleStore {
         agents[index].statusSetAt = saved.statusSetAt
     }
 
-    /// Asks for the Export Bots window, as the `export-bots` link does.
-    private(set) var exportBotsRequests = 0
+    /// Asks for the Export window, as the `export` link does, until a main window takes the request.
+    private(set) var exportRequests = 0
+    private var exportRequestsTaken = 0
 
-    /// Whether `url` is the link that opens Export Bots; opening it shows the window.
+    /// Whether `url` is the link that opens Export; opening it shows the window.
     @discardableResult
     func openExportLink(_ url: URL) -> Bool {
-        guard url.host == Self.exportBotsHost else { return false }
-        exportBotsRequests += 1
+        guard url.host == Self.exportHost else { return false }
+        exportRequests += 1
         return true
     }
-    static let exportBotsHost = "export-bots"
+
+    /// Whether Export was asked for and not yet opened. Taken once: a main window opened after the export
+    /// window was closed brought it back, as it saw the old request again.
+    func takeExportRequest() -> Bool {
+        guard exportRequestsTaken < exportRequests else { return false }
+        exportRequestsTaken = exportRequests
+        return true
+    }
+    static let exportHost = "export"
 
     /// The bots that run on this Mac and can move to another machine.
     var exportableAgents: [AgentRecord] {
         agents.filter { runsHere($0.id) && $0.archivedAt == nil && !isShared($0.id) }
     }
 
-    /// Holds this Mac's bots while Noodle opened to export some: none starts until the Export Bots window closes.
+    /// The groups that can move with them: every bot in each can.
+    var exportableGroups: [BotConversation] {
+        NoodleExport.groups(in: conversations, movable: Set(exportableAgents.map(\.id)))
+    }
+
+    /// Holds this Mac's bots while Noodle opened to export some: none starts until the Export window closes.
     func holdForExport() {
         runtime.hold(Dictionary(exportableAgents.map { ($0.id, "Held while bots are exported") }) { first, _ in first }, for: .export)
     }
@@ -1432,28 +1446,19 @@ final class NoodleStore {
         }
     }
 
-    /// Packs these bots into `folder` to move to another machine, and archives each here, marked as moved: a bot then
-    /// shows up from a Hub under its own ID and takes its place in its groups here.
-    func moveOut(_ ids: [UUID], into folder: URL) throws -> [URL] {
-        let access = folder.startAccessingSecurityScopedResource()
-        defer { if access { folder.stopAccessingSecurityScopedResource() } }
-        var bundles: [URL] = []
-        for id in ids {
-            runtime.stop(agentID: id)
-            bundles.append(try repository.moveOut(id, into: folder))
-        }
-        reload()
-        return bundles
+    /// Packs these bots and groups into one export in `folder` to move to another machine, and archives them here,
+    /// each bot marked as moved: a bot then shows up from a Hub under its own ID and takes its place in its groups here.
+    func moveOut(bots: [UUID], groups: [UUID], into folder: URL) throws -> URL {
+        defer { reload() }
+        return try runtime.moveOut(bots: bots, groups: groups, into: folder, repository: repository)
     }
 
-    /// Takes a bot packed on another machine here, under its own ID.
-    func importBot(from bundle: URL) {
-        let access = bundle.startAccessingSecurityScopedResource()
-        defer { if access { bundle.stopAccessingSecurityScopedResource() } }
+    /// Takes bots and groups exported on another machine here, each under its own ID.
+    func importExport(from bundle: URL) {
         do {
-            let agent = try repository.importBot(from: bundle)
+            let contents = try runtime.importExport(from: bundle, repository: repository)
             reload()
-            if agentsStarted, let saved = agents.first(where: { $0.id == agent.id }) { runtime.start(agent: saved, repository: repository) }
+            if agentsStarted { for agent in contents.bots { runtime.start(agent: agent, repository: repository) } }
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -2030,6 +2035,7 @@ final class NoodleStore {
         do {
             if let agent {
                 try runtime.deleteAgent(agent, repository: repository)
+                approvals.endGrants(of: agent.id)
             } else {
                 try runtime.deleteGroup(conversation, members: agents.filter { runsHere($0.id) }, repository: repository)
                 relayKeptGroups()
@@ -2452,6 +2458,9 @@ final class NoodleStore {
             return try await self.tools.decide(approval: approval.id, of: agent.id, approve: approve, by: self.ownerName(),
                                                repository: self.repository)
         }
+        approvals.person = { [weak self] in self?.ownerName() ?? "" }
+        // A bot on a Hub holds its calls there, where this Mac's grants cannot run them.
+        approvals.canGrant = { [weak self] id in self?.hubMirror(forAgent: id) == nil }
         approvals.withdrawNotification = { AgentNotifications.withdrawApproval($0) }
         approvals.onPending = { approval, agent in AgentNotifications.postApproval(approval, from: agent) }
         approvals.onDecided = { [weak self] approval, agent in
@@ -2843,7 +2852,8 @@ final class NoodleStore {
 
         // Read before the new transcripts replace them.
         let arrivals = snapshot.messagesChanged
-            ? TranscriptArrivals(before: messagesByConversation.values.joined(), after: snapshot.messages.values.joined())
+            ? TranscriptArrivals(before: messagesByConversation.values.joined(), after: snapshot.messages.values.joined(),
+                                 conversations: snapshot.conversations)
             : nil
 
         if snapshot.conversationsChanged {
@@ -2860,12 +2870,12 @@ final class NoodleStore {
         }
         registerUnreadMessages(arrivals.messages)
         postNotifications(for: arrivals.messages)
-        // What this Mac's own bots said in a Hub's group goes to the Hub.
+        // What this Mac's own bots said in a group the Hub has goes to the Hub: one kept there, or its copy of one kept here.
         let posted = Set(arrivals.messages.compactMap { message -> UUID? in
             guard case .agent(let id) = message.author, runsHere(id) else { return nil }
             return message.conversationID
         })
-        for mirror in hubMirrors where posted.contains(where: { mirror.owns(conversation: $0) }) { Task { await mirror.pushPending() } }
+        for mirror in hubMirrors where posted.contains(where: { mirror.relays(conversation: $0) }) { Task { await mirror.pushPending() } }
     }
 
     func participants(for conversation: BotConversation) -> [AgentRecord] {
@@ -3031,6 +3041,15 @@ final class NoodleStore {
 
     func title(for conversation: BotConversation) -> String {
         conversation.title(among: agents)
+    }
+
+    /// What a bot or group is about, as searches find it: a bot's description lives with the bot, where Edit Bot and
+    /// the Hub save it, and a group's with the group.
+    func publicDescription(for conversation: BotConversation) -> String {
+        if conversation.kind == .direct, let about = participants(for: conversation).first?.publicDescription {
+            return about
+        }
+        return conversation.publicDescription ?? ""
     }
 
     /// What was last said, by the person or a bot; the app's own notices, such as a bot being back on its first

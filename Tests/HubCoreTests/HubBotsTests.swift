@@ -1038,6 +1038,25 @@ import XCTest
         XCTAssertThrowsError(try f.hub.bots.setArchived(true, id: UUID()))
     }
 
+    /// The Hub's keeper deletes an archived bot or group for its owner, from its profile in Settings.
+    func testTheHubsKeeperDeletesAnArchivedBotOrGroupForTheOwner() async throws {
+        let f = try await fixture()
+        let alfred = try await createBot(f)
+        let group = try await createGroup(f, of: [alfred])
+        try f.hub.bots.setArchived(true, id: group.id)
+        try f.hub.bots.setArchived(true, id: alfred.id)
+
+        try await f.hub.bots.delete(id: group.id)
+        XCTAssertTrue(try f.hub.bots.everyGroup().isEmpty)
+        XCTAssertNotNil(try f.hub.repository.loadAgents().first { $0.id == alfred.id }, "A group's bots stay")
+        try await f.hub.bots.delete(id: alfred.id)
+        XCTAssertNil(try f.hub.repository.loadAgents().first { $0.id == alfred.id })
+        do {
+            try await f.hub.bots.delete(id: UUID())
+            XCTFail("Nothing to delete")
+        } catch {}
+    }
+
     private func createGroup(_ f: Fixture, of bots: [LinkBot]) async throws -> LinkGroup {
         guard case .group(let group) = try await f.device.request(.createGroup(LinkGroupDraft(
             name: "House", publicDescription: "Runs the house", botIDs: bots.map(\.id)))) else {

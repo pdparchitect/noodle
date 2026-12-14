@@ -11,6 +11,16 @@
 - With an updated Hub, ask a bot to keep one high, one normal and one low priority task, and show all open tasks in the conversation list. Check that the conversation list shows them in that order with arrows on the high and low ones, and that each task’s details show when it was created.
 - With a Hub that hasn’t been updated, check that tasks still appear, most recently changed first, with no creation time.
 
+## [0.64.3] - 2026-12-12
+
+### Changed
+
+- Tasks and approvals show a bot's Markdown as plain text.
+
+### What to Test
+
+- Ask a bot to make a task with **bold** text and a list in its note, and to ask approval for a tool call with Markdown in its reason. Open both and check they read as plain text, without asterisks or other Markdown marks.
+
 ## [0.64.2] - 2026-12-05
 
 ### Changed

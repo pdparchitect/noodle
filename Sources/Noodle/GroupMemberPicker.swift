@@ -165,11 +165,9 @@ struct GroupMemberChooser: View {
     var place: (AgentRecord) -> String? = { _ in nil }
 
     private var selected: [AgentRecord] { agents.filter { selectedIDs.contains($0.id) } }
-    private var available: [AgentRecord] {
-        agents.filter {
-            !selectedIDs.contains($0.id) &&
-                (search.isEmpty || $0.displayName.localizedCaseInsensitiveContains(search))
-        }
+    /// The bots not chosen yet, found by name or by the description under it.
+    var available: [AgentRecord] {
+        agents.filter { !selectedIDs.contains($0.id) && SearchQuery.matches(search, [$0.displayName, description(for: $0)]) }
     }
 
     private func description(for agent: AgentRecord) -> String? {

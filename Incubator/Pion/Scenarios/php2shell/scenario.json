@@ -196,6 +196,8 @@
       "investigationStatus": "contained" },
     { "wait": 1.5, "capture": "01-tasks-and-pins" },
     { "wait": 0.5, "present": { "inspector": "audit" } },
-    { "wait": 2.5, "capture": "02-case" }
+    { "wait": 2.5, "capture": "02-case" },
+    { "wait": 0.5, "present": { "opens": "tasks" } },
+    { "wait": 2.5, "capture": "03-tasks" }
   ]
 }

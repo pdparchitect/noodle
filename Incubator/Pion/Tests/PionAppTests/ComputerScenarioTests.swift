@@ -4,6 +4,12 @@ import Foundation
 import XCTest
 
 final class ComputerScenarioTests: XCTestCase {
+    func testBuiltInComputersUsePionHostname() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let data = try Data(contentsOf: root.appendingPathComponent("Support/container-registry.json"))
+        XCTAssertEqual(try ContainerRegistry(data: data).hostname, "pion-computer")
+    }
+
     @MainActor func testPreparedComputerHasTerminalOutputWithoutAMachineOrShell() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -22,6 +28,17 @@ final class ComputerScenarioTests: XCTestCase {
         XCTAssertTrue(try store.library.load().isEmpty)
         do { try await runtime.start(in: session, store: store); XCTFail("A scenario must never start a machine") } catch {}
         do { _ = try await runtime.openShell(); XCTFail("A scenario must never open a shell") } catch {}
+    }
+
+    func testSecondKeyRunsTheReportThatDrawsTheUsageChart() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let data = try Data(contentsOf: root.appendingPathComponent("Scenarios/second-key/scenario.json"))
+        let scenario = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let computers = try XCTUnwrap(scenario["computers"] as? [[String: Any]])
+        let terminal = try XCTUnwrap(computers.first?["terminal"] as? String)
+        let lines = terminal.split(separator: "\n")
+        XCTAssertTrue(lines.first?.contains("./night-shift --session S-17 --redact") == true)
+        XCTAssertTrue(lines.dropFirst().contains { $0.contains("█") && $0.contains("PEAK") })
     }
 
     func testComputerAnalysisHasAnAssignedComputerAndDistinctCaptureViews() throws {

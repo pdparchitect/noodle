@@ -2,6 +2,67 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Tables in messages look as they do in Noodle, with a line between rows and long cells wrapping to three lines.
+- Signing in to an MCP server that has no client registration now also works when the server refuses Rook's published client details but takes any client ID: Rook checks this before the browser opens and signs in with its own name as the client ID.
+
+### Fixed
+
+- Add Annotation (⇧⌘A) works on text selected in a table, as it does in the rest of a message.
+
+## [0.14.1] - 2026-12-12
+
+### Changed
+
+- Square tool icons in the sidebar now have the same rounded corners as on tool pages.
+- File › Export… now lets you search for agents and groups, then choose a folder. A group moves with its messages and all its agents. File › Import… brings them in on another Mac.
+- The Audit Log shows the first three lines of a long entry, with Show More for the rest. View › Audit Log hides kinds of entry, such as approvals, from every Mission's log until you show them again.
+- Searching for agents, tools, computers or browsers to add looks in their names and descriptions and finds every word you type in any order.
+- Tasks show an agent's Markdown as plain text.
+- With a lead, an agent named by its full name without the @, as picking it after typing @ writes it, hears your message with the lead too, and the other agents now wait five seconds rather than three.
+- An agent running in Claude Code adds no Claude attribution to its commits or pull requests: no Co-Authored-By line, pull request text or session link.
+- An archived agent's or group's picture in Settings stays gray but now opens its profile, with Unarchive and Delete, which asks first.
+
+### Fixed
+
+- Agents get a reminder naming the updated tool skills to reread, even when their descriptions stay the same.
+- An evidence item's chevron stays beside its title when you open it, rather than sliding down the item.
+
+## [0.14.0] - 2026-12-10
+
+### Added
+
+- An agent named in a message, with @ or by its full name, shows in the accent colour, and clicking the name opens the agent's profile.
+
+### Changed
+
+- File › Export Agents… packs the agents chosen into one `.noodleexport`, and File › Import Agents… brings in all of them; `.noodlebot` bundles can no longer be imported.
+
+### Fixed
+
+- The @ menu in the message field shows each agent's own mark, as everywhere else in the app, rather than a coloured picture from Noodle.
+- Bold, italic, code and links in a table's cells and headings show as they do in the rest of a message, rather than as the Markdown that wrote them.
+
+## [0.13.0] - 2026-12-08
+
+### Added
+
+- File › Export Agents… and Import Agent…, as in Noodle: exporting packs agents to move to another Mac and archives them here, and importing brings one in under its own ID, with its memory and its conversation.
+
+### Changed
+
+- Findings in the Case inspector are easier to read: more space between lines and around each card, softer claim text, and the recorder and evidence quieter.
+- View › Background chooses the window's tint: Crimson, as before, or Black, each keeping the window dark whatever the Mac's appearance, or None, which follows the Mac. A tint turned off before is None.
+- View › Background's Glyphs effect is now Dither: drifting clouds drawn in fine dots, as a one-bit picture is, with a soft band sweeping across them. It is the background a new window starts with, and the one Glyphs becomes if it was chosen.
+- Agent and group pictures are quieter: each chess piece is now a simple shape (the pawn a sphere, the knight an L, the bishop a diamond, the rook a cube, the queen a pyramid, the king a cone) on a faint, see-through disc of Rook's red.
+
+### Fixed
+
+- Switching the Mac between light and dark while the app is open redraws the conversation in the new appearance, rather than leaving white text on a light window.
+- Dragging an attachment out of a conversation no longer fails with “couldn't be saved in the folder NoodleAttachmentDrag…”.
+- Agents no longer wait about two seconds each time they run python3, git or another of macOS's developer tools from /usr/bin.
+
 ## [0.12.0] - 2026-12-05
 
 ### Added

@@ -54,8 +54,17 @@ import WinSDK
         coordinator = runtime
         let access = HubAccess(url: root.appendingPathComponent("access.json"), personal: true)
         guard let owner = access.users.first else { throw CocoaError(.fileReadCorruptFile) }
-        let connections = HubConnections(root: root, access: access,
-                                         service: ToolConnectionService(namespace: "com.pdparchitect.noodle.windows"),
+        // Tool sign-ins are encrypted on this PC with a key DPAPI keeps for the person. Without the key the store stays
+        // locked, with no systemd key to fall back on: saved sign-ins can still be removed, and no new one is accepted.
+        let credentialKey: Data?
+        do { credentialKey = try ToolCredentialKey.load() } catch {
+            NoodleApp.log.error("Tool sign-ins are unavailable: \(error.localizedDescription, privacy: .public)")
+            credentialKey = nil
+        }
+        let toolService = ToolConnectionService(namespace: "com.pdparchitect.noodle.windows",
+                                                credentialDirectory: root.appendingPathComponent("ToolCredentials", isDirectory: true),
+                                                credentialKey: credentialKey, credentialEnvironment: [:])
+        let connections = HubConnections(root: root, access: access, service: toolService,
                                          tools: ToolProviderRegistry(), assignments: ToolAssignmentStore())
         hub = HubBots(repository: repository, runtime: runtime, access: access, connections: connections,
                        computers: nil, browsers: nil, applets: nil,
