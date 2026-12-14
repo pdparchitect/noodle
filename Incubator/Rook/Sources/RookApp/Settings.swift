@@ -143,7 +143,12 @@ private struct GroupsSettingsView: View {
     var body: some View {
         GroupsSettingsList(
             groups: model.groupsInSettings, members: "agents",
-            picture: { group in AnyView(GroupSigil(members: model.members(of: group).map(\.id), size: 32)) },
+            // An archived group's mark, grayed, opens its profile: Unarchive and Delete.
+            picture: { group in
+                let mark = GroupSigil(members: model.members(of: group).map(\.id), size: 32)
+                guard group.archivedAt != nil else { return AnyView(mark) }
+                return AnyView(GroupProfileButton(model: model, group: group, edit: {}) { mark }.grayscale(1))
+            },
             subtitle: { group in
                 group.participantIDs.compactMap { id in model.everyAgent.first { $0.id == id }?.displayName }.joined(separator: ", ")
             },

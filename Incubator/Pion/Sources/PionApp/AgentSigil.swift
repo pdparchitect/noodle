@@ -114,6 +114,10 @@ private struct AgentProfile: View {
     }
 
     private var actions: [ProfileCardAction] {
+        if agent.archivedAt != nil {
+            return ProfileCardAction.archived("Agent", deletionMessage: ConversationDeletion.message(name: agent.displayName, isDirect: true),
+                             unarchive: { model.setArchived(false, agentID: agent.id) }, delete: { model.delete(agent: agent) })
+        }
         var actions: [ProfileCardAction] = []
         if let reply { actions.append(.reply(reply)) }
         actions.append(.message(canOpen: model.directConversation(of: agent) != nil, message))
@@ -174,12 +178,20 @@ struct GroupProfileButton<Label: View>: View {
                             status: group.archivedAt != nil ? AnyView(ProfileStatusBadge(text: "Archived", faded: true)) : nil,
                             description: ProfileCard.description(group.publicDescription),
                             detail: model.members(of: group).map(\.displayName).joined(separator: ", "),
-                            actions: [.button("Edit", systemImage: "pencil", help: "Edit Group") { pending = edit; showsProfile = false }],
+                            actions: actions,
                             closeLabel: "Close group profile") { showsProfile = false }
                     .onDisappear {
                         // The popover detaches first, then the editor opens.
                         if let pending { self.pending = nil; DispatchQueue.main.async(execute: pending) }
                     }
             }
+    }
+
+    private var actions: [ProfileCardAction] {
+        guard group.archivedAt == nil else {
+            return ProfileCardAction.archived("Group", deletionMessage: ConversationDeletion.message(name: model.title(of: group), isDirect: false, bots: "agents"),
+                             unarchive: { model.setGroupArchived(false, id: group.id) }, delete: { _ = model.delete(group) })
+        }
+        return [.button("Edit", systemImage: "pencil", help: "Edit Group") { pending = edit; showsProfile = false }]
     }
 }

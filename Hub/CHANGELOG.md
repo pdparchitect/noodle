@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+### Added
+
+- A bot can withdraw a call it is still waiting for you to approve, such as one it no longer needs; it leaves Approvals on your devices.
+
+### Changed
+
+- Signing in to an MCP server that has no client registration now also works when the server refuses the Hub's published client details but takes any client ID: the Hub checks this before the browser opens and signs in with its own name as the client ID.
+
+## [0.67.1] - 2026-12-12
+
+### Changed
+
+- An archived bot's or group's picture in Settings now opens its profile, with Unarchive and Delete, which asks first.
+
+### Fixed
+
+- Bots get a reminder to reread changed tool instructions even when the skill description stays the same.
+
 ## [0.67.0] - 2026-12-10
 
 ### Changed

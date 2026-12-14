@@ -158,6 +158,9 @@ public final class PionStore: @unchecked Sendable {
         case .pending, .running:
             actor = .agent(agent)
             detail = "\(agentName) asked to run \(call) on \(approval.providerTitle): \(approval.reason)"
+        case .withdrawn:
+            actor = .agent(agent)
+            detail = "Withdrawn by \(agentName): \(call) on \(approval.providerTitle)"
         case .done, .failed, .declined, .expired:
             actor = approval.decidedBy.map(CaseActor.champion) ?? .agent(agent)
             // One the champion approved the tool for, for a while, ran without waiting, so its reason is logged with it.

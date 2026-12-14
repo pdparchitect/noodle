@@ -119,27 +119,35 @@ private struct EvidenceRow: View {
     @State private var expanded = false
 
     var body: some View {
-        DisclosureGroup(isExpanded: $expanded) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(evidence.method).font(.caption.monospaced()).textSelection(.enabled)
-                    .padding(6).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.secondary.opacity(0.08), in: .rect(cornerRadius: 4))
-                Text("Collected \(evidence.collectedAt.rookShort) by \(model.name(of: evidence.recordedBy))")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            .padding(.top, 4)
-        } label: {
-            // The whole label opens it, not only the chevron.
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(evidence.id).font(.caption.monospaced()).foregroundStyle(.secondary)
-                    Text(evidence.source).font(.callout.weight(.medium))
+        VStack(alignment: .leading, spacing: 4) {
+            // Its own chevron, not a DisclosureGroup's: that one centres on the whole label, so it slid down as the
+            // row opened. The title and summary open it, not only the chevron.
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+                    .rotationEffect(.degrees(expanded ? 90 : 0)).frame(width: 12)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(evidence.id).font(.caption.monospaced()).foregroundStyle(.secondary)
+                        Text(evidence.source).font(.callout.weight(.medium))
+                    }
+                    Text(evidence.result).font(.callout).foregroundStyle(.secondary).lineLimit(expanded ? nil : 2)
                 }
-                Text(evidence.result).font(.callout).foregroundStyle(.secondary).lineLimit(expanded ? nil : 2)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .onTapGesture { withAnimation(.easeInOut(duration: 0.2)) { expanded.toggle() } }
+            .accessibilityAddTraits(.isButton)
+            .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+            if expanded {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(evidence.method).font(.caption.monospaced()).textSelection(.enabled)
+                        .padding(6).frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.secondary.opacity(0.08), in: .rect(cornerRadius: 4))
+                    Text("Collected \(evidence.collectedAt.rookShort) by \(model.name(of: evidence.recordedBy))")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                .padding(.leading, 18)
+            }
         }
         .contextMenu {
             Button("Copy", systemImage: "doc.on.doc") {
@@ -182,10 +190,14 @@ private struct EntityRow: View {
 struct AuditLogView: View {
     let model: RookModel
     let mission: Mission
+    @AppStorage(AuditLog.hiddenKey) private var hiddenKinds = ""
 
     var body: some View {
         // Newest first; entries made at the same moment keep the order they were logged in.
-        let entries = model.audit(mission.id).enumerated().sorted { ($0.element.at, $0.offset) > ($1.element.at, $1.offset) }.map(\.element)
+        let logged = model.audit(mission.id)
+        // The kinds hidden in View › Audit Log stay out of every log.
+        let hidden = AuditLog.hidden(hiddenKinds)
+        let entries = logged.filter { !hidden.contains($0.event) }.enumerated().sorted { ($0.element.at, $0.offset) > ($1.element.at, $1.offset) }.map(\.element)
         let days = Dictionary(grouping: entries) { Calendar.current.startOfDay(for: $0.at) }.sorted { $0.key > $1.key }
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0, pinnedViews: .sectionHeaders) {
@@ -213,7 +225,14 @@ struct AuditLogView: View {
             }
             .padding(.bottom, 14)
         }
-        .overlay { if entries.isEmpty { Text("Nothing logged yet.").font(.callout).foregroundStyle(.secondary) } }
+        .overlay {
+            if logged.isEmpty {
+                Text("Nothing logged yet.").font(.callout).foregroundStyle(.secondary)
+            } else if entries.isEmpty {
+                Text("Every entry here is of a kind hidden in View › Audit Log.")
+                    .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).padding()
+            }
+        }
         .help("Append-only: every change to this Mission, with who made it.")
     }
 }
@@ -237,7 +256,7 @@ private struct AuditRow: View {
                 if !last {
                     Rectangle().fill(Color.primary.opacity(0.1)).frame(width: 1).padding(.top, 20)
                 }
-                Image(systemName: Self.symbol(entry.event))
+                Image(systemName: AuditLog.symbol(entry.event))
                     .font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(Color.primary.opacity(0.75))
                     .frame(width: 20, height: 20)
@@ -247,16 +266,11 @@ private struct AuditRow: View {
             .frame(maxHeight: .infinity, alignment: .top)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(Self.title(entry.event)).font(.callout.weight(.semibold))
+                    Text(AuditLog.title(entry.event)).font(.callout.weight(.semibold))
                     Spacer(minLength: 6)
                     Text(actor).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
-                Text(entry.detail)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .lineSpacing(1.5)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
+                AuditDetail(text: entry.detail)
             }
             .padding(.top, 1)
             .padding(.bottom, 14)
@@ -266,7 +280,7 @@ private struct AuditRow: View {
         .contentShape(Rectangle())
         .contextMenu {
             Button("Copy", systemImage: "doc.on.doc") {
-                copyText("\(entry.at.formatted(date: .abbreviated, time: .shortened)) \(Self.title(entry.event)) by \(actor): \(entry.detail)")
+                copyText("\(entry.at.formatted(date: .abbreviated, time: .shortened)) \(AuditLog.title(entry.event)) by \(actor): \(entry.detail)")
             }
             if let agent = model.agent(of: entry.actor) {
                 Divider()
@@ -276,34 +290,6 @@ private struct AuditRow: View {
             Button("Show in Finder", systemImage: "folder") {
                 NSWorkspace.shared.activateFileViewerSelecting([model.store.auditURL(missionID)])
             }
-        }
-    }
-
-    static func title(_ event: String) -> String {
-        switch event {
-        case "status": "Status Changed"
-        case "finding": "Finding"
-        case "evidence": "Evidence"
-        case "entity": "Entity"
-        case "severity": "Severity Set"
-        case "staff": "Team Changed"
-        case "opened": "Opened"
-        case "computer": "Computers Changed"
-        default: event.replacingOccurrences(of: "_", with: " ").capitalized
-        }
-    }
-
-    static func symbol(_ event: String) -> String {
-        switch event {
-        case "status": "arrow.triangle.swap"
-        case "finding": "exclamationmark"
-        case "evidence": "doc.text.magnifyingglass"
-        case "entity": "cube"
-        case "severity": "exclamationmark.triangle"
-        case "staff": "person.2.fill"
-        case "opened": "flag.fill"
-        case "computer": "desktopcomputer"
-        default: "circle.fill"
         }
     }
 }

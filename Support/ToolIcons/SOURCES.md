@@ -57,6 +57,7 @@ under a uniform `.icon` extension. They are bundled, never remotely fetched by t
 | fathom.icon (2026-10-06) | https://fathom.ai (fathom_favicon.png on its Webflow CDN) |
 | fireflies.icon | https://fireflies.ai/favicon.ico |
 | gamma.icon (2026-10-06) | https://www.google.com/s2/favicons?domain=gamma.app&sz=128 |
+| gitguardian.icon (2026-12-14) | https://cdn.prod.website-files.com/5ee25cbe47310017adf964da/68cd6f3a3117b131408d431a_GG%20-%20256px.png (GitGuardian's apple-touch-icon, linked from gitguardian.com) |
 | github.icon (2026-11-18) | https://github.com/apple-touch-icon.png |
 | gitlab.icon (2026-12-08) | https://about.gitlab.com/images/ico/favicon-192x192.png |
 | gmail.icon (2026-09-16) | https://ssl.gstatic.com/ui/v1/icons/mail/rfr/gmail.ico |
@@ -136,6 +137,7 @@ under a uniform `.icon` extension. They are bundled, never remotely fetched by t
 | sumologic.icon (2026-11-18) | https://www.sumologic.com/favicon.ico |
 | tavily.icon (2026-10-06) | https://www.tavily.com/apple-icon.png |
 | tenable.icon (2026-11-18) | https://www.tenable.com/themes/custom/tenable/images-new/favicons/apple-touch-icon-180x180.png |
+| tracebit.icon (2026-12-14) | https://tracebit.com/assets/remote/71bcabd27adb-6a16f26b86906afc86b07044_tracebit-favicon.png (Tracebit's apple-touch-icon, linked from tracebit.com) |
 | tldv.icon (2026-10-06) | https://tldv.io/faviconV2.png |
 | todoist.icon | https://www.todoist.com/static/favicon.ico |
 | upstash.icon (2026-10-06) | https://upstash.com/icons/apple-touch-icon.png |

@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.64.3] - 2026-12-12
+
+### Changed
+
+- Tasks and approvals show a bot's Markdown as plain text.
+
+### What to Test
+
+- Ask a bot to make a task with **bold** text and a list in its note, and to ask approval for a tool call with Markdown in its reason. Open both and check they read as plain text, without asterisks or other Markdown marks.
+
 ## [0.64.2] - 2026-12-05
 
 ### Changed
