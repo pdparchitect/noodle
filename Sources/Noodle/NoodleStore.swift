@@ -140,6 +140,8 @@ final class NoodleStore {
     let mentions = MentionFinder()
     /// Show All under the mentions, until the search changes.
     var showsAllMentions = false
+    /// A message revealed from elsewhere, such as from a task, tinted in its conversation for a moment.
+    var highlightedMessageID: UUID?
     private var drafts = ConversationDrafts()
     var draft: String {
         get { selectedConversationID.map { drafts[$0].text } ?? "" }
@@ -1371,8 +1373,11 @@ final class NoodleStore {
     }
 
     func taskAgentName(_ id: UUID) -> String? { agents.first { $0.id == id }?.displayName }
+    /// Opens a task's conversation at the message the task is about, which is only in the task's own conversation.
     func openConversation(for task: AgentTask, of agentID: UUID) {
-        if let id = conversationID(for: task, of: agentID) { selectedConversationID = id }
+        guard let id = conversationID(for: task, of: agentID) else { return }
+        if let messageID = task.messageID, id == task.conversationID { revealMessage(messageID, in: id, highlights: true) }
+        selectedConversationID = id
     }
     func reportTaskError(_ message: String) { errorMessage = message }
 

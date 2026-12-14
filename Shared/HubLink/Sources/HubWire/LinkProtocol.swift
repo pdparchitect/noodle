@@ -1653,12 +1653,34 @@ public struct LinkTask: Codable, Equatable, Identifiable, Sendable {
     public var priority: Priority?
     /// When the bot took it on; nil from a Hub that does not send it.
     public var createdAt: Date?
+    /// The message in `conversationID` the task is about, where opening it lands; nil when the bot points to none, or
+    /// from a Hub that does not send it.
+    public var messageID: UUID?
 
     public init(id: UUID, title: String, state: State, waitingOn: Waiting? = nil, note: String? = nil,
-                conversationID: UUID, updatedAt: Date, priority: Priority? = nil, createdAt: Date? = nil) {
+                conversationID: UUID, updatedAt: Date, priority: Priority? = nil, createdAt: Date? = nil, messageID: UUID? = nil) {
         self.id = id; self.title = title; self.state = state; self.waitingOn = waitingOn; self.note = note
         self.conversationID = conversationID; self.updatedAt = updatedAt
-        self.priority = priority == .normal ? nil : priority; self.createdAt = createdAt
+        self.priority = priority == .normal ? nil : priority; self.createdAt = createdAt; self.messageID = messageID
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, title, state, waitingOn, note, conversationID, updatedAt, priority, createdAt, messageID
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        title = try container.decode(String.self, forKey: .title)
+        state = try container.decode(State.self, forKey: .state)
+        waitingOn = try container.decodeIfPresent(Waiting.self, forKey: .waitingOn)
+        note = try container.decodeIfPresent(String.self, forKey: .note)
+        conversationID = try container.decode(UUID.self, forKey: .conversationID)
+        updatedAt = try container.decode(Date.self, forKey: .updatedAt)
+        priority = try container.decodeIfPresent(Priority.self, forKey: .priority)
+        createdAt = try container.decodeIfPresent(Date.self, forKey: .createdAt)
+        // One a newer Hub writes some other way opens the task at its conversation's end rather than losing the bot's tasks.
+        messageID = try? container.decodeIfPresent(UUID.self, forKey: .messageID)
     }
 
     /// Normal when the bot never ranked it, or the Hub does not send priorities.

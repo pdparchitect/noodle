@@ -838,6 +838,33 @@ import XCTest
         XCTAssertEqual(listed.createdAt, outage.createdAt)
     }
 
+    /// The message a task is about reaches its owner's devices, and moves when the bot points the task to another.
+    func testBotsCarryTheMessageEachTaskIsAbout() async throws {
+        let f = try await fixture()
+        let bot = try await createBot(f)
+        let events = try await f.device.subscribe()
+        _ = try await f.device.request(.bots)
+        let request = try f.hub.repository.sendUserMessage(conversationID: bot.conversationID, body: "Find us a venue")
+        let question = try f.hub.repository.sendAgentMessage(agentID: bot.id, conversationID: bot.conversationID, body: "Which of the three?")
+        let venue = try f.hub.repository.addTask(agentID: bot.id, title: "Find a venue", conversationID: bot.conversationID,
+                                                 messageID: request.id)
+        _ = try f.hub.repository.addTask(agentID: bot.id, title: "Tidy the notes", conversationID: bot.conversationID)
+        f.hub.bots.tasksChanged(of: bot.id)
+        try await expect("the new tasks", in: events) { if case .botsChanged = $0 { true } else { false } }
+
+        var tasks = try await bots(of: f.device).first?.tasks ?? []
+        XCTAssertEqual(tasks.first { $0.title == "Find a venue" }?.messageID, request.id)
+        XCTAssertEqual(tasks.first { $0.title == "Find a venue" }?.conversationID, bot.conversationID)
+        XCTAssertNil(tasks.first { $0.title == "Tidy the notes" }?.messageID)
+
+        _ = try f.hub.repository.updateTask(agentID: bot.id, id: venue.id, state: .waiting, waitingOn: .user, messageID: question.id)
+        f.hub.bots.tasksChanged(of: bot.id)
+        try await expect("the moved task", in: events) { if case .botsChanged = $0 { true } else { false } }
+
+        tasks = try await bots(of: f.device).first?.tasks ?? []
+        XCTAssertEqual(tasks.first { $0.title == "Find a venue" }?.messageID, question.id)
+    }
+
     /// A call a bot holds reaches its owner's devices with the bot, exactly as it will run; only the owner decides it,
     /// and once decided it leaves the list.
     func testBotsCarryTheCallsTheyHoldForTheirOwnerToDecide() async throws {

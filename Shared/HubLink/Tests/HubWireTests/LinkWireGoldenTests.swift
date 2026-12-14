@@ -82,6 +82,7 @@ final class LinkWireGoldenTests: XCTestCase {
         XCTAssertNil(task.priority)
         XCTAssertEqual(task.rank, .normal)
         XCTAssertNil(task.createdAt)
+        XCTAssertNil(task.messageID)
         for priority in [#""urgent""#, "5", "null"] {
             let ranked = try decode(LinkTask.self, #"""
                 {"id":"\#(a)","title":"Ship","state":"waiting","waitingOn":{"you":{}},"conversationID":"\#(b)","updatedAt":1700000000,
@@ -90,6 +91,20 @@ final class LinkWireGoldenTests: XCTestCase {
             XCTAssertEqual(ranked.rank, .normal, priority)
             XCTAssertEqual(ranked.waitingOn, .you, priority)
         }
+        // A message ID a newer Hub might write another way opens the task at the end, and keeps the rest of it.
+        for messageID in [#""not-a-uuid""#, "5", "null", #"{"id":"\#(b)"}"#] {
+            let anchored = try decode(LinkTask.self, #"""
+                {"id":"\#(a)","title":"Ship","state":"waiting","waitingOn":{"you":{}},"conversationID":"\#(b)","updatedAt":1700000000,
+                 "priority":"high","createdAt":1690000000,"messageID":\#(messageID)}
+                """#)
+            XCTAssertNil(anchored.messageID, messageID)
+            XCTAssertEqual(anchored, LinkTask(id: ida, title: "Ship", state: .waiting, waitingOn: .you, conversationID: idb,
+                                              updatedAt: Date(timeIntervalSince1970: 1_700_000_000), priority: .high,
+                                              createdAt: Date(timeIntervalSince1970: 1_690_000_000)), messageID)
+        }
+        XCTAssertEqual(try decode(LinkTask.self, #"""
+            {"id":"\#(a)","title":"Ship","state":"open","conversationID":"\#(b)","updatedAt":1700000000,"messageID":"\#(a)"}
+            """#).messageID, ida)
 
         let user = try decode(LinkUser.self, #"{"id":"\#(a)","name":"Bo","plan":"\#(b)","canPairDevices":false,"isAdmin":false,"devices":[]}"#)
         XCTAssertFalse(user.isSuspended)
@@ -133,14 +148,14 @@ final class LinkWireGoldenTests: XCTestCase {
         XCTAssertNil(try? decode(LinkPublicKey.self, #""AAEC""#), "A key that is not a P-256 point does not read")
     }
 
-    /// A device built before priorities and creation times reads a newer Hub's tasks whole: it skips the new fields
-    /// and keeps each task's state and whom it waits on.
+    /// A device built before priorities, creation times and the message a task is about reads a newer Hub's tasks
+    /// whole: it skips the new fields and keeps each task's state and whom it waits on.
     func testATaskListFromANewerHubReadsOnAnOlderDevice() throws {
-        let sent = LinkWireSamples.tasks + [LinkWireSamples.rankedTask]
+        let sent = LinkWireSamples.tasks + [LinkWireSamples.rankedTask, LinkWireSamples.anchoredTask]
         let read = try LinkProtocol.decoder.decode([TaskBeforePriorities].self, from: LinkProtocol.encoder.encode(sent))
         XCTAssertEqual(read.map(\.id), sent.map(\.id))
         XCTAssertEqual(read.map(\.state.rawValue), sent.map(\.state.rawValue))
-        XCTAssertEqual(read.map(\.waitingOn), [nil, .you, .bot(LinkWireSamples.id(0x02)), nil])
+        XCTAssertEqual(read.map(\.waitingOn), [nil, .you, .bot(LinkWireSamples.id(0x02)), nil, .you])
         XCTAssertEqual(read.map(\.updatedAt), sent.map(\.updatedAt))
     }
 
@@ -160,7 +175,7 @@ final class LinkWireGoldenTests: XCTestCase {
     }
 }
 
-/// `LinkTask` as devices released before priorities and creation times have it, field for field.
+/// `LinkTask` as devices released before priorities, creation times and the message a task is about have it, field for field.
 private struct TaskBeforePriorities: Decodable {
     enum State: String, Decodable { case open, waiting }
     enum Waiting: Decodable, Equatable { case you, bot(UUID) }

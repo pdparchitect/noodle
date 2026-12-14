@@ -9,6 +9,7 @@ All notable changes to Noodle are documented here, following
 ### Added
 
 - A bot can withdraw a call it is still waiting for you to approve, such as one it no longer needs; it leaves Approvals and its notification goes away.
+- Opening a task from the Tasks window or the sidebar shows the message it’s about, such as the request it came from or the question it waits on, highlighted for a moment. Bots point a task to that message with `--message` when they add or update it.
 
 ### Changed
 

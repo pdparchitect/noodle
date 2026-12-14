@@ -121,6 +121,68 @@ final class AgentTaskTests: XCTestCase {
         XCTAssertEqual(try decoder.decode(AgentTask.self, from: encoder.encode(high)), high)
     }
 
+    /// A task points to the message in its conversation that it is about, and moves to another as the work goes on.
+    /// Other changes keep it, and a task the bot pointed nowhere stays as before.
+    func testTaskPointsToAMessageInItsConversation() throws {
+        let created = try repository.createAgent(named: "Alfred"); let bot = created.agent, direct = created.conversation
+        let request = try repository.sendUserMessage(conversationID: direct.id, body: "Find us a venue for the offsite")
+        let question = try repository.sendUserMessage(conversationID: direct.id, body: "Which of the three?")
+
+        let task = try decode(AgentTask.self, from: messenger(bot, "--add-task", "Find offsite venue", "--conversation", direct.id.uuidString,
+                                                              "--message", request.id.uuidString))
+        XCTAssertEqual(task.messageID, request.id)
+
+        let noted = try decode(AgentTask.self, from: messenger(bot, "--update-task", task.id.uuidString, "--note", "Three venues found"))
+        XCTAssertEqual(noted.messageID, request.id, "Another change keeps the message.")
+
+        // --message on its own is a change.
+        let moved = try decode(AgentTask.self, from: messenger(bot, "--update-task", task.id.uuidString, "--message", question.id.uuidString))
+        XCTAssertEqual(moved.messageID, question.id)
+        XCTAssertEqual(try decode(AgentTaskList.self, from: messenger(bot, "--list-tasks")).mine.first?.messageID, question.id)
+
+        let plain = try decode(AgentTask.self, from: messenger(bot, "--add-task", "Tidy the notes", "--conversation", direct.id.uuidString))
+        XCTAssertNil(plain.messageID)
+        for command in [MessengerCommandKind.addTask, .updateTask] {
+            XCTAssertTrue(command.usage.contains("--message <message-uuid>"), command.rawValue)
+        }
+    }
+
+    /// The message must be in the task's own conversation, so a task without one points to none.
+    func testATaskPointsOnlyToAMessageInItsOwnConversation() throws {
+        let created = try repository.createAgent(named: "Alfred"); let bot = created.agent, direct = created.conversation
+        let elsewhere = try repository.createAgent(named: "Oscar").conversation
+        let other = try repository.sendUserMessage(conversationID: elsewhere.id, body: "Not for Alfred")
+
+        let refused = messenger(bot, "--add-task", "Find offsite venue", "--conversation", direct.id.uuidString, "--message", other.id.uuidString)
+        XCTAssertNotEqual(refused.exitCode, 0)
+        XCTAssertTrue(refused.standardError.contains("That message is not in this task's conversation."), refused.standardError)
+        let unthreaded = messenger(bot, "--add-task", "Tidy the notes", "--message", other.id.uuidString)
+        XCTAssertNotEqual(unthreaded.exitCode, 0)
+        XCTAssertTrue(unthreaded.standardError.contains("this task has none"), unthreaded.standardError)
+        XCTAssertNotEqual(messenger(bot, "--add-task", "Tidy the notes", "--message", "not-a-uuid").exitCode, 0)
+        XCTAssertEqual(try repository.loadTasks(agentID: bot.id), [])
+
+        let task = try decode(AgentTask.self, from: messenger(bot, "--add-task", "Find offsite venue", "--conversation", direct.id.uuidString))
+        XCTAssertNotEqual(messenger(bot, "--update-task", task.id.uuidString, "--message", other.id.uuidString).exitCode, 0)
+        XCTAssertNil(try repository.loadTasks(agentID: bot.id).first?.messageID)
+    }
+
+    /// Tasks saved before they could point to a message read without one, and one that does keeps it when saved again.
+    func testTasksDecodeWithAndWithoutAMessage() throws {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let old = try decoder.decode(AgentTask.self, from: Data("""
+            {"id":"\(UUID().uuidString)","title":"Venue","state":"open","createdAt":"2026-11-30T10:00:00Z","updatedAt":"2026-11-30T10:00:00Z"}
+            """.utf8))
+        XCTAssertNil(old.messageID)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        XCTAssertFalse(String(decoding: try encoder.encode(old), as: UTF8.self).contains("messageID"))
+        var pointed = old
+        pointed.messageID = UUID()
+        XCTAssertEqual(try decoder.decode(AgentTask.self, from: encoder.encode(pointed)), pointed)
+    }
+
     func testTaskWithoutThreadIsAllowed() throws {
         let bot = try repository.createAgent(named: "Alfred").agent
         let task = try decode(AgentTask.self, from: messenger(bot, "--add-task", "Tidy the notes"))

@@ -39,6 +39,11 @@ struct TaskEntry: Identifiable {
     }
 
     var symbol: String { task.state == .waiting ? "circle.lefthalf.filled" : "circle.fill" }
+
+    /// Has its conversation open at the message the task is about, when the Hub sends one.
+    @MainActor func landOnItsMessage() {
+        if let messageID = task.messageID { chats.land(on: messageID, in: thread) }
+    }
 }
 
 struct TaskListRow: View {
