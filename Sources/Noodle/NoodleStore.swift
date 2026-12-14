@@ -140,6 +140,8 @@ final class NoodleStore {
     let mentions = MentionFinder()
     /// Show All under the mentions, until the search changes.
     var showsAllMentions = false
+    /// A message revealed from elsewhere, such as from a task, tinted in its conversation for a moment.
+    var highlightedMessageID: UUID?
     private var drafts = ConversationDrafts()
     var draft: String {
         get { selectedConversationID.map { drafts[$0].text } ?? "" }
@@ -486,6 +488,7 @@ final class NoodleStore {
             AgentNotifications.postPaused(agent, summary: summary, detail: snapshot.detail, conversationID: conversation?.id)
         }
         self.runtime.onHarnessSwitch = { [weak self] id, line in self?.postHarnessSwitch(line, agentID: id) }
+        self.runtime.onAccessChanged = { agent, before, after in AccessLog.accessChanged(agent, from: before, to: after) }
         self.runtime.connectSignIns(setup: harnessSetup, profiles: harnessProfiles, repository: self.repository) { [weak self] in
             self?.agents ?? []
         }
@@ -1371,8 +1374,11 @@ final class NoodleStore {
     }
 
     func taskAgentName(_ id: UUID) -> String? { agents.first { $0.id == id }?.displayName }
+    /// Opens a task's conversation at the message the task is about, which is only in the task's own conversation.
     func openConversation(for task: AgentTask, of agentID: UUID) {
-        if let id = conversationID(for: task, of: agentID) { selectedConversationID = id }
+        guard let id = conversationID(for: task, of: agentID) else { return }
+        if let messageID = task.messageID, id == task.conversationID { revealMessage(messageID, in: id, highlights: true) }
+        selectedConversationID = id
     }
     func reportTaskError(_ message: String) { errorMessage = message }
 
@@ -1611,6 +1617,10 @@ final class NoodleStore {
             return false
         }
         guard let created else { return false }
+        if !folders.isEmpty {
+            AccessLog.foldersChanged(bot: created.agent.id, name: created.agent.displayName, from: [],
+                                     to: (try? repository.loadAgentFolders(created.agent)) ?? folders)
+        }
         // Publish app state and access only after all settings have been saved.
         agents.append(created.agent)
         runtime.authorizeSelectedHarness(created.agent, repository: repository)
@@ -1695,6 +1705,7 @@ final class NoodleStore {
         var updatedConversations = conversations
         // What the bot had, to tell it what it was given or lost once the whole edit is saved.
         let computersBefore = computers.assigned(to: agent), browsersBefore = browsers.assigned(to: agent)
+        let foldersBefore: [AgentFolder] = folders == nil ? [] : (try? repository.loadAgentFolders(agent)) ?? []
         do {
             if let mcpConnectionIDs { try connectionsController.validateAssignment(mcpConnectionIDs) }
             if let computerIDs { try computers.validate(computerIDs, for: agent) }
@@ -1744,6 +1755,10 @@ final class NoodleStore {
         }
         if let index = agents.firstIndex(where: { $0.id == agent.id }) { agents[index] = updated }
         conversations = updatedConversations
+        if let folders {
+            AccessLog.foldersChanged(bot: updated.id, name: updated.displayName, from: foldersBefore,
+                                     to: (try? repository.loadAgentFolders(updated)) ?? folders)
+        }
         runtime.authorizeSelectedHarness(updated, repository: repository)
         startAgentServicesAfterSave()
         runtime.restart(agent: updated, repository: repository,
@@ -1909,6 +1924,7 @@ final class NoodleStore {
             relayKeptGroups()
             conversations.insert(conversation, at: 0)
             restartBots(BotConversation.botsWithChangedFolders(from: nil, to: conversation))
+            AccessLog.groupFoldersChanged(from: nil, to: conversation) { id in agents.first { $0.id == id }?.displayName }
             messagesByConversation[conversation.id] = []
             attachmentsByConversation[conversation.id] = []
             selectedConversationID = conversation.id
@@ -1990,6 +2006,7 @@ final class NoodleStore {
             conversations.sort { $0.updatedAt > $1.updatedAt }
         }
         restartBots(BotConversation.botsWithChangedFolders(from: before, to: updated))
+        AccessLog.groupFoldersChanged(from: before, to: updated) { id in agents.first { $0.id == id }?.displayName }
         relayKeptGroups()
         if BotConversation.editWakesMembers(from: before, to: updated) {
             messagesByConversation[updated.id] = try repository.loadMessages(conversationID: updated.id)

@@ -81,4 +81,54 @@ import XCTest
         f.store.setSuspended(until: nil, agentID: f.a.id)
         XCTAssertTrue(f.runtime.runtime.heldAgents[f.a.id]?.hasPrefix("Spending budget reached.") == true)
     }
+
+    /// Suspend All Bots in Group suspends each bot in it this Mac may suspend for the time chosen, leaving out an
+    /// archived bot, one another device runs and one already suspended until someone unsuspends it. The group stays.
+    func testSuspendingAllBotsInAGroupSuspendsEachForTheTimeChosenAndUnsuspendingBringsThemBack() throws {
+        let f = try fixture()
+        let archived = try f.runtime.agent("Linus")
+        let waiting = try f.runtime.agent("Hopper")
+        let elsewhere = try f.runtime.agent("Remote")
+        f.store.reload()
+        let group = try f.group([f.a.id, f.b.id, archived.id, waiting.id, elsewhere.id])
+        f.store.setArchived(true, agentID: archived.id)
+        f.store.setSuspended(until: AgentRecord.indefinitely, agentID: waiting.id)
+        f.runtime.runtime.remoteAgentIDs = [elsewhere.id]
+        func record(_ id: UUID) -> AgentRecord? { f.store.agents.first { $0.id == id } }
+
+        XCTAssertTrue(f.store.canSuspendBots(in: group))
+        XCTAssertFalse(f.store.allBotsSuspended(in: group), "Ada and Grace are not suspended yet")
+        XCTAssertFalse(f.store.canSuspendBots(in: f.directA), "Only a group offers it")
+
+        let until = Date().addingTimeInterval(4 * 3600)
+        f.store.setSuspended(until: until, allBotsIn: group)
+        for bot in [f.a, f.b] {
+            let suspended = try XCTUnwrap(record(bot.id)?.suspendedUntil, bot.displayName)
+            XCTAssertEqual(suspended.timeIntervalSince1970, until.timeIntervalSince1970, accuracy: 1, bot.displayName)
+            XCTAssertTrue(f.runtime.runtime.heldAgents[bot.id]?.hasPrefix("Suspended until") == true, "Held everywhere it talks")
+        }
+        XCTAssertEqual(record(waiting.id)?.isSuspendedIndefinitely, true, "Not cut short to the time chosen")
+        XCTAssertNil(record(archived.id)?.suspendedUntil, "An archived bot is left as it is")
+        XCTAssertNil(record(elsewhere.id)?.suspendedUntil, "One this Mac cannot suspend is left out")
+        XCTAssertTrue(f.store.conversations.contains { $0.id == group.id && $0.archivedAt == nil }, "The group stays")
+        XCTAssertTrue(f.store.allBotsSuspended(in: group), "So it offers Unsuspend All Bots in Group")
+
+        f.store.setSuspended(until: nil, allBotsIn: group)
+        for bot in [f.a, f.b, waiting] {
+            XCTAssertEqual(record(bot.id)?.isSuspended(), false, bot.displayName)
+            XCTAssertNil(f.runtime.runtime.heldAgents[bot.id], bot.displayName)
+        }
+        XCTAssertNil(record(elsewhere.id)?.suspendedUntil)
+        XCTAssertFalse(f.store.allBotsSuspended(in: group))
+    }
+
+    /// A group with no bot this Mac may suspend offers neither Suspend nor Unsuspend All Bots in Group.
+    func testAGroupWithNoBotThisMacMaySuspendOffersNoSuspension() throws {
+        let f = try fixture()
+        let group = try f.group()
+        f.store.setArchived(true, agentID: f.a.id)
+        f.runtime.runtime.remoteAgentIDs = [f.b.id]
+        XCTAssertFalse(f.store.canSuspendBots(in: group))
+        XCTAssertFalse(f.store.allBotsSuspended(in: group))
+    }
 }
