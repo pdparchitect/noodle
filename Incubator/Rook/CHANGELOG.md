@@ -5,6 +5,7 @@
 ### Changed
 
 - Tables in messages look as they do in Noodle, with a line between rows and long cells wrapping to three lines.
+- Signing in to an MCP server that has no client registration now also works when the server refuses Rook's published client details but takes any client ID: Rook checks this before the browser opens and signs in with its own name as the client ID.
 
 ### Fixed
 

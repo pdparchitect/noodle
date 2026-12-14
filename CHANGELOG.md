@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Changed
+
+- Signing in to an MCP server that has no client registration now also works when the server refuses Noodle's published client details but takes any client ID: Noodle checks this before the browser opens and signs in with its own name as the client ID.
+
 ## [0.107.0] - 2026-12-12
 
 ### Added
