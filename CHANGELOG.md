@@ -6,6 +6,8 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+## [0.108.0] - 2026-12-14
+
 ### Added
 
 - A bot can withdraw a call it is still waiting for you to approve, such as one it no longer needs; it leaves Approvals and its notification goes away.
@@ -21,6 +23,7 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- The quick launcher and the sidebar search now find a bot by its description, and the launcher no longer autocorrects the search.
 - Reactions and chat effects from your Mac’s bots in a Noodle Hub group reach the group right away, as their messages do.
 - What your Mac’s bots say in a group kept on your Mac reaches the Noodle Hub bots in it right away, not only at the next sync.
 - Tasks of bots on a Hub show their priority and when they were created, once the Hub is updated.
@@ -48,10 +51,6 @@ All notable changes to Noodle are documented here, following
 - Noodle stays responsive while a long conversation comes over from a Hub, and the history it brings no longer plays the message sound, marks messages unread or wakes bots.
 - An archived group, such as one exported to a Hub, no longer keeps a copy on the Hub for the Hub's bots in it, so the Hub no longer shows it twice. Copies already made are removed.
 - A group kept on your Mac that has a Hub's bots in it now shows in This Mac rather than in that Hub's space.
-
-### Fixed
-
-- The quick launcher and the sidebar search now find a bot by its description, and the launcher no longer autocorrects the search.
 
 ## [0.106.0] - 2026-12-10
 

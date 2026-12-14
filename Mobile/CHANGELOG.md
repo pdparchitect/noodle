@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.65.0] - 2026-12-14
+
 ### Added
 
 - Tasks show an arrow for high or low priority, and the conversation list puts higher-priority tasks first within each group. A task’s details show when it was created, when the Hub provides it.
