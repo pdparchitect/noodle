@@ -1,5 +1,7 @@
 import ComputerBridge
 import AppKit
+import BrowserBridge
+import BrowserEngine
 import ComputerEngine
 import HubLink
 import NoodleCore
@@ -26,7 +28,8 @@ struct PionApp: App {
     var body: some Scene {
         // Noodle's main window scene: links that open Pion go to it, welcome or not, never to a new window.
         MainWindowScene {
-            MainWindow(model: delegate.model, window: delegate.window, setup: delegate.settings.setup, computers: delegate.computerStore)
+            MainWindow(model: delegate.model, window: delegate.window, setup: delegate.settings.setup, computers: delegate.computerStore,
+                       browsers: delegate.browserPresentation)
                 .fixedComputerPanelAppearance()
                 .environment(\.computerIconColours, (Color.markDisc, Color.markInk))
                 .environment(delegate.calls)
@@ -46,7 +49,8 @@ struct PionApp: App {
         .windowBackgroundDragBehavior(.enabled)
         .windowToolbarStyle(.unified(showsTitle: false))
         .commands {
-            PionCommands(model: delegate.model, window: delegate.window, calls: delegate.calls, hasComputers: delegate.computerHost != nil)
+            PionCommands(model: delegate.model, window: delegate.window, calls: delegate.calls, hasComputers: delegate.computerHost != nil,
+                         hasBrowsers: delegate.browserPresentation != nil)
             // As in Noodle: View › Hide Sidebar (⌃⌘S).
             SidebarCommands()
             #if PION_DEV_HOOKS
@@ -68,6 +72,8 @@ struct PionApp: App {
         .windowResizability(.contentMinSize)
         .windowToolbarStyle(.unified(showsTitle: false))
         TasksWindowScene(store: delegate.model, openConversation: delegate.showConversation)
+        AssetsWindowScene(model: delegate.model, openConversation: delegate.showConversation)
+        ThreatsWindowScene(model: delegate.model, openConversation: delegate.showConversation)
         Window("Usage", id: UsageView.windowID) {
             // Editing stays in the main window and Settings, where its sheet is.
             UsageView(history: delegate.model.usage, agents: delegate.model.everyAgent, storage: delegate.storage,
@@ -81,6 +87,16 @@ struct PionApp: App {
         .defaultSize(width: 860, height: 680)
         .windowResizability(.contentMinSize)
         // Opened from the app menu, next to Settings.
+        .commandsRemoved()
+        Window("Export", id: "export-agents") {
+            ExportView(agents: delegate.model.agents, groups: delegate.model.exportableGroups, kind: "agent",
+                       afterward: "The exported items are archived here. On the other Mac, choose File › Import…",
+                       picture: { AnyView(AgentMark(agent: $0, size: 24)) },
+                       export: { [model = delegate.model] in try model.moveOut($0, groups: $1, into: $2) })
+                .frame(minWidth: 420, minHeight: 420)
+        }
+        .defaultSize(width: 460, height: 520)
+        .windowResizability(.contentMinSize)
         .commandsRemoved()
         Settings {
             PionSettingsView(host: delegate.settings, computerStore: delegate.computerHost?.store)
@@ -100,6 +116,16 @@ struct PionApp: App {
         #endif
         return computerHost?.store
     }
+    let browserHost: EmbeddedBrowserHost?
+    /// What the browser views show and do, over Pion's own browsers.
+    lazy var browserPresentation: BrowserPresentation? = {
+        #if PION_DEV_HOOKS
+        if model.isScripted, let host = ScenarioSession.active?.browserHost {
+            return BrowserPresentation(library: host.library, runtime: host.runtime, defaults: nil)
+        }
+        #endif
+        return browserHost.map { BrowserPresentation(library: $0.library, runtime: $0.runtime, defaults: nil) }
+    }()
     let window = WindowState()
     lazy var settings = PionSettingsHost(model: model)
     /// What Pion keeps on disk, for the Usage window.
@@ -126,6 +152,7 @@ struct PionApp: App {
         if let scenario = ScenarioSession.launch() {
             model = scenario.model
             computerHost = nil
+            browserHost = nil
             super.init()
             scenario.window = window
             return
@@ -154,11 +181,16 @@ struct PionApp: App {
                                      desktopWallpaper: Bundle.main.url(forResource: "desktop-wallpaper", withExtension: "png"))
         }
         computerHost = try? host.get()
+        let browsers = Result { try EmbeddedBrowserHost(root: root.appendingPathComponent("Browsers", isDirectory: true)) }
+        browserHost = try? browsers.get()
         model = PionModel(root: root, messenger: FileManager.default.isExecutableFile(atPath: messenger.path) ? messenger : nil,
                           hidesInstalledHarnesses: rehearsing, computerStagingRoot: computerHost?.stagingRoot,
-                          computerConnection: { try await host.get().call($0) })
+                          computerConnection: { try await host.get().call($0) },
+                          browserStagingRoot: browserHost?.stagingRoot,
+                          browserConnection: { try await browsers.get().call($0) })
         super.init()
         if case .failure(let error) = host { model.problem = "Pion could not open its computers: \(error.localizedDescription)" }
+        if case .failure(let error) = browsers { model.problem = "Pion could not open its browsers: \(error.localizedDescription)" }
     }
 
     private var harnessUpdates: Task<Void, Never>?
@@ -178,6 +210,13 @@ struct PionApp: App {
             }
             try ComputerController.requireAllowed()
             self.window.selectSidebarItem(.computer(id), in: self.model, fromKeyboard: false)
+        }
+        model.selectBrowserFromProfile = { [weak self] id in
+            guard let self, self.browserPresentation?.library.profiles.contains(where: { $0.id == id }) == true else {
+                throw BrowserError("This browser is no longer available.")
+            }
+            try BrowserController.requireAllowed()
+            self.window.selectSidebarItem(.browser(id), in: self.model, fromKeyboard: false)
         }
         if !model.isScripted {
             NSApp.servicesProvider = services
@@ -263,6 +302,7 @@ struct PionApp: App {
 
     private func finishTermination(_ application: NSApplication) -> NSApplication.TerminateReply {
         PionWindows.conversations?.prepareForTermination()
+        browserHost?.shutdown()
         guard let computerHost else { return .terminateNow }
         model.stop()
         return terminateAfterComputerShutdown(application, store: computerHost.store) {
@@ -298,6 +338,7 @@ struct PionCommands: Commands {
     let window: WindowState
     let calls: PionCalls
     let hasComputers: Bool
+    let hasBrowsers: Bool
     @Environment(\.openWindow) private var openWindow
     @FocusedValue(\.pionConversation) private var context
     @FocusedValue(\.voiceRecordingCommand) private var voiceRecording
@@ -371,10 +412,24 @@ struct PionCommands: Commands {
                 }
                 .disabled(!hasComputers || model.showsWelcome || !OrganisationStatus.shared.allows(.computers) || window.sheet != nil)
             }
+            Divider()
+            Button("New Browser") {
+                openWindow(id: "main")
+                window.creatingBrowser = true
+            }
+            .disabled(!hasBrowsers || model.showsWelcome || !OrganisationStatus.shared.allows(.browsers) || window.sheet != nil)
+            Divider()
+            Button("Export…") { openWindow(id: "export-agents") }
+            Button("Import…") {
+                if let url = ImportPanel.choose() { model.importAgents(from: url) }
+            }
         }
         CommandGroup(after: .windowArrangement) {
             Divider()
             TasksMenuButton()
+            Divider()
+            AssetsMenuButton()
+            ThreatsMenuButton()
         }
         CommandGroup(after: .sidebar) {
             Button(activeWindow.showsInspector ? "Hide Inspector" : "Show Inspector") { activeWindow.showsInspector.toggle() }
@@ -382,6 +437,8 @@ struct PionCommands: Commands {
                 .disabled(model.investigation(conversationID) == nil)
             Divider()
             ViewOptions()
+            Divider()
+            AuditLogMenu(events: model.investigation(conversationID).map { model.audit($0.id).map(\.event) } ?? [])
             Divider()
             FullScreenCommand()
         }
@@ -429,53 +486,10 @@ struct PionCommands: Commands {
     }
 }
 
-/// View › Background › Frosted or Solid: whether the desktop shows through the window.
-enum WindowSurface: String {
-    case frosted, solid
-    static let key = "PionWindowSurface"
-    /// View › Background › Tint: whether the window carries the faint wash of the accent, on unless turned off.
-    static let tintKey = "PionWindowTint"
-}
-
-/// The window's background for the chosen surface: Solid is a normal window's own background, Frosted the system's
-/// frosted glass over the desktop behind the content. Not a SwiftUI container background for the window, which
-/// made every step of a resize several times slower.
-struct WindowSurfaceBackground: ViewModifier {
-    @AppStorage(WindowSurface.key) private var surface = WindowSurface.frosted
-    @AppStorage(WindowSurface.tintKey) private var tinted = true
-
-    func body(content: Content) -> some View {
-        content.background {
-            ZStack {
-                if surface == .frosted { FrostedWindowBackground() }
-                // A faint wash of the accent over either surface, so the window reads as Pion's blue team.
-                if tinted { Color.windowWash }
-            }
-            .ignoresSafeArea()
-        }
-    }
-}
-
-extension Color {
-    /// The accent, faint enough to tint the window without colouring its text or controls; a touch stronger on a dark
-    /// window, where the same amount reads weaker.
-    static let windowWash = Color(nsColor: NSColor(name: nil) { appearance in
-        let accent = NSColor(named: "AccentColor") ?? .controlAccentColor
-        return accent.withAlphaComponent(appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? 0.16 : 0.07)
-    })
-}
-
-/// The desktop behind the window, blurred, as macOS draws translucent window backgrounds.
-private struct FrostedWindowBackground: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.material = .underWindowBackground
-        view.blendingMode = .behindWindow
-        view.state = .followsWindowActiveState
-        return view
-    }
-
-    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
+/// What the window background shared with Rook (Incubator/Shared) names after this app.
+enum AppLook {
+    static let defaultsPrefix = "Pion"
+    static let accentTitle = "Blue"
 }
 
 /// View › Background (Frosted or Solid, and the effect), View › Sidebar and View › Conversation, in Noodle's order, kept per
@@ -484,20 +498,11 @@ struct ViewOptions: View {
     @AppStorage(ConversationListStyle.key) private var sidebarStyle = ConversationListStyle.standard.rawValue
     @AppStorage(SidebarOptions.showsClosedKey) private var showsClosed = false
     @AppStorage(BackdropEffect.key) private var effect = BackdropEffect.standard.rawValue
-    @AppStorage(WindowSurface.key) private var surface = WindowSurface.frosted
-    @AppStorage(WindowSurface.tintKey) private var tinted = true
 
     var body: some View {
-        // Everything about the window's background in one submenu: the surface, then the effect over it.
+        // Everything about the window’s background in one submenu: the surface, the tint, then the effect over them.
         Menu("Background") {
-            Picker("Surface", selection: $surface) {
-                Text("Frosted").tag(WindowSurface.frosted)
-                Text("Solid").tag(WindowSurface.solid)
-            }
-            .pickerStyle(.inline)
-            .labelsHidden()
-            // The accent's wash, apart from the surface, for those who prefer the window plain.
-            Section { Toggle("Tint", isOn: $tinted) }
+            WindowBackgroundItems()
             // Checkmark items rather than an inline picker, which draws a separator of its own.
             Section {
                 ForEach(BackdropEffect.offered) { offered in

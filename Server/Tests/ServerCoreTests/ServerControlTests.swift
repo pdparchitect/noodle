@@ -421,9 +421,10 @@ import Darwin
         XCTAssertEqual(refused, 1, "Nothing is deleted without a yes")
     }
 
-    /// noodlectl bot import takes a bot packed on a Mac, under its own ID, for the person named: on its own login and
-    /// model when their plan lends them, or on one given when it does not. A bundle whose bot is there already is refused.
-    func testTheAdminImportsABotPackedOnAMac() async throws {
+    /// noodlectl import takes bots and groups exported on a Mac, under their own IDs, for the person named: on their own
+    /// login and model when their plan lends them, or on one given when it does not. An export whose bot is there
+    /// already is refused. noodlectl export packs them again, with their group, and archives them on the server.
+    func testTheAdminImportsAndExportsBotsAndGroups() async throws {
         let configuration = try ServerConfiguration(yaml: """
         name: Test Server
         data: \(root.appendingPathComponent("Imports").path)
@@ -443,7 +444,7 @@ import Darwin
         func run(_ words: [String]) async -> (code: Int32, said: String) {
             await Task.detached {
                 var said: [String] = []
-                let code = ServerBotCommand.run(words, socket: socket, confirm: { _ in false },
+                let code = ServerTransferCommand.run(words, socket: socket, confirm: { _ in false },
                                                 say: { said.append($0) }, complain: { said.append($0) })
                 return (code, said.joined(separator: "\n"))
             }.value
@@ -451,23 +452,40 @@ import Darwin
         let mac = WorkspaceRepository(rootURL: root.appendingPathComponent("Mac"))
         try mac.prepare()
         let diego = try mac.createAgent(named: "Diego", harnessIdentifier: "claude-code", modelIdentifier: "opus").agent
-        let bundle = try mac.exportBot(diego.id, into: root.appendingPathComponent("Bundles"))
+        let theo = try mac.createAgent(named: "Theo", harnessIdentifier: "claude-code", modelIdentifier: "opus").agent
+        let group = try mac.createGroup(named: "CBK Dev", participantIDs: [diego.id, theo.id], existingAgents: mac.loadAgents())
+        let bundle = try mac.export(bots: [], groups: [group.id], into: root.appendingPathComponent("Bundles"))
 
         var result = await run(["import", bundle.path, "--person", "Ada"])
         XCTAssertEqual(result.code, 1, result.said)
-        XCTAssertTrue(result.said.hasPrefix("Ada's plan does not lend the harness Diego runs on"), result.said)
-        XCTAssertFalse(try hub.repository.loadAgents().contains { $0.id == diego.id }, "Nothing is left of a refused import")
+        XCTAssertTrue(result.said.hasPrefix("Ada's plan does not lend the harness"), result.said)
+        XCTAssertFalse(try hub.repository.loadAgents().contains { [diego.id, theo.id].contains($0.id) }, "Nothing is left of a refused import")
+        XCTAssertFalse(try hub.repository.loadConversations().contains { $0.id == group.id })
 
         result = await run(["import", bundle.path, "--person", "Ada", "--harness", "codex"])
         XCTAssertEqual(result.code, 0, result.said)
-        XCTAssertEqual(result.said, "Imported Diego for Ada, on codex.")
+        XCTAssertTrue(result.said.hasSuffix(", with the group CBK Dev for Ada, on codex."), result.said)
         let imported = try XCTUnwrap(hub.repository.loadAgents().first { $0.id == diego.id })
         XCTAssertEqual(imported.harnessIdentifier, "codex")
         XCTAssertEqual(hub.access.owner(ofBot: diego.id), ada.id)
-        XCTAssertEqual(hub.access.log?.entries.last?.what, "Imported Ada's bot Diego")
+        XCTAssertEqual(hub.access.owner(ofBot: theo.id), ada.id)
+        XCTAssertEqual(Set(try XCTUnwrap(hub.repository.loadConversations().first { $0.id == group.id }).participantIDs), [diego.id, theo.id])
 
         result = await run(["import", bundle.path, "--person", "Ada", "--harness", "codex"])
-        XCTAssertEqual(result.said, "Diego is here already. Delete it here first to import it again.")
+        XCTAssertTrue(result.said.hasSuffix(" is here already. Delete it here first to import this."), result.said)
+
+        result = await run(["export", root.appendingPathComponent("Out").path, "--person", "Ada"])
+        XCTAssertEqual(result.code, 1, "Nothing is exported without a yes")
+        result = await run(["export", root.appendingPathComponent("Out").path, "--person", "Ada", "--yes"])
+        XCTAssertEqual(result.code, 0, result.said)
+        XCTAssertTrue(result.said.contains(", with the group CBK Dev to "), result.said)
+        XCTAssertTrue(hub.repository.isMovedOut(diego.id))
+        let again = WorkspaceRepository(rootURL: root.appendingPathComponent("Again"))
+        try again.prepare()
+        // By path: on Windows, Foundation lists a folder named without a drive, as root is, as empty by URL.
+        let packed = try XCTUnwrap(FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("Out").path).first)
+        let out = root.appendingPathComponent("Out").appendingPathComponent(packed)
+        XCTAssertEqual(Set(try again.importExport(from: out).bots.map(\.id)), [diego.id, theo.id])
     }
 
     /// noodlectl bot create makes a bot for someone, bot edit changes it, as its owner would in the apps, and bot

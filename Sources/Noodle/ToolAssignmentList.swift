@@ -105,7 +105,7 @@ struct ToolAssignmentList<Rows: View, Extras: View>: View {
     }
 }
 
-/// Adds saved connections, found by name; the app's own tools come first, given the search.
+/// Adds saved connections, found by name or description; the app's own tools come first, given the search.
 struct ToolConnectionChooser<Extras: View>: View {
     let controller: ToolConnectionsController
     @Binding var selectedIDs: Set<UUID>
@@ -113,10 +113,8 @@ struct ToolConnectionChooser<Extras: View>: View {
     var extras: (String) -> Extras?
     let onNewTool: () -> Void
 
-    private var available: [ToolConnection] {
-        controller.registry.connections.filter {
-            !selectedIDs.contains($0.id) && (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search))
-        }
+    var available: [ToolConnection] {
+        controller.registry.connections.filter { !selectedIDs.contains($0.id) && SearchQuery.matches(search, [$0.name, $0.description]) }
     }
 
     private var emptyMessage: String {

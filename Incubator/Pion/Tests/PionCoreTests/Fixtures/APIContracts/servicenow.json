@@ -1,0 +1,1007 @@
+{
+ "openapi": "3.0.3",
+ "dialect": "openapi-3",
+ "source": "Pion's own, written from https://www.servicenow.com/docs/r/zurich/api-reference/rest-apis/c_TableAPI.html (Table API, Zurich) on 2026-12-08; not ServiceNow's specification. Only the tables, fields and parameters Pion uses.",
+ "info": {
+  "title": "ServiceNow Table API, the reads Pion makes",
+  "version": "zurich"
+ },
+ "servers": [
+  {
+   "url": "https://{instance}.service-now.com/api/now",
+   "variables": {
+    "instance": {
+     "default": "instance"
+    }
+   }
+  }
+ ],
+ "paths": {
+  "/table/change_request": {
+   "get": {
+    "summary": "Retrieve records from the change_request table",
+    "description": "GET /now/table/{tableName} with tableName change_request. The calling user must have sufficient roles to read the table; records its ACLs deny are left out.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/sysparm_query"
+     },
+     {
+      "$ref": "#/components/parameters/sysparm_display_value"
+     },
+     {
+      "$ref": "#/components/parameters/sysparm_exclude_reference_link"
+     },
+     {
+      "$ref": "#/components/parameters/sysparm_limit"
+     },
+     {
+      "$ref": "#/components/parameters/sysparm_offset"
+     },
+     {
+      "$ref": "#/components/parameters/sysparm_no_count"
+     },
+     {
+      "$ref": "#/components/parameters/sysparm_suppress_pagination_header"
+     },
+     {
+      "$ref": "#/components/parameters/sysparm_view"
+     },
+     {
+      "$ref": "#/components/parameters/fields_change_request"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "The records, an empty result array when none match.",
+      "headers": {
+       "X-Total-Count": {
+        "description": "Total count of records the query matched.",
+        "schema": {
+         "type": "integer"
+        }
+       },
+       "Link": {
+        "description": "Pagination links: first, prev, next, last.",
+        "schema": {
+         "type": "string"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "result"
+         ],
+         "additionalProperties": false,
+         "properties": {
+          "result": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/ChangeRequest"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "The request was refused; the body says why.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "The request was refused; the body says why.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "The request was refused; the body says why.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "The request was refused; the body says why.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/table/sysapproval_approver": {
+   "get": {
+    "summary": "Retrieve records from the sysapproval_approver table",
+    "description": "GET /now/table/{tableName} with tableName sysapproval_approver. The calling user must have sufficient roles to read the table; records its ACLs deny are left out.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/sysparm_query"
+     },
+     {
+      "$ref": "#/components/parameters/sysparm_display_value"
+     },
+     {
+      "$ref": "#/components/parameters/sysparm_exclude_reference_link"
+     },
+     {
+      "$ref": "#/components/parameters/sysparm_limit"
+     },
+     {
+      "$ref": "#/components/parameters/sysparm_offset"
+     },
+     {
+      "$ref": "#/components/parameters/sysparm_no_count"
+     },
+     {
+      "$ref": "#/components/parameters/sysparm_suppress_pagination_header"
+     },
+     {
+      "$ref": "#/components/parameters/sysparm_view"
+     },
+     {
+      "$ref": "#/components/parameters/fields_sysapproval_approver"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "The records, an empty result array when none match.",
+      "headers": {
+       "X-Total-Count": {
+        "description": "Total count of records the query matched.",
+        "schema": {
+         "type": "integer"
+        }
+       },
+       "Link": {
+        "description": "Pagination links: first, prev, next, last.",
+        "schema": {
+         "type": "string"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "result"
+         ],
+         "additionalProperties": false,
+         "properties": {
+          "result": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/Approval"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "The request was refused; the body says why.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "The request was refused; the body says why.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "The request was refused; the body says why.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "The request was refused; the body says why.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/table/incident": {
+   "get": {
+    "summary": "Retrieve records from the incident table",
+    "description": "GET /now/table/{tableName} with tableName incident. The calling user must have sufficient roles to read the table; records its ACLs deny are left out.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/sysparm_query"
+     },
+     {
+      "$ref": "#/components/parameters/sysparm_display_value"
+     },
+     {
+      "$ref": "#/components/parameters/sysparm_exclude_reference_link"
+     },
+     {
+      "$ref": "#/components/parameters/sysparm_limit"
+     },
+     {
+      "$ref": "#/components/parameters/sysparm_offset"
+     },
+     {
+      "$ref": "#/components/parameters/sysparm_no_count"
+     },
+     {
+      "$ref": "#/components/parameters/sysparm_suppress_pagination_header"
+     },
+     {
+      "$ref": "#/components/parameters/sysparm_view"
+     },
+     {
+      "$ref": "#/components/parameters/fields_incident"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "The records, an empty result array when none match.",
+      "headers": {
+       "X-Total-Count": {
+        "description": "Total count of records the query matched.",
+        "schema": {
+         "type": "integer"
+        }
+       },
+       "Link": {
+        "description": "Pagination links: first, prev, next, last.",
+        "schema": {
+         "type": "string"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "result"
+         ],
+         "additionalProperties": false,
+         "properties": {
+          "result": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/Incident"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "The request was refused; the body says why.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "The request was refused; the body says why.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "The request was refused; the body says why.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "The request was refused; the body says why.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/table/sys_user": {
+   "get": {
+    "summary": "Retrieve records from the sys_user table",
+    "description": "GET /now/table/{tableName} with tableName sys_user. The calling user must have sufficient roles to read the table; records its ACLs deny are left out.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/sysparm_query"
+     },
+     {
+      "$ref": "#/components/parameters/sysparm_display_value"
+     },
+     {
+      "$ref": "#/components/parameters/sysparm_exclude_reference_link"
+     },
+     {
+      "$ref": "#/components/parameters/sysparm_limit"
+     },
+     {
+      "$ref": "#/components/parameters/sysparm_offset"
+     },
+     {
+      "$ref": "#/components/parameters/sysparm_no_count"
+     },
+     {
+      "$ref": "#/components/parameters/sysparm_suppress_pagination_header"
+     },
+     {
+      "$ref": "#/components/parameters/sysparm_view"
+     },
+     {
+      "$ref": "#/components/parameters/fields_sys_user"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "The records, an empty result array when none match.",
+      "headers": {
+       "X-Total-Count": {
+        "description": "Total count of records the query matched.",
+        "schema": {
+         "type": "integer"
+        }
+       },
+       "Link": {
+        "description": "Pagination links: first, prev, next, last.",
+        "schema": {
+         "type": "string"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "result"
+         ],
+         "additionalProperties": false,
+         "properties": {
+          "result": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/User"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "The request was refused; the body says why.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "The request was refused; the body says why.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "The request was refused; the body says why.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "The request was refused; the body says why.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/table/sys_user_has_role": {
+   "get": {
+    "summary": "Retrieve records from the sys_user_has_role table",
+    "description": "GET /now/table/{tableName} with tableName sys_user_has_role. The calling user must have sufficient roles to read the table; records its ACLs deny are left out.",
+    "parameters": [
+     {
+      "$ref": "#/components/parameters/sysparm_query"
+     },
+     {
+      "$ref": "#/components/parameters/sysparm_display_value"
+     },
+     {
+      "$ref": "#/components/parameters/sysparm_exclude_reference_link"
+     },
+     {
+      "$ref": "#/components/parameters/sysparm_limit"
+     },
+     {
+      "$ref": "#/components/parameters/sysparm_offset"
+     },
+     {
+      "$ref": "#/components/parameters/sysparm_no_count"
+     },
+     {
+      "$ref": "#/components/parameters/sysparm_suppress_pagination_header"
+     },
+     {
+      "$ref": "#/components/parameters/sysparm_view"
+     },
+     {
+      "$ref": "#/components/parameters/fields_sys_user_has_role"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "The records, an empty result array when none match.",
+      "headers": {
+       "X-Total-Count": {
+        "description": "Total count of records the query matched.",
+        "schema": {
+         "type": "integer"
+        }
+       },
+       "Link": {
+        "description": "Pagination links: first, prev, next, last.",
+        "schema": {
+         "type": "string"
+        }
+       }
+      },
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "required": [
+          "result"
+         ],
+         "additionalProperties": false,
+         "properties": {
+          "result": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/UserRole"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "The request was refused; the body says why.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "The request was refused; the body says why.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "The request was refused; the body says why.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "The request was refused; the body says why.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "components": {
+  "parameters": {
+   "fields_change_request": {
+    "name": "sysparm_fields",
+    "in": "query",
+    "style": "form",
+    "explode": false,
+    "description": "Comma-separated field names to return. Invalid fields are ignored; listed here are only those of this table this document describes.",
+    "schema": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "enum": [
+       "sys_id",
+       "number",
+       "short_description",
+       "type",
+       "risk",
+       "approval",
+       "state",
+       "requested_by",
+       "assigned_to",
+       "opened_at",
+       "start_date",
+       "end_date",
+       "work_start",
+       "work_end",
+       "closed_at",
+       "close_code"
+      ]
+     }
+    }
+   },
+   "fields_sysapproval_approver": {
+    "name": "sysparm_fields",
+    "in": "query",
+    "style": "form",
+    "explode": false,
+    "description": "Comma-separated field names to return. Invalid fields are ignored; listed here are only those of this table this document describes.",
+    "schema": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "enum": [
+       "sys_id",
+       "approver",
+       "state",
+       "sysapproval",
+       "sys_created_on",
+       "sys_updated_on"
+      ]
+     }
+    }
+   },
+   "fields_incident": {
+    "name": "sysparm_fields",
+    "in": "query",
+    "style": "form",
+    "explode": false,
+    "description": "Comma-separated field names to return. Invalid fields are ignored; listed here are only those of this table this document describes.",
+    "schema": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "enum": [
+       "sys_id",
+       "number",
+       "short_description",
+       "priority",
+       "state",
+       "category",
+       "caller_id",
+       "assigned_to",
+       "assignment_group",
+       "opened_at",
+       "resolved_at",
+       "closed_at",
+       "close_code"
+      ]
+     }
+    }
+   },
+   "fields_sys_user": {
+    "name": "sysparm_fields",
+    "in": "query",
+    "style": "form",
+    "explode": false,
+    "description": "Comma-separated field names to return. Invalid fields are ignored; listed here are only those of this table this document describes.",
+    "schema": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "enum": [
+       "sys_id",
+       "user_name",
+       "name",
+       "email",
+       "active",
+       "last_login_time",
+       "locked_out",
+       "web_service_access_only",
+       "sys_created_on"
+      ]
+     }
+    }
+   },
+   "fields_sys_user_has_role": {
+    "name": "sysparm_fields",
+    "in": "query",
+    "style": "form",
+    "explode": false,
+    "description": "Comma-separated field names to return. Invalid fields are ignored; listed here are only those of this table this document describes.",
+    "schema": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "enum": [
+       "role"
+      ]
+     }
+    }
+   },
+   "sysparm_query": {
+    "name": "sysparm_query",
+    "in": "query",
+    "description": "An encoded query: conditions joined by ^ (and) and ^OR (or), with ORDERBY<field> and ORDERBYDESC<field>.",
+    "schema": {
+     "type": "string"
+    }
+   },
+   "sysparm_display_value": {
+    "name": "sysparm_display_value",
+    "in": "query",
+    "description": "false returns stored values, true display values, all both.",
+    "schema": {
+     "type": "string",
+     "enum": [
+      "true",
+      "false",
+      "all"
+     ],
+     "default": "false"
+    }
+   },
+   "sysparm_exclude_reference_link": {
+    "name": "sysparm_exclude_reference_link",
+    "in": "query",
+    "description": "true leaves out the API link of reference fields.",
+    "schema": {
+     "type": "boolean",
+     "default": false
+    }
+   },
+   "sysparm_limit": {
+    "name": "sysparm_limit",
+    "in": "query",
+    "description": "The most records to return, applied before ACLs are evaluated.",
+    "schema": {
+     "type": "integer",
+     "minimum": 1,
+     "default": 10000
+    }
+   },
+   "sysparm_offset": {
+    "name": "sysparm_offset",
+    "in": "query",
+    "description": "The index of the first record to return, for paging.",
+    "schema": {
+     "type": "integer",
+     "minimum": 0,
+     "default": 0
+    }
+   },
+   "sysparm_no_count": {
+    "name": "sysparm_no_count",
+    "in": "query",
+    "description": "true skips counting the matching records.",
+    "schema": {
+     "type": "boolean",
+     "default": false
+    }
+   },
+   "sysparm_suppress_pagination_header": {
+    "name": "sysparm_suppress_pagination_header",
+    "in": "query",
+    "description": "true leaves out the Link header.",
+    "schema": {
+     "type": "boolean",
+     "default": false
+    }
+   },
+   "sysparm_view": {
+    "name": "sysparm_view",
+    "in": "query",
+    "description": "Which UI view's fields to return; sysparm_fields takes precedence.",
+    "schema": {
+     "type": "string",
+     "enum": [
+      "desktop",
+      "mobile",
+      "both"
+     ]
+    }
+   }
+  },
+  "schemas": {
+   "ChangeRequest": {
+    "type": "object",
+    "description": "A change request [change_request]. Fields the user may not read are left out.",
+    "additionalProperties": false,
+    "properties": {
+     "sys_id": {
+      "$ref": "#/components/schemas/FieldValue"
+     },
+     "number": {
+      "$ref": "#/components/schemas/FieldValue"
+     },
+     "short_description": {
+      "$ref": "#/components/schemas/FieldValue"
+     },
+     "type": {
+      "$ref": "#/components/schemas/FieldValue"
+     },
+     "risk": {
+      "$ref": "#/components/schemas/FieldValue"
+     },
+     "approval": {
+      "$ref": "#/components/schemas/FieldValue"
+     },
+     "state": {
+      "$ref": "#/components/schemas/FieldValue"
+     },
+     "requested_by": {
+      "$ref": "#/components/schemas/FieldValue"
+     },
+     "assigned_to": {
+      "$ref": "#/components/schemas/FieldValue"
+     },
+     "opened_at": {
+      "$ref": "#/components/schemas/FieldValue"
+     },
+     "start_date": {
+      "$ref": "#/components/schemas/FieldValue"
+     },
+     "end_date": {
+      "$ref": "#/components/schemas/FieldValue"
+     },
+     "work_start": {
+      "$ref": "#/components/schemas/FieldValue"
+     },
+     "work_end": {
+      "$ref": "#/components/schemas/FieldValue"
+     },
+     "closed_at": {
+      "$ref": "#/components/schemas/FieldValue"
+     },
+     "close_code": {
+      "$ref": "#/components/schemas/FieldValue"
+     }
+    }
+   },
+   "Approval": {
+    "type": "object",
+    "description": "One approver's approval of a task, such as a change request [sysapproval_approver]. Fields the user may not read are left out.",
+    "additionalProperties": false,
+    "properties": {
+     "sys_id": {
+      "$ref": "#/components/schemas/FieldValue"
+     },
+     "approver": {
+      "$ref": "#/components/schemas/FieldValue"
+     },
+     "state": {
+      "$ref": "#/components/schemas/FieldValue"
+     },
+     "sysapproval": {
+      "$ref": "#/components/schemas/FieldValue"
+     },
+     "sys_created_on": {
+      "$ref": "#/components/schemas/FieldValue"
+     },
+     "sys_updated_on": {
+      "$ref": "#/components/schemas/FieldValue"
+     }
+    }
+   },
+   "Incident": {
+    "type": "object",
+    "description": "An incident [incident]. Fields the user may not read are left out.",
+    "additionalProperties": false,
+    "properties": {
+     "sys_id": {
+      "$ref": "#/components/schemas/FieldValue"
+     },
+     "number": {
+      "$ref": "#/components/schemas/FieldValue"
+     },
+     "short_description": {
+      "$ref": "#/components/schemas/FieldValue"
+     },
+     "priority": {
+      "$ref": "#/components/schemas/FieldValue"
+     },
+     "state": {
+      "$ref": "#/components/schemas/FieldValue"
+     },
+     "category": {
+      "$ref": "#/components/schemas/FieldValue"
+     },
+     "caller_id": {
+      "$ref": "#/components/schemas/FieldValue"
+     },
+     "assigned_to": {
+      "$ref": "#/components/schemas/FieldValue"
+     },
+     "assignment_group": {
+      "$ref": "#/components/schemas/FieldValue"
+     },
+     "opened_at": {
+      "$ref": "#/components/schemas/FieldValue"
+     },
+     "resolved_at": {
+      "$ref": "#/components/schemas/FieldValue"
+     },
+     "closed_at": {
+      "$ref": "#/components/schemas/FieldValue"
+     },
+     "close_code": {
+      "$ref": "#/components/schemas/FieldValue"
+     }
+    }
+   },
+   "User": {
+    "type": "object",
+    "description": "A user [sys_user]. Fields the user may not read are left out.",
+    "additionalProperties": false,
+    "properties": {
+     "sys_id": {
+      "$ref": "#/components/schemas/FieldValue"
+     },
+     "user_name": {
+      "$ref": "#/components/schemas/FieldValue"
+     },
+     "name": {
+      "$ref": "#/components/schemas/FieldValue"
+     },
+     "email": {
+      "$ref": "#/components/schemas/FieldValue"
+     },
+     "active": {
+      "$ref": "#/components/schemas/FieldValue"
+     },
+     "last_login_time": {
+      "$ref": "#/components/schemas/FieldValue"
+     },
+     "locked_out": {
+      "$ref": "#/components/schemas/FieldValue"
+     },
+     "web_service_access_only": {
+      "$ref": "#/components/schemas/FieldValue"
+     },
+     "sys_created_on": {
+      "$ref": "#/components/schemas/FieldValue"
+     }
+    }
+   },
+   "UserRole": {
+    "type": "object",
+    "description": "A role a user holds, directly or inherited [sys_user_has_role]. Fields the user may not read are left out.",
+    "additionalProperties": false,
+    "properties": {
+     "role": {
+      "$ref": "#/components/schemas/FieldValue"
+     }
+    }
+   },
+   "FieldValue": {
+    "type": "object",
+    "description": "A field with sysparm_display_value=all and sysparm_exclude_reference_link=true: the stored value (a sys_id for a reference, a choice's code, a date in UTC as YYYY-MM-DD HH:MM:SS) and the display value (the referenced record's display field, a choice's label, a date in the user's time zone). Both are strings, empty when the field is empty.",
+    "properties": {
+     "display_value": {
+      "type": "string"
+     },
+     "value": {
+      "type": "string"
+     }
+    }
+   },
+   "Error": {
+    "type": "object",
+    "properties": {
+     "error": {
+      "type": "object",
+      "properties": {
+       "message": {
+        "type": "string"
+       },
+       "detail": {
+        "type": "string",
+        "nullable": true
+       }
+      }
+     },
+     "status": {
+      "type": "string"
+     }
+    }
+   }
+  },
+  "securitySchemes": {
+   "basic": {
+    "type": "http",
+    "scheme": "basic"
+   }
+  }
+ },
+ "security": [
+  {
+   "basic": []
+  }
+ ]
+}

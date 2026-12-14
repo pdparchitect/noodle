@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+### Added
+
+- A bot can withdraw a call it is still waiting for you to approve, such as one it no longer needs; it leaves Approvals on your devices.
+
+## [0.11.1] - 2026-12-12
+
+### Fixed
+
+- Bots get a reminder to reread changed tool instructions even when the skill description stays the same.
+
+## [0.11.0] - 2026-12-10
+
+### Changed
+
+- `noodlectl import` takes the bots and groups of a `.noodleexport` from Noodle or a Hub for someone, replacing `noodlectl bot import`; `.noodlebot` bundles can no longer be imported. `noodlectl export` packs someone's bots and groups into one to move them to another server or Hub, and archives them here.
+
 ## [0.10.3] - 2026-12-05
 
 ### Fixed

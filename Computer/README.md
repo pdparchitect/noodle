@@ -146,6 +146,11 @@ its desktop. The computer's settings point you to the right app. Its Desktop,
 Documents and Downloads folders, and scripts that control other apps, ask for
 permission in that account the usual macOS way.
 
+- To use an account you already have, choose **Existing Account** and enter its
+  short name and password. It must be a standard account, logged out. Computer
+  keeps the password and never changes the account. **Remove** forgets it and
+  leaves the account and its files on this Mac. If you change the account's
+  password, enter the new one in the computer's settings.
 - **Focus Window** opens the account's front window in its own resizable window
   on your Mac. **Open All Windows** does the same for every visible window and
   tiles them. Closing one leaves the app running in the account.

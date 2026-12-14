@@ -6,16 +6,6 @@ import ProjectDescription
 let version = (try? String(contentsOfFile: "VERSION", encoding: .utf8))?
     .trimmingCharacters(in: .whitespacesAndNewlines) ?? "0.0.0"
 
-/// The page scripts go where SwiftPM puts them, in a bundle of their own inside Resources, which is
-/// where the app looks for them.
-let embedPageScripts: TargetScript = .post(script: """
-    set -euo pipefail
-    bundle="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/NoodleBrowser_NoodleBrowser.bundle"
-    rm -rf "$bundle"
-    mkdir -p "$bundle"
-    ditto "$SRCROOT/Sources/NoodleBrowser/Resources" "$bundle/Resources"
-    """, name: "Embed Page Scripts", basedOnDependencyAnalysis: false)
-
 /// The app already has outbound network access, so Sparkle's separate downloader goes. Removing it
 /// changes the framework, so it is signed again, inside out.
 let trimSparkle: TargetScript = .post(script: """
@@ -103,16 +93,14 @@ let project = Project(
             bundleId: "com.pdparchitect.noodle.browser",
             deploymentTargets: .macOS("26.0"),
             infoPlist: .file(path: "Support/Info.plist"),
-            // The page scripts are not compiled; embedPageScripts ships them.
-            sources: .sourceFilesList(globs: [
-                .glob("Sources/NoodleBrowser/**", excluding: ["Sources/NoodleBrowser/Resources/**"]),
-            ]),
+            sources: ["Sources/NoodleBrowser/**"],
             resources: ["Support/Assets.xcassets", "Support/AppSymbol.svg"],
             entitlements: .file(path: "Support/Browser.entitlements"),
-            scripts: [embedPageScripts, embedCommandLineTool, trimSparkle],
+            scripts: [embedCommandLineTool, trimSparkle],
             dependencies: [
                 .target(name: "noodle-browser"),
                 .package(product: "BrowserCore"),
+                .package(product: "BrowserEngine"),
                 .package(product: "BrowserBridge"),
                 .package(product: "BrowserExternal"),
                 .package(product: "NoodleExternalToolsUI"),
@@ -120,7 +108,6 @@ let project = Project(
                 .package(product: "NoodleLaunchChecks"),
                 .package(product: "NoodleWallpaper"),
                 .package(product: "Sparkle"),
-                .package(product: "ProductIdentity"),
             ],
             settings: .settings(
                 base: [

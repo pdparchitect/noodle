@@ -18,6 +18,12 @@ final class ComposerNameCompletion: NSObject, ObservableObject {
     private var observers: [NSObjectProtocol] = []
     private var returnKeyMonitor: Any?
     private var presentationScheduled = false
+    /// The app's own agent picture, for an app that draws agents its own way; Noodle's avatar when nil.
+    private let avatar: ((AgentRecord) -> AnyView)?
+
+    init(avatar: ((AgentRecord) -> AnyView)? = nil) {
+        self.avatar = avatar
+    }
 
     func attach(to editor: NSTextView, anchor: NSView, agents: [AgentRecord], preferredIDs: Set<UUID>, separatesPreferredAgents: Bool = false,
                 people: [String] = [], showDescriptions: Bool) {
@@ -127,7 +133,7 @@ final class ComposerNameCompletion: NSObject, ObservableObject {
             item.target = self
             item.representedObject = agent.displayName
             if showDescriptions { item.toolTip = agent.publicDescription }
-            item.image = Self.menuAvatar(for: agent)
+            item.image = menuImage(for: agent)
             #if canImport(AppKit, _version: 2775)
             if #available(macOS 27, *) {
                 item.preferredImageVisibility = .visible
@@ -176,6 +182,19 @@ final class ComposerNameCompletion: NSObject, ObservableObject {
 
     static func menuAvatar(for agent: AgentRecord) -> NSImage? {
         BotAvatar.menuImage(for: agent)
+    }
+
+    /// The picture beside an agent's name: the app's own, drawn in the app's appearance as the menu is, or Noodle's.
+    func menuImage(for agent: AgentRecord) -> NSImage? {
+        guard let avatar else { return Self.menuAvatar(for: agent) }
+        let size: CGFloat = 16
+        var image: CGImage?
+        NSApp.effectiveAppearance.performAsCurrentDrawingAppearance {
+            let renderer = ImageRenderer(content: avatar(agent).frame(width: size, height: size).environment(\.displayScale, 2))
+            renderer.scale = 2
+            image = renderer.cgImage
+        }
+        return image.map { NSImage(cgImage: $0, size: NSSize(width: size, height: size)) }
     }
 
     @objc private func selectName(_ item: NSMenuItem) {
