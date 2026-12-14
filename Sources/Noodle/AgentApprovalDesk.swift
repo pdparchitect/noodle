@@ -20,6 +20,8 @@ import Observation
     @ObservationIgnored var onPending: (AgentApproval, AgentRecord) -> Void = { _, _ in }
     /// A decided one, so its bot hears the outcome.
     @ObservationIgnored var onDecided: (AgentApproval, AgentRecord) -> Void = { _, _ in }
+    /// One its bot took back while it waited.
+    @ObservationIgnored var onWithdrawn: (AgentApproval, AgentRecord) -> Void = { _, _ in }
     /// How many wait changed, for the Dock badge.
     @ObservationIgnored var onCountChanged: () -> Void = {}
     /// A bot's changed, so the owner's devices this Mac serves list them again.
@@ -71,6 +73,9 @@ import Observation
             for approval in approvals where approval.grantedUntil != nil && approval.state.isFinished
                 && before.first(where: { $0.id == approval.id })?.state.isFinished != true {
                 onAutoApproved(approval, agent)
+            }
+            for approval in approvals where approval.state == .withdrawn && before.first(where: { $0.id == approval.id })?.state == .pending {
+                onWithdrawn(approval, agent)
             }
         }
         for approval in approvals where approval.state == .pending && announced.insert(approval.id).inserted && announce {

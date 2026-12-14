@@ -15,6 +15,7 @@ struct HubBotProfileButton: View {
     @State private var showsProfile = false
     @State private var newSessionAgent: AgentRecord?
     @State private var editing: AgentRecord?
+    @State private var confirmsDeletion = false
 
     var body: some View {
         Button { showsProfile = true } label: {
@@ -30,6 +31,12 @@ struct HubBotProfileButton: View {
         .popover(isPresented: $showsProfile, arrowEdge: .leading) { profile }
         .modifier(NewSessionConfirmation(store: host, agent: $newSessionAgent))
         .sheet(item: $editing) { HubEditBotSheet(host: host, agent: $0) }
+        .confirmationDialog("Delete Bot?", isPresented: $confirmsDeletion, titleVisibility: .visible) {
+            Button("Delete Bot", role: .destructive) { host.delete(id: agent.id) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(ConversationDeletion.message(name: agent.displayName, isDirect: true))
+        }
     }
 
     private var profile: some View {
@@ -89,10 +96,12 @@ struct HubBotProfileButton: View {
         .frame(width: 320)
     }
 
-    private enum Action: Hashable { case folder, activity, newSession, edit, suspend }
+    private enum Action: Hashable { case folder, activity, newSession, edit, suspend, unarchive, delete }
 
-    /// Edit and Suspend only for a bot the Hub runs for its owner; its owner's Mac edits one it hosts.
+    /// Edit and Suspend only for a bot the Hub runs for its owner; its owner's Mac edits one it hosts. An archived bot
+    /// offers only Unarchive and Delete, as in Noodle.
     private func actions(device: String?, owner: String?) -> [Action] {
+        if agent.archivedAt != nil { return [.unarchive, .delete] }
         var actions: [Action] = [.folder, .activity, .newSession]
         if agent.archivedAt == nil, device == nil, owner != nil { actions += [.edit, .suspend] }
         return actions
@@ -140,6 +149,25 @@ struct HubBotProfileButton: View {
             }
             .help("Edit Bot")
             .accessibilityLabel("Edit Bot")
+        case .unarchive:
+            Button {
+                host.setArchived(false, id: agent.id)
+                showsProfile = false
+            } label: {
+                actionLabel("Unarchive", systemImage: "archivebox")
+            }
+            .help("Unarchive Bot")
+            .accessibilityLabel("Unarchive Bot")
+        case .delete:
+            Button {
+                showsProfile = false
+                // Let the popover close before the confirmation is presented.
+                DispatchQueue.main.async { confirmsDeletion = true }
+            } label: {
+                actionLabel("Delete", systemImage: "trash")
+            }
+            .help("Delete Bot")
+            .accessibilityLabel("Delete Bot")
         case .suspend:
             if agent.isSuspended() {
                 Button { host.setSuspended(until: nil, id: agent.id) } label: {
@@ -373,10 +401,9 @@ struct HubGroupsSettingsView: View {
         let members = group.participantIDs.compactMap { id in agents.first { $0.id == id }?.displayName }.joined(separator: ", ")
         let archived = group.archivedAt != nil
         return HStack(spacing: 12) {
-            // Every group has the same picture, so an archived one is dimmed rather than grayed.
-            // Nothing in its profile applies to an archived group, so the picture opens none until it is brought back.
+            // Every group has the same picture, so an archived one is dimmed rather than grayed. Its profile offers
+            // only Unarchive and Delete.
             HubGroupProfileButton(host: host, group: group, owner: ownerName, members: members)
-                .disabled(archived)
                 .opacity(archived ? 0.4 : 1)
                 .accessibilityValue(archived ? "Archived" : "")
             VStack(alignment: .leading, spacing: 2) {
@@ -407,6 +434,7 @@ private struct HubGroupProfileButton: View {
     let owner: String?
     let members: String
     @State private var showsProfile = false
+    @State private var confirmsDeletion = false
 
     var body: some View {
         Button { showsProfile = true } label: {
@@ -416,6 +444,12 @@ private struct HubGroupProfileButton: View {
         .help("Show \(group.displayName)’s profile")
         .accessibilityLabel("Show profile for \(group.displayName)")
         .popover(isPresented: $showsProfile, arrowEdge: .leading) { profile }
+        .confirmationDialog("Delete Group?", isPresented: $confirmsDeletion, titleVisibility: .visible) {
+            Button("Delete Group", role: .destructive) { host.delete(id: group.id) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(ConversationDeletion.message(name: group.displayName, isDirect: false))
+        }
     }
 
     private var profile: some View {
@@ -444,24 +478,44 @@ private struct HubGroupProfileButton: View {
             }
             .multilineTextAlignment(.center)
             .textSelection(.enabled)
-            Button {
-                NSWorkspace.shared.activateFileViewerSelecting([host.repository.conversationDirectory(id: group.id)])
-                showsProfile = false
-            } label: {
-                VStack(spacing: 6) {
-                    Image(systemName: "folder").font(.system(size: 18)).frame(height: 20)
-                    Text("Folder").font(.caption)
+            // An archived group offers only Unarchive and Delete, as in Noodle.
+            if group.archivedAt != nil {
+                HStack(spacing: 8) {
+                    action("Unarchive", systemImage: "archivebox", help: "Unarchive Group") {
+                        host.setArchived(false, id: group.id)
+                        showsProfile = false
+                    }
+                    Divider().frame(height: 32).accessibilityHidden(true)
+                    action("Delete", systemImage: "trash", help: "Delete Group") {
+                        showsProfile = false
+                        // Let the popover close before the confirmation is presented.
+                        DispatchQueue.main.async { confirmsDeletion = true }
+                    }
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 6)
-                .contentShape(Rectangle())
+            } else {
+                action("Folder", systemImage: "folder", help: "Show Folder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([host.repository.conversationDirectory(id: group.id)])
+                    showsProfile = false
+                }
             }
-            .buttonStyle(.plain)
-            .help("Show Folder")
-            .accessibilityLabel("Show Folder")
         }
         .padding(20)
         .frame(width: 320)
+    }
+
+    private func action(_ title: String, systemImage: String, help: String, perform: @escaping () -> Void) -> some View {
+        Button(action: perform) {
+            VStack(spacing: 6) {
+                Image(systemName: systemImage).font(.system(size: 18)).frame(height: 20)
+                Text(title).font(.caption)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 6)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .accessibilityLabel(help)
     }
 }
 

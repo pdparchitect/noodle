@@ -253,6 +253,28 @@ final class AgentApprovalTests: XCTestCase {
         XCTAssertEqual(listed.first?.state, .pending)
     }
 
+    /// A bot can take back a call still waiting, such as one it no longer needs; the person can then no longer run it,
+    /// and one they already decided stays as it is.
+    func testTheBotWithdrawsAWaitingCallButNotADecidedOne() async throws {
+        _ = try await call("suspend", #"{"user":"a@kestrel.example","\#(AgentApproval.reasonParameter)":"r"}"#)
+        _ = try await call("suspend", #"{"user":"b@kestrel.example","\#(AgentApproval.reasonParameter)":"r"}"#)
+        let held = try repository.currentApprovals(agentID: agent.id)
+        _ = try await decide(held[1].id, approve: false)
+        let command = repository.directory(for: agent).appendingPathComponent(".agents/skills/messenger/messenger").path
+        let result = MessengerCLI.runDirect(arguments: [command, "--withdraw-approval", held[0].id.uuidString])
+        XCTAssertEqual(result.exitCode, 0, result.standardError)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let withdrawn = try decoder.decode(AgentApproval.self, from: Data(result.standardOutput.utf8))
+        XCTAssertEqual(withdrawn.state, .withdrawn)
+        XCTAssertNil(withdrawn.decidedBy)
+        await XCTAssertThrowsErrorAsync(try await self.decide(held[0].id, approve: true))
+        XCTAssertEqual(server.callCount, 0)
+        let refused = MessengerCLI.runDirect(arguments: [command, "--withdraw-approval", held[1].id.uuidString])
+        XCTAssertNotEqual(refused.exitCode, 0)
+        XCTAssertEqual(try repository.currentApprovals(agentID: agent.id).map(\.state), [.withdrawn, .declined])
+    }
+
     // MARK: Approved for a while
 
     private let grants = AgentApprovalGrants()

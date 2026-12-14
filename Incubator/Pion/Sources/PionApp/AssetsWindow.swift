@@ -42,6 +42,7 @@ struct AssetsView: View {
     @AppStorage("assetsSeenWithin") private var seenWithin = 0
     @State private var search = ""
     @State private var selection: String?
+    @State private var asking: [CaseQuestion] = []
 
     private var board: AssetBoard {
         AssetBoard(kinds: kinds, scope: scope, minimumSeverity: Investigation.Severity(rawValue: minimumSeverity),
@@ -54,8 +55,6 @@ struct AssetsView: View {
         let shown = board.shown(assets, now: Date())
         VStack(spacing: 0) {
             summary(AssetBoard.summary(of: assets, now: Date()))
-                .padding([.horizontal, .top], 20)
-                .padding(.bottom, 12)
             Divider()
             HStack(spacing: 0) {
                 list(shown, board: board)
@@ -69,31 +68,19 @@ struct AssetsView: View {
         .frame(minWidth: 900, minHeight: 560)
         .navigationSubtitle(shown.count == 1 ? "1 asset" : "\(shown.count) assets")
         .searchable(text: $search, placement: .toolbar, prompt: "Search")
-        .toolbar { toolbar() }
+        .toolbar { toolbar(selected: shown.first { $0.id == selection }) }
+        .sheet(isPresented: Binding(get: { !asking.isEmpty }, set: { if !$0 { asking = [] } })) {
+            MessageSheet(model: model, asking: asking)
+        }
     }
 
     private func summary(_ summary: AssetBoard.Summary) -> some View {
-        HStack(spacing: 0) {
-            stat("Assets", summary.assets)
-            Divider().frame(height: 36)
-            stat("In Open Investigations", summary.inOpenInvestigations)
-            Divider().frame(height: 36)
-            stat("High or Critical", summary.highOrCritical)
-            Divider().frame(height: 36)
-            stat("Seen This Week", summary.seenThisWeek)
-        }
-        .padding(.vertical, 12)
-        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 12))
-    }
-
-    private func stat(_ title: String, _ value: Int) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(.subheadline).foregroundStyle(.secondary)
-            Text(value, format: .number).font(.title2.weight(.semibold)).monospacedDigit()
-                .lineLimit(1).minimumScaleFactor(0.6)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 16)
+        SummaryBar(counts: [
+            ("Assets", summary.assets),
+            ("In Open Investigations", summary.inOpenInvestigations),
+            ("High or Critical", summary.highOrCritical),
+            ("Seen This Week", summary.seenThisWeek)
+        ])
     }
 
     @ViewBuilder
@@ -103,11 +90,9 @@ struct AssetsView: View {
                 if !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     ContentUnavailableView.search(text: search)
                 } else if model.assets.isEmpty {
-                    ContentUnavailableView("No Assets", systemImage: "desktopcomputer",
-                                           description: Text("Hosts, identities and services appear here as agents record them in Investigations."))
+                    ContentUnavailableView("No Assets", systemImage: "desktopcomputer")
                 } else {
-                    ContentUnavailableView("No Matching Assets", systemImage: "line.3.horizontal.decrease.circle",
-                                           description: Text("Change the filters in the toolbar to see more."))
+                    ContentUnavailableView("No Matching Assets", systemImage: "line.3.horizontal.decrease.circle")
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -147,7 +132,13 @@ struct AssetsView: View {
     }
 
     @ToolbarContentBuilder
-    private func toolbar() -> some ToolbarContent {
+    private func toolbar(selected: Asset?) -> some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            let questions = selected?.questions ?? []
+            Button("Ask…", systemImage: "questionmark.bubble") { asking = questions }
+                .disabled(questions.isEmpty)
+                .help("Ask the agent who recorded something about this asset")
+        }
         ToolbarItem(placement: .primaryAction) {
             Picker("Kind", selection: $kinds) {
                 Text(AssetBoard.Kinds.assets.title).tag(AssetBoard.Kinds.assets)
@@ -170,17 +161,7 @@ struct AssetsView: View {
             .padding(.horizontal, 6)
             .help("Investigations")
         }
-        ToolbarItem(placement: .primaryAction) {
-            Picker("Severity", selection: $minimumSeverity) {
-                Text("Any Severity").tag("")
-                Divider()
-                ForEach([Investigation.Severity.medium, .high]) { Text("\($0.title) or Above").tag($0.rawValue) }
-                Text(Investigation.Severity.critical.title).tag(Investigation.Severity.critical.rawValue)
-            }
-            .pickerStyle(.menu)
-            .padding(.horizontal, 6)
-            .help("Severity")
-        }
+        MinimumSeverityPicker(title: "Severity", selection: $minimumSeverity)
         ToolbarItem(placement: .primaryAction) {
             Picker("Seen", selection: $seenWithin) {
                 Text("Any Time").tag(0)
@@ -199,6 +180,25 @@ struct AssetsView: View {
             .pickerStyle(.menu)
             .padding(.horizontal, 6)
             .help("Sort By")
+        }
+    }
+}
+
+struct MinimumSeverityPicker: ToolbarContent {
+    let title: String
+    @Binding var selection: String
+
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            Picker(title, selection: $selection) {
+                Text("Any \(title)").tag("")
+                Divider()
+                ForEach([Investigation.Severity.medium, .high]) { Text("\($0.title) or Above").tag($0.rawValue) }
+                Text(Investigation.Severity.critical.title).tag(Investigation.Severity.critical.rawValue)
+            }
+            .pickerStyle(.menu)
+            .padding(.horizontal, 6)
+            .help(title)
         }
     }
 }
@@ -284,6 +284,12 @@ private struct AssetDetail: View {
             GridRow {
                 label("Kind")
                 Text(asset.kind.title)
+            }
+            if !asset.identifiers.isEmpty {
+                GridRow {
+                    label(asset.identifiers.count == 1 ? "Identifier" : "Identifiers")
+                    Text(asset.identifiers.joined(separator: "\n")).font(.body.monospaced()).textSelection(.enabled)
+                }
             }
             GridRow {
                 label("Investigations")

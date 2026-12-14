@@ -31,7 +31,9 @@ public enum ClaudeLaunch {
         // The skills and plugins enabled on claude.ai are for the person's own sessions; a bot uses Noodle's, and
         // those include browser and computer skills for tools a bot does not have. Given here, the switches stop the
         // sync for this run only, so an unrestricted bot leaves the person's own synced copies where they are.
-        var settings: [String: Any] = ["disableClaudeAiConnectors": !appsEnabled, "syncClaudeAiSkills": false, "syncClaudeAiPlugins": false]
+        // A bot's commits and pull requests carry no Claude attribution: no Co-Authored-By, PR text or session link.
+        var settings: [String: Any] = ["disableClaudeAiConnectors": !appsEnabled, "syncClaudeAiSkills": false, "syncClaudeAiPlugins": false,
+                                       "attribution": false]
         if restricted { settings["sandbox"] = ["enabled": false] }
         arguments += ["--settings", String(decoding: try JSONSerialization.data(withJSONObject: settings, options: [.sortedKeys]), as: UTF8.self)]
         return arguments

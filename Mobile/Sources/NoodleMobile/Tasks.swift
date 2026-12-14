@@ -48,7 +48,8 @@ struct TaskListRow: View {
         HStack(spacing: 10) {
             AgentAvatar(face: BotFace(entry.bot), size: 32)
             VStack(alignment: .leading, spacing: 2) {
-                Text(entry.task.title)
+                // A bot may write Markdown; it shows here as plain text.
+                Text(MarkdownPlainText.convert(entry.task.title))
                     .lineLimit(1)
                 Text("\(entry.bot.draft.name) · \(entry.stateLine)")
                     .font(.caption)
@@ -82,7 +83,7 @@ struct TaskFeedbackSheet: View {
                 Section {
                     Label(entry.stateLine, systemImage: entry.symbol)
                         .foregroundStyle(entry.task.waitingOn == .you ? .primary : .secondary)
-                    if let note = entry.task.note { Text(note).foregroundStyle(.secondary) }
+                    if let note = entry.task.note { Text(MarkdownPlainText.convert(note, lines: true)).foregroundStyle(.secondary) }
                 } header: {
                     Text(entry.bot.draft.name)
                 }

@@ -1064,8 +1064,8 @@ struct GroupsSettingsView: View {
     var body: some View {
         GroupsSettingsList(
             groups: store.conversations.filter { $0.kind == .group }, members: "bots",
-            // Nothing in its profile applies to an archived group, so the picture opens none until it is brought back.
-            picture: { AnyView(GroupProfileButton(group: $0).disabled($0.archivedAt != nil)) },
+            // Grayed as an archived bot is; its profile offers only Unarchive and Delete.
+            picture: { AnyView(GroupProfileButton(group: $0).grayscale($0.archivedAt != nil ? 1 : 0)) },
             subtitle: { group in
                 let members = store.participants(for: group).map(\.displayName).joined(separator: ", ")
                 return [store.hubMirror(forConversation: group.id)?.pairing.hub?.name, members.isEmpty ? nil : members]

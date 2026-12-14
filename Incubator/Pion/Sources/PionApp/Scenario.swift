@@ -113,9 +113,28 @@ struct PionScenario: Decodable {
         var entities: [Entity]?
         var evidence: [Evidence]?
         var findings: [Finding]?
+        var links: [Link]?
+        var marks: [Mark]?
     }
 
-    struct Entity: Decodable { let kind: CaseRecord.Entity.Kind; let name: String; var detail: String?; var at: String?; var by: String? }
+    /// An entry point or target mark on an entity of the case, by its name.
+    struct Mark: Decodable {
+        var access: CaseRecord.Access?
+        let entity: String; var entry: Bool?; var exposure: CaseRecord.Mark.Exposure?; var target: CaseRecord.Mark.Target?; let why: String
+        var at: String?; var by: String?
+    }
+
+    /// A link between two entities of the case, by their names, with the controls recorded on it.
+    struct Link: Decodable {
+        var requires: CaseRecord.Access?; var grants: CaseRecord.Access?
+        var confidence: CaseRecord.Link.Confidence?; var likelihood: CaseRecord.Link.Likelihood?; var assumptions: String?
+        let from: String; let to: String; var how: String?; var evidence: [String]?; var controls: [Control]?; var at: String?; var by: String?
+    }
+    struct Control: Decodable { let control: String; let evidence: [String]; var at: String?; var by: String? }
+
+    struct Entity: Decodable {
+        let kind: CaseRecord.Entity.Kind; let name: String; var detail: String?; var identifiers: [String]?; var at: String?; var by: String?
+    }
     struct Evidence: Decodable { let source: String; let method: String; let result: String; var at: String?; var by: String? }
     struct Finding: Decodable {
         let claim: String; let evidence: [String]; let confidence: CaseRecord.Finding.Confidence
@@ -125,6 +144,9 @@ struct PionScenario: Decodable {
         var window: Window?
         var select: String?
         var inspector: String?
+        /// Opens the selected Investigation's threats, or closes them with false. Selecting another conversation closes
+        /// them, so open them in a step after the one that selects.
+        var threats: Bool?
         /// edit, new-investigation, new-group, new-agent, or none to dismiss.
         var sheet: String?
         /// A window to open over the main one, such as assets or tasks; the shots after it show that window.
@@ -468,6 +490,8 @@ struct PionScenario: Decodable {
                 let opened = try ScenarioTime.date(record.opened, clock: clock)
                 for item in record.case?.entities ?? [] { try add(item, to: id, clock: clock, fallback: opened) }
                 for item in record.case?.evidence ?? [] { try add(item, to: id, clock: clock, fallback: opened) }
+                for item in record.case?.links ?? [] { try add(item, to: id, clock: clock, fallback: opened) }
+                for item in record.case?.marks ?? [] { try add(item, to: id, clock: clock, fallback: opened) }
                 for item in record.case?.findings ?? [] { try add(item, to: id, clock: clock, fallback: opened) }
                 if let status = record.status, status != .open {
                     let at = clock.addingTimeInterval(-60)
@@ -529,7 +553,8 @@ struct PionScenario: Decodable {
     private func add(_ entity: PionScenario.Entity, to id: UUID, clock: Date, fallback: Date) throws {
         let at = try time(entity.at, clock: clock, fallback: fallback), actor = by(entity.by, id)
         _ = try model.store.updateCase(id, by: actor, now: at) { record, _ in
-            let item = record.record(entity: entity.kind, name: entity.name, detail: entity.detail, by: actor, at: at)
+            let item = record.record(entity: entity.kind, name: entity.name, detail: entity.detail, identifiers: entity.identifiers ?? [],
+                                     by: actor, at: at)
             return ((), "entity", "\(item.id) \(entity.kind.rawValue) \(entity.name)")
         }
     }
@@ -548,6 +573,41 @@ struct PionScenario: Decodable {
             let item = try record.record(finding: finding.claim, evidence: finding.evidence, confidence: finding.confidence,
                                          entities: finding.entities ?? [], by: actor, at: at)
             return ((), "finding", "\(item.id) \(finding.confidence.rawValue): \(finding.claim)")
+        }
+    }
+
+    private func add(_ link: PionScenario.Link, to id: UUID, clock: Date, fallback: Date) throws {
+        let at = try time(link.at, clock: clock, fallback: fallback), actor = by(link.by, id)
+        let recorded = try model.store.updateCase(id, by: actor, now: at) { record, _ in
+            func entity(_ name: String) throws -> String {
+                guard let entity = record.activeEntities.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else {
+                    throw CaseError("scenario.json: a link names \(name), which the case has no entity for")
+                }
+                return entity.id
+            }
+            let item = try record.record(link: entity(link.from), to: entity(link.to), how: link.how ?? "", evidence: link.evidence ?? [],
+                                         confidence: link.confidence, likelihood: link.likelihood, assumptions: link.assumptions ?? "", requires: link.requires, grants: link.grants,
+                                         by: actor, at: at)
+            return (item, "link", "\(item.id) \(item.from) → \(item.to): \(item.how)")
+        }
+        for control in link.controls ?? [] {
+            let at = try time(control.at, clock: clock, fallback: at), actor = by(control.by, id)
+            _ = try model.store.updateCase(id, by: actor, now: at) { record, _ in
+                let item = try record.record(control: control.control, on: recorded.id, evidence: control.evidence, by: actor, at: at)
+                return ((), "control", "\(item.id) on \(recorded.id), with the champion's approval: \(control.control)")
+            }
+        }
+    }
+
+    private func add(_ mark: PionScenario.Mark, to id: UUID, clock: Date, fallback: Date) throws {
+        let at = try time(mark.at, clock: clock, fallback: fallback), actor = by(mark.by, id)
+        _ = try model.store.updateCase(id, by: actor, now: at) { record, _ in
+            guard let entity = record.activeEntities.first(where: { $0.name.caseInsensitiveCompare(mark.entity) == .orderedSame }) else {
+                throw CaseError("scenario.json: a mark names \(mark.entity), which the case has no entity for")
+            }
+            let item = try record.record(mark: entity.id, entryPoint: mark.entry, exposure: mark.exposure, target: mark.target, why: mark.why, access: mark.access,
+                                         by: actor, at: at)
+            return ((), "mark", "\(item.id) \(item.entity): \(CaseToolProvider.describe(item)). \(item.why)")
         }
     }
 
@@ -699,6 +759,7 @@ struct PionScenario: Decodable {
             opened = id
             Self.openWindow?(id)
         }
+        if let threats = present.threats { window?.showsThreats = threats }
         if let inspector = present.inspector {
             window?.showsInspector = inspector != "hidden"
             window?.inspectorTab = inspector == "audit" ? .audit : .caseRecord
