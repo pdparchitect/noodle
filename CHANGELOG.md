@@ -9,6 +9,7 @@ All notable changes to Noodle are documented here, following
 ### Added
 
 - A bot can withdraw a call it is still waiting for you to approve, such as one it no longer needs; it leaves Approvals and its notification goes away.
+- Noodle writes to the Mac's log when you widen or narrow a bot's access, share a folder with it or take one back, approve or decline its calls, or approve a tool's calls for a while, and when that ends. Read them with `log stream --predicate 'subsystem == "com.pdparchitect.noodle" AND category == "access"'`; folder paths show as `<private>`, and what a call would send is never written.
 - Suspend every bot in a group at once: right-click the group in the sidebar and choose Suspend All Bots in Group, then how long. Each bot also pauses in its direct chat and other groups, and the group stays. Once they are all suspended, Unsuspend All Bots in Group lets them continue.
 - Opening a task from the Tasks window or the sidebar shows the message it’s about, such as the request it came from or the question it waits on, highlighted for a moment. Bots point a task to that message with `--message` when they add or update it.
 
