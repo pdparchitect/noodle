@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-14
+
 ### Added
 
 - An agent can withdraw a call it is still waiting for you to approve, such as one it no longer needs; it leaves Approvals, and the Investigation's audit log says it withdrew it.

@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+## [0.23.2] - 2026-12-14
+
+### Changed
+
+- Noodle Browser's engine is now a library that Pion also runs its own browsers on. Noodle Browser works as before.
+
+### Fixed
+
+- The preview in the background sheet redraws in the new appearance when the Mac switches between light and dark while the sheet is open.
+
 ## [0.23.1] - 2026-12-05
 
 ### Fixed

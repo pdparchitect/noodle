@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.34.9] - 2026-12-14
+
+### Fixed
+
+- The preview in the background sheet redraws in the new appearance when the Mac switches between light and dark while the sheet is open.
+
 ## [0.34.8] - 2026-12-05
 
 ### Fixed

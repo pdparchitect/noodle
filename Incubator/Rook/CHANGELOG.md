@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.14.2] - 2026-12-14
+
 ### Changed
 
 - Tables in messages look as they do in Noodle, with a line between rows and long cells wrapping to three lines.

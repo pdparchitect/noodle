@@ -2,9 +2,13 @@
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-14
+
 ### Added
 
 - A bot can withdraw a call it is still waiting for you to approve, such as one it no longer needs; it leaves Approvals on your devices.
+- Paired devices receive each task’s priority and creation time, and the message the task is about, so opening the task shows it. Devices that haven’t been updated still list tasks as before.
+- A bot’s owner can watch its activity as it happens, from Noodle on their Mac, Noodle Mobile or Noodle Terminal. People the bot is shared with can’t.
 
 ## [0.11.1] - 2026-12-12
 
