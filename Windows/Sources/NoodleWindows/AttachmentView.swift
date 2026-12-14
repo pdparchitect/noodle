@@ -47,8 +47,9 @@ import WinUI
           </StackPanel>
         </Button>
         """) as! Button
-        chip.click.addHandler { [weak chip] _, _ in
-            guard let chip else { return }
+        // The chip from the event: a weak reference to its Swift wrapper is gone once this returns.
+        chip.click.addHandler { sender, _ in
+            guard let chip = sender as? Button else { return }
             chip.isEnabled = false
             Task { @MainActor in
                 defer { chip.isEnabled = true }

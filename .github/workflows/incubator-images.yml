@@ -124,6 +124,13 @@ jobs:
       - name: Verify desktop startup and extension hooks
         if: ${{ !cancelled() && steps.build.outcome == 'success' && inputs.product == 'rook' }}
         run: docker run --rm -i --user root --network none --entrypoint /bin/bash "$IMAGE_PREFIX-desktop-image:check" < Computer/Images/tests/startup.sh
+      - name: Verify Pion's interactive welcome in both images
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && inputs.product == 'pion' }}
+        env:
+          WELCOME_MARK: P I O N
+          WELCOME_ART: '   (___________)'
+          WELCOME_TAGLINE: AI-assisted cyber defence.
+        run: python3 Computer/Images/tests/welcome.py docker "$IMAGE_PREFIX-shell-image:check" "$IMAGE_PREFIX-desktop-image:check"
       - name: Verify Rook's interactive welcome in both images
         if: ${{ !cancelled() && steps.build.outcome == 'success' && inputs.product == 'rook' }}
         env:

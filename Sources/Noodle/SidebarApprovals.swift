@@ -12,19 +12,22 @@ import SwiftUI
 }
 
 /// The sidebar's Approvals section: every call a bot is waiting on the person to approve. It cannot be hidden or
-/// collapsed, as a held call waits until someone decides it, and it shows only while one waits.
+/// collapsed, as a held call waits until someone decides it, and it shows only while one waits. One bot's calls to one
+/// tool sit together, and past the first few the rest fold under Show More.
 struct SidebarApprovals: View {
     let store: any AgentApprovalHost
     let agents: [AgentRecord]
     /// In a list, a section; in the icon grid, plain rows under a title.
     let inList: Bool
+    @State private var showsAll = false
+    private static let shown = 5
 
     var body: some View {
-        let pending = store.approvals.pending(agents)
-        if !pending.isEmpty {
+        let groups = store.approvals.groups(agents)
+        if !groups.isEmpty {
             if inList {
                 Section {
-                    rows(pending)
+                    rows(groups)
                 } header: {
                     Text("Approvals")
                 }
@@ -35,15 +38,24 @@ struct SidebarApprovals: View {
                         .foregroundStyle(.secondary)
                         .padding(.top, 10)
                         .padding(.bottom, 4)
-                    rows(pending)
+                    rows(groups)
                 }
             }
         }
     }
 
-    private func rows(_ pending: [(agent: AgentRecord, approval: AgentApproval)]) -> some View {
-        ForEach(pending, id: \.approval.id) { entry in
-            ApprovalRow(store: store, agent: entry.agent, approval: entry.approval)
+    @ViewBuilder
+    private func rows(_ groups: [AgentApprovalGroup]) -> some View {
+        let all = groups.flatMap { group in group.approvals.map { (agent: group.agent, approval: $0) } }
+        let entries = groups.flatMap { group in group.approvals.map { (group: group, approval: $0) } }
+        ForEach(showsAll ? entries : Array(entries.prefix(Self.shown)), id: \.approval.id) { entry in
+            ApprovalRow(store: store, group: entry.group, approval: entry.approval, all: all)
+                .selectionDisabled()
+                .listRowInsets(EdgeInsets(top: 2, leading: 14, bottom: 2, trailing: 10))
+        }
+        if entries.count > Self.shown {
+            Button(showsAll ? "Show Less" : "Show \(entries.count - Self.shown) More") { showsAll.toggle() }
+                .buttonStyle(.accentLink)
                 .selectionDisabled()
                 .listRowInsets(EdgeInsets(top: 2, leading: 14, bottom: 2, trailing: 10))
         }
@@ -52,9 +64,14 @@ struct SidebarApprovals: View {
 
 private struct ApprovalRow: View {
     let store: any AgentApprovalHost
-    let agent: AgentRecord
+    /// The bot's calls to this tool that wait, this one among them.
+    let group: AgentApprovalGroup
     let approval: AgentApproval
+    /// Every call that waits.
+    let all: [(agent: AgentRecord, approval: AgentApproval)]
     @State private var isPresented = false
+
+    private var agent: AgentRecord { group.agent }
 
     var body: some View {
         HStack(spacing: 8) {
@@ -69,14 +86,11 @@ private struct ApprovalRow: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 4)
-            Text(SidebarTimestamp.text(for: approval.createdAt))
-                .font(.caption)
-                .foregroundStyle(.secondary)
         }
         .padding(.vertical, 2)
         .contentShape(Rectangle())
         .onTapGesture { isPresented = true }
-        .help(approval.reason)
+        .help("\(MarkdownPlainText.convert(approval.reason, lines: true)) (\(SidebarTimestamp.text(for: approval.createdAt)))")
         .accessibilityAddTraits(.isButton)
         .contextMenu {
             Button("Approve") { store.approvals.decide(approval, of: agent, approve: true) }
@@ -85,7 +99,72 @@ private struct ApprovalRow: View {
             Button("Open Conversation") { store.openConversation(for: approval, of: agent.id) }
         }
         .popover(isPresented: $isPresented, arrowEdge: .trailing) {
-            ApprovalPopover(store: store, agent: agent, approval: approval) { isPresented = false }
+            ApprovalPopover(store: store, group: group, approval: approval, all: all) { isPresented = false }
+        }
+    }
+}
+
+/// The popover's ⋯ menu, for deciding more than this call: the bot's calls to this tool, every waiting call, or the
+/// bot's calls to this tool for a while, and stopping that again. `done` closes the popover once something is chosen.
+/// It shows only when it has something to offer.
+private struct ApprovalMoreMenu: View {
+    let desk: AgentApprovalDesk
+    let group: AgentApprovalGroup
+    let all: [(agent: AgentRecord, approval: AgentApproval)]
+    let done: () -> Void
+
+    var body: some View {
+        // A Hub's bot with only this call waiting has nothing more to decide here.
+        if group.approvals.count > 1 || all.count > 1 || desk.canGrant(group.agent.id) {
+            // Each minute, so a running grant's time left stays current.
+            TimelineView(.everyMinute) { context in
+                Menu {
+                    items(now: context.date)
+                } label: {
+                    // A text label keeps the button as tall as Decline and Approve; a symbol makes it shorter.
+                    Text("⋯")
+                }
+                .menuStyle(.button)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("Decide several calls")
+            }
+        }
+    }
+
+    @ViewBuilder private func items(now: Date) -> some View {
+        let ofGroup = group.approvals.map { (agent: group.agent, approval: $0) }
+        if group.approvals.count > 1 {
+            Section {
+                Button("Approve All \(group.approvals.count) from \(ApprovalText.scope(group))") { desk.decideAll(ofGroup, approve: true); done() }
+            }
+        }
+        if desk.canGrant(group.agent.id) {
+            Section {
+                if let grant = desk.grant(of: group.agent.id, provider: group.provider, tool: group.tool) {
+                    let left = max(1, Int((grant.until.timeIntervalSince(now) / 60).rounded(.up)))
+                    Button("Stop Auto-Approving \(ApprovalText.scope(group)) (\(left) min left)") { desk.revoke(grant); done() }
+                } else {
+                    ForEach(AgentApprovalGrantLength.allCases, id: \.self) { length in
+                        Button(ApprovalText.title(length)) { desk.startAllowing(group, for: length); done() }
+                    }
+                }
+            }
+        }
+        if all.count > 1 {
+            Section {
+                Button("Approve All \(all.count)") { desk.decideAll(all, approve: true); done() }
+            }
+        }
+        if group.approvals.count > 1 {
+            Section {
+                Button("Decline All \(group.approvals.count) from \(ApprovalText.scope(group))") { desk.decideAll(ofGroup, approve: false); done() }
+            }
+        }
+        if all.count > 1 {
+            Section {
+                Button("Decline All \(all.count)") { desk.decideAll(all, approve: false); done() }
+            }
         }
     }
 }
@@ -93,9 +172,14 @@ private struct ApprovalRow: View {
 /// One held call in full: exactly what will run, from the call itself, and the bot's reason, marked as its own words.
 struct ApprovalPopover: View {
     let store: any AgentApprovalHost
-    let agent: AgentRecord
+    /// The bot's calls to this tool that wait, this one among them.
+    let group: AgentApprovalGroup
     let approval: AgentApproval
+    /// Every call that waits.
+    let all: [(agent: AgentRecord, approval: AgentApproval)]
     let dismiss: () -> Void
+
+    private var agent: AgentRecord { group.agent }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -114,7 +198,7 @@ struct ApprovalPopover: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 10) {
                         if !approval.toolDescription.isEmpty {
-                            Text(approval.toolDescription)
+                            Text(MarkdownPlainText.convert(approval.toolDescription, lines: true))
                                 .font(.callout)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(3)
@@ -138,7 +222,7 @@ struct ApprovalPopover: View {
                             Text("\(agent.displayName) says")
                                 .font(.callout)
                                 .foregroundStyle(.secondary)
-                            Text(approval.reason)
+                            Text(MarkdownPlainText.convert(approval.reason, lines: true))
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
@@ -152,7 +236,9 @@ struct ApprovalPopover: View {
                     dismiss()
                 }
                 .buttonStyle(.accentLink)
+                .fixedSize()
                 Spacer()
+                ApprovalMoreMenu(desk: store.approvals, group: group, all: all, done: dismiss)
                 Button("Decline") {
                     store.approvals.decide(approval, of: agent, approve: false)
                     dismiss()
@@ -224,10 +310,23 @@ private struct ApprovalValue: View {
 }
 
 enum ApprovalText {
-    /// The first value the call is given, such as who, on one line: what the row shows after the tool.
+    /// The bot and tool a grant or a group's decision covers, as the menus name them.
+    static func scope(_ group: AgentApprovalGroup) -> String { "\(group.agent.displayName) · \(group.tool)" }
+
+    static func title(_ length: AgentApprovalGrantLength) -> String {
+        switch length {
+        case .quarterHour: "Approve for 15 Minutes"
+        case .hour: "Approve for 1 Hour"
+        case .fourHours: "Approve for 4 Hours"
+        case .restOfToday: "Approve for Rest of Today"
+        }
+    }
+
+    /// The first value the call is given, such as who, as plain text on one line: what the row shows after the tool.
+    /// A bot may write Markdown; the popover shows each value as it will be sent.
     static func argument(_ approval: AgentApproval) -> String? {
-        guard let first = approval.inputLines.first?.value.components(separatedBy: "\n").first?
-            .trimmingCharacters(in: .whitespaces), !first.isEmpty else { return nil }
-        return first
+        guard let first = approval.inputLines.first else { return nil }
+        let text = MarkdownPlainText.convert(first.value)
+        return text.isEmpty ? nil : text
     }
 }

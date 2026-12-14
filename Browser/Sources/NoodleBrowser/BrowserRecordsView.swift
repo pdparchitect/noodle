@@ -1,5 +1,6 @@
 import BrowserBridge
 import BrowserCore
+import BrowserEngine
 import SwiftUI
 
 enum BrowserRecordsKind: String, Identifiable { case history = "History", bookmarks = "Bookmarks", downloads = "Downloads"; var id: String { rawValue } }

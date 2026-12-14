@@ -101,8 +101,8 @@ struct SSHKindBehavior: ComputerKindBehavior {
         }
     }
 
-    func deletion(of name: String) -> (title: String, action: String, message: String) {
-        ("Delete \(name)?", "Delete", "Its key or password is removed from this Mac. Nothing changes on the server.")
+    func deletion(of computer: Computer) -> (title: String, action: String, message: String) {
+        ("Delete \(computer.name)?", "Delete", "Its key or password is removed from this Mac. Nothing changes on the server.")
     }
 
     func idleMessage(for computer: Computer, phase: ComputerPhase) -> String {

@@ -20,6 +20,96 @@ for your approval.
    team. Or just tell an agent what you have seen: when it finds something worth
    a record, it opens the Investigation itself and leads it.
 
+## Threat model
+
+**Window → Threats** shows how an entry point could reach a target. Each row
+counts one pair of entry and target access levels, even when several routes
+connect them. Select a row to see the route, its evidence and the
+Investigations behind it. Agents match assets
+across Investigations by name and kind or by a shared identifier, such as an
+account ID or hostname. Services can share an IP address behind a load
+balancer or CDN. Pion displays the address on each asset and keeps the
+services separate unless they also match by name and kind or another identifier.
+
+You can ask any agent to check the combined Assets and Threats views, even
+from the Team chat. For example, ask “Which records did Pion group under
+this hostname?” or “Which open threats involve this service?”
+
+All agents can see asset names, identifiers, Investigation references, routes
+and ratings across open and closed Investigations. These summaries are
+read-only. An agent needs to belong to an Investigation to read its messages,
+findings and supporting evidence or to change its case record.
+
+Hover over the bars in Threats to see **risk**. Open threats show one neutral
+bar for Low, two for Medium, three orange bars for High and four red bars
+for Critical. In Assets and Investigations, the bars show **severity**.
+
+The target shows **impact**, the harm that someone
+could cause with the access shown. A route through a service can continue
+only when the access granted matches the next step’s requirement exactly.
+For example, ordinary use of a service cannot satisfy a step that requires
+administration. Pion distinguishes connecting, ordinary use, reading,
+writing, running code and administration.
+
+Tell the team which data and operations each kind of access affects.
+Keep a sanitised export separate from the live database when the consequences
+differ. Team members can propose impact ratings. The latest lead decision
+for each kind of access applies across Investigations.
+
+**Likelihood** depends on what someone needs to get started and how feasible
+each step is. Open access starts at Very likely, credentials at Likely,
+credentials with a second factor at Possible and an existing foothold at
+Unlikely. The least likely step can lower that starting level. Pion shows
+the most likely open route, preferring stronger evidence and then fewer steps
+when likelihood is equal. A better supported alternative appears in the details.
+
+| Likelihood | Low impact | Medium impact | High impact | Critical impact |
+| --- | --- | --- | --- | --- |
+| Very likely | Medium | High | Critical | Critical |
+| Likely | Medium | Medium | High | Critical |
+| Possible | Low | Medium | High | High |
+| Unlikely | Low | Low | Medium | Medium |
+
+**Confidence** tells you how well the evidence supports the route. A solid
+line means direct evidence verifies the step. A dashed line means agents
+inferred it from indirect evidence. A dotted line means an assumption remains.
+The least certain step sets the confidence for the route. **Needs Verification**
+counts open threats with an inferred or assumed step or an incomplete review.
+Older routes with missing ratings or access details show **Needs review**.
+Missing likelihood defaults to Possible. Older steps without access details
+can connect only to other steps and marks without those details. During
+review a route can disappear while the team updates the remaining steps.
+Only a recorded control can show a route as blocked.
+
+Click **Access needs review** to ask the team about missing details. The
+message includes the record IDs for the selected Investigation. You can edit
+or replace it before clicking **Send**. If more than one Investigation needs
+review, switch between them to edit separate drafts. **Send** posts only to
+the selected Investigation. **Cancel** closes the window without sending.
+
+**Block First** estimates which single link would reduce risk most. Pion
+checks other routes and shows how many affected threats would close and how
+many would stay open. Each open threat contributes one point for Low risk,
+two for Medium, three for High or four for Critical. A mitigated threat
+contributes zero. The estimate includes any drop in risk on remaining routes.
+
+Click the link under **Block First** to see all affected threats, including
+those hidden by your filters. Pion highlights the link in the graph and
+scrolls to its evidence. Click an Investigation reference to open it.
+Choose **Back** to return to your previous search, filters and selection.
+
+Use the toolbar to filter threats by status and minimum impact. Search for an
+asset anywhere along the displayed path, or enter an Investigation title or
+reference. The list shows matching threats. The totals above it still cover
+all threats.
+
+A threat stays **Open** while any recorded route remains open. Agents ask
+you to approve a **control** when they find evidence that a step is blocked.
+An approved control applies across Investigations. Once every route is
+blocked, the threat is **Mitigated**. To check whether a control still holds,
+ask the team to review it. Only direct evidence collected after the control
+and recorded as verified can lift the block.
+
 ## Temporary access for troubleshooting
 
 When a connected tool cannot complete an investigation, an agent can request

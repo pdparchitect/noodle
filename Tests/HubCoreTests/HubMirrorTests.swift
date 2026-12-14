@@ -378,6 +378,23 @@ import XCTest
         XCTAssertEqual(try f.local.loadMessages(conversationID: local.id).count, 40)
     }
 
+    /// History spanning several pages comes over in order, all of it older than the copy made here, so the app does
+    /// not take it for news.
+    func testAHubConversationsHistoryComesOverOlderThanItsCopyHere() async throws {
+        let f = try await fixture()
+        let mirror = f.mirror()
+        let bot = try f.hub.bots.create(LinkBotDraft(name: "Jeeves", provider: "claude-code"), for: f.ada)
+        let remote = try conversation(of: bot.id, in: f.hub.repository)
+        for index in 0..<250 { _ = try f.hub.repository.sendAgentMessage(agentID: bot.id, conversationID: remote.id, body: "\(index)") }
+        await mirror.sync()
+        XCTAssertNil(mirror.error)
+        let agent = try XCTUnwrap(mirror.localAgentIDs.first)
+        let local = try conversation(of: agent, in: f.local)
+        let messages = try f.local.loadMessages(conversationID: local.id)
+        XCTAssertEqual(messages.map(\.body), (0..<250).map { "\($0)" })
+        XCTAssertTrue(messages.allSatisfy { $0.createdAt <= local.createdAt })
+    }
+
     func testTheMirrorSurvivesARelaunchWithoutDoubling() async throws {
         let f = try await fixture()
         let agent = try await f.mirror().createBot(LinkBotDraft(name: "Alfred", provider: "claude-code"))

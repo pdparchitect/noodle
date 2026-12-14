@@ -72,6 +72,15 @@ struct HubSettingsProblem: Equatable {
         }
     }
 
+    /// Deletes a bot or group for its owner, on all their devices.
+    func delete(id: UUID) {
+        Task {
+            do { try await hub.bots.delete(id: id) } catch {
+                problem = HubSettingsProblem(title: "Could Not Delete", message: error.localizedDescription)
+            }
+        }
+    }
+
     /// Suspends a bot until then, or unsuspends it when nil, for its owner, on all their devices.
     func setSuspended(until: Date?, id: UUID) {
         do { try hub.bots.setSuspended(until: until, id: id) } catch {

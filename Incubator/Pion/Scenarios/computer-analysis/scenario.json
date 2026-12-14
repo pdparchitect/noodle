@@ -6,7 +6,7 @@
   "appearance": "dark",
   "champion": "Avery Lin",
   "settings": {
-    "PionBackdropEffect": "grid",
+    "PionBackdropEffect": "dither",
     "PionWindowSurface": "frosted",
     "sidebarTasks": "allOpen"
   },

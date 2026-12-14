@@ -1,8 +1,10 @@
 [
   "soc2",
   "iso27001",
+  "cyber-essentials",
   "aws-review",
   "google-workspace-review",
   "post-quantum",
-  "containment"
+  "containment",
+  "pion-guides"
 ]

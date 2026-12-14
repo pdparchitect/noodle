@@ -4,8 +4,35 @@
 
 ### Added
 
+- A bot can withdraw a call it is still waiting for you to approve, such as one it no longer needs; it leaves Approvals on your devices.
 - Paired devices receive each task’s priority and creation time. Devices that haven’t been updated still list tasks as before.
 - Paired devices receive the message each task is about, so opening the task shows it.
+
+### Changed
+
+- Signing in to an MCP server that has no client registration now also works when the server refuses the Hub's published client details but takes any client ID: the Hub checks this before the browser opens and signs in with its own name as the client ID.
+
+## [0.67.1] - 2026-12-12
+
+### Changed
+
+- An archived bot's or group's picture in Settings now opens its profile, with Unarchive and Delete, which asks first.
+
+### Fixed
+
+- Bots get a reminder to reread changed tool instructions even when the skill description stays the same.
+
+## [0.67.0] - 2026-12-10
+
+### Changed
+
+- **Export…** in the menu saves the Hub's groups along with its bots, in one `.noodleexport`, and **Import…** takes such an export from Noodle or another Hub for one of the Hub's people. `.noodlebot` bundles can no longer be imported.
+
+## [0.66.1] - 2026-12-08
+
+### Fixed
+
+- Agents no longer wait about two seconds each time they run python3, git or another of macOS's developer tools from /usr/bin.
 
 ## [0.66.0] - 2026-12-05
 

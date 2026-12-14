@@ -76,7 +76,7 @@ if [[ "${NOODLE_BROWSER_TEST_EXTERNAL:-0}" == 1 ]]; then
     [[ "$(file -b "$artifacts/external.png")" == PNG* ]] || { print -u2 'The external screenshot is not a PNG.'; exit 1; }
     print -r -- '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}
 {"jsonrpc":"2.0","id":2,"method":"tools/list"}
-{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"tabs","arguments":{"browser":"External check"}}}' |
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"tab","arguments":{"browser":"External check"}}}' |
         "$tool" mcp > "$artifacts/external-mcp.jsonl"
     python3 -I - "$artifacts/external-mcp.jsonl" <<'PY'
 import json, sys

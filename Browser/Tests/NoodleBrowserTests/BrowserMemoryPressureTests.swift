@@ -1,5 +1,6 @@
 import BrowserCore
 import WebKit
+@testable import BrowserEngine
 @testable import NoodleBrowser
 import XCTest
 

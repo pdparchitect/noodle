@@ -195,6 +195,9 @@ public enum MessengerCLI {
             case .listApprovals:
                 return .json(try repository.currentApprovals(agentID: agentID))
 
+            case .withdrawApproval(let id):
+                return .json(try repository.withdrawApproval(agentID: agentID, id: id))
+
             case .listToolCatalogue:
                 return .json(try ToolCatalogueListing.rows(repository: repository, agentID: agentID))
 
@@ -443,6 +446,11 @@ public enum MessengerCLI {
                 action = .listTasks
             case .listApprovals:
                 action = .listApprovals
+            case .withdrawApproval:
+                guard let raw = Self.option("--withdraw-approval", in: values), let id = UUID(uuidString: raw) else {
+                    throw MessengerCLIError.invalidArguments
+                }
+                action = .withdrawApproval(id)
             case .listToolCatalogue:
                 action = .listToolCatalogue
             case .listBots:
@@ -694,6 +702,7 @@ public enum MessengerAction: Codable, Sendable {
                         priority: AgentTask.Priority?, messageID: UUID?)
         case listTasks
         case listApprovals
+        case withdrawApproval(UUID)
         /// The app's whole tool catalogue, each entry only as set up and given out as the bot may know; see `ToolCatalogueListing`.
         case listToolCatalogue
         /// The bots a lead knows; see `WorkspaceRepository.knownBots`.

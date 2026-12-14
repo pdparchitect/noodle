@@ -55,7 +55,8 @@ struct TaskListRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
                     TaskPriorityMark(priority: entry.task.rank)
-                    Text(entry.task.title)
+                    // A bot may write Markdown; it shows here as plain text.
+                    Text(MarkdownPlainText.convert(entry.task.title))
                         .lineLimit(1)
                 }
                 Text("\(entry.bot.draft.name) · \(entry.stateLine)")
@@ -106,7 +107,7 @@ struct TaskFeedbackSheet: View {
                 Section {
                     Label(entry.stateLine, systemImage: entry.symbol)
                         .foregroundStyle(entry.task.waitingOn == .you ? .primary : .secondary)
-                    if let note = entry.task.note { Text(note).foregroundStyle(.secondary) }
+                    if let note = entry.task.note { Text(MarkdownPlainText.convert(note, lines: true)).foregroundStyle(.secondary) }
                     // A Hub that does not send when the task began leaves it out.
                     if let createdAt = entry.task.createdAt {
                         LabeledContent("Created", value: createdAt.formatted(date: .abbreviated, time: .shortened))
