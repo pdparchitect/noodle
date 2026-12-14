@@ -38,6 +38,10 @@ All notable changes to Noodle are documented here, following
 - An archived group, such as one exported to a Hub, no longer keeps a copy on the Hub for the Hub's bots in it, so the Hub no longer shows it twice. Copies already made are removed.
 - A group kept on your Mac that has a Hub's bots in it now shows in This Mac rather than in that Hub's space.
 
+### Fixed
+
+- The quick launcher and the sidebar search now find a bot by its description, and the launcher no longer autocorrects the search.
+
 ## [0.106.0] - 2026-12-10
 
 ### Added
