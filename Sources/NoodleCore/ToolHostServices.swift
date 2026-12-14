@@ -6,9 +6,10 @@ import Foundation
 extension ToolHostServices {
     /// The app's services, backed by its own stores. `assignments` is the same live picture
     /// the broker enforces, so a card can only describe a browser the bot may use.
-    /// `approvalsChanged` hears of each call held for the person, with the bot's ID.
+    /// `approvalsChanged` hears of each call held for the person, or run under one of `grants`, with the bot's ID.
     public static func repository(_ repository: WorkspaceRepository, revoked: @escaping @Sendable (String, String, UUID) -> Void = { _, _, _ in },
                                   approvalsChanged: @escaping @Sendable (UUID) -> Void = { _ in },
+                                  grants: AgentApprovalGrants? = nil,
                                   assignments: @escaping @Sendable (UUID) -> ToolAssignments) -> ToolHostServices {
         ToolHostServices(isMember: { agent, conversation in
             (try? repository.participantRoster(for: agent, conversationID: conversation)) != nil
@@ -59,6 +60,11 @@ extension ToolHostServices {
             let approval = try repository.addApproval(request)
             approvalsChanged(request.agentID)
             return approval
+        }, granted: { agent, provider, tool in
+            grants?.matching(agent: agent, provider: provider, tool: tool)
+        }, finish: { agent, id, succeeded, result in
+            _ = try repository.finishApproval(agentID: agent, id: id, succeeded: succeeded, result: result)
+            approvalsChanged(agent)
         })
     }
 }

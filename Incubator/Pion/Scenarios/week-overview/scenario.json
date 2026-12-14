@@ -160,6 +160,13 @@
               "detail": "Only client of help.aspx",
               "at": "13:40",
               "by": "theo"
+            },
+            {
+              "kind": "service",
+              "name": "Support portal",
+              "detail": "Upload form accepts any file",
+              "at": "13:22",
+              "by": "rafe"
             }
           ],
           "evidence": [
@@ -187,7 +194,8 @@
               ],
               "confidence": "high",
               "entities": [
-                "SRV-APP-02"
+                "SRV-APP-02",
+                "Support portal"
               ],
               "at": "13:45",
               "by": "margot"
@@ -227,7 +235,78 @@
         "source": "Entra ID: repeated MFA denials",
         "opened": "11:30",
         "lead": "margot",
-        "case": {}
+        "case": {
+          "entities": [
+            {
+              "kind": "identity",
+              "name": "a.okafor@kestrel.example",
+              "detail": "Warehouse lead, Leeds",
+              "at": "11:40",
+              "by": "juno"
+            },
+            {
+              "kind": "identity",
+              "name": "p.wright@kestrel.example",
+              "detail": "Warehouse lead, Leeds",
+              "at": "11:40",
+              "by": "juno"
+            },
+            {
+              "kind": "identity",
+              "name": "s.malik@kestrel.example",
+              "detail": "Warehouse lead, Hull",
+              "at": "11:40",
+              "by": "juno"
+            },
+            {
+              "kind": "indicator",
+              "name": "192.0.2.14",
+              "detail": "Source of every push",
+              "at": "11:45",
+              "by": "juno"
+            },
+            {
+              "kind": "service",
+              "name": "Okta",
+              "detail": "Sign-in and MFA",
+              "at": "11:40",
+              "by": "juno"
+            }
+          ],
+          "evidence": [
+            {
+              "source": "Okta",
+              "method": "system-log eventType eq \"system.push.send_factor_verify_push\"",
+              "result": "41 pushes denied across the three accounts, 11:02–11:27, all from 192.0.2.14.",
+              "at": "11:45",
+              "by": "juno"
+            },
+            {
+              "source": "Have I Been Pwned",
+              "method": "breachedaccount for the three addresses",
+              "result": "All three in a combo list posted Tuesday.",
+              "at": "12:05",
+              "by": "ines"
+            }
+          ],
+          "findings": [
+            {
+              "claim": "All three passwords leaked in Tuesday's combo list and are being tried with push fatigue; no push was approved.",
+              "evidence": [
+                "V-1",
+                "V-2"
+              ],
+              "confidence": "high",
+              "entities": [
+                "a.okafor@kestrel.example",
+                "p.wright@kestrel.example",
+                "s.malik@kestrel.example"
+              ],
+              "at": "12:10",
+              "by": "margot"
+            }
+          ]
+        }
       }
     },
     {
@@ -255,7 +334,48 @@
         "status": "open",
         "source": "Brand monitoring",
         "opened": "09:10",
-        "lead": "margot"
+        "lead": "margot",
+        "case": {
+          "entities": [
+            {
+              "kind": "indicator",
+              "name": "kestre1-logistics.example",
+              "detail": "Look-alike, MX set",
+              "at": "09:20",
+              "by": "odile"
+            },
+            {
+              "kind": "service",
+              "name": "Mail gateway",
+              "detail": "Inbound filtering",
+              "at": "09:40",
+              "by": "sasha"
+            }
+          ],
+          "evidence": [
+            {
+              "source": "DNS",
+              "method": "MX kestre1-logistics.example",
+              "result": "mx1.mailhost.example, set at 23:14 last night.",
+              "at": "09:20",
+              "by": "odile"
+            }
+          ],
+          "findings": [
+            {
+              "claim": "The domain is ready to send mail but has sent none to us yet.",
+              "evidence": [
+                "V-1"
+              ],
+              "confidence": "medium",
+              "entities": [
+                "Mail gateway"
+              ],
+              "at": "09:50",
+              "by": "margot"
+            }
+          ]
+        }
       }
     },
     {
@@ -281,7 +401,28 @@
         "severity": "low",
         "status": "open",
         "opened": "-1d 10:15",
-        "lead": "margot"
+        "lead": "margot",
+        "case": {
+          "entities": [
+            {
+              "kind": "host",
+              "name": "KIOSK-04",
+              "detail": "Reception kiosk PC",
+              "at": "-1d 10:20",
+              "by": "juno"
+            }
+          ],
+          "evidence": [
+            {
+              "source": "Defender for Endpoint",
+              "method": "DeviceEvents where ActionType == 'UsbDriveMounted'",
+              "result": "Drive mounted 10:02–10:05; no files written to it.",
+              "at": "-1d 10:30",
+              "by": "juno"
+            }
+          ],
+          "findings": []
+        }
       }
     },
     {
@@ -309,7 +450,41 @@
         "outcome": "false-positive",
         "closingNote": "r.adeyemi is at the Lisbon office this week; HR confirmed.",
         "opened": "-2d 08:40",
-        "lead": "margot"
+        "lead": "margot",
+        "case": {
+          "entities": [
+            {
+              "kind": "identity",
+              "name": "f.lund@kestrel.example",
+              "detail": "Sales, travelling",
+              "at": "-2d 08:50",
+              "by": "ines"
+            }
+          ],
+          "evidence": [
+            {
+              "source": "Okta",
+              "method": "system-log actor.alternateId eq \"f.lund@kestrel.example\"",
+              "result": "Sign-ins from Lisbon office range, 07:58–08:31.",
+              "at": "-2d 08:55",
+              "by": "ines"
+            }
+          ],
+          "findings": [
+            {
+              "claim": "The sign-ins match f.lund's travel to the Lisbon office.",
+              "evidence": [
+                "V-1"
+              ],
+              "confidence": "high",
+              "entities": [
+                "f.lund@kestrel.example"
+              ],
+              "at": "-2d 09:10",
+              "by": "ines"
+            }
+          ]
+        }
       }
     },
     {
@@ -338,7 +513,56 @@
         "outcome": "handed-off",
         "closingNote": "Departing employee; handed to HR and Legal with the evidence.",
         "opened": "-3d 14:00",
-        "lead": "margot"
+        "lead": "margot",
+        "case": {
+          "entities": [
+            {
+              "kind": "host",
+              "name": "LT-0611",
+              "detail": "f.lund's laptop",
+              "at": "-3d 14:10",
+              "by": "theo"
+            },
+            {
+              "kind": "identity",
+              "name": "f.lund@kestrel.example",
+              "detail": "Leaving on Friday",
+              "at": "-3d 14:10",
+              "by": "theo"
+            },
+            {
+              "kind": "indicator",
+              "name": "dropbox.com",
+              "detail": "Personal account",
+              "at": "-3d 14:20",
+              "by": "rafe"
+            }
+          ],
+          "evidence": [
+            {
+              "source": "Netskope",
+              "method": "user = f.lund, app = Dropbox (personal)",
+              "result": "6.2 GB uploaded over two evenings from LT-0611.",
+              "at": "-3d 14:20",
+              "by": "rafe"
+            }
+          ],
+          "findings": [
+            {
+              "claim": "f.lund copied 6.2 GB of customer files to a personal Dropbox before leaving.",
+              "evidence": [
+                "V-1"
+              ],
+              "confidence": "high",
+              "entities": [
+                "LT-0611",
+                "f.lund@kestrel.example"
+              ],
+              "at": "-3d 15:00",
+              "by": "margot"
+            }
+          ]
+        }
       }
     },
     {
@@ -438,6 +662,14 @@
     },
     {
       "capture": "05-network"
+    },
+    {
+      "present": {
+        "opens": "assets"
+      }
+    },
+    {
+      "capture": "06-assets"
     }
   ]
 }

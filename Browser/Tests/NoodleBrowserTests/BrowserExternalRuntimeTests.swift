@@ -2,6 +2,7 @@ import BrowserBridge
 import BrowserCore
 import BrowserExternal
 import NoodleSettingsUI
+@testable import BrowserEngine
 @testable import NoodleBrowser
 import XCTest
 

@@ -204,7 +204,7 @@ import Observation
     private func keeps(_ local: UUID) -> Bool { groups.contains { $0.conversation == local && $0.keptHere == true } }
 
     /// Gives this Hub's bots in groups kept here a copy of each on the Hub to take part from, keeps it as the group here
-    /// is, and takes it away once none of them is left in it.
+    /// is, and takes it away once none of them is left in it or the group is archived.
     public func reconcileLocalGroups() async {
         do {
             try await keepCopies()
@@ -221,7 +221,8 @@ import Observation
             let entry = groups.first { $0.conversation == conversation.id }
             // A group kept on the Hub follows the Hub.
             guard entry == nil || entry?.keptHere == true else { continue }
-            guard conversation.participantIDs.contains(where: standIns.contains) else {
+            // An archived group, as one exported to the Hub is, keeps no copy there.
+            guard conversation.archivedAt == nil, conversation.participantIDs.contains(where: standIns.contains) else {
                 if let entry { try await dropCopy(entry) }
                 continue
             }
@@ -353,8 +354,9 @@ import Observation
         saveGroups()
     }
 
-    /// The local copies of this Hub's bots' conversations and its groups.
-    public var localConversationIDs: [UUID] { threads.map(\.local) }
+    /// The local copies of this Hub's bots' conversations and its groups. A group kept here is this Mac's, though the Hub
+    /// holds a copy of it for its bots.
+    public var localConversationIDs: [UUID] { threads.map(\.local).filter { !keeps($0) } }
 
     private var threads: [Thread] {
         entries.map { Thread(remote: $0.remoteConversation, local: $0.conversation, synced: $0.synced, background: $0.background) }
@@ -1038,7 +1040,8 @@ import Observation
     public func run() async {
         // This Mac's own bots take part through the same stream.
         let hosted = Task { await hosting.run() }
-        defer { hosted.cancel() }
+        let relayed = Task { await relayOwnReactionsAndEffects() }
+        defer { hosted.cancel(); relayed.cancel() }
         var delay: Duration = .seconds(1)
         while !Task.isCancelled {
             do {
@@ -1302,7 +1305,11 @@ import Observation
             conversationID: thread.remote, after: thread.synced, limit: 100))) else {
             throw LinkError("The Hub sent an unexpected answer.")
         }
-        var known = Set(try repository.loadMessages(conversationID: thread.local).map(\.id))
+        // The transcript is read and the page written off the main actor, once per page: a long history is thousands
+        // of messages, and each read or write is the whole transcript.
+        let repository = repository, local = thread.local
+        var known = Set(try await Task.detached { try repository.loadMessages(conversationID: local) }.value.map(\.id))
+        var copies: [ChatMessage] = []
         var delivered: Set<UUID> = []
         var latest: Date?
         // This Mac's own bots in a group read its files here, so those come down at once.
@@ -1359,11 +1366,12 @@ import Observation
             copy.task = message.task.map { task in
                 TaskReference(id: task.id, agentID: entries.first { $0.remote == task.botID }?.agent ?? task.botID, title: task.title)
             }
-            try repository.append(copy)
+            copies.append(copy)
             known.insert(message.id)
             latest = message.createdAt
             if copy.author == .user || copy.author == .system { arrived.append(copy) }
         }
+        if !copies.isEmpty { try await Task.detached { [copies] in try repository.append(contentsOf: copies) }.value }
         if !delivered.isEmpty { try repository.markDelivered(conversationID: thread.local, messageIDs: delivered) }
         if let latest, var conversation = try repository.loadConversations().first(where: { $0.id == thread.local }) {
             conversation.updatedAt = max(conversation.updatedAt, latest)
@@ -1488,6 +1496,44 @@ import Observation
                 setGroup(thread.local) { $0.effectsSentUpTo = effect.createdAt }
             }
         }
+    }
+
+    /// Sends this Mac's own bots' reactions and chat effects in groups here once their files change, looking each second
+    /// while connected, as `HubHosting` does for a bot's own conversations: neither is a new message, which is all the app
+    /// sends on.
+    private func relayOwnReactionsAndEffects() async {
+        var sentFrom: [String: String]?
+        while !Task.isCancelled {
+            if isConnected, !hosting.groupMembers.isEmpty {
+                let stamps = groupFileStamps()
+                if stamps != sentFrom {
+                    do {
+                        try await sendOwnReactionsAndEffects()
+                        sentFrom = stamps
+                    } catch {
+                        self.error = error.localizedDescription
+                    }
+                }
+            } else {
+                // Reconnecting syncs everything anyway; what changes after that is looked for again.
+                sentFrom = nil
+            }
+            try? await Task.sleep(for: .seconds(1))
+        }
+    }
+
+    /// When each group's messages and chat effects here last changed, and their sizes: one `stat` per file, not a read.
+    private func groupFileStamps() -> [String: String] {
+        var stamps: [String: String] = [:]
+        for entry in groups {
+            let directory = repository.conversationDirectory(id: entry.conversation)
+            for name in ["messages.json", "effects.json"] {
+                let file = directory.appendingPathComponent(name)
+                let values = try? file.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+                stamps[file.path] = "\(values?.contentModificationDate?.timeIntervalSince1970 ?? 0) \(values?.fileSize ?? -1)"
+            }
+        }
+        return stamps
     }
 
     /// Marks taken on the Hub the person's messages in groups here that this Mac's own bots took, which the Hub's bots

@@ -7,6 +7,7 @@ import XCTest
 final class GitHubTests: XCTestCase {
     static let values = ["org": "kestrel-labs", "clientID": "Iv23liKestrel"]
     private let github = try! GitHub.preset.makeConnection(name: "GitHub Detection — Kestrel", values: GitHubTests.values)
+    private let audit = try! GitHub.audit.makeConnection(name: "GitHub Audit — Kestrel", values: GitHubTests.values)
 
     /// The signed-in person, an owner unless told otherwise.
     static func signIn(_ service: FakeService, role: String = "admin") {
@@ -14,7 +15,7 @@ final class GitHubTests: XCTestCase {
         service.answers["/orgs/kestrel-labs/memberships/pion-owner"] = (200, #"{"state":"active","role":"\#(role)","user":{"login":"pion-owner","id":1}}"#)
     }
 
-    func testBothToolsReachTheAPIAndSignInWithACodeThroughTheirOwnGitHubApps() throws {
+    func testEachToolReachesTheAPIAndSignsInWithACodeThroughItsOwnGitHubApp() throws {
         defer { ToolCatalog.use(ToolCatalog.noodle) }
         ToolCatalog.use(PionCatalogue.entries)
         let containment = try GitHub.containment.makeConnection(name: "GitHub Containment — Kestrel", values: Self.values)
@@ -23,7 +24,12 @@ final class GitHubTests: XCTestCase {
         XCTAssertEqual(GitHub.containment.name, "GitHub Containment")
         XCTAssertNotEqual(GitHub.containment.id, GitHub.preset.id)
         XCTAssertNotNil(UUID(uuidString: GitHub.containment.id))
-        for (connection, preset, adapter) in [(github, GitHub.preset, "github"), (containment, GitHub.containment, "github-containment")] {
+        XCTAssertEqual(GitHub.audit.name, "GitHub Audit")
+        XCTAssertEqual(Set([GitHub.preset.id, GitHub.audit.id, GitHub.containment.id]).count, 3)
+        XCTAssertNotNil(UUID(uuidString: GitHub.audit.id))
+        XCTAssertTrue(PionCatalogue.entries.contains { $0.id == GitHub.audit.id })
+        for (connection, preset, adapter) in [(github, GitHub.preset, "github"), (audit, GitHub.audit, "github-audit"),
+                                              (containment, GitHub.containment, "github-containment")] {
             // Repository paths and /credentials/revoke sit outside /orgs, so the connection reaches the API's root.
             XCTAssertEqual(connection.endpoint.absoluteString, "https://api.github.com")
             XCTAssertEqual(connection.adapter, adapter)
@@ -44,7 +50,7 @@ final class GitHubTests: XCTestCase {
     }
 
     func testSetupRegistersAPrivateAppWithDeviceFlowAndOnlyThePermissionsEachToolTakes() {
-        for (steps, name) in [(GitHub.setup, "Pion Detection"), (GitHub.containmentSetup, "Pion Containment")] {
+        for (steps, name) in [(GitHub.setup, "Pion Detection"), (GitHub.auditSetup, "Pion Audit"), (GitHub.containmentSetup, "Pion Containment")] {
             let text = steps.joined(separator: "\n")
             for expected in ["New GitHub App", name, "Enable Device Flow", "Expire user authorization tokens", "Webhook › Active", "Only on this account",
                              "Client ID", "no client secret", "Install App", "organisation owner", "SAML"] {
@@ -53,13 +59,18 @@ final class GitHubTests: XCTestCase {
         }
         XCTAssertTrue(GitHub.detectionPermissions.allSatisfy { !$0.write }, "Detection only reads")
         XCTAssertEqual(Set(GitHub.detectionPermissions.map(\.key)),
+                       ["security_events", "vulnerability_alerts", "metadata", "secret_scanning_alerts", "organization_administration", "members"])
+        XCTAssertTrue(GitHub.auditPermissions.allSatisfy { !$0.write }, "Audit only reads")
+        XCTAssertEqual(Set(GitHub.auditPermissions.map(\.key)),
                        ["administration", "security_events", "vulnerability_alerts", "metadata", "secret_scanning_alerts", "organization_administration",
                         "members", "organization_personal_access_token_requests", "organization_personal_access_tokens", "organization_self_hosted_runners",
-                        "organization_hooks"])
+                        "organization_hooks", "contents", "actions", "checks", "statuses"])
         XCTAssertEqual(Set(GitHub.containmentPermissions.filter(\.write).map(\.key)),
                        ["actions", "administration", "organization_administration", "organization_user_blocking", "members",
                         "organization_personal_access_tokens", "organization_hooks"])
-        XCTAssertTrue(GitHub.setup.joined().contains("Self-hosted runners") && GitHub.setup.joined().contains("Read-only"))
+        XCTAssertTrue(GitHub.auditSetup.joined().contains("Self-hosted runners") && GitHub.auditSetup.joined().contains("Contents")
+                      && GitHub.auditSetup.joined().contains("Read-only"))
+        XCTAssertFalse(GitHub.setup.joined().contains("Self-hosted runners"), "Detection's App holds only what its reads take")
         XCTAssertTrue(GitHub.containmentSetup.joined().contains("Blocking users (Read and write)"))
     }
 
@@ -165,7 +176,7 @@ final class GitHubTests: XCTestCase {
         service.answers["/orgs/kestrel-labs"] = (200, #"{"login":"kestrel-labs","name":"Kestrel Labs","two_factor_requirement_enabled":false,"default_repository_permission":"write","members_can_fork_private_repositories":true,"web_commit_signoff_required":false,"deploy_keys_enabled_for_repositories":true,"members_can_create_repositories":true,"members_can_create_public_repositories":false,"members_can_create_private_repositories":true,"members_can_create_internal_repositories":false,"members_can_change_repo_visibility":false,"members_can_delete_repositories":false,"members_can_invite_outside_collaborators":true,"members_can_create_public_pages":false,"plan":{"name":"team"}}"#)
         service.answers["/orgs/kestrel-labs/code-security/configurations"] = (200, #"[{"id":17,"name":"GitHub recommended","target_type":"global","secret_scanning":"enabled","secret_scanning_push_protection":"disabled","dependabot_alerts":"enabled","code_scanning_default_setup":"enabled","enforcement":"enforced"}]"#)
         service.answers["/orgs/kestrel-labs/code-security/configurations/defaults"] = (200, #"[{"default_for_new_repos":"private_and_internal","configuration":{"id":17,"name":"GitHub recommended"}}]"#)
-        let settings = try await callTool(GitHub.adapter, "org-settings", "{}", on: service, in: github)
+        let settings = try await callTool(GitHub.auditAdapter, "org-settings", "{}", on: service, in: audit)
         XCTAssertFalse(settings.isError, settings.text)
         XCTAssertTrue(settings.text.contains("⚠ Two-factor authentication required: false"), settings.text)
         XCTAssertTrue(settings.text.contains("⚠ Base repository permission for members: write"), settings.text)
@@ -176,7 +187,7 @@ final class GitHubTests: XCTestCase {
 
         // A member sees only the public fields: the result says which were hidden, and why.
         service.answers["/orgs/kestrel-labs"] = (200, #"{"login":"kestrel-labs","name":"Kestrel Labs"}"#)
-        let hidden = try await callTool(GitHub.adapter, "org-settings", "{}", on: service, in: github)
+        let hidden = try await callTool(GitHub.auditAdapter, "org-settings", "{}", on: service, in: audit)
         XCTAssertTrue(hidden.text.contains("Hidden: Two-factor authentication required") && hidden.text.contains("only to an organisation owner"), hidden.text)
     }
 
@@ -187,7 +198,7 @@ final class GitHubTests: XCTestCase {
         service.answers["/orgs/kestrel-labs/members?filter=2fa_insecure&page=1&per_page=100"] = (200, #"[{"login":"jo"}]"#)
         service.answers["/orgs/kestrel-labs/outside_collaborators?filter=2fa_disabled&page=1&per_page=100"] = (200, "[]")
         service.answers["/orgs/kestrel-labs/outside_collaborators?filter=2fa_insecure&page=1&per_page=100"] = (200, "[]")
-        let found = try await callTool(GitHub.adapter, "members-without-2fa", "{}", on: service, in: github)
+        let found = try await callTool(GitHub.auditAdapter, "members-without-2fa", "{}", on: service, in: audit)
         XCTAssertFalse(found.isError, found.text)
         XCTAssertTrue(found.text.contains("⚠ Members without two-factor authentication: 1: mallory"), found.text)
         XCTAssertTrue(found.text.contains("⚠ Members with an insecure two-factor method: 1: jo"), found.text)
@@ -196,7 +207,7 @@ final class GitHubTests: XCTestCase {
         // GitHub filters only for an owner, so a member's read is refused rather than passed off as a filtered list.
         let member = FakeService()
         Self.signIn(member, role: "member")
-        let refused = try await callTool(GitHub.adapter, "members-without-2fa", "{}", on: member, in: github)
+        let refused = try await callTool(GitHub.auditAdapter, "members-without-2fa", "{}", on: member, in: audit)
         XCTAssertTrue(refused.isError)
         XCTAssertTrue(refused.text.contains("only for an owner"), refused.text)
         XCTAssertFalse(member.requests.contains { queryItems($0)["filter"] != nil })
@@ -205,7 +216,7 @@ final class GitHubTests: XCTestCase {
     func testAppInstallationsComeRiskiestFirstAndSayOnlyAnOwnerCanSuspendThem() async throws {
         let service = FakeService()
         service.answers["/orgs/kestrel-labs/installations"] = (200, #"{"total_count":2,"installations":[{"id":1,"app_slug":"lint-bot","repository_selection":"selected","permissions":{"metadata":"read","checks":"write"}},{"id":2,"app_slug":"deploy-anything","repository_selection":"all","permissions":{"contents":"write","administration":"write","metadata":"read"},"suspended_at":null}]}"#)
-        let installations = try await callTool(GitHub.adapter, "app-installations", "{}", on: service, in: github)
+        let installations = try await callTool(GitHub.auditAdapter, "app-installations", "{}", on: service, in: audit)
         XCTAssertFalse(installations.isError, installations.text)
         let lines = installations.text.split(separator: "\n").map(String.init)
         XCTAssertTrue(lines[0].contains("deploy-anything") && lines[0].contains("writes administration, contents") && lines[0].contains("all repositories"), lines[0])
@@ -216,7 +227,7 @@ final class GitHubTests: XCTestCase {
     func testWebhooksShowTheirHostAndFlagWeakDelivery() async throws {
         let service = FakeService()
         service.answers["/orgs/kestrel-labs/hooks"] = (200, #"[{"id":11,"name":"web","active":true,"events":["push"],"config":{"url":"https://ci.kestrel.example/hook?token=s3cret","content_type":"json","insecure_ssl":"0","secret":"********"}},{"id":12,"name":"web","active":true,"events":["*"],"config":{"url":"http://203.0.113.77/collect","content_type":"json","insecure_ssl":"1"}}]"#)
-        let hooks = try await callTool(GitHub.adapter, "webhooks", "{}", on: service, in: github)
+        let hooks = try await callTool(GitHub.auditAdapter, "webhooks", "{}", on: service, in: audit)
         XCTAssertFalse(hooks.isError, hooks.text)
         XCTAssertTrue(hooks.text.contains("⚠ Hook 12 to 203.0.113.77") && hooks.text.contains("TLS certificates not verified") && hooks.text.contains("plain HTTP")
                       && hooks.text.contains("every event") && hooks.text.contains("no secret"), hooks.text)
@@ -231,7 +242,7 @@ final class GitHubTests: XCTestCase {
         service.answers["/orgs/kestrel-labs/repos"] = (200, Self.repos)
         service.answers["/repos/kestrel-labs/payroll/rules/branches/main"] = (200, "[]")
         service.answers["/repos/kestrel-labs/site/rules/branches/main"] = (200, #"[{"type":"pull_request","ruleset_id":4},{"type":"non_fast_forward","ruleset_id":4}]"#)
-        let result = try await callTool(GitHub.adapter, "repo-security", #"{"rules":1}"#, on: service, in: github)
+        let result = try await callTool(GitHub.auditAdapter, "repo-security", #"{"rules":1}"#, on: service, in: audit)
         XCTAssertFalse(result.isError, result.text)
         XCTAssertTrue(result.text.contains("3 repositories read, 2 not archived"), result.text)
         XCTAssertTrue(result.text.contains("payroll (private): secret scanning disabled, push protection disabled"), result.text)
@@ -245,7 +256,7 @@ final class GitHubTests: XCTestCase {
     func testDeployKeysFlagWriteKeysAndStayWithinTheOrganisation() async throws {
         let service = FakeService()
         service.answers["/repos/kestrel-labs/payroll/keys"] = (200, #"[{"id":5,"key":"ssh-ed25519 AAAA","title":"ci","read_only":true,"created_at":"2026-01-01T00:00:00Z"},{"id":6,"key":"ssh-ed25519 BBBB","title":"mystery","read_only":false,"created_at":"2026-11-20T00:00:00Z","added_by":"mallory"}]"#)
-        let keys = try await callTool(GitHub.adapter, "deploy-keys", #"{"repo":"kestrel-labs/payroll"}"#, on: service, in: github)
+        let keys = try await callTool(GitHub.auditAdapter, "deploy-keys", #"{"repo":"kestrel-labs/payroll"}"#, on: service, in: audit)
         XCTAssertFalse(keys.isError, keys.text)
         let lines = keys.text.split(separator: "\n").map(String.init)
         XCTAssertTrue(lines[0].hasPrefix("⚠ write payroll: mystery [key 6]") && lines[0].contains("by mallory"), lines[0])
@@ -253,16 +264,16 @@ final class GitHubTests: XCTestCase {
 
         // A sweep reads the most recently pushed repositories, up to the limit, and says so.
         service.answers["/orgs/kestrel-labs/repos"] = (200, Self.repos)
-        let sweep = try await callTool(GitHub.adapter, "deploy-keys", #"{"repos":1}"#, on: service, in: github)
+        let sweep = try await callTool(GitHub.auditAdapter, "deploy-keys", #"{"repos":1}"#, on: service, in: audit)
         XCTAssertTrue(sweep.text.contains("Read the 1 most recently pushed repositories of 2"), sweep.text)
 
         // Any other owner's repository is refused before anything is sent.
         let elsewhere = FakeService()
-        let refused = try await callTool(GitHub.adapter, "deploy-keys", #"{"repo":"evil-corp/payroll"}"#, on: elsewhere, in: github)
+        let refused = try await callTool(GitHub.auditAdapter, "deploy-keys", #"{"repo":"evil-corp/payroll"}"#, on: elsewhere, in: audit)
         XCTAssertTrue(refused.isError)
         XCTAssertTrue(refused.text.contains("belongs to evil-corp, not kestrel-labs"), refused.text)
         XCTAssertTrue(elsewhere.requests.isEmpty)
-        let climbing = try await callTool(GitHub.adapter, "deploy-keys", #"{"repo":".."}"#, on: elsewhere, in: github)
+        let climbing = try await callTool(GitHub.auditAdapter, "deploy-keys", #"{"repo":".."}"#, on: elsewhere, in: audit)
         XCTAssertTrue(climbing.isError)
         XCTAssertTrue(elsewhere.requests.isEmpty)
     }
@@ -271,7 +282,7 @@ final class GitHubTests: XCTestCase {
         let service = FakeService()
         service.answers["/orgs/kestrel-labs/personal-access-tokens"] = (200, #"[{"id":21,"owner":{"login":"avery"},"repository_selection":"subset","permissions":{"repository":{"metadata":"read"}},"token_name":"reader","token_expires_at":"2027-01-01T00:00:00Z"},{"id":22,"owner":{"login":"mallory"},"repository_selection":"all","permissions":{"repository":{"contents":"write"}},"token_name":"deploy","token_expires_at":null}]"#)
         service.answers["/orgs/kestrel-labs/personal-access-token-requests"] = (200, #"[{"id":31,"owner":{"login":"jo"},"repository_selection":"all","permissions":{"organization":{"members":"write"}},"token_name":"admin-ish","reason":"automation"}]"#)
-        let tokens = try await callTool(GitHub.adapter, "fine-grained-tokens", "{}", on: service, in: github)
+        let tokens = try await callTool(GitHub.auditAdapter, "fine-grained-tokens", "{}", on: service, in: audit)
         XCTAssertFalse(tokens.isError, tokens.text)
         XCTAssertTrue(tokens.text.contains("⚠ deploy of mallory [22]") && tokens.text.contains("writes contents; never expires; all repositories"), tokens.text)
         XCTAssertLessThan(tokens.text.range(of: "deploy of mallory")!.lowerBound, tokens.text.range(of: "reader of avery")!.lowerBound)
@@ -283,7 +294,7 @@ final class GitHubTests: XCTestCase {
         service.answers["/orgs/kestrel-labs/actions/permissions"] = (200, #"{"enabled_repositories":"all","allowed_actions":"all"}"#)
         service.answers["/orgs/kestrel-labs/actions/permissions/workflow"] = (200, #"{"default_workflow_permissions":"write","can_approve_pull_request_reviews":true}"#)
         service.answers["/orgs/kestrel-labs/actions/runners"] = (200, #"{"total_count":1,"runners":[{"id":3,"name":"build-01","os":"linux","status":"online","busy":true,"labels":[{"name":"self-hosted"}]}]}"#)
-        let actions = try await callTool(GitHub.adapter, "actions-settings", "{}", on: service, in: github)
+        let actions = try await callTool(GitHub.auditAdapter, "actions-settings", "{}", on: service, in: audit)
         XCTAssertFalse(actions.isError, actions.text)
         XCTAssertTrue(actions.text.contains("⚠ Actions run in all repositories, allowing all actions"), actions.text)
         XCTAssertTrue(actions.text.contains("⚠ The GITHUB_TOKEN gets write permissions"), actions.text)
@@ -293,33 +304,163 @@ final class GitHubTests: XCTestCase {
 
     func testCredentialAuthorizationsSayTheyNeedEnterpriseCloudWithSAML() async throws {
         let service = FakeService()
-        let missing = try await callTool(GitHub.adapter, "credential-authorizations", "{}", on: service, in: github)
+        let missing = try await callTool(GitHub.auditAdapter, "credential-authorizations", "{}", on: service, in: audit)
         XCTAssertTrue(missing.isError)
         XCTAssertTrue(missing.text.contains("Enterprise Cloud with SAML single sign-on"), missing.text)
         service.answers["/orgs/kestrel-labs/credential-authorizations"] = (200, #"[{"login":"mallory","credential_id":161,"credential_type":"personal access token","token_last_eight":"12345678","credential_authorized_at":"2026-11-01T00:00:00Z","scopes":["repo"]}]"#)
-        let found = try await callTool(GitHub.adapter, "credential-authorizations", #"{"login":"mallory"}"#, on: service, in: github)
+        let found = try await callTool(GitHub.auditAdapter, "credential-authorizations", #"{"login":"mallory"}"#, on: service, in: audit)
         XCTAssertFalse(found.isError, found.text)
         XCTAssertTrue(found.text.contains("personal access token of mallory [161] ending 12345678"), found.text)
         XCTAssertEqual(queryItems(service.requests.last)["login"], "mallory")
     }
 
+    /// Setup asks for the least role each tool needs, as check-access does, not an owner for everything.
+    func testSetupAsksForTheLeastRoleEachToolNeeds() {
+        let detection = GitHub.setup.joined(separator: "\n"), audit = GitHub.auditSetup.joined(separator: "\n")
+        let containment = GitHub.containmentSetup.joined(separator: "\n")
+        XCTAssertTrue(detection.contains("Only an organisation owner: The audit log.") && detection.contains("security manager"), detection)
+        XCTAssertTrue(audit.contains("Only an organisation owner: The organisation's settings;") && audit.contains("security manager"), audit)
+        XCTAssertTrue(containment.contains("Only an organisation owner: Organisation membership;"), containment)
+        XCTAssertFalse(containment.contains("ask for security manager"), "no Containment action is a security manager's")
+    }
+
     func testCheckAccessNamesTheRoleAndThePermissionEachFailingPartNeeds() async throws {
         let service = FakeService()
         Self.signIn(service, role: "member")
-        service.answers["/user/installations"] = (200, #"{"total_count":1,"installations":[{"id":9,"app_slug":"pion-detection","account":{"login":"kestrel-labs"},"repository_selection":"all","permissions":{"members":"read","metadata":"read","contents":"write"}}]}"#)
+        service.answers["/user/installations"] = (200, #"{"total_count":1,"installations":[{"id":9,"app_slug":"pion-audit","account":{"login":"kestrel-labs"},"repository_selection":"all","permissions":{"members":"read","metadata":"read","contents":"write"}}]}"#)
         service.answers["/orgs/kestrel-labs/members"] = (200, "[]")
         service.answers["/orgs/kestrel-labs/hooks"] = (403, #"{"message":"Resource not accessible by integration"}"#)
         service.answers["/orgs/kestrel-labs/installations"] = (403, #"{"message":"You must be an organization owner"}"#)
-        let check = try await callTool(GitHub.adapter, "check-access", "{}", on: service, in: github)
+        service.answers["/orgs/kestrel-labs/repos"] = (200, Self.repos)
+        service.answers["/repos/kestrel-labs/payroll/contents"] = (200, "[]")
+        service.answers["/repos/kestrel-labs/payroll/actions/runs"] = (403, #"{"message":"Resource not accessible by integration"}"#)
+        let check = try await callTool(GitHub.auditAdapter, "check-access", "{}", on: service, in: audit)
         XCTAssertFalse(check.isError, check.text)
         XCTAssertTrue(check.text.contains("a member of the organisation, not an owner"), check.text)
-        XCTAssertTrue(check.text.contains("The App pion-detection is installed on the organisation for all repositories"), check.text)
-        XCTAssertTrue(check.text.contains("✗ The installation lacks:") && check.text.contains("Organization permissions › Webhooks: Read-only"), check.text)
+        // The least role, not owner for everything: what only an owner reaches, and what a security manager covers.
+        XCTAssertFalse(check.text.contains("signed in as an owner"), check.text)
+        XCTAssertTrue(check.text.contains("Only an organisation owner: The organisation's settings; Two-factor authentication filters;"), check.text)
+        XCTAssertTrue(check.text.contains("An organisation owner or security manager: Secret scanning alerts;")
+                      && check.text.contains("Dependabot alerts; Code security configurations."), check.text)
+        XCTAssertTrue(check.text.contains("ask for security manager"), check.text)
+        XCTAssertTrue(check.text.contains("The App pion-audit is installed on the organisation for all repositories"), check.text)
+        XCTAssertTrue(check.text.contains("✗ The installation lacks:") && check.text.contains("Organization permissions › Webhooks: Read-only")
+                      && check.text.contains("Repository permissions › Actions: Read-only"), check.text)
         XCTAssertTrue(check.text.contains("⚠ The installation holds more than this tool uses: contents write"), check.text)
         XCTAssertTrue(check.text.contains("✓ Members and outside collaborators"), check.text)
         XCTAssertTrue(check.text.contains("✗ Organisation webhooks: the GitHub App lacks Organization permissions › Webhooks: Read-only"), check.text)
         XCTAssertTrue(check.text.contains("✗ GitHub App installations: the signed-in person may not do this: it needs an organisation owner"), check.text)
-        XCTAssertTrue(check.text.contains("✗ The audit log: the audit log API needs GitHub Enterprise Cloud"), check.text)
+        XCTAssertTrue(check.text.contains("✓ Repository contents"), check.text)
+        XCTAssertTrue(check.text.contains("✗ Workflow runs: the GitHub App lacks Repository permissions › Actions: Read-only"), check.text)
+        XCTAssertFalse(check.text.contains("The audit log"), "Audit does not read the audit log")
         XCTAssertTrue(service.requests.allSatisfy { $0.httpMethod == "GET" }, "check-access only reads")
+
+        // Detection's tries only its own reads.
+        let detection = FakeService()
+        Self.signIn(detection)
+        let watched = try await callTool(GitHub.adapter, "check-access", "{}", on: detection, in: github)
+        XCTAssertFalse(watched.isError, watched.text)
+        XCTAssertTrue(watched.text.contains("✗ The audit log: the audit log API needs GitHub Enterprise Cloud"), watched.text)
+        XCTAssertTrue(watched.text.contains("Secret scanning alerts"), watched.text)
+        XCTAssertFalse(detection.requests.contains { $0.url?.path == "/orgs/kestrel-labs/hooks" }, "Webhooks are Audit's")
+    }
+
+    /// Detection keeps what an investigation reads; Audit holds how the organisation is set up and its code.
+    func testAuditReadsLeaveDetectionForGitHubAudit() async throws {
+        let service = FakeService()
+        do { _ = try await callTool(GitHub.adapter, "org-settings", "{}", on: service, in: github); XCTFail("Detection offers org-settings") } catch {}
+        do { _ = try await callTool(GitHub.auditAdapter, "audit-log", "{}", on: service, in: audit); XCTFail("Audit offers audit-log") } catch {}
+        XCTAssertTrue(service.requests.isEmpty)
+        XCTAssertNil(GitHub.auditAdapter.watchedTool, "Detection watches the alerts")
+        XCTAssertEqual(GitHub.auditAdapter.simultaneousRequests, 8)
+    }
+
+    func testRepositoriesListEachWithWhereToCloneIt() async throws {
+        let service = FakeService()
+        service.answers["/orgs/kestrel-labs/repos"] = (200, Self.repos)
+        let result = try await callTool(GitHub.auditAdapter, "repositories", "{}", on: service, in: audit)
+        XCTAssertFalse(result.isError, result.text)
+        XCTAssertTrue(result.text.contains("3 repositories, 1 archived"), result.text)
+        XCTAssertTrue(result.text.contains("payroll (private): default branch main"), result.text)
+        XCTAssertTrue(result.text.contains("old (private, archived)"), result.text)
+        let listed = try XCTUnwrap(result.structured?["repositories"] as? [[String: Any]])
+        XCTAssertEqual(listed.first?["clone"] as? String, "https://github.com/kestrel-labs/payroll.git")
+        XCTAssertEqual(queryItems(service.requests.first)["sort"], "pushed")
+    }
+
+    static let runs = #"{"total_count":2,"workflow_runs":[{"id":901,"name":"CI","display_title":"Bump deps","event":"push","status":"completed","conclusion":"failure","head_branch":"main","head_sha":"abcdef1234567890","run_number":88,"run_attempt":1,"created_at":"2026-12-09T10:00:00Z","actor":{"login":"avery"}},{"id":902,"name":"Release","event":"workflow_dispatch","status":"in_progress","conclusion":null,"head_branch":"main","head_sha":"1234567abcdef","run_number":12,"run_attempt":2,"created_at":"2026-12-09T11:00:00Z","actor":{"login":"mallory"}}]}"#
+
+    func testWorkflowRunsOfOneRepositoryAndTheLatestOfEach() async throws {
+        let service = FakeService()
+        service.answers["/repos/kestrel-labs/payroll/actions/runs"] = (200, Self.runs)
+        let runs = try await callTool(GitHub.auditAdapter, "workflow-runs", #"{"repository":"payroll","status":"failure","branch":"main","limit":5}"#, on: service, in: audit)
+        XCTAssertFalse(runs.isError, runs.text)
+        XCTAssertTrue(runs.text.contains("2026-12-09T10:00:00Z CI #88 [run 901] on main abcdef1 (push by avery): failure"), runs.text)
+        XCTAssertTrue(runs.text.contains("Release #12 [run 902] on main 1234567 (workflow_dispatch by mallory), attempt 2: in_progress"), runs.text)
+        let sent = queryItems(service.requests.last)
+        XCTAssertEqual(sent["status"], "failure")
+        XCTAssertEqual(sent["branch"], "main")
+        XCTAssertEqual(sent["per_page"], "5")
+
+        // Without a repository: the latest run on the default branch of each recently pushed one, failures first.
+        let sweep = FakeService()
+        sweep.answers["/orgs/kestrel-labs/repos"] = (200, Self.repos)
+        sweep.answers["/repos/kestrel-labs/site/actions/runs"] = (200, #"{"total_count":0,"workflow_runs":[]}"#)
+        sweep.answers["/repos/kestrel-labs/payroll/actions/runs"] = (200, Self.runs)
+        let latest = try await callTool(GitHub.auditAdapter, "workflow-runs", "{}", on: sweep, in: audit)
+        XCTAssertFalse(latest.isError, latest.text)
+        let failing = try XCTUnwrap(latest.text.range(of: "⚠ payroll (main): CI #88 [run 901]"), latest.text)
+        let quiet = try XCTUnwrap(latest.text.range(of: "· site (main): no runs"), latest.text)
+        XCTAssertLessThan(failing.lowerBound, quiet.lowerBound)
+        XCTAssertFalse(sweep.requests.contains { $0.url?.path == "/repos/kestrel-labs/old/actions/runs" }, "Archived repositories are left out")
+        XCTAssertTrue(sweep.requests.filter { $0.url?.path.hasSuffix("/actions/runs") == true }.allSatisfy { queryItems($0)["branch"] == "main" })
+
+        let elsewhere = FakeService()
+        let refused = try await callTool(GitHub.auditAdapter, "workflow-runs", #"{"repository":"evil-corp/payroll"}"#, on: elsewhere, in: audit)
+        XCTAssertTrue(refused.isError)
+        XCTAssertTrue(elsewhere.requests.isEmpty)
+    }
+
+    func testAWorkflowRunSaysWhichStepFailedAndWhy() async throws {
+        let service = FakeService()
+        service.answers["/repos/kestrel-labs/payroll/actions/runs/901"] = (200, #"{"id":901,"name":"CI","event":"push","status":"completed","conclusion":"failure","head_branch":"main","head_sha":"abcdef1234567890","run_number":88,"run_attempt":1,"created_at":"2026-12-09T10:00:00Z","actor":{"login":"avery"}}"#)
+        service.answers["/repos/kestrel-labs/payroll/actions/runs/901/jobs"] = (200, #"{"total_count":2,"jobs":[{"id":5001,"name":"build","status":"completed","conclusion":"success","steps":[{"name":"Build","status":"completed","conclusion":"success","number":2}]},{"id":5002,"name":"test","status":"completed","conclusion":"failure","steps":[{"name":"Checkout","status":"completed","conclusion":"success","number":1},{"name":"Run tests","status":"completed","conclusion":"failure","number":4}]}]}"#)
+        service.answers["/repos/kestrel-labs/payroll/check-runs/5002/annotations"] = (200, #"[{"path":"Tests/PayTests.swift","start_line":12,"annotation_level":"failure","message":"XCTAssertEqual failed: (\"1\") is not equal to (\"2\")"}]"#)
+        let run = try await callTool(GitHub.auditAdapter, "workflow-run", #"{"repository":"payroll","run":901}"#, on: service, in: audit)
+        XCTAssertFalse(run.isError, run.text)
+        XCTAssertTrue(run.text.contains("CI #88 [run 901] on main abcdef1 (push by avery): failure"), run.text)
+        XCTAssertTrue(run.text.contains("· build [job 5001]: success"), run.text)
+        XCTAssertTrue(run.text.contains("⚠ test [job 5002]: failure, at step 4 Run tests"), run.text)
+        XCTAssertTrue(run.text.contains("failure Tests/PayTests.swift:12: XCTAssertEqual failed"), run.text)
+        XCTAssertTrue(run.text.contains("/repos/kestrel-labs/payroll/actions/jobs/5002/logs"), run.text)
+        XCTAssertFalse(service.requests.contains { $0.url?.path == "/repos/kestrel-labs/payroll/check-runs/5001/annotations" }, "Only failed jobs")
+        XCTAssertEqual(queryItems(service.requests.first { $0.url?.path.hasSuffix("/jobs") == true })["filter"], "latest")
+    }
+
+    func testCommitChecksReadEveryCheckAndStatusOfTheDefaultBranch() async throws {
+        let service = FakeService()
+        service.answers["/repos/kestrel-labs/payroll"] = (200, #"{"name":"payroll","default_branch":"main"}"#)
+        service.answers["/repos/kestrel-labs/payroll/commits/main/check-runs"] = (200, #"{"total_count":2,"check_runs":[{"id":1,"name":"CodeQL","status":"completed","conclusion":"neutral","app":{"slug":"github-advanced-security"}},{"id":2,"name":"test","status":"completed","conclusion":"failure","app":{"slug":"github-actions"}}]}"#)
+        service.answers["/repos/kestrel-labs/payroll/commits/main/status"] = (200, #"{"state":"failure","sha":"abcdef1234567890","statuses":[{"context":"ci/circleci","state":"failure","description":"Tests failed"}]}"#)
+        let checks = try await callTool(GitHub.auditAdapter, "commit-checks", #"{"repository":"payroll"}"#, on: service, in: audit)
+        XCTAssertFalse(checks.isError, checks.text)
+        XCTAssertTrue(checks.text.contains("payroll at main (abcdef1)"), checks.text)
+        XCTAssertTrue(checks.text.contains("⚠ test (github-actions): failure"), checks.text)
+        XCTAssertTrue(checks.text.contains("· CodeQL (github-advanced-security): neutral"), checks.text)
+        XCTAssertTrue(checks.text.contains("⚠ ci/circleci: failure, Tests failed"), checks.text)
+
+        let named = FakeService()
+        let refused = try await callTool(GitHub.auditAdapter, "commit-checks", #"{"repository":"payroll","ref":"feature/x"}"#, on: named, in: audit)
+        XCTAssertTrue(refused.isError)
+        XCTAssertTrue(named.requests.isEmpty)
+    }
+
+    func testSecurityAlertsCanBeReadForOneRepository() async throws {
+        let service = FakeService()
+        service.answers["/repos/kestrel-labs/portal/code-scanning/alerts"] = (200, "[\(Self.code)]")
+        let alerts = try await callTool(GitHub.auditAdapter, "security-alerts", #"{"repository":"portal","kind":"code"}"#, on: service, in: audit)
+        XCTAssertFalse(alerts.isError, alerts.text)
+        XCTAssertTrue(alerts.text.contains("SQL query"), alerts.text)
+        XCTAssertEqual(service.requests.map { $0.url?.path }, ["/repos/kestrel-labs/portal/code-scanning/alerts"])
     }
 }

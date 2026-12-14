@@ -16,12 +16,29 @@ struct ProviderContract {
 
     init(_ name: String) throws {
         let url = try XCTUnwrap(Bundle.module.url(forResource: name, withExtension: "json", subdirectory: "APIContracts"))
-        document = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        try self.init(document: XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]))
+    }
+
+    init(document: [String: Any]) {
+        self.document = document
         if let shapes = document["shapes"] as? [String: [String: Any]] {
             definitions = shapes.mapValues(Self.awsSchema)
         } else {
-            definitions = (document["schemas"] ?? document["definitions"]) as? [String: Any] ?? [:]
+            definitions = (document["schemas"] ?? document["definitions"] ?? (document["components"] as? [String: Any])?["schemas"])
+                as? [String: Any] ?? [:]
         }
+    }
+
+    /// What a `#/…` reference points at in the document, such as `#/components/parameters/limit`.
+    private func resolve(_ reference: String) -> Any? {
+        guard reference.hasPrefix("#/") else { return nil }
+        return reference.dropFirst(2).split(separator: "/").reduce(document as Any?) { node, key in
+            (node as? [String: Any])?[key.replacingOccurrences(of: "~1", with: "/").replacingOccurrences(of: "~0", with: "~")]
+        }
+    }
+
+    private func resolved(_ node: [String: Any]) -> [String: Any] {
+        (node["$ref"] as? String).flatMap { resolve($0) as? [String: Any] }.map(resolved) ?? node
     }
 
     private static func awsSchema(_ shape: [String: Any]) -> [String: Any] {
@@ -59,12 +76,19 @@ struct ProviderContract {
         guard depth < 100 else { throw Violation("\(path): recursive schema exceeds test limit") }
         if let reference = schema["$ref"] as? String {
             let name = reference.components(separatedBy: "/").last!
-            guard let target = definitions[name] as? [String: Any] else { throw Violation("Unknown provider schema \(reference)") }
+            guard let target = (resolve(reference) ?? definitions[name]) as? [String: Any] else { throw Violation("Unknown provider schema \(reference)") }
             try validate(value, schema: target, path: path, depth: depth + 1, requestBounds: requestBounds)
             return
         }
+        // OpenAPI 3.0 marks a value that may be null this way; 3.1 lists "null" among the types instead.
+        if value is NSNull, schema["nullable"] as? Bool == true { return }
         if let all = schema["allOf"] as? [[String: Any]] {
             for part in all { try validate(value, schema: part, path: path, depth: depth + 1, requestBounds: requestBounds) }
+        }
+        for key in ["oneOf", "anyOf"] {
+            guard let choices = schema[key] as? [[String: Any]] else { continue }
+            let fits = choices.filter { (try? validate(value, schema: $0, path: path, depth: depth + 1, requestBounds: requestBounds)) != nil }
+            guard key == "anyOf" ? !fits.isEmpty : fits.count == 1 else { throw Violation("\(path): fits \(fits.count) of the provider's \(key) choices") }
         }
         let types = (schema["type"] as? String).map { [$0] } ?? schema["type"] as? [String] ?? []
         let number = value as? NSNumber
@@ -257,5 +281,106 @@ struct ProviderContract {
         let operation = path["post"] as! [String: Any]
         let response = (operation["responses"] as! [String: [String: Any]])["200"]!
         try validate(payload, schema: response["schema"] as! [String: Any])
+    }
+
+    // MARK: OpenAPI
+
+    /// The path every operation's path follows, from OpenAPI 2's basePath or the first of OpenAPI 3's servers.
+    private var openAPIBasePath: String {
+        let server = ((document["servers"] as? [[String: Any]])?.first?["url"] as? String)
+            .flatMap { URL(string: $0.replacingOccurrences(of: "{", with: "%7B").replacingOccurrences(of: "}", with: "%7D")) }
+        return (document["basePath"] as? String ?? server?.path ?? "").removingPercentEncoding ?? ""
+    }
+
+    /// The operation an OpenAPI 2 or 3 document gives for the request's method and path, the path read after the
+    /// document's own base path, with its path-level parameters.
+    private func openAPIOperation(_ request: URLRequest) throws -> (operation: [String: Any], parameters: [[String: Any]]) {
+        guard let paths = document["paths"] as? [String: [String: Any]] else { throw Violation("Not an OpenAPI document") }
+        let requestPath = request.url?.path ?? ""
+        func pattern(_ template: String) -> String {
+            "^" + NSRegularExpression.escapedPattern(for: openAPIBasePath + template)
+                .replacingOccurrences(of: #"\\\{[^}]+\\\}"#, with: "[^/]+", options: .regularExpression) + "/?$"
+        }
+        let method = (request.httpMethod ?? "GET").lowercased()
+        // A literal path wins over a template that also matches, as OpenAPI says.
+        let matches = paths.keys.filter { requestPath.range(of: pattern($0), options: .regularExpression) != nil }
+            .sorted { $0.filter { $0 == "{" }.count < $1.filter { $0 == "{" }.count }
+        guard let template = matches.first(where: { paths[$0]?[method] != nil }) else {
+            throw Violation("\(method.uppercased()) \(requestPath) is not an operation in the provider's document")
+        }
+        let item = paths[template]!
+        let operation = item[method] as! [String: Any]
+        let parameters = ((item["parameters"] as? [[String: Any]] ?? []) + (operation["parameters"] as? [[String: Any]] ?? [])).map(resolved)
+        return (operation, parameters)
+    }
+
+    /// The request's method and path are an operation of the document; every query parameter it sends is one the
+    /// operation takes, with a value its schema allows; every required one is sent; and a JSON body fits the schema.
+    func validateOpenAPIRequest(_ request: URLRequest) throws {
+        let (operation, parameters) = try openAPIOperation(request)
+        let query = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let declared = parameters.filter { $0["in"] as? String == "query" }
+        for parameter in declared where parameter["required"] as? Bool == true {
+            guard query.contains(where: { $0.name == parameter["name"] as? String }) else { throw Violation("Missing query parameter \(parameter["name"] ?? "?")") }
+        }
+        for item in query {
+            // OpenAPI 2 puts the schema on the parameter itself, 3 under `schema`; a deepObject's keys come as name[key].
+            let name = item.name.components(separatedBy: "[").first!
+            guard let parameter = declared.first(where: { $0["name"] as? String == item.name || $0["name"] as? String == name }) else {
+                throw Violation("Unknown query parameter \(item.name)")
+            }
+            let schema = resolved(parameter["schema"] as? [String: Any] ?? parameter)
+            guard item.name == name else { continue }
+            let text = item.value ?? ""
+            func typed(_ text: String, _ schema: [String: Any]) -> Any {
+                switch schema["type"] as? String {
+                case "integer": return Int(text).map { $0 as Any } ?? text
+                case "number": return Double(text).map { $0 as Any } ?? text
+                case "boolean": return Bool(text).map { $0 as Any } ?? text
+                default: return text
+                }
+            }
+            if schema["type"] as? String == "array" {
+                let items = resolved(schema["items"] as? [String: Any] ?? [:])
+                for piece in text.split(separator: ",", omittingEmptySubsequences: false) {
+                    try validate(typed(String(piece), items), schema: items, path: item.name)
+                }
+            } else {
+                try validate(typed(text, schema), schema: schema, path: item.name)
+            }
+        }
+        let bodySchema = ((resolved(operation["requestBody"] as? [String: Any] ?? [:])["content"] as? [String: [String: Any]])?
+            .first { $0.key.contains("json") }?.value["schema"] as? [String: Any])
+            ?? parameters.first { $0["in"] as? String == "body" }?["schema"] as? [String: Any]
+        if let body = request.httpBody, !body.isEmpty {
+            guard let bodySchema else { throw Violation("The provider's operation takes no JSON body") }
+            try validate(JSONSerialization.jsonObject(with: body), schema: bodySchema, path: "body")
+        } else if (resolved(operation["requestBody"] as? [String: Any] ?? [:]))["required"] as? Bool == true {
+            throw Violation("The provider's operation requires a body")
+        }
+    }
+
+    /// A response body for the request, checked against what the document says the operation answers with that status,
+    /// and returned as text for a fake service to give.
+    func openAPIResponse(for request: URLRequest, status: Int = 200, _ payload: Any) throws -> String {
+        let (operation, _) = try openAPIOperation(request)
+        guard let responses = operation["responses"] as? [String: Any] else { throw Violation("The provider documents no answers") }
+        guard let documented = (responses[String(status)] ?? responses["\(status / 100)XX"] ?? responses["default"]) as? [String: Any] else {
+            throw Violation("The provider documents no \(status) answer")
+        }
+        let response = resolved(documented)
+        let schema = (response["content"] as? [String: [String: Any]])?.first { $0.key.contains("json") }?.value["schema"] as? [String: Any]
+            ?? response["schema"] as? [String: Any]
+        guard let schema else { throw Violation("The provider documents no JSON body for \(status)") }
+        try validate(payload, schema: schema, requestBounds: false)
+        return String(decoding: try JSONSerialization.data(withJSONObject: payload), as: UTF8.self)
+    }
+
+    /// As `openAPIResponse(for:)`, for the operation at `path`, written as it follows the document's base path, such as
+    /// `/issue/OPS-12`; for a fake service's answer set up before the adapter sends anything.
+    func openAPIResponse(_ method: String, _ path: String, status: Int = 200, _ payload: Any) throws -> String {
+        var request = URLRequest(url: URL(string: "https://contract.invalid" + openAPIBasePath + path)!)
+        request.httpMethod = method
+        return try openAPIResponse(for: request, status: status, payload)
     }
 }

@@ -4,7 +4,7 @@ Investigation reference:
 Objective:
 Champion and lead:
 Scope and exclusions:
-Assessment period:
+Report type and period:
 Collected at:
 
 ## Coverage and limitations
@@ -13,15 +13,27 @@ List the populations and sources examined, sampling choices, missing access, ret
 
 ## Evidence coverage
 
-| Supplied control / criterion | Owner | Population and period | Sample method | Evidence IDs | Coverage / limitation | Follow-up |
-| --- | --- | --- | --- | --- | --- | --- |
-| | | | | | | |
+| Supplied control / criterion | Also supports (ISO 27001) | Owner | Population and period | Sample method | Evidence IDs | Coverage / limitation | Follow-up |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| | | | | | | | |
+
+## Subservice organisations
+
+| Provider | Carved out or included | SOC report and period | Bridge letter | Controls expected of us |
+| --- | --- | --- | --- | --- |
+| | | | | |
 
 ## Readiness gaps
 
 | Finding ID | Gap | Evidence | Owner | Proposed action | Recheck |
 | --- | --- | --- | --- | --- | --- |
 | | | | | | |
+
+## Requests to owners
+
+| Request | Criterion / clause | Owner | Asked | Due | Status | Evidence IDs |
+| --- | --- | --- | --- | --- | --- | --- |
+| | | | | | | |
 
 ## Conclusions and next actions
 

@@ -1,4 +1,5 @@
 import AppKit
+import BrowserEngine
 import ComputerEngine
 import HubLink
 import NoodleCore
@@ -13,7 +14,11 @@ struct MainWindow: View {
     @Bindable var window: WindowState
     let setup: HarnessSetupController
     let computers: ComputerStore?
+    let browsers: BrowserPresentation?
     @Environment(\.openWindow) private var openWindow
+    /// The browsers there when New Browser opened, so the one it made is shown after.
+    @State private var browsersBeforeCreating: Set<UUID> = []
+    @State private var threatsContainerSize = CGSize(width: 1000, height: 760)
 
     var body: some View {
         Group {
@@ -37,6 +42,22 @@ struct MainWindow: View {
                 }
             }
         }
+        .onChange(of: OrganisationStatus.shared.allows(.browsers)) { _, allowed in
+            if !allowed {
+                window.creatingBrowser = false
+                window.selectedBrowser = nil
+            }
+        }
+        .onChange(of: window.creatingBrowser) { _, creating in
+            if creating { browsersBeforeCreating = Set(browsers?.library.profiles.map(\.id) ?? []) }
+        }
+        .sheet(isPresented: $window.creatingBrowser, onDismiss: {
+            guard let made = browsers?.library.profiles.first(where: { !browsersBeforeCreating.contains($0.id) }) else { return }
+            window.searchText = ""
+            window.selectSidebarItem(.browser(made.id), in: model, fromKeyboard: false)
+        }) {
+            if let browsers, OrganisationStatus.shared.allows(.browsers) { BrowserProfileEditor(presentation: browsers) }
+        }
     }
 
     @ViewBuilder private var mainContent: some View {
@@ -55,11 +76,14 @@ struct MainWindow: View {
     @ViewBuilder private var content: some View {
         @Bindable var model = model
         NavigationSplitView {
-            Sidebar(model: model, window: window, computers: computers)
+            Sidebar(model: model, window: window, computers: computers, browsers: browsers)
                 .navigationSplitViewColumnWidth(min: 280, ideal: 326, max: 380)
         } detail: {
             if let id = window.selectedComputer, let computers, OrganisationStatus.shared.allows(.computers) {
                 PionSelectedComputer(store: computers, id: id) { window.selectedComputer = nil }
+                    .disabled(model.isScripted)
+            } else if let id = window.selectedBrowser, let browsers, OrganisationStatus.shared.allows(.browsers) {
+                PionSelectedBrowser(presentation: browsers, id: id, opensPages: !model.isScripted, report: { model.problem = $0 }) { window.selectedBrowser = nil }
                     .disabled(model.isScripted)
             } else if let tool = window.selectedTool.flatMap({ id in model.connectionsController.registry.connections.first { $0.id == id } }) {
                 ToolPage(controller: model.connectionsController, connectionID: tool.id,
@@ -73,7 +97,7 @@ struct MainWindow: View {
                 .id(tool.id)
             } else if let conversation = model.conversation(model.selection) {
                 // Kept while the selection changes, as Noodle's is: only the transcript is replaced.
-                ConversationView(model: model, window: window, conversation: conversation)
+                ConversationView(model: model, window: window, conversation: conversation, presentsThreatsSheet: false)
             } else if model.agents.isEmpty {
                 ContentUnavailableView {
                     Label("No Agents", systemImage: "person.2")
@@ -89,12 +113,19 @@ struct MainWindow: View {
                 ContentUnavailableView("No Conversation Selected", systemImage: "shield.lefthalf.filled")
             }
         }
+        .onGeometryChange(for: CGSize.self, of: \.size) { threatsContainerSize = $0 }
+        // A native sheet makes the whole window, its toolbar included, modal.
+        .modifier(InvestigationThreatsSheet(model: model, window: window, investigation: model.investigation(model.selection),
+                                            containerSize: threatsContainerSize))
         // As in Noodle: the toolbar draws no band of its own over the content beneath it.
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .modifier(ConversationSheets(model: model, window: window, selection: $model.selection))
         .modifier(RecoveryConfirmations(window: window))
         .onAppear {
             window.openMain = { openWindow(id: "main") }
+            #if PION_DEV_HOOKS
+            ScenarioSession.openWindow = { openWindow(id: $0) }
+            #endif
             // As in Noodle: the conversations left in windows of their own open again, unless they float.
             PionWindows.conversations?.openMainWindow = { openWindow(id: "main") }
             PionWindows.conversations?.restoreWindows { id in
@@ -114,6 +145,7 @@ struct MainWindow: View {
             guard let id else { window.selectedFromKeyboard = false; return }
             window.selectedTool = nil
             window.selectedComputer = nil
+            window.selectedBrowser = nil
             model.markRead(id)
             guard !window.selectedFromKeyboard else { window.selectedFromKeyboard = false; return }
             window.composerFocusRequest = UUID()
@@ -127,6 +159,7 @@ struct Sidebar: View {
     let model: PionModel
     @Bindable var window: WindowState
     let computers: ComputerStore?
+    let browsers: BrowserPresentation?
     @AppStorage(SidebarOptions.showsClosedKey) private var showsClosed = false
     @AppStorage(SidebarTools.key) private var showsTools = false
     @AppStorage(ConversationListStyle.key) private var style = ConversationListStyle.standard.rawValue
@@ -202,8 +235,11 @@ struct Sidebar: View {
                         Button(kind.rawValue) { window.creatingComputer = kind }
                             .disabled(computers == nil || !OrganisationStatus.shared.allows(.computers))
                     }
+                    Divider()
+                    Button("New Browser") { window.creatingBrowser = true }
+                        .disabled(browsers == nil || !OrganisationStatus.shared.allows(.browsers))
                 } label: { Label("New", systemImage: "plus") }
-                    .help("New Investigation, Group, Agent or Computer")
+                    .help("New Investigation, Group, Agent, Computer or Browser")
             }
         }
     }
@@ -239,6 +275,10 @@ struct Sidebar: View {
         if let computers, OrganisationStatus.shared.allows(.computers) {
             PionComputerSidebar(store: computers, icons: icons, selected: window.selectedComputer, interactive: !model.isScripted,
                                 select: { select(.computer($0)) })
+        }
+        if let browsers, OrganisationStatus.shared.allows(.browsers) {
+            PionBrowserSidebar(presentation: browsers, icons: icons, selected: window.selectedBrowser, interactive: !model.isScripted,
+                               select: { select(.browser($0)) })
         }
         if showsTools, !model.connectionsController.registry.connections.isEmpty {
             if icons {

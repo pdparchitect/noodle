@@ -210,6 +210,8 @@ struct Scenario: Codable {
         var scroll: [String: String]?
         var windows: [ExtraWindow]?
         var sheet: Sheet?
+        /// light or dark: the Mac's appearance changing while Noodle is open.
+        var appearance: String?
 
         enum Sidebar: String, Codable { case visible, hidden }
 
@@ -419,7 +421,7 @@ extension Scenario {
             if !condition { throw ScenarioError(message()) }
         }
         try require(version == 1, "Scenario version \(version) is not supported.")
-        try require(appearance == nil || appearance == "dark", "Noodle is dark only: appearance must be \"dark\" or left out.")
+        try require(appearance == nil || appearance == "dark" || appearance == "light", "The appearance must be \"dark\", \"light\" or left out.")
         _ = try ScenarioTime.start(clock, now: Date())
         try film?.validate(media: media)
         for key in (settings ?? [:]).keys {
@@ -984,7 +986,7 @@ extension Scenario {
         store = NoodleStore(repository: repository, runtime: runtime, connectsServices: false)
         if let message = store.errorMessage { throw ScenarioError(message) }
         // Shots of a scenario that asks for dark look the same on a Mac set to light.
-        if scenario.appearance == "dark" { NSApp?.appearance = NSAppearance(named: .darkAqua) }
+        if let appearance = scenario.appearance { NSApp?.appearance = NSAppearance(named: appearance == "dark" ? .darkAqua : .aqua) }
         apply(scenario.present ?? .init())
     }
 
@@ -1227,6 +1229,7 @@ extension Scenario {
 
     /// The part of a presentation that is state in the store. Windows follow in `arrangeWindows`.
     func apply(_ present: Scenario.Presentation) {
+        if let appearance = present.appearance { NSApp?.appearance = NSAppearance(named: appearance == "dark" ? .darkAqua : .aqua) }
         if let id = present.select.flatMap({ seeded.conversations[$0]?.id }) { store.selectedConversationID = id }
         if let search = present.search { store.searchText = search }
         if let id = store.selectedConversationID {
