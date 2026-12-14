@@ -152,7 +152,10 @@ Use the toolbar to show tasks in one state, such as **Waiting on Me**, to show
 one bot's, to group them by conversation, bot, place or state, and to search
 their titles and notes (**⌘F**). Tasks a bot marked high priority come first,
 then the most recently changed. Use the arrow keys to move through the list
-and press Return to open a task's conversation.
+and press Return to open a task's conversation. When the bot pointed the task
+to a message, such as the request it came from or a question it waits on, the
+conversation opens at that message and highlights it for a moment. Opening a
+task from the sidebar does the same.
 
 The side of the window shows the selected task: its bot and group, its note,
 who it waits on, when it was created and last changed, and the latest

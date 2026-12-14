@@ -10,9 +10,9 @@ struct TaskEntry: Identifiable {
     var id: UUID { task.id }
 
     /// The open tasks of the owner's bots whose conversations are among `threads`, as the Mac lists them:
-    /// those waiting on the person first, then the ones in progress, then those waiting on someone else,
-    /// the most recently changed first within each. A bot that doesn't show its tasks, archived or suspended
-    /// until someone unsuspends it, is left out.
+    /// those waiting on the person first, then the ones in progress, then those waiting on someone else; within
+    /// each, higher priority first, then the most recently changed. A bot that doesn't show its tasks, archived or
+    /// suspended until someone unsuspends it, is left out.
     @MainActor static func listed(in threads: [(chats: HubChats, thread: HubThread)], filter: TaskListFilter) -> [TaskEntry] {
         guard filter != .hidden else { return [] }
         func rank(_ task: LinkTask) -> Int { task.waitingOn == .you ? 0 : task.state == .open ? 1 : 2 }
@@ -27,7 +27,7 @@ struct TaskEntry: Identifiable {
                     return TaskEntry(chats: chats, bot: bot, task: task, thread: thread)
                 }
             }
-        }.sorted { (rank($0.task), $1.task.updatedAt) < (rank($1.task), $0.task.updatedAt) }
+        }.sorted { rank($0.task) != rank($1.task) ? rank($0.task) < rank($1.task) : LinkTask.precedes($0.task, $1.task) }
     }
 
     @MainActor var stateLine: String {
@@ -39,6 +39,11 @@ struct TaskEntry: Identifiable {
     }
 
     var symbol: String { task.state == .waiting ? "circle.lefthalf.filled" : "circle.fill" }
+
+    /// Has its conversation open at the message the task is about, when the Hub sends one.
+    @MainActor func landOnItsMessage() {
+        if let messageID = task.messageID { chats.land(on: messageID, in: thread) }
+    }
 }
 
 struct TaskListRow: View {
@@ -48,9 +53,12 @@ struct TaskListRow: View {
         HStack(spacing: 10) {
             AgentAvatar(face: BotFace(entry.bot), size: 32)
             VStack(alignment: .leading, spacing: 2) {
-                // A bot may write Markdown; it shows here as plain text.
-                Text(MarkdownPlainText.convert(entry.task.title))
-                    .lineLimit(1)
+                HStack(spacing: 4) {
+                    TaskPriorityMark(priority: entry.task.rank)
+                    // A bot may write Markdown; it shows here as plain text.
+                    Text(MarkdownPlainText.convert(entry.task.title))
+                        .lineLimit(1)
+                }
                 Text("\(entry.bot.draft.name) · \(entry.stateLine)")
                     .font(.caption)
                     .foregroundStyle(entry.task.waitingOn == .you ? Color.accentColor : .secondary)
@@ -63,6 +71,22 @@ struct TaskListRow: View {
                 .lineLimit(1)
         }
         .contentShape(.rect)
+    }
+}
+
+/// An arrow beside a high or low priority task, as on the Mac; nothing for normal.
+private struct TaskPriorityMark: View {
+    let priority: LinkTask.Priority
+
+    var body: some View {
+        switch priority {
+        case .high:
+            Image(systemName: "arrow.up").foregroundStyle(.orange).accessibilityLabel("High priority")
+        case .low:
+            Image(systemName: "arrow.down").foregroundStyle(.secondary).accessibilityLabel("Low priority")
+        case .normal:
+            EmptyView()
+        }
     }
 }
 
@@ -84,6 +108,10 @@ struct TaskFeedbackSheet: View {
                     Label(entry.stateLine, systemImage: entry.symbol)
                         .foregroundStyle(entry.task.waitingOn == .you ? .primary : .secondary)
                     if let note = entry.task.note { Text(MarkdownPlainText.convert(note, lines: true)).foregroundStyle(.secondary) }
+                    // A Hub that does not send when the task began leaves it out.
+                    if let createdAt = entry.task.createdAt {
+                        LabeledContent("Created", value: createdAt.formatted(date: .abbreviated, time: .shortened))
+                    }
                 } header: {
                     Text(entry.bot.draft.name)
                 }

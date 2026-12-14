@@ -5,6 +5,8 @@
 ### Added
 
 - A bot can withdraw a call it is still waiting for you to approve, such as one it no longer needs; it leaves Approvals on your devices.
+- Paired devices receive each task’s priority and creation time. Devices that haven’t been updated still list tasks as before.
+- Paired devices receive the message each task is about, so opening the task shows it.
 
 ### Changed
 

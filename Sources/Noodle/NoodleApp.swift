@@ -252,7 +252,7 @@ struct NoodleApp: App {
         .windowResizability(.contentMinSize)
         .commandsRemoved()
 
-        TasksWindowScene(store: store) { store.openNotification(conversationID: $0, messageID: nil) }
+        TasksWindowScene(store: store) { store.openNotification(conversationID: $0, messageID: $1, highlights: true) }
 
         Settings {
             NoodleSettingsView()
