@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Added
+
+- A bot can withdraw a call it is still waiting for you to approve, such as one it no longer needs; it leaves Approvals on your devices.
+
+## [0.11.1] - 2026-12-12
+
+### Fixed
+
+- Bots get a reminder to reread changed tool instructions even when the skill description stays the same.
+
 ## [0.11.0] - 2026-12-10
 
 ### Changed

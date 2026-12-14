@@ -823,6 +823,18 @@ public final class AgentRuntimeCoordinator {
         }
     }
 
+    /// Refresh the tool index and tell a resumed session which generated instructions to reread.
+    public func observeToolSkills(of broker: ToolBridgeBroker, repository: WorkspaceRepository,
+                                  agent: @escaping @MainActor @Sendable (UUID) -> AgentRecord?) {
+        broker.onSkillsChanged = { [weak self] id, names in
+            Task { @MainActor in
+                guard let self, let bot = agent(id) else { return }
+                _ = try? repository.synchronizeAgentWorkspace(bot)
+                self.wake(id, note: AgentWake.toolSkillsUpdatedNote(names), repository: repository)
+            }
+        }
+    }
+
     /// Wakes a bot with a note from Noodle, listed with its own wakes; a busy bot gets it once free.
     public func wake(_ agentID: UUID, note: String, repository: WorkspaceRepository) {
         let date = now()

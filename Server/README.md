@@ -437,9 +437,10 @@ its ID. Its owner's devices see the change, and the server's activity log says w
 ## Moving bots and groups
 
 Bots can move from Noodle on a Mac to the server with their memory, files and their chats with you,
-and groups with their messages. In Noodle, choose **File → Export…**, pick the groups and bots and a
-folder, and choose **Export**. Picking a group picks every bot in it. They are saved together as one
-`.noodleexport` folder and archived on the Mac, so they stop working there. Copy the folder to the
+and groups with their messages. In Noodle, choose **File → Export…** and select the groups and bots
+to move. Selecting a group includes every bot in it. You can search without losing your selections.
+Click **Export…**, choose a folder, then click **Export**. Noodle saves them together in one
+`.noodleexport` folder and archives them on the Mac, so they stop working there. Copy the folder to the
 server, somewhere the server's account can read, and import it for its person:
 
 ```

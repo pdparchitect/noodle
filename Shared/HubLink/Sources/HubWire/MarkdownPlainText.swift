@@ -1,19 +1,18 @@
 import Foundation
 
 public enum MarkdownPlainText {
-    public static func convert(_ markdown: String) -> String {
-        let visibleText = markdown
+    /// The text markdown shows, on one line for a row; `lines` keeps its lines, for a note shown in full.
+    public static func convert(_ markdown: String, lines: Bool = false) -> String {
+        markdown
             .split(whereSeparator: \Character.isNewline)
             .compactMap { line -> String? in
                 let source = String(line)
                 let trimmed = source.trimmingCharacters(in: .whitespaces)
                 guard !trimmed.hasPrefix("```"), !trimmed.hasPrefix("~~~") else { return nil }
-                return InlineMarkdown.plainText(source, blocks: true)
+                let text = InlineMarkdown.plainText(source, blocks: true).split(whereSeparator: \Character.isWhitespace).joined(separator: " ")
+                return text.isEmpty ? nil : text
             }
-            .joined(separator: " ")
-        return visibleText
-            .split(whereSeparator: \Character.isWhitespace)
-            .joined(separator: " ")
+            .joined(separator: lines ? "\n" : " ")
     }
 }
 

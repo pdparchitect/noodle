@@ -125,33 +125,42 @@ import NoodleCore
         conversationWindow.close()
     }
 
-    /// An archived bot's picture stays in its row, grayed, but opens no profile: nothing in it applies until
-    /// the bot is brought back with its Archived switch.
-    func testAnArchivedBotsPictureOpensNoProfile() async throws {
+    /// An archived bot's picture stays in its row, grayed, and opens a profile that offers only Unarchive and Delete.
+    func testAnArchivedBotsPictureOffersOnlyUnarchiveAndDelete() async throws {
         let f = try fixture()
         XCTAssertTrue(f.store.setArchived(true, agentID: f.a.id))
         let settings = hostSettings(f)
         settings.window?.orderFront(nil)
-        let picture = try await control("Show profile for \(f.a.displayName)", in: settings)
-        XCTAssertFalse(enabled(picture))
-        press(picture)
-        try await Task.sleep(for: .milliseconds(300))
-        XCTAssertFalse(NSApp.windows.contains { $0.isVisible && $0 !== settings.window && self.hasControl("Close bot profile", in: $0.contentView ?? NSView()) })
-        let other = try await control("Show profile for \(f.b.displayName)", in: settings)
-        XCTAssertTrue(enabled(other), "Others still open theirs")
+        let profile = try await openProfile(f.a.displayName, in: settings)
+        _ = try await control("Delete Bot", in: profile)
+        XCTAssertFalse(hasControl("Direct Message", in: profile))
+        press(try await control("Unarchive Bot", in: profile))
+        try await wait { f.store.agents.first { $0.id == f.a.id }?.archivedAt == nil }
+        profile.window?.close()
+        settings.window?.close()
     }
 
-    /// An archived group's picture opens no profile, as an archived bot's does.
-    func testAnArchivedGroupsPictureOpensNoProfile() async throws {
+    /// An archived group's picture opens a profile that offers only Unarchive and Delete, as an archived bot's does.
+    func testAnArchivedGroupsPictureOffersOnlyUnarchiveAndDelete() async throws {
         let f = try fixture(), group = try f.group()
         XCTAssertTrue(f.store.setArchived(true, conversationID: group.id))
         let settings = host(GroupsSettingsView().environment(f.store).preferredColorScheme(.dark))
-        settings.window?.orderFront(nil)
-        let picture = try await control("Show profile for Project", in: settings)
-        XCTAssertFalse(enabled(picture))
-        press(picture)
-        try await Task.sleep(for: .milliseconds(300))
-        XCTAssertFalse(NSApp.windows.contains { $0.isVisible && $0 !== settings.window && self.hasControl("Close group profile", in: $0.contentView ?? NSView()) })
+        let window = try XCTUnwrap(settings.window)
+        window.orderFront(nil)
+        press(try await control("Show profile for Project", in: settings))
+        var popover: NSView?
+        try await wait {
+            popover = NSApp.windows.filter { $0.isVisible && $0 !== window && $0.sheetParent == nil }
+                .compactMap(\.contentView).first { self.hasControl("Close group profile", in: $0) }
+            return popover != nil
+        }
+        let profile = try XCTUnwrap(popover)
+        _ = try await control("Delete Group", in: profile)
+        XCTAssertFalse(hasControl("Edit Group", in: profile))
+        press(try await control("Unarchive Group", in: profile))
+        try await wait { f.store.conversations.first { $0.id == group.id }?.archivedAt == nil }
+        profile.window?.close()
+        window.close()
     }
 
     private func hostSettings(_ f: StoreFixture) -> NSView {

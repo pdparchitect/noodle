@@ -349,6 +349,38 @@ final class HubHarnessChoiceTests: XCTestCase {
         XCTAssertFalse(alone.showsThisMac)
         XCTAssertTrue(alone.isShowingAll)
     }
+
+    /// A group kept on this Mac with a Hub's bot in it is this Mac's: the Hub only holds a copy for its bot to take part
+    /// from, so it shows in This Mac, not in the Hub's space.
+    func testAGroupKeptHereWithAHubsBotStaysInThisMacsSpace() throws {
+        let f = try StoreFixture()
+        defer { f.cleanUp() }
+        UserDefaults.standard.removeObject(forKey: NoodleStore.spaceKey)
+        addTeardownBlock { UserDefaults.standard.removeObject(forKey: NoodleStore.spaceKey) }
+        let onHub = try f.group([f.a.id], name: "On the Hub")
+        let keptHere = try f.group([f.a.id, f.b.id], name: "Kept here")
+        // Pretend bot A and the first group are on a joined Hub, which holds a copy of the second, kept here.
+        let folder = f.repository.rootURL.appendingPathComponent("Hubs/\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let hub: [String: Any] = ["name": "Mac mini", "key": LinkIdentity().publicKey.x963.base64EncodedString(),
+                                  "endpoints": [], "userName": "Ada"]
+        try JSONSerialization.data(withJSONObject: hub).write(to: folder.appendingPathComponent("hub.json"))
+        let entry: [String: Any] = ["remote": UUID().uuidString, "remoteConversation": UUID().uuidString,
+                                    "agent": f.a.id.uuidString, "conversation": f.directA.id.uuidString, "synced": 0]
+        try JSONSerialization.data(withJSONObject: [entry]).write(to: folder.appendingPathComponent("mirror.json"))
+        let groups: [[String: Any]] = [
+            ["remote": UUID().uuidString, "conversation": onHub.id.uuidString, "synced": 0],
+            ["remote": UUID().uuidString, "conversation": keptHere.id.uuidString, "synced": 0, "keptHere": true],
+        ]
+        try JSONSerialization.data(withJSONObject: groups).write(to: folder.appendingPathComponent("groups.json"))
+        let store = NoodleStore(repository: f.repository, runtime: f.runtime.runtime, connectsServices: false)
+        let mirror = try XCTUnwrap(store.hubMirror(forAgent: f.a.id))
+
+        store.showSpace(mirror)
+        XCTAssertEqual(Set(store.filteredConversations.map(\.id)), [f.directA.id, onHub.id])
+        store.showThisMac()
+        XCTAssertEqual(Set(store.filteredConversations.map(\.id)), [f.directB.id, keptHere.id])
+    }
 }
 
 /// New bots and groups start on the Hub whose space is shown, so they appear there; the person can still choose another place.

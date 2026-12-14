@@ -102,6 +102,8 @@ import SwiftUI
     }
 
     var showsInspector = true
+    /// The selected Investigation's threats over it, as Rook's Mission graph; leaving the Investigation closes them.
+    var showsThreats = false
     var inspectorTab: InspectorTab = .caseRecord
     /// Asks the composer of the selected conversation to take the keyboard.
     var composerFocusRequest = UUID()

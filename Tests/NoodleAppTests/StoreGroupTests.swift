@@ -314,6 +314,16 @@ import XCTest
         f.store.searchText = "Grac"
         XCTAssertFalse(f.store.showsAllMentions, "A new search starts short again")
     }
+
+    /// Edit Bot keeps a bot's description with the bot, not with its conversation.
+    func testSearchFindsABotByTheDescriptionItWasGiven() throws {
+        let f = try fixture()
+        XCTAssertTrue(f.store.updateAgent(f.a, name: f.a.displayName, harnessIdentifier: HarnessProvider.codex.rawValue,
+            modelIdentifier: nil, reasoningEffort: nil, avatarSymbolName: nil, avatarColorIndex: 0, avatarImageData: nil,
+            publicDescription: "Head of contracts", backstory: "Backstory"), f.store.errorMessage ?? "")
+        f.store.searchText = "contracts"
+        XCTAssertEqual(f.store.sidebarSearch?.bots.map(\.id), [f.directA.id])
+    }
     func testFailedAddedMemberInboxWriteRollsBackEarlierWritesAndRetryPreservesHistoryBoundary() throws {
         let f = try fixture(), third = try f.runtime.agent("Linus")
         f.store.reload()

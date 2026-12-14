@@ -758,6 +758,50 @@ import XCTest
         XCTAssertEqual(Set(copy.participantIDs), [theo.id, diego.id])
     }
 
+    /// A group exported with its bots is archived here, and the Hub has it from the export: the Hub's bots in it are no
+    /// reason to keep a second copy there.
+    func testAGroupMovedToTheHubWithItsBotsGetsNoSecondCopyThere() async throws {
+        let f = try await fixture()
+        let local = WorkspaceRepository(rootURL: f.root.appendingPathComponent("Noodle"))
+        try local.prepare()
+        let diego = try local.createAgent(named: "Diego", harnessIdentifier: "codex").agent
+        let will = try local.createAgent(named: "Will", harnessIdentifier: "codex").agent
+        let group = try local.createGroup(named: "CBK Dev", participantIDs: [diego.id, will.id], existingAgents: local.loadAgents())
+        _ = try local.sendAgentMessage(agentID: diego.id, conversationID: group.id, body: "Branch is green.")
+
+        let bundle = try local.moveOut(bots: [diego.id, will.id], groups: [group.id], into: f.root.appendingPathComponent("Bundles"))
+        _ = try f.hub.bots.adminImport(bundle, for: f.ada)
+        let mirror = HubMirror(pairing: f.mac, repository: local, directory: f.mac.directory)
+        await mirror.sync()
+        await mirror.reconcileLocalGroups()
+        XCTAssertNil(mirror.error)
+
+        XCTAssertNil(try f.hub.repository.loadConversations().first { $0.keptOn?.conversation == group.id })
+        XCTAssertEqual(try f.hub.repository.loadConversations().filter { $0.displayName == "CBK Dev" }.count, 1)
+    }
+
+    /// Archiving a group kept here takes the Hub's copy of it away; the group here stays.
+    func testArchivingAGroupKeptOnTheMacTakesItsCopyAway() async throws {
+        let f = try await fixture()
+        let local = WorkspaceRepository(rootURL: f.root.appendingPathComponent("Noodle"))
+        try local.prepare()
+        let theo = try local.createAgent(named: "Theo", harnessIdentifier: "codex").agent
+        let mirror = HubMirror(pairing: f.mac, repository: local, directory: f.mac.directory)
+        await mirror.sync()
+        let jeeves = try XCTUnwrap(mirror.localAgentID(remote: f.jeeves))
+        let group = try local.createGroup(named: "Release", participantIDs: [theo.id, jeeves], existingAgents: local.loadAgents())
+        await mirror.reconcileLocalGroups()
+        func copy() throws -> BotConversation? { try f.hub.repository.loadConversations().first { $0.keptOn?.conversation == group.id } }
+        XCTAssertNotNil(try copy())
+
+        _ = try local.setConversationArchived(true, conversationID: group.id)
+        await mirror.reconcileLocalGroups()
+        XCTAssertNil(mirror.error)
+        XCTAssertNil(try copy())
+        XCTAssertFalse(mirror.relays(conversation: group.id))
+        XCTAssertTrue(try local.loadConversations().contains { $0.id == group.id })
+    }
+
     /// Brought back here before the Hub has it, an archived bot that was moved stays this Mac's.
     func testABotMovedOutAndBroughtBackStaysHere() async throws {
         let f = try await fixture()

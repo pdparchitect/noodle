@@ -38,7 +38,7 @@ struct AttachmentGalleryTests {
     }
 
     /// As drawn: in Stack a noodlet sits whole above the pictures, and only the pictures overlap.
-    @MainActor @Test func stackLeavesANoodletUncovered() throws {
+    @MainActor @Test func stackLeavesANoodletUncovered() async throws {
         let items = [file("Explainer", url: "noodlet://explainer"), file("One.png"), file("Two.png")]
         let colors: [Color] = [.red, .green, .blue]
         let view = MessageAttachments(attachments: items, mode: .stack, trailing: false) { item, _ in
@@ -47,7 +47,7 @@ struct AttachmentGalleryTests {
         let renderer = ImageRenderer(content: view)
         renderer.scale = 1
         renderer.proposedSize = ProposedViewSize(width: 390, height: nil)
-        let image = try #require(renderer.cgImage)
+        let image = try await Self.drawn(by: renderer, at: [(140, 190), (30, 300)])
         #expect(image.width == 213)
         #expect(image.height == 420)
         #expect(try Self.pixel(of: image, x: 140, y: 190).red > 200, "Nothing may cover the noodlet")
@@ -68,12 +68,27 @@ struct AttachmentGalleryTests {
         #expect(image.height == 200)
     }
 
-    private static func pixel(of image: CGImage, x: Int, y: Int) throws -> (red: UInt8, green: UInt8, blue: UInt8) {
+    /// The renderer's image once it has drawn something at each of `points`. On a simulator whose GPU has not yet built
+    /// what drawing needs, the first image can come before it is ready: the renderer stops waiting ("image provider timed
+    /// out") and hands over an image with places left empty. Drawn again, the image is whole; what covers what is then
+    /// for the caller to check.
+    @MainActor private static func drawn<Content: View>(by renderer: ImageRenderer<Content>, at points: [(x: Int, y: Int)],
+                                                       attempts: Int = 10) async throws -> CGImage {
+        var image = try #require(renderer.cgImage)
+        for _ in 1..<attempts {
+            guard try points.contains(where: { try pixel(of: image, x: $0.x, y: $0.y).alpha == 0 }) else { break }
+            try await Task.sleep(for: .milliseconds(200))
+            image = try #require(renderer.cgImage)
+        }
+        return image
+    }
+
+    private static func pixel(of image: CGImage, x: Int, y: Int) throws -> (red: UInt8, green: UInt8, blue: UInt8, alpha: UInt8) {
         var data = [UInt8](repeating: 0, count: 4)
         let context = try #require(CGContext(data: &data, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
                                              space: CGColorSpaceCreateDeviceRGB(),
                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
         context.draw(image, in: CGRect(x: -x, y: y - image.height + 1, width: image.width, height: image.height))
-        return (data[0], data[1], data[2])
+        return (data[0], data[1], data[2], data[3])
     }
 }

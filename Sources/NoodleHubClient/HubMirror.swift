@@ -204,7 +204,7 @@ import Observation
     private func keeps(_ local: UUID) -> Bool { groups.contains { $0.conversation == local && $0.keptHere == true } }
 
     /// Gives this Hub's bots in groups kept here a copy of each on the Hub to take part from, keeps it as the group here
-    /// is, and takes it away once none of them is left in it.
+    /// is, and takes it away once none of them is left in it or the group is archived.
     public func reconcileLocalGroups() async {
         do {
             try await keepCopies()
@@ -221,7 +221,8 @@ import Observation
             let entry = groups.first { $0.conversation == conversation.id }
             // A group kept on the Hub follows the Hub.
             guard entry == nil || entry?.keptHere == true else { continue }
-            guard conversation.participantIDs.contains(where: standIns.contains) else {
+            // An archived group, as one exported to the Hub is, keeps no copy there.
+            guard conversation.archivedAt == nil, conversation.participantIDs.contains(where: standIns.contains) else {
                 if let entry { try await dropCopy(entry) }
                 continue
             }
@@ -353,8 +354,9 @@ import Observation
         saveGroups()
     }
 
-    /// The local copies of this Hub's bots' conversations and its groups.
-    public var localConversationIDs: [UUID] { threads.map(\.local) }
+    /// The local copies of this Hub's bots' conversations and its groups. A group kept here is this Mac's, though the Hub
+    /// holds a copy of it for its bots.
+    public var localConversationIDs: [UUID] { threads.map(\.local).filter { !keeps($0) } }
 
     private var threads: [Thread] {
         entries.map { Thread(remote: $0.remoteConversation, local: $0.conversation, synced: $0.synced, background: $0.background) }
@@ -1293,7 +1295,11 @@ import Observation
             conversationID: thread.remote, after: thread.synced, limit: 100))) else {
             throw LinkError("The Hub sent an unexpected answer.")
         }
-        var known = Set(try repository.loadMessages(conversationID: thread.local).map(\.id))
+        // The transcript is read and the page written off the main actor, once per page: a long history is thousands
+        // of messages, and each read or write is the whole transcript.
+        let repository = repository, local = thread.local
+        var known = Set(try await Task.detached { try repository.loadMessages(conversationID: local) }.value.map(\.id))
+        var copies: [ChatMessage] = []
         var delivered: Set<UUID> = []
         var latest: Date?
         // This Mac's own bots in a group read its files here, so those come down at once.
@@ -1350,11 +1356,12 @@ import Observation
             copy.task = message.task.map { task in
                 TaskReference(id: task.id, agentID: entries.first { $0.remote == task.botID }?.agent ?? task.botID, title: task.title)
             }
-            try repository.append(copy)
+            copies.append(copy)
             known.insert(message.id)
             latest = message.createdAt
             if copy.author == .user || copy.author == .system { arrived.append(copy) }
         }
+        if !copies.isEmpty { try await Task.detached { [copies] in try repository.append(contentsOf: copies) }.value }
         if !delivered.isEmpty { try repository.markDelivered(conversationID: thread.local, messageIDs: delivered) }
         if let latest, var conversation = try repository.loadConversations().first(where: { $0.id == thread.local }) {
             conversation.updatedAt = max(conversation.updatedAt, latest)

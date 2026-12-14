@@ -1,0 +1,144 @@
+{
+  "version": 1,
+  "title": "The Second Key",
+  "summary": "A fictional incident at Larkspur. Someone makes 18,420 model calls using a demo key six days after the last worker shut down. Four agents trace the bill to a support session and uncover a second key that belongs to a customer. All evidence and terminal output are staged.",
+  "clock": "03:43",
+  "appearance": "dark",
+  "champion": "Avery Lin",
+  "settings": {
+    "PionBackdropEffect": "dither",
+    "PionWindowSurface": "frosted",
+    "sidebarTasks": "allOpen"
+  },
+  "agents": [
+    {
+      "key": "margot",
+      "name": "Lunar Fox",
+      "harness": "claude-code",
+      "model": "opus",
+      "description": "Incident lead",
+      "avatar": { "symbol": "star.fill", "color": 0 },
+      "status": { "phase": "working", "detail": "Waiting on Avery" },
+      "tasks": [
+        { "title": "Approve Juniper’s notice", "in": "night", "on": "user", "note": "Their key appeared in a trace. Only their team can check its use." }
+      ]
+    },
+    {
+      "key": "rafe",
+      "name": "Quiet Lynx",
+      "harness": "codex",
+      "model": "gpt-5.2-codex",
+      "description": "Trace analysis",
+      "avatar": { "symbol": "waveform.path.ecg", "color": 2 },
+      "status": { "phase": "ready", "detail": "Reconciled the four matches" }
+    },
+    {
+      "key": "ines",
+      "name": "Clever Heron",
+      "harness": "claude-code",
+      "model": "opus",
+      "description": "Identity and access",
+      "avatar": { "symbol": "person.badge.key.fill", "color": 3 },
+      "status": { "phase": "working", "detail": "Checking other support sessions" },
+      "tasks": [
+        { "title": "Check overnight sessions", "in": "night", "note": "Check session owners against the duty roster." }
+      ]
+    },
+    {
+      "key": "sasha",
+      "name": "Indigo Moth",
+      "harness": "claude-code",
+      "model": "sonnet",
+      "description": "Customer impact",
+      "avatar": { "symbol": "building.2.fill", "color": 4 },
+      "status": { "phase": "ready", "detail": "Matched the second owner" }
+    }
+  ],
+  "computers": [
+    {
+      "key": "lab",
+      "name": "Trace Lab",
+      "agents": ["rafe"],
+      "terminal": "\u001b[38;2;92;226;195magent@pion-computer\u001b[0m:\u001b[94m/workspace/INV-0074\u001b[0m$ ./night-shift --session S-17 --redact\n\n  \u001b[1mNIGHT SHIFT\u001b[0m     \u001b[38;2;141;162;189mINV-0074     /     LARKSPUR     /     03:42 UTC\u001b[0m     \u001b[38;2;92;226;195mREDACTED\u001b[0m\n  \u001b[38;2;141;162;189m────────────────────────────────────────────────────────────────────────────\u001b[0m\n\n  \u001b[1m18,420 calls\u001b[0m           \u001b[1m12 minutes\u001b[0m            \u001b[1m0 workers online\u001b[0m\n  \u001b[38;2;141;162;189mDemo account  ·  accepted requests per two minutes  ·  UTC\u001b[0m\n\n  03:17      180    \u001b[38;2;92;226;195m█\u001b[0m\n  03:19      920    \u001b[38;2;92;226;195m██████\u001b[0m\n  03:21    2,380    \u001b[38;2;255;194;99m████████████████\u001b[0m\n  03:23    4,380    \u001b[38;2;255;194;99m█████████████████████████████\u001b[0m\n  03:25    5,880    \u001b[38;2;255;118;114m███████████████████████████████████████\u001b[0m  \u001b[38;2;255;118;114mPEAK\u001b[0m\n  03:27    4,680    \u001b[38;2;255;118;114m███████████████████████████████\u001b[0m\n  03:29        \u001b[38;2;92;226;195m■  KEY REVOKED\u001b[0m     \u001b[38;2;141;162;189mNo further calls accepted through 03:42\u001b[0m\n\n  \u001b[38;2;141;162;189m────────────────────────────────────────────────────────────────────────────\u001b[0m\n  \u001b[1mSUPPORT SESSION  S-17\u001b[0m    \u001b[38;2;141;162;189m03:14 UTC   /   48 traces returned   /   2 keys\u001b[0m\n\n  \u001b[38;2;141;162;189mTRACE       OWNER               KEY ID       EXPOSURE          USAGE\u001b[0m\n  TR-044      Larkspur            DEMO-7       \u001b[38;2;255;118;114mConfirmed\u001b[0m         18,420 calls\n  TR-045      Juniper Air         JUN-2        \u001b[38;2;255;118;114mConfirmed\u001b[0m         \u001b[38;2;255;194;99mUnknown\u001b[0m\n\n  \u001b[38;2;141;162;189m03:14\u001b[0m   ┌─  Trace archive     \u001b[38;2;141;162;189mOriginals  ·  48 reads\u001b[0m\n          └─  AI summaries      \u001b[38;2;141;162;189mCopies     ·   2 reads  ·  same two keys\u001b[0m\n\n  \u001b[38;2;92;226;195mCLOSED\u001b[0m    S-17 ended at 03:26. Larkspur revoked DEMO-7 at 03:29.\n  \u001b[38;2;255;194;99mPENDING\u001b[0m   Only Juniper Air can verify usage and replace JUN-2.\n\n  \u001b[38;2;141;162;189mEvidence  V-1 to V-5     /     IDs only     /     No prompt text or key values\u001b[0m\n\n\u001b[38;2;92;226;195magent@pion-computer\u001b[0m:\u001b[94m/workspace/INV-0074\u001b[0m$ \u001b[?25l"
+    }
+  ],
+  "conversations": [
+    {
+      "key": "night",
+      "pinned": true,
+      "group": { "name": "The second key", "members": ["margot", "rafe", "ines", "sasha"] },
+      "messages": [
+        { "at": "03:21", "from": "user", "text": "Why did a retired demo start billing us at **03:17 UTC**?" },
+        { "at": "03:23", "from": "rafe", "text": "**No workers for six days.** The provider is still billing model calls to `DEMO-7`." },
+        { "at": "03:25", "from": "ines", "text": "At 03:14 support session `S-17` read **48 traces** and two AI summaries. The analyst is off shift and denies opening them." },
+        { "at": "03:26", "from": "user", "text": "End S-17. Revoke the key. Save only redacted logs." },
+        { "at": "03:30", "from": "margot", "text": "Session ended at 03:26. Key revoked at 03:29. **18,420 calls in twelve minutes.**\n\n@Quiet Lynx, which of those 48 traces exposed a key?" },
+        { "at": "03:35", "from": "rafe", "text": "**Trace Lab** found **four matches, two distinct keys**. Each appeared once in a trace and again in its AI summary.\n\n| Trace | Owner | Key ID | Accepted calls | Status |\n| --- | --- | --- | --- | --- |\n| TR-044 | Larkspur | DEMO-7 | 18,420 | Revoked |\n| TR-045 | Juniper Air | JUN-2 | Unknown | Awaiting owner |" },
+        { "at": "03:39", "from": "sasha", "text": "**Exposure confirmed.** Only Juniper Air can check their account for misuse." },
+        { "at": "03:42", "from": "margot", "text": "@Avery, **notify Juniper Air now**? I’ll include the trace ID and time so they can check their logs while they replace the key." }
+      ],
+      "investigation": {
+        "number": 74,
+        "title": "The second key",
+        "objective": "Account for the overnight model calls, identify whose keys were exposed and get each owner to confirm rotation.",
+        "severity": "critical",
+        "status": "triaging",
+        "source": "Larkspur · Model spend alert",
+        "opened": "03:21",
+        "lead": "margot",
+        "case": {
+          "entities": [
+            { "kind": "identity", "name": "Support analyst", "detail": "On-call role held by the owner of S-17", "at": "03:25", "by": "ines" },
+            { "kind": "service", "name": "Support console", "detail": "Session S-17 ended at 03:26 UTC", "at": "03:25", "by": "ines" },
+            { "kind": "service", "name": "Trace archive", "detail": "48 original traces in the access log", "at": "03:25", "by": "rafe" },
+            { "kind": "service", "name": "AI summaries", "detail": "Two derived records retained copies of the keys", "at": "03:25", "by": "rafe" },
+            { "kind": "identity", "name": "Larkspur demo", "detail": "DEMO-7 revoked at 03:29 UTC", "at": "03:29", "by": "rafe" },
+            { "kind": "identity", "name": "Juniper Air key", "detail": "Customer owns JUN-2 and the provider audit log", "at": "03:39", "by": "sasha" }
+          ],
+          "evidence": [
+            { "source": "Worker inventory", "method": "Compare deployment history with the overnight schedule", "result": "The last demo worker stopped six days ago. No scheduled jobs or running replicas during the spike.", "at": "03:23", "by": "rafe" },
+            { "source": "Support audit log", "method": "Match S-17 to the duty roster and confirm activity with the analyst", "result": "At 03:14 the console returned 48 traces and two AI summaries. The analyst denied the reads. Operations ended S-17 at 03:26. Other analysts can still read both views. The export starts at 03:14.", "at": "03:27", "by": "ines" },
+            { "source": "Model usage ledger", "method": "Reconcile accepted calls by key ID against the revocation receipt", "result": "DEMO-7 made 18,420 calls from 03:17 until revocation at 03:29. The provider confirmed revocation.", "at": "03:30", "by": "rafe" },
+            { "source": "Trace Lab", "method": "Compare redacted key fingerprints in the records returned to S-17", "result": "TR-044 held DEMO-7. TR-045 held JUN-2. Each summary repeated its original key. Four appearances reduce to two distinct keys.", "at": "03:35", "by": "rafe" },
+            { "source": "Tenant register", "method": "Match TR-045 to its project owner and billing boundary", "result": "Juniper Air owns JUN-2. Only Juniper Air can confirm provider activity or revoke it. The incident team holds no usage records for that account.", "at": "03:39", "by": "sasha" }
+          ],
+          "findings": [
+            { "claim": "The unauthorized session saw two distinct keys, each in an original trace and its summary.", "evidence": ["V-2", "V-4"], "confidence": "high", "entities": ["Trace archive", "AI summaries"], "at": "03:36", "by": "rafe" },
+            { "claim": "Juniper Air’s key was exposed. Its use remains unknown.", "evidence": ["V-2", "V-4", "V-5"], "confidence": "high", "entities": ["Juniper Air key"], "at": "03:40", "by": "sasha" },
+            { "claim": "The timing makes S-17 the likely source of the demo key used for the spike. The provider ledger cannot identify the caller.", "evidence": ["V-1", "V-2", "V-3", "V-4"], "confidence": "medium", "entities": ["Support console", "Larkspur demo"], "at": "03:42", "by": "margot" }
+          ],
+          "links": [
+            { "from": "Trace archive", "to": "Larkspur demo", "requires": "read", "grants": "use", "how": "TR-044 exposed the demo key.", "confidence": "verified", "likelihood": "likely", "evidence": ["V-3", "V-4"], "at": "03:36", "by": "rafe",
+              "controls": [{ "control": "The provider confirmed revocation of DEMO-7.", "evidence": ["V-3"], "at": "03:37", "by": "margot" }] },
+            { "from": "AI summaries", "to": "Larkspur demo", "requires": "read", "grants": "use", "how": "The summary repeated DEMO-7.", "confidence": "verified", "likelihood": "likely", "evidence": ["V-3", "V-4"], "at": "03:36", "by": "rafe",
+              "controls": [{ "control": "The provider confirmed revocation of DEMO-7.", "evidence": ["V-3"], "at": "03:37", "by": "margot" }] },
+            { "from": "Support analyst", "to": "Support console", "requires": "use", "grants": "use", "how": "The analyst role opens the support console.", "confidence": "verified", "likelihood": "very-likely", "evidence": ["V-2"], "at": "03:28", "by": "ines" },
+            { "from": "Support console", "to": "Trace archive", "requires": "use", "grants": "read", "how": "The console displays saved prompts.", "confidence": "verified", "likelihood": "likely", "evidence": ["V-2"], "at": "03:28", "by": "ines" },
+            { "from": "Support console", "to": "AI summaries", "requires": "use", "grants": "read", "how": "The console also displays retained summaries.", "confidence": "verified", "likelihood": "likely", "evidence": ["V-2"], "at": "03:28", "by": "ines" },
+            { "from": "Trace archive", "to": "Juniper Air key", "requires": "read", "grants": "use", "how": "TR-045 contained the customer’s model key.", "confidence": "inferred", "likelihood": "likely", "assumptions": "Juniper Air has yet to confirm whether JUN-2 is still active.", "evidence": ["V-4", "V-5"], "at": "03:40", "by": "sasha" },
+            { "from": "AI summaries", "to": "Juniper Air key", "requires": "read", "grants": "use", "how": "The summary of TR-045 repeated the same key.", "confidence": "inferred", "likelihood": "likely", "assumptions": "Juniper Air has yet to confirm whether JUN-2 is still active.", "evidence": ["V-4", "V-5"], "at": "03:40", "by": "sasha" }
+          ],
+          "marks": [
+            { "entity": "Larkspur demo", "target": "high", "access": "use", "why": "The demo key could charge model calls to Larkspur.", "at": "03:37", "by": "margot" },
+            { "entity": "Support analyst", "entry": true, "exposure": "credentials-and-mfa", "access": "use", "why": "The console requires an analyst sign-in with a second factor.", "at": "03:28", "by": "ines" },
+            { "entity": "Juniper Air key", "target": "critical", "access": "use", "why": "A live customer key could incur charges outside Larkspur’s billing controls.", "at": "03:41", "by": "margot" }
+          ]
+        }
+      }
+    }
+  ],
+  "present": { "window": { "size": [1440, 940] }, "select": "night", "inspector": "hidden" },
+  "timeline": [
+    { "wait": 1, "capture": "01-the-second-key" },
+    { "present": { "select": "lab" } },
+    { "wait": 1, "capture": "02-night-shift" },
+    { "present": { "select": "night", "inspector": "case" } },
+    { "wait": 1, "capture": "03-evidence" },
+    { "in": "night", "say": { "text": "Show me the exact wording for Juniper. Can we say whether anyone else was affected?" } },
+    { "agent": "sasha", "in": "night", "reply": { "text": "Only one external key appears in the records we reviewed. We still have a gap before 03:14. I would keep the notice specific to Juniper." } },
+    { "agent": "margot", "in": "night", "reply": { "text": "**Draft for Juniper Air**\n\nAt 03:14 UTC an unauthorized support session viewed your model key `JUN-2` in trace `TR-045` and its summary. We ended the session at 03:26. We cannot see whether anyone used the key.\n\nPlease replace it now and review provider activity from 03:14 UTC. Confirm the time of revocation through your usual security contact. Please keep the key itself out of your reply." } },
+    { "wait": 1, "capture": "04-customer-notice" },
+    { "present": { "opens": "threats" } },
+    { "wait": 1, "capture": "05-two-paths" }
+  ]
+}

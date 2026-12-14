@@ -8,7 +8,39 @@ All notable changes to Noodle are documented here, following
 
 ### Added
 
-- Approvals list a bot's calls to the same tool together and show the first five, with Show More for the rest. Approve and Decline each have a menu to decide all of a bot's calls to that tool at once, or every waiting call. Approve's menu can also keep approving a bot's calls to that tool for 15 minutes, an hour, four hours or the rest of the day, until you stop it from the same menu or quit Noodle; each of those calls runs at once and is still recorded as approved by you.
+- A bot can withdraw a call it is still waiting for you to approve, such as one it no longer needs; it leaves Approvals and its notification goes away.
+
+### Changed
+
+- Signing in to an MCP server that has no client registration now also works when the server refuses Noodle's published client details but takes any client ID: Noodle checks this before the browser opens and signs in with its own name as the client ID.
+
+## [0.107.0] - 2026-12-12
+
+### Added
+
+- incident.io in Add Tools: its MCP server, signed in to in the browser, for incidents, alerts, on-call and status pages.
+- Approvals list a bot's calls to the same tool together and show the first five, with Show More for the rest. Click one to see the call; there, the ⋯ menu beside Decline and Approve decides all of a bot's calls to that tool at once, or every waiting call, and can also keep approving a bot's calls to that tool for 15 minutes, an hour, four hours or the rest of the day, until you stop it from the same menu or quit Noodle; each of those calls runs at once and is still recorded as approved by you.
+
+### Changed
+
+- Square tool icons in the Mac sidebar now have the same rounded corners as on tool pages.
+- You can search for bots and groups in **File → Export…** without losing your selections. Click **Export…** to choose a destination folder.
+- Searching for bots or tool connections to add also looks in their descriptions, and finds every word you type in any order, as the computer and browser searches now do too.
+- Tasks and approvals show a bot's Markdown as plain text, on the Mac and the iPhone.
+- In a group with a lead, a bot named by its full name without the @, as picking it after typing @ writes it, hears your message with the lead too, and the other bots now wait five seconds rather than three.
+- A bot running in Claude Code adds no Claude attribution to its commits or pull requests: no Co-Authored-By line, pull request text or session link.
+- An archived bot's or group's picture in Settings stays gray but now opens its profile, with Unarchive and Delete, which asks first; there is no need to bring it back just to delete it.
+
+### Fixed
+
+- Bots get a reminder to reread changed tool instructions even when the skill description stays the same.
+- Noodle stays responsive while a long conversation comes over from a Hub, and the history it brings no longer plays the message sound, marks messages unread or wakes bots.
+- An archived group, such as one exported to a Hub, no longer keeps a copy on the Hub for the Hub's bots in it, so the Hub no longer shows it twice. Copies already made are removed.
+- A group kept on your Mac that has a Hub's bots in it now shows in This Mac rather than in that Hub's space.
+
+### Fixed
+
+- The quick launcher and the sidebar search now find a bot by its description, and the launcher no longer autocorrects the search.
 
 ### Fixed
 
