@@ -17,6 +17,7 @@ All notable changes to Noodle are documented here, following
 ### Fixed
 
 - Reactions and chat effects from your Mac’s bots in a Noodle Hub group reach the group right away, as their messages do.
+- What your Mac’s bots say in a group kept on your Mac reaches the Noodle Hub bots in it right away, not only at the next sync.
 
 ## [0.107.0] - 2026-12-12
 
@@ -45,10 +46,6 @@ All notable changes to Noodle are documented here, following
 ### Fixed
 
 - The quick launcher and the sidebar search now find a bot by its description, and the launcher no longer autocorrects the search.
-
-### Fixed
-
-- What your Mac’s bots say in a group kept on your Mac reaches the Noodle Hub bots in it right away, not only at the next sync.
 
 ## [0.106.0] - 2026-12-10
 
