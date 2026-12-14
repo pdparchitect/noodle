@@ -445,6 +445,7 @@ final class NoodleStore {
             // Devices this Mac serves list its bots again to see the change.
             Task { @MainActor in self?.reloadTasks(of: id); self?.thisMac.hub?.bots.tasksChanged(of: id) }
         }
+        messenger.onApprovalsChanged = { id in Task { @MainActor in approvals.reload(agent: id) } }
         messenger.noodletHasPreview = { [applets] url in await applets.hasPreview(url) }
         messenger.onGroupMembersChanged = { [weak self] before, after, _ in
             Task { @MainActor in

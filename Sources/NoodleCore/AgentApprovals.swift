@@ -13,7 +13,8 @@ import ProductIdentity
 /// changes one: what will run is fixed when it is held, and only the person's decision moves it on.
 public struct AgentApproval: Codable, Hashable, Identifiable, Sendable {
     public enum State: String, Codable, CaseIterable, Sendable {
-        case pending, running, done, failed, declined, expired
+        /// `withdrawn` is the bot taking back a call still waiting, such as one it no longer needs.
+        case pending, running, done, failed, declined, expired, withdrawn
 
         public var isFinished: Bool { self != .pending && self != .running }
     }
@@ -88,10 +89,11 @@ public struct AgentApproval: Codable, Hashable, Identifiable, Sendable {
         case .failed: said = "was approved, but did not succeed"
         case .declined: said = "was declined"
         case .expired: said = "expired without an answer"
+        case .withdrawn: said = "was withdrawn by you"
         case .pending, .running: said = "is waiting"
         }
         var note = "<approval id=\"\(id.uuidString)\">Your held call to \(tool) on \(providerTitle) \(said)"
-        if let decidedBy, state != .expired { note += " by \(decidedBy)" }
+        if let decidedBy, state != .expired, state != .withdrawn { note += " by \(decidedBy)" }
         note += "."
         if let result, !result.isEmpty { note += " The service said: \(result)" }
         return note + " --list-approvals shows it.</approval>"
@@ -181,10 +183,28 @@ extension WorkspaceRepository {
         try updateApprovals(agentID: agentID, now: now) { approvals in
             guard let index = approvals.firstIndex(where: { $0.id == id }) else { throw AgentApprovalError("This approval is no longer listed.") }
             guard approvals[index].state == .pending else {
-                throw AgentApprovalError(approvals[index].state == .expired ? "This approval expired." : "This approval was already decided.")
+                let why = switch approvals[index].state {
+                case .expired: "This approval expired."
+                case .withdrawn: "The bot withdrew this call."
+                default: "This approval was already decided."
+                }
+                throw AgentApprovalError(why)
             }
             approvals[index].state = approve ? .running : .declined
             approvals[index].decidedBy = person
+            approvals[index].updatedAt = Self.approvalSeconds(now)
+            return approvals[index]
+        }
+    }
+
+    /// The bot taking back one of its calls still waiting; one the person already decided stays as it is.
+    public func withdrawApproval(agentID: UUID, id: UUID, now: Date = Date()) throws -> AgentApproval {
+        try updateApprovals(agentID: agentID, now: now) { approvals in
+            guard let index = approvals.firstIndex(where: { $0.id == id }) else { throw AgentApprovalError("No call of yours with this ID is listed.") }
+            guard approvals[index].state == .pending else {
+                throw AgentApprovalError("Only a call still pending can be withdrawn; this one is \(approvals[index].state.rawValue).")
+            }
+            approvals[index].state = .withdrawn
             approvals[index].updatedAt = Self.approvalSeconds(now)
             return approvals[index]
         }
@@ -326,7 +346,7 @@ extension ToolBroker {
                                   currentDirectory: currentDirectory, agent: agent, grant: nil, host: host)
         let text = """
             Held for the person's approval as \(approval.id.uuidString); nothing has run yet. You are woken with the outcome, \
-            and --list-approvals shows it meanwhile. Do not call it again while it waits.
+            and --list-approvals shows it meanwhile. Do not call it again while it waits; --withdraw-approval takes it back if you no longer need it.
             """
         return try JSONSerialization.data(withJSONObject: [
             "content": [["type": "text", "text": text]], "isError": false,

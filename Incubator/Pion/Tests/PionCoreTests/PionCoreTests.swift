@@ -95,6 +95,18 @@ final class PionCoreTests: XCTestCase {
                                                        reason: "r", createdAt: Date()), agent: agent, agentName: "Rafe"))
     }
 
+    /// A call the agent took back while it waited is logged as its own doing.
+    func testAWithdrawnCallIsLoggedAsTheAgents() throws {
+        let investigation = try open()
+        var approval = AgentApproval(conversationID: investigation.id, provider: "workspace", providerTitle: "Google Workspace Containment",
+                                     tool: "suspend", input: #"{"user":"m.okafor@kestrel.example"}"#, reason: "r", createdAt: Date())
+        approval.state = .withdrawn
+        XCTAssertTrue(store.logApproval(approval, agent: agent, agentName: "Rafe"))
+        let logged = try XCTUnwrap(store.audit(investigation.id).last)
+        XCTAssertEqual(logged.actor, .agent(agent))
+        XCTAssertTrue(logged.detail.hasPrefix("Withdrawn by Rafe: suspend user: m.okafor@kestrel.example"), logged.detail)
+    }
+
     /// A call the champion approved the tool for, for a while, ran without waiting, so it is logged once it ran, with
     /// until when and the agent's reason.
     func testACallApprovedForAWhileIsLoggedWithItsReason() throws {

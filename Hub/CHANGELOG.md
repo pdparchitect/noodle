@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- A bot can withdraw a call it is still waiting for you to approve, such as one it no longer needs; it leaves Approvals on your devices.
+
 ### Changed
 
 - Signing in to an MCP server that has no client registration now also works when the server refuses the Hub's published client details but takes any client ID: the Hub checks this before the browser opens and signs in with its own name as the client ID.

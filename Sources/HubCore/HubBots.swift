@@ -135,6 +135,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         }
         messenger.onCallRequested = { [weak self] id in Task { @MainActor in self?.ringCall(of: id) } }
         messenger.onTasksChanged = { [weak self] id in Task { @MainActor in self?.tasksChanged(of: id) } }
+        messenger.onApprovalsChanged = { [weak self] id in Task { @MainActor in self?.approvalsChanged(of: id) } }
         messenger.onGroupMembersChanged = { [weak self] before, after, _ in
             Task { @MainActor in self?.leadChangedMembers(from: before, to: after) }
         }

@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Added
+
+- A bot can withdraw a call it is still waiting for you to approve, such as one it no longer needs; it leaves Approvals and its notification goes away.
+
 ### Changed
 
 - Signing in to an MCP server that has no client registration now also works when the server refuses Noodle's published client details but takes any client ID: Noodle checks this before the browser opens and signs in with its own name as the client ID.

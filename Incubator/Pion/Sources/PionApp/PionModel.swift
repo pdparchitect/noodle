@@ -170,6 +170,7 @@ import UniformTypeIdentifiers
         }
         store.onChange = { [weak self] in Task { @MainActor in self?.reloadPion() } }
         messenger.onTasksChanged = { [weak self] id in Task { @MainActor in self?.reloadTasks(of: id) } }
+        messenger.onApprovalsChanged = { [weak self] id in Task { @MainActor in self?.approvals.reload(agent: id) } }
         connectApprovals()
         messenger.onWakesChanged = { [weak self] id in
             Task { @MainActor in guard let self else { return }; self.runtime.refreshWakes(for: id, repository: self.repository) }
@@ -1219,6 +1220,9 @@ import UniformTypeIdentifiers
         approvals.person = { [weak self] in self?.champion ?? "" }
         // A call the champion approved the tool for, for a while, goes into the audit log once it ran.
         approvals.onAutoApproved = { [weak self] approval, agent in
+            self?.store.logApproval(approval, agent: agent.id, agentName: agent.displayName)
+        }
+        approvals.onWithdrawn = { [weak self] approval, agent in
             self?.store.logApproval(approval, agent: agent.id, agentName: agent.displayName)
         }
         approvals.onDecided = { [weak self] approval, agent in
