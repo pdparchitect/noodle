@@ -36,7 +36,7 @@ public enum PionCatalogue {
         Proofpoint.preset, SumoLogic.preset, Tenable.preset, Censys.preset, Grafana.cloud, Grafana.server, Sentry.cloud, Sentry.server,
         GoogleCloud.containment, Vercel.preset, Vercel.containment, Vercel.mcp,
         Duo.preset, Duo.containment,
-        HuntIO.preset, HuntIO.mcp,
+        HuntIO.preset, HuntIO.mcp, GitGuardian.preset, Tracebit.preset,
         Jira.preset, Confluence.preset, Linear.preset, ServiceNow.preset, Notion.preset, Jamf.cloud, Jamf.server, Kandji.preset,
         Vanta.preset, Drata.preset, Datadog.preset, PagerDuty.preset, Opsgenie.preset, OnePassword.preset,
         GitLab.cloud, GitLab.server, Bitbucket.preset,

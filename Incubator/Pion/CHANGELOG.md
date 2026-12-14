@@ -6,6 +6,7 @@
 
 - An agent can withdraw a call it is still waiting for you to approve, such as one it no longer needs; it leaves Approvals, and the Investigation's audit log says it withdrew it.
 - Ask… in the Threats and Assets toolbars: pick a record on the selected threat or asset and message the agent who recorded it, in your direct conversation with them, with the record attached as an annotation.
+- GitGuardian and Tracebit in Settings › Tools: their own MCP servers, signed in through the browser. Choose GitGuardian's US or EU region, or give your Tracebit tenant.
 
 ### Changed
 
