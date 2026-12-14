@@ -15,9 +15,10 @@ public struct ExportView: View {
     /// What the app calls a bot, such as "agent".
     let kind: String
     let picture: (AgentRecord) -> AnyView
+    @Environment(\.dismissWindow) private var dismissWindow
+    @State private var search = ""
     @State private var chosenBots: Set<UUID> = []
     @State private var chosenGroups: Set<UUID> = []
-    @State private var folder = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
     @State private var exported: (bundle: URL, said: String)?
     @State private var problem: String?
 
@@ -36,16 +37,28 @@ public struct ExportView: View {
             if let exported {
                 Text(exported.said)
                 Text(afterward).foregroundStyle(.secondary)
-                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([exported.bundle]) }
                 Spacer()
+                HStack {
+                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([exported.bundle]) }
+                    Spacer()
+                    Button("Done") { dismissWindow() }.keyboardShortcut(.defaultAction)
+                }
             } else if agents.isEmpty {
                 Text("Nothing to export").foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                Button("Close") { dismissWindow() }
+                    .keyboardShortcut(.defaultAction)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
             } else {
+                let visibleGroups = groups.filter { SearchQuery.matches(search, [ConversationName.display($0.displayName), $0.publicDescription]) }
+                let visibleBots = agents.filter { SearchQuery.matches(search, [$0.displayName, $0.publicDescription]) }
+                TextField("Search", text: $search)
+                    .textFieldStyle(.roundedBorder)
+                    .autocorrectionDisabled()
                 List {
-                    if !groups.isEmpty {
+                    if !visibleGroups.isEmpty {
                         Section("Groups") {
-                            ForEach(groups) { group in
+                            ForEach(visibleGroups) { group in
                                 Toggle(isOn: Binding(get: { chosenGroups.contains(group.id) }, set: { choose(group, $0) })) {
                                     HStack(spacing: 10) {
                                         Image(systemName: "person.2.fill").foregroundStyle(.secondary).frame(width: 24, height: 24)
@@ -55,28 +68,32 @@ public struct ExportView: View {
                             }
                         }
                     }
-                    Section(kind.capitalized + "s") {
-                        ForEach(agents) { agent in
-                            Toggle(isOn: Binding(get: { chosenBots.contains(agent.id) }, set: { choose(agent, $0) })) {
-                                HStack(spacing: 10) {
-                                    picture(agent)
-                                    Text(agent.displayName)
+                    if !visibleBots.isEmpty {
+                        Section(kind.capitalized + "s") {
+                            ForEach(visibleBots) { agent in
+                                Toggle(isOn: Binding(get: { chosenBots.contains(agent.id) }, set: { choose(agent, $0) })) {
+                                    HStack(spacing: 10) {
+                                        picture(agent)
+                                        Text(agent.displayName)
+                                    }
                                 }
                             }
                         }
                     }
                 }
-                HStack {
-                    Text(folder?.path ?? "No folder").lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Choose…", action: chooseFolder)
+                .overlay {
+                    if visibleGroups.isEmpty && visibleBots.isEmpty {
+                        Text("No results").foregroundStyle(.secondary)
+                    }
                 }
                 if let problem { Text(problem).foregroundStyle(.red) }
                 HStack {
+                    Text(selection).foregroundStyle(.secondary)
                     Spacer()
-                    Button("Export", action: run)
+                    Button("Cancel") { dismissWindow() }.keyboardShortcut(.cancelAction)
+                    Button("Export…", action: run)
                         .keyboardShortcut(.defaultAction)
-                        .disabled(chosenBots.isEmpty || folder == nil)
+                        .disabled(chosenBots.isEmpty)
                 }
             }
         }
@@ -103,29 +120,31 @@ public struct ExportView: View {
     }
 
     private func run() {
-        guard let folder else { return }
+        guard let folder = chooseFolder() else { return }
         let bots = agents.map(\.id).filter(chosenBots.contains), groups = groups.map(\.id).filter(chosenGroups.contains)
         do {
             let bundle = try export(bots, groups, folder)
-            let things = [count(bots.count, kind), count(groups.count, "group")].filter { !$0.isEmpty }.joined(separator: " and ")
-            exported = (bundle, "Exported \(things) to \(bundle.lastPathComponent) in \(folder.lastPathComponent).")
+            exported = (bundle, "Exported \(selection) to \(bundle.lastPathComponent) in \(folder.lastPathComponent).")
             problem = nil
         } catch {
             problem = error.localizedDescription
         }
     }
 
-    private func count(_ number: Int, _ noun: String) -> String {
-        number == 0 ? "" : number == 1 ? "1 \(noun)" : "\(number) \(noun)s"
+    private var selection: String {
+        func count(_ number: Int, _ noun: String) -> String {
+            number == 0 ? "" : number == 1 ? "1 \(noun)" : "\(number) \(noun)s"
+        }
+        return [count(chosenBots.count, kind), count(chosenGroups.count, "group")].filter { !$0.isEmpty }.joined(separator: " and ")
     }
 
-    private func chooseFolder() {
+    var chooseFolder: @MainActor () -> URL? = {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
-        panel.prompt = "Choose"
-        if panel.runModal() == .OK { folder = panel.url }
+        panel.prompt = "Export"
+        return panel.runModal() == .OK ? panel.url : nil
     }
 }
 

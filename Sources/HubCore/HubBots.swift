@@ -135,6 +135,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         }
         messenger.onCallRequested = { [weak self] id in Task { @MainActor in self?.ringCall(of: id) } }
         messenger.onTasksChanged = { [weak self] id in Task { @MainActor in self?.tasksChanged(of: id) } }
+        messenger.onApprovalsChanged = { [weak self] id in Task { @MainActor in self?.approvalsChanged(of: id) } }
         messenger.onGroupMembersChanged = { [weak self] before, after, _ in
             Task { @MainActor in self?.leadChangedMembers(from: before, to: after) }
         }
@@ -380,11 +381,8 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
             }, approvalsChanged: { [weak self] id in Task { @MainActor in self?.approvalsChanged(of: id) } }) { assignments.assignments(for: $0) }
             let broker = ToolBridgeBroker(registry: connections.tools, host: host) { assignments.assignments(for: $0) }
             // A bot's AGENTS.md lists its tool skills once they are written.
-            broker.onSkillsChanged = { [weak self] id in
-                Task { @MainActor in
-                    guard let self, let agent = try? self.repository.loadAgents().first(where: { $0.id == id }) else { return }
-                    try? self.repository.synchronizeAgentWorkspace(agent)
-                }
+            runtime.observeToolSkills(of: broker, repository: repository) { [weak self] id in
+                try? self?.repository.loadAgents().first { $0.id == id }
             }
             toolBroker = broker
         }
@@ -759,6 +757,17 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
             throw LinkError("There is no such bot or group.")
         }
         try setArchived(archived, id: id, for: user)
+    }
+
+    /// Deletes a bot, with its workspace and conversations, or a group and its messages, as whoever keeps the Hub does it
+    /// in Settings, for its owner.
+    public func delete(id: UUID) async throws {
+        if let agent = try repository.loadAgents().first(where: { $0.id == id }) { return try await adminDelete(agent) }
+        guard let owner = try everyGroup().first(where: { $0.conversation.id == id })?.owner,
+              let user = access.users.first(where: { $0.id == owner }) else {
+            throw LinkError("There is no such bot or group.")
+        }
+        try deleteGroup(id, for: user, byAdmin: true)
     }
 
     /// Every group on the Hub that devices see, and whose it is, for Settings.

@@ -123,6 +123,7 @@ can add an address of your own.
 - **Computers, browsers, and applets** your bots can use and build.
 - **Shared harnesses**: run bots on a Noodle Hub that lends you its sign-ins.
 - **Tools**: dozens of MCP services, on-device OCR, background removal, etc.
+  If your Mac sidebar shows tools, their icons have the same rounded corners as on their pages.
 - **On-device models**: Apple Intelligence, Qwen3, Llama, Gemma 4.
 - **Native chat**: voice, screen capture, annotations, Quick Look.
 - **Always on**: heartbeats, notifications, Spotlight, Shortcuts.

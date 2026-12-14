@@ -445,6 +445,44 @@ import XCTest
         }
     }
 
+    /// While this Mac follows the Hub, Theo's reactions and chat effects in a Hub group reach it by themselves, as Theo's
+    /// messages do: neither is a new message, which is all the app sends on.
+    func testTheMacsBotsReactionsAndEffectsReachAHubGroupUnasked() async throws {
+        let f = try await fixture()
+        let local = WorkspaceRepository(rootURL: f.root.appendingPathComponent("Noodle"))
+        try local.prepare()
+        let theo = try local.createAgent(named: "Theo", harnessIdentifier: "codex").agent
+        let mirror = HubMirror(pairing: f.mac, repository: local, directory: f.mac.directory)
+        await mirror.sync()
+        let jeeves = try XCTUnwrap(mirror.localAgentID(remote: f.jeeves))
+        let copy = try await mirror.createGroup(named: "House", publicDescription: "", agentIDs: [jeeves, theo.id])
+        let remote = try XCTUnwrap(mirror.remoteConversation(local: copy.id))
+        let said = try f.hub.repository.sendAgentMessage(agentID: f.jeeves, conversationID: remote, body: "Tests are green.")
+        await mirror.sync()
+
+        let running = Task { await mirror.run() }
+        defer { running.cancel() }
+        try await eventually("connected") { mirror.isConnected }
+        // Jeeves's reaction shows here only once the mirror follows what the Hub pushes, after its first sync.
+        _ = try f.hub.repository.setReaction(conversationID: remote, messageID: said.id, author: .agent(f.jeeves), emoji: "🎉", present: true)
+        try await eventually("showed Jeeves's reaction here") {
+            f.hub.bots.checkForChanges()
+            return try local.loadMessages(conversationID: copy.id).first { $0.id == said.id }?.reactions?.map(\.author) == [.agent(jeeves)]
+        }
+
+        // As `messenger --react` and `messenger --effect` do for Theo here.
+        _ = try local.setReaction(conversationID: copy.id, messageID: said.id, author: .agent(theo.id), emoji: "👍", present: true)
+        let effect = try local.sendEffect(agentID: theo.id, conversationID: copy.id, kind: "confetti")
+        try await eventually("sent Theo's reaction") {
+            let reactions = try f.hub.repository.loadMessages(conversationID: remote).first { $0.id == said.id }?.reactions ?? []
+            return reactions.contains { $0.author == .agent(theo.id) && $0.emoji == "👍" }
+        }
+        try await eventually("sent Theo's chat effect") {
+            try f.hub.repository.waitingEffects(conversationID: remote).map(\.id) == [effect.id]
+        }
+        XCTAssertEqual(try f.hub.repository.waitingEffects(conversationID: remote).map(\.agentID), [theo.id])
+    }
+
     /// A note the Hub gives a bot that Ada's Mac runs, such as an admin's notice to its group, reaches the Mac, which
     /// wakes the bot with it; one given while the Mac is away waits until it is back.
     func testAHubsNoteReachesTheBotTheMacRuns() async throws {
@@ -765,6 +803,50 @@ import XCTest
         await mirror.reconcileLocalGroups()
         let copy = try XCTUnwrap(f.hub.repository.loadConversations().first { $0.keptOn?.conversation == group.id })
         XCTAssertEqual(Set(copy.participantIDs), [theo.id, diego.id])
+    }
+
+    /// A group exported with its bots is archived here, and the Hub has it from the export: the Hub's bots in it are no
+    /// reason to keep a second copy there.
+    func testAGroupMovedToTheHubWithItsBotsGetsNoSecondCopyThere() async throws {
+        let f = try await fixture()
+        let local = WorkspaceRepository(rootURL: f.root.appendingPathComponent("Noodle"))
+        try local.prepare()
+        let diego = try local.createAgent(named: "Diego", harnessIdentifier: "codex").agent
+        let will = try local.createAgent(named: "Will", harnessIdentifier: "codex").agent
+        let group = try local.createGroup(named: "CBK Dev", participantIDs: [diego.id, will.id], existingAgents: local.loadAgents())
+        _ = try local.sendAgentMessage(agentID: diego.id, conversationID: group.id, body: "Branch is green.")
+
+        let bundle = try local.moveOut(bots: [diego.id, will.id], groups: [group.id], into: f.root.appendingPathComponent("Bundles"))
+        _ = try f.hub.bots.adminImport(bundle, for: f.ada)
+        let mirror = HubMirror(pairing: f.mac, repository: local, directory: f.mac.directory)
+        await mirror.sync()
+        await mirror.reconcileLocalGroups()
+        XCTAssertNil(mirror.error)
+
+        XCTAssertNil(try f.hub.repository.loadConversations().first { $0.keptOn?.conversation == group.id })
+        XCTAssertEqual(try f.hub.repository.loadConversations().filter { $0.displayName == "CBK Dev" }.count, 1)
+    }
+
+    /// Archiving a group kept here takes the Hub's copy of it away; the group here stays.
+    func testArchivingAGroupKeptOnTheMacTakesItsCopyAway() async throws {
+        let f = try await fixture()
+        let local = WorkspaceRepository(rootURL: f.root.appendingPathComponent("Noodle"))
+        try local.prepare()
+        let theo = try local.createAgent(named: "Theo", harnessIdentifier: "codex").agent
+        let mirror = HubMirror(pairing: f.mac, repository: local, directory: f.mac.directory)
+        await mirror.sync()
+        let jeeves = try XCTUnwrap(mirror.localAgentID(remote: f.jeeves))
+        let group = try local.createGroup(named: "Release", participantIDs: [theo.id, jeeves], existingAgents: local.loadAgents())
+        await mirror.reconcileLocalGroups()
+        func copy() throws -> BotConversation? { try f.hub.repository.loadConversations().first { $0.keptOn?.conversation == group.id } }
+        XCTAssertNotNil(try copy())
+
+        _ = try local.setConversationArchived(true, conversationID: group.id)
+        await mirror.reconcileLocalGroups()
+        XCTAssertNil(mirror.error)
+        XCTAssertNil(try copy())
+        XCTAssertFalse(mirror.relays(conversation: group.id))
+        XCTAssertTrue(try local.loadConversations().contains { $0.id == group.id })
     }
 
     /// Brought back here before the Hub has it, an archived bot that was moved stays this Mac's.

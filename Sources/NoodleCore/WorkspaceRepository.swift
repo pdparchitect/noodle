@@ -1590,6 +1590,16 @@ public struct WorkspaceRepository: Sendable {
         try append(message, updatingActivity: false)
     }
 
+    /// Appends a page of messages, reading and writing each conversation's transcript once rather than per message.
+    public func append(contentsOf messages: [ChatMessage]) throws {
+        for (conversationID, page) in Dictionary(grouping: messages, by: \.conversationID) {
+            let file = conversationDirectory(id: conversationID).appendingPathComponent("messages.json")
+            try withConversationLock(conversationID) {
+                try write(try loadMessages(conversationID: conversationID) + page, to: file)
+            }
+        }
+    }
+
     private func append(_ message: ChatMessage, updatingActivity: Bool) throws {
         let file = conversationDirectory(id: message.conversationID).appendingPathComponent("messages.json")
         try withConversationLock(message.conversationID) {

@@ -73,6 +73,7 @@ struct PionApp: App {
         .windowToolbarStyle(.unified(showsTitle: false))
         TasksWindowScene(store: delegate.model, openConversation: delegate.showConversation)
         AssetsWindowScene(model: delegate.model, openConversation: delegate.showConversation)
+        ThreatsWindowScene(model: delegate.model, openConversation: delegate.showConversation)
         Window("Usage", id: UsageView.windowID) {
             // Editing stays in the main window and Settings, where its sheet is.
             UsageView(history: delegate.model.usage, agents: delegate.model.everyAgent, storage: delegate.storage,
@@ -87,11 +88,11 @@ struct PionApp: App {
         .windowResizability(.contentMinSize)
         // Opened from the app menu, next to Settings.
         .commandsRemoved()
-        Window("Export Agents", id: "export-agents") {
-            ExportView(agents: delegate.model.agents, kind: "agent",
-                       afterward: "These agents are archived here. On the other Mac, import them with File › Import Agents.",
+        Window("Export", id: "export-agents") {
+            ExportView(agents: delegate.model.agents, groups: delegate.model.exportableGroups, kind: "agent",
+                       afterward: "The exported items are archived here. On the other Mac, choose File › Import…",
                        picture: { AnyView(AgentMark(agent: $0, size: 24)) },
-                       export: { [model = delegate.model] in try model.moveOut($0, into: $2) })
+                       export: { [model = delegate.model] in try model.moveOut($0, groups: $1, into: $2) })
                 .frame(minWidth: 420, minHeight: 420)
         }
         .defaultSize(width: 460, height: 520)
@@ -418,15 +419,17 @@ struct PionCommands: Commands {
             }
             .disabled(!hasBrowsers || model.showsWelcome || !OrganisationStatus.shared.allows(.browsers) || window.sheet != nil)
             Divider()
-            Button("Export Agents…") { openWindow(id: "export-agents") }
-            Button("Import Agents…") {
+            Button("Export…") { openWindow(id: "export-agents") }
+            Button("Import…") {
                 if let url = ImportPanel.choose() { model.importAgents(from: url) }
             }
         }
         CommandGroup(after: .windowArrangement) {
             Divider()
             TasksMenuButton()
+            Divider()
             AssetsMenuButton()
+            ThreatsMenuButton()
         }
         CommandGroup(after: .sidebar) {
             Button(activeWindow.showsInspector ? "Hide Inspector" : "Show Inspector") { activeWindow.showsInspector.toggle() }
@@ -434,6 +437,8 @@ struct PionCommands: Commands {
                 .disabled(model.investigation(conversationID) == nil)
             Divider()
             ViewOptions()
+            Divider()
+            AuditLogMenu(events: model.investigation(conversationID).map { model.audit($0.id).map(\.event) } ?? [])
             Divider()
             FullScreenCommand()
         }

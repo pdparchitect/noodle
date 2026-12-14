@@ -295,7 +295,8 @@ let project = Project(
                       "Sources/RookApp/MissionGraphView.swift",
                       "../../Sources/Noodle/AgentSettingsCheckpoint.swift"],
             dependencies: [.package(product: "NoodleCore"), .package(product: "NoodleRuntime"), .package(product: "RookCore"),
-                           .package(product: "HubLink"), .package(product: "NoodleBrand"), .package(product: "NoodleRuntimeSettings")],
+                           .package(product: "HubLink"), .package(product: "NoodleBrand"), .package(product: "NoodleRuntimeSettings"),
+                           .package(product: "ComputerCore")],
             settings: .settings(base: ["CODE_SIGNING_ALLOWED": "NO"])
         ),
         // Send to Rook: Noodle's Share extension, sharing only the app group it hands items over in.

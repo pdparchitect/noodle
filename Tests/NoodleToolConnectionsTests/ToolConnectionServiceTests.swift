@@ -2,6 +2,7 @@ import XCTest
 import Foundation
 import MCP
 import NoodleCore
+import ProductIdentity
 import Security
 @testable import NoodleToolConnections
 
@@ -153,6 +154,11 @@ private final class FixtureState: @unchecked Sendable {
     var mcpNeedsAuthorization = false
     var registrationMissing = false
     var metadataDocumentClients = false
+    /// Whether the sign-in page refuses Noodle's metadata document, as some do for domains they have not approved,
+    /// and whether it refuses any other client ID; and the client IDs it was asked about.
+    var metadataDocumentRefused = false
+    var plainClientsRefused = false
+    var authorizeClients: [String] = []
     /// Whether registration refuses redirects that are not https, as Cloudflare's does.
     var httpsRedirectsOnly = false
     /// Whether registration refuses every redirect but a loopback one, as Vercel's does for apps it has not approved.
@@ -177,6 +183,13 @@ private final class FixtureState: @unchecked Sendable {
                               "authorization_endpoint": "https://service.example/authorize", "token_endpoint": "https://service.example/token",
                               "registration_endpoint": registrationMissing ? nil : "https://service.example/register",
                               "client_id_metadata_document_supported": metadataDocumentClients] as [String: Any?]).compactMapValues { $0 })
+            case "/authorize":
+                let client = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "client_id" }?.value ?? ""
+                authorizeClients.append(client)
+                if client.hasPrefix("https://") ? metadataDocumentRefused : plainClientsRefused {
+                    return (400, ["error": "invalid_request", "error_description": "Client domain(s) need to be explicitly approved"])
+                }
+                return (302, ["location": "https://service.example/login"])
             case "/register":
                 registrations += 1
                 let body = (try? JSONSerialization.jsonObject(with: Self.body(request))) as? [String: Any]
@@ -1965,6 +1978,57 @@ final class ToolConnectionServiceTests: XCTestCase {
         XCTAssertEqual(FixtureProtocol.state.tokenRedirects, ["https://usenoodle.app/oauth/callback/dev/"])
         XCTAssertEqual(vault.load(record.id)?.accessToken, "private-token")
     }
+    /// A service may read no metadata document from a domain it has not approved, yet take any client ID with a loopback
+    /// address: sign-in finds that out before the browser opens, and goes in that way.
+    func testServicesRefusingTheMetadataDocumentUseAPlainClientIDOnALoopbackAddress() async throws {
+        FixtureProtocol.state.registrationMissing = true
+        FixtureProtocol.state.metadataDocumentClients = true
+        FixtureProtocol.state.metadataDocumentRefused = true
+        let vault = TestVault()
+        let record = try ToolConnection(name: "Test", endpoint: endpoint)
+        try await service(vault: vault).signIn(record, redirectURI: redirect) { url in
+            let query = URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems!
+            XCTAssertEqual(query.first { $0.name == "client_id" }?.value, "\(ProductIdentity.current.name) - Test")
+            let address = try XCTUnwrap(query.first { $0.name == "redirect_uri" }?.value)
+            XCTAssertTrue(ToolConnectionService.isLoopbackRedirect(URL(string: address)!), address)
+            var callback = URLComponents(url: self.redirect, resolvingAgainstBaseURL: false)!
+            callback.queryItems = [.init(name: "code", value: "one-time-code"), query.first { $0.name == "state" }!]
+            return callback.url!
+        }
+        XCTAssertEqual(FixtureProtocol.state.registrations, 0)
+        XCTAssertEqual(FixtureProtocol.state.authorizeClients, ["https://usenoodle.app/oauth/client.json", "\(ProductIdentity.current.name) - Test"])
+        XCTAssertEqual(vault.load(record.id)?.accessToken, "private-token")
+    }
+    /// A service that offers neither registration nor metadata documents may still take a client ID of the app's choosing.
+    func testServicesWithoutRegistrationOrMetadataDocumentsTryAPlainClientID() async throws {
+        FixtureProtocol.state.registrationMissing = true
+        let vault = TestVault()
+        let record = try ToolConnection(name: "Test", endpoint: endpoint)
+        try await service(vault: vault).signIn(record, redirectURI: redirect) { url in
+            let query = URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems!
+            XCTAssertEqual(query.first { $0.name == "client_id" }?.value, "\(ProductIdentity.current.name) - Test")
+            var callback = URLComponents(url: self.redirect, resolvingAgainstBaseURL: false)!
+            callback.queryItems = [.init(name: "code", value: "one-time-code"), query.first { $0.name == "state" }!]
+            return callback.url!
+        }
+        XCTAssertEqual(vault.load(record.id)?.accessToken, "private-token")
+    }
+    /// When the service refuses every way in, the browser still opens with the metadata document, as before, to show its reason.
+    func testServicesRefusingEveryClientStillShowTheirReasonInTheBrowser() async throws {
+        FixtureProtocol.state.registrationMissing = true
+        FixtureProtocol.state.metadataDocumentClients = true
+        FixtureProtocol.state.metadataDocumentRefused = true
+        FixtureProtocol.state.plainClientsRefused = true
+        let vault = TestVault()
+        let record = try ToolConnection(name: "Test", endpoint: endpoint)
+        try await service(vault: vault).signIn(record, redirectURI: redirect) { url in
+            let query = URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems!
+            XCTAssertEqual(query.first { $0.name == "client_id" }?.value, "https://usenoodle.app/oauth/client.json")
+            var callback = URLComponents(url: self.redirect, resolvingAgainstBaseURL: false)!
+            callback.queryItems = [.init(name: "code", value: "one-time-code"), query.first { $0.name == "state" }!]
+            return callback.url!
+        }
+    }
     func testRegistrationRefusingTheAppAddressUsesTheRelay() async throws {
         FixtureProtocol.state.httpsRedirectsOnly = true
         let vault = TestVault()
@@ -2009,6 +2073,24 @@ final class ToolConnectionServiceTests: XCTestCase {
             XCTAssertFalse(ToolConnectionService.isLoopbackRedirect(URL(string: address)!), address)
         }
     }
+    /// A branded build signs in from an address of its own, with no relay page: a service that registers only loopback
+    /// addresses, as Vercel does, still lets it in through one.
+    func testRegistrationRefusingABrandedAppAddressUsesALoopbackAddress() async throws {
+        FixtureProtocol.state.loopbackRedirectsOnly = true
+        let vault = TestVault()
+        let record = try ToolConnection(name: "Test", endpoint: endpoint)
+        let branded = URL(string: "com.example.pion.oauth://mcp/oauth/callback")!
+        try await service(vault: vault).signIn(record, redirectURI: branded) { url in
+            let query = URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems!
+            let address = try XCTUnwrap(query.first { $0.name == "redirect_uri" }?.value)
+            XCTAssertTrue(ToolConnectionService.isLoopbackRedirect(URL(string: address)!), address)
+            var callback = URLComponents(url: branded, resolvingAgainstBaseURL: false)!
+            callback.queryItems = [.init(name: "code", value: "one-time-code"), query.first { $0.name == "state" }!]
+            return callback.url!
+        }
+        XCTAssertEqual(FixtureProtocol.state.registrations, 2, "Its own address, then a loopback one")
+        XCTAssertEqual(vault.load(record.id)?.accessToken, "private-token")
+    }
     func testRegistrationRefusingAnUnknownAppAddressFails() async throws {
         FixtureProtocol.state.httpsRedirectsOnly = true
         let vault = TestVault()
@@ -2019,7 +2101,7 @@ final class ToolConnectionServiceTests: XCTestCase {
         } catch {
             guard case .network(400)? = error as? ToolConnectionServiceError else { return XCTFail("\(error)") }
         }
-        XCTAssertEqual(FixtureProtocol.state.registrations, 1)
+        XCTAssertEqual(FixtureProtocol.state.registrations, 2, "Its own address, then a loopback one")
     }
     func testPionHasRelays() {
         XCTAssertEqual(MCPOAuth.relays["pion://mcp/oauth/callback"]?.absoluteString, "https://usenoodle.app/oauth/callback/pion/")
@@ -2037,6 +2119,7 @@ final class ToolConnectionServiceTests: XCTestCase {
             FixtureProtocol.state = FixtureState()
             FixtureProtocol.state.registrationMissing = true
             FixtureProtocol.state.metadataDocumentClients = supported
+            FixtureProtocol.state.plainClientsRefused = true
             let vault = TestVault()
             let record = try ToolConnection(name: "Test", endpoint: endpoint)
             do {

@@ -170,6 +170,7 @@ import UniformTypeIdentifiers
         }
         store.onChange = { [weak self] in Task { @MainActor in self?.reloadPion() } }
         messenger.onTasksChanged = { [weak self] id in Task { @MainActor in self?.reloadTasks(of: id) } }
+        messenger.onApprovalsChanged = { [weak self] id in Task { @MainActor in self?.approvals.reload(agent: id) } }
         connectApprovals()
         messenger.onWakesChanged = { [weak self] id in
             Task { @MainActor in guard let self else { return }; self.runtime.refreshWakes(for: id, repository: self.repository) }
@@ -312,14 +313,9 @@ import UniformTypeIdentifiers
             let broker = ToolBridgeBroker(registry: tools, host: host) {
                 assignments.assignments(for: $0)
             }
-            broker.onSkillsChanged = { [weak self] id in
-                Task { @MainActor in
-                    guard let self, let agent = self.agents.first(where: { $0.id == id }) else { return }
-                    _ = try? self.repository.synchronizeAgentWorkspace(agent)
-                    if self.running && !self.isScripted {
-                        self.runtime.wake(id, note: AgentWake.skillsUpdatedNote, repository: self.repository)
-                    }
-                }
+            runtime.observeToolSkills(of: broker, repository: repository) { [weak self] id in
+                guard let self, self.running, !self.isScripted else { return nil }
+                return self.agents.first { $0.id == id }
             }
             toolBroker = broker
         }
@@ -590,17 +586,21 @@ import UniformTypeIdentifiers
         } catch { problem = error.localizedDescription }
     }
 
-    /// As in Noodle: packs these agents into one export in `folder` to move to another Mac, and archives each here, so
-    /// none runs in two places.
-    func moveOut(_ ids: [UUID], into folder: URL) throws -> URL {
+    var exportableGroups: [BotConversation] {
+        NoodleExport.groups(in: groupsInSettings, movable: Set(agents.map(\.id)))
+    }
+
+    /// Moves the selected agents and groups together, leaving their archived conversations here.
+    func moveOut(_ ids: [UUID], groups: [UUID], into folder: URL) throws -> URL {
         let directs = conversations.filter { $0.kind == .direct && $0.participantIDs.count == 1 && ids.contains($0.participantIDs[0]) }
         defer { reload() }
-        let bundle = try runtime.moveOut(bots: ids, groups: [], into: folder, repository: repository)
+        let bundle = try runtime.moveOut(bots: ids, groups: groups, into: folder, repository: repository)
         for direct in directs { leave(direct.id) }
+        for id in groups { leave(id) }
         return bundle
     }
 
-    /// As in Noodle: takes agents exported on another Mac here, each under its own ID.
+    /// Imports agents and groups from another Mac, each under its own ID.
     func importAgents(from bundle: URL) {
         do {
             let contents = try runtime.importExport(from: bundle, repository: repository)
@@ -714,6 +714,16 @@ import UniformTypeIdentifiers
     }
 
     @ObservationIgnored private var assetCache: (revision: Int, assets: [Asset])?
+    @ObservationIgnored private var threatCache: (revision: Int, model: ThreatModel)?
+
+    /// The links and marks every Investigation recorded and the threats they make, worked out again when a case changes.
+    var threatModel: ThreatModel {
+        _ = caseRevision
+        if let threatCache, threatCache.revision == caseRevision { return threatCache.model }
+        let model = ThreatModel(cases: investigations.map { ($0, store.caseRecord($0.id)) })
+        threatCache = (caseRevision, model)
+        return model
+    }
 
     /// What every Investigation recorded about each host, identity, service and indicator, read again when a case changes.
     var assets: [Asset] {
@@ -1091,6 +1101,50 @@ import UniformTypeIdentifiers
 
     // MARK: Conversations
 
+    func accessReviewProblem(_ review: ThreatModel.AccessReview) -> String? {
+        guard let investigation = investigation(review.id), let group = conversation(review.id) else {
+            return "This investigation is unavailable."
+        }
+        if investigation.isClosed { return "\(investigation.reference) is closed." }
+        if let reason = composerUnavailableReason(for: group) { return reason }
+        guard threatModel.reviewRequests.contains(where: { $0.id == review.id && $0.recordIDs == review.recordIDs }) else {
+            return "The records needing review have changed. Reopen Access Review to refresh the message."
+        }
+        return nil
+    }
+
+    func sendAccessReview(_ text: String, to review: ThreatModel.AccessReview) throws {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw CaseError("Enter a message.") }
+        reloadPion()
+        if let reason = accessReviewProblem(review) { throw CaseError(reason) }
+        try send(text, in: review.id)
+    }
+
+    /// Why a question cannot go to the agent who recorded the record now.
+    func askProblem(_ question: CaseQuestion) -> String? {
+        guard let agent = everyAgent.first(where: { $0.id == question.agentID }),
+              let direct = everyConversation.first(where: { $0.kind == .direct && $0.participantIDs == [agent.id] }) else {
+            return "The agent who recorded \(question.recordID) was deleted."
+        }
+        return composerUnavailableReason(for: direct)
+    }
+
+    /// Ask…, from Threats or Assets: the person's words to the direct conversation of the agent who recorded it, not to
+    /// its Investigation, with the record as an annotation quoting it, as a selection in a message is annotated.
+    func ask(_ text: String, about question: CaseQuestion) throws {
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !words.isEmpty else { throw CaseError("Enter a message.") }
+        if let reason = askProblem(question) { throw CaseError(reason) }
+        guard let agent = agent(question.agentID), let direct = directConversation(of: agent) else { return }
+        let source = try repository.importAttachment(data: Data(question.record.utf8),
+            originalFilename: "\(question.investigation.reference) \(question.recordID).txt", into: direct.id, mediaType: "text/plain")
+        let note = AttachmentAnnotation(source: source, quote: question.summary, comment: "The record this message is about.")
+        let annotation = try repository.importAnnotation(note, content: Data(note.textRepresentation.utf8), on: source)
+        remember([source, annotation])
+        try personMessage(words, files: [annotation], to: direct)
+        onSent?(direct.id, words, [annotation.originalFilename])
+    }
+
     /// `waking` false leaves the members asleep, for a message they have nothing to answer, such as a closing.
     func send(_ text: String, in id: UUID, waking: Bool = true) throws {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1166,6 +1220,9 @@ import UniformTypeIdentifiers
         approvals.person = { [weak self] in self?.champion ?? "" }
         // A call the champion approved the tool for, for a while, goes into the audit log once it ran.
         approvals.onAutoApproved = { [weak self] approval, agent in
+            self?.store.logApproval(approval, agent: agent.id, agentName: agent.displayName)
+        }
+        approvals.onWithdrawn = { [weak self] approval, agent in
             self?.store.logApproval(approval, agent: agent.id, agentName: agent.displayName)
         }
         approvals.onDecided = { [weak self] approval, agent in

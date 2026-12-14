@@ -43,6 +43,13 @@ struct AgentProfileSheet: View {
     }
 
     private var actions: [ProfileCardAction] {
+        if current.archivedAt != nil {
+            // A bot someone shared is only talked with.
+            guard !isShared, let direct = store.conversations.first(where: { $0.kind == .direct && $0.participantIDs == [agent.id] })
+            else { return [] }
+            return ProfileCardAction.archived("Bot", deletionMessage: store.deletionMessage(for: direct),
+                             unarchive: { _ = store.setArchived(false, agentID: agent.id) }, delete: { _ = store.delete(direct) })
+        }
         var companions: [ProfileCardAction] = []
         let computers = store.computers.assigned(to: agent)
         if !computers.isEmpty {
@@ -97,10 +104,15 @@ struct GroupProfileSheet: View {
 
     var body: some View {
         var actions: [ProfileCardAction] = []
-        if let message {
-            actions.append(.button("Message", systemImage: "bubble.left.and.bubble.right", help: "Open Conversation", action: message))
+        if store.conversations.first(where: { $0.id == group.id })?.archivedAt != nil {
+            actions = ProfileCardAction.archived("Group", deletionMessage: store.deletionMessage(for: group),
+                                unarchive: { _ = store.setArchived(false, conversationID: group.id) }, delete: { _ = store.delete(group) })
+        } else {
+            if let message {
+                actions.append(.button("Message", systemImage: "bubble.left.and.bubble.right", help: "Open Conversation", action: message))
+            }
+            actions.append(.button("Edit", systemImage: "pencil", help: "Edit Group", action: edit))
         }
-        actions.append(.button("Edit", systemImage: "pencil", help: "Edit Group", action: edit))
         return ProfileCard(picture: AnyView(ConversationAvatar(participants: store.shownParticipants(for: group), isGroup: true, size: 88)),
                            name: store.title(for: group),
                            status: store.isArchived(group) ? AnyView(ProfileStatusBadge(text: "Archived", faded: true)) : nil,
