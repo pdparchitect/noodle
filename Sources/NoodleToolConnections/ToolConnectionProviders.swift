@@ -84,6 +84,6 @@ public struct ToolConnectionCall: Sendable {
         }
         // Only the kind of error, never its text, which may carry what the service said.
         let kind = error as NSError
-        return "The tool connection could not complete the request (\(kind.domain) \(kind.code)). Try reconnecting in Settings → Tools."
+        return "The tool connection could not complete the request (\(kind.domain) \(kind.code)). Try reconnecting it in Tools."
     }
 }

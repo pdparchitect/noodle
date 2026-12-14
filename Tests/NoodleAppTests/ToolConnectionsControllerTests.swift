@@ -351,7 +351,7 @@ import XCTest
         try f.start([f.a])
         let response = try await f.exchange(ToolBridgeRequest(session: try f.session(f.a).token, action: .tools, provider: account.skillName))
         // Only the kind of error, never what the service said.
-        XCTAssertEqual(response.error, "The tool connection could not complete the request (fixture 1). Try reconnecting in Settings → Tools.")
+        XCTAssertEqual(response.error, "The tool connection could not complete the request (fixture 1). Try reconnecting it in Tools.")
         try await f.waitUntil { f.controller.errors[account.id] == response.error }
         XCTAssertNil(response.result)
     }

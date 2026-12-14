@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Changed
+
+- A tool that needs signing in again now says to reconnect it in Tools, without naming Settings, which only the Mac has as its path.
+
 ## [0.108.0] - 2026-12-14
 
 ### Added
