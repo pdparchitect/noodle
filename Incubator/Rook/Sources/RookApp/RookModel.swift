@@ -260,14 +260,9 @@ import UniformTypeIdentifiers
             let broker = ToolBridgeBroker(registry: tools, host: .repository(repository) { assignments.assignments(for: $0) }) {
                 assignments.assignments(for: $0)
             }
-            broker.onSkillsChanged = { [weak self] id in
-                Task { @MainActor in
-                    guard let self, let agent = self.agents.first(where: { $0.id == id }) else { return }
-                    _ = try? self.repository.synchronizeAgentWorkspace(agent)
-                    if self.running && !self.isScripted {
-                        self.runtime.wake(id, note: AgentWake.skillsUpdatedNote, repository: self.repository)
-                    }
-                }
+            runtime.observeToolSkills(of: broker, repository: repository) { [weak self] id in
+                guard let self, self.running, !self.isScripted else { return nil }
+                return self.agents.first { $0.id == id }
             }
             toolBroker = broker
         }
@@ -549,6 +544,32 @@ import UniformTypeIdentifiers
                 leave(direct.id)
             }
             reload()
+        } catch { problem = error.localizedDescription }
+    }
+
+    var exportableGroups: [BotConversation] {
+        NoodleExport.groups(in: groupsInSettings, movable: Set(agents.map(\.id)))
+    }
+
+    /// Moves the selected agents and groups together, leaving their archived conversations here.
+    func moveOut(_ ids: [UUID], groups: [UUID], into folder: URL) throws -> URL {
+        let directs = conversations.filter { $0.kind == .direct && $0.participantIDs.count == 1 && ids.contains($0.participantIDs[0]) }
+        defer { reload() }
+        let bundle = try runtime.moveOut(bots: ids, groups: groups, into: folder, repository: repository)
+        for direct in directs { leave(direct.id) }
+        for id in groups { leave(id) }
+        return bundle
+    }
+
+    /// Imports agents and groups from another Mac, each under its own ID.
+    func importAgents(from bundle: URL) {
+        do {
+            let contents = try runtime.importExport(from: bundle, repository: repository)
+            reload()
+            if running {
+                restartBrokers()
+                for agent in contents.bots { runtime.start(agent: agent, repository: repository) }
+            }
         } catch { problem = error.localizedDescription }
     }
 

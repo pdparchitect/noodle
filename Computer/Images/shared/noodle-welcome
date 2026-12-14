@@ -10,6 +10,11 @@ case "${TERM:-dumb}" in
     reset=$(printf '\033[22m')
     ;;
 esac
+# An image can ship its own artwork alongside this script and keep the same terminal behaviour.
+if [ -r "$0.txt" ]; then
+  printf '\n%s%s%s\n\n' "$bold" "$(cat "$0.txt")" "$reset"
+  exit 0
+fi
 printf '\n%s%s\n' "$bold" '       .------.'
 printf '%s\n' '      /  .--.  \'
 printf '%s\n' '     |  |    |  |      N O O D L E'

@@ -349,6 +349,38 @@ final class HubHarnessChoiceTests: XCTestCase {
         XCTAssertFalse(alone.showsThisMac)
         XCTAssertTrue(alone.isShowingAll)
     }
+
+    /// A group kept on this Mac with a Hub's bot in it is this Mac's: the Hub only holds a copy for its bot to take part
+    /// from, so it shows in This Mac, not in the Hub's space.
+    func testAGroupKeptHereWithAHubsBotStaysInThisMacsSpace() throws {
+        let f = try StoreFixture()
+        defer { f.cleanUp() }
+        UserDefaults.standard.removeObject(forKey: NoodleStore.spaceKey)
+        addTeardownBlock { UserDefaults.standard.removeObject(forKey: NoodleStore.spaceKey) }
+        let onHub = try f.group([f.a.id], name: "On the Hub")
+        let keptHere = try f.group([f.a.id, f.b.id], name: "Kept here")
+        // Pretend bot A and the first group are on a joined Hub, which holds a copy of the second, kept here.
+        let folder = f.repository.rootURL.appendingPathComponent("Hubs/\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let hub: [String: Any] = ["name": "Mac mini", "key": LinkIdentity().publicKey.x963.base64EncodedString(),
+                                  "endpoints": [], "userName": "Ada"]
+        try JSONSerialization.data(withJSONObject: hub).write(to: folder.appendingPathComponent("hub.json"))
+        let entry: [String: Any] = ["remote": UUID().uuidString, "remoteConversation": UUID().uuidString,
+                                    "agent": f.a.id.uuidString, "conversation": f.directA.id.uuidString, "synced": 0]
+        try JSONSerialization.data(withJSONObject: [entry]).write(to: folder.appendingPathComponent("mirror.json"))
+        let groups: [[String: Any]] = [
+            ["remote": UUID().uuidString, "conversation": onHub.id.uuidString, "synced": 0],
+            ["remote": UUID().uuidString, "conversation": keptHere.id.uuidString, "synced": 0, "keptHere": true],
+        ]
+        try JSONSerialization.data(withJSONObject: groups).write(to: folder.appendingPathComponent("groups.json"))
+        let store = NoodleStore(repository: f.repository, runtime: f.runtime.runtime, connectsServices: false)
+        let mirror = try XCTUnwrap(store.hubMirror(forAgent: f.a.id))
+
+        store.showSpace(mirror)
+        XCTAssertEqual(Set(store.filteredConversations.map(\.id)), [f.directA.id, onHub.id])
+        store.showThisMac()
+        XCTAssertEqual(Set(store.filteredConversations.map(\.id)), [f.directB.id, keptHere.id])
+    }
 }
 
 /// New bots and groups start on the Hub whose space is shown, so they appear there; the person can still choose another place.
@@ -713,5 +745,47 @@ final class HubHarnessChoiceTests: XCTestCase {
         XCTAssertEqual(relaunched.groupsWithOwnNotifications, [])
         XCTAssertEqual(try f.repository.loadGroupNotifications().levels, [:])
         for id in levels.keys { XCTAssertNil(relaunched.chosenNotifications(of: id)) }
+    }
+}
+
+/// What a bot of this Mac's says in a group kept here, with a joined Hub's bot in it, reaches the Hub's copy of the group
+/// as soon as Noodle sees it, as in a group kept on the Hub, not only at the next sync.
+@MainActor final class KeptGroupRelayStoreTests: XCTestCase {
+    func testWhatThisMacsBotSaysInAGroupKeptHereReachesTheHubAtOnce() async throws {
+        let f = try StoreFixture()
+        defer { f.cleanUp() }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("noodle-kept-group-relay-\(UUID())")
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let studio = Hub(root: root.appendingPathComponent("Studio"), messenger: nil)
+        try studio.repository.prepare()
+        let link = HubLinkService(hubName: "Studio", directory: root.appendingPathComponent("Studio/Link"),
+                                  access: studio.access, profiles: studio.harnessProfiles, bots: studio.bots,
+                                  connections: studio.connections, computers: studio.computers, browsers: studio.browsers, port: 0,
+                                  localEndpoints: { [LinkEndpoint(host: "::1", port: $0)] })
+        await link.start()
+        addTeardownBlock { await MainActor.run { link.stop() } }
+        guard case .listening = link.state else { throw XCTSkip("Could not listen: \(link.state)") }
+        let plan = try studio.access.addPlan(named: "Family")
+        studio.access.set(HubHarness(provider: .claudeCode, profile: nil), included: true, in: plan)
+        let ada = try studio.access.addUser(named: "Ada")
+        studio.access.move(ada, to: plan)
+        await f.store.joinHub(try link.invite(ada).url().absoluteString)
+        let mirror = try XCTUnwrap(f.store.hubMirrors.first)
+        await mirror.sync()
+        let alfred = try await mirror.createBot(LinkBotDraft(name: "Alfred", provider: "claude-code"))
+        XCTAssertNil(mirror.error)
+        f.store.reload()
+        let release = try f.group([f.b.id, alfred.id], name: "Release")
+        for _ in 0..<50 where !mirror.relays(conversation: release.id) { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertFalse(mirror.owns(conversation: release.id), "The group stays this Mac's")
+        let copy = try XCTUnwrap(mirror.remoteConversation(local: release.id))
+        f.store.refreshTranscripts()
+
+        // Grace, who runs here, answers in the group, as `messenger` writes it; nothing syncs with Studio meanwhile.
+        let said = try f.repository.sendAgentMessage(agentID: f.b.id, conversationID: release.id, body: "The notes are drafted.")
+        f.store.refreshTranscripts()
+        func onStudio() throws -> Bool { try studio.repository.loadMessages(conversationID: copy).contains { $0.id == said.id } }
+        for _ in 0..<50 where try !onStudio() { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertTrue(try onStudio(), "Grace's message reached Studio's copy of the group")
     }
 }

@@ -307,9 +307,10 @@ import WinUI
 
     private func earlierMessages(in id: String) -> UIElement {
         let button = Xaml.load(Self.earlierRow) as! Button
-        button.click.addHandler { [weak self, weak button] _, _ in
+        // The button from the event: a weak reference to its Swift wrapper is gone once this returns.
+        button.click.addHandler { [weak self] sender, _ in
             MainActor.assumeIsolated {
-                button?.isEnabled = false
+                (sender as? Button)?.isEnabled = false
                 self?.perform { [source = self?.source] in try await source?.loadEarlier(id) }
             }
         }

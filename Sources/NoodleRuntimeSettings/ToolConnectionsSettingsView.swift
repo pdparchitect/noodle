@@ -545,6 +545,12 @@ public struct ToolConnectionIcon: View {
     let frameless: Bool
 
     public var body: some View {
+        artwork
+            .frame(width: size, height: size)
+            .clipShape(RoundedRectangle(cornerRadius: size * 0.22))
+    }
+
+    @ViewBuilder private var artwork: some View {
         if frameless {
             Group {
                 if let image = ToolCatalogIcon.thumbnail(data: connection.iconData, size: size, scale: displayScale, trimMargins: true)
@@ -555,24 +561,15 @@ public struct ToolConnectionIcon: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            .frame(width: size, height: size)
             .accessibilityHidden(true)
+        } else if let image = ToolCatalogIcon.thumbnail(data: connection.iconData, size: size, scale: displayScale) {
+            Image(nsImage: image).resizable().interpolation(.high).scaledToFit()
+        } else if let tool = ToolCatalog.definition(for: connection) {
+            ToolCatalogIcon(tool: tool, size: size)
         } else {
-            tile
+            Image(systemName: "puzzlepiece.extension.fill").resizable().scaledToFit()
+                .foregroundStyle(.secondary).padding(size * 0.15)
         }
-    }
-
-    private var tile: some View {
-        Group {
-            if let image = ToolCatalogIcon.thumbnail(data: connection.iconData, size: size, scale: displayScale) {
-                Image(nsImage: image).resizable().interpolation(.high).scaledToFit()
-            } else if let tool = ToolCatalog.definition(for: connection) {
-                ToolCatalogIcon(tool: tool, size: size)
-            } else {
-                Image(systemName: "puzzlepiece.extension.fill").resizable().scaledToFit()
-                    .foregroundStyle(.secondary).padding(size * 0.15)
-            }
-        }.frame(width: size, height: size).clipShape(RoundedRectangle(cornerRadius: size * 0.22))
     }
 
     public init(connection: ToolConnection, size: CGFloat, frameless: Bool = false) {

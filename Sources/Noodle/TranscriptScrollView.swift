@@ -91,6 +91,7 @@ struct TranscriptScrollView<Content: View>: View {
     /// Changes only when that distance is crossed, not for every scrolled pixel.
     @State private var farFromEnd: Bool
     @State private var isNarrow = false
+    @Environment(\.colorScheme) private var colorScheme
 
     init(initialViewport: TranscriptViewport, lastMessageID: UUID?, lastMessageIsFromUser: Bool,
          bottomOverlayHeight: CGFloat, saveViewport: @escaping (TranscriptViewport) -> Void,
@@ -126,6 +127,9 @@ struct TranscriptScrollView<Content: View>: View {
             .padding(.horizontal, 15)
             .padding(.top, 30)
             .environment(\.isNarrowTranscript, isNarrow)
+            // Handed on explicitly: rows the lazy stack had already drawn kept the scheme they were drawn in, white
+            // text on dark bubbles in a light window after the Mac changed from dark to light.
+            .environment(\.colorScheme, colorScheme)
             // Behind the rows, so only clicks between and beside messages reach it.
             .background { Color.clear.contentShape(Rectangle()).onTapGesture(perform: onBackgroundTap) }
         }

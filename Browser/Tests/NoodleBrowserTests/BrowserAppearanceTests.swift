@@ -1,5 +1,6 @@
 import AppKit
 import BrowserCore
+@testable import BrowserEngine
 @testable import NoodleBrowser
 import SwiftUI
 import XCTest

@@ -86,7 +86,8 @@ the day-to-day work.
 
 The sidebar lists your Missions, most severe first, then your groups and your agents.
 Tasks waiting on you appear by default. In **View → Sidebar**, you can hide tasks, show
-all open tasks, or include closed Missions.
+all open tasks, or include closed Missions. Choose **Show Tools** to see your connections
+with the same rounded icons as on their tool pages.
 
 A Mission is a conversation with its team, with an objective, a scope, a status, a severity
 and a case record. One agent leads it; you own it. The scope lists what its agents may
@@ -106,6 +107,11 @@ with a note; its agents can still read it, but no longer post or record in it.
 
 A group is a standing team you talk to outside any Mission. Each agent also has a
 conversation of its own with you.
+
+To move agents or groups to another Mac, choose **File → Export…**. Selecting a group
+includes its messages and all its agents. Click **Export…** and choose a folder.
+Rook archives the exported agents and groups on this Mac. On the other Mac,
+choose **File → Import…** to bring them in.
 
 Write in the field at the bottom; Return sends. Mention an agent with @. The plus attaches
 files, and the microphone (⌘⇧D) turns what you say into text to read over before sending.

@@ -8,11 +8,14 @@ public struct ConnectionClientCredentials: Codable, Equatable, Sendable {
     public let scope: String?
     /// Fields the service wants in the exchange besides the standard ones, such as an audience.
     public let parameters: [String: String]?
-    public init(tokenEndpoint: URL, scope: String?, parameters: [String: String]? = nil) {
+    /// Whether the token server takes the exchange as JSON rather than a form, as Vanta's does. Nil is a form.
+    public let jsonBody: Bool?
+    public init(tokenEndpoint: URL, scope: String?, parameters: [String: String]? = nil, jsonBody: Bool = false) {
         self.tokenEndpoint = tokenEndpoint
         let scope = scope?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.scope = scope?.isEmpty == false ? scope : nil
         self.parameters = parameters?.isEmpty == false ? parameters : nil
+        self.jsonBody = jsonBody ? true : nil
     }
 }
 
@@ -219,9 +222,10 @@ public struct ToolConnection: Codable, Identifiable, Equatable, Sendable {
     }
 
     /// A token scheme: one word of letters, digits and hyphens.
+    /// One word, such as SSWS; or a word and a parameter's name, such as PagerDuty's `Token token=`, which the token
+    /// follows with no space.
     public static func validatedTokenScheme(_ scheme: String) throws -> String {
-        guard (1...32).contains(scheme.count), scheme.unicodeScalars.allSatisfy(
-            CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-").contains) else {
+        guard scheme.range(of: "^[A-Za-z0-9-]{1,32}( [A-Za-z0-9-]{1,32}=)?$", options: .regularExpression) != nil else {
             throw ToolConnectionError.message("Invalid token scheme.")
         }
         return scheme
@@ -246,7 +250,7 @@ public struct ToolConnection: Codable, Identifiable, Equatable, Sendable {
             }
         }
         return ConnectionClientCredentials(tokenEndpoint: try validatedEndpoint(credentials.tokenEndpoint), scope: credentials.scope,
-                                    parameters: credentials.parameters)
+                                    parameters: credentials.parameters, jsonBody: credentials.jsonBody == true)
     }
 
     public static func validatedEndpoint(_ url: URL) throws -> URL {
