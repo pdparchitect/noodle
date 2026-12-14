@@ -41,6 +41,10 @@ import WinUI
     var saveTable: ((MessageTable) -> Void)?
     /// Shows the profile of the conversation's bot or group, from its name.
     var showProfile: ((String, FrameworkElement) -> Void)?
+    /// Signing in to this PC's harnesses, over the pane's window, from Sign in… where a bot waits for it.
+    var signIn: ((UIElement) -> Void)?
+    /// Starts the bots that waited for a sign-in again, saying over the pane's window if that failed.
+    var retryAfterSignIn: ((UIElement) -> Void)?
     private let titleButton: Button
     private let source: ChatSource
     private let title: TextBlock
@@ -52,6 +56,9 @@ import WinUI
     private let messages: ListView
     /// Why the Hub cannot be reached, over the messages, while it cannot.
     private let banner: Grid
+    /// Why the bot, or a bot of the group, doesn't answer for now, over the composer, while one does not.
+    private let pause: InfoBar
+    private let pauseActions: StackPanel
     /// The composer and its buttons, hidden while no conversation is shown.
     private let composerBar: Grid
     private let composer: TextBox
@@ -98,6 +105,8 @@ import WinUI
         stopButton = Xaml.find(root, "Stop")
         messages = Xaml.find(root, "Messages")
         banner = Xaml.find(root, "Banner")
+        pause = Xaml.find(root, "Pause")
+        pauseActions = Xaml.find(root, "PauseActions")
         composerBar = Xaml.find(root, "ComposerBar")
         composer = Xaml.find(root, "Composer")
         pendingFiles = Xaml.find(root, "PendingFiles")
@@ -114,6 +123,26 @@ import WinUI
             }
         }
         (Xaml.find(root, "BannerActions") as StackPanel).children.append(tryAgain)
+        // Made here, as the banner's: a click on a button found in markup does not always arrive.
+        let signIn = Button()
+        signIn.content = "Sign in…"
+        signIn.click.addHandler { [weak self] _, _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.signIn?(self.root)
+            }
+        }
+        let retry = Button()
+        retry.content = "Retry"
+        try? ToolTipService.setToolTip(retry, "Start the bots waiting for a sign-in again")
+        retry.click.addHandler { [weak self] _, _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.retryAfterSignIn?(self.root)
+            }
+        }
+        pauseActions.children.append(signIn)
+        pauseActions.children.append(retry)
         composer.textChanged.addHandler { [weak self] _, _ in
             MainActor.assumeIsolated {
                 self?.draftChanged()
@@ -198,6 +227,7 @@ import WinUI
         } else {
             banner.visibility = .collapsed
         }
+        showPause(chat.pause)
         stopButton.visibility = chat.canStop ? .visible : .collapsed
         composer.isEnabled = chat.unavailable == nil
         attach.isEnabled = composer.isEnabled
@@ -217,6 +247,19 @@ import WinUI
         if follows { scrollToEnd() }
     }
 
+    /// The InfoBar over the composer: why the bot waits, and Sign in… and Retry while it waits for a sign-in.
+    private func showPause(_ paused: ShownChat.Pause?) {
+        guard let paused else {
+            pause.isOpen = false
+            return
+        }
+        pause.title = paused.summary
+        pause.message = paused.detail ?? ""
+        pause.severity = paused.isProblem || paused.needsSignIn ? .warning : .informational
+        pauseActions.visibility = paused.needsSignIn && signIn != nil ? .visible : .collapsed
+        pause.isOpen = true
+    }
+
     func showProblem(_ problem: String, detail: String) {
         shown = nil
         rows = []
@@ -227,6 +270,7 @@ import WinUI
         working.visibility = .collapsed
         stopButton.visibility = .collapsed
         banner.visibility = .collapsed
+        showPause(nil)
         messages.items.clear()
         composer.isEnabled = false
         send.isEnabled = false
@@ -633,6 +677,9 @@ import WinUI
           <ColumnDefinition Width="Auto"/>
         </Grid.ColumnDefinitions>
         <StackPanel Grid.ColumnSpan="4" Spacing="6">
+          <InfoBar x:Name="Pause" IsOpen="False" IsClosable="False" Severity="Warning">
+            <StackPanel x:Name="PauseActions" Orientation="Horizontal" Spacing="8" Margin="0,0,0,12" Visibility="Collapsed"/>
+          </InfoBar>
           <StackPanel x:Name="Mentions" Orientation="Horizontal" Spacing="6" Visibility="Collapsed"/>
           <StackPanel x:Name="PendingFiles" Orientation="Horizontal" Spacing="6" Visibility="Collapsed"/>
         </StackPanel>

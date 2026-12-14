@@ -106,6 +106,37 @@ import WinSDK
         }
     }
 
+    /// Why the conversation's bot, or bots of the group, don't answer for now, as the Mac's bar over a conversation
+    /// says it: a bot's own conversation says why it waits, a group names the bots that wait. Nil while all answer.
+    func pause(of conversationID: Foundation.UUID) -> ShownChat.Pause? {
+        let bots = self.bots
+        let participants: [LinkBot]
+        var isGroup = false
+        if let bot = bots.first(where: { $0.conversationID == conversationID }) {
+            participants = [bot]
+        } else if let group = groups.first(where: { $0.id == conversationID }) {
+            participants = group.draft.botIDs.compactMap { id in bots.first { $0.id == id } }
+            isGroup = true
+        } else {
+            return nil
+        }
+        let paused = participants.filter { $0.pause != nil }
+        guard let first = paused.first, let firstPause = first.pause else { return nil }
+        // Signing in brings back the first that waits for it; Retry, every one.
+        let signingIn = paused.first { needsSignIn($0.id) }
+        let shown = signingIn ?? first
+        let detail = shown.pause?.detail.map { isGroup ? "\(shown.draft.name): \($0)" : $0 }
+        return ShownChat.Pause(summary: isGroup ? "Paused: " + paused.map(\.draft.name).joined(separator: ", ") : firstPause.summary,
+                               detail: detail, needsSignIn: signingIn != nil,
+                               isProblem: paused.contains { $0.pause?.kickable == true })
+    }
+
+    /// Whether the bot stopped because its harness needs the person to sign in.
+    private func needsSignIn(_ bot: Foundation.UUID) -> Bool {
+        let snapshot = coordinator.snapshot(for: bot)
+        return snapshot.phase == .failed && snapshot.failure == .authenticationRequired
+    }
+
     func retryAfterSignIn() throws {
         let agents = try repository.loadAgents()
         for provider in installedHarnesses {
