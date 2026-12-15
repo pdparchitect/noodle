@@ -124,6 +124,19 @@ final class SentryTests: XCTestCase {
         }
     }
 
+    /// Sentry's Link header always names a next page, and says whether it holds anything.
+    func testIssuesSayWhenMoreMatchThanTheyGive() async throws {
+        for (more, results) in [(true, "true"), (false, "false")] {
+            let service = FakeService(), next = #"<https://sentry.kestrel.example/api/0/organizations/sentry/issues/?cursor=0:25:0>; rel="next"; results="\#(results)"; cursor="0:25:0""#
+            service.responseHeaders = ["Link": #"<https://sentry.kestrel.example/api/0/organizations/sentry/issues/?cursor=0:0:1>; rel="previous"; results="true"; cursor="0:0:1", "# + next]
+            service.answers["/api/0/organizations/sentry/issues"] = (200, #"[{"id":"1","title":"TypeError"}]"#)
+            let issues = try await callTool(Sentry.adapter, "issues", "{}", on: service, in: local)
+            XCTAssertFalse(issues.isError, issues.text)
+            XCTAssertEqual(issues.text.contains("More than these 1 match"), more, issues.text)
+            XCTAssertEqual(issues.structured?["complete"] as? Bool, !more)
+        }
+    }
+
     func testAnIssuesLatestEventShowsItsExceptionOwnFramesRequestUserAndTags() async throws {
         let service = FakeService()
         service.answers["/api/0/organizations/kestrel-labs/issues/5203481129/events/latest"] = (200, #"""

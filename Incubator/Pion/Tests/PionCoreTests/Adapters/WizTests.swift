@@ -22,9 +22,24 @@ final class WizTests: XCTestCase {
         XCTAssertTrue(issues.text.contains("web-01"), issues.text)
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: service.requests.first?.httpBody ?? Data()) as? [String: Any])
         let variables = try XCTUnwrap(body["variables"] as? [String: Any])
-        XCTAssertEqual(variables["first"] as? Int, 20)
+        XCTAssertEqual(variables["first"] as? Int, 21, "one more than asked for, to tell whether more match")
         let filter = try XCTUnwrap(variables["filterBy"] as? [String: [String]])
         XCTAssertEqual(filter, ["severity": ["CRITICAL", "HIGH"], "status": ["OPEN"]])
+    }
+
+    /// A list that fills its limit looks like the whole answer unless it says more match.
+    func testIssuesSayWhenMoreMatchThanTheyGive() async throws {
+        func issues(_ found: Int) async throws -> AdapterResult {
+            let service = FakeService(), nodes = (0..<found).map { #"{"id":"i\#($0)","severity":"HIGH","status":"OPEN"}"# }.joined(separator: ",")
+            service.answers["/graphql"] = (200, #"{"data":{"issues":{"nodes":[\#(nodes)]}}}"#)
+            return try await callTool(Wiz.adapter, "issues", #"{"limit":3}"#, on: service, in: wiz)
+        }
+        let more = try await issues(4), all = try await issues(3)
+        XCTAssertTrue(more.text.contains("More than these 3 match"), more.text)
+        XCTAssertEqual((more.structured?["issues"] as? [Any])?.count, 3, "no more than asked for")
+        XCTAssertEqual(more.structured?["complete"] as? Bool, false)
+        XCTAssertFalse(all.text.contains("More than"), all.text)
+        XCTAssertEqual(all.structured?["complete"] as? Bool, true)
     }
 
     func testAReadQueryRunsAndChangesAreRefused() async throws {

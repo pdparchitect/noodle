@@ -28,6 +28,20 @@ final class SumoLogicTests: XCTestCase {
         XCTAssertNotNil(PionAdapters.all["sumologic"])
     }
 
+    /// The first page looks like the whole answer unless it says how many matched.
+    func testASearchSaysHowManyMatchedWhenItGivesOnlyTheFirst() async throws {
+        for (count, kind) in [(#""messageCount":4312,"recordCount":0"#, "messages"), (#""messageCount":90000,"recordCount":4312"#, "records"), (#""messageCount":1,"recordCount":0"#, "messages")] {
+            let service = FakeService()
+            service.answers["/api/v1/search/jobs"] = (202, #"{"id":"J1"}"#)
+            service.answers["/api/v1/search/jobs/J1"] = (200, #"{"state":"DONE GATHERING RESULTS",\#(count)}"#)
+            service.answers["/api/v1/search/jobs/J1/\(kind)"] = (200, #"{"fields":[{"name":"src_ip"}],"\#(kind)":[{"map":{"src_ip":"203.0.113.77"}}]}"#)
+            let found = try await callTool(SumoLogic.adapter, "search", #"{"query":"_sourceCategory=auth"}"#, on: service, in: sumo)
+            let whole = count.contains("\"messageCount\":1,")
+            XCTAssertEqual(found.text.contains("4312 \(kind) matched"), !whole, found.text)
+            XCTAssertEqual(found.structured?["complete"] as? Bool, whole)
+        }
+    }
+
     func testASearchThatSavesToALookupIsRefusedBeforeAnythingIsSent() async throws {
         let service = FakeService()
         let saved = try await callTool(SumoLogic.adapter, "search", #"{"query":"_sourceCategory=auth | count by user | SAVE /shared/lookups/users"}"#, on: service, in: sumo)

@@ -65,8 +65,8 @@ Then ask an agent to run **check-access**.
 
 - `search` runs a query over a time range, the last 24 hours unless given,
   waits for it to finish, and returns its first 100 messages, or for an
-  aggregate query its first 100 records. Then it removes the search job, so
-  nothing is left running.
+  aggregate query its first 100 records, saying how many matched when there
+  were more. Then it removes the search job, so nothing is left running.
 - `check-access` tries searching once; see below.
 
 ## When something does not work

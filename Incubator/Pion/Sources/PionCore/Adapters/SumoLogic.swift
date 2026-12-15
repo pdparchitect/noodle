@@ -33,8 +33,8 @@ public enum SumoLogic {
 
         - The role's search filter leaves logs out without a word, so finding nothing can mean no access rather than \
         nothing there.
-        - search gives the first 100 messages or records and does not say when more matched: end with count for how many \
-        there are.
+        - search gives only the first 100 messages or records, and says how many matched when there were more: narrow it, \
+        or end it with count, before drawing a conclusion from them.
         - It looks at the last 24 hours unless you give since, and gives up on a search still running after half a \
         minute: narrow its time range.
         - Each search can spend the account's credits by how much it scans: name the source and keep the range short.
@@ -118,7 +118,9 @@ extension SumoLogic {
                                                                                        query: ["offset": "0", "limit": "100"], headers: headers))
             let rows = (aggregate ? page.records : page.messages) ?? []
             let columns = page.fields?.map(\.name).filter { !$0.hasPrefix("_") || $0 == "_messagetime" } ?? []
-            return try ServiceTable(columns: columns, rows: rows.map { row in columns.map { row.map[$0] ?? .none } }).result()
+            let matched = (aggregate ? status.recordCount : status.messageCount) ?? 0, more = matched > rows.count
+            return try ServiceTable(columns: columns, rows: rows.map { row in columns.map { row.map[$0] ?? .none } }).result(complete: !more)
+                .adding(more ? "\n\(matched) \(aggregate ? "records" : "messages") matched, and only the first \(rows.count) were read: narrow the search, or end it with count." : "")
         }
     }
 }

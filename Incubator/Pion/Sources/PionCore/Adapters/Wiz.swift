@@ -18,8 +18,8 @@ public enum Wiz {
 
         ## Caveats
 
-        - issues gives 25 unless asked for up to 100, and does not say when more match: if you get as many as you asked \
-        for, narrow by severity, status or since before counting.
+        - issues gives 25 unless asked for up to 100. It says when more match, but not how many: narrow by severity, \
+        status or since before counting.
         - Only the projects and scopes the service account holds are seen, so no issues can mean no access. A query for \
         something else, such as vulnerability findings, may need a scope the champion has to add.
         - You are woken only for new critical and high issues: read issues for the rest.
@@ -98,7 +98,7 @@ extension Wiz {
             struct Issue: Codable { let id: String, severity: String?, status: String?, createdAt: String?, sourceRule: Rule?, entitySnapshot: Entity? }
             struct Nodes: Decodable { let nodes: [Issue]? }
             struct Data: Decodable { let issues: Nodes? }
-            struct Issues: Encodable { let issues: [Issue] }
+            struct Issues: Encodable { let issues: [Issue], complete: Bool }
             let query = """
             query Issues($filterBy: IssueFilters, $first: Int) {
               issues: issuesV2(filterBy: $filterBy, first: $first) {
@@ -106,7 +106,9 @@ extension Wiz {
               }
             }
             """
-            let issues = try await service.graphQL(query: query, variables: Variables(filterBy: filter, first: limit), as: Data.self).issues?.nodes ?? []
+            // One more than asked for, to tell whether more match.
+            let found = try await service.graphQL(query: query, variables: Variables(filterBy: filter, first: limit + 1), as: Data.self).issues?.nodes ?? []
+            let issues = Array(found.prefix(limit)), more = found.count > limit
             let text = issues.isEmpty ? "No issues match." : issues.map { issue in
                 var line = "\(issue.severity ?? "?") \(issue.status ?? "?"): \(issue.sourceRule?.name ?? issue.id)"
                 if let entity = issue.entitySnapshot {
@@ -114,7 +116,8 @@ extension Wiz {
                 }
                 return line
             }.joined(separator: "\n")
-            return try ServiceResult(text: text, structured: Issues(issues: issues))
+            return try ServiceResult(text: text, structured: Issues(issues: issues, complete: !more))
+                .adding(more ? "\nMore than these \(limit) match: narrow by severity, status or since." : "")
         }
     }
 

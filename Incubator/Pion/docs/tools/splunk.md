@@ -72,6 +72,7 @@ Then ask an agent to run **check-access**.
 - `search` runs an SPL search once and returns its results, up to 500, over
   the last 24 hours unless the search gives another time range. Agents name
   the index and end with `head`, `stats` or `table` to keep results small.
+  It says when more matched than it returned.
   Each search counts against the role's limits like any other.
 - `check-access` says whose token it is and what it may search; see below.
 

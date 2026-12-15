@@ -46,6 +46,22 @@ final class SplunkTests: XCTestCase {
         XCTAssertEqual(service.requests.first?.value(forHTTPHeaderField: "Content-Type"), "application/x-www-form-urlencoded")
     }
 
+    /// A search that fills its limit looks like the whole answer unless it says more matched.
+    func testASearchSaysWhenMoreMatchedThanItGave() async throws {
+        let connection = try Splunk.preset.makeConnection(name: "Splunk", values: ["host": "splunk.kestrel.example"])
+        func search(_ found: Int) async throws -> AdapterResult {
+            let service = FakeService(), rows = (0..<found).map { #"{"user":"u\#($0)"}"# }.joined(separator: ",")
+            service.answers["/services/search/jobs"] = (200, #"{"fields":[{"name":"user"}],"results":[\#(rows)]}"#)
+            return try await callTool(Splunk.adapter, "search", #"{"query":"index=auth","limit":5}"#, on: service, in: connection)
+        }
+        let more = try await search(6), all = try await search(5)
+        XCTAssertTrue(more.text.contains("More than these 5 matched"), more.text)
+        XCTAssertEqual((more.structured?["rows"] as? [Any])?.count, 5, "no more than asked for")
+        XCTAssertEqual(more.structured?["complete"] as? Bool, false)
+        XCTAssertFalse(all.text.contains("More than"), all.text)
+        XCTAssertEqual(all.structured?["complete"] as? Bool, true)
+    }
+
     func testSearchesThatWouldChangeDataAreRefused() async throws {
         let service = FakeService()
         for query in ["index=main | delete", "| outputlookup bad.csv", "index=x | sendemail to=a@b.c", "index=x |collect index=y", "",

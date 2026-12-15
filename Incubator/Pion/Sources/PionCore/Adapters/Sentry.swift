@@ -23,8 +23,8 @@ public enum Sentry {
 
         ## Caveats
 
-        - issues gives unresolved ones of the last day unless told otherwise, 25 unless asked for up to 100, and does \
-        not say when more match.
+        - issues gives unresolved ones of the last day unless told otherwise, 25 unless asked for up to 100. It says \
+        when more match, but not how many: narrow the search or the period before counting.
         - issue-event gives an issue's latest event only, which may not be the one from the incident: check its time.
         - Projects outside the signed-in person's teams may be missing. Who changed what in Sentry is not read.
         """
@@ -197,14 +197,18 @@ extension Sentry {
                 "project": input.project, "sort": try input.sort.map { try ServiceInput.oneOf($0, ["date", "new", "freq", "user"], "sort") },
                 "limit": String(limit),
             ]
-            let issues = try await Sentry.read(Sentry.issuesNeed) { try await service.get(["issues"], query: query, trailingSlash: true, as: [Issue].self) }
+            let answer = try await Sentry.read(Sentry.issuesNeed) { try await service.exchange(["issues"], query: query, trailingSlash: true) }
+            guard let issues = try? JSONDecoder().decode([Issue].self, from: answer.data) else { throw ServiceError.unreadable }
+            // Sentry always names a next page, and says in results whether it holds anything.
+            let more = answer.response.value(forHTTPHeaderField: "Link")?.contains(#"rel="next"; results="true""#) == true
             let text = issues.isEmpty ? "No issues match." : issues.map { issue in
                 "\(issue.shortId ?? issue.id ?? "?") [\(issue.level ?? "?"), \(issue.status ?? "?")] \(issue.title ?? "")"
                     + " — \(issue.count ?? "?") events, \(issue.userCount ?? 0) users, last seen \(issue.lastSeen ?? "?")"
                     + (issue.project?.slug.map { " in \($0)" } ?? "") + " (ID \(issue.id ?? "?"))"
             }.joined(separator: "\n")
-            struct Kept: Encodable { let issues: [Issue] }
-            return try ServiceResult(text: text, structured: Kept(issues: issues))
+            struct Kept: Encodable { let issues: [Issue], complete: Bool }
+            return try ServiceResult(text: text, structured: Kept(issues: issues, complete: !more))
+                .adding(more ? "\nMore than these \(issues.count) match: narrow the search or the period." : "")
         }
     }
 

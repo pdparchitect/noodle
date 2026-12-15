@@ -23,6 +23,7 @@
 - Proofpoint TAP no longer misses threats raised while your Mac slept or Pion was closed for more than an hour, up to the seven days Proofpoint keeps, and wakes agents once for mail found to be a threat long after it was delivered.
 - Microsoft Sentinel wakes agents for an incident raised to High after it was made, and no longer for one already closed.
 - GitHub’s `security-alerts` reads up to 1,000 alerts of each kind instead of 100, and says how many it did not show.
+- Splunk and Sumo Logic searches, and lists of Wiz and Sentry issues, say when more matched than they show.
 - After you approve a call or close its popover, pressing Return no longer reaches that popover. It could stop a message being sent and say “This approval was already decided.”, or approve a call you had closed without deciding.
 
 ## [0.22.0] - 2026-12-14

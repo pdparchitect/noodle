@@ -69,7 +69,8 @@ Then ask an agent to run **check-access**.
 
 - `issues` lists issues by severity, status and when they were raised, up to
   100, open and in progress unless asked, each with the rule that raised it
-  and the resource, cloud and subscription it concerns.
+  and the resource, cloud and subscription it concerns. It says when more
+  match than it lists.
 - `query` runs a GraphQL query over the graph and returns its data, cut at
   4,000 characters. Pion refuses any document that holds a mutation or
   subscription.
