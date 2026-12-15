@@ -272,6 +272,53 @@ final class PionCoreTests: XCTestCase {
         XCTAssertTrue(read.contains("Lead: none"), read)
     }
 
+    /// The champion can leave a case out of Assets, Threats or both. The case keeps everything, its own threats too, and
+    /// what agents list says what is missing, so a shorter list is not taken for a safer one.
+    func testAnInvestigationLeftOutOfAnOverviewKeepsItsCase() async throws {
+        let kept = try open(), review = try open(), actor = CaseActor.agent(agent), ada = CaseActor.champion("Ada")
+        for (id, name) in [(kept.id, "Payroll"), (review.id, "Default Blueprint")] {
+            try store.updateCase(id, by: actor) { record, _ in
+                let start = record.record(entity: .service, name: "VPN", detail: nil, by: actor, at: Date())
+                let end = record.record(entity: .service, name: name, detail: nil, by: actor, at: Date())
+                try record.record(mark: start.id, entryPoint: true, exposure: .credentials, target: nil, why: "Staff", by: actor, at: Date())
+                try record.record(mark: end.id, entryPoint: nil, exposure: nil, target: .high, why: "Loss", by: actor, at: Date())
+                try record.record(link: start.id, to: end.id, how: "Grant", evidence: [], by: actor, at: Date())
+                return ((), "setup", "")
+            }
+        }
+        func targets(_ cases: [(Investigation, CaseRecord)]) -> Set<String> { Set(ThreatModel(cases: cases).threats.map(\.target.name)) }
+        XCTAssertThrowsError(try store.setIncluded(false, in: .threats, of: review.id, by: actor), "an agent may not")
+        XCTAssertEqual(targets(store.cases(in: .threats)), ["Payroll", "Default Blueprint"])
+        let everything = try await call("assets", [:])
+        XCTAssertFalse(everything.contains("Left out"), everything)
+
+        try store.setIncluded(false, in: .assets, of: review.id, by: ada)
+        XCTAssertEqual(store.cases(in: .assets).map(\.0.id), [kept.id])
+        XCTAssertEqual(store.cases(in: .threats).count, 2, "each window by itself")
+        let assets = try await call("assets", [:])
+        XCTAssertFalse(assets.contains("Default Blueprint"), assets)
+        XCTAssertTrue(assets.contains("Left out by the champion: \(review.reference)"), assets)
+
+        try store.setIncluded(false, in: .threats, of: review.id, by: ada)
+        XCTAssertEqual(targets(store.cases(in: .threats)), ["Payroll"])
+        XCTAssertEqual(targets(store.cases(in: .threats, with: review.id)), ["Payroll", "Default Blueprint"], "its own threats, over its conversation")
+        let threats = try await structured("threats", [:])
+        XCTAssertEqual(threats["leftOut"] as? [String], [review.reference])
+        XCTAssertEqual(store.caseRecord(review.id).activeEntities.count, 2)
+        XCTAssertEqual(store.audit(review.id).suffix(2).map(\.detail), ["Left out of Assets.", "Left out of Threats."])
+
+        // Agents still hear of a name recorded there, or its record would not join up once it is back.
+        let again = try await call("entity", ["conversation": kept.id.uuidString, "kind": "service", "name": "Default-Blueprint"])
+        XCTAssertTrue(again.contains("Not recorded") && again.contains("Default Blueprint"), again)
+
+        let count = store.audit(review.id).count
+        try store.setIncluded(false, in: .threats, of: review.id, by: ada)
+        XCTAssertEqual(store.audit(review.id).count, count, "nothing changed, so nothing is logged")
+        for overview in Investigation.Overview.allCases { try store.setIncluded(true, in: overview, of: review.id, by: ada) }
+        XCTAssertNil(store.investigation(review.id)?.leftOutOf)
+        XCTAssertEqual(targets(store.cases(in: .threats)), ["Payroll", "Default Blueprint"])
+    }
+
     func testPartialAccessReviewCannotLookLikeMitigation() async throws {
         lead = agent
         let inv = try open(), id = inv.id.uuidString, actor = CaseActor.agent(agent)

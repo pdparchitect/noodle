@@ -33,7 +33,7 @@ struct AssetsView: View {
 
     let model: PionModel
     let openConversation: (UUID) -> Void
-    @AppStorage("assetsKinds") private var kinds = AssetBoard.Kinds.assets
+    @AppStorage("assetsKinds") private var kinds = AssetBoard.Kinds.key
     @AppStorage("assetsScope") private var scope = AssetBoard.Scope.open
     @AppStorage("assetsOrder") private var order = AssetBoard.Order.severity
     /// A severity's raw value, or empty for any.
@@ -66,7 +66,7 @@ struct AssetsView: View {
             .frame(maxHeight: .infinity)
         }
         .frame(minWidth: 900, minHeight: 560)
-        .navigationSubtitle(shown.count == 1 ? "1 asset" : "\(shown.count) assets")
+        .navigationSubtitle(model.subtitle(shown.count == 1 ? "1 asset" : "\(shown.count) assets", in: .assets))
         .searchable(text: $search, placement: .toolbar, prompt: "Search")
         .toolbar { toolbar(selected: shown.first { $0.id == selection }) }
         .sheet(isPresented: Binding(get: { !asking.isEmpty }, set: { if !$0 { asking = [] } })) {
@@ -141,7 +141,7 @@ struct AssetsView: View {
         }
         ToolbarItem(placement: .primaryAction) {
             Picker("Kind", selection: $kinds) {
-                Text(AssetBoard.Kinds.assets.title).tag(AssetBoard.Kinds.assets)
+                ForEach([AssetBoard.Kinds.key, .all]) { Text($0.title).tag($0) }
                 Divider()
                 ForEach([AssetBoard.Kinds.hosts, .identities, .services]) { Text($0.title).tag($0) }
                 Divider()

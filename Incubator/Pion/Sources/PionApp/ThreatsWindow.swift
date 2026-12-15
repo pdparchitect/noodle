@@ -59,7 +59,7 @@ struct ThreatsView: View {
             let shown = threatModel.shown(status: status, minimumImpact: Investigation.Severity(rawValue: minimumImpact), search: search)
             content(threatModel, shown: shown, selection: $selection, focus: nil)
                 .onAppear { focusedID = nil }
-                .navigationSubtitle(shown.count == 1 ? "1 threat" : "\(shown.count) threats")
+                .navigationSubtitle(model.subtitle(shown.count == 1 ? "1 threat" : "\(shown.count) threats", in: .threats))
                 .searchable(text: $search, placement: .toolbar, prompt: "Search")
                 .toolbar {
                     ask(shown.first { $0.id == selection }, threatModel)
@@ -232,7 +232,7 @@ struct InvestigationThreats: View {
     }
 
     var body: some View {
-        let threatModel = model.threatModel
+        let threatModel = model.threatModel(for: investigation)
         let threats = threatModel.threats(of: investigation.id)
         VStack(spacing: 0) {
             HStack {
@@ -298,7 +298,7 @@ struct ThreatBrowser: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 Divider()
                 if let selected {
-                    ThreatChain(model: model, threat: selected, focusedID: focus?.id, openConversation: openConversation)
+                    ThreatChain(threatModel: threatModel, threat: selected, focusedID: focus?.id, openConversation: openConversation)
                         .frame(height: 300)
                         .id(selected.id)
                 }
@@ -457,7 +457,7 @@ private struct ThreatFlow: View {
 /// The selected threat's path, link by link: how each step works, whether evidence shows it and what blocks it, with the
 /// Investigations each comes from.
 private struct ThreatChain: View {
-    let model: PionModel
+    let threatModel: ThreatModel
     let threat: ThreatModel.Threat
     let focusedID: String?
     let openConversation: (UUID) -> Void
@@ -471,8 +471,7 @@ private struct ThreatChain: View {
     }
 
     private var details: some View {
-        let threatModel = model.threatModel
-        return ScrollView {
+        ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .firstTextBaseline) {
                     Text("\(threat.entry.displayName) → \(threat.target.displayName)").font(.headline)

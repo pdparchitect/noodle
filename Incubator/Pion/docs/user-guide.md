@@ -110,6 +110,23 @@ blocked, the threat is **Mitigated**. To check whether a control still holds,
 ask the team to review it. Only direct evidence collected after the control
 and recorded as verified can lift the block.
 
+## Keeping Assets and Threats to what matters
+
+Agents record every host, account and service a case involves, and many matter
+only there. **Window → Assets** starts with **Key Assets**: those recorded in
+more than one Investigation, linked to another asset, or marked as an entry
+point or target. Choose **All Assets** in the toolbar to see the rest. A search
+looks through all of them.
+
+To leave a whole Investigation out, such as a fleet review, Control-click it in
+the sidebar, choose **Include In** and turn off **Assets**, **Threats** or both.
+Its case keeps everything, including its own threats. An asset another
+Investigation also recorded stays, without this case's findings.
+
+Leaving a case out of Threats can hide an open threat, so only you can do it,
+and both windows say how many Investigations are left out. Agents see which ones
+when they check Assets or Threats.
+
 ## Reading everything
 
 A tool stops after a set amount, such as the newest 100 events, so an ordinary

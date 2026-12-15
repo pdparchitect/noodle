@@ -77,26 +77,54 @@ final class AssetBoardTests: XCTestCase {
         let assets = AssetBoard.assets(from: try cases())
         func names(_ board: AssetBoard) -> [String] { board.shown(assets, now: now).map(\.name) }
 
-        XCTAssertEqual(names(AssetBoard()), ["LT-0423", "j.doe@kestrel.example"],
-                       "by default hosts, identities and services in open cases, the worst open severity first, then the latest seen")
-        XCTAssertEqual(names(AssetBoard(scope: .all)), ["payroll", "LT-0423", "j.doe@kestrel.example"],
+        XCTAssertEqual(names(AssetBoard(kinds: .all)), ["LT-0423", "j.doe@kestrel.example"],
+                       "hosts, identities and services in open cases, the worst open severity first, then the latest seen")
+        XCTAssertEqual(names(AssetBoard(kinds: .all, scope: .all)), ["payroll", "LT-0423", "j.doe@kestrel.example"],
                        "across closed cases too, ranked by their worst severity")
         XCTAssertEqual(names(AssetBoard(kinds: .indicators)), ["203.0.113.7"])
         XCTAssertEqual(names(AssetBoard(kinds: .everything)).count, 3)
-        XCTAssertEqual(names(AssetBoard(scope: .all, minimumSeverity: .critical)), ["payroll", "LT-0423"])
-        XCTAssertEqual(names(AssetBoard(scope: .all, seenWithin: 7)), ["payroll"])
-        XCTAssertEqual(names(AssetBoard(scope: .all, order: .name)), ["j.doe@kestrel.example", "LT-0423", "payroll"])
-        XCTAssertEqual(names(AssetBoard(scope: .all, order: .findings)).first, "LT-0423")
+        XCTAssertEqual(names(AssetBoard(kinds: .all, scope: .all, minimumSeverity: .critical)), ["payroll", "LT-0423"])
+        XCTAssertEqual(names(AssetBoard(kinds: .all, scope: .all, seenWithin: 7)), ["payroll"])
+        XCTAssertEqual(names(AssetBoard(kinds: .all, scope: .all, order: .name)), ["j.doe@kestrel.example", "LT-0423", "payroll"])
+        XCTAssertEqual(names(AssetBoard(kinds: .all, scope: .all, order: .findings)).first, "LT-0423")
         XCTAssertEqual(names(AssetBoard(search: "laptop")), ["LT-0423"], "its detail matches")
         XCTAssertEqual(names(AssetBoard(scope: .all, search: "INV-0002")), ["payroll", "LT-0423"], "an Investigation it is in matches")
         XCTAssertEqual(names(AssetBoard(search: "malware")), [], "a closed case is outside the open scope")
+    }
+
+    /// Every case names hosts and accounts that matter only there. The window starts with those more than one
+    /// Investigation recorded, or the threat model uses; a search looks through them all.
+    func testKeyAssetsAreThoseSeveralInvestigationsRecordedOrTheThreatModelUses() throws {
+        var cases = try cases()
+        for (kind, name) in [(CaseRecord.Entity.Kind.service, "Default Blueprint"), (.service, "vpn"), (.host, "db-01"), (.identity, "deploy")] {
+            cases[0].1.record(entity: kind, name: name, detail: nil, by: agent, at: day(-1))
+        }
+        let ids = Dictionary(uniqueKeysWithValues: cases[0].1.activeEntities.map { ($0.name, $0.id) })
+        try cases[0].1.record(link: XCTUnwrap(ids["vpn"]), to: XCTUnwrap(ids["db-01"]), how: "", evidence: [], by: agent, at: day(-1))
+        try cases[0].1.record(mark: XCTUnwrap(ids["deploy"]), entryPoint: true, exposure: .credentials, target: nil, why: "Used from outside", by: agent, at: day(-1))
+        let assets = AssetBoard.assets(from: cases)
+        func names(_ board: AssetBoard) -> [String] { board.shown(assets, now: now).map(\.name) }
+        XCTAssertEqual(names(AssetBoard(order: .name)), ["db-01", "deploy", "LT-0423", "vpn"], "either end of a link, a mark, or two cases")
+        XCTAssertEqual(names(AssetBoard(kinds: .all, order: .name)), ["db-01", "Default Blueprint", "deploy", "j.doe@kestrel.example", "LT-0423", "vpn"])
+        XCTAssertEqual(names(AssetBoard(search: "blueprint")), ["Default Blueprint"])
+        XCTAssertEqual(names(AssetBoard(search: "203.0.113.7")), [], "an indicator is no asset, searched for or not")
+
+        // A mark withdrawn since no longer makes it one.
+        try cases[0].1.record(mark: XCTUnwrap(ids["deploy"]), entryPoint: false, exposure: nil, target: nil, why: "Keys revoked", by: agent, at: day(-0.5))
+        XCTAssertEqual(AssetBoard(order: .name).shown(AssetBoard.assets(from: cases), now: now).map(\.name), ["db-01", "LT-0423", "vpn"])
+
+        // Two names of one thing in one case are still one Investigation's.
+        var twice = CaseRecord()
+        twice.record(entity: .service, name: "Iru", detail: nil, identifiers: ["kestrel.iru.com"], by: agent, at: day(-1))
+        twice.record(entity: .service, name: "Kandji", detail: nil, identifiers: ["kestrel.iru.com"], by: agent, at: day(-1))
+        XCTAssertEqual(AssetBoard().shown(AssetBoard.assets(from: [(investigation(4, "Macs", severity: .low), twice)]), now: now).count, 0)
     }
 
     func testAssetsAlikeInEveryOtherWayGoByName() {
         var record = CaseRecord()
         for name in ["web-02", "Web-01", "db-01"] { record.record(entity: .host, name: name, detail: nil, by: agent, at: day(-1)) }
         let assets = AssetBoard.assets(from: [(investigation(3, "Scan", severity: .low), record)])
-        XCTAssertEqual(AssetBoard().shown(assets, now: now).map(\.name), ["db-01", "Web-01", "web-02"], "the same each time the window draws")
+        XCTAssertEqual(AssetBoard(kinds: .all).shown(assets, now: now).map(\.name), ["db-01", "Web-01", "web-02"], "the same each time the window draws")
     }
 
     func testTheSummaryCountsWhatNeedsAttention() throws {

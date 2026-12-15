@@ -437,6 +437,12 @@ struct ConversationRowMenu: View {
                 ForEach([Investigation.Status.open, .triaging, .contained], id: \.self) { Text($0.title).tag($0) }
             }
             .disabled(closed)
+            Menu("Include In") {
+                ForEach(Investigation.Overview.allCases, id: \.self) { overview in
+                    Toggle(overview.title, isOn: Binding(get: { investigation.isIncluded(in: overview) },
+                                                         set: { model.setIncluded($0, in: overview, of: investigation) }))
+                }
+            }
         }
         Divider()
         if let agent {

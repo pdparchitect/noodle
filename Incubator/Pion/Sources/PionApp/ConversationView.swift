@@ -262,7 +262,7 @@ struct ConversationView: View {
             // Apart from the export menu, so each sits in its own glass.
             ToolbarSpacer(.fixed)
             ToolbarItem {
-                let none = model.threatModel.threats(of: investigation.id).isEmpty
+                let none = model.threatModel(for: investigation).threats(of: investigation.id).isEmpty
                 Button { window.showsThreats.toggle() } label: { Label("Threats", systemImage: "point.3.connected.trianglepath.dotted") }
                     .disabled(none)
                     .help(none ? "No threats recorded in this Investigation" : "Show the Investigation's threats")

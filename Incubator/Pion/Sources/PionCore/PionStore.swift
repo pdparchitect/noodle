@@ -119,6 +119,25 @@ public final class PionStore: @unchecked Sendable {
         }
     }
 
+    /// Has an Investigation count in Assets or Threats, or not. The champion's alone to choose, as leaving a case out can
+    /// hide an open threat; the case itself changes in nothing else.
+    @discardableResult
+    public func setIncluded(_ included: Bool, in overview: Investigation.Overview, of id: UUID, by actor: CaseActor, now: Date = Date()) throws -> Investigation {
+        guard case .champion = actor else { throw CaseError("Only the champion chooses which Investigations are in \(overview.title).") }
+        return try update(id, by: actor, now: now) { investigation in
+            guard investigation.isIncluded(in: overview) != included else { return [] }
+            var out = investigation.leftOutOf ?? []
+            if included { out.remove(overview) } else { out.insert(overview) }
+            investigation.leftOutOf = out.isEmpty ? nil : out
+            return [(overview.rawValue, included ? "Included in \(overview.title)." : "Left out of \(overview.title).")]
+        }
+    }
+
+    /// What `overview` gathers: the Investigations left in it, and `extra`, shown its own threats even when it is not.
+    public func cases(in overview: Investigation.Overview, with extra: UUID? = nil) -> [(Investigation, CaseRecord)] {
+        investigations().filter { $0.isIncluded(in: overview) || $0.id == extra }.map { ($0, caseRecord($0.id)) }
+    }
+
     // MARK: Case record
 
     public func caseRecord(_ id: UUID) -> CaseRecord {

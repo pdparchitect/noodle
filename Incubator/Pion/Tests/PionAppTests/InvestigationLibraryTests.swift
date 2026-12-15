@@ -14,6 +14,38 @@ import XCTest
 
     override func tearDownWithError() throws { model = nil; try? FileManager.default.removeItem(at: root) }
 
+    /// Include In takes a case out of a window and says so there, while its own threats are still its own.
+    func testAnInvestigationLeftOutOfAWindowIsCountedThereAndKeepsItsThreats() throws {
+        let agent = try model.createAgent(name: "Avery", description: nil, instructions: "Investigate.", provider: nil, model: nil)
+        let investigation = try model.open(.init(title: "Mac fleet review", staff: [agent.id])), actor = CaseActor.champion("Ada")
+        try model.store.updateCase(investigation.id, by: actor) { record, _ in
+            let start = record.record(entity: .service, name: "VPN", detail: nil, by: actor, at: Date())
+            let end = record.record(entity: .service, name: "Payroll", detail: nil, by: actor, at: Date())
+            try record.record(mark: start.id, entryPoint: true, exposure: .credentials, target: nil, why: "Staff", by: actor, at: Date())
+            try record.record(mark: end.id, entryPoint: nil, exposure: nil, target: .high, why: "Loss", by: actor, at: Date())
+            try record.record(link: start.id, to: end.id, how: "Grant", evidence: [], by: actor, at: Date())
+            return ((), "setup", "")
+        }
+        func current() throws -> Investigation { try XCTUnwrap(model.store.investigation(investigation.id)) }
+        model.reload()
+        XCTAssertEqual(model.assets.count, 2)
+        XCTAssertEqual(model.threatModel.threats.count, 1)
+        XCTAssertEqual(model.subtitle("2 assets", in: .assets), "2 assets")
+
+        for overview in Investigation.Overview.allCases { model.setIncluded(false, in: overview, of: try current()) }
+        model.reload()
+        XCTAssertNil(model.problem)
+        XCTAssertEqual(model.assets.count, 0)
+        XCTAssertEqual(model.threatModel.threats.count, 0)
+        XCTAssertEqual(model.subtitle("0 threats", in: .threats), "0 threats · 1 investigation left out")
+        XCTAssertEqual(model.threatModel(for: try current()).threats(of: investigation.id).count, 1)
+
+        model.setIncluded(true, in: .assets, of: try current())
+        model.reload()
+        XCTAssertEqual(model.assets.count, 2)
+        XCTAssertEqual(model.threatModel.threats.count, 0)
+    }
+
     func testCreatingEditingAndRemovingLibraryItemsUsesTheExistingReadOnlyFolderGrants() throws {
         let agent = try model.createAgent(name: "Avery", description: nil, instructions: "Investigate.", provider: nil, model: nil)
         let library = try PionLibrary.bundled()

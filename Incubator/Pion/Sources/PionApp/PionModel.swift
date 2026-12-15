@@ -714,23 +714,41 @@ import UniformTypeIdentifiers
     }
 
     @ObservationIgnored private var assetCache: (revision: Int, assets: [Asset])?
-    @ObservationIgnored private var threatCache: (revision: Int, model: ThreatModel)?
+    @ObservationIgnored private var threatCache: (revision: Int, models: [UUID?: ThreatModel])?
 
-    /// The links and marks every Investigation recorded and the threats they make, worked out again when a case changes.
-    var threatModel: ThreatModel {
-        _ = caseRevision
-        if let threatCache, threatCache.revision == caseRevision { return threatCache.model }
-        let model = ThreatModel(cases: investigations.map { ($0, store.caseRecord($0.id)) })
-        threatCache = (caseRevision, model)
+    /// The links and marks the Investigations in Threats recorded and the threats they make, worked out again when a case changes.
+    var threatModel: ThreatModel { threatModel(with: nil) }
+
+    /// The threat model an Investigation's own threats are from: the one in Threats, with its own case when that is left out.
+    func threatModel(for investigation: Investigation) -> ThreatModel {
+        threatModel(with: investigation.isIncluded(in: .threats) ? nil : investigation.id)
+    }
+
+    private func threatModel(with extra: UUID?) -> ThreatModel {
+        if threatCache?.revision != caseRevision { threatCache = (caseRevision, [:]) }
+        if let model = threatCache?.models[extra] { return model }
+        let model = ThreatModel(cases: store.cases(in: .threats, with: extra))
+        threatCache?.models[extra] = model
         return model
     }
 
-    /// What every Investigation recorded about each host, identity, service and indicator, read again when a case changes.
+    /// What the Investigations in Assets recorded about each host, identity, service and indicator, read again when a case changes.
     var assets: [Asset] {
         if let assetCache, assetCache.revision == caseRevision { return assetCache.assets }
-        let assets = AssetBoard.assets(from: investigations.map { ($0, store.caseRecord($0.id)) })
+        let assets = AssetBoard.assets(from: store.cases(in: .assets))
         assetCache = (caseRevision, assets)
         return assets
+    }
+
+    /// What a window's subtitle counts, and how many Investigations are left out of it, so a shorter list is not taken for a safer one.
+    func subtitle(_ counted: String, in overview: Investigation.Overview) -> String {
+        let out = investigations.filter { !$0.isIncluded(in: overview) }.count
+        return out == 0 ? counted : "\(counted) · \(out == 1 ? "1 investigation" : "\(out) investigations") left out"
+    }
+
+    func setIncluded(_ included: Bool, in overview: Investigation.Overview, of investigation: Investigation) {
+        do { try store.setIncluded(included, in: overview, of: investigation.id, by: .champion(champion), now: now) }
+        catch { problem = error.localizedDescription }
     }
 
     func audit(_ id: UUID) -> [AuditEntry] {

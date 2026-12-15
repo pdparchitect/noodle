@@ -17,7 +17,7 @@ public struct CaseToolProvider: ToolProvider {
 
         Every result also carries its data as JSON in structuredContent, such as the new item's id, for scripts that chain calls with tool --run. Record as you work, not at the end. entity records a host, identity, service or indicator by its exact name. remove asks the champion to remove an entity recorded in error or superseded. evidence records what you collected, with the source and the query or method, and returns an ID such as V-3. finding records a claim and cites those evidence IDs with a confidence; a finding without evidence is refused.
 
-        Give an entity identifiers that name it uniquely, such as an account ID, ARN, email address, hostname, repository or project ID. Assets and Threats join records sharing one across Investigations. Pion keeps IP addresses for reference only. Services behind a load balancer or CDN can share an address. Never infer a link or common identity from that alone.
+        Give an entity identifiers that name it uniquely, such as an account ID, ARN, email address, hostname, repository or project ID. Assets and Threats join records sharing one across Investigations. Pion keeps IP addresses for reference only. Services behind a load balancer or CDN can share an address. Never infer a link or common identity from that alone. The champion can leave an Investigation out of Assets or Threats, and assets and threats name those left out: say so when you report from them, as an open threat may be missing.
 
         Use link to record one precise step between two entity IDs. Give --requires on the source and --grants on the destination. Use connect for reachability, use for ordinary service use, read or write for data access, execute for running code and admin for administrative control. Pion joins steps only where access matches exactly, including entry and target marks. Never upgrade access to make a route join. Keep different resources separate, such as exported snapshots and a live database. Describe what the evidence supports and any prerequisites in --how. Use an intermediate entity for a separate step. For --confidence use assumed when a prerequisite is unconfirmed (give --assumptions), inferred for indirect evidence such as configuration, verified only when direct evidence establishes the entire step. Cite the evidence for this assessment even if it only covers part of the claim. A reachable service alone never establishes control of it. Keep findings and links consistent. When reviewing older links, reassess each claim from its evidence. Record a fresh assessment with the same endpoints to revise one.
 
@@ -178,12 +178,13 @@ public struct CaseToolProvider: ToolProvider {
             guard input["conversation"] == nil else {
                 throw ToolProviderError("\(tool) covers all Investigations. Omit --conversation and use --search to narrow the results.")
             }
-            let cases = store.investigations().map { ($0, store.caseRecord($0.id)) }
-            if tool == "assets" { return try Self.assets(AssetBoard.assets(from: cases), search: text("search")) }
+            let overview: Investigation.Overview = tool == "assets" ? .assets : .threats
+            let cases = store.cases(in: overview), leftOut = store.investigations().filter { !$0.isIncluded(in: overview) }.map(\.reference)
+            if overview == .assets { return try Self.assets(AssetBoard.assets(from: cases), search: text("search"), leftOut: leftOut) }
             guard let status = ThreatModel.Status(rawValue: text("status").isEmpty ? "all" : text("status")) else {
                 throw ToolProviderError("--status must be all, open or mitigated.")
             }
-            return try Self.threats(ThreatModel(cases: cases), status: status, search: text("search"))
+            return try Self.threats(ThreatModel(cases: cases), status: status, search: text("search"), leftOut: leftOut)
         }
         if tool == "open", let open {
             let title = try required("title"), objective = try required("objective")
@@ -221,7 +222,7 @@ public struct CaseToolProvider: ToolProvider {
             if !known, input["distinct"] as? Bool != true,
                let asset = ThreatModel.similarAsset(kind: kind, name: entityName, in: assets) {
                 return try Self.result("""
-                    Not recorded: Assets already has \(asset.kind.rawValue) \(asset.name). If you mean that one, record it under that exact \
+                    Not recorded: an Investigation already has \(asset.kind.rawValue) \(asset.name). If you mean that one, record it under that exact \
                     kind and name so its links join up; if it is a different asset, call entity again with --distinct true.
                     """, ["asset": asset.name, "kind": asset.kind.rawValue])
             }
@@ -370,7 +371,7 @@ public struct CaseToolProvider: ToolProvider {
 
     // These summaries are available outside the source conversations. Project only shared fields before
     // searching so a query cannot reveal private descriptions, findings, evidence or investigation titles.
-    private static func assets(_ assets: [Asset], search: String) throws -> Data {
+    private static func assets(_ assets: [Asset], search: String, leftOut: [String]) throws -> Data {
         struct Source: Encodable {
             let investigation: String, entity: String, name: String
         }
@@ -378,6 +379,7 @@ public struct CaseToolProvider: ToolProvider {
             let id: String, name: String, kind: String
             let identifiers: [String], appearances: [Source]
         }
+        struct Summary: Encodable { let assets: [Row], leftOut: [String] }
         let board = AssetBoard(kinds: .everything, scope: .all, order: .name)
         let rows = board.shown(assets, now: Date()).compactMap { asset -> Row? in
             let sources = asset.appearances.map {
@@ -392,10 +394,15 @@ public struct CaseToolProvider: ToolProvider {
             let identifiers = row.identifiers.isEmpty ? "" : " · " + row.identifiers.joined(separator: ", ")
             return "- \(row.name) [\(row.id)]\(identifiers) · \(sources)"
         }
-        return try result((["Assets (\(rows.count))"] + lines).joined(separator: "\n"), ["assets": rows])
+        return try result((["Assets (\(rows.count))"] + leftOutLine(leftOut) + lines).joined(separator: "\n"), Summary(assets: rows, leftOut: leftOut))
     }
 
-    private static func threats(_ model: ThreatModel, status: ThreatModel.Status, search: String) throws -> Data {
+    /// What an overview does not show, so that its list is not taken for everything.
+    private static func leftOutLine(_ references: [String]) -> [String] {
+        references.isEmpty ? [] : ["Left out by the champion: " + references.joined(separator: ", ")]
+    }
+
+    private static func threats(_ model: ThreatModel, status: ThreatModel.Status, search: String, leftOut: [String]) throws -> Data {
         struct Step: Encodable {
             let from: String, to: String, sources: [String]
             let requires: String?, grants: String?
@@ -412,7 +419,7 @@ public struct CaseToolProvider: ToolProvider {
             let closed: Int, rerouted: Int, reduction: Int
         }
         struct Summary: Encodable {
-            let threats: [Row], blockFirst: Priority?, accessReview: [String]?
+            let threats: [Row], blockFirst: Priority?, accessReview: [String]?, leftOut: [String]
         }
         func source(_ mark: ThreatModel.MarkRecord) -> String { "\(mark.investigation.reference) \(mark.mark.id)" }
         func step(_ link: ThreatModel.Connection) -> Step {
@@ -441,7 +448,7 @@ public struct CaseToolProvider: ToolProvider {
                 return "\(name(step.to))\(access) [\(step.sources.joined(separator: ", ")), \(state)]"
             }.joined(separator: " → ")
         }
-        var lines = ["Threats (\(rows.count))"]
+        var lines = ["Threats (\(rows.count))"] + leftOutLine(leftOut)
         var priority: Priority?
         let review = status == .all && search.isEmpty ? model.accessReview : nil
         if let review, !review.isEmpty {
@@ -458,7 +465,7 @@ public struct CaseToolProvider: ToolProvider {
             let alternate = row.strongestPath.map { "\n  Better supported route from \(start) → \(route($0))" } ?? ""
             return "- \(start) → \(route(row.path)) · \(row.status) · \(row.risk) risk · \(row.impact) impact · \(row.likelihood) likelihood · \(row.confidence)\(review)\(alternate)"
         }
-        return try result(lines.joined(separator: "\n"), Summary(threats: rows, blockFirst: priority, accessReview: review))
+        return try result(lines.joined(separator: "\n"), Summary(threats: rows, blockFirst: priority, accessReview: review, leftOut: leftOut))
     }
 
     /// The text for the agent to read, and the same as JSON in structuredContent, so a script can use it.

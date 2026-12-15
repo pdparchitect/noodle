@@ -10,6 +10,8 @@ public struct Asset: Identifiable, Hashable, Sendable {
         public let entity: CaseRecord.Entity
         public let findings: [CaseRecord.Finding]
         public let evidence: [CaseRecord.Evidence]
+        /// Whether the threat model uses it: a link starts or ends at it, or it is marked as an entry point or target.
+        public let isInThreatModel: Bool
     }
 
     /// The kind and name it goes by, as AssetIdentity chose them.
@@ -25,6 +27,8 @@ public struct Asset: Identifiable, Hashable, Sendable {
 
     public var firstSeen: Date { appearances.map(\.entity.firstSeen).min()! }
     public var lastSeen: Date { appearances.map(\.entity.lastSeen).max()! }
+    /// Whether it matters beyond one case: more than one Investigation recorded it, or the threat model uses it.
+    public var isKey: Bool { Set(appearances.map(\.investigation.id)).count > 1 || appearances.contains(where: \.isInThreatModel) }
     public var openAppearances: [Appearance] { appearances.filter { !$0.investigation.isClosed } }
     /// What agents recorded about it, to ask them about: in each Investigation the entity, then the findings and evidence.
     public var questions: [CaseQuestion] {
@@ -45,12 +49,14 @@ public struct Asset: Identifiable, Hashable, Sendable {
 /// The Assets window's choices, and the assets they leave in the order they ask for.
 public struct AssetBoard: Equatable, Sendable {
     public enum Kinds: String, CaseIterable, Sendable {
-        /// Hosts, identities and services: what can be at risk, rather than indicators pointing at it.
-        case assets, hosts, identities, services, indicators, other, everything
+        /// Hosts, identities and services are assets: what can be at risk, rather than indicators pointing at it. The key
+        /// ones are those more than one Investigation recorded, or the threat model uses.
+        case key, all, hosts, identities, services, indicators, other, everything
 
         public var title: String {
             switch self {
-            case .assets: "Assets"
+            case .key: "Key Assets"
+            case .all: "All Assets"
             case .everything: "Everything"
             default: rawValue.capitalized
             }
@@ -58,7 +64,7 @@ public struct AssetBoard: Equatable, Sendable {
 
         func contains(_ kind: CaseRecord.Entity.Kind) -> Bool {
             switch self {
-            case .assets: [.host, .identity, .service].contains(kind)
+            case .key, .all: [.host, .identity, .service].contains(kind)
             case .hosts: kind == .host
             case .identities: kind == .identity
             case .services: kind == .service
@@ -94,7 +100,7 @@ public struct AssetBoard: Equatable, Sendable {
     public var search: String
     public var order: Order
 
-    public init(kinds: Kinds = .assets, scope: Scope = .open, minimumSeverity: Investigation.Severity? = nil,
+    public init(kinds: Kinds = .key, scope: Scope = .open, minimumSeverity: Investigation.Severity? = nil,
                 seenWithin: Int? = nil, search: String = "", order: Order = .severity) {
         self.kinds = kinds
         self.scope = scope
@@ -109,6 +115,14 @@ public struct AssetBoard: Equatable, Sendable {
         let identity = AssetIdentity(cases)
         var grouped: [String: [Asset.Appearance]] = [:]
         for (investigation, record) in cases {
+            let marked = Dictionary(grouping: record.marks.map { ThreatModel.MarkRecord(investigation: investigation, mark: $0) }, by: \.mark.entity)
+                .filter { _, marks in
+                    Set(marks.map(\.mark.access)).contains {
+                        let current = ThreatModel.currentMarks(marks, access: $0)
+                        return current.entry != nil || current.target != nil
+                    }
+                }
+            let used = Set(record.activeLinks.flatMap { [$0.from, $0.to] } + marked.keys)
             for entity in record.activeEntities {
                 let findings = record.findings.filter { finding in
                     finding.entities.contains { $0.caseInsensitiveCompare(entity.name) == .orderedSame
@@ -116,7 +130,7 @@ public struct AssetBoard: Equatable, Sendable {
                 }
                 let cited = Set(findings.flatMap(\.evidence))
                 let appearance = Asset.Appearance(investigation: investigation, entity: entity, findings: findings,
-                                                  evidence: record.evidence.filter { cited.contains($0.id) })
+                                                  evidence: record.evidence.filter { cited.contains($0.id) }, isInThreatModel: used.contains(entity.id))
                 grouped[identity.key(investigation.id, entity.id) ?? AssetIdentity.key(entity.kind, entity.name), default: []].append(appearance)
             }
         }
@@ -139,6 +153,8 @@ public struct AssetBoard: Equatable, Sendable {
         let shown = assets.filter { asset in
             let inScope = appearances(of: asset)
             guard kinds.contains(asset.kind), !inScope.isEmpty else { return false }
+            // A search is for something in particular, so it looks through them all.
+            if kinds == .key, query.isEmpty, !asset.isKey { return false }
             if let minimumSeverity { guard let severity = severity(of: asset), severity >= minimumSeverity else { return false } }
             if let since, asset.lastSeen < since { return false }
             guard !query.isEmpty else { return true }
@@ -179,7 +195,7 @@ public struct AssetBoard: Equatable, Sendable {
 
     /// Counts across hosts, identities and services, whatever the choices.
     public static func summary(of assets: [Asset], now: Date) -> Summary {
-        let assets = assets.filter { Kinds.assets.contains($0.kind) }
+        let assets = assets.filter { Kinds.all.contains($0.kind) }
         let week = now.addingTimeInterval(-7 * 86_400)
         return Summary(assets: assets.count,
                        inOpenInvestigations: assets.filter { !$0.openAppearances.isEmpty }.count,

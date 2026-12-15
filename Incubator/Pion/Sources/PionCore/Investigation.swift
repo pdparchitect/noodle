@@ -40,6 +40,12 @@ public struct Investigation: Codable, Identifiable, Hashable, Sendable {
     /// Unassessed first, then low to critical, for sorting.
     public var severityRank: Int { severity.map { Severity.allCases.firstIndex(of: $0)! + 1 } ?? 0 }
 
+    /// A window that gathers what every Investigation recorded.
+    public enum Overview: String, Codable, CaseIterable, Sendable {
+        case assets, threats
+        public var title: String { rawValue.capitalized }
+    }
+
     public let id: UUID
     /// Shown as INV-0007; numbers are never reused.
     public let number: Int
@@ -57,6 +63,8 @@ public struct Investigation: Codable, Identifiable, Hashable, Sendable {
     public var source: String?
     /// Library selections, exposed to the team through the group's read-only folder grants.
     public var libraryItems: [PionLibrary.Attachment]?
+    /// The windows the champion left it out of; nil when it is in both. Its case keeps everything either way.
+    public var leftOutOf: Set<Overview>?
     public let openedAt: Date
     public var updatedAt: Date
     public var closedAt: Date?
@@ -78,6 +86,7 @@ public struct Investigation: Codable, Identifiable, Hashable, Sendable {
 
     public var reference: String { String(format: "INV-%04d", number) }
     public var isClosed: Bool { status == .closed }
+    public func isIncluded(in overview: Overview) -> Bool { leftOutOf?.contains(overview) != true }
     /// What its severity reads as, "Unassessed" until the lead sets it.
     public var severityTitle: String { severity?.title ?? "Unassessed" }
 
