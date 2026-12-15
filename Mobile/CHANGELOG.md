@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- When a Hub refuses a connection, the app now waits longer between tries instead of retrying every second.
+
 ## [0.65.0] - 2026-12-14
 
 ### Added

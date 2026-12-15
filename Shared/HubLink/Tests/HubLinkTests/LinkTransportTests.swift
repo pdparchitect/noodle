@@ -454,6 +454,29 @@ extension LinkStreamTests {
         XCTAssertEqual(first, Data("still here".utf8))
     }
 
+    /// A Hub that will not open the stream says why, once; that is not the Hub taking the stream on.
+    func testARefusedSubscriptionSaysWhy() async throws {
+        let hub = LinkIdentity()
+        let server = try LinkServer(identity: hub, port: 0, admits: { _ in true }, handler: { _, _ in
+            .response(LinkProtocol.encode(LinkResponse.failure("Not for you.")))
+        })
+        try await server.start()
+        addTeardownBlock { server.stop() }
+        let endpoint = LinkEndpoint(host: "::1", port: try XCTUnwrap(server.port))
+        let subscription = try await LinkClient.subscribe(Data("subscribe".utf8), identity: LinkIdentity(), hubKey: hub.publicKey,
+                                                          endpoints: [endpoint])
+        defer { subscription.cancel() }
+        let message = try await within(.seconds(10)) {
+            do {
+                try await subscription.heard()
+                return "a refusal was taken as the stream"
+            } catch {
+                return error.localizedDescription
+            }
+        }
+        XCTAssertEqual(message, "Not for you.")
+    }
+
     /// A Hub that never writes, not even to keep the stream alive, is not waited on for ever.
     func testAHubThatNeverWritesIsNotWaitedOnForEver() async throws {
         let hub = LinkIdentity()
