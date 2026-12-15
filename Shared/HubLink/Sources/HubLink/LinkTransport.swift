@@ -397,14 +397,15 @@ public final class LinkSubscription: Sendable {
                 defer { silence.stop() }
                 do {
                     while let header = try await LinkQUIC.read(4, from: connection, heard: { silence.heard() }) {
-                        firstWord.resolve(.success(()))
-                        // A Hub that refuses answers once, in JSON, instead of opening the stream.
+                        // A Hub that refuses answers once, in JSON, instead of opening the stream; that is
+                        // not the Hub taking the stream on, so it is checked for first.
                         if header.first == UInt8(ascii: "{") {
                             let rest = try await LinkQUIC.receive(connection, limit: LinkQUIC.answerLimit, heard: { silence.heard() })
                             let response = try LinkProtocol.decodeResponse(header + rest)
                             if case .failure(let message) = response { throw LinkError(message) }
                             throw LinkError("The Hub sent an unexpected answer.")
                         }
+                        firstWord.resolve(.success(()))
                         let length = Int(header.withUnsafeBytes { UInt32(bigEndian: $0.loadUnaligned(as: UInt32.self)) })
                         guard length <= LinkQUIC.answerLimit else { throw LinkError("The message is too large.") }
                         // Empty frames only keep the stream alive.
