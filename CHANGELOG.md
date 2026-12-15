@@ -13,6 +13,7 @@ All notable changes to Noodle are documented here, following
 ### Added
 
 - Noodle for Windows can add tools and sign in to them for the bots on this PC, from **More → Tools**, and a bot's profile card chooses which of them it uses.
+- On Windows, the bots and groups on this PC can be pinned and archived from the sidebar, as on the Mac, and an archived one's profile card offers only **Unarchive** and **Delete**.
 
 ### Changed
 

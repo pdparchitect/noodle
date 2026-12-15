@@ -259,6 +259,27 @@ extension LocalRuntime: ConversationEditing {
     }
 }
 
+// MARK: Pinning and archiving
+
+extension LocalRuntime {
+    /// The conversations pinned here, in the order they were pinned.
+    var pinnedConversations: [Foundation.UUID] {
+        let pins = bots.compactMap { bot in bot.pinnedAt.map { (bot.conversationID, $0) } }
+            + groups.compactMap { group in group.pinnedAt.map { (group.id, $0) } }
+        return pins.sorted { $0.1 < $1.1 }.map(\.0)
+    }
+
+    func setPinned(_ pinned: Bool, conversation: Foundation.UUID) throws {
+        try hub.setPinned(pinned, conversation: conversation, for: owner)
+    }
+
+    /// Archives or brings back the bot of a conversation, or the group it is. An archived bot stops until it is back.
+    func setArchived(_ archived: Bool, conversation: Foundation.UUID) throws {
+        let id = bots.first { $0.conversationID == conversation }?.id ?? conversation
+        try hub.setArchived(archived, id: id, for: owner)
+    }
+}
+
 extension LocalRuntime: ProfileActions {
     var keptOn: String { "this PC" }
     var suspendsBots: Bool { true }
@@ -286,6 +307,7 @@ extension LocalRuntime: ProfileActions {
 
     func startNewSession(_ bot: LinkBot) async throws { try hub.startNewSession(bot.id, for: owner) }
     func organize(_ bot: LinkBot) async throws { try hub.organize(bot.id, for: owner) }
+    func setArchived(_ archived: Bool, _ thread: HubThread) async throws { try hub.setArchived(archived, id: thread.id, for: owner) }
     func delete(_ bot: LinkBot) async throws { try await hub.delete(bot.id, for: owner) }
     func deleteGroup(_ group: LinkGroup) async throws { try hub.deleteGroup(group.id, for: owner) }
 }

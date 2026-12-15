@@ -102,6 +102,19 @@ import WinUI
             }
             actions.children.append(button)
         }
+        if thread.isArchived {
+            // Nothing else applies until it is brought back, as on the Mac.
+            line("Owner", "Archived")
+            if thread.bot?.owner == nil {
+                action("Unarchive") { [self] in await perform { try await chats.setArchived(false, thread) } }
+                switch thread {
+                case .bot(let bot): action("Delete Bot") { [self] in await delete(bot, on: chats) }
+                case .group(let group): action("Delete Group") { [self] in await delete(group, on: chats) }
+                }
+            }
+            actions.visibility = actions.children.size > 0 ? .visible : .collapsed
+            return card
+        }
         switch thread {
         case .bot(let bot):
             line("Owner", bot.owner.map { "\($0)'s bot" })
@@ -295,6 +308,7 @@ import WinUI
     func confirmKick(_ confirmation: LinkKickConfirmation, for bot: LinkBot) async throws
     func startNewSession(_ bot: LinkBot) async throws
     func organize(_ bot: LinkBot) async throws
+    func setArchived(_ archived: Bool, _ thread: HubThread) async throws
     func delete(_ bot: LinkBot) async throws
     func deleteGroup(_ group: LinkGroup) async throws
 }
