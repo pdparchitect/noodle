@@ -59,12 +59,12 @@ import WinUI
           </Grid.ColumnDefinitions>
           <StackPanel Spacing="2" VerticalAlignment="Center">
             <TextBlock x:Name="Name" Style="{StaticResource BodyStrongTextBlockStyle}"/>
-            <Grid ColumnSpacing="8">
+            <Grid>
               <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="*"/>
               </Grid.ColumnDefinitions>
-              <Grid x:Name="Busy" Visibility="Collapsed"><ProgressRing IsActive="True" Width="14" Height="14"/></Grid>
+              <Grid x:Name="Busy" Visibility="Collapsed" Margin="0,0,8,0"><ProgressRing IsActive="True" Width="14" Height="14"/></Grid>
               <TextBlock x:Name="Status" Grid.Column="1" TextWrapping="Wrap" Style="{StaticResource CaptionTextBlockStyle}"
                          Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
             </Grid>
