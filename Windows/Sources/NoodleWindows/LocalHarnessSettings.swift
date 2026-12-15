@@ -318,6 +318,8 @@ import WinUI
         environment["CODEX_NON_INTERACTIVE"] = "1"
         let ran = try await HarnessCommand.run(powerShell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
                                                             "-Command", command], environment: environment)
+        // Before returning, so the controller's own check once this ends finds the new harness and reads its sign-in:
+        // the cards update by themselves, with no Check Again.
         let found = rescan()
         guard ran.status == 0 else {
             if Self.asksForAdministrator(ran.output) {
