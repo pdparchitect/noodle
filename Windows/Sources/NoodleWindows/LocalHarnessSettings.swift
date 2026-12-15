@@ -123,11 +123,18 @@ import WinUI
                 add("Install", accent: true) { [runtime, root] in
                     Task { @MainActor in
                         // The exact command, before anything runs.
-                        guard await Dialog.ask("Install \(provider.displayName)?", """
-                            Noodle runs \(provider == .codex ? "OpenAI" : "Anthropic")’s own installer for Windows in PowerShell, for you only:
-
-                            \(command)
-                            """, confirm: "Install", over: root) == .primary else { return }
+                        let vendor = provider == .codex ? "OpenAI" : "Anthropic"
+                        let confirm = Dialog.load("""
+                        <ContentDialog xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                                       Style="{StaticResource DefaultContentDialogStyle}" Title="Install \(provider.displayName)?"
+                                       PrimaryButtonText="Install" CloseButtonText="Cancel" DefaultButton="Close">
+                          <StackPanel Spacing="12">
+                            <TextBlock TextWrapping="Wrap" Text="Noodle runs \(vendor)’s own installer for Windows in PowerShell, for you only:"/>
+                            <TextBlock TextWrapping="Wrap" IsTextSelectionEnabled="True" FontFamily="Consolas" Text="\(MessageText.escaped(command))"/>
+                          </StackPanel>
+                        </ContentDialog>
+                        """, over: root)
+                        guard await Dialog.show(confirm) == .primary else { return }
                         runtime.installHarness(provider)
                     }
                 }
