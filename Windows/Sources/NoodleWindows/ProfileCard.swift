@@ -106,7 +106,7 @@ import WinUI
         }
         if thread.isArchived {
             // Nothing else applies until it is brought back, as on the Mac.
-            line("Owner", "Archived")
+            line("Subtitle", "Archived")
             if thread.bot?.owner == nil {
                 action("Unarchive") { [self] in await perform { try await chats.setArchived(false, thread) } }
                 switch thread {
@@ -119,7 +119,7 @@ import WinUI
         }
         switch thread {
         case .bot(let bot):
-            line("Owner", bot.owner.map { "\($0)'s bot" })
+            line("Subtitle", bot.owner.map { "\($0)'s bot" })
             line("Activity", bot.activity)
             let harness = chats.harnesses(keeping: bot.draft).first { $0.provider == bot.draft.provider && $0.profile == bot.draft.profile }
             let model: String? = harness?.models.first { $0.id == bot.draft.model }?.name ?? bot.draft.model
@@ -276,7 +276,7 @@ import WinUI
         <Grid x:Name="Picture" Width="64" Height="64"/>
         <StackPanel VerticalAlignment="Center" Spacing="2" MaxWidth="230">
           <TextBlock x:Name="Name" Style="{StaticResource SubtitleTextBlockStyle}" TextWrapping="Wrap"/>
-          <TextBlock x:Name="Owner" Visibility="Collapsed" Style="{StaticResource CaptionTextBlockStyle}"
+          <TextBlock x:Name="Subtitle" Visibility="Collapsed" Style="{StaticResource CaptionTextBlockStyle}"
                      Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
         </StackPanel>
       </StackPanel>

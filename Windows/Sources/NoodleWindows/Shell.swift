@@ -19,6 +19,9 @@ enum Browser {
 /// to go back to Noodle, and hands over the address with the sign-in's answer.
 final class LoopbackRedirect: @unchecked Sendable {
     private let listener: SOCKET
+    /// Whether the listener is closed: Windows reuses a closed handle's number, so it is closed exactly once.
+    private let closed = NSLock()
+    private var isClosed = false
     let url: URL
     private static let path = "/mcp/oauth/callback"
 
@@ -45,16 +48,23 @@ final class LoopbackRedirect: @unchecked Sendable {
         url = URL(string: "http://127.0.0.1:\(UInt16(bigEndian: address.sin_port))\(Self.path)")!
     }
 
-    /// Stops waiting; `wait` fails.
-    func cancel() { closesocket(listener) }
+    /// Stops waiting; `wait` fails. Safe to call however the wait ended.
+    func cancel() { close() }
+
+    private func close() {
+        closed.lock()
+        defer { closed.unlock() }
+        guard !isClosed else { return }
+        isClosed = true
+        closesocket(listener)
+    }
 
     /// The address the browser came back to, once it does, or a failure after five minutes.
     func wait(timeout: Duration = .seconds(300)) async throws -> URL {
-        let listener = listener
-        let closing = Task.detached {
+        let closing = Task.detached { [self] in
             try? await Task.sleep(for: timeout)
             // Closing it ends the wait below.
-            closesocket(listener)
+            close()
         }
         defer { closing.cancel() }
         return try await withCheckedThrowingContinuation { continuation in
@@ -64,7 +74,7 @@ final class LoopbackRedirect: @unchecked Sendable {
 
     /// Takes connections until one asks for the callback, as a browser may connect ahead without asking.
     private func accept() throws -> URL {
-        defer { closesocket(listener) }
+        defer { close() }
         while true {
             let connection = WinSDK.accept(listener, nil, nil)
             guard connection != INVALID_SOCKET else { throw LoopbackError("The sign-in did not come back in time.") }

@@ -379,13 +379,18 @@ import WinUI
             return error
         }
         _ = await Dialog.show(waiting)
-        redirect.cancel()
-        guard !outcome.isEnded else {
-            if let error = await finishing.value { await Dialog.tell("Not signed in", error.localizedDescription, over: root) }
+        guard outcome.isEnded else {
+            // Cancelled: stop listening for the browser. The sign-in may still end by itself, and the Tools list shows how.
+            redirect.cancel()
+            outcome.end(nil)
             return
         }
-        // Cancelled: the sign-in may still end by itself, and the Tools list shows how.
-        outcome.end(nil)
+        if let error = await finishing.value {
+            redirect.cancel()
+            await Dialog.tell("Not signed in", error.localizedDescription, over: root)
+        }
+        // Otherwise the browser's return address is left to finish, or to close itself when it times out: a Hub can end
+        // the wait before the browser is back.
     }
 
     // MARK: A bot's tools and sharing
