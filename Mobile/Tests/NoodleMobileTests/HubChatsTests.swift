@@ -409,13 +409,6 @@ private actor FakeHub {
     }
 }
 
-/// Whether the Hub lets the phone in, switched by a test from any thread.
-private final class Door: Sendable {
-    private let open = Mutex(true)
-    var isOpen: Bool { open.withLock { $0 } }
-    func set(open: Bool) { self.open.withLock { $0 = open } }
-}
-
 /// Whether something happened, set from any thread.
 private final class Flag: Sendable {
     private let raised = Mutex(false)
@@ -546,8 +539,7 @@ private actor RecordedSubscriptions: PushSubscriptions {
     /// A change of network, as on joining Wi-Fi, connects at once instead of waiting out the pause.
     @Test func aNetworkChangeConnectsAtOnce() async throws {
         let hub = FakeHub()
-        let door = Door()
-        let (phone, server) = try await paired(to: hub, admits: { _ in door.isOpen })
+        let (phone, server) = try await paired(to: hub)
         defer { server.stop() }
         let pauses = Pauses()
         let (changes, change) = AsyncStream.makeStream(of: Void.self)
@@ -555,16 +547,17 @@ private actor RecordedSubscriptions: PushSubscriptions {
             pauses.take(pause)
             try await Task.sleep(for: .seconds(3600))
         })
-        door.set(open: false)
+        // Each try fails as soon as it is answered, as in the backoff test above.
+        await hub.refuseFollows(true)
         let following = Task { await chats.follow() }
         defer { following.cancel() }
-        for _ in 0..<100 where pauses.all.isEmpty { try await Task.sleep(for: .milliseconds(100)) }
+        try await Self.waitUntil { !pauses.all.isEmpty }
         try await Task.sleep(for: .milliseconds(200))
         #expect(pauses.all.count == 1)
 
-        door.set(open: true)
+        await hub.refuseFollows(false)
         change.yield()
-        for _ in 0..<100 where !chats.isConnected { try await Task.sleep(for: .milliseconds(100)) }
+        try await Self.waitUntil { chats.isConnected }
         #expect(chats.isConnected)
         #expect(pauses.all.count == 1, "Connected without waiting out the pause")
     }
@@ -572,24 +565,24 @@ private actor RecordedSubscriptions: PushSubscriptions {
     /// Try Again connects at once too.
     @Test func tryAgainConnectsAtOnce() async throws {
         let hub = FakeHub()
-        let door = Door()
-        let (phone, server) = try await paired(to: hub, admits: { _ in door.isOpen })
+        let (phone, server) = try await paired(to: hub)
         defer { server.stop() }
         let pauses = Pauses()
         let chats = HubChats(pairing: phone.pairing, networkChanges: { AsyncStream { _ in } }, pause: { pause in
             pauses.take(pause)
             try await Task.sleep(for: .seconds(3600))
         })
-        door.set(open: false)
+        // Each try fails as soon as it is answered, as in the backoff test above.
+        await hub.refuseFollows(true)
         let following = Task { await chats.follow() }
         defer { following.cancel() }
-        for _ in 0..<100 where pauses.all.isEmpty { try await Task.sleep(for: .milliseconds(100)) }
+        try await Self.waitUntil { !pauses.all.isEmpty }
         try await Task.sleep(for: .milliseconds(200))
         #expect(chats.connectionProblem != nil)
 
-        door.set(open: true)
+        await hub.refuseFollows(false)
         chats.tryAgain()
-        for _ in 0..<100 where !chats.isConnected { try await Task.sleep(for: .milliseconds(100)) }
+        try await Self.waitUntil { chats.isConnected }
         #expect(chats.isConnected)
         #expect(pauses.all.count == 1)
     }
