@@ -33,6 +33,39 @@ extension ChatsTests {
     }
 }
 
+extension ChatsTests {
+    /// A Hub that refuses the live stream has not taken it on: each wait before the next try is
+    /// longer than the last, instead of starting over from a second.
+    func testARefusedLiveStreamWaitsLongerEachTime() async throws {
+        hub.answering = { request in
+            if case .subscribe = request { return .failure("Not now.") }
+            return nil
+        }
+        let joined = try await joinedChats()
+        let pauses = Pauses()
+        let chats = HubChats(pairing: joined.pairing) { pause in
+            await pauses.take(pause)
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let following = Task { await chats.follow() }
+        defer { following.cancel() }
+        let deadline = Date().addingTimeInterval(60)
+        while await pauses.all.count < 4, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        let all = await pauses.all
+        XCTAssertGreaterThanOrEqual(all.count, 4)
+        // A second, then two, four and eight, each less up to half for jitter.
+        for (index, pause) in all.prefix(4).enumerated() {
+            XCTAssertGreaterThanOrEqual(pause, .milliseconds(500 << index), "wait \(index + 1) of \(all)")
+        }
+        XCTAssertFalse(chats.isConnected)
+    }
+}
+
+private actor Pauses {
+    var all: [Duration] = []
+    func take(_ pause: Duration) { all.append(pause) }
+}
+
 private actor Waits {
     var number = 0
     var ended = false

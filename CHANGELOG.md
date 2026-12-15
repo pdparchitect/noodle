@@ -18,6 +18,10 @@ All notable changes to Noodle are documented here, following
 
 - On Windows, a bot waiting for a harness sign-in says so in its conversation, with **Sign in…** and **Retry**, where before its messages stayed at Sent with no reply. A dialog that opens while another is showing now waits its turn instead of being lost.
 
+### Fixed
+
+- When a Noodle Hub refuses this Mac's connection, Noodle now waits longer between tries instead of retrying every second.
+
 ## [0.108.0] - 2026-12-14
 
 ### Added

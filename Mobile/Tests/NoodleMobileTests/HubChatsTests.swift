@@ -68,7 +68,7 @@ private actor FakeHub {
 
     func endStreams() { followers.forEach { $0.close() } }
 
-    /// Whether the Hub turns live streams down, ending each at once, before taking it on.
+    /// Whether the Hub turns live streams down, answering each with a refusal instead of taking it on.
     var refusesFollows = false
 
     func refuseFollows(_ refusing: Bool) { refusesFollows = refusing }
@@ -453,9 +453,8 @@ private actor RecordedSubscriptions: PushSubscriptions {
         let identity = LinkIdentity()
         let server = try LinkServer(identity: identity, port: 0, admits: admits) { _, data in
             if case .success(.subscribe) = LinkProtocol.decode(data) {
-                // Ended before a word, not refused in so many words: a phone takes any first word, a
-                // refusal too, as the Hub having taken the stream on, and starts its backoff over.
-                if await hub.refusesFollows { return .stream { stream in stream.close() } }
+                // Refused in so many words, as a Hub that will not take the stream on answers.
+                if await hub.refusesFollows { return .response(LinkProtocol.encode(LinkResponse.failure("Not now."))) }
                 return .stream { stream in Task { await hub.follow(stream) } }
             }
             return .response(LinkProtocol.encode(await hub.answer(data)))
@@ -502,9 +501,10 @@ private actor RecordedSubscriptions: PushSubscriptions {
         let hub = FakeHub()
         let (phone, server) = try await paired(to: hub)
         defer { server.stop() }
-        // The Hub ends each stream before taking it on, so every try fails as soon as it is
-        // answered. A key refused in the handshake instead, on a busy machine, can go unheard until
-        // the connect timeout, up to 10 s a try.
+        // The Hub refuses each stream, so every try fails as soon as it is answered; a refusal is
+        // not the Hub taking the stream on, so the backoff does not start over. A key refused in
+        // the handshake instead, on a busy machine, can go unheard until the connect timeout, up
+        // to 10 s a try.
         await hub.refuseFollows(true)
         let pauses = Pauses()
         let chats = HubChats(pairing: phone.pairing, networkChanges: { AsyncStream { _ in } },
