@@ -15,6 +15,13 @@ public enum GreyNoise {
         internet, whether it belongs to a known benign service such as a search engine or DNS resolver, and how GreyNoise \
         classifies it. An address GreyNoise has not seen scanning is worth more attention, not less. Record each lookup as \
         evidence. When a lookup is refused, run check-access and tell the champion exactly what it says to change.
+
+        ## Caveats
+
+        - Every value you look up goes to GreyNoise, which may keep it: never look up internal names or addresses, or \
+        anything the investigation does not need.
+        - A free key allows about 50 lookups a week, shared with GreyNoise's website: keep them for the addresses that \
+        matter.
         """,
         iconName: "greynoise",
         configuration: .connection(.init(endpoint: URL(string: "https://api.greynoise.io/v3")!, tokenHeader: "key", adapter: "greynoise")),

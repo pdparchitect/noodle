@@ -23,6 +23,12 @@ public enum Vanta {
         integrations: confirm a sampled item in the system it comes from before relying on it. Record each finding as \
         evidence, citing the item's name or ID and the date read. These tools only read. When a tool is refused, run \
         check-access and tell the champion exactly what it says to change.
+
+        ## Caveats
+
+        - Reads stop at 1,000 people, 500 tests, documents, vendors and controls, and 300 policies, and say so: a larger \
+        population is counted only from those.
+        - Failing resources are read for the first ten tests listed only: the others have them too.
         """,
         iconName: "vanta",
         configuration: .connection(.init(endpoint: URL(string: "https://api.vanta.com/v1")!,

@@ -42,6 +42,15 @@ public enum Vercel {
         evidence, citing the project, deployment, member or domain and the time window. These investigation operations only read: \
         recommend blocking an address, rolling back or removing a member to the champion, or use Vercel Containment, \
         with the target, why, and how to undo it.
+
+        ## Caveats
+
+        - Runtime logs are not read, as Vercel gives them only as a live stream. deployment-logs is the build's log: for \
+        what a deployment did while serving, ask the champion for the log drain.
+        - env-vars, project-protection and firewall-config stop at the 50 projects changed most recently, and domains \
+        reads the DNS records of 25: name a project to read any other.
+        - access-tokens shows one member's tokens only. Others' show in activity-log when they were made, and each \
+        member reviews their own in Account Settings › Tokens.
         """,
         iconName: "vercel",
         configuration: .connection(.init(endpointTemplate: "https://api.vercel.com", fields: [teamField],

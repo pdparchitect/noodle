@@ -20,6 +20,13 @@ public enum Sentry {
         service's own code, the request, the user and its tags. Record each issue and event as evidence, citing the \
         project, the issue's short ID and the period. When a tool is refused, run check-access and tell the champion \
         exactly what it says to change. These investigation operations only read: recommend resolving or ignoring an issue to the champion.
+
+        ## Caveats
+
+        - issues gives unresolved ones of the last day unless told otherwise, 25 unless asked for up to 100, and does \
+        not say when more match.
+        - issue-event gives an issue's latest event only, which may not be the one from the incident: check its time.
+        - Projects outside the signed-in person's teams may be missing. Who changed what in Sentry is not read.
         """
 
     public static let cloud = ToolDefinition(

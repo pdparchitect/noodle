@@ -16,6 +16,12 @@ public enum VirusTotal {
         Record each lookup as evidence, citing the tool and the value looked up. Lookups never submit anything for scanning. \
         Public keys allow only a few lookups a minute; look up what matters, and wait when told the service is rate limiting. \
         When a lookup is refused, run check-access and tell the champion exactly what it says to change.
+
+        ## Caveats
+
+        - Every value you look up goes to VirusTotal, which may keep it: never look up internal names or addresses, or \
+        anything the investigation does not need.
+        - A free key allows 4 lookups a minute and 500 a day. A file or address it has never seen is unknown, not clean.
         """,
         iconName: "virustotal",
         configuration: .connection(.init(endpoint: URL(string: "https://www.virustotal.com/api/v3")!, tokenHeader: "x-apikey",

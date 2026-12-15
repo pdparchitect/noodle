@@ -25,6 +25,11 @@ public enum Drata {
         people's email addresses and risk IDs. Drata's own status is its view, not an auditor's: say so where a \
         finding rests on it. These tools only read. When a tool is refused, run check-access and tell the champion \
         exactly what it says to change.
+
+        ## Caveats
+
+        - A framework filter applies to the page read: read every page before counting a framework's controls.
+        - Up to ten owners of a control, evidence item or risk are named, with how many more there are.
         """,
         iconName: "drata",
         configuration: .connection(.init(endpointTemplate: "https://{region}/public/v2",

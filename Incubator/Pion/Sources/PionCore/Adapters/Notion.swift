@@ -21,6 +21,15 @@ public enum Notion {
         search matches titles only and may miss pages it has not indexed yet, so a page not found is not proof it does \
         not exist. Record each finding as evidence, citing the page's title, URL and last edited time. These tools only \
         read. When a tool is refused or finds nothing, run check-access and tell the champion exactly what it says to change.
+
+        ## Caveats
+
+        - Notion gives no version history, so earlier edits cannot be shown. A last edit shows that someone changed a \
+        page, not that it was reviewed or approved.
+        - A wiki page's verification shows only the latest one.
+        - policy-register's flags go by the names of the columns: when it shows the wrong ones, read entries with \
+        policy-page before calling a review missing.
+        - Only pages shared with the connection are seen.
         """,
         iconName: "notion",
         configuration: .connection(.init(endpoint: URL(string: "https://api.notion.com/v1")!, tokenHeader: "Authorization", tokenScheme: "Bearer",

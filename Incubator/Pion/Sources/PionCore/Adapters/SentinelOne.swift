@@ -41,6 +41,12 @@ public enum SentinelOne {
         its service user's scope. Record each finding as evidence, citing the agent and threat. These tools only read: \
         recommend disconnecting an endpoint or other responses to the champion, or use SentinelOne Containment, with \
         the agent or threat, why, and how to undo it.
+
+        ## Caveats
+
+        - An agent or threat that is not found may be outside the token's scope: never say it does not exist.
+        - threats and activities reach back a year at most.
+        - When exclusions could not all be read, the newest may be among those missing.
         """,
         iconName: "sentinelone",
         configuration: .connection(.init(endpointTemplate: "https://{console}/web/api/v2.1", fields: [consoleField],

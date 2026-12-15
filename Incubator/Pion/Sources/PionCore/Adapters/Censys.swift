@@ -13,6 +13,12 @@ public enum Censys {
         Use Censys to see what an IP address exposes to the internet: its services and ports, network and owner, \
         location and DNS names, as Censys last scanned it. Record each lookup as evidence. Lookups never scan anything. \
         When a lookup is refused, run check-access and tell the champion exactly what it says to change.
+
+        ## Caveats
+
+        - Every value you look up goes to Censys, which may keep it: never look up internal names or addresses, or \
+        anything the investigation does not need.
+        - Each lookup spends a credit, and a free account has 100 a month: look up what matters.
         """,
         iconName: "censys",
         configuration: .connection(.init(endpoint: URL(string: "https://api.platform.censys.io/v3/global")!, tokenHeader: "Authorization",

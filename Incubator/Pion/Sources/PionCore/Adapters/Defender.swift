@@ -39,6 +39,14 @@ public enum Defender {
         signed-in admin sees only the devices their Defender roles cover. Record each query and what it returned as \
         evidence, with the query itself as the method. These investigation operations only read: recommend isolating a device or other \
         responses to the champion, or use Microsoft Defender XDR Containment, with the device, why, and how to undo it.
+
+        ## Caveats
+
+        - alerts and incidents reach back 180 days. When more match than are kept, what is kept is not the newest: \
+        narrow the window.
+        - hunt keeps the first 100 rows, so summarize or narrow rather than read long lists.
+        - devices lists only those Defender for Endpoint heard from in the last 30 days: one missing may be silent, not \
+        onboarded or outside the admin's device groups, not gone.
         """,
         iconName: "defender",
         configuration: .connection(.init(endpointTemplate: "https://graph.microsoft.com/v1.0", fields: Entra.fields,

@@ -20,6 +20,17 @@ public enum Jamf {
         population and exception as evidence, citing the device's serial number and the date read. A device Jamf Pro \
         does not list is unmanaged as far as Jamf knows: compare the count with the asset inventory. These tools only \
         read. When a tool is refused, run check-access and tell the champion exactly what it says to change.
+
+        ## Caveats
+
+        - computers and mobile-devices read at most 2,000 devices each and say so: counts of a larger fleet cover only \
+        those.
+        - Everything is as of each device's last inventory, which can be weeks old: check it before calling a device \
+        compliant or not.
+        - minimumVersion judges iPhones and iPads only among mobile devices. Apple TV, Apple Watch and Vision Pro are \
+        counted but not judged.
+        - A Mac whose FileVault is still encrypting, or waiting for a restart, counts as unknown, not as unencrypted.
+        - Jamf Pro says how a device is set up, not what ran on it: nothing here shows malware or an attack.
         """
 
     public static let cloud = ToolDefinition(

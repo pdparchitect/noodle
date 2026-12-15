@@ -26,6 +26,13 @@ public enum HuntIO {
         links to them. Hunt.io's findings are evidence, not verdicts: cite the report or source and when it was seen, and \
         record each lookup as evidence. Each lookup spends the organisation's monthly quota, so ask only what the \
         investigation needs. Nothing here scans, submits or downloads anything.
+
+        ## Caveats
+
+        - Every value you look up goes to Hunt.io, which may keep it: never look up internal names or addresses, or \
+        anything the investigation does not need.
+        - A lookup refused as not allowed may be one the organisation's plan leaves out. An address Hunt.io does not \
+        know is unknown, not clean.
         """,
         iconName: "huntio",
         configuration: .connection(.init(endpoint: URL(string: "https://a.hunt.io")!, tokenHeader: "Authorization", tokenScheme: "Bearer",

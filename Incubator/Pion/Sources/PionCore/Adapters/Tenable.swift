@@ -13,6 +13,17 @@ public enum Tenable {
         Use Tenable to see how exposed an asset is: find it by IP address, with its hostnames, operating system and when \
         last seen, and its vulnerabilities by severity. Record each finding as evidence, citing the asset and plugin. These \
         tools only read. When a tool is refused, run check-access and tell the champion exactly what it says to change.
+
+        ## Caveats
+
+        - Tenable knowing no asset at an address can mean the user may not see it, or that nothing scanned it lately, \
+        not that it is safe.
+        - Only the first asset at the address is read. Where addresses are reused, check the hostname and when it was \
+        last seen.
+        - Findings are those of the last 30 days unless you give days, as of the last scan. The text lists medium and \
+        worse, up to 20: the rest are in the structured result.
+        - It answers for one address at a time and cannot list the fleet or every asset with one vulnerability: ask the \
+        champion for that from Tenable.
         """,
         iconName: "tenable",
         configuration: .connection(.init(endpoint: URL(string: "https://cloud.tenable.com")!, tokenHeader: "X-ApiKeys",

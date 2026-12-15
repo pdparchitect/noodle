@@ -19,6 +19,12 @@ public enum Linear {
         members with their roles and its sign-in settings, for access reviews. Record each finding as evidence, citing the \
         issue identifier, the filter and when it was read. These tools only read. When a tool is refused, run check-access \
         and tell the champion exactly what it says to change.
+
+        ## Caveats
+
+        - Linear's audit log of sign-ins and setting changes is not read: only a workspace owner on the Enterprise plan \
+        can open it, so ask the champion for it.
+        - Some sign-in settings may be hidden from a Member. members then says so: treat them as unknown.
         """,
         iconName: "linear",
         // A personal API key goes in the Authorization header as it is, with no scheme before it.

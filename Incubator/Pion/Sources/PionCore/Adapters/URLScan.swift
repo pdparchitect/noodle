@@ -14,6 +14,12 @@ public enum URLScan {
         as domain:example.com or page.ip:203.0.113.77: what each page showed, where it was hosted, and urlscan's verdict. \
         Record each search as evidence. Searches never submit anything for scanning, so they never reveal what you are \
         looking at. When a search is refused, run check-access and tell the champion exactly what it says to change.
+
+        ## Caveats
+
+        - What you search for goes to urlscan.io, which may keep it: never search for internal names, or anything the \
+        investigation does not need.
+        - It knows only pages somebody chose to scan and made public: finding none does not make a page safe.
         """,
         iconName: "urlscan",
         configuration: .connection(.init(endpoint: URL(string: "https://urlscan.io/api/v1")!, tokenHeader: "API-Key", adapter: "urlscan")),

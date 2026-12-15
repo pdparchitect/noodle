@@ -51,6 +51,24 @@ public enum AWS {
         region it read, and says when it stopped before reading everything or matched more than it kept; report those \
         gaps with what you found. Record each finding as evidence, citing the account, region and time window. These investigation operations \
         only read: recommend changes to the champion, or use AWS Containment.
+
+        ## Caveats
+
+        - cloudtrail-events holds 90 days of changes and sign-ins, not reads of data: objects read from S3 are only in a \
+        trail set to record data events, so finding none there means unknown.
+        - iam-access lists IAM users and roles. People who come in through Identity Center are not among them: read \
+        identity-center-assignments too before saying who has access.
+        - iam-access judges paths to administrator from policies, action by action: allowed is a lead to confirm, not \
+        proof a path works.
+        - An event's caller is the credential used, not the person, and an assumed role's session name is whatever its \
+        holder chose.
+        - credential-report can be up to four hours old, so a user or key made since may be missing.
+        - config-history names who made a change only where CloudTrail's event is linked to it. The others it lists are \
+        candidates.
+        - s3-exposure does not read objects' own ACLs or access points. Amazon Detective and CloudTrail Lake are not \
+        read at all.
+        - Accounts the sign-in is not assigned to are not reached, and nothing in a lookup says they exist: check-access \
+        compares the two where it may.
         """,
         iconName: "aws",
         configuration: .connection(.init(endpointTemplate: "https://amazonaws.com",

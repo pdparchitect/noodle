@@ -14,6 +14,13 @@ public enum AbuseIPDB {
         and reporters, when last reported, and its ISP, usage type and whether it is a Tor exit. A score reflects other \
         people's reports, not proof: weigh it with what else you found. Record each lookup as evidence. Lookups never \
         report anything. When a lookup is refused, run check-access and tell the champion exactly what it says to change.
+
+        ## Caveats
+
+        - Every value you look up goes to AbuseIPDB, which may keep it: never look up internal names or addresses, or \
+        anything the investigation does not need.
+        - A free key has 1,000 checks a day, and check-access spends one. An address with no reports is unreported, not \
+        safe.
         """,
         iconName: "abuseipdb",
         configuration: .connection(.init(endpoint: URL(string: "https://api.abuseipdb.com/api/v2")!, tokenHeader: "Key", adapter: "abuseipdb")),

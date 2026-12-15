@@ -46,6 +46,15 @@ public enum Azure {
         activity-log correlationId. Record each query and what it returned as evidence, with the query itself as the \
         method. These investigation operations only read: recommend changes to the champion, or use Microsoft Azure Containment.
         Defender for Cloud alerts may also appear in Microsoft Defender XDR (alerts_v2 serviceSource microsoftDefenderForCloud) under a different ID, so match them up.
+
+        ## Caveats
+
+        - Blobs downloaded, secrets read and what happened inside a VM are in resource logs, which this tool does not \
+        read. Where diagnostic settings send them to a Log Analytics workspace, Microsoft Sentinel can query them.
+        - role-assignments shows a group that holds a role, not its members, and leaves out Microsoft Entra roles: \
+        Microsoft Entra ID Detection has both. Classic subscription administrators are not listed anywhere here.
+        - Defender CSPM finds misconfigurations, not threats: no alerts means unknown unless a plan that raises them is \
+        on, which check-access lists.
         """,
         iconName: "azure",
         configuration: .connection(.init(endpointTemplate: "https://management.azure.com", fields: fields,

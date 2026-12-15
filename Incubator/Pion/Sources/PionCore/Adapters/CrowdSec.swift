@@ -17,6 +17,12 @@ public enum CrowdSec {
         noise, and when it was first and last seen. Look up several addresses at once when you have them. An address \
         CrowdSec has not seen is a finding too. Record each lookup as evidence. When a lookup is refused, run check-access \
         and tell the champion exactly what it says to change.
+
+        ## Caveats
+
+        - Every value you look up goes to CrowdSec, which may keep it: never look up internal names or addresses, or \
+        anything the investigation does not need.
+        - A free key has a small monthly quota, and each address counts, also those looked up together.
         """,
         iconName: "crowdsec",
         configuration: .connection(.init(endpoint: URL(string: "https://cti.api.crowdsec.net/v2")!, tokenHeader: "x-api-key", adapter: "crowdsec-cti")),

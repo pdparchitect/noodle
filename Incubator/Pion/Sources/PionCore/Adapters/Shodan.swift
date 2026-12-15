@@ -14,6 +14,12 @@ public enum Shodan {
         vulnerabilities, its hostnames and owner; and to resolve hostnames and addresses both ways. Shodan reports what its \
         scanners last saw, which may be days old: say when. Record each lookup as evidence. These lookups never scan anything. \
         When a lookup is refused, run check-access and tell the champion exactly what it says to change.
+
+        ## Caveats
+
+        - Every value you look up goes to Shodan, which may keep it: never look up internal names or addresses, or \
+        anything the investigation does not need.
+        - A free key reaches little of it: a lookup refused may be the plan, not the address.
         """,
         iconName: "shodan",
         configuration: .connection(.init(endpoint: URL(string: "https://api.shodan.io")!, tokenParameter: "key", adapter: "shodan")),

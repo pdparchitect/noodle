@@ -37,6 +37,16 @@ public enum Duo {
         says when it stopped before reading everything. Record what you find as evidence, citing the user, the time \
         window and the transaction ID. These tools only read: recommend disabling a user, removing a device or deleting \
         their bypass codes to the champion, or use Duo Containment, with the user, why, and how to undo it.
+
+        ## Caveats
+
+        - Whether a phone is tampered with, encrypted or locked, and where and on what an attempt came from, show only \
+        on Duo's Premier and Advantage editions: not given means unknown, never healthy.
+        - Trust Monitor is on those editions only. On others the watch reads the logs without it.
+        - auth-logs matches an IP address only within the page it read, as Duo cannot search by one: page on before \
+        saying an address was not seen.
+        - Duo gives no list of administrators to accounts set up through Cisco Security Cloud Control after May 11, \
+        2026: admins then says it was refused.
         """,
         iconName: "duo",
         configuration: .connection(.init(endpointTemplate: "https://{host}", fields: fields, tokenHeader: "Authorization",

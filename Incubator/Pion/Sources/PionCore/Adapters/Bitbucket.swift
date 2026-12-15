@@ -26,6 +26,18 @@ public enum Bitbucket {
         without another person's approval, approved by their own author or merged by their author. Record each \
         population and sample as evidence, citing the repository, the period and the pull request numbers. These \
         tools only read. When a tool is refused, run check-access and tell the champion exactly what it says to change.
+
+        ## Caveats
+
+        - Without the Premium plan, merge checks only warn: anyone with write access can still merge. \
+        branch-restrictions says whether they are enforced.
+        - An approval withdrawn before the merge is not shown.
+        - A private repository the account has no access to is left out without a word: compare the count with the \
+        champion's list.
+        - branch-restrictions needs admin access to each repository, which the champion may have chosen not to give: \
+        those are then unknown, not unprotected.
+        - When members were added and last active is missing for a workspace run from Atlassian Administration. Periods \
+        are in UTC.
         """,
         iconName: "atlassian",
         configuration: .connection(.init(endpointTemplate: "https://api.bitbucket.org/2.0", fields: [workspaceField],

@@ -14,6 +14,14 @@ public enum Elastic {
         | SORT @timestamp DESC | LIMIT 50. Filter by time and end with LIMIT to keep results small. Record each query and \
         what it returned as evidence, with the query itself as the method. ES|QL only reads. When a query is refused, run \
         check-access and tell the champion exactly what it says to change.
+
+        ## Caveats
+
+        - A pattern such as logs-* covers only the indices the key may read, and does not name the rest, so finding \
+        nothing can mean no access: check-access lists them.
+        - A result keeps 100 rows, and without a LIMIT Elasticsearch stops at 1,000: use STATS COUNT(*) for how many \
+        there are.
+        - Elastic's own detection alerts do not wake you. Query them only where the key may read their index.
         """,
         iconName: "elastic",
         configuration: .connection(.init(endpointTemplate: "https://{host}",

@@ -15,6 +15,15 @@ public enum Splunk {
         itself as the method. Searches only read: commands that write or send, such as delete, outputlookup, collect or \
         sendemail, and macros, which can hide them, are refused: write out what a macro does instead. When a search is refused, run check-access and tell the champion exactly what it says to \
         change.
+
+        ## Caveats
+
+        - An index the token's role may not search is left out without a word, so finding nothing can mean no access: \
+        check-access lists the indexes it may search.
+        - search gives 100 results unless told otherwise and does not say when more matched, and a result keeps 100 rows \
+        at most: use stats count for how many there are.
+        - It looks at the last 24 hours unless you give earliest.
+        - Splunk's own alerts and notable events do not wake you: search for them when asked to review.
         """,
         iconName: "splunk",
         configuration: .connection(.init(endpointTemplate: "https://{host}:8089/services",

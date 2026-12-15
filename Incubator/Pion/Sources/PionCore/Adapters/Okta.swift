@@ -39,6 +39,16 @@ public enum Okta {
         evidence, citing the org, the user and the time window you searched. These investigation operations only read: recommend suspending \
         a user, clearing their sessions or resetting their factors to the champion, or use Okta Containment, with the \
         user's login, why, and how to undo it.
+
+        ## Caveats
+
+        - sign-on-policies does not say which apps an authentication policy covers: ask the champion to check the app's \
+        Sign On tab.
+        - admin-roles looks up the roles of the first 100 holders, and the policy operations the rules of the first 100 \
+        policies of a kind. Each says when there are more.
+        - find-user matches the start of a first name, last name or email, not a login: give the other tools a full \
+        login.
+        - A Classic Engine org has no authentication policies or authenticators, so their absence there is not a gap.
         """,
         iconName: "okta",
         configuration: .connection(.init(endpointTemplate: "https://{domain}/api/v1", fields: fields,

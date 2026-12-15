@@ -27,6 +27,12 @@ public enum Opsgenie {
         Atlassian ends Opsgenie on 15 December 2027: say so where evidence depends on it, and suggest Jira Service \
         Management. These tools only read. When a tool is refused, run check-access and tell the champion exactly \
         what it says to change.
+
+        ## Caveats
+
+        - Opsgenie gives no last sign-in, so users cannot show who has stopped using it.
+        - An alert acknowledged or closed by a rule or an integration names that instead of a person.
+        - Rotations and escalation rules name people by ID only: on-call names who is on call now.
         """,
         iconName: "atlassian",
         configuration: .connection(.init(endpointTemplate: "https://{region}",

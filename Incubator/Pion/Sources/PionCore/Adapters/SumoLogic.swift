@@ -28,6 +28,17 @@ public enum SumoLogic {
         time range and end aggregate queries with a count or limit. Record each search and what it returned as evidence, \
         with the query itself as the method. Searches only read. When a search is refused, run check-access and tell the \
         champion exactly what it says to change.
+
+        ## Caveats
+
+        - The role's search filter leaves logs out without a word, so finding nothing can mean no access rather than \
+        nothing there.
+        - search gives the first 100 messages or records and does not say when more matched: end with count for how many \
+        there are.
+        - It looks at the last 24 hours unless you give since, and gives up on a search still running after half a \
+        minute: narrow its time range.
+        - Each search can spend the account's credits by how much it scans: name the source and keep the range short.
+        - Sumo Logic's own alerts do not wake you.
         """,
         iconName: "sumologic",
         configuration: .connection(.init(endpointTemplate: "https://{deployment}/api/v1",

@@ -44,6 +44,17 @@ public enum Entra {
         account used, not who held it. Record what you find as evidence, citing the tenant, user and time window. These investigation operations \
         only read: recommend disabling an account, revoking sessions or removing sign-in methods to the champion, \
         or use Microsoft Entra ID Containment, with the user, why, and how to undo it.
+
+        ## Caveats
+
+        - Without Entra ID P1 or P2 the logs hold seven days, so finding nothing older says nothing.
+        - find-user matches the start of a name, user principal name or email. Give a guest by object ID, as their user \
+        principal name holds #EXT#.
+        - A group that holds a role gives it to every member: read who is in it before saying how many people hold the \
+        role.
+        - auth-methods-policy does not show the legacy MFA and self-service password reset settings, which also decide \
+        until the tenant has finished migrating, nor Windows Hello for Business: ask the champion to check them in the \
+        admin center.
         """,
         iconName: "entra",
         configuration: .connection(.init(endpointTemplate: "https://graph.microsoft.com/v1.0", fields: fields,

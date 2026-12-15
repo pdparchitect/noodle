@@ -50,6 +50,19 @@ public enum Cloudflare {
         citing the zone, application, user or device and the time window. These investigation operations only read: recommend blocking \
         an address or revoking a session to the champion, or use Cloudflare Containment, with the target, why, and \
         how to undo it.
+
+        ## Caveats
+
+        - gateway-activity gives sampled counts by group, not each request, and cannot say who or which device: those \
+        logs come only from Logpush or the dashboard.
+        - zone-settings reach only the hostnames Cloudflare proxies. A DNS-only record reaches its origin directly, \
+        whatever they say.
+        - Managed rulesets deployed for the whole account, on Enterprise plans, are not read, so none deployed at a zone \
+        may not mean none run there.
+        - dns-exposure looks names up in public DNS: one that resolves only inside the network is not seen, and a target \
+        that still resolves can be unclaimed at its provider.
+        - A zone or account the sign-in does not reach is left out: say it could not be seen, never that it does not \
+        exist.
         """,
         iconName: "cloudflare",
         configuration: .connection(.init(endpointTemplate: "https://api.cloudflare.com/client/v4", fields: fields,

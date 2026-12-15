@@ -15,6 +15,14 @@ public enum Wiz {
         resources or vulnerability findings. Record each finding as evidence, citing the issue or resource. These investigation operations \
         only read; mutations are refused. When a tool is refused, run check-access and tell the champion exactly what it \
         says to change.
+
+        ## Caveats
+
+        - issues gives 25 unless asked for up to 100, and does not say when more match: if you get as many as you asked \
+        for, narrow by severity, status or since before counting.
+        - Only the projects and scopes the service account holds are seen, so no issues can mean no access. A query for \
+        something else, such as vulnerability findings, may need a scope the champion has to add.
+        - You are woken only for new critical and high issues: read issues for the rest.
         """,
         iconName: "wiz",
         configuration: .connection(.init(endpointTemplate: "https://api.{region}.app.wiz.io/graphql",

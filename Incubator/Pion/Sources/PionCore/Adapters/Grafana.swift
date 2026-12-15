@@ -16,6 +16,16 @@ public enum Grafana {
         deploys. Record each query and what it returned as evidence, with the query, data source and time range as the \
         method. These investigation operations only read. When a tool is refused, run check-access and tell the champion exactly what it \
         says to change.
+
+        ## Caveats
+
+        - alerts shows what Grafana itself is firing now, not silenced or past alerts, nor those of another \
+        Alertmanager: an empty list does not mean nothing happened.
+        - Only dashboards and data sources the service account may see are there. When data-sources is refused, take \
+        each one's UID from a dashboard's panels.
+        - A query looks at the last hour unless you give from.
+        - A query runs with the data source's own rights, not the token's. Pion sends only queries it can tell are \
+        read-only, so one refused may need another form.
         """
 
     public static let cloud = ToolDefinition(

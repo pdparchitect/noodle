@@ -25,6 +25,16 @@ public enum OnePassword {
         stored an event, which may come after it happened. Record each finding as evidence, citing the event's time, \
         action and ID. These tools only read. When a tool is refused, run check-access and tell the champion exactly what \
         it says to change.
+
+        ## Caveats
+
+        - Sign-in attempts are recorded from 28 October 2026, item usage from 9 July 2026 in shared vaults and 28 August \
+        2026 in Employee vaults: nothing earlier means not recorded, not none.
+        - Older events than 120 days have to be downloaded by the champion from the audit log on 1Password.com.
+        - A read stops after 20,000 events of any kind and says the time to ask again from: go on from there before \
+        counting.
+        - Groups are flagged as privileged by name, so one renamed, or a custom group with the same rights, is not \
+        flagged.
         """,
         iconName: "onepassword",
         configuration: .connection(.init(endpointTemplate: "https://{region}/v3/accounts/-", fields: [regionField],

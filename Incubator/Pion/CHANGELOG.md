@@ -10,7 +10,7 @@
 - **Microsoft Sentinel** lists the open high-severity incidents its agents are woken for.
 - **Proofpoint TAP** reads any window of up to 24 hours in the last seven days, not only the last hour.
 - Kandji Detection and GitHub Detection wake their agents once when a source of alerts cannot be read, so silence is not taken for safety.
-- The GitHub, Proofpoint TAP and Microsoft Sentinel tools tell agents what each service cannot do or leaves out.
+- Pion’s tools tell agents what each service cannot show or leaves out, such as data a key may not read or a list that stopped at its limit, so they do not report “nothing found” for what they could not see.
 - **Kandji Containment** locks or shuts down a device, turns Lost Mode on or off for an iPhone or iPad, and turns a Mac's Remote Management off or on. Each waits for your approval.
 - **Kandji Audit** also shows Macs with System Integrity Protection, secure boot, Gatekeeper or the firewall off, app permissions, local accounts and vulnerabilities.
 

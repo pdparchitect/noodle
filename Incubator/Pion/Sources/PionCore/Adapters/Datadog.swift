@@ -22,6 +22,13 @@ public enum Datadog {
         severity, state, commander and milestones: detected, declared, customer impact and resolved. Record each result \
         as evidence, citing the site, the period and any query. These tools only read. When a tool is refused, run \
         check-access and tell the champion exactly what it says to change.
+
+        ## Caveats
+
+        - A monitor can also notify through notification rules, which are not read: one flagged as notifying no one may \
+        still do so, so confirm with the champion.
+        - incidents reads the newest 2,000 and says when it could not reach the start of the period.
+        - Audit Trail holds nothing from before it was turned on: an empty period is not proof nothing changed.
         """,
         iconName: "datadog",
         configuration: .connection(.init(endpointTemplate: "https://api.{site}", fields: [site],

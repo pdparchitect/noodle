@@ -41,6 +41,16 @@ public enum CrowdStrike {
         everything or matched more than it kept. Record each finding as evidence, citing the host and alert. These investigation operations \
         only read: recommend containing a host or other responses to the champion, or use CrowdStrike Falcon \
         Containment, with the host, why, and how to undo it.
+
+        ## Caveats
+
+        - alerts reaches back 90 days. Incidents are read as the alerts they gathered, as Falcon retired its incidents \
+        API.
+        - Falcon pages hosts, sessions and other listings through the first 10,000 only: narrow a search that says it \
+        reached that.
+        - exclusions leaves out certificate-based ones and those made in other modules. Broad is Pion's reading of a \
+        pattern: confirm it with whoever made it.
+        - A status or severity shown as unknown is not a good one: treat such an alert as open.
         """,
         iconName: "crowdstrike",
         configuration: .connection(.init(endpointTemplate: "https://{region}", fields: [regionField],

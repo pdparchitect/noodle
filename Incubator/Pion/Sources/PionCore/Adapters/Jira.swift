@@ -23,6 +23,15 @@ public enum Jira {
         citing the JQL, the period and the ticket keys. Dates in JQL are in the Jira account's own time zone. Tickets \
         the account may not browse are left out of every result, silently, as Jira does. These tools only read. When a \
         tool is refused, run check-access and tell the champion exactly what it says to change.
+
+        ## Caveats
+
+        - Approvals are Jira Service Management's. One kept another way, such as in a custom field or a comment, shows \
+        only as a change to it, or not at all.
+        - Jira gives when an approval completed, not when each approver decided.
+        - A ticket's history can be cut short by a migration or an import: a missing step is not proof it was skipped.
+        - status-changes reads up to 5,000 changes and ticket-history 1,000 of one ticket. Each says when it stopped \
+        short.
         """,
         iconName: "atlassian",
         configuration: .connection(.init(endpointTemplate: "https://api.atlassian.com/ex/jira/{cloudId}",

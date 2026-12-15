@@ -24,6 +24,15 @@ public enum GitLab {
         citing the group, the project, the merge request's reference and the period. Approval rules and audit events \
         need GitLab Premium or Ultimate. These tools only read. When a tool is refused, run check-access and tell the \
         champion exactly what it says to change.
+
+        ## Caveats
+
+        - Only this group and its subgroups are read. Projects shared into it from elsewhere and archived projects are \
+        left out: say so when giving a population.
+        - On GitLab Free approvals are optional, so a merge request merged without one broke no rule.
+        - Below the Owner role, audit-events shows only the token's own actions and members cannot show two-factor \
+        authentication, which also needs GitLab 19.4 or later: treat both as unknown, not as none.
+        - Periods are whole days in UTC.
         """
 
     public static let cloud = ToolDefinition(

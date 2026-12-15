@@ -22,6 +22,13 @@ public enum ServiceNow {
         reproduced, and cite change and incident numbers. Silence is not proof: every result says when it showed \
         only part of what ServiceNow counted, and ServiceNow leaves out records the user may not read. These tools \
         only read. When a tool is refused, run check-access and tell the champion exactly what it says to change.
+
+        ## Caveats
+
+        - An approval's date is when its record last changed, so a comment added later moves it: do not give it as when \
+        the approver decided.
+        - A page can show fewer records than asked for while more remain, as hidden ones are counted: read on from the \
+        offset it gives.
         """,
         iconName: "servicenow",
         configuration: .connection(.init(endpointTemplate: "https://{instance}/api/now",

@@ -24,6 +24,15 @@ public enum Confluence {
         page's own approval record, and say when there is none. Record what you find as evidence, citing the space, the \
         page's ID and title, and the version. These tools only read. When a tool is refused, run check-access and tell \
         the champion exactly what it says to change.
+
+        ## Caveats
+
+        - The restrictions shown are the page's own. A parent page can restrict it too, which is not shown.
+        - Last changed counts small edits, such as a typo, so a page can look reviewed when it was not: page-versions \
+        shows which were minor.
+        - A review that changed nothing leaves no version, so an old page is not proof it was never reviewed: ask for \
+        the record.
+        - Spaces and pages the account may not see are missing.
         """,
         iconName: "atlassian",
         configuration: .connection(.init(endpointTemplate: "https://api.atlassian.com/ex/confluence/{cloudId}/wiki",

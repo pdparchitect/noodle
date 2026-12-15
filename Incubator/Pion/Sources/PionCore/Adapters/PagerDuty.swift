@@ -24,6 +24,12 @@ public enum PagerDuty {
         roles, and who administers the account. Record each population and sample as evidence, citing the period and \
         the incident numbers. Times are in UTC. These tools only read. When a tool is refused, run check-access and tell \
         the champion exactly what it says to change.
+
+        ## Caveats
+
+        - response-times reads up to 100 incidents: read a long period in parts before giving an average for it.
+        - With a user's token rather than the account's read-only key, only what that user may see is there. \
+        check-access says which it is.
         """,
         iconName: "pagerduty",
         configuration: .connection(.init(endpointTemplate: "https://{region}",

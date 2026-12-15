@@ -14,6 +14,11 @@ public enum HaveIBeenPwned {
         when, and what was exposed, such as passwords. A breach explains how credentials may have leaked; it does not show \
         they were used. Record each lookup as evidence, and keep the address to what the investigation needs. When a \
         lookup is refused, run check-access and tell the champion exactly what it says to change.
+
+        ## Caveats
+
+        - Each address you look up goes to Have I Been Pwned: look up only those the investigation needs.
+        - Finding none does not mean a password is safe: only breaches it has loaded are there.
         """,
         iconName: "haveibeenpwned",
         configuration: .connection(.init(endpoint: URL(string: "https://haveibeenpwned.com/api/v3")!, tokenHeader: "hibp-api-key",
