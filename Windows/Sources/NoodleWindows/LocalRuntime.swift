@@ -86,14 +86,18 @@ import WinSDK
                        notifications: root.appendingPathComponent("notifications.json"))
         self.repository = repository
         self.owner = owner
-        var rescan: @MainActor () -> Void = {}
+        var rescan: @MainActor () -> [HarnessProvider: String] = { [:] }
         harnessSetup = HarnessSetupController(
             providers: Dictionary(uniqueKeysWithValues: Self.offeredHarnesses.map { provider in
                 (provider, LocalHarnessLogin(provider, profiles: profiles) as any HarnessSetupProviding)
             }),
             installer: LocalHarnessInstaller(rescan: { rescan() }),
             profiles: profiles, signOut: { login in try profiles.signOut(login, deleteSecret: { _, _ in }) })
-        rescan = { [weak self] in self?.findHarnessesAgain() }
+        rescan = { [weak self] in
+            guard let self else { return [:] }
+            self.findHarnessesAgain()
+            return self.installations
+        }
         harnessSetup.onSignedIn = { [weak self] provider in
             guard let self, let agents = try? repository.loadAgents() else { return }
             self.coordinator.retryAfterSignIn(provider: provider, profile: nil, agents: agents, repository: repository)

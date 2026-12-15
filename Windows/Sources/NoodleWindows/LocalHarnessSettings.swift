@@ -3,6 +3,7 @@ import NoodleCore
 import NoodleHarnessExecution
 import NoodleRuntime
 import Observation
+import WinSDK
 import WinUI
 
 /// Harnesses on This PC, as cards: whether each is installed and signed in, with Install, Sign In, Sign Out and Cancel,
@@ -118,7 +119,19 @@ import WinUI
             if let guide = setup.installationGuide(for: provider) {
                 link("Installation Guide", guide.documentationURL)
             }
-            if setup.canInstall(provider) { add("Install", accent: true) { [runtime] in runtime.installHarness(provider) } }
+            if setup.canInstall(provider), let command = LocalHarnessInstaller.command(provider) {
+                add("Install", accent: true) { [runtime, root] in
+                    Task { @MainActor in
+                        // The exact command, before anything runs.
+                        guard await Dialog.ask("Install \(provider.displayName)?", """
+                            Noodle runs \(provider == .codex ? "OpenAI" : "Anthropic")’s own installer for Windows in PowerShell, for you only:
+
+                            \(command)
+                            """, confirm: "Install", over: root) == .primary else { return }
+                        runtime.installHarness(provider)
+                    }
+                }
+            }
         } else if setup.authentication[provider] == .authenticated {
             add("Sign Out") { setup.signOut(installation) }
         } else {
@@ -258,13 +271,27 @@ import WinUI
     }
 }
 
-/// Installs a harness by running its vendor's own installer for Windows, the command its installation guide gives, in
-/// PowerShell without a window. What it installs is the person's, as one they installed themselves.
+/// Installs a harness by running its vendor's own installer for Windows in PowerShell without a window, for the person
+/// only and never as administrator. What it installs is the person's, as one they installed themselves, and it counts as
+/// installed only once it answers its version.
+// While Windows is Alpha. Before it leaves Alpha this becomes a managed download checked with Authenticode, as the Mac's
+// is checked: https://github.com/pdparchitect/noodle/issues/606
 @MainActor final class LocalHarnessInstaller: HarnessInstalling {
-    /// Looks for the harnesses again once one is installed.
-    private let rescan: @MainActor () -> Void
+    /// Each vendor's own installer for Windows, fixed here: Noodle runs no other.
+    private static let scripts: [HarnessProvider: URL] = [
+        .claudeCode: URL(string: "https://claude.ai/install.ps1")!,
+        .codex: URL(string: "https://chatgpt.com/codex/install.ps1")!,
+    ]
 
-    init(rescan: @escaping @MainActor () -> Void) { self.rescan = rescan }
+    /// What Install runs, as the person is shown it first.
+    static func command(_ provider: HarnessProvider) -> String? {
+        scripts[provider].map { "irm \($0.absoluteString) | iex" }
+    }
+
+    /// Looks for the harnesses again once one is installed, answering where each now is.
+    private let rescan: @MainActor () -> [HarnessProvider: String]
+
+    init(rescan: @escaping @MainActor () -> [HarnessProvider: String]) { self.rescan = rescan }
 
     func manages(_ installation: HarnessInstallation) -> Bool { false }
     func remove(_ provider: HarnessProvider) throws {}
@@ -272,10 +299,9 @@ import WinUI
     func remove(_ provider: HarnessProvider, version: String) throws {}
 
     func install(_ provider: HarnessProvider, progress: @escaping @MainActor (HarnessDownloadProgress) -> Void) async throws {
-        let guide = provider == .codex ? CodexSetupProvider(codexHome: HarnessStorage.codexHome).installationGuide
-            : ClaudeCodeSetupProvider.installationGuide
-        guard [.claudeCode, .codex].contains(provider), let command = guide.command else {
-            throw HarnessSetupError("Noodle cannot install \(provider.displayName) on Windows.")
+        guard let command = Self.command(provider) else { throw HarnessSetupError("Noodle cannot install \(provider.displayName) on Windows.") }
+        guard !Self.isElevated else {
+            throw HarnessSetupError("Noodle is running as administrator, and installs \(provider.displayName) only for you. Open Noodle normally and try again.")
         }
         progress(HarnessDownloadProgress(phase: .installing, completedBytes: 0, totalBytes: 0))
         let system = ProcessInfo.processInfo.environment["SystemRoot"] ?? #"C:\Windows"#
@@ -285,11 +311,41 @@ import WinUI
         environment["CODEX_NON_INTERACTIVE"] = "1"
         let ran = try await HarnessCommand.run(powerShell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
                                                             "-Command", command], environment: environment)
-        rescan()
+        let found = rescan()
         guard ran.status == 0 else {
+            if Self.asksForAdministrator(ran.output) {
+                throw HarnessSetupError("\(provider.displayName)’s installer wants administrator rights, so Noodle stopped it. Install it yourself with the Installation Guide.")
+            }
             let said = ran.output.split(whereSeparator: \.isNewline).suffix(3).joined(separator: " ")
             throw HarnessSetupError("\(provider.displayName) was not installed. \(said)")
         }
+        guard let program = found[provider] else {
+            throw HarnessSetupError("\(provider.displayName)’s installer finished, but Noodle cannot find \(provider.displayName).")
+        }
+        // The same version probe the Mac makes, off the main thread as it waits for the harness.
+        let probing = environment
+        let report = await Task.detached {
+            try? HarnessVersionInspection.inspect(provider: provider, executable: URL(fileURLWithPath: program), environment: probing)
+        }.value
+        guard report?.installedVersion != nil else {
+            throw HarnessSetupError("\(provider.displayName) was installed but does not run. \(report?.checkError ?? "")")
+        }
+    }
+
+    /// An installer saying it needs to run as administrator, or failing as it was not.
+    private static func asksForAdministrator(_ output: String) -> Bool {
+        let said = output.lowercased()
+        return ["administrator", "elevat", "access is denied", "unauthorizedaccess"].contains { said.contains($0) }
+    }
+
+    /// Whether Noodle itself runs as administrator, when an installer it starts would too.
+    private static var isElevated: Bool {
+        var token: HANDLE?
+        guard OpenProcessToken(GetCurrentProcess(), DWORD(TOKEN_QUERY), &token), let token else { return false }
+        defer { CloseHandle(token) }
+        var elevation = TOKEN_ELEVATION(), size = DWORD(0)
+        guard GetTokenInformation(token, TokenElevation, &elevation, DWORD(MemoryLayout<TOKEN_ELEVATION>.size), &size) else { return false }
+        return elevation.TokenIsElevated != 0
     }
 }
 
