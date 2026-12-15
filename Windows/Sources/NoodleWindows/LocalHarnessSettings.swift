@@ -75,7 +75,7 @@ import WinUI
         let installation = setup.snapshots[provider]?.installation ?? runtime.installation(provider)
         let activity = setup.activity[provider]
         let busy = activity != nil || setup.checking.contains(provider)
-        (Xaml.find(card, "Busy") as ProgressRing).visibility = busy ? .visible : .collapsed
+        (Xaml.find(card, "Busy") as FrameworkElement).visibility = busy ? .visible : .collapsed
         (Xaml.find(card, "Status") as TextBlock).text = status(provider, installation, setup)
         if let problem = setup.errors[provider] {
             let text: TextBlock = Xaml.find(card, "Problem")
