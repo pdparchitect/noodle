@@ -1,6 +1,6 @@
 # Noodle for Windows
 
-[![Windows arm64](https://img.shields.io/badge/Windows-arm64-0078D4?logo=windows&logoColor=white)](https://github.com/pdparchitect/noodle/releases/latest/download/Noodle-windows-arm64.zip) [![Windows x86_64](https://img.shields.io/badge/Windows-x86__64-0078D4?logo=windows&logoColor=white)](https://github.com/pdparchitect/noodle/releases/latest/download/Noodle-windows-x86_64.zip)
+[![Windows alpha arm64](https://img.shields.io/badge/Windows_alpha-arm64-0078D4?logo=windows&logoColor=white)](https://github.com/pdparchitect/noodle/releases/latest/download/Noodle-windows-arm64.zip) [![Windows alpha x86_64](https://img.shields.io/badge/Windows_alpha-x86__64-0078D4?logo=windows&logoColor=white)](https://github.com/pdparchitect/noodle/releases/latest/download/Noodle-windows-x86_64.zip)
 
 Noodle for Windows runs bots and groups on your PC using Claude Code and Codex.
 You can also open **Hubs** to connect to a Noodle Hub or Server someone else runs.
