@@ -29,7 +29,7 @@ final class ToolJobTests: XCTestCase {
         let detectionTools: Set<String>, containmentTools: Set<String>
         let detectionRequests: Int?, containmentRequests: Int?
         /// The Detection tool the alert watch names.
-        var watched = "security-events"
+        var watched: String? = "security-events"
         /// The service's own Audit tool, which then holds the reads only Audit is for, if it has one.
         var audit: OperationAdapter? = nil
         var auditTools: Set<String> = []
@@ -134,6 +134,12 @@ final class ToolJobTests: XCTestCase {
                 detectionRequests: nil, containmentRequests: 2, watched: "security-alerts", audit: Kandji.auditAdapter,
                 auditTools: ["devices", "device", "compliance", "security-settings", "app-permissions", "local-users", "vulnerabilities", "admins",
                              "activity", "check-access"]),
+        Service(name: "Jamf", operations: Jamf.operations, detection: Jamf.detectionAdapter, containment: Jamf.containmentAdapter,
+                detectionTools: ["computers", "computer", "apps", "services", "local-users", "check-access"],
+                containmentTools: ["computer", "mobile-devices", "lock-device", "restart-device", "shut-down-device", "enable-lost-mode", "disable-lost-mode",
+                                   "disable-remote-desktop", "enable-remote-desktop", "action-status", "check-access"],
+                detectionRequests: nil, containmentRequests: 2, watched: nil, audit: Jamf.auditAdapter,
+                auditTools: ["computers", "computer", "mobile-devices", "local-users", "check-access"]),
     ]
 
     private let connection = try! ToolConnection(name: "Any", endpoint: URL(string: "https://api.example.com")!, tokenHeader: "x-api-key", adapter: "any")

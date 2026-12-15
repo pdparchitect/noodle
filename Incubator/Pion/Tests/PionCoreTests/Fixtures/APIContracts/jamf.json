@@ -1,9 +1,9 @@
 {
  "openapi": "3.0.3",
  "dialect": "openapi-3",
- "source": "Pion's own, written from https://developer.jamf.com/jamf-pro/reference/get_v4-computers-inventory, https://developer.jamf.com/jamf-pro/reference/get_v2-mobile-devices-detail, https://developer.jamf.com/jamf-pro/reference/get_v1-auth and https://developer.jamf.com/jamf-pro/reference/get_v1-jamf-pro-version (Jamf Pro API reference 11.34.0) on 2026-12-08; not Jamf's specification. It covers only the operations, parameters and response fields Pion uses; the reference marks none of these fields required except a mobile device's deviceType.",
+ "source": "Pion's own, written from https://developer.jamf.com/jamf-pro/reference/get_v4-computers-inventory, https://developer.jamf.com/jamf-pro/reference/get_v2-mobile-devices-detail, https://developer.jamf.com/jamf-pro/reference/get_v1-auth, https://developer.jamf.com/jamf-pro/reference/get_v2-mdm-commands, https://developer.jamf.com/jamf-pro/reference/post_v2-mdm-commands and https://developer.jamf.com/jamf-pro/reference/get_v1-jamf-pro-version (Jamf Pro API reference 11.34.0) on 2026-12-08; not Jamf's specification. It covers only the operations, parameters and response fields Pion uses; the reference marks none of these fields required except a mobile device's deviceType. Of the commands it describes only those Pion sends, and it requires the six digits Jamf's lock PIN answer has.",
  "info": {
-  "title": "Jamf Pro API: the reads Pion makes",
+  "title": "Jamf Pro API: the reads and commands Pion sends",
   "version": "11.34.0"
  },
  "servers": [
@@ -134,6 +134,16 @@
       }
      },
      {
+      "name": "filter",
+      "in": "query",
+      "required": false,
+      "description": "An RSQL query over fields the reference lists, among them serialNumber.",
+      "schema": {
+       "type": "string",
+       "default": ""
+      }
+     },
+     {
       "name": "sort",
       "in": "query",
       "required": false,
@@ -199,6 +209,119 @@
            "type": "string"
           }
          }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v2/mdm/commands": {
+   "get": {
+    "summary": "MDM commands sent and what became of them, a page at a time. Needs the View MDM command information in Jamf Pro API privilege.",
+    "parameters": [
+     {
+      "name": "page",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "default": 0
+      }
+     },
+     {
+      "name": "page-size",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "default": 100
+      }
+     },
+     {
+      "name": "sort",
+      "in": "query",
+      "required": false,
+      "style": "form",
+      "explode": true,
+      "description": "dateSent:asc when left out.",
+      "schema": {
+       "type": "array",
+       "items": {
+        "type": "string",
+        "pattern": "^(uuid|clientManagementId|command|status|clientType|dateSent|validAfter|dateCompleted|profileId|profileIdentifier|active):(asc|desc)$"
+       },
+       "default": [
+        "dateSent:asc"
+       ]
+      }
+     },
+     {
+      "name": "filter",
+      "in": "query",
+      "required": false,
+      "description": "An RSQL query with at least one field, among them clientManagementId.",
+      "schema": {
+       "type": "string",
+       "pattern": "^(uuid|clientManagementId|command|status|clientType|dateSent|validAfter|dateCompleted|profileId|profileIdentifier|active)[=<>!]"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "A page of commands",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MdmCommandResults"
+        }
+       }
+      }
+     }
+    }
+   },
+   "post": {
+    "summary": "Queue a command for devices. Needs the View MDM command information in Jamf Pro API privilege and one of its own for each kind of device and command.",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/MdmCommandRequest"
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "The commands queued",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "array",
+         "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+           "id": {
+            "type": "string",
+            "minLength": 1
+           },
+           "href": {
+            "type": "string"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "Unable to queue the command",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ApiError"
         }
        }
       }
@@ -294,6 +417,9 @@
        },
        "enrolledViaAutomatedDeviceEnrollment": {
         "type": "boolean"
+       },
+       "managementId": {
+        "type": "string"
        }
       }
      },
@@ -587,6 +713,9 @@
          "AccountDrivenUserEnrollment",
          "AccountDrivenDeviceEnrollment"
         ]
+       },
+       "managementId": {
+        "type": "string"
        }
       }
      },
@@ -675,6 +804,237 @@
        "OIDC",
        "M2M"
       ]
+     }
+    }
+   },
+   "MdmCommandRequest": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "clientData",
+     "commandData"
+    ],
+    "properties": {
+     "clientData": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": [
+        "managementId"
+       ],
+       "properties": {
+        "managementId": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     "commandData": {
+      "oneOf": [
+       {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+         "commandType"
+        ],
+        "properties": {
+         "commandType": {
+          "type": "string",
+          "enum": [
+           "DEVICE_LOCK"
+          ]
+         },
+         "message": {
+          "type": "string"
+         },
+         "phoneNumber": {
+          "type": "string"
+         },
+         "pin": {
+          "type": "string",
+          "pattern": "^[0-9]{6}$"
+         }
+        }
+       },
+       {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+         "commandType"
+        ],
+        "properties": {
+         "commandType": {
+          "type": "string",
+          "enum": [
+           "RESTART_DEVICE"
+          ]
+         },
+         "notifyUser": {
+          "type": "boolean"
+         },
+         "rebuildKernelCache": {
+          "type": "boolean"
+         },
+         "kextPaths": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          }
+         }
+        }
+       },
+       {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+         "commandType"
+        ],
+        "properties": {
+         "commandType": {
+          "type": "string",
+          "enum": [
+           "ENABLE_LOST_MODE"
+          ]
+         },
+         "lostModeMessage": {
+          "type": "string"
+         },
+         "lostModePhone": {
+          "type": "string"
+         },
+         "lostModeFootnote": {
+          "type": "string"
+         }
+        }
+       },
+       {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+         "commandType"
+        ],
+        "properties": {
+         "commandType": {
+          "type": "string",
+          "enum": [
+           "SHUT_DOWN_DEVICE",
+           "DISABLE_LOST_MODE",
+           "ENABLE_REMOTE_DESKTOP",
+           "DISABLE_REMOTE_DESKTOP"
+          ]
+         }
+        }
+       }
+      ]
+     }
+    }
+   },
+   "MdmCommandResults": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "totalCount": {
+      "type": "integer"
+     },
+     "results": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "uuid": {
+         "type": "string"
+        },
+        "dateSent": {
+         "type": "string",
+         "format": "date-time"
+        },
+        "dateCompleted": {
+         "type": "string",
+         "format": "date-time"
+        },
+        "client": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "managementId": {
+           "type": "string"
+          },
+          "clientType": {
+           "type": "string"
+          }
+         }
+        },
+        "commandState": {
+         "type": "string",
+         "enum": [
+          "PENDING",
+          "ACKNOWLEDGED",
+          "NOT_NOW",
+          "ERROR",
+          "COMMAND_FORMAT_ERROR"
+         ]
+        },
+        "commandType": {
+         "type": "string"
+        },
+        "commandError": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "errorCode": {
+           "type": "integer"
+          },
+          "errorDomain": {
+           "type": "string"
+          },
+          "errorLocalizedDescription": {
+           "type": "string"
+          },
+          "errorEnglishDescription": {
+           "type": "string"
+          }
+         }
+        },
+        "profileId": {
+         "type": "integer"
+        }
+       }
+      }
+     }
+    }
+   },
+   "ApiError": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "httpStatus": {
+      "type": "integer"
+     },
+     "errors": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "code": {
+         "type": "string"
+        },
+        "field": {
+         "type": "string",
+         "nullable": true
+        },
+        "description": {
+         "type": "string"
+        },
+        "id": {
+         "type": "string",
+         "nullable": true
+        }
+       }
+      }
      }
     }
    }

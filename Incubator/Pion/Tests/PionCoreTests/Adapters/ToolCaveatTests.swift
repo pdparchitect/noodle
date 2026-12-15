@@ -26,6 +26,7 @@ final class ToolCaveatTests: XCTestCase {
             ("Datadog Audit", ["2,000", "notification rules"]),
             ("PagerDuty", ["100"]), ("Opsgenie", ["last sign-in"]),
             ("Jamf Pro Detection", ["2,000", "last inventory", "/Applications", "not collect", "malware"]), ("Jamf Pro Audit", ["2,000", "last inventory", "unknown"]),
+            ("Jamf Pro Containment", ["what is in memory", "PIN", "supervised", "network", "never report a sent command as done", "macOS 11.5"]),
             ("1Password", ["28 October 2026", "20,000"]),
             ("GitLab", ["archived", "UTC"]), ("Bitbucket", ["Premium", "withdrawn"]),
             ("Jira", ["custom field", "import"]), ("Confluence", ["parent page"]), ("Linear Audit", ["audit log"]), ("Notion Audit", ["version history"]),
