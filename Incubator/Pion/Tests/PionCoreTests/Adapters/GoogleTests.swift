@@ -1275,7 +1275,7 @@ final class GoogleTests: XCTestCase {
         service.answers[reports + "admin"] = (200, #"{"items":[\#(Self.item(5, "GRANT_ADMIN_PRIVILEGE"))]}"#)
         let unavailable = (503, #"{"error":{"code":503,"message":"Backend Error"}}"#)
         service.answers[reports + "rules"] = unavailable
-        for check in 1...GoogleWorkspace.NewSecurityEvents.holdChecks {
+        for check in 1...UnreadFeeds.holdChecks {
             do {
                 _ = try await GoogleWorkspace.adapter.alerts(since: since, connection: account, access: service)
                 XCTFail("check \(check) moved past a report failing for now")

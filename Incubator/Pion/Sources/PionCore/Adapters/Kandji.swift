@@ -26,7 +26,9 @@ public enum Kandji {
 
         When woken for alerts, look into all that security-alerts gives since the time in the note as one piece of work, \
         and read it once more before finishing. Malware and malicious behavior wake you within minutes, and again when \
-        they reach another Mac: deal with those first. Startup items wake you at most once an hour.
+        they reach another Mac: deal with those first. Startup items wake you at most once an hour. You are also woken, once, \
+        when the watch could not read malware, malicious behavior or startup items: security-alerts says why, so tell the \
+        champion and treat that silence as unknown. Without Iru EDR that is expected, and comes again when Pion reopens.
 
         ## Caveats
 

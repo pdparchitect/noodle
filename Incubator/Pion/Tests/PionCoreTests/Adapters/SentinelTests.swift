@@ -72,18 +72,39 @@ final class SentinelTests: XCTestCase {
         XCTAssertEqual(body, ["query": "SigninLogs | where ResultType != 0 | take 10", "timespan": "P7D"])
     }
 
-    func testItsTriggerFindsHighSeverityIncidentsSinceATime() async throws {
+    private static let incidents = #"{"tables":[{"name":"PrimaryResult","columns":[{"name":"IncidentNumber","type":"int"},{"name":"HighSince","type":"datetime"},{"name":"CreatedTime","type":"datetime"},{"name":"Status","type":"string"},{"name":"Title","type":"string"},{"name":"IncidentUrl","type":"string"},{"name":"AlertIds","type":"string"}],"rows":[[42,"2026-11-19T09:14:00.123Z","2026-11-19T09:14:00Z","New","Password spray","https://portal.azure.com/42","[]"],[41,"2026-11-19T09:11:00Z","2026-11-12T10:00:00Z","Active","Mailbox rule","https://portal.azure.com/41","[]"]]}]}"#
+
+    /// What is raised is each open incident by when it first became High, so one made lower days ago and raised since
+    /// counts, and one that was High before and only changed does not.
+    func testItsTriggerFindsOpenIncidentsByWhenTheyBecameHigh() async throws {
         let service = FakeService()
-        service.answers["/v1/workspaces/8a7f3c2e-0000-4000-8000-000000000002/query"] = (200, #"{"tables":[{"name":"PrimaryResult","columns":[{"name":"IncidentNumber","type":"int"},{"name":"CreatedTime","type":"datetime"}],"rows":[[42,"2026-11-19T09:14:00.123Z"],[41,"2026-11-19T09:11:00Z"]]}]}"#)
-        let since = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-11-19T09:00:00Z"))
-        let incidents = try await Sentinel.adapter.alerts(since: since, connection: sentinel, access: service)
-        XCTAssertEqual(incidents.map(\.id), ["42", "41"])
+        service.answers[queryPath] = (200, Self.incidents)
+        let since = try XCTUnwrap(ISO8601DateFormatter().date(from: ISO8601DateFormatter().string(from: Date().addingTimeInterval(-3_600))))
+        let found = try await Sentinel.adapter.alerts(since: since, connection: sentinel, access: service)
+        XCTAssertEqual(found.map(\.id), ["42", "41"])
+        XCTAssertEqual(found.last?.time, ISO8601DateFormatter().date(from: "2026-11-19T09:11:00Z"))
         let body = try XCTUnwrap(JSONSerialization.jsonObject(with: service.requests.last?.httpBody ?? Data()) as? [String: String])
-        XCTAssertTrue(body["query"]?.hasPrefix("SecurityIncident") == true, body["query"] ?? "")
-        XCTAssertTrue(body["query"]?.contains("CreatedTime >= datetime(2026-11-19T09:00:00Z)") == true, body["query"] ?? "")
-        XCTAssertTrue(body["query"]?.contains(#"Severity == "High""#) == true, body["query"] ?? "")
-        XCTAssertTrue(body["timespan"]?.hasPrefix("2026-11-19T09:00:00Z/") == true, body["timespan"] ?? "")
-        XCTAssertEqual(Sentinel.adapter.watchedTool, "query")
+        let query = try XCTUnwrap(body["query"])
+        XCTAssertTrue(query.hasPrefix("SecurityIncident"), query)
+        XCTAssertTrue(query.contains(#"HighSince = minif(TimeGenerated, Severity == "High")"#), query)
+        XCTAssertTrue(query.contains("HighSince >= datetime(\(ISO8601DateFormatter().string(from: since)))"), query)
+        XCTAssertTrue(query.contains(#"Severity == "High" and Status != "Closed""#), query)
+        XCTAssertFalse(query.contains("CreatedTime >="), query)
+        // Earlier records say whether it was High before, so more than the window is read.
+        let from = try XCTUnwrap(body["timespan"]?.split(separator: "/").first.flatMap { ISO8601DateFormatter().date(from: String($0)) })
+        XCTAssertLessThan(from, Date().addingTimeInterval(-29 * 86_400))
+    }
+
+    /// The wake names a tool that reads the same incidents, rather than leaving an agent to write the query.
+    func testIncidentsReadsWhatTheWatchRaised() async throws {
+        XCTAssertEqual(Sentinel.adapter.watchedTool, "incidents")
+        let service = FakeService()
+        service.answers[queryPath] = (200, Self.incidents)
+        let found = try await callTool(Sentinel.adapter, "incidents", #"{"since":"2026-11-19T09:00:00Z"}"#, on: service, in: sentinel)
+        XCTAssertFalse(found.isError, found.text)
+        XCTAssertTrue(found.text.contains("Password spray") && found.text.contains("Mailbox rule"), found.text)
+        let skill = Sentinel.preset.defaultInstructions
+        for said in ["incidents", "SecurityIncident", "## Caveats"] { XCTAssertTrue(skill.contains(said), said) }
     }
 
     /// What an account did in Microsoft 365 and the directory is in Sentinel's tables when their connectors are on.

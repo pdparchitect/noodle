@@ -185,6 +185,10 @@ are not woken for what was quarantined or blocked, potentially unwanted files,
 suspicions, startup items another Mac already had, or what a Mac came with in the
 day after it enrolled; all of that can still be read when asked for.
 
+When malware, malicious behavior or startup items cannot be read, agents are
+woken once to say so, and once more after Pion restarts if they still cannot. If
+you do not have Iru EDR, expect that for the first two.
+
 Every agent the tool is assigned to is woken, so assign it to the one that should
 watch your Macs.
 

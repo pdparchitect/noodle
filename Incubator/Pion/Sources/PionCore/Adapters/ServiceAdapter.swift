@@ -1,6 +1,7 @@
 import Foundation
 import NoodleCore
 import NoodleToolConnections
+import Synchronization
 
 /// How an adapter's operations reach their service. In the app it is the connection's guarded access, which
 /// adds its credentials and reaches only its host.
@@ -120,16 +121,62 @@ extension ServiceAlert {
 
     /// Reads each feed on its own, by its title, so one the account has not turned on, or may not read, leaves the
     /// others; only when none answers does it fail.
-    static func eachFeed<Item>(_ feeds: [(title: String, read: () async throws -> [Item])]) async throws -> (items: [Item], failures: [String]) {
-        var items: [Item] = [], failures: [String] = [], first: Error?
+    static func eachFeed<Item>(_ feeds: [(title: String, read: () async throws -> [Item])]) async throws -> (items: [Item], failures: [UnreadFeed]) {
+        var items: [Item] = [], failures: [UnreadFeed] = []
         for (title, read) in feeds {
-            do { items += try await read() } catch {
-                first = first ?? error
-                failures.append("\(title) could not be read: \(error.localizedDescription)")
-            }
+            do { items += try await read() } catch { failures.append(UnreadFeed(title: title, error: error)) }
         }
-        if failures.count == feeds.count, let first { throw first }
+        if failures.count == feeds.count, let first = failures.first { throw first.error }
         return (items, failures)
+    }
+}
+
+/// A feed that could not be read, and why.
+struct UnreadFeed {
+    let title: String, error: Error
+    var line: String { "\(title) could not be read: \(error.localizedDescription)" }
+}
+
+/// What a watch over several feeds keeps between its checks of each account while Pion runs, so a feed that stops
+/// answering is told as an alert of its own, which wakes the agents to read why, rather than looking like nothing to
+/// report. It is told once each time it stops, and again after a relaunch, dated at the start of the window read, so
+/// it moves the watch past nothing. One that failed for a passing reason, such as rate limiting, is told only once it
+/// has failed more than `holdChecks` checks in a row.
+final class UnreadFeeds: Sendable {
+    /// Half an hour at the watch's pace.
+    static let holdChecks = 6
+    private struct Kept: Sendable { var inARow: [String: Int] = [:], told: Set<String> = [] }
+    private let kept = Mutex<[UUID: Kept]>([:])
+
+    /// The alerts for what a check from `since` could not read: each of `notices` by what it is kept under, with the ID
+    /// to tell it by. With `holds`, a feed in `passing` fails the whole check until it is told, so the next reads the
+    /// same window again; without, it is left out meanwhile, for a watch that reads back further than that anyway.
+    /// Without an `account` nothing is kept, so every check tells or holds afresh.
+    func take(_ notices: [(key: String, id: String)], passing: Set<String>, holds: Bool, since: Date, account: UUID?) throws -> [ServiceAlert] {
+        let current = Set(notices.map(\.key))
+        let (held, new) = kept.withLock { kept -> (Set<String>, [(key: String, id: String)]) in
+            var watched = account.flatMap { kept[$0] } ?? Kept()
+            // Kept up to date on a held check too, so a feed that answered on one has its outage forgotten.
+            watched.inARow = watched.inARow.filter { passing.contains($0.key) }
+            for label in passing { watched.inARow[label, default: 0] += 1 }
+            watched.told = watched.told.filter { current.contains($0) }
+            let held = passing.filter { watched.inARow[$0]! <= Self.holdChecks }
+            let new = holds && !held.isEmpty ? [] : notices.filter { !watched.told.contains($0.key) && !held.contains($0.key) }
+            watched.told.formUnion(new.map(\.key))
+            if let account { kept[account] = watched.inARow.isEmpty && watched.told.isEmpty ? nil : watched }
+            return (held, new)
+        }
+        if holds, !held.isEmpty {
+            throw ServiceError.input("Could not read \(held.sorted().joined(separator: ", ")) for now; the next check reads the same window again.")
+        }
+        // A new ID each time it stops, so a second outage is told even while the first is among those seen.
+        return new.map { ServiceAlert(id: "\($0.id)/\(UUID().uuidString)", time: since) }
+    }
+
+    /// The same for feeds read with `ServiceAlert.eachFeed`, holding nothing back.
+    func take(_ failures: [UnreadFeed], since: Date, account: UUID?) throws -> [ServiceAlert] {
+        try take(failures.map { ($0.title, "unreadable/" + $0.title.replacingOccurrences(of: " ", with: "-")) },
+                 passing: Set(failures.filter { GoogleWorkspace.isPassing($0.error) }.map(\.title)), holds: false, since: since, account: account)
     }
 }
 

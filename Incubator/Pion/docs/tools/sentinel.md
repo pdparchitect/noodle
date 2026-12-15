@@ -81,6 +81,18 @@ Then choose **Add & Connect**, sign in as that admin (Pion asks for the
 password every time, so a browser signed in as someone else never answers for
 them), and ask an agent to run **check-access**.
 
+## What agents can do
+
+- `incidents` lists the open high-severity incidents, by when each became High,
+  with its status, title, link and alert IDs.
+- `query` runs a KQL query over the workspace, over the last seven days unless
+  told otherwise.
+- `check-access`: see below.
+
+Agents are woken when an incident is made High or raised to High, and not again
+when something else about it changes. They are not woken for incidents below
+High or already closed; `query` reads those.
+
 ## When something does not work
 
 Ask an agent to run **check-access**. It changes nothing, and tries one query

@@ -7,6 +7,10 @@
 - **Kandji Detection** finds what should not be on your Macs: startup items, apps, system extensions, app permissions and local accounts across the fleet, with what is odd, new or on few Macs first, plus what Iru EDR and Vulnerability Management found.
 - Kandji Detection wakes its agents for malware not quarantined, malicious behavior not blocked and odd startup items no Mac had before. Malware and malicious behavior wake them within minutes, and again when they reach another Mac; startup items come once for the whole fleet, at most once an hour.
 - The Kandji tools tell agents what Kandji cannot do, including how to ask you to isolate a Mac in Iru.
+- **Microsoft Sentinel** lists the open high-severity incidents its agents are woken for.
+- **Proofpoint TAP** reads any window of up to 24 hours in the last seven days, not only the last hour.
+- Kandji Detection and GitHub Detection wake their agents once when a source of alerts cannot be read, so silence is not taken for safety.
+- The GitHub, Proofpoint TAP and Microsoft Sentinel tools tell agents what each service cannot do or leaves out.
 - **Kandji Containment** locks or shuts down a device, turns Lost Mode on or off for an iPhone or iPad, and turns a Mac's Remote Management off or on. Each waits for your approval.
 - **Kandji Audit** also shows Macs with System Integrity Protection, secure boot, Gatekeeper or the firewall off, app permissions, local accounts and vulnerabilities.
 
@@ -16,6 +20,9 @@
 
 ### Fixed
 
+- Proofpoint TAP no longer misses threats raised while your Mac slept or Pion was closed for more than an hour, up to the seven days Proofpoint keeps, and wakes agents once for mail found to be a threat long after it was delivered.
+- Microsoft Sentinel wakes agents for an incident raised to High after it was made, and no longer for one already closed.
+- GitHub’s `security-alerts` reads up to 1,000 alerts of each kind instead of 100, and says how many it did not show.
 - After you approve a call or close its popover, pressing Return no longer reaches that popover. It could stop a message being sent and say “This approval was already decided.”, or approve a call you had closed without deciding.
 
 ## [0.22.0] - 2026-12-14

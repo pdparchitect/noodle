@@ -330,9 +330,13 @@ the most recently pushed first and say when there were more.
 
 GitHub Detection checks the organisation's alerts and wakes the agents it is
 assigned to for every new leaked secret, and for new code scanning and
-Dependabot alerts that are high or critical, naming `security-alerts`. A feed
-that cannot be read, such as code scanning on an organisation without it, does
-not stop the others.
+Dependabot alerts that are high or critical, naming `security-alerts`.
+
+A feed that cannot be read, such as code scanning on an organisation without it,
+does not stop the others. Its agents are woken once to say so, and once more
+after Pion restarts if it still cannot be read; one that fails only for a while,
+such as while GitHub limits requests, is told after half an hour. Each check
+reads a day back, so what a short outage hid is still found.
 
 ## When something does not work
 

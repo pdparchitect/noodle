@@ -2,7 +2,6 @@ import Foundation
 import NoodleCore
 import NoodleToolConnections
 import Security
-import Synchronization
 
 /// Google Workspace's audit reports: sign-ins, admin actions, OAuth grants to apps, Drive and more, read as the admin
 /// who signs in with Google, the way Noodle signs in to Gmail, through an iOS OAuth client their organisation made for
@@ -801,18 +800,9 @@ extension GoogleWorkspace {
         /// Google lists the watched events within minutes, and says a few come later than its usual times
         /// (https://knowledge.workspace.google.com/admin/reports/data-retention-and-lag-times), so six hours back.
         var lookBack: TimeInterval { 6 * 3_600 }
-        /// How many checks in a row a report failing for a passing reason holds the watch back, half an hour at the
-        /// watch's pace, before it is told as unreadable instead. Telling it loses little: each check still reads six
-        /// hours back, so a report that answers again within hours is read from before it failed.
-        static let holdChecks = 6
-
-        /// What the checks of one account keep between them while Pion runs: how many checks in a row each watched
-        /// event's read has failed for a passing reason, and the reports already told as unreadable, and the watched
-        /// events told as read only in part under more/ and their name, by the ID they were told with, forgotten once
-        /// they are read in full again. It is not saved, so after a relaunch a report still
-        /// unreadable is told once more, and one failing for now holds the watch back afresh.
-        struct Kept: Sendable { var inARow: [String: Int] = [:]; var told: [String: String] = [:] }
-        static let kept = Mutex<[UUID: Kept]>([:])
+        /// Telling a report that keeps failing loses little: each check still reads six hours back, so one that answers
+        /// again within hours is read from before it failed.
+        static let unread = UnreadFeeds()
 
         func check(since: Date, on service: ServiceClient) async throws -> [ServiceAlert] {
             try await alerts(since: since, on: service, account: nil)
@@ -832,43 +822,11 @@ extension GoogleWorkspace {
             let unreadable = (gathered.failed + gathered.partial).map { String($0.0.prefix { $0 != "/" }) }.filter { reports.insert($0).inserted }
             // What to tell, by what it is kept under: each report that cannot be read, and each watched event kept only
             // in part that was still cut short.
-            let notices = unreadable.map { ($0, "unreadable/\($0)") }
+            let notices: [(key: String, id: String)] = unreadable.map { ($0, "unreadable/\($0)") }
                 + gathered.cut.filter(GoogleWorkspace.keptInPart).sorted().map { ("more/\($0)", "unchecked/\($0)") }
-            let current = Set(notices.map(\.0))
-            // Kept up to date before any hold, so a report that answered on a held check has its outage forgotten and
-            // a later one is told afresh.
-            var inARow: [String: Int] = [:]
-            if let account {
-                inARow = Self.kept.withLock { kept in
-                    var watched = kept[account] ?? Kept()
-                    watched.inARow = watched.inARow.filter { passing.contains($0.key) }
-                    for label in passing { watched.inARow[label, default: 0] += 1 }
-                    watched.told = watched.told.filter { current.contains($0.key) }
-                    kept[account] = watched.inARow.isEmpty && watched.told.isEmpty ? nil : watched
-                    return watched.inARow
-                }
-            }
             // A report that could not be read for now fails the whole check, so the watch stays where it is and the
             // next check reads the same window again, rather than moving past what that report would have found.
-            let held = passing.filter { (inARow[$0] ?? 1) <= Self.holdChecks }.sorted()
-            if !held.isEmpty {
-                throw ServiceError.input("Could not read \(held.joined(separator: ", ")) for now; the next check reads the same window again.")
-            }
-            // The rest, refused for good or failing for too long, is told once per report, marked told only on the check
-            // that returns it: a new ID each time it stops answering, so a second outage is told even while the first is
-            // still among those seen.
-            var tell = notices
-            if let account {
-                tell = Self.kept.withLock { kept in
-                    var watched = kept[account] ?? Kept()
-                    let new = notices.filter { watched.told[$0.0] == nil }.map { ($0.0, "\($0.1)/\(UUID().uuidString)") }
-                    for (report, id) in new { watched.told[report] = id }
-                    kept[account] = watched.inARow.isEmpty && watched.told.isEmpty ? nil : watched
-                    return new
-                }
-            }
-            // Dated at the window's start, which is never after the newest event seen, so it moves nothing on.
-            let told = tell.map { ServiceAlert(id: $0.1, time: since) }
+            let told = try Self.unread.take(notices, passing: passing, holds: true, since: since, account: account)
             return told + GoogleWorkspace.inTurn(gathered.events, most: ServiceAlert.most - told.count).compactMap { event in
                 ServiceAlert.time(event.time).map { ServiceAlert(id: event.id, time: $0) }
             }

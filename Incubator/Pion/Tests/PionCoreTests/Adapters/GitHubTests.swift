@@ -149,6 +149,71 @@ final class GitHubTests: XCTestCase {
         do { _ = try await GitHub.adapter.alerts(since: since, connection: github, access: down); XCTFail("No feed answered") } catch {}
     }
 
+    private static func dependencies(_ numbers: Range<Int>, at time: String = "2026-11-18T22:00:00Z") -> String {
+        "[" + numbers.map { #"{"number":\#($0),"created_at":"\#(time)","security_advisory":{"severity":"high","summary":"Flaw \#($0)"},"html_url":"https://github.com/kestrel-labs/payroll/security/dependabot/\#($0)"}"# }.joined(separator: ",") + "]"
+    }
+
+    /// Dependabot pages only by the cursor in GitHub's Link header, the others by a page or a cursor.
+    func testSecurityAlertsReadsEveryPageAndSaysHowManyItDidNotShow() async throws {
+        let service = FakeService(), path = "/orgs/kestrel-labs/dependabot/alerts"
+        service.sequences[path] = [(200, Self.dependencies(0..<100)), (200, Self.dependencies(100..<130))]
+        service.sequenceHeaders[path] = [["Link": #"<https://api.github.com/organizations/1/dependabot/alerts?per_page=100&after=Y3Vyc29y>; rel="next""#]]
+        let alerts = try await callTool(GitHub.adapter, "security-alerts", #"{"kind":"dependency"}"#, on: service, in: github)
+        XCTAssertFalse(alerts.isError, alerts.text)
+        XCTAssertEqual((alerts.structured?["alerts"] as? [Any])?.count, 130)
+        XCTAssertTrue(alerts.text.contains("80 more"), alerts.text)
+        XCTAssertEqual(service.requests.map { $0.url?.path }, [path, path])
+        XCTAssertEqual(service.requests.map { queryItems($0)["after"] }, [nil, "Y3Vyc29y"])
+        XCTAssertTrue(service.requests.allSatisfy { queryItems($0)["page"] == nil })
+
+        // Given a time, it stops at the first page that reaches back past it.
+        let recent = FakeService()
+        recent.answers[path] = (200, Self.dependencies(0..<100))
+        recent.responseHeaders["Link"] = #"<https://api.github.com/organizations/1/dependabot/alerts?after=more>; rel="next""#
+        let none = try await callTool(GitHub.adapter, "security-alerts", #"{"kind":"dependency","since":"2026-11-19T00:00:00Z"}"#, on: recent, in: github)
+        XCTAssertEqual(recent.requests.count, 1, none.text)
+        // A listing that never ends is stopped, and says so.
+        let endless = try await callTool(GitHub.adapter, "security-alerts", #"{"kind":"dependency"}"#, on: recent, in: github)
+        XCTAssertTrue(endless.text.contains("there are more"), endless.text)
+        XCTAssertEqual(recent.requests.count, 1 + GitHub.maximumPages)
+    }
+
+    /// One feed going quiet must not look like nothing to report: refused, its agents are woken once to read why; failing
+    /// for now, only once it lasts; and never at the cost of what the others found.
+    func testAFeedTheWatchCannotReadIsToldOnceAndHoldsNothingBack() async throws {
+        let service = FakeService(), secrets = "/orgs/kestrel-labs/secret-scanning/alerts"
+        let since = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-11-19T09:00:00Z"))
+        service.answers["/orgs/kestrel-labs/code-scanning/alerts"] = (200, "[\(Self.code)]")
+        service.answers["/orgs/kestrel-labs/dependabot/alerts"] = (200, "[]")
+        func check() async throws -> (found: Int, told: [ServiceAlert]) {
+            let alerts = try await GitHub.adapter.alerts(since: since, connection: github, access: service)
+            let told = alerts.filter { $0.id.hasPrefix("unreadable/") }
+            return (alerts.count - told.count, told)
+        }
+        service.answers[secrets] = (403, #"{"message":"Resource not accessible by integration"}"#)
+        let refused = try await check(), still = try await check()
+        XCTAssertEqual([refused.found, still.found], [1, 1])
+        XCTAssertEqual(refused.told.count, 1)
+        XCTAssertEqual(refused.told.first?.time, since, "dated at the start of what was read, so it moves the watch past nothing")
+        XCTAssertEqual(still.told.count, 0, "told once while it lasts")
+        service.answers[secrets] = (200, "[]")
+        let back = try await check()
+        XCTAssertEqual(back.told.count, 0)
+        service.answers[secrets] = (503, "{}")
+        var told: [Int] = []
+        for _ in 1...8 { let checked = try await check(); XCTAssertEqual(checked.found, 1); told.append(checked.told.count) }
+        XCTAssertEqual(told, [0, 0, 0, 0, 0, 0, 1, 0], "one that passes by itself is told only once it lasts")
+        // What an outage hid is read once it is over.
+        XCTAssertGreaterThanOrEqual(GitHub.adapter.alertLookBack, 86_400)
+    }
+
+    func testTheSkillsSayWhatGitHubCannotDo() {
+        for (tool, said) in [(GitHub.preset, ["## Caveats", "default branch", "classic"]), (GitHub.audit, ["## Caveats", "classic", "OAuth apps"]),
+                             (GitHub.containment, ["## Caveats", "classic", "Suspend", "until lifted"])] {
+            for words in said { XCTAssertTrue(tool.defaultInstructions.localizedCaseInsensitiveContains(words), "\(tool.name): \(words)") }
+        }
+    }
+
     func testPeopleSaysWhoTheOwnersAre() async throws {
         let service = FakeService()
         service.answers["/orgs/kestrel-labs/members"] = (200, #"[{"login":"avery"},{"login":"mallory"}]"#)

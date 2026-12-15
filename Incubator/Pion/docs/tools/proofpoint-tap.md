@@ -5,7 +5,7 @@ guides: [setup]
 # Proofpoint TAP
 
 The **Proofpoint TAP** tool reads what Proofpoint Targeted Attack Protection
-saw in the last hour: messages with threats it delivered or blocked, with
+saw in the last seven days: messages with threats it delivered or blocked, with
 sender, recipients, subject and the threat, and clicks on threat links it
 permitted or blocked, with who clicked and from where. Watching the tool wakes
 its agents for threats that reached people: a delivered message or a
@@ -29,9 +29,14 @@ recipients and subjects. Make one for Pion alone, so you can revoke it without
 breaking anything else.
 
 **Limits.** Proofpoint allows each credential **1,800 requests in any 24
-hours**, and refuses the rest until the oldest age out. Each `siem-events`
-call, each check while the tool is watched, and check-access send one request.
-Each request reads at most the last hour.
+hours**, and refuses the rest until the oldest age out. One request reads at
+most an hour, so `siem-events` sends one for each hour asked for, up to 24, and
+check-access sends one. While the tool is watched, each check sends one, every
+five minutes.
+
+**What it keeps.** Proofpoint keeps seven days. If your Mac slept or Pion was
+closed, the next check reads all it missed, an hour at a time; anything older
+than seven days is only in the TAP Dashboard.
 
 ## Setting it up
 
@@ -46,9 +51,11 @@ Then ask an agent to run **check-access**.
 ## What agents can do
 
 - `siem-events` lists the threat messages delivered and blocked, and the
-  clicks on threat links permitted and blocked, over the last 60 minutes or as
-  many as asked. Pulling a message or blocking a sender is for the champion to
-  do in Proofpoint.
+  clicks on threat links permitted and blocked, over the last hour or a window
+  of up to 24 hours. The window goes by when Proofpoint recorded them, so mail
+  found to be a threat hours after it arrived is listed with its delivery time.
+  Pulling a message or blocking a sender is for the champion to do in
+  Proofpoint.
 - `check-access` tries the credential once; see below.
 
 ## When something does not work

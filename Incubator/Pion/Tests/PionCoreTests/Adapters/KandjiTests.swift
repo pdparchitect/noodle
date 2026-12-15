@@ -696,7 +696,7 @@ final class KandjiTests: XCTestCase {
         try answer(service, "/prism/launch_agents_and_daemons", page([startup("com.apple.fake", "/Users/Shared/x", ago: 0.1)]))
         try answer(service, "/devices", [device("id-1", name: "LT-0423", serial: "C02XK1ABJG5H")])
         let found = try await detection.alerts(since: since, connection: kandji, access: service)
-        XCTAssertEqual(found.count, 1)
+        XCTAssertEqual(found.filter { !$0.id.hasPrefix("unreadable/") }.count, 1)
         let read = try await callTool(detection, "security-alerts", "{}", on: service, in: kandji)
         XCTAssertTrue(read.text.hasPrefix("1 alert since "), read.text)
         XCTAssertTrue(read.text.contains("Endpoint Detection and Response"), "it says what it could not read: \(read.text)")
@@ -704,6 +704,32 @@ final class KandjiTests: XCTestCase {
 
         service.answers["/api/v1/prism/launch_agents_and_daemons"] = (403, "{}")
         do { _ = try await detection.alerts(since: since, connection: kandji, access: service); XCTFail("nothing could be read") } catch {}
+    }
+
+    /// Iru EDR going quiet must not look like a clean fleet: refused, its agents are woken once to read why. A feed failing
+    /// for now never holds back malware another found.
+    func testTheWatchSaysOnceWhatItCannotReadAndHoldsNothingBack() async throws {
+        let service = FakeService(), since = Date().addingTimeInterval(-86_400)
+        func told() async throws -> (found: Int, told: Int) {
+            let alerts = try await detection.alerts(since: since, connection: kandji, access: service)
+            let told = alerts.filter { $0.id.hasPrefix("unreadable/") }.count
+            return (alerts.count - told, told)
+        }
+        try answer(service, "/prism/launch_agents_and_daemons", page([]))
+        noEDR(service)
+        let refused = try await told(), still = try await told()
+        XCTAssertEqual([refused.told, still.told], [2, 0], "malware and malicious behavior, once each")
+        try answer(service, "/threat-details", threats([threat("stealer", hash: "aa11", on: "LT-0423", serial: "C02XK1ABJG5H", ago: 0.1)]))
+        try answer(service, "/behavioral-detections", behaviors([]))
+        service.answers["/api/v1/prism/launch_agents_and_daemons"] = (503, "{}")
+        let failing = try await told()
+        XCTAssertEqual(failing.found, 1, "malware is raised at once")
+        XCTAssertEqual(failing.told, 0)
+        noEDR(service)
+        try answer(service, "/prism/launch_agents_and_daemons", page([]))
+        let again = try await told()
+        XCTAssertEqual(again.told, 2, "a second outage is told too")
+        XCTAssertTrue(Kandji.preset.defaultInstructions.contains("could not read"), "the skill says what such a wake means")
     }
 
     /// Malware nothing stopped never waits: each new one is raised by the next check, and so is one already known when

@@ -41,6 +41,17 @@ extension GitHub {
         themselves and the last owner. A result Pion could not verify is never reported done. Run check-access when \
         something is refused, and tell the champion exactly what it says to change; it names the role each action \
         needs.
+
+        ## Caveats
+
+        - A classic personal access token can be revoked only by its owner, by report-leaked-token when you hold the \
+        token itself, or, on Enterprise Cloud, by revoke-sso-credential. Removing the member ends what their tokens \
+        reach in the organisation.
+        - Another GitHub App cannot be suspended or uninstalled here: ask an owner to, in the organisation's Settings › \
+        GitHub Apps › Configure, with Suspend or Uninstall.
+        - A block lasts until lifted; GitHub's API cannot block for a time.
+        - A self-hosted runner cannot be removed here, and its machine stays compromised if it was: disable-actions stops \
+        work reaching it.
         """,
         iconName: "github",
         configuration: .connection(.init(endpointTemplate: "https://\(host)", fields: fields, oauth: oauth,

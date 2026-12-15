@@ -21,8 +21,19 @@ public enum Sentinel {
         directory changes, such as roles granted or app secrets added; SigninLogs and AADNonInteractiveUserSignInLogs its \
         sign-ins. Each table is there only if its connector is on. Filter by time and end with take or summarize \
         to keep results small. Record each query and what it returned as evidence, with the query itself as the method. \
-        KQL only reads. When a query is refused or a table you expect seems missing, run check-access and tell the \
-        champion exactly what it says to change.
+        KQL only reads. incidents lists the open high-severity incidents since a time, which is what you are woken \
+        for; their alerts are in SecurityAlert, by the SystemAlertId in each one's AlertIds. When a query is refused or \
+        a table you expect seems missing, run check-access and tell the champion exactly what it says to change.
+
+        ## Caveats
+
+        - You are not woken for incidents below High, nor for one closed before the watch read it: query \
+        SecurityIncident for those. It holds a row for every change, so take each incident's latest, such as \
+        SecurityIncident | summarize arg_max(TimeGenerated, *) by IncidentNumber.
+        - query reads the last seven days unless you give a timespan, whatever times the query itself names.
+        - Finding nothing can mean the table's connector is off, or the signed-in admin may not read that table: \
+        Sentinel says neither. Check that the table has any recent rows before calling it clean.
+        - These tools only read: ask the champion to assign, close or respond to an incident in Microsoft Sentinel.
         """,
         iconName: "sentinel",
         configuration: .connection(.init(endpointTemplate: "https://api.loganalytics.azure.com/v1/workspaces/{workspace}",
@@ -43,7 +54,7 @@ public enum Sentinel {
         "Give the **Directory (tenant) ID** and the app's **Application (client) ID** from its **Overview**, and the **Workspace ID** from the workspace's **Overview**. Choose **Add & Connect** and sign in as that admin. Then ask an agent to run check-access.",
     ]
 
-    public static let adapter = OperationAdapter(operations: [IssueAccessToken(), Query(), CheckAccess()], trigger: HighIncidents())
+    public static let adapter = OperationAdapter(operations: [IssueAccessToken(), Incidents(), Query(), CheckAccess()], trigger: HighIncidents())
 
     /// What to change when the query API refused, from what it said; nil for any other failure.
     static func fix(for error: Error) -> String? {
@@ -78,31 +89,56 @@ public enum Sentinel {
         try await read { try await service.post(["query"], body: Body(query: query, timespan: timespan), as: Answer.self) }.tables?.first
     }
 
-    /// New high-severity incidents, by their latest record, so one raised to high after it was made counts too.
+    /// How far back an incident's records are read for when it first became High.
+    static let history: TimeInterval = 30 * 86_400
+
+    /// The open incidents that are High and first became so from `since` on, newest first. Sentinel adds a record each
+    /// time an incident changes, so one made lower and raised later counts from when it was raised, and one High all
+    /// along is not new when something else about it changes.
+    static func highIncidents(since: Date, on service: ServiceClient) async throws -> Table? {
+        let format = ISO8601DateFormatter(), now = Date()
+        return try await query(service, """
+        SecurityIncident
+        | summarize arg_max(TimeGenerated, Title, Severity, Status, CreatedTime, IncidentUrl, AlertIds), HighSince = minif(TimeGenerated, Severity == "High") by IncidentNumber
+        | where Severity == "High" and Status != "Closed" and HighSince >= datetime(\(format.string(from: since)))
+        | project IncidentNumber, HighSince, CreatedTime, Status, Title, IncidentUrl, AlertIds = tostring(AlertIds)
+        | order by HighSince desc
+        | take \(ServiceAlert.most)
+        """, timespan: format.string(from: min(since, now.addingTimeInterval(-history))) + "/" + format.string(from: now))
+    }
+
     struct HighIncidents: ServiceTrigger {
-        var tool: String { Query.name }
+        var tool: String { Incidents.name }
         func check(since: Date, on service: ServiceClient) async throws -> [ServiceAlert] {
-            let from = ISO8601DateFormatter().string(from: since)
-            let query = """
-            SecurityIncident
-            | summarize arg_max(TimeGenerated, Severity, CreatedTime) by IncidentNumber
-            | where CreatedTime >= datetime(\(from)) and Severity == "High"
-            | order by CreatedTime desc
-            | take \(ServiceAlert.most)
-            """
-            let table = try await Sentinel.query(service, query, timespan: from + "/" + ISO8601DateFormatter().string(from: Date()))
+            let table = try await highIncidents(since: since, on: service)
             let names = table?.columns?.map(\.name) ?? []
-            guard let number = names.firstIndex(of: "IncidentNumber"), let created = names.firstIndex(of: "CreatedTime") else { return [] }
+            guard let number = names.firstIndex(of: "IncidentNumber"), let high = names.firstIndex(of: "HighSince") else { return [] }
             return (table?.rows ?? []).compactMap { row -> ServiceAlert? in
-                guard row.indices.contains(number), row.indices.contains(created) else { return nil }
+                guard row.indices.contains(number), row.indices.contains(high) else { return nil }
                 let id: String? = switch row[number] {
                 case .number(let value): String(Int(value))
                 case .text(let value): value
                 default: nil
                 }
-                guard let id, case .text(let time) = row[created], let date = ServiceAlert.time(time) else { return nil }
+                guard let id, case .text(let time) = row[high], let date = ServiceAlert.time(time) else { return nil }
                 return ServiceAlert(id: id, time: date)
             }.sorted { $0.time > $1.time }
+        }
+    }
+}
+
+extension Sentinel {
+    struct Incidents: ServiceOperation {
+        struct Input: Decodable, Sendable { let since: String? }
+        static let name = "incidents"
+        static let jobs: Set<ToolJob> = [.detection]
+        static let summary = "The open high-severity Microsoft Sentinel incidents since a time, newest first, by when each became High, with its status, title, link and alert IDs. This is what agents are woken for."
+        static let input = JSONSchema.object(["since": .string("The earliest time each became High, in ISO 8601. The last day when left out.")])
+
+        func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
+            let since = try input.since.flatMap { ServiceAlert.time(try ServiceInput.time($0)) } ?? Date().addingTimeInterval(-86_400)
+            let table = try await highIncidents(since: since, on: service)
+            return try ServiceTable(columns: table?.columns?.map(\.name) ?? [], rows: table?.rows ?? []).result()
         }
     }
 }

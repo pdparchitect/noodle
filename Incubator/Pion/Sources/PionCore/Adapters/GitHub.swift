@@ -27,7 +27,9 @@ public enum GitHub {
         such as repo.destroy, org.add_member or protected_branch changes (GitHub Enterprise Cloud only); people lists \
         members, owners and outside collaborators; teams lists teams with their members; security-alerts lists open \
         secret scanning, code scanning and Dependabot alerts, for the organisation or one repository. The alert watch \
-        wakes you for new leaked secrets and high or critical code and dependency alerts, naming security-alerts. How \
+        wakes you for new leaked secrets and high or critical code and dependency alerts, naming security-alerts, and once \
+        when it could not read one of the three: security-alerts says why, so tell the champion and treat that feed's \
+        silence as unknown. How \
         the organisation is set up, its repositories' code and their workflow runs are GitHub Audit's. The audit log \
         needs the signed-in person to be an organisation owner. When a tool is refused or something seems \
         missing, run check-access and tell the champion exactly what it says to change; it names the least role \
@@ -35,6 +37,15 @@ public enum GitHub {
         result says when it stopped before reading everything. Record each finding as evidence, citing the \
         repository, user and time. These investigation operations only read: recommend removing a member, blocking a user, revoking a \
         token or deleting a deploy key to the champion, or use GitHub Containment, with the target, why, and how to undo it.
+
+        ## Caveats
+
+        - security-alerts lists open alerts only: one fixed, dismissed or resolved since you were woken is not there.
+        - Code scanning alerts are those of each repository's default branch, not of other branches or pull requests.
+        - You are not woken for medium or low code and dependency alerts: read security-alerts for those when asked to \
+        review the organisation.
+        - security-alerts reads the newest 1,000 alerts of each kind and says when there are more.
+        - Classic personal access tokens cannot be listed or tied to a person here.
         """,
         iconName: "github",
         configuration: .connection(.init(endpointTemplate: "https://\(host)", fields: fields, oauth: oauth,
@@ -524,14 +535,30 @@ extension GitHub {
         let security_advisory: Advisory?, dependency: Dependency?
     }
 
-    /// The open alerts of one kind, newest first, of the organisation or one of its repositories: a page of a hundred,
-    /// which reaches back far enough between checks.
-    static func openAlerts(_ kind: AlertKind, severity: String? = nil, repository: String? = nil, on service: ServiceClient) async throws -> [SecurityAlert] {
+    /// The open alerts of one kind raised from `since` on, newest first, of the organisation or one of its repositories.
+    /// Read on by what GitHub's Link header gives, as Dependabot's pages have cursors and no numbers.
+    static func openAlerts(_ kind: AlertKind, severity: String? = nil, repository: String? = nil, since: Date = .distantPast,
+                           on service: ServiceClient) async throws -> Listing<SecurityAlert> {
         let path = try (repository.map { try repoPath($0, service) } ?? orgPath(service)) + kind.path
-        return try await read(kind.need) {
-            try await get(service, path, query: ["state": "open", "severity": severity, "sort": "created", "direction": "desc", "per_page": "100"],
-                          as: [SecurityAlert].self)
+        var found = Listing<SecurityAlert>(), next: [String: String?] = [:]
+        for page in 1...maximumPages {
+            let query: [String: String?] = ["state": "open", "severity": severity, "sort": "created", "direction": "desc", "per_page": "100"]
+            let answer = try await read(kind.need) { try await send(service, path, query: query.merging(next) { $1 }) }
+            let alerts: [SecurityAlert] = try decode(answer.data)
+            found.items += alerts.filter { ServiceAlert.time($0.created_at).map { $0 >= since } ?? false }
+            next = nextPage(answer.response)
+            guard !next.isEmpty, let oldest = ServiceAlert.time(alerts.last?.created_at), oldest >= since else { return found }
+            if page == maximumPages { found.more = true }
         }
+        return found
+    }
+
+    /// The cursor or page number of the next page in GitHub's Link header, the only parts of its address taken.
+    static func nextPage(_ response: HTTPURLResponse) -> [String: String?] {
+        guard let link = response.value(forHTTPHeaderField: "Link")?.components(separatedBy: ",").first(where: { $0.contains("rel=\"next\"") }),
+              let start = link.firstIndex(of: "<"), let end = link.firstIndex(of: ">"), start < end,
+              let items = URLComponents(string: String(link[link.index(after: start)..<end]))?.queryItems else { return [:] }
+        return Dictionary(items.filter { ["after", "page"].contains($0.name) }.map { ($0.name, $0.value) }, uniquingKeysWith: { first, _ in first })
     }
 
     struct SecurityAlerts: ServiceOperation {
@@ -554,11 +581,10 @@ extension GitHub {
             // A repository's own alerts do not name it.
             let place = try repository.map { "\(try GitHub.org(service))/\($0)" }
             let (found, failures) = try await ServiceAlert.eachFeed(kinds.map { kind in
-                (kind.title, { try await GitHub.openAlerts(kind, repository: repository, on: service).map { (kind, $0) } })
+                (kind.title, { [(kind, try await GitHub.openAlerts(kind, repository: repository, since: since ?? .distantPast, on: service))] })
             })
-            let alerts = found.compactMap { kind, alert -> (AlertKind, SecurityAlert, Date)? in
-                guard let time = ServiceAlert.time(alert.created_at), time >= since ?? .distantPast else { return nil }
-                return (kind, alert, time)
+            let alerts = found.flatMap { kind, listing in
+                listing.items.compactMap { alert in ServiceAlert.time(alert.created_at).map { (kind, alert, $0) } }
             }.sorted { $0.2 > $1.2 }
             let lines = alerts.prefix(50).map { kind, alert, _ in
                 var line = "\(alert.created_at ?? "?") \(kind.title): "
@@ -570,28 +596,44 @@ extension GitHub {
                 }
                 return line + " in \(alert.repository?.full_name ?? place ?? "?")"
             }
-            let text = (lines.isEmpty ? ["No open alerts match."] : lines) + failures
-            struct Alerts: Encodable { let alerts: [SecurityAlert] }
-            return try ServiceResult(text: text.joined(separator: "\n"), structured: Alerts(alerts: alerts.map(\.1)))
+            var text = lines.isEmpty ? ["No open alerts match."] : lines
+            if alerts.count > lines.count { text.append("… \(alerts.count - lines.count) more in the structured result.") }
+            for (kind, listing) in found where listing.more {
+                text.append("\(kind.title): stopped after the newest \(listing.items.count), there are more. Give repository or kind to read less at once.")
+            }
+            struct Alerts: Encodable { let alerts: [SecurityAlert]; let complete: Bool }
+            return try ServiceResult(text: (text + failures.map(\.line)).joined(separator: "\n"),
+                                     structured: Alerts(alerts: alerts.map(\.1), complete: failures.isEmpty && !found.contains { $0.1.more }))
         }
     }
 
     /// New open alerts: every leaked secret, and code scanning and Dependabot alerts that are high or critical.
     struct NewSecurityAlerts: ServiceTrigger {
         var tool: String { SecurityAlerts.name }
-        func check(since: Date, on service: ServiceClient) async throws -> [ServiceAlert] {
-            let (found, _) = try await ServiceAlert.eachFeed([
-                (AlertKind.secret.title, { try await GitHub.openAlerts(.secret, on: service) }),
+        /// What a feed missed while it failed is read once it answers.
+        var lookBack: TimeInterval { 86_400 }
+        static let unread = UnreadFeeds()
+
+        func check(since: Date, on service: ServiceClient) async throws -> [ServiceAlert] { try await alerts(since: since, on: service, account: nil) }
+        func check(since: Date, on service: ServiceClient, account: UUID) async throws -> [ServiceAlert] {
+            try await alerts(since: since, on: service, account: account)
+        }
+
+        func alerts(since: Date, on service: ServiceClient, account: UUID?) async throws -> [ServiceAlert] {
+            let (found, failures) = try await ServiceAlert.eachFeed([
+                (AlertKind.secret.title, { try await GitHub.openAlerts(.secret, since: since, on: service).items }),
                 (AlertKind.code.title, {
-                    try await GitHub.openAlerts(.code, severity: "critical", on: service) + GitHub.openAlerts(.code, severity: "high", on: service)
+                    try await GitHub.openAlerts(.code, severity: "critical", since: since, on: service).items
+                        + GitHub.openAlerts(.code, severity: "high", since: since, on: service).items
                 }),
-                (AlertKind.dependency.title, { try await GitHub.openAlerts(.dependency, severity: "critical,high", on: service) }),
+                (AlertKind.dependency.title, { try await GitHub.openAlerts(.dependency, severity: "critical,high", since: since, on: service).items }),
             ])
+            let told = try Self.unread.take(failures, since: since, account: account)
             var seen = Set<String>()
-            return found.compactMap { alert -> ServiceAlert? in
-                guard let id = alert.html_url, let time = ServiceAlert.time(alert.created_at), time >= since, seen.insert(id).inserted else { return nil }
+            return told + found.compactMap { alert -> ServiceAlert? in
+                guard let id = alert.html_url, let time = ServiceAlert.time(alert.created_at), seen.insert(id).inserted else { return nil }
                 return ServiceAlert(id: id, time: time)
-            }.sorted { $0.time > $1.time }
+            }.sorted { $0.time > $1.time }.prefix(ServiceAlert.most - told.count)
         }
     }
 

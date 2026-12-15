@@ -39,6 +39,15 @@ extension GitHub {
         each part needs, so ask for that, never owner for what a security manager reaches. Silence is not proof: every result says when it stopped before reading everything. Record each \
         finding as evidence, citing the repository, commit, file and time. These operations only read: recommend \
         changes to the champion, or use GitHub Containment, with the target, why, and how to undo it.
+
+        ## Caveats
+
+        - Classic personal access tokens cannot be listed, except those authorized for SAML single sign-on on \
+        Enterprise Cloud, through credential-authorizations: say so in an audit of tokens, as they can reach every \
+        repository their owner can.
+        - Which OAuth apps the organisation allows, and the webhooks they made, cannot be read: ask the champion \
+        to check them in the organisation's settings on GitHub.
+        - security-alerts lists open alerts only, code scanning's on default branches, and the newest 1,000 of each kind.
         """,
         iconName: "github",
         configuration: .connection(.init(endpointTemplate: "https://\(host)", fields: fields, oauth: oauth,

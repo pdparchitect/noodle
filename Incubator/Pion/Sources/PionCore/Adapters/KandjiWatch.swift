@@ -39,7 +39,7 @@ extension Kandji {
 
     /// Everything to raise from `since` on, newest first, and what could not be read: a tenant without Iru EDR is
     /// refused its two feeds, which leaves the startup items. Only when nothing can be read does it fail.
-    static func alerts(since: Date, on service: ServiceClient) async throws -> (alerts: [Alert], failures: [String]) {
+    static func alerts(since: Date, on service: ServiceClient) async throws -> (alerts: [Alert], failures: [UnreadFeed]) {
         let days = String(Int((Date().timeIntervalSince(since) / 86_400).rounded(.up)) + 1)
         let (found, failures) = try await ServiceAlert.eachFeed([
             ("Malware", {
@@ -140,12 +140,15 @@ extension Kandji {
         /// A Mac away from the network reports late, and a thing seen again within this is not news.
         var lookBack: TimeInterval { 86_400 }
         static let paces = Mutex<[UUID: Pace]>([:])
+        /// What a feed missed while it failed is read once it answers, as each check reads a day back.
+        static let unread = UnreadFeeds()
 
         func check(since: Date, on service: ServiceClient) async throws -> [ServiceAlert] { raised(try await alerts(since: since, on: service).alerts) }
 
         func check(since: Date, on service: ServiceClient, account: UUID) async throws -> [ServiceAlert] {
-            let found = try await alerts(since: since, on: service).alerts
-            return raised(Self.paces.withLock { paces in
+            let (found, failures) = try await alerts(since: since, on: service)
+            let told = try Self.unread.take(failures, since: since, account: account)
+            return told + raised(Self.paces.withLock { paces in
                 guard paces[account] != nil else { paces[account] = Pace(found); return found }
                 return paces[account]!.pass(found, at: Date())
             })
@@ -173,9 +176,9 @@ extension Kandji {
             var text = alerts.isEmpty ? "Nothing to look at since \(start)." : "\(AccessCheck.count(alerts.count, "alert", "alerts")) since \(start):"
             for alert in alerts.prefix(50) { text += "\n" + alert.line }
             if alerts.count > 50 { text += "\n… \(alerts.count - 50) more: give a later since, or read threats, behavioral-detections and startup-items." }
-            if !failures.isEmpty { text += "\n" + failures.joined(separator: "\n") }
+            for failure in failures { text += "\n" + failure.line }
             struct Result: Encodable { let since: String, total: Int, alerts: [Alert], notRead: [String] }
-            return try ServiceResult(text: text, structured: Result(since: start, total: alerts.count, alerts: Array(alerts.prefix(50)), notRead: failures))
+            return try ServiceResult(text: text, structured: Result(since: start, total: alerts.count, alerts: Array(alerts.prefix(50)), notRead: failures.map(\.line)))
         }
     }
 }
