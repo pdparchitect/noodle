@@ -1,7 +1,15 @@
 import WinUI
 
+/// Harnesses on This PC: signing in to each in PowerShell, and retrying the bots that waited for it. From Settings, and
+/// from Sign in… where a conversation says its bots wait for a sign-in.
 @MainActor enum LocalHarnessSettings {
+    /// Set while it is open, so asking again, as from both places, opens it once.
+    private static var isOpen = false
+
     static func show(for runtime: LocalRuntime, over root: UIElement) async {
+        guard !isOpen else { return }
+        isOpen = true
+        defer { isOpen = false }
         let dialog = Dialog.load("""
         <ContentDialog xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"

@@ -19,6 +19,10 @@ import WinSDK
 
     let repository: WorkspaceRepository
     let hub: HubBots
+    /// This PC's tool connections, which its bots are given.
+    private let toolConnections: HubConnections
+    /// Why tool sign-ins cannot be kept on this PC, when the key for them cannot be unlocked.
+    let toolCredentialProblem: String?
     let owner: HubUser
     private let coordinator: AgentRuntimeCoordinator
     private let installations: [HarnessProvider: String]
@@ -57,15 +61,20 @@ import WinSDK
         // Tool sign-ins are encrypted on this PC with a key DPAPI keeps for the person. Without the key the store stays
         // locked, with no systemd key to fall back on: saved sign-ins can still be removed, and no new one is accepted.
         let credentialKey: Data?
-        do { credentialKey = try ToolCredentialKey.load() } catch {
+        do {
+            credentialKey = try ToolCredentialKey.load()
+            toolCredentialProblem = nil
+        } catch {
             NoodleApp.log.error("Tool sign-ins are unavailable: \(error.localizedDescription, privacy: .public)")
             credentialKey = nil
+            toolCredentialProblem = error.localizedDescription
         }
         let toolService = ToolConnectionService(namespace: "com.pdparchitect.noodle.windows",
                                                 credentialDirectory: root.appendingPathComponent("ToolCredentials", isDirectory: true),
                                                 credentialKey: credentialKey, credentialEnvironment: [:])
         let connections = HubConnections(root: root, access: access, service: toolService,
                                          tools: ToolProviderRegistry(), assignments: ToolAssignmentStore())
+        toolConnections = connections
         hub = HubBots(repository: repository, runtime: runtime, access: access, connections: connections,
                        computers: nil, browsers: nil, applets: nil,
                        uploads: root.appendingPathComponent("Uploads", isDirectory: true),
@@ -113,6 +122,37 @@ import WinSDK
         guard Int(bitPattern: UnsafeRawPointer(result)) > 32 else {
             throw HarnessSetupError("Noodle could not open PowerShell for \(provider.displayName) sign-in.")
         }
+    }
+
+    /// Why the conversation's bot, or bots of the group, don't answer for now, as the Mac's bar over a conversation
+    /// says it: a bot's own conversation says why it waits, a group names the bots that wait. Nil while all answer.
+    func pause(of conversationID: Foundation.UUID) -> ShownChat.Pause? {
+        let bots = self.bots
+        let participants: [LinkBot]
+        var isGroup = false
+        if let bot = bots.first(where: { $0.conversationID == conversationID }) {
+            participants = [bot]
+        } else if let group = groups.first(where: { $0.id == conversationID }) {
+            participants = group.draft.botIDs.compactMap { id in bots.first { $0.id == id } }
+            isGroup = true
+        } else {
+            return nil
+        }
+        let paused = participants.filter { $0.pause != nil }
+        guard let first = paused.first, let firstPause = first.pause else { return nil }
+        // Signing in brings back the first that waits for it; Retry, every one.
+        let signingIn = paused.first { needsSignIn($0.id) }
+        let shown = signingIn ?? first
+        let detail = shown.pause?.detail.map { isGroup ? "\(shown.draft.name): \($0)" : $0 }
+        return ShownChat.Pause(summary: isGroup ? "Paused: " + paused.map(\.draft.name).joined(separator: ", ") : firstPause.summary,
+                               detail: detail, needsSignIn: signingIn != nil,
+                               isProblem: paused.contains { $0.pause?.kickable == true })
+    }
+
+    /// Whether the bot stopped because its harness needs the person to sign in.
+    private func needsSignIn(_ bot: Foundation.UUID) -> Bool {
+        let snapshot = coordinator.snapshot(for: bot)
+        return snapshot.phase == .failed && snapshot.failure == .authenticationRequired
     }
 
     func retryAfterSignIn() throws {
@@ -220,4 +260,44 @@ extension LocalRuntime: ProfileActions {
     func organize(_ bot: LinkBot) async throws { try hub.organize(bot.id, for: owner) }
     func delete(_ bot: LinkBot) async throws { try await hub.delete(bot.id, for: owner) }
     func deleteGroup(_ group: LinkGroup) async throws { try hub.deleteGroup(group.id, for: owner) }
+}
+
+extension LocalRuntime: ToolActions {
+    var connections: [LinkConnection] { toolConnections.link(for: owner) }
+    func loadConnections() async throws {}
+    func toolCatalog() async throws -> [LinkToolPreset] { HubConnections.catalogue }
+
+    @discardableResult func saveConnection(_ draft: LinkConnectionDraft) async throws -> LinkConnection {
+        _ = try await toolConnections.saveMetadata(draft, for: owner)
+        guard let saved = connections.first(where: { $0.id == draft.id }) else {
+            throw LinkError("The tool was saved but could not be read back.")
+        }
+        return saved
+    }
+
+    func deleteConnection(_ connection: LinkConnection) async throws { try toolConnections.remove(connection.id, for: owner) }
+
+    func startSignIn(_ connectionID: Foundation.UUID, redirect: URL) async throws {
+        try toolConnections.signIn(connectionID, redirect: redirect, for: owner) { page in
+            Browser.open(page)
+            return true
+        }
+    }
+
+    func finishSignIn(_ connectionID: Foundation.UUID, callback: URL) async throws {
+        try toolConnections.finishSignIn(connectionID, callback: callback, for: owner)
+    }
+
+    /// Only tool connections: this PC lends no computers or browsers.
+    func tools(_ kind: HubChats.Tool, for bot: LinkBot) -> [(id: Foundation.UUID, name: String, detail: String?, assigned: Bool)] {
+        guard kind == .connection else { return [] }
+        return connections.map { ($0.id, $0.draft.name, $0.problem ?? ($0.signedIn ? nil : "Not signed in"), $0.botIDs.contains(bot.id)) }
+    }
+
+    func setAssigned(_ assigned: Bool, _ kind: HubChats.Tool, _ id: Foundation.UUID, for bot: LinkBot) async throws {
+        guard kind == .connection else { return }
+        var ids = Set(tools(.connection, for: bot).filter(\.assigned).map(\.id))
+        if assigned { ids.insert(id) } else { ids.remove(id) }
+        try toolConnections.assign(ids, to: bot.id, for: owner)
+    }
 }

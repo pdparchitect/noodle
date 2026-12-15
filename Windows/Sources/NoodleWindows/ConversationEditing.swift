@@ -34,3 +34,20 @@ extension HubChats: ConversationEditing {}
     /// person set it, such as Mentions Only.
     func notifies(_ body: String, in conversation: BotConversation) -> Bool
 }
+
+/// What the Tools dialogs do with tool connections, on a joined Hub or on this PC.
+@MainActor protocol ToolActions: AnyObject {
+    var bots: [LinkBot] { get }
+    var connections: [LinkConnection] { get }
+    func loadConnections() async throws
+    func toolCatalog() async throws -> [LinkToolPreset]
+    @discardableResult func saveConnection(_ draft: LinkConnectionDraft) async throws -> LinkConnection
+    func deleteConnection(_ connection: LinkConnection) async throws
+    /// Opens the service's sign-in page in the browser, which comes back to `redirect`.
+    func startSignIn(_ connectionID: UUID, redirect: URL) async throws
+    func finishSignIn(_ connectionID: UUID, callback: URL) async throws
+    func tools(_ kind: HubChats.Tool, for bot: LinkBot) -> [(id: UUID, name: String, detail: String?, assigned: Bool)]
+    func setAssigned(_ assigned: Bool, _ kind: HubChats.Tool, _ id: UUID, for bot: LinkBot) async throws
+}
+
+extension HubChats: ToolActions {}
