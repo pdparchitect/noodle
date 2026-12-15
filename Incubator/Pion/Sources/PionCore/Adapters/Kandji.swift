@@ -113,13 +113,17 @@ public enum Kandji {
         .threatDetails, .behavioralDetections, .vulnerabilities, .affectedDevices, .auditEvents, .tenantAdmins,
     ]
 
+    /// Where Iru lists the permissions for what is on the Macs, once for each version of its API; Pion uses either.
+    static let eitherPrism = "under Prism or under v2 APIs (Preview) › Prism Categories"
+
     /// The steps that make a tool's token, `named` after it and holding only `permissions`, which are `only`.
     static func setup(named name: String, permissions: [Permission], only: String) -> [String] {
-        let titles = permissions.map { "**\($0.rawValue)**" }
+        let titles = permissions.map { "**\($0.rawValue)**" }, prism = permissions.filter { $0.category != nil }.map(\.rawValue)
+        let twice = prism.isEmpty ? "" : " Iru lists \(prism.dropLast().joined(separator: ", ")) and \(prism.last ?? "") twice, \(eitherPrism): tick either."
         return [
             "Kandji is now Iru Endpoint. Sign in to your tenant ([Iru's sign-in page](https://www.iru.com/login/)) as an admin who may open Access. Select the **Account Menu Button** at the bottom of the sidebar, then **Access**, and the **API tokens** tab ([Iru's guide](https://docs.iru.com/en/endpoint/api/iru-api-overview#generate-an-api-token)). Note **Your organization's API URL**, such as `kestrel.api.kandji.io`.",
             "Choose **Add Token**, name it \(name), leave **Enable MCP** off, and choose **Create**. Copy the token here: Iru shows it only once. Each Kandji tool takes a token of its own. Choose **Next**, then **Configure**.",
-            "Tick only these permissions, \(only), wherever their sections put them: \(titles.dropLast().joined(separator: ", ")) and \(titles.last ?? ""). Leave every other box clear, above all erasing, secrets such as FileVault keys, and anything that creates, updates or deletes. Save.",
+            "Tick only these permissions, \(only), wherever their sections put them: \(titles.dropLast().joined(separator: ", ")) and \(titles.last ?? "").\(twice) Leave every other box clear, above all erasing, secrets such as FileVault keys, and anything that creates, updates or deletes. Save.",
             "For the subdomain, give the part of the API URL before `.api.`: `kestrel` in `kestrel.api.kandji.io`. Choose the API address it ends with. The token belongs to the admin who made it and stops working if that admin is deleted. Then ask an agent to run check-access.",
         ]
     }
@@ -808,8 +812,15 @@ extension Kandji {
                     return "read for one CVE"
                 }
             case .launchAgents, .applications, .systemExtensions, .transparencyDatabase, .localUsers, .startupSettings, .gatekeeper, .firewall:
-                await check.probe(title, forbidden: refused(permission)) {
-                    _ = try await service.get(["prism", permission.category ?? ""], query: ["device_families": "Mac", "limit": "1"], as: Anything.self)
+                await check.probe(title, forbidden: "the token may not read this: tick \(title) for it under Account Menu › Access › API tokens, either \(eitherPrism).") {
+                    let category = permission.category ?? ""
+                    do {
+                        try await eitherVersion({ _ = try await service.get(["prism", category], query: ["device_families": "Mac", "limit": "1"], as: Anything.self) },
+                                                { _ = try await prism2(service, category, query: ["limit": "1"]) })
+                    } catch ServiceError.rejected(let reason) {
+                        // The device list took the token, so it is the permission that is missing.
+                        throw ServiceError.forbidden(reason)
+                    }
                     return "can be read"
                 }
             case .lock, .shutdown, .enableLostMode, .disableLostMode, .remoteDesktop:

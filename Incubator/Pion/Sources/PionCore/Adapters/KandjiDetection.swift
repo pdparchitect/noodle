@@ -15,10 +15,13 @@ extension Kandji {
 
     /// The device a record is on, as every category gives it.
     struct PrismDevice: Decodable {
-        let device_id: String?, device__name: String?, serial_number: String?, created_at: String?
-        var named: String { "\(Kandji.line(device__name ?? device_id ?? "?")) (\(serial_number ?? "no serial number"))" }
+        let device_id: String?, serial_number: String?, created_at: String?
+        /// The device's name, as v1 and v2 call it.
+        private let device__name: String?, device_name: String?
+        private var name: String? { device__name ?? device_name }
+        var named: String { "\(Kandji.line(name ?? device_id ?? "?")) (\(serial_number ?? "no serial number"))" }
         /// What tells devices apart, as two may share a name.
-        var key: String { device_id ?? serial_number ?? device__name ?? "?" }
+        var key: String { device_id ?? serial_number ?? name ?? "?" }
     }
 
     /// A record: one thing on one device.
@@ -28,10 +31,36 @@ extension Kandji {
     }
 
     struct PrismPage<Item: Decodable>: Decodable { let data: [Prism<Item>]?, cursor: String? }
+    /// A page's records by field name, whatever they are of.
+    private struct PrismFields: Decodable { let data: [[String: CellValue]]? }
+
+    /// What `v1` reads, or `v2` when the token may not use v1: Iru lists Prism's permissions once for each, and a token
+    /// with either may read it. A refusal of both is v1's, unless v2 says it is the permission that is missing.
+    static func eitherVersion<Answer>(_ v1: () async throws -> Answer, _ v2: () async throws -> Answer) async throws -> Answer {
+        let refusal: ServiceError
+        do { return try await v1() }
+        catch ServiceError.rejected(let reason) { refusal = .rejected(reason) }
+        catch ServiceError.forbidden(let reason) { refusal = .forbidden(reason) }
+        do { return try await v2() } catch ServiceError.rejected, ServiceError.notFound { throw refusal }
+    }
+
+    /// A page of `category` through v2, and the cursor of the next, which it gives in a Link header.
+    static func prism2(_ service: ServiceClient, _ category: String, query: [String: String?], repeated: [String: [String]] = [:]) async throws -> (data: Data, next: String?) {
+        let (data, response) = try await service.at(host: service.base.host ?? "")
+            .exchange(["api", "v2", "prism", category.replacingOccurrences(of: "_", with: "-")],
+                      query: query.merging(["device_family": "Mac"]) { $1 }, repeated: repeated)
+        let next = response.value(forHTTPHeaderField: "Link")?.components(separatedBy: ",").first { $0.contains("rel=\"next\"") }
+            .flatMap { $0.firstMatch(of: /<([^>]*)>/) }.flatMap { URLComponents(string: String($0.1)) }
+        return (data, next?.queryItems?.first { $0.name == "cursor" }?.value)
+    }
 
     /// Every record of `category` on Macs that `filter` lets through, page by page, and whether every one was read.
     static func prism<Item: Decodable>(_ service: ServiceClient, _ category: String, filter: [String: Any] = [:],
                                        as: Item.Type = Item.self) async throws -> (records: [Prism<Item>], complete: Bool) {
+        try await eitherVersion({ try await prismV1(service, category, filter: filter) }, { try await prismV2(service, category, filter: filter) })
+    }
+
+    private static func prismV1<Item: Decodable>(_ service: ServiceClient, _ category: String, filter: [String: Any]) async throws -> (records: [Prism<Item>], complete: Bool) {
         let filter = filter.isEmpty ? nil : String(decoding: try JSONSerialization.data(withJSONObject: filter, options: [.sortedKeys, .withoutEscapingSlashes]), as: UTF8.self)
         var records: [Prism<Item>] = [], cursor = ""
         for _ in 0..<prismPages {
@@ -39,6 +68,36 @@ extension Kandji {
             records += page.data ?? []
             guard let next = page.cursor, !next.isEmpty, page.data?.isEmpty == false else { return (records, true) }
             cursor = next
+        }
+        return (records, false)
+    }
+
+    /// As `prismV1`, `filter` put as v2 takes it. v2 matches text only whole, so part of a name is looked for here, in
+    /// more pages, as most of what they hold is left out.
+    private static func prismV2<Item: Decodable>(_ service: ServiceClient, _ category: String, filter: [String: Any]) async throws -> (records: [Prism<Item>], complete: Bool) {
+        var query: [String: String?] = [:], repeated: [String: [String]] = [:], part: (field: String, text: String)?
+        for (field, asked) in filter {
+            let asked = asked as? [String: Any]
+            if let values = asked?["in"] as? [String] { repeated[field] = values }
+            if let time = asked?["gte"] as? String { query[field + "_gte"] = time }
+            if let text = (asked?["like"] as? [String])?.first { part = (field, text) }
+        }
+        var records: [Prism<Item>] = []
+        query["limit"] = String(part == nil ? pageSize : 500)
+        for _ in 0..<(part == nil ? prismPages : 100) {
+            let (data, next) = try await prism2(service, category, query: query, repeated: repeated)
+            do {
+                var page = try JSONDecoder().decode(PrismPage<Item>.self, from: data).data ?? []
+                if let part {
+                    let fields = try JSONDecoder().decode(PrismFields.self, from: data).data ?? []
+                    page = zip(page, fields).filter { _, fields in
+                        if case .text(let text)? = fields[part.field] { text.localizedCaseInsensitiveContains(part.text) } else { false }
+                    }.map(\.0)
+                }
+                records += page
+            } catch { throw ServiceError.unreadable }
+            guard let next, !next.isEmpty else { return (records, true) }
+            query["cursor"] = next
         }
         return (records, false)
     }
@@ -133,7 +192,9 @@ extension Kandji {
         let items = found(read.records, describe), macs = Set(read.records.map(\.device.key)).count, odd = items.filter { !$0.concerns.isEmpty }.count
         let limit = input.limit ?? 50, since = input.days.map { " first recorded in the last \(AccessCheck.count($0, "day", "days"))" } ?? ""
         var text: String
-        if items.isEmpty {
+        if items.isEmpty, !read.complete {
+            text = "No such \(things.many) in the records read, which are not all of them."
+        } else if items.isEmpty {
             text = "Kandji has no \(input.serialNumber == nil && input.name == nil ? "" : "such ")\(things.many)\(since)."
         } else {
             text = "\(AccessCheck.count(read.records.count, "record", "records")) on \(AccessCheck.count(macs, "Mac", "Macs")): "
@@ -142,7 +203,7 @@ extension Kandji {
             if items.count > limit { text += "\n… \(items.count - limit) more: raise limit, or give a name or serialNumber." }
         }
         if let note { text += "\n" + note }
-        if !read.complete { text += "\nStopped after \(read.records.count) records, so counts of Macs are too low: give serialNumber, name or days to read the rest." }
+        if !read.complete { text += "\nStopped before every record was read, so counts of Macs are too low: give serialNumber, name or days to read the rest." }
         return try ServiceResult(text: text, structured: Inventory(records: read.records.count, complete: read.complete, macs: macs, different: items.count,
                                                                    toLookAt: odd, items: Array(items.prefix(limit))))
     }

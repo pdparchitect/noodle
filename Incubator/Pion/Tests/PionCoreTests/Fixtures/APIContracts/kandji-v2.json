@@ -1,0 +1,1455 @@
+{
+ "openapi": "3.0.3",
+ "dialect": "openapi-3",
+ "source": "Pion's own, written from https://api-docs.iru.com/api/v2/openapi.json (the Iru Enterprise API v2 (Preview), version 2.0.0) on 2026-12-15; not Iru's specification. It covers only the operations, parameters and response fields Pion uses.",
+ "info": {
+  "title": "Iru Enterprise API v2, as Pion uses it",
+  "version": "2.0.0"
+ },
+ "servers": [
+  {
+   "url": "https://{subdomain}.api.kandji.io/api/v2",
+   "variables": {
+    "subdomain": {
+     "default": "your-subdomain"
+    }
+   }
+  }
+ ],
+ "paths": {
+  "/prism/apps": {
+   "get": {
+    "summary": "Applications, a record for each on each device.",
+    "parameters": [
+     {
+      "name": "device_family",
+      "in": "query",
+      "required": false,
+      "description": "Only devices of this family, exactly, such as Mac; repeated for several.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "serial_number",
+      "in": "query",
+      "required": false,
+      "description": "Only the device with this serial number, exactly; repeated for several.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "name",
+      "in": "query",
+      "required": false,
+      "description": "Only records with exactly this name; repeated for several. v2 has no way to ask for part of one.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "created_at_gte",
+      "in": "query",
+      "required": false,
+      "description": "At or after this time.",
+      "schema": {
+       "type": "string",
+       "format": "date-time"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "At most 500 a request.",
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 500
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "description": "Taken from the Link header of the page before, whose filters it must be sent with.",
+      "schema": {
+       "type": "string",
+       "minLength": 1
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Applications. A Link header with rel=\"next\" gives the next page, when there is one.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "required": [
+          "data"
+         ],
+         "properties": {
+          "data": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+             "device_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "device_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "device_family": {
+              "type": "string",
+              "nullable": true
+             },
+             "device_user_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "device_user_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "device_user_email": {
+              "type": "string",
+              "nullable": true
+             },
+             "blueprint_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "blueprint_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "serial_number": {
+              "type": "string",
+              "nullable": true
+             },
+             "created_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "updated_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_changed_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_collected_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "name": {
+              "type": "string",
+              "nullable": true
+             },
+             "path": {
+              "type": "string",
+              "nullable": true
+             },
+             "version": {
+              "type": "string",
+              "nullable": true
+             },
+             "obtained_from": {
+              "type": "string",
+              "nullable": true
+             },
+             "signature": {
+              "type": "string",
+              "nullable": true
+             },
+             "developer_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "team_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "bundle_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "ad_hoc_code_signed": {
+              "type": "boolean",
+              "nullable": true
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Refused",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Refused",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/prism/launch-agents-and-daemons": {
+   "get": {
+    "summary": "Launch Agents and Daemons, a record for each on each device.",
+    "parameters": [
+     {
+      "name": "device_family",
+      "in": "query",
+      "required": false,
+      "description": "Only devices of this family, exactly, such as Mac; repeated for several.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "serial_number",
+      "in": "query",
+      "required": false,
+      "description": "Only the device with this serial number, exactly; repeated for several.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "label",
+      "in": "query",
+      "required": false,
+      "description": "Only records with exactly this label; repeated for several. v2 has no way to ask for part of one.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "created_at_gte",
+      "in": "query",
+      "required": false,
+      "description": "At or after this time.",
+      "schema": {
+       "type": "string",
+       "format": "date-time"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "At most 500 a request.",
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 500
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "description": "Taken from the Link header of the page before, whose filters it must be sent with.",
+      "schema": {
+       "type": "string",
+       "minLength": 1
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Launch Agents and Daemons. A Link header with rel=\"next\" gives the next page, when there is one.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "required": [
+          "data"
+         ],
+         "properties": {
+          "data": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+             "device_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "device_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "device_family": {
+              "type": "string",
+              "nullable": true
+             },
+             "device_user_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "device_user_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "device_user_email": {
+              "type": "string",
+              "nullable": true
+             },
+             "blueprint_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "blueprint_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "serial_number": {
+              "type": "string",
+              "nullable": true
+             },
+             "created_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "updated_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_changed_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_collected_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "path": {
+              "type": "string",
+              "nullable": true
+             },
+             "label": {
+              "type": "string",
+              "nullable": true
+             },
+             "program": {
+              "type": "string",
+              "nullable": true
+             },
+             "program_arguments": {
+              "type": "string",
+              "nullable": true
+             },
+             "user_agent_local_user": {
+              "type": "string",
+              "nullable": true
+             },
+             "run_at_load": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "disabled": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "is_disabled": {
+              "type": "boolean",
+              "nullable": true
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Refused",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Refused",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/prism/system-extensions": {
+   "get": {
+    "summary": "System Extensions, a record for each on each device.",
+    "parameters": [
+     {
+      "name": "device_family",
+      "in": "query",
+      "required": false,
+      "description": "Only devices of this family, exactly, such as Mac; repeated for several.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "serial_number",
+      "in": "query",
+      "required": false,
+      "description": "Only the device with this serial number, exactly; repeated for several.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "name",
+      "in": "query",
+      "required": false,
+      "description": "Only records with exactly this name; repeated for several. v2 has no way to ask for part of one.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "created_at_gte",
+      "in": "query",
+      "required": false,
+      "description": "At or after this time.",
+      "schema": {
+       "type": "string",
+       "format": "date-time"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "At most 500 a request.",
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 500
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "description": "Taken from the Link header of the page before, whose filters it must be sent with.",
+      "schema": {
+       "type": "string",
+       "minLength": 1
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "System Extensions. A Link header with rel=\"next\" gives the next page, when there is one.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "required": [
+          "data"
+         ],
+         "properties": {
+          "data": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+             "device_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "device_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "device_family": {
+              "type": "string",
+              "nullable": true
+             },
+             "device_user_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "device_user_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "device_user_email": {
+              "type": "string",
+              "nullable": true
+             },
+             "blueprint_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "blueprint_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "serial_number": {
+              "type": "string",
+              "nullable": true
+             },
+             "created_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "updated_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_changed_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_collected_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "name": {
+              "type": "string",
+              "nullable": true
+             },
+             "identifier": {
+              "type": "string",
+              "nullable": true
+             },
+             "state": {
+              "type": "string",
+              "nullable": true
+             },
+             "short_version": {
+              "type": "string",
+              "nullable": true
+             },
+             "categories": {
+              "type": "string",
+              "nullable": true
+             },
+             "team_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "is_mdm_managed": {
+              "type": "boolean",
+              "nullable": true
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Refused",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Refused",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/prism/transparency-database": {
+   "get": {
+    "summary": "Transparency database, a record for each on each device.",
+    "parameters": [
+     {
+      "name": "device_family",
+      "in": "query",
+      "required": false,
+      "description": "Only devices of this family, exactly, such as Mac; repeated for several.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "serial_number",
+      "in": "query",
+      "required": false,
+      "description": "Only the device with this serial number, exactly; repeated for several.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "application",
+      "in": "query",
+      "required": false,
+      "description": "Only records with exactly this application; repeated for several. v2 has no way to ask for part of one.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "last_modified_gte",
+      "in": "query",
+      "required": false,
+      "description": "At or after this time.",
+      "schema": {
+       "type": "string",
+       "format": "date-time"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "At most 500 a request.",
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 500
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "description": "Taken from the Link header of the page before, whose filters it must be sent with.",
+      "schema": {
+       "type": "string",
+       "minLength": 1
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Transparency database. A Link header with rel=\"next\" gives the next page, when there is one.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "required": [
+          "data"
+         ],
+         "properties": {
+          "data": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+             "device_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "device_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "device_family": {
+              "type": "string",
+              "nullable": true
+             },
+             "device_user_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "device_user_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "device_user_email": {
+              "type": "string",
+              "nullable": true
+             },
+             "blueprint_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "blueprint_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "serial_number": {
+              "type": "string",
+              "nullable": true
+             },
+             "created_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "updated_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_changed_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_collected_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "service": {
+              "type": "string",
+              "nullable": true
+             },
+             "application": {
+              "type": "string",
+              "nullable": true
+             },
+             "client_type": {
+              "type": "string",
+              "nullable": true
+             },
+             "status": {
+              "type": "string",
+              "nullable": true
+             },
+             "status_reason": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_modified": {
+              "type": "string",
+              "nullable": true
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Refused",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Refused",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/prism/local-users": {
+   "get": {
+    "summary": "Local users, a record for each on each device.",
+    "parameters": [
+     {
+      "name": "device_family",
+      "in": "query",
+      "required": false,
+      "description": "Only devices of this family, exactly, such as Mac; repeated for several.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "serial_number",
+      "in": "query",
+      "required": false,
+      "description": "Only the device with this serial number, exactly; repeated for several.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "username",
+      "in": "query",
+      "required": false,
+      "description": "Only records with exactly this username; repeated for several. v2 has no way to ask for part of one.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "created_at_gte",
+      "in": "query",
+      "required": false,
+      "description": "At or after this time.",
+      "schema": {
+       "type": "string",
+       "format": "date-time"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "At most 500 a request.",
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 500
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "description": "Taken from the Link header of the page before, whose filters it must be sent with.",
+      "schema": {
+       "type": "string",
+       "minLength": 1
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Local users. A Link header with rel=\"next\" gives the next page, when there is one.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "required": [
+          "data"
+         ],
+         "properties": {
+          "data": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+             "device_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "device_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "device_family": {
+              "type": "string",
+              "nullable": true
+             },
+             "device_user_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "device_user_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "device_user_email": {
+              "type": "string",
+              "nullable": true
+             },
+             "blueprint_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "blueprint_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "serial_number": {
+              "type": "string",
+              "nullable": true
+             },
+             "created_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "updated_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_changed_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_collected_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "username": {
+              "type": "string",
+              "nullable": true
+             },
+             "full_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "type": {
+              "type": "string",
+              "nullable": true
+             },
+             "hidden_user": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "uid": {
+              "type": "integer",
+              "nullable": true
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Refused",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Refused",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/prism/startup-settings": {
+   "get": {
+    "summary": "Startup settings, a record for each on each device.",
+    "parameters": [
+     {
+      "name": "device_family",
+      "in": "query",
+      "required": false,
+      "description": "Only devices of this family, exactly, such as Mac; repeated for several.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "serial_number",
+      "in": "query",
+      "required": false,
+      "description": "Only the device with this serial number, exactly; repeated for several.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "At most 500 a request.",
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 500
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "description": "Taken from the Link header of the page before, whose filters it must be sent with.",
+      "schema": {
+       "type": "string",
+       "minLength": 1
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Startup settings. A Link header with rel=\"next\" gives the next page, when there is one.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "required": [
+          "data"
+         ],
+         "properties": {
+          "data": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+             "device_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "device_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "device_family": {
+              "type": "string",
+              "nullable": true
+             },
+             "device_user_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "device_user_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "device_user_email": {
+              "type": "string",
+              "nullable": true
+             },
+             "blueprint_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "blueprint_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "serial_number": {
+              "type": "string",
+              "nullable": true
+             },
+             "created_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "updated_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_changed_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_collected_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "secure_boot_level": {
+              "type": "string",
+              "nullable": true
+             },
+             "sip": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "ssv": {
+              "type": "boolean",
+              "nullable": true
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Refused",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Refused",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/prism/gatekeeper-and-xprotect": {
+   "get": {
+    "summary": "Gatekeeper and XProtect, a record for each on each device.",
+    "parameters": [
+     {
+      "name": "device_family",
+      "in": "query",
+      "required": false,
+      "description": "Only devices of this family, exactly, such as Mac; repeated for several.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "serial_number",
+      "in": "query",
+      "required": false,
+      "description": "Only the device with this serial number, exactly; repeated for several.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "At most 500 a request.",
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 500
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "description": "Taken from the Link header of the page before, whose filters it must be sent with.",
+      "schema": {
+       "type": "string",
+       "minLength": 1
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Gatekeeper and XProtect. A Link header with rel=\"next\" gives the next page, when there is one.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "required": [
+          "data"
+         ],
+         "properties": {
+          "data": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+             "device_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "device_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "device_family": {
+              "type": "string",
+              "nullable": true
+             },
+             "device_user_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "device_user_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "device_user_email": {
+              "type": "string",
+              "nullable": true
+             },
+             "blueprint_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "blueprint_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "serial_number": {
+              "type": "string",
+              "nullable": true
+             },
+             "created_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "updated_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_changed_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_collected_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "xprotect_version": {
+              "type": "string",
+              "nullable": true
+             },
+             "gatekeeper_status": {
+              "type": "boolean",
+              "nullable": true
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Refused",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Refused",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/prism/application-firewall": {
+   "get": {
+    "summary": "Application firewall, a record for each on each device.",
+    "parameters": [
+     {
+      "name": "device_family",
+      "in": "query",
+      "required": false,
+      "description": "Only devices of this family, exactly, such as Mac; repeated for several.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "serial_number",
+      "in": "query",
+      "required": false,
+      "description": "Only the device with this serial number, exactly; repeated for several.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "At most 500 a request.",
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 500
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "description": "Taken from the Link header of the page before, whose filters it must be sent with.",
+      "schema": {
+       "type": "string",
+       "minLength": 1
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Application firewall. A Link header with rel=\"next\" gives the next page, when there is one.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "required": [
+          "data"
+         ],
+         "properties": {
+          "data": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+             "device_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "device_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "device_family": {
+              "type": "string",
+              "nullable": true
+             },
+             "device_user_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "device_user_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "device_user_email": {
+              "type": "string",
+              "nullable": true
+             },
+             "blueprint_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "blueprint_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "serial_number": {
+              "type": "string",
+              "nullable": true
+             },
+             "created_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "updated_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_changed_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_collected_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "status": {
+              "type": "boolean",
+              "nullable": true
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Refused",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Refused",
+      "content": {
+       "application/problem+json": {
+        "schema": {
+         "$ref": "#/components/schemas/Problem"
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "components": {
+  "schemas": {
+   "Problem": {
+    "type": "object",
+    "properties": {
+     "errors": {
+      "type": "array",
+      "items": {
+       "type": "object"
+      }
+     }
+    }
+   }
+  }
+ }
+}

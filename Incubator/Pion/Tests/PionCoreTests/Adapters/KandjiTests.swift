@@ -13,6 +13,8 @@ final class KandjiTests: XCTestCase {
     private var audit: OperationAdapter { get throws { try tool("kandji-audit") } }
     private var containment: OperationAdapter { get throws { try tool("kandji-containment") } }
     private let contract = try! ProviderContract("kandji")
+    /// The v2 API, which a token may be let read what is on the Macs through instead.
+    private let contract2 = try! ProviderContract("kandji-v2")
 
     private func days(ago days: Double) -> String { ISO8601DateFormatter().string(from: Date().addingTimeInterval(-days * 86_400)) }
 
@@ -37,6 +39,7 @@ final class KandjiTests: XCTestCase {
         for request in service.requests {
             XCTAssertEqual(request.url?.host, "kestrel.api.kandji.io", file: file, line: line)
             XCTAssertEqual(request.httpMethod, "GET", file: file, line: line)
+            let contract = request.url?.path.hasPrefix("/api/v2/") == true ? contract2 : contract
             XCTAssertNoThrow(try contract.validateOpenAPIRequest(request), request.url?.absoluteString ?? "", file: file, line: line)
         }
     }
@@ -491,7 +494,105 @@ final class KandjiTests: XCTestCase {
         let result = try await callTool(detection, "apps", "{}", on: service, in: kandji)
         XCTAssertEqual(service.requests.count, 20)
         XCTAssertEqual(result.structured?["complete"] as? Bool, false)
-        XCTAssertTrue(result.text.contains("Stopped after 20 records, so counts of Macs are too low"), result.text)
+        XCTAssertTrue(result.text.contains("Stopped before every record was read, so counts of Macs are too low"), result.text)
+        checkRequests(service)
+    }
+
+    // MARK: v2
+
+    /// A record as v2 gives it: the same fields, but for the device's own, which have one underscore.
+    private func record2(_ fields: [String: Any], on name: String = "LT-0423", serial: String = "C02XK1ABJG5H") -> [String: Any] {
+        let record = record(fields, on: name, serial: serial)
+        return Dictionary(uniqueKeysWithValues: record.map { ($0.replacingOccurrences(of: "device__", with: "device_"), $1) })
+    }
+
+    private func refuse(_ service: FakeService, _ category: String, _ status: Int = 403) {
+        service.answers["/api/v1/prism/" + category] = (status, #"{"detail":"Error authorizing the request"}"#)
+    }
+
+    /// Iru lists the same permissions twice, for v1 and for v2, and ticking either is enough.
+    func testWhatIsOnTheMacsIsReadThroughV2WhenTheTokenMayNotUseV1() async throws {
+        let path = "/api/v2/prism/launch-agents-and-daemons"
+        for status in [401, 403] {
+            let service = FakeService()
+            refuse(service, "launch_agents_and_daemons", status)
+            let item: [String: Any] = ["path": "/Library/LaunchAgents/com.example.sync.plist", "label": "com.example.sync", "program": "/usr/local/bin/sync"]
+            service.sequences[path] = [
+                (200, try contract2.openAPIResponse("GET", "/prism/launch-agents-and-daemons", ["data": [record2(item)]])),
+                (200, try contract2.openAPIResponse("GET", "/prism/launch-agents-and-daemons", ["data": [record2(item, on: "LT-0500", serial: "C02FINE0500")]])),
+            ]
+            service.sequenceHeaders[path] = [["Link": #"</api/v2/prism/launch-agents-and-daemons?cursor=b3Bh%3D&limit=500>; rel="next""#]]
+            let result = try await callTool(detection, "startup-items", #"{"serialNumber":"c02xk1abjg5h","days":7}"#, on: service, in: kandji)
+            XCTAssertFalse(result.isError, result.text)
+            XCTAssertTrue(result.text.contains("- com.example.sync, /Library/LaunchAgents/com.example.sync.plist, runs /usr/local/bin/sync; on 2 Macs: LT-0423 (C02XK1ABJG5H), LT-0500 (C02FINE0500)"), result.text)
+            XCTAssertEqual(result.structured?["complete"] as? Bool, true)
+            let asked = service.requests.filter { $0.url?.path == path }.map(queryItems)
+            XCTAssertEqual(asked.map { $0["cursor"] }, [nil, "b3Bh="])
+            for query in asked {
+                XCTAssertEqual(query["device_family"], "Mac")
+                XCTAssertEqual(query["serial_number"], "C02XK1ABJG5H")
+                XCTAssertEqual(try XCTUnwrap(ServiceAlert.time(query["created_at_gte"])).timeIntervalSinceNow, -7 * 86_400, accuracy: 60)
+            }
+            checkRequests(service)
+        }
+    }
+
+    /// v2 matches a name only whole, so a part of one is looked for in what it gives; not finding it in part of a fleet
+    /// is not its absence.
+    func testPartOfANameIsFoundThroughV2() async throws {
+        let service = FakeService()
+        refuse(service, "apps")
+        let apps = ["data": [record2(["name": "zoom.us", "path": "/Applications/zoom.us.app"]), record2(["name": "Slack", "path": "/Applications/Slack.app"])]]
+        service.answers["/api/v2/prism/apps"] = (200, try contract2.openAPIResponse("GET", "/prism/apps", apps))
+        let found = try await callTool(detection, "apps", #"{"name":"Zoom"}"#, on: service, in: kandji)
+        XCTAssertTrue(found.text.hasPrefix("1 record on 1 Mac: 1 different app"), found.text)
+        XCTAssertTrue(found.text.contains("- zoom.us"), found.text)
+        XCTAssertFalse(found.text.contains("Slack"), found.text)
+        XCTAssertNil(queryItems(service.requests.last)["name"])
+
+        service.responseHeaders = ["Link": #"</api/v2/prism/apps?cursor=more>; rel="next""#]
+        let missing = try await callTool(detection, "apps", #"{"name":"Figma"}"#, on: service, in: kandji)
+        XCTAssertEqual(missing.structured?["complete"] as? Bool, false)
+        XCTAssertFalse(missing.text.contains("Kandji has no such apps"), missing.text)
+        XCTAssertTrue(missing.text.hasPrefix("No such apps in the records read, which are not all of them."), missing.text)
+        checkRequests(service)
+    }
+
+    /// The watch asks whether another Mac had an item before, by every label at once.
+    func testTheWatchReadsStartupItemsThroughV2() async throws {
+        let service = FakeService(), path = "/api/v2/prism/launch-agents-and-daemons"
+        noEDR(service)
+        refuse(service, "launch_agents_and_daemons")
+        let items = ["com.apple.one", "com.apple.two"].map { label in
+            record2(["label": label, "path": "/Library/LaunchDaemons/\(label).plist", "program": "/Users/Shared/x"]).merging(["created_at": days(ago: 0.1)]) { $1 }
+        }
+        service.answers[path] = (200, try contract2.openAPIResponse("GET", "/prism/launch-agents-and-daemons", ["data": items]))
+        try answer(service, "/devices", [device("id-1", name: "LT-0423", serial: "C02XK1ABJG5H")])
+        let found = try await detection.alerts(since: Date().addingTimeInterval(-86_400), connection: kandji, access: service)
+        XCTAssertFalse(found.filter { !$0.id.hasPrefix("unreadable/") }.isEmpty)
+        let asked = try XCTUnwrap(service.requests.last { $0.url?.path == path }?.url)
+        XCTAssertEqual(URLComponents(url: asked, resolvingAgainstBaseURL: false)?.queryItems?.filter { $0.name == "label" }.compactMap(\.value), ["com.apple.one", "com.apple.two"])
+        checkRequests(service)
+    }
+
+    /// check-access accepts either permission, and for neither says both places to tick it, not that the token is wrong:
+    /// the device list just worked with it.
+    func testCheckAccessTakesEitherPrismPermission() async throws {
+        let service = FakeService()
+        try answer(service, "/devices", [[String: Any]]())
+        for category in ["launch_agents_and_daemons", "apps", "system_extensions"] { refuse(service, category, 401) }
+        service.answers["/api/v2/prism/launch-agents-and-daemons"] = (200, try contract2.openAPIResponse("GET", "/prism/launch-agents-and-daemons", ["data": [[String: Any]]()]))
+        service.answers["/api/v2/prism/apps"] = (401, "{}")
+        service.answers["/api/v2/prism/system-extensions"] = (503, "{}")
+        let access = try await callTool(detection, "check-access", "{}", on: service, in: kandji)
+        XCTAssertTrue(access.text.contains("✓ Launch Agents and Daemons: can be read"), access.text)
+        XCTAssertTrue(access.text.contains("✗ Applications: the token may not read this: tick Applications for it under Account Menu › Access › API tokens, either under Prism or under v2 APIs (Preview) › Prism Categories."), access.text)
+        XCTAssertFalse(access.text.contains("did not accept the token"), access.text)
+        XCTAssertTrue(access.text.contains("✗ System Extensions: The service could not answer (HTTP 503)"), "v2 failing for now is no missing permission: \(access.text)")
+        for name in ["Kandji Detection", "Kandji Audit"] {
+            XCTAssertTrue(try XCTUnwrap(PionCatalogue.entries.first { $0.name == name }).setup[2].contains("v2 APIs (Preview) › Prism Categories"), name)
+        }
+        XCTAssertFalse(try XCTUnwrap(PionCatalogue.entries.first { $0.name == "Kandji Containment" }).setup[2].contains("v2 APIs"))
         checkRequests(service)
     }
 

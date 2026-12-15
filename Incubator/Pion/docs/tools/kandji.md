@@ -56,6 +56,11 @@ whichever section of the list they appear:
 | **Get Device Commands** | Whether a device has carried out a command. | No | No | Yes |
 | **Lock Device**, **Shutdown**, **Enable Lost Mode**, **Disable Lost Mode**, **Remote Desktop** | The commands themselves. Leave out any you never want sent. | No | No | Yes |
 
+Iru lists the permissions for what is on the Macs twice, from **Launch Agents
+and Daemons** to **Application firewall** in this table: under **Prism**, and
+under **v2 APIs (Preview) › Prism Categories**. Tick either; Pion uses
+whichever the token has.
+
 Leave every other permission clear: above all erasing a device, device secrets
 such as FileVault recovery keys and unlock PINs, and anything that creates,
 updates or deletes. Pion reads whether a recovery key is escrowed, never the
@@ -224,7 +229,8 @@ device that does not exist, so nothing is sent to yours.
   answer this way for a single missing permission too: when only some reads
   fail, tick the permission named for them.
 - **"tick … for it"**: the token lacks that permission. Open it under
-  **Access › API tokens**, choose **Edit** and tick it.
+  **Access › API tokens**, choose **Edit** and tick it. The token's
+  **Activity** shows what each save turned on.
 - **"the tenant does not have Iru's …"**: threats and behavioral detections need
   Iru's Endpoint Detection and Response, and vulnerabilities its Vulnerability
   Management, each bought separately. Without them, leave those permissions
@@ -275,6 +281,7 @@ These follow Iru's API reference, but were tested only against stand-ins:
 - that the date Kandji gives for a startup item, app or account is when it
   first recorded it;
 - what a tenant without Iru EDR or Vulnerability Management answers;
+- that a token with only the v2 Prism permissions reads what is on the Macs;
 - that a command to a device that does not exist is refused differently with
   and without its permission, which is how check-access tells;
 - that a detection's time is in UTC, as Iru gives no time zone with it;
