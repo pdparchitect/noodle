@@ -17,6 +17,7 @@ All notable changes to Noodle are documented here, following
 ### Changed
 
 - On Windows, a bot waiting for a harness sign-in says so in its conversation, with **Sign in…** and **Retry**, where before its messages stayed at Sent with no reply. A dialog that opens while another is showing now waits its turn instead of being lost.
+- On Windows, Signing In to a tool now stays open until the sign-in has finished and been checked, then says if it failed, and closes by itself for a tool that turns out to need no sign-in instead of waiting for the browser.
 
 ### Fixed
 

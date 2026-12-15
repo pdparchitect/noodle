@@ -339,8 +339,9 @@ import WinUI
         }
     }
 
-    /// Signs a connection in through the person's browser, which comes back to this PC's loopback when done. Cancel
-    /// stops waiting for it.
+    /// Signs a connection in through the person's browser, which comes back to this PC's loopback when done. The
+    /// dialog stays until the sign-in itself has ended, its token exchanged and the service checked, which for one that
+    /// needs no browser happens without the browser coming back. Cancel stops waiting for it.
     private func signIn(_ connection: LinkConnection, on chats: any ToolActions) async {
         let redirect: LoopbackRedirect
         do { redirect = try LoopbackRedirect() } catch { return await Dialog.tell("Not signed in", error.localizedDescription, over: root) }
@@ -348,26 +349,42 @@ import WinUI
 
               <TextBlock Text="Finish signing in in your browser." TextWrapping="Wrap"/>
         """)
-        var finished = false
+        let outcome = SignInOutcome()
         let finishing = Task { @MainActor () -> Swift.Error? in
-            defer {
-                finished = true
-                try? waiting.hide()
-            }
             do {
                 try await chats.startSignIn(connection.id, redirect: redirect.url)
-                let callback = try await redirect.wait()
-                try await chats.finishSignIn(connection.id, callback: callback)
-                try? await chats.loadConnections()
-                return nil
             } catch {
+                outcome.end(error)
+                try? waiting.hide()
                 return error
             }
+            // The browser coming back hands the sign-in on; only its failing ends the wait early.
+            Task { @MainActor in
+                do {
+                    let callback = try await redirect.wait()
+                    try await chats.finishSignIn(connection.id, callback: callback)
+                } catch {
+                    outcome.end(error)
+                }
+            }
+            Task { @MainActor in
+                await chats.signInEnded(connection.id)
+                try? await chats.loadConnections()
+                let problem = chats.connections.first { $0.id == connection.id }?.problem
+                outcome.end(problem.map { LinkError($0) })
+            }
+            let error = await outcome.value
+            try? waiting.hide()
+            return error
         }
         _ = await Dialog.show(waiting)
-        let cancelled = !finished
-        if cancelled { redirect.cancel() }
-        if let error = await finishing.value, !cancelled { await Dialog.tell("Not signed in", error.localizedDescription, over: root) }
+        redirect.cancel()
+        guard !outcome.isEnded else {
+            if let error = await finishing.value { await Dialog.tell("Not signed in", error.localizedDescription, over: root) }
+            return
+        }
+        // Cancelled: the sign-in may still end by itself, and the Tools list shows how.
+        outcome.end(nil)
     }
 
     // MARK: A bot's tools and sharing
@@ -511,5 +528,27 @@ import WinUI
                 fail(dialog, error)
             }
         }
+    }
+}
+
+/// How a sign-in the dialog waits on ended: the first of its endings to arrive.
+@MainActor private final class SignInOutcome {
+    private(set) var isEnded = false
+    private var error: Swift.Error?
+    private var waiters: [CheckedContinuation<Swift.Error?, Never>] = []
+
+    var value: Swift.Error? {
+        get async {
+            if isEnded { return error }
+            return await withCheckedContinuation { waiters.append($0) }
+        }
+    }
+
+    func end(_ error: Swift.Error?) {
+        guard !isEnded else { return }
+        isEnded = true
+        self.error = error
+        for waiter in waiters { waiter.resume(returning: error) }
+        waiters = []
     }
 }
