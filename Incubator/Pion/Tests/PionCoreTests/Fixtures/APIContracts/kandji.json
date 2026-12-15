@@ -1,9 +1,9 @@
 {
  "openapi": "3.0.3",
  "dialect": "openapi-3",
- "source": "Pion's own, written from https://api-docs.iru.com/ (the Iru Endpoint Management API reference, formerly api-docs.kandji.io), https://docs.iru.com/openapi/iru-endpoint-openapi.json (version 1.0.0, read for parameters only; it carries no licence) and https://docs.iru.com/en/endpoint/api/iru-api-overview on 2026-12-08; not Iru's or Kandji's specification. It covers only the operations, parameters and response fields Pion uses. The reference promises none of these fields, so none is required; a device's assigned user is an object, or an empty string when no one is assigned, as the reference's Apple TV example shows.",
+ "source": "Pion's own, written from https://api-docs.iru.com/ (the Iru Endpoint Management API reference, formerly api-docs.kandji.io), https://docs.iru.com/openapi/iru-endpoint-openapi.json (version 1.0.0, read for parameters only; it carries no licence) and https://docs.iru.com/en/endpoint/api/iru-api-overview on 2026-12-08, and, for Prism, threats, vulnerabilities, commands and device actions, https://api-docs.iru.com/api/v1/openapi.json on 2026-12-15; not Iru's or Kandji's specification. It covers only the operations, parameters and response fields Pion uses. The reference promises none of these fields, so none is required; a device's assigned user is an object, or an empty string when no one is assigned, as the reference's Apple TV example shows.",
  "info": {
-  "title": "Iru Endpoint (Kandji) API: the reads Pion makes",
+  "title": "Iru Endpoint (Kandji) API: what Pion reads and the few actions it takes",
   "version": "1.0.0"
  },
  "servers": [
@@ -701,6 +701,2535 @@
             }
            }
           }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/prism/apps": {
+   "get": {
+    "summary": "Applications, a record for each on each device, at most 300 a request.",
+    "parameters": [
+     {
+      "name": "device_families",
+      "in": "query",
+      "required": false,
+      "description": "Only these device families, separated by commas, such as Mac.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "filter",
+      "in": "query",
+      "required": false,
+      "description": "A JSON object of fields, each with an operator: in, not_in, like and not_like with lists of text, eq with true or false, lt, gt, lte and gte with a time.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "A hard upper limit of 300 a request.",
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 300
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "description": "Empty for the first page, then the cursor of the one before; not with offset.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Applications",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "offset": {
+           "type": "integer",
+           "nullable": true
+          },
+          "limit": {
+           "type": "integer"
+          },
+          "total": {
+           "type": "integer",
+           "nullable": true
+          },
+          "cursor": {
+           "type": "string",
+           "nullable": true
+          },
+          "data": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+             "device_id": {
+              "type": "string"
+             },
+             "device__name": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__family": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__user_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__user_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__user_email": {
+              "type": "string",
+              "nullable": true
+             },
+             "blueprint_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "blueprint_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "asset_tag": {
+              "type": "string",
+              "nullable": true
+             },
+             "serial_number": {
+              "type": "string",
+              "nullable": true
+             },
+             "model_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "created_at": {
+              "type": "string",
+              "nullable": true,
+              "description": "When Prism first recorded it."
+             },
+             "updated_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_changed_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_collected_at": {
+              "type": "string",
+              "nullable": true,
+              "description": "When the device last reported it."
+             },
+             "path": {
+              "type": "string",
+              "nullable": true
+             },
+             "obtained_from": {
+              "type": "string",
+              "nullable": true,
+              "description": "Such as Identified Developer."
+             },
+             "bundle_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "name": {
+              "type": "string",
+              "nullable": true
+             },
+             "version": {
+              "type": "string",
+              "nullable": true
+             },
+             "signature": {
+              "type": "string",
+              "nullable": true,
+              "description": "The signing chain, comma separated."
+             },
+             "ad_hoc_code_signed": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "developer_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "team_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "executable": {
+              "type": "string",
+              "nullable": true
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/prism/launch_agents_and_daemons": {
+   "get": {
+    "summary": "Launch Agents and Daemons, a record for each on each device, at most 300 a request.",
+    "parameters": [
+     {
+      "name": "device_families",
+      "in": "query",
+      "required": false,
+      "description": "Only these device families, separated by commas, such as Mac.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "filter",
+      "in": "query",
+      "required": false,
+      "description": "A JSON object of fields, each with an operator: in, not_in, like and not_like with lists of text, eq with true or false, lt, gt, lte and gte with a time.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "A hard upper limit of 300 a request.",
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 300
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "description": "Empty for the first page, then the cursor of the one before; not with offset.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Launch Agents and Daemons",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "offset": {
+           "type": "integer",
+           "nullable": true
+          },
+          "limit": {
+           "type": "integer"
+          },
+          "total": {
+           "type": "integer",
+           "nullable": true
+          },
+          "cursor": {
+           "type": "string",
+           "nullable": true
+          },
+          "data": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+             "device_id": {
+              "type": "string"
+             },
+             "device__name": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__family": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__user_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__user_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__user_email": {
+              "type": "string",
+              "nullable": true
+             },
+             "blueprint_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "blueprint_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "asset_tag": {
+              "type": "string",
+              "nullable": true
+             },
+             "serial_number": {
+              "type": "string",
+              "nullable": true
+             },
+             "model_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "created_at": {
+              "type": "string",
+              "nullable": true,
+              "description": "When Prism first recorded it."
+             },
+             "updated_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_changed_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_collected_at": {
+              "type": "string",
+              "nullable": true,
+              "description": "When the device last reported it."
+             },
+             "path": {
+              "type": "string",
+              "nullable": true
+             },
+             "file_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "label": {
+              "type": "string",
+              "nullable": true
+             },
+             "program": {
+              "type": "string",
+              "nullable": true
+             },
+             "program_arguments": {
+              "type": "string",
+              "nullable": true,
+              "description": "The arguments, comma separated."
+             },
+             "run_at_load": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "keep_alive": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "disabled": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "is_disabled": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "is_loaded": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "user_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "start_interval": {
+              "type": "integer",
+              "nullable": true
+             },
+             "service_domain": {
+              "type": "string",
+              "nullable": true,
+              "description": "Such as System Agent."
+             },
+             "user_agent_local_user": {
+              "type": "string",
+              "nullable": true
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/prism/system_extensions": {
+   "get": {
+    "summary": "System Extensions, a record for each on each device, at most 300 a request.",
+    "parameters": [
+     {
+      "name": "device_families",
+      "in": "query",
+      "required": false,
+      "description": "Only these device families, separated by commas, such as Mac.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "filter",
+      "in": "query",
+      "required": false,
+      "description": "A JSON object of fields, each with an operator: in, not_in, like and not_like with lists of text, eq with true or false, lt, gt, lte and gte with a time.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "A hard upper limit of 300 a request.",
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 300
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "description": "Empty for the first page, then the cursor of the one before; not with offset.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "System Extensions",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "offset": {
+           "type": "integer",
+           "nullable": true
+          },
+          "limit": {
+           "type": "integer"
+          },
+          "total": {
+           "type": "integer",
+           "nullable": true
+          },
+          "cursor": {
+           "type": "string",
+           "nullable": true
+          },
+          "data": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+             "device_id": {
+              "type": "string"
+             },
+             "device__name": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__family": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__user_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__user_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__user_email": {
+              "type": "string",
+              "nullable": true
+             },
+             "blueprint_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "blueprint_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "asset_tag": {
+              "type": "string",
+              "nullable": true
+             },
+             "serial_number": {
+              "type": "string",
+              "nullable": true
+             },
+             "model_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "created_at": {
+              "type": "string",
+              "nullable": true,
+              "description": "When Prism first recorded it."
+             },
+             "updated_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_changed_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_collected_at": {
+              "type": "string",
+              "nullable": true,
+              "description": "When the device last reported it."
+             },
+             "path": {
+              "type": "string",
+              "nullable": true
+             },
+             "identifier": {
+              "type": "string",
+              "nullable": true
+             },
+             "state": {
+              "type": "string",
+              "nullable": true
+             },
+             "name": {
+              "type": "string",
+              "nullable": true
+             },
+             "short_version": {
+              "type": "string",
+              "nullable": true
+             },
+             "categories": {
+              "type": "string",
+              "nullable": true
+             },
+             "team_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "is_mdm_managed": {
+              "type": "boolean",
+              "nullable": true
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/prism/transparency_database": {
+   "get": {
+    "summary": "Transparency database, a record for each on each device, at most 300 a request.",
+    "parameters": [
+     {
+      "name": "device_families",
+      "in": "query",
+      "required": false,
+      "description": "Only these device families, separated by commas, such as Mac.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "filter",
+      "in": "query",
+      "required": false,
+      "description": "A JSON object of fields, each with an operator: in, not_in, like and not_like with lists of text, eq with true or false, lt, gt, lte and gte with a time.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "A hard upper limit of 300 a request.",
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 300
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "description": "Empty for the first page, then the cursor of the one before; not with offset.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Transparency database",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "offset": {
+           "type": "integer",
+           "nullable": true
+          },
+          "limit": {
+           "type": "integer"
+          },
+          "total": {
+           "type": "integer",
+           "nullable": true
+          },
+          "cursor": {
+           "type": "string",
+           "nullable": true
+          },
+          "data": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+             "device_id": {
+              "type": "string"
+             },
+             "device__name": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__family": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__user_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__user_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__user_email": {
+              "type": "string",
+              "nullable": true
+             },
+             "blueprint_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "blueprint_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "asset_tag": {
+              "type": "string",
+              "nullable": true
+             },
+             "serial_number": {
+              "type": "string",
+              "nullable": true
+             },
+             "model_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "created_at": {
+              "type": "string",
+              "nullable": true,
+              "description": "When Prism first recorded it."
+             },
+             "updated_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_changed_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_collected_at": {
+              "type": "string",
+              "nullable": true,
+              "description": "When the device last reported it."
+             },
+             "service": {
+              "type": "string",
+              "nullable": true,
+              "description": "Such as BluetoothAlways."
+             },
+             "application": {
+              "type": "string",
+              "nullable": true
+             },
+             "client_type": {
+              "type": "string",
+              "nullable": true,
+              "description": "Such as Bundle Identifier."
+             },
+             "status": {
+              "type": "string",
+              "nullable": true,
+              "description": "Such as Allowed."
+             },
+             "status_reason": {
+              "type": "string",
+              "nullable": true,
+              "description": "Such as User Consent."
+             },
+             "last_modified": {
+              "type": "string",
+              "nullable": true
+             },
+             "local_user": {
+              "type": "string",
+              "nullable": true
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/prism/local_users": {
+   "get": {
+    "summary": "Local users, a record for each on each device, at most 300 a request.",
+    "parameters": [
+     {
+      "name": "device_families",
+      "in": "query",
+      "required": false,
+      "description": "Only these device families, separated by commas, such as Mac.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "filter",
+      "in": "query",
+      "required": false,
+      "description": "A JSON object of fields, each with an operator: in, not_in, like and not_like with lists of text, eq with true or false, lt, gt, lte and gte with a time.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "A hard upper limit of 300 a request.",
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 300
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "description": "Empty for the first page, then the cursor of the one before; not with offset.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Local users",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "offset": {
+           "type": "integer",
+           "nullable": true
+          },
+          "limit": {
+           "type": "integer"
+          },
+          "total": {
+           "type": "integer",
+           "nullable": true
+          },
+          "cursor": {
+           "type": "string",
+           "nullable": true
+          },
+          "data": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+             "device_id": {
+              "type": "string"
+             },
+             "device__name": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__family": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__user_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__user_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__user_email": {
+              "type": "string",
+              "nullable": true
+             },
+             "blueprint_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "blueprint_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "asset_tag": {
+              "type": "string",
+              "nullable": true
+             },
+             "serial_number": {
+              "type": "string",
+              "nullable": true
+             },
+             "model_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "created_at": {
+              "type": "string",
+              "nullable": true,
+              "description": "When Prism first recorded it."
+             },
+             "updated_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_changed_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_collected_at": {
+              "type": "string",
+              "nullable": true,
+              "description": "When the device last reported it."
+             },
+             "uid": {
+              "type": "integer",
+              "nullable": true
+             },
+             "username": {
+              "type": "string",
+              "nullable": true
+             },
+             "full_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "type": {
+              "type": "string",
+              "nullable": true,
+              "description": "Such as Standard."
+             },
+             "hidden_user": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "home_directory": {
+              "type": "string",
+              "nullable": true
+             },
+             "shell": {
+              "type": "string",
+              "nullable": true
+             },
+             "logged_in": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "secure_token": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "filevault_user": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "user_created_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "failed_logins": {
+              "type": "integer",
+              "nullable": true
+             },
+             "password_last_set": {
+              "type": "string",
+              "nullable": true
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/prism/startup_settings": {
+   "get": {
+    "summary": "Startup settings, a record for each on each device, at most 300 a request.",
+    "parameters": [
+     {
+      "name": "device_families",
+      "in": "query",
+      "required": false,
+      "description": "Only these device families, separated by commas, such as Mac.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "filter",
+      "in": "query",
+      "required": false,
+      "description": "A JSON object of fields, each with an operator: in, not_in, like and not_like with lists of text, eq with true or false, lt, gt, lte and gte with a time.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "A hard upper limit of 300 a request.",
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 300
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "description": "Empty for the first page, then the cursor of the one before; not with offset.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Startup settings",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "offset": {
+           "type": "integer",
+           "nullable": true
+          },
+          "limit": {
+           "type": "integer"
+          },
+          "total": {
+           "type": "integer",
+           "nullable": true
+          },
+          "cursor": {
+           "type": "string",
+           "nullable": true
+          },
+          "data": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+             "device_id": {
+              "type": "string"
+             },
+             "device__name": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__family": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__user_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__user_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__user_email": {
+              "type": "string",
+              "nullable": true
+             },
+             "blueprint_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "blueprint_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "asset_tag": {
+              "type": "string",
+              "nullable": true
+             },
+             "serial_number": {
+              "type": "string",
+              "nullable": true
+             },
+             "model_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "created_at": {
+              "type": "string",
+              "nullable": true,
+              "description": "When Prism first recorded it."
+             },
+             "updated_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_changed_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_collected_at": {
+              "type": "string",
+              "nullable": true,
+              "description": "When the device last reported it."
+             },
+             "sip": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "ssv": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "external_boot_level": {
+              "type": "string",
+              "nullable": true
+             },
+             "secure_boot_level": {
+              "type": "string",
+              "nullable": true
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/prism/gatekeeper_and_xprotect": {
+   "get": {
+    "summary": "Gatekeeper and XProtect, a record for each on each device, at most 300 a request.",
+    "parameters": [
+     {
+      "name": "device_families",
+      "in": "query",
+      "required": false,
+      "description": "Only these device families, separated by commas, such as Mac.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "filter",
+      "in": "query",
+      "required": false,
+      "description": "A JSON object of fields, each with an operator: in, not_in, like and not_like with lists of text, eq with true or false, lt, gt, lte and gte with a time.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "A hard upper limit of 300 a request.",
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 300
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "description": "Empty for the first page, then the cursor of the one before; not with offset.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Gatekeeper and XProtect",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "offset": {
+           "type": "integer",
+           "nullable": true
+          },
+          "limit": {
+           "type": "integer"
+          },
+          "total": {
+           "type": "integer",
+           "nullable": true
+          },
+          "cursor": {
+           "type": "string",
+           "nullable": true
+          },
+          "data": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+             "device_id": {
+              "type": "string"
+             },
+             "device__name": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__family": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__user_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__user_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__user_email": {
+              "type": "string",
+              "nullable": true
+             },
+             "blueprint_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "blueprint_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "asset_tag": {
+              "type": "string",
+              "nullable": true
+             },
+             "serial_number": {
+              "type": "string",
+              "nullable": true
+             },
+             "model_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "created_at": {
+              "type": "string",
+              "nullable": true,
+              "description": "When Prism first recorded it."
+             },
+             "updated_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_changed_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_collected_at": {
+              "type": "string",
+              "nullable": true,
+              "description": "When the device last reported it."
+             },
+             "gatekeeper_status": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "trusted_developers": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "xprotect_version": {
+              "type": "string",
+              "nullable": true
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/prism/application_firewall": {
+   "get": {
+    "summary": "Application firewall, a record for each on each device, at most 300 a request.",
+    "parameters": [
+     {
+      "name": "device_families",
+      "in": "query",
+      "required": false,
+      "description": "Only these device families, separated by commas, such as Mac.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "filter",
+      "in": "query",
+      "required": false,
+      "description": "A JSON object of fields, each with an operator: in, not_in, like and not_like with lists of text, eq with true or false, lt, gt, lte and gte with a time.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "A hard upper limit of 300 a request.",
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 300
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "description": "Empty for the first page, then the cursor of the one before; not with offset.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Application firewall",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "offset": {
+           "type": "integer",
+           "nullable": true
+          },
+          "limit": {
+           "type": "integer"
+          },
+          "total": {
+           "type": "integer",
+           "nullable": true
+          },
+          "cursor": {
+           "type": "string",
+           "nullable": true
+          },
+          "data": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+             "device_id": {
+              "type": "string"
+             },
+             "device__name": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__family": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__user_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__user_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__user_email": {
+              "type": "string",
+              "nullable": true
+             },
+             "blueprint_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "blueprint_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "asset_tag": {
+              "type": "string",
+              "nullable": true
+             },
+             "serial_number": {
+              "type": "string",
+              "nullable": true
+             },
+             "model_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "created_at": {
+              "type": "string",
+              "nullable": true,
+              "description": "When Prism first recorded it."
+             },
+             "updated_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_changed_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_collected_at": {
+              "type": "string",
+              "nullable": true,
+              "description": "When the device last reported it."
+             },
+             "status": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "block_all_incoming": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "stealth_mode": {
+              "type": "boolean",
+              "nullable": true
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/threat-details": {
+   "get": {
+    "summary": "Files Iru EDR detected. Deprecated for /api/v2/threat/threat-details, whose answers the reference does not give.",
+    "parameters": [
+     {
+      "name": "classification",
+      "in": "query",
+      "required": false,
+      "description": "Only this classification.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "malware",
+        "pup"
+       ]
+      }
+     },
+     {
+      "name": "date_range",
+      "in": "query",
+      "required": false,
+      "description": "Only the last so many days.",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     {
+      "name": "device_id",
+      "in": "query",
+      "required": false,
+      "description": "Only this device.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "status",
+      "in": "query",
+      "required": false,
+      "description": "Only this status.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "quarantined",
+        "not_quarantined",
+        "released"
+       ]
+      }
+     },
+     {
+      "name": "sort_by",
+      "in": "query",
+      "required": false,
+      "description": "The order; a dash reverses it.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "threat_name",
+        "-threat_name",
+        "classification",
+        "-classification",
+        "device_name",
+        "-device_name",
+        "process_name",
+        "-process_name",
+        "process_owner",
+        "-process_owner",
+        "detection_date",
+        "-detection_date",
+        "status",
+        "-status"
+       ]
+      }
+     },
+     {
+      "name": "term",
+      "in": "query",
+      "required": false,
+      "description": "Matched in the device's name, the file's hash and its path.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "At most 1,000.",
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 1000
+      }
+     },
+     {
+      "name": "offset",
+      "in": "query",
+      "required": false,
+      "description": "The first record.",
+      "schema": {
+       "type": "integer",
+       "minimum": 0
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Threats",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "count": {
+           "type": "integer"
+          },
+          "next": {
+           "type": "string",
+           "nullable": true
+          },
+          "previous": {
+           "type": "string",
+           "nullable": true
+          },
+          "malware_count": {
+           "type": "integer"
+          },
+          "pup_count": {
+           "type": "integer"
+          },
+          "results": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+             "threat_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "classification": {
+              "type": "string",
+              "nullable": true
+             },
+             "status": {
+              "type": "string",
+              "nullable": true
+             },
+             "process_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "process_owner": {
+              "type": "string",
+              "nullable": true
+             },
+             "device_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "device_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "detection_date": {
+              "type": "string",
+              "nullable": true
+             },
+             "date_of_quarantine": {
+              "type": "string",
+              "nullable": true
+             },
+             "date_of_release": {
+              "type": "string",
+              "nullable": true
+             },
+             "released_by": {
+              "type": "string",
+              "nullable": true
+             },
+             "release_note": {
+              "type": "string",
+              "nullable": true
+             },
+             "file_path": {
+              "type": "string",
+              "nullable": true
+             },
+             "file_hash": {
+              "type": "string",
+              "nullable": true
+             },
+             "bundle_path": {
+              "type": "string",
+              "nullable": true
+             },
+             "device_serial_number": {
+              "type": "string",
+              "nullable": true
+             },
+             "blueprint_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "blueprint_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "library_item_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "library_item_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "pup_posture": {
+              "type": "string",
+              "nullable": true
+             },
+             "malware_posture": {
+              "type": "string",
+              "nullable": true
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/behavioral-detections": {
+   "get": {
+    "summary": "Behaviour Iru EDR detected. Deprecated for /api/v2/threat/behavioral-detections/events, whose answers the reference does not give.",
+    "parameters": [
+     {
+      "name": "classification",
+      "in": "query",
+      "required": false,
+      "description": "Only this classification, such as malicious.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "status",
+      "in": "query",
+      "required": false,
+      "description": "Only this status, such as blocked.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "date_range",
+      "in": "query",
+      "required": false,
+      "description": "Only the last so many days.",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     {
+      "name": "device_id",
+      "in": "query",
+      "required": false,
+      "description": "Only this device.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "term",
+      "in": "query",
+      "required": false,
+      "description": "Matched in the device's name, a file's hash and its path.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "sort_by",
+      "in": "query",
+      "required": false,
+      "description": "The order; a dash reverses it.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "threat_id",
+        "-threat_id",
+        "classification",
+        "-classification",
+        "device_name",
+        "-device_name",
+        "parent_process_name",
+        "-parent_process_name",
+        "target_process_name",
+        "-target_process_name",
+        "detection_date",
+        "-detection_date",
+        "status",
+        "-status"
+       ]
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "At most 1,000.",
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 1000
+      }
+     },
+     {
+      "name": "offset",
+      "in": "query",
+      "required": false,
+      "description": "The first record.",
+      "schema": {
+       "type": "integer",
+       "minimum": 0
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Behavioural detections",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "total_count": {
+           "type": "integer"
+          },
+          "next": {
+           "type": "string",
+           "nullable": true
+          },
+          "previous": {
+           "type": "string",
+           "nullable": true
+          },
+          "malicious_count": {
+           "type": "integer"
+          },
+          "suspicious_count": {
+           "type": "integer"
+          },
+          "results": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+             "id": {
+              "type": "string"
+             },
+             "threat_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "rule_version": {
+              "type": "integer",
+              "nullable": true
+             },
+             "description": {
+              "type": "string",
+              "nullable": true
+             },
+             "classification": {
+              "type": "string",
+              "nullable": true
+             },
+             "informational_tags": {
+              "type": "array",
+              "items": {
+               "type": "string"
+              }
+             },
+             "malware_family": {
+              "type": "array",
+              "items": {
+               "type": "string"
+              }
+             },
+             "detection_date": {
+              "type": "string",
+              "nullable": true
+             },
+             "threat_status": {
+              "type": "string",
+              "nullable": true
+             },
+             "device_info": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+               "id": {
+                "type": "string",
+                "nullable": true
+               },
+               "name": {
+                "type": "string",
+                "nullable": true
+               },
+               "serial_number": {
+                "type": "string",
+                "nullable": true
+               }
+              }
+             },
+             "parent_process": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+               "name": {
+                "type": "string",
+                "nullable": true
+               },
+               "command_line": {
+                "type": "string",
+                "nullable": true
+               },
+               "image_path": {
+                "type": "string",
+                "nullable": true
+               },
+               "pid": {
+                "type": "integer",
+                "nullable": true
+               },
+               "owner": {
+                "type": "string",
+                "nullable": true
+               },
+               "sha256": {
+                "type": "string",
+                "nullable": true
+               }
+              }
+             },
+             "target_process": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+               "name": {
+                "type": "string",
+                "nullable": true
+               },
+               "command_line": {
+                "type": "string",
+                "nullable": true
+               },
+               "image_path": {
+                "type": "string",
+                "nullable": true
+               },
+               "pid": {
+                "type": "integer",
+                "nullable": true
+               },
+               "owner": {
+                "type": "string",
+                "nullable": true
+               },
+               "sha256": {
+                "type": "string",
+                "nullable": true
+               }
+              }
+             },
+             "library_item": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+               "id": {
+                "type": "string",
+                "nullable": true
+               },
+               "name": {
+                "type": "string",
+                "nullable": true
+               },
+               "mal_posture_mode": {
+                "type": "string",
+                "nullable": true
+               }
+              }
+             },
+             "blueprint": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+               "id": {
+                "type": "string",
+                "nullable": true
+               },
+               "name": {
+                "type": "string",
+                "nullable": true
+               }
+              }
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/vulnerability-management/vulnerabilities": {
+   "get": {
+    "summary": "Vulnerabilities on the fleet, one for each CVE.",
+    "parameters": [
+     {
+      "name": "page",
+      "in": "query",
+      "required": false,
+      "description": "The page.",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     {
+      "name": "size",
+      "in": "query",
+      "required": false,
+      "description": "At most 50.",
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 50
+      }
+     },
+     {
+      "name": "sort_by",
+      "in": "query",
+      "required": false,
+      "description": "The order; a dash reverses it.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "age",
+        "-age",
+        "cve_id",
+        "-cve_id",
+        "cvss_score",
+        "-cvss_score",
+        "device_count",
+        "-device_count",
+        "known_exploit",
+        "-known_exploit",
+        "software",
+        "-software",
+        "severity",
+        "-severity",
+        "status",
+        "-status"
+       ]
+      }
+     },
+     {
+      "name": "filter",
+      "in": "query",
+      "required": false,
+      "description": "A JSON object of cve_id, software, severity, first_detection_date or status, each with an operator.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Vulnerabilities",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "total": {
+           "type": "integer"
+          },
+          "size": {
+           "type": "integer"
+          },
+          "page": {
+           "type": "integer"
+          },
+          "results": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+             "cve_id": {
+              "type": "string"
+             },
+             "severity": {
+              "type": "string",
+              "nullable": true
+             },
+             "cvss_score": {
+              "type": "number",
+              "nullable": true
+             },
+             "kev_score": {
+              "type": "number",
+              "nullable": true
+             },
+             "cve_link": {
+              "type": "string",
+              "nullable": true
+             },
+             "first_detection_date": {
+              "type": "string",
+              "nullable": true
+             },
+             "latest_detection_date": {
+              "type": "string",
+              "nullable": true
+             },
+             "device_count": {
+              "type": "integer",
+              "nullable": true
+             },
+             "software": {
+              "type": "array",
+              "items": {
+               "type": "string"
+              }
+             },
+             "status": {
+              "type": "string",
+              "nullable": true
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/vulnerability-management/vulnerabilities/{cve_id}/devices": {
+   "get": {
+    "summary": "The devices one CVE affects.",
+    "parameters": [
+     {
+      "name": "cve_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "page",
+      "in": "query",
+      "required": false,
+      "description": "The page.",
+      "schema": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     {
+      "name": "size",
+      "in": "query",
+      "required": false,
+      "description": "At most 50.",
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 50
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Affected devices",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "total": {
+           "type": "integer"
+          },
+          "page": {
+           "type": "integer"
+          },
+          "size": {
+           "type": "integer"
+          },
+          "results": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+             "device_id": {
+              "type": "string"
+             },
+             "name": {
+              "type": "string",
+              "nullable": true
+             },
+             "serial_number": {
+              "type": "string",
+              "nullable": true
+             },
+             "model": {
+              "type": "string",
+              "nullable": true
+             },
+             "os_version": {
+              "type": "string",
+              "nullable": true
+             },
+             "blueprint_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "blueprint_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "assigned_user": {
+              "type": "string",
+              "nullable": true
+             },
+             "no_of_installs": {
+              "type": "integer",
+              "nullable": true
+             },
+             "software_summary": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+               "name": {
+                "type": "string",
+                "nullable": true
+               },
+               "detection_date": {
+                "type": "string",
+                "nullable": true
+               },
+               "path": {
+                "type": "string",
+                "nullable": true
+               },
+               "version": {
+                "type": "string",
+                "nullable": true
+               }
+              }
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/devices/{device_id}/commands": {
+   "get": {
+    "summary": "The MDM commands sent to one Apple device. Status 1 is pending, 2 running, 3 completed, 4 failed, 5 Not Now.",
+    "parameters": [
+     {
+      "name": "device_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "At most 300.",
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 300
+      }
+     },
+     {
+      "name": "offset",
+      "in": "query",
+      "required": false,
+      "description": "The first record.",
+      "schema": {
+       "type": "integer",
+       "minimum": 0
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Commands",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "device_id": {
+           "type": "string"
+          },
+          "commands": {
+           "type": "object",
+           "additionalProperties": false,
+           "properties": {
+            "count": {
+             "type": "integer"
+            },
+            "next": {
+             "type": "string",
+             "nullable": true
+            },
+            "previous": {
+             "type": "string",
+             "nullable": true
+            },
+            "results": {
+             "type": "array",
+             "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+               "uuid": {
+                "type": "string"
+               },
+               "error_chain": {
+                "type": "array",
+                "items": {}
+               },
+               "command_type": {
+                "type": "string",
+                "nullable": true
+               },
+               "request_type": {
+                "type": "string",
+                "nullable": true
+               },
+               "status": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 5
+               },
+               "attempts": {
+                "type": "integer",
+                "nullable": true
+               },
+               "date_requested": {
+                "type": "string",
+                "nullable": true
+               },
+               "date_completed": {
+                "type": "string",
+                "nullable": true
+               },
+               "last_pushed": {
+                "type": "string",
+                "nullable": true
+               }
+              }
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/devices/{device_id}/action/lock": {
+   "post": {
+    "summary": "Locks a device; a Mac restarts to an unlock PIN, which the answer holds.",
+    "parameters": [
+     {
+      "name": "device_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Sent",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "PIN": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      }
+     }
+    },
+    "requestBody": {
+     "required": false,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+         "Message": {
+          "type": "string"
+         },
+         "PhoneNumber": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/devices/{device_id}/action/shutdown": {
+   "post": {
+    "summary": "Shuts down an iPhone, iPad or Mac.",
+    "parameters": [
+     {
+      "name": "device_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Sent",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/devices/{device_id}/action/enablelostmode": {
+   "post": {
+    "summary": "Turns on Lost Mode on an iPhone or iPad.",
+    "parameters": [
+     {
+      "name": "device_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Sent",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {}
+        }
+       }
+      }
+     }
+    },
+    "requestBody": {
+     "required": false,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+         "Message": {
+          "type": "string"
+         },
+         "PhoneNumber": {
+          "type": "string"
+         },
+         "Footnote": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/devices/{device_id}/action/disablelostmode": {
+   "post": {
+    "summary": "Turns off Lost Mode on an iPhone or iPad.",
+    "parameters": [
+     {
+      "name": "device_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Sent",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {}
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/devices/{device_id}/action/remotedesktop": {
+   "post": {
+    "summary": "Turns Remote Management on, for all users, or off on a Mac.",
+    "parameters": [
+     {
+      "name": "device_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Sent",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {}
+        }
+       }
+      }
+     }
+    },
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+         "EnableRemoteDesktop": {
+          "type": "boolean"
          }
         }
        }

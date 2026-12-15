@@ -4,19 +4,27 @@ guides: [setup]
 
 # Kandji
 
-The **Kandji** tool reads the Macs, iPhones, iPads and other devices that
-Kandji manages: their operating system versions, when they last checked in,
-FileVault, their Blueprints and owners, how each Blueprint's Library Items
-fare on them, who administers the tenant and what those admins changed.
-Agents use it for evidence that endpoints are managed, encrypted and
-patched, and that the device management system's own changes are tracked,
-as SOC 2 (CC6.1, CC6.3, CC6.8, CC7.1, CC8.1), ISO 27001 (A.5.9, A.8.1, A.8.9,
-A.8.15) and Cyber Essentials (secure configuration, security update
-management) ask. It only reads.
+Pion has three Kandji tools, each added with an API token of its own:
+
+- **Kandji Detection** looks for what should not be on your Macs: what starts
+  by itself, apps, system extensions, app permissions and local accounts
+  across the whole fleet, with what is odd, new or on one Mac only first, and
+  what Iru EDR and Vulnerability Management found if you have them. It only
+  reads.
+- **Kandji Audit** reads how devices and the tenant are set up: operating
+  system versions, FileVault, macOS's own protections, how each Blueprint's
+  Library Items fare, who administers the tenant and what they changed. Agents
+  use it for evidence that endpoints are managed, encrypted and patched, as
+  SOC 2 (CC6.1, CC6.3, CC6.8, CC7.1, CC8.1), ISO 27001 (A.5.9, A.8.1, A.8.9,
+  A.8.15) and Cyber Essentials (secure configuration, security update
+  management) ask. It only reads.
+- **Kandji Containment** locks or shuts down a device, puts an iPhone or iPad
+  in Lost Mode or takes it out, and turns a Mac's Remote Management off or on.
+  Every one of these waits for your approval.
 
 **Kandji is now Iru.** Kandji's device management is called **Iru Endpoint**,
 signed in to from [Iru's sign-in page](https://www.iru.com/login/). Its API,
-and so this tool, still answers at the Kandji address shown in Access.
+and so these tools, still answers at the Kandji address shown in Access.
 
 The quick steps are under **Setup Steps** in **Settings → Tools**. This guide
 explains them.
@@ -25,31 +33,34 @@ explains them.
 
 Pion reaches your tenant at its API address, such as
 `kestrel.api.kandji.io`, with an **API token** made under **Account Menu
-Button › Access › API tokens**. It keeps the token in this Mac's Keychain and
-sends it only to that address, as `Authorization: Bearer …`, with each read.
+Button › Access › API tokens**. It keeps each token in this Mac's Keychain and
+sends it only to that address.
 
 A token reaches only the API permissions ticked for it, so they are what
-limit Pion. Give Pion a token of its own with only these, in whichever
-section of the list they appear:
+limit Pion. Give each tool a token of its own with only its permissions, in
+whichever section of the list they appear:
 
-| Permission | Why |
-| --- | --- |
-| **Device list** | Needed. Lists devices with their platform, OS version, last check-in, MDM, Blueprint, owner, missing and Lost Mode state, and which Macs have FileVault on or off. |
-| **Device details** | One device's enrolment, FileVault and recovery key escrow, local accounts and installed profiles. |
-| **Device Library Items** | The status of each Library Item on one device. |
-| **Device Parameters** | The status of each Parameter on one Mac; only Macs have them. |
-| **List Blueprints** | The Blueprints and how many devices each has. |
-| **List Library Items** | The Library Items each Blueprint assigns. |
-| **Get Library Item Statuses** | How each Library Item fares on every device it is assigned to. |
-| **List audit events** | The tenant's audit log. |
-| **List tenant admins** | Who administers the tenant, and their names in the audit log. |
+| Permission | Why | Detection | Audit | Containment |
+| --- | --- | --- | --- | --- |
+| **Device list** | Needed. Finds devices, with their platform, OS version, last check-in, FileVault, Blueprint and owner. | Yes | Yes | Yes |
+| **Device details** | One device's enrolment, recovery key escrow, local accounts and profiles. | Yes | Yes | Yes |
+| **Device Library Items**, **Device Parameters** | The status of each on one device; only Macs have Parameters. | Yes | Yes | Yes |
+| **Launch Agents and Daemons** | What starts by itself on each Mac. | Yes | No | No |
+| **Applications**, **System Extensions** | The apps and system extensions on each Mac. | Yes | No | No |
+| **Transparency database**, **Local users** | App permissions and local accounts on each Mac. | Yes | Yes | No |
+| **Startup settings**, **Gatekeeper and XProtect**, **Application firewall** | Whether macOS's own protections are on. | No | Yes | No |
+| **Get Threat Details**, **Get Behavioral Detections** | What Iru EDR found. Skip them without it. | Yes | No | No |
+| **List Vulnerabilities**, **List Affected Devices** | What Iru Vulnerability Management found. Skip them without it. | Yes | Yes | No |
+| **List Blueprints**, **List Library Items**, **Get Library Item Statuses** | How each Blueprint's Library Items fare on its devices. | No | Yes | No |
+| **List audit events**, **List tenant admins** | The tenant's audit log, and who its admins are. | Yes | Yes | No |
+| **Get Device Commands** | Whether a device has carried out a command. | No | No | Yes |
+| **Lock Device**, **Shutdown**, **Enable Lost Mode**, **Disable Lost Mode**, **Remote Desktop** | The commands themselves. Leave out any you never want sent. | No | No | Yes |
 
-Leave every other permission clear: above all device actions such as lock,
-erase or Lost Mode, device secrets such as FileVault recovery keys and
-bypass codes, and anything that creates, updates or deletes. Pion reads
-whether a recovery key is escrowed, never the key. Kandji does not tell a
-token which permissions it holds, so check-access cannot warn about extra
-ones: check them yourself under the token's **Edit**.
+Leave every other permission clear: above all erasing a device, device secrets
+such as FileVault recovery keys and unlock PINs, and anything that creates,
+updates or deletes. Pion reads whether a recovery key is escrowed, never the
+key. Kandji does not tell a token which permissions it holds, so check-access
+cannot warn about extra ones: check them yourself under the token's **Edit**.
 
 **A token belongs to the admin who made it.** Deleting that admin deletes
 their tokens too, and Pion stops working; suspending them does not. Make
@@ -69,19 +80,23 @@ untick every permission instead.
    [Iru's guide](https://docs.iru.com/en/endpoint/api/iru-api-overview#generate-an-api-token)
    shows. Note **Your organization's API URL**, such as
    `kestrel.api.kandji.io`.
-2. **Make the token.** Choose **Add Token**, name it Pion read-only, leave
+2. **Make the token.** Choose **Add Token**, name it after the tool, such as
+   Pion Detection, leave
    **Enable MCP** off, and choose **Create**. Copy the token: it is shown
    only once.
 3. **Give it its permissions.** Choose **Next**, then **Configure**, tick
-   only the permissions above, and save.
+   only that tool's permissions above, and save.
 4. **Add the tool** with the token. For the subdomain, give the part of the
    API URL before `.api.`, `kestrel` in `kestrel.api.kandji.io`, and choose
    the API address it ends with: `api.kandji.io` in the United States,
    `api.eu.kandji.io` in the European Union, or `api.iru.com`.
 
-Then ask an agent to run **check-access**.
+Repeat for each tool you want, each with a new token, then ask an agent to run
+**check-access** on each.
 
 ## What agents can do
+
+With **Kandji Detection** and **Kandji Audit**:
 
 - `devices` counts every device, or those of one platform: how many have
   MDM enabled, how many Macs have FileVault off or have not reported it,
@@ -96,18 +111,56 @@ Then ask an agent to run **check-access**.
   its recovery key is escrowed, local accounts with administrators marked,
   installed profiles, and each Library Item and, on a Mac, each Parameter,
   failures first.
+- `app-permissions` lists which apps and programs may read every file, record
+  the screen, control the Mac, watch the keyboard, or use the camera or
+  microphone, and whether a person or your MDM allowed it.
+- `local-users` lists the accounts on your Macs, with administrators, hidden
+  accounts and those numbered like system accounts first. macOS's own accounts
+  are left out.
+- `vulnerabilities` lists the known vulnerabilities with the highest scores,
+  marks those known to be exploited, or names the devices one CVE affects.
+- `activity` reads the audit log for the last 7 days (up to 90): changes to
+  Blueprints, Library Items and API tokens, views of sensitive data such as
+  FileVault keys, and device enrolments and removals, with who did each.
+  Changes to admins are not in it.
+- `check-access` tries each permission once; see below.
+
+With **Kandji Detection** only:
+
+- `startup-items`, `apps` and `system-extensions` read every Mac, group what is
+  the same, and say how many Macs have it, which, and when Kandji first
+  recorded it. What looks odd comes first, such as a startup item named as
+  Apple's outside the system folders, one that downloads something as it
+  starts, an unsigned app, or an extension your MDM does not allow; then what
+  is on fewest Macs. Ask for the last few days to see only what is new, one
+  serial number for one Mac, or a name to see who else has something.
+- `threats` and `behavioral-detections` list what Iru EDR found, the file or
+  process, and whether it was stopped.
+
+With **Kandji Audit** only:
+
 - `compliance` counts, for each Library Item of every Blueprint or of the
   Blueprints named, how many devices pass, fail, are pending or are out of
   scope, and names the devices failing any, with what the last audit said.
   Devices still downloading, installing or applying an item count as
   pending.
+- `security-settings` names the Macs with System Integrity Protection, the
+  signed system volume, secure boot, Gatekeeper or the firewall off or not
+  reported.
 - `admins` lists who administers the tenant, with their role, whether they
   are active and when they were added, for an access review.
-- `activity` reads the audit log for the last 7 days (up to 90): changes to
-  Blueprints, Library Items and API tokens, views of sensitive data such as
-  FileVault keys, and device enrolments and removals, with who did each.
-  Changes to admins are not in it.
-- `check-access` tries each read once; see below.
+
+With **Kandji Containment**, each for one device by its whole serial number:
+
+| Command | What it does | How to undo it |
+| --- | --- | --- |
+| `lock-device` | Restarts a Mac to an unlock PIN. An iPhone or iPad locks to its own passcode. | Type the PIN at the Mac. An administrator reads it on the device's record in Kandji; Pion never shows it. |
+| `shut-down-device` | Shuts the device down. | Someone turns it on by hand. |
+| `enable-lost-mode`, `disable-lost-mode` | Locks an iPhone or iPad with a message, whoever knows its passcode, and ends that. | The other one. |
+| `disable-remote-desktop`, `enable-remote-desktop` | Turns a Mac's Remote Management off, or on for every user. | The other one. |
+
+`device` reads a device first, and `action-status` says whether it has carried
+out a command yet.
 
 A device Kandji does not list is unmanaged as far as it knows: compare the
 counts with your asset register.
@@ -116,7 +169,8 @@ counts with your asset register.
 
 Ask an agent to run **check-access**. It tries each permission once, on the
 first device, Blueprint and Library Item it finds, and says whether each
-works and, if not, what to change.
+works and, if not, what to change. Kandji Containment's commands are tried on a
+device that does not exist, so nothing is sent to yours.
 
 - **"did not accept the token"**: the token is wrong or revoked, or the admin
   who made it was deleted. Make a new one and enter it again. Kandji may
@@ -124,6 +178,10 @@ works and, if not, what to change.
   fail, tick the permission named for them.
 - **"tick … for it"**: the token lacks that permission. Open it under
   **Access › API tokens**, choose **Edit** and tick it.
+- **"the tenant does not have Iru's …"**: threats and behavioral detections need
+  Iru's Endpoint Detection and Response, and vulnerabilities its Vulnerability
+  Management, each bought separately. Without them, leave those permissions
+  out; everything else works.
 - **"could not reach Kandji"** or **"does not know this address"**: check
   the subdomain and API address against **Your organization's API URL**.
 - **"used its 10,000 API requests for this hour"**: every token of the
@@ -131,6 +189,21 @@ works and, if not, what to change.
 
 ## Caveats
 
+- **Kandji cannot isolate a device from the network through its API.** Do that
+  in Iru, under the device's actions. Pion does not erase devices or delete
+  accounts either, as both destroy evidence.
+- A command waits until the device next answers Kandji: a Mac that is off or
+  offline is not locked until it is back.
+- Locking or shutting down a device loses what is in its memory. Locking a Mac
+  with Apple silicon older than macOS 11.5 deactivates it instead.
+- Kandji lists what is installed, not what is running: it has no processes or
+  network connections, and does not say who signed a startup item.
+- What is on the Macs is as of each one's last report to Kandji. A Mac enrolled
+  lately has everything on it recorded as new.
+- What looks odd is a reason to look, not a finding: developers' tools often
+  start through scripts, and unsigned apps may be your own.
+- The fleet-wide reads stop after 6,000 records and say so: narrow them to a
+  Mac, a name or the last few days.
 - `devices` reads at most 3,000 devices. A larger fleet is counted from the
   first 3,000, and the result says so.
 - `compliance` reads at most 20 Blueprints, 50 Library Items and 1,200
@@ -152,6 +225,15 @@ works and, if not, what to change.
 
 These follow Iru's API reference, but were tested only against stand-ins:
 
+- the exact names of the permissions added for what is on the Macs, for Iru EDR
+  and Vulnerability Management, and for the commands;
+- that the date Kandji gives for a startup item, app or account is when it
+  first recorded it;
+- what a tenant without Iru EDR or Vulnerability Management answers;
+- that a command to a device that does not exist is refused differently with
+  and without its permission, which is how check-access tells;
+- that Iru keeps the addresses threats and behavioral detections are read from,
+  which it has marked for replacement;
 - the exact names of the **Device Parameters**, **List Library Items**,
   **Get Library Item Statuses**, **List audit events** and **List tenant
   admins** permissions in the token's permission list, which Iru's guides do

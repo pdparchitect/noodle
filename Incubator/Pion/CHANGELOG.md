@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Kandji Detection** finds what should not be on your Macs: startup items, apps, system extensions, app permissions and local accounts across the fleet, with what is odd, new or on few Macs first, plus what Iru EDR and Vulnerability Management found.
+- **Kandji Containment** locks or shuts down a device, turns Lost Mode on or off for an iPhone or iPad, and turns a Mac's Remote Management off or on. Each waits for your approval.
+- **Kandji Audit** also shows Macs with System Integrity Protection, secure boot, Gatekeeper or the firewall off, app permissions, local accounts and vulnerabilities.
+
+### Changed
+
+- The Kandji tool is now three, Detection, Audit and Containment, each with an API token of its own. Blueprint compliance and the list of admins are in Kandji Audit.
+
 ## [0.22.0] - 2026-12-14
 
 ### Added

@@ -28,8 +28,8 @@ final class ToolJobTests: XCTestCase {
         let detection: OperationAdapter, containment: OperationAdapter
         let detectionTools: Set<String>, containmentTools: Set<String>
         let detectionRequests: Int?, containmentRequests: Int?
-        /// The Detection tool the alert watch names.
-        var watched = "security-events"
+        /// The Detection tool the alert watch names, if it has a watch.
+        var watched: String? = "security-events"
         /// The service's own Audit tool, which then holds the reads only Audit is for, if it has one.
         var audit: OperationAdapter? = nil
         var auditTools: Set<String> = []
@@ -126,6 +126,14 @@ final class ToolJobTests: XCTestCase {
                 auditTools: ["people", "teams", "security-alerts", "check-access", "org-settings", "members-without-2fa", "app-installations", "webhooks",
                              "repo-security", "deploy-keys", "fine-grained-tokens", "actions-settings", "credential-authorizations", "repositories",
                              "workflow-runs", "workflow-run", "commit-checks"]),
+        Service(name: "Kandji", operations: Kandji.operations, detection: Kandji.adapter, containment: Kandji.containmentAdapter,
+                detectionTools: ["devices", "device", "startup-items", "apps", "system-extensions", "app-permissions", "local-users", "threats",
+                                 "behavioral-detections", "vulnerabilities", "activity", "check-access"],
+                containmentTools: ["device", "lock-device", "shut-down-device", "enable-lost-mode", "disable-lost-mode", "disable-remote-desktop",
+                                   "enable-remote-desktop", "action-status", "check-access"],
+                detectionRequests: nil, containmentRequests: 2, watched: nil, audit: Kandji.auditAdapter,
+                auditTools: ["devices", "device", "compliance", "security-settings", "app-permissions", "local-users", "vulnerabilities", "admins",
+                             "activity", "check-access"]),
     ]
 
     private let connection = try! ToolConnection(name: "Any", endpoint: URL(string: "https://api.example.com")!, tokenHeader: "x-api-key", adapter: "any")
@@ -172,7 +180,7 @@ final class ToolJobTests: XCTestCase {
     func testEachToolOffersTheOperationsOfItsJob() async throws {
         for service in Self.services {
             let detection = try await tools(service.detection), containment = try await tools(service.containment)
-            let credentials: Set<String> = ["SentinelOne", "Duo"].contains(service.name) ? [] : ["temporary-credentials"]
+            let credentials: Set<String> = ["SentinelOne", "Duo", "Kandji"].contains(service.name) ? [] : ["temporary-credentials"]
             XCTAssertEqual(Set(detection), service.detectionTools.union(credentials), "\(service.name) Detection")
             XCTAssertEqual(Set(containment), service.containmentTools.union(credentials), "\(service.name) Containment")
             XCTAssertEqual(detection.count, Set(detection).count, "\(service.name) Detection offers a name twice")
