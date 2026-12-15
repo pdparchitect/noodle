@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Changed
+
+- A tool that needs signing in again now says to reconnect it in Tools, without naming Settings, which only the Mac has as its path.
+
 ### Added
 
 - Noodle for Windows can add tools and sign in to them for the bots on this PC, from **More → Tools**, and a bot's profile card chooses which of them it uses.
