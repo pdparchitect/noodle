@@ -259,7 +259,7 @@ extension LocalRuntime: ConversationEditing {
     }
 }
 
-// MARK: Pinning and archiving
+// MARK: Pinning, archiving, export and import
 
 extension LocalRuntime {
     /// The conversations pinned here, in the order they were pinned.
@@ -277,6 +277,26 @@ extension LocalRuntime {
     func setArchived(_ archived: Bool, conversation: Foundation.UUID) throws {
         let id = bots.first { $0.conversationID == conversation }?.id ?? conversation
         try hub.setArchived(archived, id: id, for: owner)
+    }
+
+    /// The bots that can move to another machine: this PC's own, not archived.
+    var exportableBots: [LinkBot] { bots.filter { $0.owner == nil && $0.archivedAt == nil } }
+
+    /// The groups that can move with them: every bot in each can.
+    var exportableGroups: [LinkGroup] {
+        let ids = Set((try? hub.exportableGroups(of: owner.id))?.map(\.id) ?? [])
+        return groups.filter { ids.contains($0.id) }
+    }
+
+    /// Packs these bots and groups, with every bot in those groups, into one export in `folder` to move to another
+    /// machine, and archives them here, as the Mac does, so none runs in two places. Answers where the export went.
+    func export(bots: [Foundation.UUID], groups: [Foundation.UUID], into folder: URL) throws -> URL {
+        try hub.moveOut(bots: bots, groups: groups, into: folder)
+    }
+
+    /// Takes bots and groups exported on another machine here, each under its own ID, and starts the bots.
+    func importExport(from bundle: URL) throws -> NoodleExport.Contents {
+        try hub.adminImport(bundle, for: owner).contents
     }
 }
 

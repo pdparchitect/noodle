@@ -23,6 +23,8 @@ import WinUI
     private let find: (String) -> Subject?
     /// Called with a bot or group just made, to open its conversation.
     var opened: ((String) -> Void)?
+    /// Exports a bot or group of this PC, by its ID, to move it to another machine.
+    var export: ((Foundation.UUID) -> Void)?
 
     init(hubs: HubSource, root: UIElement, work: WorkViews, pickPicture: @escaping () async -> URL?) {
         self.hubs = hubs
@@ -137,12 +139,14 @@ import WinUI
             action("New Session") { [self] in await newSession(bot, on: chats) }
             if bot.phase == .ready { action("Organize") { [self] in await perform { try await chats.organize(bot) } } }
             if chats.suspendsBots { addSuspend(bot, on: chats, to: actions, closing: flyout) }
+            if let export { action("Export…") { export(bot.id) } }
             action("Delete Bot") { [self] in await delete(bot, on: chats) }
         case .group(let group):
             line("Members", chats.members(of: group).map { group.draft.leadID == $0.id ? "\($0.draft.name) (lead)" : $0.draft.name }
                 .joined(separator: ", "))
             if chats.mutesGroups { addNotifications(group, on: chats, to: card) }
             action("Edit…") { [self] in _ = await GroupEditor.run(group, on: chats, over: root) }
+            if let export { action("Export…") { export(group.id) } }
             action("Delete Group") { [self] in await delete(group, on: chats) }
         }
         if let work, hubs != nil {
