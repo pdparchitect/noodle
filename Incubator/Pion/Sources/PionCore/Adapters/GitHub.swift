@@ -534,20 +534,6 @@ extension GitHub {
         }
     }
 
-    /// Reads each feed on its own, so one the organisation has not turned on, or the person cannot read, leaves the
-    /// others; only when none answers does it fail.
-    static func eachFeed<Item>(_ feeds: [(AlertKind, () async throws -> [Item])]) async throws -> (items: [Item], failures: [String]) {
-        var items: [Item] = [], failures: [String] = [], first: Error?
-        for (kind, read) in feeds {
-            do { items += try await read() } catch {
-                first = first ?? error
-                failures.append("\(kind.title) could not be read: \(error.localizedDescription)")
-            }
-        }
-        if failures.count == feeds.count, let first { throw first }
-        return (items, failures)
-    }
-
     struct SecurityAlerts: ServiceOperation {
         struct Input: Decodable, Sendable { let kind: String?, since: String?, repository: String? }
         static let name = "security-alerts"
@@ -567,8 +553,8 @@ extension GitHub {
             let repository = try input.repository.map { try GitHub.repository($0, service) }
             // A repository's own alerts do not name it.
             let place = try repository.map { "\(try GitHub.org(service))/\($0)" }
-            let (found, failures) = try await GitHub.eachFeed(kinds.map { kind in
-                (kind, { try await GitHub.openAlerts(kind, repository: repository, on: service).map { (kind, $0) } })
+            let (found, failures) = try await ServiceAlert.eachFeed(kinds.map { kind in
+                (kind.title, { try await GitHub.openAlerts(kind, repository: repository, on: service).map { (kind, $0) } })
             })
             let alerts = found.compactMap { kind, alert -> (AlertKind, SecurityAlert, Date)? in
                 guard let time = ServiceAlert.time(alert.created_at), time >= since ?? .distantPast else { return nil }
@@ -594,12 +580,12 @@ extension GitHub {
     struct NewSecurityAlerts: ServiceTrigger {
         var tool: String { SecurityAlerts.name }
         func check(since: Date, on service: ServiceClient) async throws -> [ServiceAlert] {
-            let (found, _) = try await GitHub.eachFeed([
-                (AlertKind.secret, { try await GitHub.openAlerts(.secret, on: service) }),
-                (AlertKind.code, {
+            let (found, _) = try await ServiceAlert.eachFeed([
+                (AlertKind.secret.title, { try await GitHub.openAlerts(.secret, on: service) }),
+                (AlertKind.code.title, {
                     try await GitHub.openAlerts(.code, severity: "critical", on: service) + GitHub.openAlerts(.code, severity: "high", on: service)
                 }),
-                (AlertKind.dependency, { try await GitHub.openAlerts(.dependency, severity: "critical,high", on: service) }),
+                (AlertKind.dependency.title, { try await GitHub.openAlerts(.dependency, severity: "critical,high", on: service) }),
             ])
             var seen = Set<String>()
             return found.compactMap { alert -> ServiceAlert? in

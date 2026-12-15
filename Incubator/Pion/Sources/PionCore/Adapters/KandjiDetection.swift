@@ -58,6 +58,9 @@ extension Kandji {
         return value
     }
 
+    /// A time as Prism's filters take it, with a fraction of a second.
+    static func prismTime(_ date: Date) -> String { ISO8601DateFormatter().string(from: date).replacingOccurrences(of: "Z", with: ".000Z") }
+
     /// What narrows an inventory read.
     struct InventoryInput: Decodable, Sendable {
         let serialNumber: String?, name: String?, days: Int?, all: Bool?, limit: Int?
@@ -73,7 +76,7 @@ extension Kandji {
             }
             if let days {
                 guard (1...365).contains(days) else { throw ServiceError.input("Give days between 1 and 365.") }
-                filter[time] = ["gte": ServiceInput.daysAgo(Double(days)).replacingOccurrences(of: "Z", with: ".000Z")]
+                filter[time] = ["gte": Kandji.prismTime(Date().addingTimeInterval(-Double(days) * 86_400))]
             }
             return filter
         }
@@ -144,13 +147,15 @@ extension Kandji {
                                                                    toLookAt: odd, items: Array(items.prefix(limit))))
     }
 
+    static let hiddenFolder = "in a hidden folder"
+
     /// Where in `path` software that belongs on a Mac is seldom kept, said in words.
     static func oddPlaces(_ path: String) -> [String] {
         var odd: [String] = []
         if ["/tmp/", "/private/tmp/", "/var/tmp/", "/private/var/tmp/"].contains(where: path.contains) { odd.append("in a temporary folder") }
         if path.contains("/Users/Shared/") { odd.append("in /Users/Shared") }
         if path.contains("/Downloads/") { odd.append("in Downloads") }
-        if path.contains("/.") { odd.append("in a hidden folder") }
+        if path.contains("/.") { odd.append(hiddenFolder) }
         return odd
     }
 
@@ -160,6 +165,29 @@ extension Kandji {
         typealias Input = InventoryInput
         struct Item: Decodable {
             let path: String?, label: String?, program: String?, program_arguments: String?, run_at_load: Bool?, disabled: Bool?, is_disabled: Bool?
+
+            var name: String { Kandji.line(label ?? path ?? "?") }
+            private var command: String { [program, program_arguments].compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: " ") }
+            var does: String {
+                "\(Kandji.line(path ?? "?")), runs \(command.isEmpty ? "?" : Kandji.line(command))" + (disabled == true || is_disabled == true ? ", disabled" : "")
+            }
+
+            /// What is odd about it, for a person or agent to judge.
+            var concerns: [String] { strong + weak }
+            /// Whether it is odd enough to raise unasked: scripts and hidden folders alone are how developers' tools start.
+            var isSuspect: Bool { !strong.isEmpty || weak.count > 1 }
+
+            private var strong: [String] {
+                var found: [String] = []
+                if label?.hasPrefix("com.apple.") == true, path?.hasPrefix("/System/") != true { found.append("named as Apple's but outside /System") }
+                if ["http://", "https://", "base64", "curl "].contains(where: command.contains) { found.append("fetches or decodes something as it starts") }
+                return found + Kandji.oddPlaces(command).filter { $0 != Kandji.hiddenFolder }
+            }
+            private var weak: [String] {
+                let start = program?.isEmpty == false ? program! : program_arguments?.components(separatedBy: ", ").first ?? ""
+                let runner = start.split(separator: "/").last.map(String.init) ?? ""
+                return (StartupItems.interpreters.contains(runner) ? ["runs through \(runner)"] : []) + Kandji.oddPlaces(command).filter { $0 == Kandji.hiddenFolder }
+            }
         }
         static let name = "startup-items"
         static let jobs: Set<ToolJob> = [.detection]
@@ -170,18 +198,7 @@ extension Kandji {
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
             let read = try await Kandji.prism(service, "launch_agents_and_daemons", filter: input.filter(name: "label", time: "created_at"), as: Item.self)
-            return try Kandji.inventory(read, input, ("startup item", "startup items")) { item in
-                let path = item.path ?? "", command = [item.program, item.program_arguments].compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: " ")
-                let program = item.program?.isEmpty == false ? item.program! : item.program_arguments?.components(separatedBy: ", ").first ?? ""
-                var concerns: [String] = []
-                if item.label?.hasPrefix("com.apple.") == true, !path.hasPrefix("/System/") { concerns.append("named as Apple's but outside /System") }
-                let runner = program.split(separator: "/").last.map(String.init) ?? ""
-                if Self.interpreters.contains(runner) { concerns.append("runs through \(runner)") }
-                if ["http://", "https://", "base64", "curl "].contains(where: command.contains) { concerns.append("fetches or decodes something as it starts") }
-                concerns += Kandji.oddPlaces(command)
-                let off = item.disabled == true || item.is_disabled == true
-                return (Kandji.line(item.label ?? path), ", \(Kandji.line(path)), runs \(command.isEmpty ? "?" : Kandji.line(command))" + (off ? ", disabled" : ""), concerns)
-            }
+            return try Kandji.inventory(read, input, ("startup item", "startup items")) { ($0.name, ", " + $0.does, $0.concerns) }
         }
     }
 
@@ -333,6 +350,12 @@ extension Kandji {
         struct Threat: Codable {
             let threat_name: String?, classification: String?, status: String?, process_name: String?, process_owner: String?, device_name: String?
             let device_serial_number: String?, detection_date: String?, file_path: String?, file_hash: String?
+
+            /// The file, what put it there and its hash.
+            var found: String {
+                [file_path, process_name.map { "by \($0)" + (process_owner.map { " as \($0)" } ?? "") }, file_hash.map { "SHA-256 " + $0 }]
+                    .compactMap { $0.map { Kandji.line($0) } }.joined(separator: ", ")
+            }
         }
         static let name = "threats"
         static let jobs: Set<ToolJob> = [.detection]
@@ -348,10 +371,9 @@ extension Kandji {
             var text = "\(AccessCheck.count(total, "threat", "threats")) in the last \(AccessCheck.count(days, "day", "days")): \(page.malware_count ?? 0) malware, \(page.pup_count ?? 0) potentially unwanted; \(loose) not quarantined"
             text += threats.count < total ? " of the newest \(threats.count), listed here." : "."
             for threat in threats {
-                let parts = [threat.threat_name, threat.classification?.lowercased(), threat.status?.lowercased().replacingOccurrences(of: "_", with: " "), threat.file_path,
-                             threat.process_name.map { "by \($0)" + (threat.process_owner.map { " as \($0)" } ?? "") }, threat.file_hash.map { "SHA-256 " + $0 }]
+                let verdict = [threat.threat_name, threat.classification?.lowercased(), threat.status?.lowercased().replacingOccurrences(of: "_", with: " ")]
                 text += "\n- \(Kandji.moment(threat.detection_date)) \(Kandji.line(threat.device_name ?? "?")) (\(threat.device_serial_number ?? "?")): "
-                    + parts.compactMap { $0.map { Kandji.line($0) } }.joined(separator: ", ")
+                    + (verdict.compactMap { $0.map { Kandji.line($0) } } + [threat.found]).joined(separator: ", ")
             }
             return try ServiceResult(text: text, structured: Detections(days: days, total: total, detections: threats))
         }
@@ -364,6 +386,16 @@ extension Kandji {
         struct Detection: Codable {
             let id: String?, threat_id: String?, description: String?, classification: String?, malware_family: [String]?, detection_date: String?, threat_status: String?
             let device_info: Device?, parent_process: Process?, target_process: Process?
+
+            var rule: String {
+                let names = ([threat_id ?? "no rule"] + (malware_family ?? []).prefix(5)).joined(separator: ", ")
+                return "\(Kandji.line(description ?? "no description", limit: 200)) (\(Kandji.line(names)))"
+            }
+            /// What ran, from what, as whom and with which command line.
+            var processes: String {
+                Kandji.line([parent_process?.name, target_process?.name].compactMap { $0 }.joined(separator: " › "))
+                    + (target_process?.owner.map { " as \(Kandji.line($0))" } ?? "") + (target_process?.command_line.map { ": " + Kandji.line($0) } ?? "")
+            }
         }
         static let name = "behavioral-detections"
         static let jobs: Set<ToolJob> = [.detection]
@@ -379,11 +411,8 @@ extension Kandji {
             var text = "\(AccessCheck.count(total, "behavioral detection", "behavioral detections")) in the last \(AccessCheck.count(days, "day", "days")): \(page.malicious_count ?? 0) malicious, \(page.suspicious_count ?? 0) suspicious; \(loose) not blocked"
             text += found.count < total ? " of the newest \(found.count), listed here." : "."
             for detection in found {
-                let rule = ([detection.threat_id ?? "no rule"] + (detection.malware_family ?? []).prefix(5)).joined(separator: ", ")
-                let target = detection.target_process, chain = [detection.parent_process?.name, target?.name].compactMap { $0 }.joined(separator: " › ")
                 text += "\n- \(Kandji.moment(detection.detection_date)) \(Kandji.line(detection.device_info?.name ?? "?")) (\(detection.device_info?.serial_number ?? "?")): "
-                    + "\(detection.classification ?? "?"), \(detection.threat_status ?? "?"), \(Kandji.line(detection.description ?? "no description", limit: 200)) (\(Kandji.line(rule))); "
-                    + Kandji.line(chain) + (target?.owner.map { " as \(Kandji.line($0))" } ?? "") + (target?.command_line.map { ": " + Kandji.line($0) } ?? "")
+                    + "\(detection.classification ?? "?"), \(detection.threat_status ?? "?"), \(detection.rule); \(detection.processes)"
             }
             return try ServiceResult(text: text, structured: Detections(days: days, total: total, detections: found))
         }

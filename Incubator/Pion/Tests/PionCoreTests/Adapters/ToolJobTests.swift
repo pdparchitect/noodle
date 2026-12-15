@@ -28,8 +28,8 @@ final class ToolJobTests: XCTestCase {
         let detection: OperationAdapter, containment: OperationAdapter
         let detectionTools: Set<String>, containmentTools: Set<String>
         let detectionRequests: Int?, containmentRequests: Int?
-        /// The Detection tool the alert watch names, if it has a watch.
-        var watched: String? = "security-events"
+        /// The Detection tool the alert watch names.
+        var watched = "security-events"
         /// The service's own Audit tool, which then holds the reads only Audit is for, if it has one.
         var audit: OperationAdapter? = nil
         var auditTools: Set<String> = []
@@ -127,11 +127,11 @@ final class ToolJobTests: XCTestCase {
                              "repo-security", "deploy-keys", "fine-grained-tokens", "actions-settings", "credential-authorizations", "repositories",
                              "workflow-runs", "workflow-run", "commit-checks"]),
         Service(name: "Kandji", operations: Kandji.operations, detection: Kandji.adapter, containment: Kandji.containmentAdapter,
-                detectionTools: ["devices", "device", "startup-items", "apps", "system-extensions", "app-permissions", "local-users", "threats",
+                detectionTools: ["security-alerts", "devices", "device", "startup-items", "apps", "system-extensions", "app-permissions", "local-users", "threats",
                                  "behavioral-detections", "vulnerabilities", "activity", "check-access"],
                 containmentTools: ["device", "lock-device", "shut-down-device", "enable-lost-mode", "disable-lost-mode", "disable-remote-desktop",
                                    "enable-remote-desktop", "action-status", "check-access"],
-                detectionRequests: nil, containmentRequests: 2, watched: nil, audit: Kandji.auditAdapter,
+                detectionRequests: nil, containmentRequests: 2, watched: "security-alerts", audit: Kandji.auditAdapter,
                 auditTools: ["devices", "device", "compliance", "security-settings", "app-permissions", "local-users", "vulnerabilities", "admins",
                              "activity", "check-access"]),
     ]

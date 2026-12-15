@@ -15,17 +15,41 @@ extension Kandji {
         defaultInstructions: """
         Use Kandji Containment to contain one device Kandji, now called Iru Endpoint, manages. Read it first with device \
         and record it as evidence. Every command takes the device's whole serial number, never a name. lock-device \
-        restarts a Mac to a PIN, which only Kandji shows, on the device's record: nobody can use the Mac, and it runs \
-        nothing more, until someone types the PIN at it. An iPhone or iPad only locks to its own passcode, so for a lost \
-        or stolen one use enable-lost-mode, which disable-lost-mode ends. shut-down-device turns a device off until \
-        someone turns it on. Both lose what is in memory, so collect what the investigation needs first. \
-        disable-remote-desktop turns a Mac's Remote Management off, for a Mac controlled through it, and \
-        enable-remote-desktop turns it on again, for every user. Kandji cannot isolate a device from the network through \
-        its API: ask the champion to do that in Iru, under the device's actions, when it must stay on. Every command is \
-        held for the champion's approval: give the exact device, and in --approval-reason why, the expected effect and \
-        how to undo it, with the Investigation as --approval-conversation. A command is only sent: the device obeys when \
-        it next answers, so run action-status until it has. Run check-access when something is refused, and tell the \
-        champion exactly which permission it says to tick.
+        restarts a Mac to a PIN: nobody can use it, and it runs nothing more, until someone types the PIN at it. \
+        shut-down-device turns a device off until someone turns it on. For a lost or stolen iPhone or iPad use \
+        enable-lost-mode, which disable-lost-mode ends. disable-remote-desktop turns a Mac's Remote Management off, for a \
+        Mac controlled through it, and enable-remote-desktop turns it on again, for every user. Every command is held for \
+        the champion's approval: give the exact device, and in --approval-reason why, the expected effect and how to undo \
+        it, with the Investigation as --approval-conversation. A command is only sent: the device obeys when it next \
+        answers, so run action-status until it has. Run check-access when something is refused, and tell the champion \
+        exactly which permission it says to tick.
+
+        ## Isolating a Mac
+
+        Kandji's API cannot isolate a Mac from the network, so no tool here does. The champion does it in Iru, for a Mac \
+        with a detection and the Endpoint Detection and Response add-on. Ask for it rather than locking or shutting down \
+        when the Mac must stay on, so that what is in its memory survives and it can still be looked into. Give these steps:
+
+        1. In Iru, open Detections and select the detection.
+        2. Beside the Mac, choose … › Isolate device, then Partial Isolation, and confirm with Isolate Device.
+        3. To undo it, choose the release globe beside the Mac in the same place, then Restore Access.
+
+        - Partial Isolation cuts the Mac off the network but keeps Iru's own connection, so it can still be managed and \
+        Iru's Remote Shell still works. Ask for this one.
+        - Complete Isolation cuts that off too: nothing here reaches the Mac until it is released.
+        - Iru does not say whether isolation lasts through a restart, which lock-device causes, so do not count on both.
+        - No tool here shows whether a Mac is isolated: ask the champion to confirm it, and record that.
+        - Without the add-on or a detection, ask whoever is at the Mac to turn Wi-Fi off and unplug its network cable, \
+        leaving it on; if nobody is, lock it.
+
+        ## Caveats
+
+        - Locking or shutting down loses what is in memory: collect what the Investigation needs first.
+        - Only Kandji shows a locked Mac's PIN, on the device's record. Never ask for it in the conversation.
+        - A Mac with Apple silicon before macOS 11.5 is deactivated by a lock instead.
+        - An iPhone or iPad only locks to its own passcode, so locking does not stop whoever knows it; Lost Mode does.
+        - A Mac that is off or offline is not contained until it is back: say so, and never report a sent command as done.
+        - Erasing a device and deleting an account are left out, as they destroy evidence: the champion does those in Iru.
         """,
         iconName: "kandji", configuration: configuration(adapter: "kandji-containment"),
         setup: setup(named: "Pion Containment", permissions: containmentPermissions, only: "the reads that find a device and the commands Pion sends"))

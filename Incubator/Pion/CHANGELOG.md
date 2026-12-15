@@ -5,6 +5,8 @@
 ### Added
 
 - **Kandji Detection** finds what should not be on your Macs: startup items, apps, system extensions, app permissions and local accounts across the fleet, with what is odd, new or on few Macs first, plus what Iru EDR and Vulnerability Management found.
+- Kandji Detection wakes its agents for malware not quarantined, malicious behavior not blocked and odd startup items no Mac had before. Malware and malicious behavior wake them within minutes, and again when they reach another Mac; startup items come once for the whole fleet, at most once an hour.
+- The Kandji tools tell agents what Kandji cannot do, including how to ask you to isolate a Mac in Iru.
 - **Kandji Containment** locks or shuts down a device, turns Lost Mode on or off for an iPhone or iPad, and turns a Mac's Remote Management off or on. Each waits for your approval.
 - **Kandji Audit** also shows Macs with System Integrity Protection, secure boot, Gatekeeper or the firewall off, app permissions, local accounts and vulnerabilities.
 

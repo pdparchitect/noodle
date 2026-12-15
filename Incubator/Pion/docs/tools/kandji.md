@@ -9,8 +9,8 @@ Pion has three Kandji tools, each added with an API token of its own:
 - **Kandji Detection** looks for what should not be on your Macs: what starts
   by itself, apps, system extensions, app permissions and local accounts
   across the whole fleet, with what is odd, new or on one Mac only first, and
-  what Iru EDR and Vulnerability Management found if you have them. It only
-  reads.
+  what Iru EDR and Vulnerability Management found if you have them. It wakes
+  the agents it is assigned to when something needs looking at. It only reads.
 - **Kandji Audit** reads how devices and the tenant are set up: operating
   system versions, FileVault, macOS's own protections, how each Blueprint's
   Library Items fare, who administers the tenant and what they changed. Agents
@@ -127,6 +127,8 @@ With **Kandji Detection** and **Kandji Audit**:
 
 With **Kandji Detection** only:
 
+- `security-alerts` gives what needs looking at, which is also what wakes
+  agents; see below.
 - `startup-items`, `apps` and `system-extensions` read every Mac, group what is
   the same, and say how many Macs have it, which, and when Kandji first
   recorded it. What looks odd comes first, such as a startup item named as
@@ -162,6 +164,47 @@ With **Kandji Containment**, each for one device by its whole serial number:
 `device` reads a device first, and `action-status` says whether it has carried
 out a command yet.
 
+## What wakes agents
+
+Pion checks Kandji every five minutes while it is open and wakes the agents
+Kandji Detection is assigned to for:
+
+- malware Iru EDR found and did not quarantine;
+- malicious behavior it saw and did not block;
+- a new startup item that looks odd, such as one named as Apple's or one that
+  downloads something as it starts. This needs no EDR, and is as quick as your
+  Macs report to Kandji.
+
+Malware and malicious behavior never wait: agents are woken at the next check,
+and again when either reaches another Mac. The same one found again on the same
+Mac does not wake them until a day has passed without it.
+
+Startup items are kept quieter. The same one on many Macs is one alert, and they
+wake agents at most once an hour, with any that came meanwhile in the next. Agents
+are not woken for what was quarantined or blocked, potentially unwanted files,
+suspicions, startup items another Mac already had, or what a Mac came with in the
+day after it enrolled; all of that can still be read when asked for.
+
+Every agent the tool is assigned to is woken, so assign it to the one that should
+watch your Macs.
+
+## Isolating a Mac
+
+Kandji's API cannot isolate a Mac from the network, so agents ask you to do it.
+It needs Iru's Endpoint Detection and Response add-on and starts from a
+detection, as [Iru's guide](https://docs.iru.com/en/endpoint/endpoint-detection-response-edr/device-isolation)
+shows:
+
+1. In Iru, open **Detections** and select the detection.
+2. Beside the Mac, choose **… › Isolate device**, then **Partial Isolation**,
+   and confirm with **Isolate Device**.
+3. To undo it, choose the release globe beside the Mac, then **Restore Access**.
+
+Partial Isolation keeps Iru's own connection, so the Mac can still be managed.
+With Complete Isolation, releasing it is all you can do from afar.
+
+## Counting devices
+
 A device Kandji does not list is unmanaged as far as it knows: compare the
 counts with your asset register.
 
@@ -189,9 +232,7 @@ device that does not exist, so nothing is sent to yours.
 
 ## Caveats
 
-- **Kandji cannot isolate a device from the network through its API.** Do that
-  in Iru, under the device's actions. Pion does not erase devices or delete
-  accounts either, as both destroy evidence.
+- Pion does not erase devices or delete accounts, as both destroy evidence.
 - A command waits until the device next answers Kandji: a Mac that is off or
   offline is not locked until it is back.
 - Locking or shutting down a device loses what is in its memory. Locking a Mac
@@ -232,6 +273,7 @@ These follow Iru's API reference, but were tested only against stand-ins:
 - what a tenant without Iru EDR or Vulnerability Management answers;
 - that a command to a device that does not exist is refused differently with
   and without its permission, which is how check-access tells;
+- that a detection's time is in UTC, as Iru gives no time zone with it;
 - that Iru keeps the addresses threats and behavioral detections are read from,
   which it has marked for replacement;
 - the exact names of the **Device Parameters**, **List Library Items**,

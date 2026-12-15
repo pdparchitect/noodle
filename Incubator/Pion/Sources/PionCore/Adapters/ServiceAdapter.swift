@@ -117,6 +117,20 @@ extension ServiceAlert {
     static func time(_ value: String?) -> Date? {
         value.flatMap { ISO8601DateFormatter().date(from: $0.replacingOccurrences(of: #"\.\d+"#, with: "", options: .regularExpression)) }
     }
+
+    /// Reads each feed on its own, by its title, so one the account has not turned on, or may not read, leaves the
+    /// others; only when none answers does it fail.
+    static func eachFeed<Item>(_ feeds: [(title: String, read: () async throws -> [Item])]) async throws -> (items: [Item], failures: [String]) {
+        var items: [Item] = [], failures: [String] = [], first: Error?
+        for (title, read) in feeds {
+            do { items += try await read() } catch {
+                first = first ?? error
+                failures.append("\(title) could not be read: \(error.localizedDescription)")
+            }
+        }
+        if failures.count == feeds.count, let first { throw first }
+        return (items, failures)
+    }
 }
 
 /// What an adapter watches: its service's own feed of new and serious things, such as high alerts, read the same way

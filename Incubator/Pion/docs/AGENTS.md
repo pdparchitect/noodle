@@ -9,6 +9,10 @@ seen the code or the author's machine, conversation or work history.
 - `tools/` has one guide per service: why each tool asks for the access it does,
   the least access to set it up with, and its caveats. The quick steps stay in
   the app's Setup Steps; a guide explains them rather than repeating them.
+- Agents never see these guides, only the instructions each tool carries in its
+  skill. Every caveat an agent must know, such as what the service cannot do, what
+  a result leaves out or what a person has to do by hand, goes in the tool's
+  instructions too, in the same change.
 - Do not describe how the code works, and do not name or link source files,
   types or functions.
 - Do not narrate history: describe what is true now. Release history belongs in
