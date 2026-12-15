@@ -46,43 +46,13 @@ public struct ServerLogins: Sendable {
         return FileManager.default.fileExists(atPath: profiles.accountHome(login).appendingPathComponent(file).path)
     }
 
-    /// What a login's harness says of it: whether it works, whose it is and, where the harness says, how much of its
-    /// subscription is used. A failed probe leaves sign-in unknown until the harness can answer.
-    public struct Reading: Sendable {
-        public var signedIn: Bool?
-        public var account: String?
-        public var usage: SubscriptionUsage?
-    }
+    /// What a login's harness says of it, as every host reads it.
+    public typealias Reading = HarnessLoginReading
 
     @MainActor public func status(_ login: HarnessProfile) async -> Reading {
-        // No login to copy is no login, whatever files are left.
-        guard let copy = HarnessLoginInspection(provider: login.provider, loginHome: profiles.loginHome(login),
-                                               storageRoot: profiles.directory.deletingLastPathComponent()) else {
-            return Reading(signedIn: false)
-        }
-        defer { copy.discard() }
-        guard let program = configuration.harnesses[login.provider] else { return Reading() }
-        let environment = environment(login).merging(copy.environment) { _, copy in copy }
-        switch login.provider {
-        case .claudeCode:
-            // On a thread of its own: it waits for Claude Code to answer.
-            let read: Reading? = await withCheckedContinuation { answer in
-                Thread {
-                    let status = try? ClaudeAccountStatus.read(executable: URL(fileURLWithPath: program), environment: environment)
-                    answer.resume(returning: status.map { Reading(signedIn: $0.loggedIn, account: $0.email) })
-                }.start()
-            }
-            return read ?? Reading()
-        case .codex:
-            let setup = CodexSetupProvider(codexHome: copy.account, environment: environment)
-            var name: String?, usage: SubscriptionUsage?
-            setup.onAccount = { name = $0 }
-            setup.onUsage = { usage = $0 }
-            guard let status = try? await setup.status(for: HarnessInstallation(provider: .codex, executablePath: program)) else { return Reading() }
-            return Reading(signedIn: status == .authenticated, account: name, usage: usage)
-        default:
-            return Reading()
-        }
+        await HarnessLoginReading.read(login.provider, loginHome: profiles.loginHome(login),
+                                       storageRoot: profiles.directory.deletingLastPathComponent(),
+                                       program: configuration.harnesses[login.provider], environment: environment(login))
     }
 
     /// Every login in the file nobody has signed in to yet, each with how to.
@@ -106,9 +76,7 @@ public struct ServerLogins: Sendable {
     /// folder in place of a home.
     public func environment(_ login: HarnessProfile) -> [String: String] {
         #if os(Windows)
-        let home = profiles.loginHome(login), temporary = home.appendingPathComponent("tmp", isDirectory: true)
-        try? FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
-        return profiles.environment(login, over: RestrictedTokenSandbox.environment(home: home, temporary: temporary))
+        RestrictedTokenSandbox.environment(login: login, profiles: profiles)
         #else
         profiles.environment(login, over: ["HOME": profiles.loginHome(login).path, "PATH": Self.searchPath, "LANG": "C.UTF-8"])
         #endif

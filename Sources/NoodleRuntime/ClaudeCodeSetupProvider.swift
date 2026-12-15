@@ -2,11 +2,19 @@ import Foundation
 import NoodleCore
 
 public enum ClaudeCodeSetupProvider {
+    #if os(Windows)
+    public static let installationGuide = HarnessInstallationGuide(
+        command: "irm https://claude.ai/install.ps1 | iex",
+        instructions: "Anthropic’s official installer for Windows, run in PowerShell. Claude Code opens your browser when you sign in.",
+        documentationURL: URL(string: "https://code.claude.com/docs/en/quickstart")!
+    )
+    #else
     public static let installationGuide = HarnessInstallationGuide(
         command: "curl -fsSL https://claude.ai/install.sh | bash",
         instructions: "Run Anthropic’s official installer in Terminal, then return here and check the installation. Claude Code opens your browser when you sign in.",
         documentationURL: URL(string: "https://code.claude.com/docs/en/quickstart")!
     )
+    #endif
 }
 
 @MainActor

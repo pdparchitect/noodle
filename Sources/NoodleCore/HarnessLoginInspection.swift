@@ -60,3 +60,51 @@ public struct HarnessLoginInspection: Sendable {
 
     public func discard() { try? FileManager.default.removeItem(at: home) }
 }
+
+/// What a login's harness says of it, asked on a copy of the login: whether it works, whose it is and, where the
+/// harness says, how much of its subscription is used. A failed probe leaves sign-in unknown until the harness can
+/// answer; no login to copy is no login, whatever files are left.
+public struct HarnessLoginReading: Sendable {
+    public var signedIn: Bool?
+    public var account: String?
+    public var usage: SubscriptionUsage?
+
+    public init(signedIn: Bool? = nil, account: String? = nil, usage: SubscriptionUsage? = nil) {
+        self.signedIn = signedIn
+        self.account = account
+        self.usage = usage
+    }
+
+    /// `environment` is what the harness runs with on the login itself; `program` is the harness, if installed.
+    @MainActor public static func read(_ provider: HarnessProvider, loginHome: URL, storageRoot: URL, program: String?,
+                                       environment: [String: String]) async -> HarnessLoginReading {
+        guard let copy = HarnessLoginInspection(provider: provider, loginHome: loginHome, storageRoot: storageRoot) else {
+            return HarnessLoginReading(signedIn: false)
+        }
+        defer { copy.discard() }
+        guard let program else { return HarnessLoginReading() }
+        let environment = environment.merging(copy.environment) { _, copy in copy }
+        switch provider {
+        case .claudeCode:
+            // On a thread of its own: it waits for Claude Code to answer.
+            let read: HarnessLoginReading? = await withCheckedContinuation { answer in
+                Thread {
+                    let status = try? ClaudeAccountStatus.read(executable: URL(fileURLWithPath: program), environment: environment)
+                    answer.resume(returning: status.map { HarnessLoginReading(signedIn: $0.loggedIn, account: $0.email) })
+                }.start()
+            }
+            return read ?? HarnessLoginReading()
+        case .codex:
+            let setup = CodexSetupProvider(codexHome: copy.account, environment: environment)
+            var name: String?, usage: SubscriptionUsage?
+            setup.onAccount = { name = $0 }
+            setup.onUsage = { usage = $0 }
+            guard let status = try? await setup.status(for: HarnessInstallation(provider: .codex, executablePath: program)) else {
+                return HarnessLoginReading()
+            }
+            return HarnessLoginReading(signedIn: status == .authenticated, account: name, usage: usage)
+        default:
+            return HarnessLoginReading()
+        }
+    }
+}
