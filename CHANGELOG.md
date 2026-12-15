@@ -22,6 +22,7 @@ All notable changes to Noodle are documented here, following
 
 - After you approve a call or close its popover, pressing Return no longer reaches that popover. It could stop a message being sent and say “This approval was already decided.”, or approve a call you had closed without deciding.
 - When a Noodle Hub refuses this Mac's connection, Noodle now waits longer between tries instead of retrying every second.
+- Exporting a bot or group whose name has characters Windows doesn't allow in file names, such as a colon, works on Windows, and one with a slash in its name now exports on the Mac too. The export is named without them, so it can be moved to any machine.
 
 ## [0.108.0] - 2026-12-14
 
