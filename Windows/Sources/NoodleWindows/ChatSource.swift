@@ -109,10 +109,23 @@ struct ShownChat: Equatable {
     var background: String? = nil
     /// Whether it is the person's own bot, whose icon a picture can become.
     var isOwnBot: Bool = false
+    /// Why its bot, or bots of the group, don't answer for now, while one does not.
+    var pause: Pause? = nil
 
     struct Unreachable: Equatable {
         let title: String
         let advice: [String]
+    }
+
+    /// A bot paused, as the Mac's bar over a conversation says it: in a few words, why, and whether signing in to
+    /// its harness brings it back.
+    struct Pause: Equatable {
+        let summary: String
+        let detail: String?
+        /// Waits for a harness sign-in: offered Sign in… and Retry.
+        let needsSignIn: Bool
+        /// It stopped on a problem, rather than being suspended.
+        let isProblem: Bool
     }
 }
 
