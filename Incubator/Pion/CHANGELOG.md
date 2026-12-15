@@ -14,6 +14,10 @@
 
 - The Kandji tool is now three, Detection, Audit and Containment, each with an API token of its own. Blueprint compliance and the list of admins are in Kandji Audit.
 
+### Fixed
+
+- After you approve a call or close its popover, pressing Return no longer reaches that popover. It could stop a message being sent and say “This approval was already decided.”, or approve a call you had closed without deciding.
+
 ## [0.22.0] - 2026-12-14
 
 ### Added

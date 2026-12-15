@@ -18,7 +18,7 @@ import XCTest
                                      reason: "Reads every zone's TLS and WAF settings for the audit.", createdAt: Date())
         let agent = AgentRecord(displayName: "Daring Zinnia")
         let popover = ApprovalPopover(store: Host(), group: AgentApprovalGroup(agent: agent, approvals: [approval]), approval: approval,
-                                      all: [(agent: agent, approval: approval)]) {}
+                                      all: [(agent: agent, approval: approval)], isPresented: .constant(true))
         return NSHostingView(rootView: popover).fittingSize.height
     }
 

@@ -29,7 +29,7 @@ import XCTest
 
         let group = try XCTUnwrap(store.approvals.groups([lucky]).first)
         let all = calls.map { (agent: lucky, approval: $0) }
-        let popover = host(ApprovalPopover(store: store, group: group, approval: calls[0], all: all) {})
+        let popover = host(ApprovalPopover(store: store, group: group, approval: calls[0], all: all, isPresented: .constant(true)))
         _ = try await control("Approve", in: popover)
         _ = try await control("Decline", in: popover)
         _ = try await control("Decide several calls", in: popover)
@@ -37,7 +37,7 @@ import XCTest
         // A Hub's bot with one call waiting has nothing more to decide.
         store.approvals.canGrant = { _ in false }
         let one = AgentApprovalGroup(agent: lucky, approvals: [calls[0]])
-        let alone = host(ApprovalPopover(store: store, group: one, approval: calls[0], all: [(agent: lucky, approval: calls[0])]) {})
+        let alone = host(ApprovalPopover(store: store, group: one, approval: calls[0], all: [(agent: lucky, approval: calls[0])], isPresented: .constant(true)))
         _ = try await control("Approve", in: alone)
         XCTAssertFalse(hasControl("Decide several calls", in: alone))
     }

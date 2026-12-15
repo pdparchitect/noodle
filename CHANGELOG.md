@@ -20,6 +20,7 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- After you approve a call or close its popover, pressing Return no longer reaches that popover. It could stop a message being sent and say “This approval was already decided.”, or approve a call you had closed without deciding.
 - When a Noodle Hub refuses this Mac's connection, Noodle now waits longer between tries instead of retrying every second.
 
 ## [0.108.0] - 2026-12-14

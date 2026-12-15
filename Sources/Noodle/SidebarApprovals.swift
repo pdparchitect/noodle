@@ -99,7 +99,7 @@ private struct ApprovalRow: View {
             Button("Open Conversation") { store.openConversation(for: approval, of: agent.id) }
         }
         .popover(isPresented: $isPresented, arrowEdge: .trailing) {
-            ApprovalPopover(store: store, group: group, approval: approval, all: all) { isPresented = false }
+            ApprovalPopover(store: store, group: group, approval: approval, all: all, isPresented: $isPresented)
         }
     }
 }
@@ -177,7 +177,7 @@ struct ApprovalPopover: View {
     let approval: AgentApproval
     /// Every call that waits.
     let all: [(agent: AgentRecord, approval: AgentApproval)]
-    let dismiss: () -> Void
+    @Binding var isPresented: Bool
 
     private var agent: AgentRecord { group.agent }
 
@@ -233,21 +233,23 @@ struct ApprovalPopover: View {
             HStack {
                 Button("Open Conversation") {
                     store.openConversation(for: approval, of: agent.id)
-                    dismiss()
+                    isPresented = false
                 }
                 .buttonStyle(.accentLink)
                 .fixedSize()
                 Spacer()
-                ApprovalMoreMenu(desk: store.approvals, group: group, all: all, done: dismiss)
+                ApprovalMoreMenu(desk: store.approvals, group: group, all: all, done: { isPresented = false })
                 Button("Decline") {
                     store.approvals.decide(approval, of: agent, approve: false)
-                    dismiss()
+                    isPresented = false
                 }
                 Button("Approve") {
                     store.approvals.decide(approval, of: agent, approve: true)
-                    dismiss()
+                    isPresented = false
                 }
-                .keyboardShortcut(.defaultAction)
+                // Only while open: AppKit keeps a closed popover's window, whose default button would still take a Return
+                // meant for the message field and approve the call.
+                .keyboardShortcut(isPresented ? .defaultAction : nil)
             }
             .disabled(store.approvals.deciding.contains(approval.id))
         }
