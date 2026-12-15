@@ -6,6 +6,10 @@ import XCTest
 final class ToolCaveatTests: XCTestCase {
     func testEachToolsInstructionsSayWhatItCannotShow() throws {
         let said: [(tool: String, words: [String])] = [
+            ("Google Workspace Detection", ["180 days", "Alert Center"]),
+            ("Google Workspace Audit", ["only a super admin", "app passwords", "laptops", "Alert Center"]),
+            ("Google Cloud Detection", ["off by default", "20 IAM analyses"]),
+            ("Google Cloud Audit", ["Data Access", "20 IAM analyses", "90 days", "Premium", "never used"]),
             ("AWS Detection", ["objects read from S3", "identity-center-assignments too", "four hours"]),
             ("Microsoft Azure Detection", ["not its members", "Log Analytics workspace"]),
             ("Cloudflare Detection", ["sampled", "whole account"]),

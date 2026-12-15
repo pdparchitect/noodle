@@ -12,6 +12,8 @@
 - **Jamf Pro Detection** looks for what should not be on your Macs: apps, background services and local accounts across the fleet, with what is odd or on one Mac only first, and Macs with their protections off. It says when Jamf Pro is not set to collect something, so an empty list is not taken for nothing there.
 - Assets starts with **Key Assets**: those more than one investigation recorded, or that Threats uses. Choose **All Assets** for the rest. A search looks through them all.
 - Leave an investigation out of Assets, Threats or both with **Include In** in its context menu. Its case keeps everything, and the windows say how many are left out.
+- **Google Cloud Audit** reads how Google Cloud is set up: every role granted and to whom, roles nobody uses, when each service account key was last used, what is public and which policies are set. It signs in with an account of its own, as this takes wider access than Google Cloud Detection has.
+- **Google Workspace Audit** reads how Google Workspace is set up: its settings, admins, users, phones and domains. Sign in as a super admin to read the settings; every access it asks for is read-only. Settings now name the organisational unit each applies to, instead of its ID.
 - **Jamf Pro Containment** locks, restarts or shuts down a Mac, iPhone or iPad, turns Lost Mode on or off for an iPhone or iPad, and turns a Mac’s Remote Management off or on. Each waits for your approval.
 - The Kandji tools tell agents what Kandji cannot do, including how to ask you to isolate a Mac in Iru.
 - **Microsoft Sentinel** lists the open high-severity incidents its agents are woken for.
@@ -25,6 +27,8 @@
 
 ### Changed
 
+- Google Workspace’s settings, domains and list of every phone, and Google Cloud’s public resources, organisation policies and findings summary, are now in the new Audit tools. Add those to keep them. Google Workspace Detection no longer asks for the organisation’s settings.
+- The Google tools’ Setup Steps and guides now use two Google Cloud projects, one for the tools that read and one for the Containment tools, and say which accounts to make for all six. Accounts you already added keep working.
 - The Kandji tool is now three, Detection, Audit and Containment, each with an API token of its own. Blueprint compliance and the list of admins are in Kandji Audit.
 - The Jamf Pro tools are now **Jamf Pro Audit** and **Self-Hosted Jamf Pro Audit**, and also list the local accounts across your Macs. Accounts you already added keep working. Add Jamf Pro Detection with an API client of its own.
 

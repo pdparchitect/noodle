@@ -12,6 +12,15 @@ final class GoogleCloudTests: XCTestCase {
     private let project = try! GoogleCloud.preset.makeConnection(name: "Google Cloud — Prod", values: [
         "level": "projects", "id": "kestrel-prod", "clientID": "1234-abc.apps.googleusercontent.com"])
 
+    private var auditor: OperationAdapter { get throws { try XCTUnwrap(PionAdapters.all["google-cloud-audit"] as? OperationAdapter) } }
+    private var auditing: ToolConnection { get throws { try audit(["level": "organizations", "id": "123456789"]) } }
+    private var auditingProject: ToolConnection { get throws { try audit(["level": "projects", "id": "kestrel-prod"]) } }
+
+    private func audit(_ scope: [String: String]) throws -> ToolConnection {
+        let tool = try XCTUnwrap(PionCatalogue.entries.first { $0.name == "Google Cloud Audit" })
+        return try tool.makeConnection(name: "Google Cloud Audit", values: scope.merging(["clientID": "1234-abc.apps.googleusercontent.com"]) { $1 })
+    }
+
     private let assets = "/v1/organizations/123456789/assets"
     private let entries = "/v2/entries:list"
 
@@ -546,7 +555,7 @@ final class GoogleCloudTests: XCTestCase {
             (200, Self.listing([Self.policy("//run.googleapis.com/projects/kestrel-prod/locations/us-central1/services/api", type: run,
                                             #"{"role":"roles/run.invoker","members":["allAuthenticatedUsers"],"condition":{"title":"Office hours"}}"#)])),
         ]
-        let found = try await callTool(GoogleCloud.adapter, "public-resources", "{}", on: service, in: cloud)
+        let found = try await callTool(auditor, "public-resources", "{}", on: service, in: auditing)
         XCTAssertFalse(found.isError, found.text)
         XCTAssertEqual(queryItems(service.requests.first)["contentType"], "IAM_POLICY")
         XCTAssertEqual(queryItems(service.requests.last)["pageToken"], "p2")
@@ -560,15 +569,154 @@ final class GoogleCloudTests: XCTestCase {
         // More policies than one call reads: it says so, and stops at its budget.
         let huge = FakeService()
         huge.answers[assets] = (200, Self.listing([Self.policy("//storage.googleapis.com/b", type: bucket, #"{"role":"roles/storage.admin","members":["user:a@kestrel.example"]}"#)], next: "more"))
-        let capped = try await callTool(GoogleCloud.adapter, "public-resources", #"{"assetTypes":["storage.googleapis.com/Bucket"]}"#, on: huge, in: cloud)
+        let capped = try await callTool(auditor, "public-resources", #"{"assetTypes":["storage.googleapis.com/Bucket"]}"#, on: huge, in: auditing)
         XCTAssertEqual(huge.requests.count, GoogleCloud.policyPages)
         XCTAssertTrue(capped.text.contains("No IAM allow policy among the 10 read") && capped.text.contains("Not read: more IAM policies than the 10 one call reads"), capped.text)
         XCTAssertEqual(capped.structured?["more"] as? Bool, true)
 
         let scopeless = FakeService()
         scopeless.answers[assets] = (403, #"{"error":{"code":403,"message":"Request had insufficient authentication scopes.","status":"PERMISSION_DENIED"}}"#)
-        let refused = try await callTool(GoogleCloud.adapter, "public-resources", "{}", on: scopeless, in: cloud)
+        let refused = try await callTool(auditor, "public-resources", "{}", on: scopeless, in: auditing)
         XCTAssertTrue(refused.isError && refused.text.contains("lacks the scope https://www.googleapis.com/auth/cloudasset"), refused.text)
+    }
+
+    // MARK: Audit
+
+    /// Who holds what across the whole scope, from the policies themselves, so it costs none of the day's IAM analyses:
+    /// what an access review samples, with what matters most first.
+    func testAccessReviewListsEveryGrantWhatMattersFirstAndCountsWhoHoldsThem() async throws {
+        let service = FakeService()
+        let project = "cloudresourcemanager.googleapis.com/Project", bucket = "storage.googleapis.com/Bucket"
+        let policies = [
+            Self.policy("//cloudresourcemanager.googleapis.com/projects/1001", type: project,
+                        #"{"role":"roles/owner","members":["user:alice@kestrel.example","deleted:user:gone@kestrel.example?uid=42"]},{"role":"roles/viewer","members":["group:staff@kestrel.example","user:bob@elsewhere.example"],"condition":{"title":"Until June"}},{"role":"roles/compute.serviceAgent","members":["serviceAccount:service-1001@compute-system.iam.gserviceaccount.com"]}"#),
+            Self.policy("//storage.googleapis.com/site", type: bucket, #"{"role":"roles/storage.objectViewer","members":["allUsers","serviceAccount:ci@kestrel-prod.iam.gserviceaccount.com"]}"#),
+        ]
+        service.sequences[assets] = [(200, Self.listing([policies[0]], next: "p2")), (200, Self.listing([policies[1]])), (200, Self.listing([Self.project("kestrel-prod", number: 1001)]))]
+        let review = try await callTool(auditor, "access-review", "{}", on: service, in: auditing)
+        XCTAssertFalse(review.isError, review.text)
+        XCTAssertEqual(queryItems(service.requests.first)["contentType"], "IAM_POLICY")
+        XCTAssertFalse(service.requests.contains { $0.url?.path.contains("analyzeIamPolicy") == true }, "an access review spent one of the day's analyses")
+        let lines = review.text.split(separator: "\n").map(String.init)
+        XCTAssertTrue(lines[0].contains("7 grants of 4 roles to 7 members") && lines[0].contains("2 IAM policies"), review.text)
+        XCTAssertTrue(lines[1].contains("2 people (elsewhere.example 1, kestrel.example 1)") && lines[1].contains("1 group") && lines[1].contains("1 service account,")
+                      && lines[1].contains("1 of Google's own service agents") && lines[1].contains("1 deleted") && lines[1].contains("allUsers"), review.text)
+        // Public first, then roles that hand over a scope, then what was left behind by a deleted account.
+        XCTAssertTrue(lines[2].hasPrefix("⚠ allUsers: roles/storage.objectViewer on //storage.googleapis.com/site"), review.text)
+        XCTAssertTrue(lines[3].hasPrefix("⚠ deleted:user:gone@kestrel.example?uid=42: roles/owner on project kestrel-prod"), review.text)
+        XCTAssertTrue(lines[4].hasPrefix("⚠ user:alice@kestrel.example: roles/owner on project kestrel-prod"), review.text)
+        XCTAssertTrue(review.text.contains("user:bob@elsewhere.example: roles/viewer on project kestrel-prod only when Until June"), review.text)
+        XCTAssertFalse(review.text.contains("compute-system"), "Google's own agents crowd out people: \(review.text)")
+        XCTAssertEqual((review.structured?["grants"] as? [Any])?.count, 7, "the structured result leaves a grant out")
+        XCTAssertEqual(review.structured?["complete"] as? Bool, true)
+
+        service.sequences[assets] = [(200, Self.listing(policies)), (200, Self.listing([]))]
+        let owners = try await callTool(auditor, "access-review", #"{"role":"roles/owner","member":"ALICE"}"#, on: service, in: auditing)
+        XCTAssertEqual((owners.structured?["grants"] as? [[String: Any]])?.compactMap { $0["member"] as? String }, ["user:alice@kestrel.example"])
+        service.sequences[assets] = []
+        service.answers[assets] = (200, Self.listing(policies, next: "more"))
+        let cut = try await callTool(auditor, "access-review", "{}", on: service, in: auditing)
+        XCTAssertTrue(cut.text.contains("Not read: more IAM policies than"), cut.text)
+        XCTAssertEqual(cut.structured?["complete"] as? Bool, false)
+    }
+
+    /// When each key, or account, was last used, project by project: those never used first, with the days Google
+    /// looked at, and which projects could not be read, so an unused key is never claimed for one nobody looked at.
+    func testKeyUsageNamesKeysNeverOrLongUnusedAndTheProjectsItCouldNotRead() async throws {
+        let service = FakeService()
+        service.answers[assets] = (200, Self.listing([Self.project("kestrel-prod", number: 1001), Self.project("kestrel-dev", number: 1002), Self.project("old", number: 3, state: "DELETE_REQUESTED")]))
+        func usage(_ key: String, last: String?) -> String {
+            let name = "//iam.googleapis.com/projects/kestrel-prod/serviceAccounts/ci@kestrel-prod.iam.gserviceaccount.com/keys/\(key)"
+            return #"{"activityType":"serviceAccountKeyLastAuthentication","fullResourceName":"\#(name)","activity":{"serviceAccountKey":{"fullResourceName":"\#(name)","projectNumber":"1001"}\#(last.map { #","lastAuthenticatedTime":"\#($0)""# } ?? "")},"observationPeriod":{"startTime":"2025-01-10T07:00:00Z","endTime":"2026-12-10T07:00:00Z"}}"#
+        }
+        let yesterday = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-86_400))
+        func path(_ project: String, _ type: String = "serviceAccountKeyLastAuthentication") -> String { "/v1/projects/\(project)/locations/global/activityTypes/\(type)/activities:query" }
+        service.sequences[path("kestrel-prod")] = [(200, #"{"activities":[\#(usage("live", last: yesterday)),\#(usage("stale", last: "2026-01-05T07:00:00Z"))],"nextPageToken":"p2"}"#),
+                                                    (200, #"{"activities":[\#(usage("idle", last: nil))]}"#)]
+        service.answers[path("kestrel-dev")] = (403, Self.denied403)
+        let keys = try await callTool(auditor, "key-usage", "{}", on: service, in: auditing)
+        XCTAssertFalse(keys.isError, keys.text)
+        let lines = keys.text.split(separator: "\n").map(String.init)
+        XCTAssertTrue(lines[0].contains("3 service account keys in 1 project: 1 never used, 1 not used in the last 90 days, 1 used since"), keys.text)
+        XCTAssertTrue(lines[1].hasPrefix("⚠ key idle of ci@kestrel-prod.iam.gserviceaccount.com: never used between 2025-01-10 and 2026-12-10"), keys.text)
+        XCTAssertTrue(lines[2].hasPrefix("⚠ key stale of ci@kestrel-prod.iam.gserviceaccount.com: last used 2026-01-05"), keys.text)
+        XCTAssertTrue(keys.text.contains("Could not read") && keys.text.contains("projects/kestrel-dev") && keys.text.contains("Activity Analysis Viewer"), keys.text)
+        XCTAssertFalse(service.requests.contains { $0.url?.path == path("old") }, "a project pending deletion was read")
+        XCTAssertEqual(keys.structured?["complete"] as? Bool, false)
+        XCTAssertEqual((keys.structured?["activities"] as? [[String: Any]])?.first?["fullResourceName"] as? String,
+                       "//iam.googleapis.com/projects/kestrel-prod/serviceAccounts/ci@kestrel-prod.iam.gserviceaccount.com/keys/idle")
+
+        // Accounts instead of keys, in one project; one outside the scope is refused before Google is asked about it.
+        service.answers[path("kestrel-prod", "serviceAccountLastAuthentication")] = (200, #"{"activities":[{"fullResourceName":"//iam.googleapis.com/projects/kestrel-prod/serviceAccounts/ci@kestrel-prod.iam.gserviceaccount.com","activity":{"lastAuthenticatedTime":"\#(yesterday)"}}]}"#)
+        let accounts = try await callTool(auditor, "key-usage", #"{"of":"accounts","project":"kestrel-prod"}"#, on: service, in: auditing)
+        XCTAssertTrue(accounts.text.contains("1 service account in 1 project") && accounts.text.contains("ci@kestrel-prod.iam.gserviceaccount.com: last used"), accounts.text)
+        let outside = try await callTool(auditor, "key-usage", #"{"project":"someone-elses"}"#, on: service, in: auditing)
+        XCTAssertTrue(outside.isError && outside.text.contains("not under organizations/123456789"), outside.text)
+        XCTAssertFalse(service.requests.contains { $0.url?.path.contains("someone-elses") == true })
+
+        let off = FakeService()
+        off.answers[path("kestrel-prod")] = (403, #"{"error":{"code":403,"message":"Policy Analyzer API has not been used in project 604757830675 before or it is disabled.","status":"PERMISSION_DENIED"}}"#)
+        let disabled = try await callTool(auditor, "key-usage", "{}", on: off, in: auditingProject)
+        XCTAssertTrue(disabled.isError && disabled.text.contains("console.cloud.google.com/apis/library/policyanalyzer.googleapis.com"), disabled.text)
+    }
+
+    /// Roles Google's IAM Recommender finds nobody needs, on the organisation itself and everything under it, the most
+    /// pressing first, each with what Google would put in its place.
+    func testUnusedRolesListsWhatGoogleWouldRemoveOrReplaceAcrossTheScope() async throws {
+        let service = FakeService()
+        service.answers[assets] = (200, Self.listing([Self.folder(77), Self.project("kestrel-prod", number: 1001)]))
+        func path(_ resource: String) -> String { "/v1/\(resource)/locations/global/recommenders/google.iam.policy.Recommender/recommendations" }
+        func recommendation(_ subtype: String, priority: String, member: String, role: String, added: String = "", unused: Int) -> String {
+            #"{"name":"projects/1001/locations/global/recommenders/google.iam.policy.Recommender/recommendations/r-\#(unused)","description":"This role has not been used during the observation window.","lastRefreshTime":"2026-12-14T07:00:00Z","recommenderSubtype":"\#(subtype)","priority":"\#(priority)","stateInfo":{"state":"ACTIVE"},"primaryImpact":{"category":"SECURITY","securityProjection":{"details":{"revokedIamPermissionsCount":\#(unused)}}},"content":{"overview":{"resource":"//cloudresourcemanager.googleapis.com/projects/1001","member":"\#(member)","removedRole":"\#(role)"\#(added)}}}"#
+        }
+        service.answers[path("organizations/123456789")] = (200, "{}")
+        service.answers[path("folders/77")] = (200, "{}")
+        service.answers[path("projects/kestrel-prod")] = (200, #"{"recommendations":[\#(recommendation("REMOVE_ROLE", priority: "P4", member: "user:bob@kestrel.example", role: "roles/browser", unused: 6)),\#(recommendation("REPLACE_ROLE", priority: "P2", member: "user:alice@kestrel.example", role: "roles/editor", added: #","addedRoles":["roles/iam.serviceAccountUser","roles/storage.objectAdmin"]"#, unused: 2998))]}"#)
+        let unused = try await callTool(auditor, "unused-roles", "{}", on: service, in: auditing)
+        XCTAssertFalse(unused.isError, unused.text)
+        let lines = unused.text.split(separator: "\n").map(String.init)
+        XCTAssertTrue(lines[0].contains("2 roles") && lines[0].contains("1 to remove and 1 to replace"), unused.text)
+        XCTAssertTrue(lines[1].hasPrefix("P2 roles/editor of user:alice@kestrel.example on project kestrel-prod: 2998 permissions not used; replace it with roles/iam.serviceAccountUser and roles/storage.objectAdmin"), unused.text)
+        XCTAssertTrue(lines[2].hasPrefix("P4 roles/browser of user:bob@kestrel.example on project kestrel-prod: 6 permissions not used; remove it"), unused.text)
+        XCTAssertTrue(unused.text.contains("Premium") && unused.text.contains("organizations/123456789"), unused.text)
+        XCTAssertEqual(queryItems(service.requests.last)["filter"], "stateInfo.state = ACTIVE")
+        // Google's whole record is kept, not only what the text says.
+        XCTAssertEqual((unused.structured?["recommendations"] as? [[String: Any]])?.first?["lastRefreshTime"] as? String, "2026-12-14T07:00:00Z")
+
+        let refused = FakeService()
+        refused.answers[path("projects/kestrel-prod")] = (403, Self.denied403)
+        let denied = try await callTool(auditor, "unused-roles", "{}", on: refused, in: auditingProject)
+        XCTAssertTrue(denied.isError && denied.text.contains("IAM Recommender Viewer"), denied.text)
+    }
+
+    /// Audit's check tries what only it reads, leaves out the Data Access logs its account is not meant to read, says
+    /// who signed in, and warns when an account that should only view could change something, as its scope would let it.
+    func testAuditsCheckAccessTriesWhatOnlyItReadsAndWarnsOfAnAccountThatCanChangeThings() async throws {
+        func fake(_ held: String) -> FakeService {
+            let service = FakeService()
+            service.answers[entries] = (200, "{}")
+            service.answers[assets] = (200, Self.listing([Self.project("kestrel-prod", number: 1001)]))
+            for path in ["/v1/organizations/123456789:analyzeIamPolicy", "/v2/organizations/123456789/sources/-/findings", "/v2/organizations/123456789/sources",
+                         "/v1/organizations/123456789/locations/global/recommenders/google.iam.policy.Recommender/recommendations"] { service.answers[path] = (200, "{}") }
+            service.answers["/v1/projects/kestrel-prod/locations/global/activityTypes/serviceAccountKeyLastAuthentication/activities:query"] = (403, Self.denied403)
+            service.answers["/v1/userinfo"] = (200, #"{"email":"pion-audit@kestrel.example","email_verified":true}"#)
+            service.answers["/v3/organizations/123456789:testIamPermissions"] = (200, held)
+            return service
+        }
+        let service = fake(#"{"permissions":["resourcemanager.projects.setIamPolicy"]}"#)
+        let check = try await callTool(auditor, "check-access", "{}", on: service, in: auditing)
+        XCTAssertFalse(check.isError, check.text)
+        for said in ["Signed in as pion-audit@kestrel.example", "✓ Audit logs", "✓ Cloud Asset listing", "✓ IAM analysis", "✓ Unused roles",
+                     "✗ Key and account use: the account signed in may not do this on projects/kestrel-prod: grant it Activity Analysis Viewer",
+                     "⚠ The account signed in can do more than an audit takes: on organizations/123456789 it holds resourcemanager.projects.setIamPolicy"] {
+            XCTAssertTrue(check.text.contains(said), "\(said) missing from:\n\(check.text)")
+        }
+        XCTAssertFalse(check.text.contains("Data Access audit logs"), check.text)
+        for request in service.requests where request.httpMethod != "GET" {
+            XCTAssertTrue(request.url?.path == entries || request.url?.path.hasSuffix(":testIamPermissions") == true, request.url?.path ?? "?")
+        }
+        let viewer = try await callTool(auditor, "check-access", "{}", on: fake("{}"), in: auditing)
+        XCTAssertTrue(viewer.text.contains("✓ The account signed in holds none of the") && !viewer.text.contains("⚠"), viewer.text)
     }
 
     // MARK: Service account keys
@@ -646,7 +794,7 @@ final class GoogleCloudTests: XCTestCase {
         let org = #"{"name":"//cloudresourcemanager.googleapis.com/organizations/123456789","assetType":"cloudresourcemanager.googleapis.com/Organization","orgPolicy":[{"constraint":"constraints/iam.disableServiceAccountKeyCreation","booleanPolicy":{"enforced":true},"updateTime":"2025-01-01T00:00:00Z"},{"constraint":"constraints/iam.allowedPolicyMemberDomains","listPolicy":{"allValues":"ALLOW"},"updateTime":"2026-11-14T09:30:00Z"},{"constraint":"constraints/compute.disableSerialPortAccess","booleanPolicy":{"enforced":true}}]}"#
         let prod = #"{"name":"//cloudresourcemanager.googleapis.com/projects/1001","assetType":"cloudresourcemanager.googleapis.com/Project","orgPolicy":[{"constraint":"constraints/iam.disableServiceAccountKeyCreation","booleanPolicy":{},"updateTime":"2026-11-14T09:00:00Z"},{"constraint":"constraints/storage.publicAccessPrevention","restoreDefault":{}},{"constraint":"constraints/compute.vmExternalIpAccess","listPolicy":{"allowedValues":["projects/kestrel-prod/zones/us-central1-a/instances/bastion"]}},{"constraint":"constraints/compute.requireOsLogin","updateTime":"2026-11-14T08:00:00Z"}]}"#
         service.answers[assets] = (200, Self.listing([org, prod]))
-        let policies = try await callTool(GoogleCloud.adapter, "org-policies", "{}", on: service, in: cloud)
+        let policies = try await callTool(auditor, "org-policies", "{}", on: service, in: auditing)
         XCTAssertFalse(policies.isError, policies.text)
         XCTAssertEqual(queryItems(service.requests.first)["contentType"], "ORG_POLICY")
         XCTAssertTrue(policies.text.contains("6 set a security constraint, 2 leave one loosened, 1 reset one to Google's default, 1 set one in a form not read here."), policies.text)
@@ -668,7 +816,7 @@ final class GoogleCloudTests: XCTestCase {
         let judged = try XCTUnwrap(policies.structured?["policies"] as? [[String: Any]])
         XCTAssertEqual(judged.first { $0["constraint"] as? String == "compute.requireOsLogin" }?["loosened"] as? Bool, false)
 
-        let all = try await callTool(GoogleCloud.adapter, "org-policies", #"{"all":true}"#, on: service, in: cloud)
+        let all = try await callTool(auditor, "org-policies", #"{"all":true}"#, on: service, in: auditing)
         XCTAssertTrue(all.text.contains("· compute.disableSerialPortAccess on organizations/123456789: enforced"), all.text)
     }
 
@@ -743,7 +891,7 @@ final class GoogleCloudTests: XCTestCase {
             (200, #"{"groupByResults":[{"properties":{"category":"OPEN_FIREWALL","severity":"HIGH"},"count":"3"},{"properties":{"category":"PUBLIC_IP_ADDRESS","severity":"HIGH"},"count":"12"}],"nextPageToken":"g2"}"#),
             (200, #"{"groupByResults":[{"properties":{"category":"Persistence: IAM Anomalous Grant","severity":"CRITICAL"},"count":"1"}]}"#),
         ]
-        let summary = try await callTool(GoogleCloud.adapter, "scc-summary", #"{"severities":["CRITICAL","HIGH"]}"#, on: service, in: cloud)
+        let summary = try await callTool(auditor, "scc-summary", #"{"severities":["CRITICAL","HIGH"]}"#, on: service, in: auditing)
         XCTAssertFalse(summary.isError, summary.text)
         let body = try json(service.requests.first)
         XCTAssertEqual(body["groupBy"] as? String, "category,severity")
@@ -755,12 +903,12 @@ final class GoogleCloudTests: XCTestCase {
         XCTAssertEqual(lines[3], "1 — Persistence: IAM Anomalous Grant · CRITICAL")
         XCTAssertEqual(summary.structured?["total"] as? Int, 16)
 
-        _ = try await callTool(GoogleCloud.adapter, "scc-summary", #"{"groupBy":["project"],"includeMuted":true}"#, on: service, in: cloud)
+        _ = try await callTool(auditor, "scc-summary", #"{"groupBy":["project"],"includeMuted":true}"#, on: service, in: auditing)
         XCTAssertEqual(try json(service.requests.last)["groupBy"] as? String, "resource.project_display_name")
 
         let inactive = FakeService()
         inactive.answers[path] = (400, #"{"error":{"code":400,"message":"Security Command Center is not activated for organization 123456789.","status":"FAILED_PRECONDITION"}}"#)
-        let refused = try await callTool(GoogleCloud.adapter, "scc-summary", "{}", on: inactive, in: cloud)
+        let refused = try await callTool(auditor, "scc-summary", "{}", on: inactive, in: auditing)
         XCTAssertTrue(refused.isError && refused.text.contains("Security Command Center is not activated where this account looks"), refused.text)
     }
 

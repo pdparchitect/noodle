@@ -5,7 +5,8 @@ import NoodleToolConnections
 /// Google Cloud, as a defender reads it: who did what in the audit logs, what Security Command Center found, who has
 /// access to what, and where resources are. Each account is one organisation, folder or project, read as the person
 /// who signs in with Google, through an iOS OAuth client their organisation made for Pion's bundle ID, as Google
-/// Workspace is. It never signs in as a service account.
+/// Workspace is. It never signs in as a service account. Audit, in GoogleCloudAudit.swift, reads what Google gives only
+/// to a sign-in for all of Google Cloud, as an account of its own.
 public enum GoogleCloud {
     public static let preset = ToolDefinition(
         id: "371912f8-7145-4096-a763-2c3ce3af0e55", name: "Google Cloud Detection", summary: "Audit logs, Security Command Center findings, IAM access and resources, read-only.",
@@ -14,13 +15,12 @@ public enum GoogleCloud {
         Logs of the scope, its folders and its projects, and log views of a central logging bucket when named, by \
         principal, including what they did while impersonating a service account, method, resource, caller IP, \
         outcome, service, log and time, and shows what an IAM change granted or revoked and the request's key fields; \
-        scc-findings lists Security Command Center findings by severity and category, scc-finding reads one in full \
-        and scc-summary counts them by category, severity or project; iam-policies finds who has access to what, for a \
+        scc-findings lists Security Command Center findings by severity and category, and scc-finding reads one in full; \
+        iam-policies finds who has access to what, for a \
         member, including through groups, or for a resource; who-can-impersonate finds who can act as a service \
-        account, or which service accounts a member can act as; public-resources finds what allUsers or \
-        allAuthenticatedUsers can reach; sa-keys lists service account keys, flagging user-managed and new ones; \
-        asset-history compares IAM policies or resources of one type with how they were up to 35 days ago; \
-        org-policies lists organisation policies, flagging security constraints loosened; logging-coverage says where \
+        account, or which service accounts a member can act as; sa-keys lists service account keys, flagging user-managed \
+        and new ones; asset-history compares IAM policies or resources of one type with how they were up to 35 days ago; \
+        logging-coverage says where \
         Data Access audit logging is on; and find-resources lists resources by type, name, creation time and location, \
         keeping full resource properties in its structured result, including addresses, network interfaces and service \
         endpoints where Cloud Asset supplies them. For inventory, set pageSize to at most 100 and continue with \
@@ -35,29 +35,12 @@ public enum GoogleCloud {
         identity pools and providers made or changed, security organisation policies loosened or reset, firewall rules \
         opening to 0.0.0.0/0 or ::/0, project-wide metadata or a VM's SSH keys or OS Login changed, projects deleted, \
         buckets and datasets made public, a service account made and then granted a role, VMs made with GPUs or twenty \
-        by one account, and encryption key versions destroyed or disabled. It does not read Data Access logs, which are \
-        off by default, so it never wakes for tokens minted for a service account, secrets read or data copied: search \
-        those with audit-logs. A note may name a feed the watch could not read, such as Security Command Center not \
+        by one account, and encryption key versions destroyed or disabled. A note may name a feed the watch could not \
+        read, such as Security Command Center not \
         activated or a sign-in expired, or read only in part; security-events says which and why, so tell the champion \
         what to change and treat that feed's silence as unknown. \
         When a tool is refused or something you need seems missing, run check-access and tell the champion exactly \
-        what it says to change. Silence is not proof: every result says what it searched, what it did not and why, \
-        such as a project pending deletion or more projects than one search reaches, what it could not read and what \
-        it read only in part, and when more matched than it kept; report those gaps with what you found. Data Access \
-        audit logs, which record reads of data such as a bucket's objects, are off by default for every service but \
-        BigQuery, and reading them needs Private Logs Viewer, so no data reads found means unknown unless \
-        logging-coverage or the champion confirms Data Access logging is on for that service. Logs stay 30 days in the \
-        _Default bucket, which holds Data Access logs, and 400 days in _Required, which holds Admin Activity and \
-        System Event logs; an organisation may route copies to a log bucket of its own, which audit-logs searches \
-        when you name its view in logViews. An audit entry's principal, service account key and delegation chain name \
-        the credential used, not who held it: a stolen token or key acts as its owner, so say what the log shows and \
-        what it does not prove. Findings exist only for what Security Command Center's tier detects: threat findings \
-        need Premium or Enterprise. Muted findings are left out unless asked for. IAM answers cover allow policies \
-        only, not deny policies; access through groups needs the signer to read Workspace groups and custom roles \
-        need Role Viewer, and the answer says when either is missing. Google allows an organisation without Security \
-        Command Center Premium or Enterprise 20 IAM analyses a day, shared by iam-policies, who-can-impersonate and \
-        check-access, so ask them narrowly. Cloud Asset's IAM data, such as keys, can lag up to 7 days, so check \
-        recent changes in the audit logs. Recipes: a key made and used: audit-logs method CreateServiceAccountKey \
+        what it says to change. Recipes: a key made and used: audit-logs method CreateServiceAccountKey \
         shows the key's name in its response, then audit-logs principal set to the service account shows each entry \
         made with that key, and sa-keys what keys exist; impersonation: who-can-impersonate on the account, \
         audit-logs principal set to the person, and service iamcredentials.googleapis.com with logType data_access \
@@ -66,15 +49,40 @@ public enum GoogleCloud {
         service cloudkms.googleapis.com, method DestroyCryptoKeyVersion, or Decrypt with logType data_access; a \
         firewall opened: method compute.firewalls, whose request shows sourceRanges and ports; a bucket made public: \
         method setIamPermissions with service storage.googleapis.com, whose change shows allUsers, then \
-        public-resources and asset-history for the bucket type; workloads deployed: service run.googleapis.com, \
+        asset-history for the bucket type, and iam-policies with the bucket as resource for who reaches it now; workloads \
+        deployed: service run.googleapis.com, \
         cloudfunctions.googleapis.com or container.googleapis.com, and k8s.io with method pods.exec or \
         clusterrolebindings inside clusters; cryptomining: find-resources compute.googleapis.com/Instance with \
         createdSince and location, then audit-logs method compute.instances.insert, and scc-findings category \
         Execution: Cryptocurrency Mining Hash Match; logging tampered with: method ConfigServiceV2 for sinks, \
         exclusions and buckets, SetIamPolicy whose change turns audit logging off, and logging-coverage; policies \
-        loosened: org-policies, and audit-logs method SetOrgPolicy or OrgPolicy.UpdatePolicy. Record each finding as \
-        evidence, citing the scope, the time window and each entry's insertId. These investigation operations only read: recommend \
-        removing access or changing a resource to the champion.
+        loosened: audit-logs method SetOrgPolicy or OrgPolicy.UpdatePolicy. Record each finding as \
+        evidence, citing the scope, the time window and each entry's insertId.
+
+        ## Caveats
+
+        - Silence is not proof: every result says what it searched, what it did not and why, such as a project pending \
+        deletion or more projects than one search reaches, what it could not read and what it read only in part, and when \
+        more matched than it kept. Report those gaps with what you found.
+        - Data Access audit logs, which record reads of data such as a bucket's objects, are off by default for every service \
+        but BigQuery, and reading them needs Private Logs Viewer: no data reads found means unknown unless logging-coverage \
+        or the champion confirms Data Access logging is on for that service.
+        - The alert watch does not read Data Access logs, so it never wakes for tokens minted for a service account, secrets \
+        read or data copied: search those with audit-logs.
+        - Logs stay 30 days in the _Default bucket, which holds Data Access logs, and 400 days in _Required, which holds \
+        Admin Activity and System Event logs; an organisation may route copies to a log bucket of its own, which audit-logs \
+        searches when you name its view in logViews.
+        - An audit entry's principal, service account key and delegation chain name the credential used, not who held it: a \
+        stolen token or key acts as its owner, so say what the log shows and what it does not prove.
+        - Findings exist only for what Security Command Center's tier detects: threat findings need Premium or Enterprise. \
+        Muted findings are left out unless asked for.
+        - IAM answers cover allow policies only, not deny policies; access through groups needs the signer to read Workspace \
+        groups and custom roles need Role Viewer, and the answer says when either is missing.
+        - Google allows an organisation without Security Command Center Premium or Enterprise 20 IAM analyses a day, shared by \
+        iam-policies, who-can-impersonate and check-access, and with Google Cloud Audit: ask them narrowly.
+        - Cloud Asset's IAM data, such as keys, can lag up to 7 days, so check recent changes in the audit logs.
+        - Everything public, organisation policies, every grant, and when keys were last used are in Google Cloud Audit.
+        - These investigation operations only read: recommend removing access or changing a resource to the champion.
         """,
         iconName: "google-cloud",
         configuration: .connection(.init(endpointTemplate: "https://googleapis.com",
@@ -97,25 +105,31 @@ public enum GoogleCloud {
     static let findingsScope = "https://www.googleapis.com/auth/securitycenter"
 
     static let setup = [
-        "In the [Google Cloud console](https://console.cloud.google.com), pick or create a project in your organisation and enable the [Cloud Logging API](https://console.cloud.google.com/apis/library/logging.googleapis.com), the [Security Command Center API](https://console.cloud.google.com/apis/library/securitycenter.googleapis.com) and the [Cloud Asset API](https://console.cloud.google.com/apis/library/cloudasset.googleapis.com) in it. Pion's requests count against this project.",
-        "Set up [Google Auth Platform](https://console.cloud.google.com/auth/overview) with the audience **Internal**, and under [Data Access](https://console.cloud.google.com/auth/scopes) add the scopes `https://www.googleapis.com/auth/logging.read`, `https://www.googleapis.com/auth/cloudasset` and `https://www.googleapis.com/auth/securitycenter`. Data Access offers an API's scopes only once that API is enabled in the project. The same client can serve both Google Workspace tools too.",
-        "Under [Clients](https://console.cloud.google.com/auth/clients), choose **Create client** of the type **iOS** with the bundle ID `com.pdparchitect.pion` (`com.pdparchitect.pion.local` for Pion Dev), and copy its **Client ID** here.",
-        "Whoever signs in acts with their own access, so sign in with an account kept for Pion that holds only viewer roles. In [IAM](https://console.cloud.google.com/iam-admin/iam), on the organisation, folder or project to investigate, it needs **Logs Viewer** and **Private Logs Viewer** for the audit logs, Data Access logs included, **Security Center Findings Viewer** for findings, **Cloud Asset Viewer** for access, resources, keys, organisation policies and audit configuration, and **Role Viewer** so access through custom roles is analysed. If your organisation routes audit logs to a log bucket of its own, give it **Logs View Accessor** on that bucket's project too, or on the view alone with an IAM condition, so audit-logs can search the view named in logViews. For access through groups, give it **Groups Reader** in the [Admin console](https://admin.google.com/ac/roles) too. Neither Cloud Asset nor Security Command Center offers a read-only scope, so these viewer roles are what keep Pion's sign-in to reading: it could do whatever the account can there. Never sign in with an account that can change anything, such as an Owner, Editor, Security Center Admin, Findings Editor, Findings Mute Setter or Cloud Asset Owner. check-access warns when it can change findings.",
+        GoogleProject.read("the [Cloud Logging API](https://console.cloud.google.com/apis/library/logging.googleapis.com), the [Security Command Center API](https://console.cloud.google.com/apis/library/securitycenter.googleapis.com) and the [Cloud Asset API](https://console.cloud.google.com/apis/library/cloudasset.googleapis.com)") + " Pion's requests count against it.",
+        GoogleProject.consent([logsScope, assetsScope, findingsScope]),
+        GoogleProject.client,
+        sessionControl,
+        "Whoever signs in acts with their own access, so sign in with an account kept for Pion that holds only viewer roles; the one Google Workspace Detection signs in as will do. In [IAM](https://console.cloud.google.com/iam-admin/iam), on the organisation, folder or project to investigate, it needs **Logs Viewer** and **Private Logs Viewer** for the audit logs, Data Access logs included, **Security Center Findings Viewer** for findings, **Cloud Asset Viewer** for access, resources, keys and audit configuration, and **Role Viewer** so access through custom roles is analysed. If your organisation routes audit logs to a log bucket of its own, give it **Logs View Accessor** on that bucket's project too, or on the view alone with an IAM condition, so audit-logs can search the view named in logViews. For access through groups, give it **Groups Reader** in the [Admin console](https://admin.google.com/ac/roles) too. Neither Cloud Asset nor Security Command Center offers a read-only scope, so these viewer roles are what keep Pion's sign-in to reading: never sign in with an account that can change anything, such as an Owner, Editor, Security Center Admin, Findings Editor, Findings Mute Setter or Cloud Asset Owner. check-access warns when it can change findings.",
         "Turn on Data Access audit logs, at least Data Read, for the services that hold sensitive data, such as Cloud Storage, in [Audit Logs](https://console.cloud.google.com/iam-admin/audit): they are off by default for every service but BigQuery, and without them nobody's reads are recorded. Findings need [Security Command Center](https://console.cloud.google.com/security/command-center) activated: Standard and Enterprise only for a whole organisation, Premium for an organisation or a project, and only Premium and Enterprise detect threats.",
         "Set Scope and its ID to where they have that access: the organisation's or folder's number, or the project's ID. Then choose **Add & Connect**, sign in, and ask an agent to run check-access.",
     ]
 
-    /// Every operation of both tools, each naming the jobs it serves; each tool offers those of its own job.
+    /// Google Cloud session control ends every sign-in that asks for Google Cloud's scopes after 1 to 24 hours, unless the
+    /// app is trusted and trusted apps are exempt.
+    static let sessionControl = "If your organisation makes people sign in to Google Cloud again after some hours, mark that client **Trusted** in the Admin console's [API controls](https://admin.google.com/ac/owl) and tick **Exempt Trusted apps** under Security › Access and data control › Google Cloud session control, or this tool must be signed in again each time."
+
+    /// Every operation of the three tools, each naming the jobs it serves; each tool offers those of its own job.
     static let operations: [any ServiceOperation] = [
         IssueAccessToken(),
         AuditLogs(), SecurityEvents(), Findings(), FindingDetail(), FindingSummary(), IAMPolicies(), Impersonation(), PublicResources(),
         ServiceAccountKeys(), AssetHistory(), OrgPolicies(), LoggingCoverage(), FindResources(), CheckAccess(),
+        AccessReview(), UnusedRoles(), KeyUsage(), AuditCheckAccess(),
         DisableKey(), EnableKey(), DisableServiceAccount(), EnableServiceAccount(), RemoveIAMMember(), EnforcePublicAccessPrevention(),
         RevertPublicAccessPrevention(), SnapshotDisks(), StopInstance(), IsolateInstance(), UnisolateInstance(), ComputeOperationStatus(),
         ContainmentCheckAccess(),
     ]
 
-    public static let adapter = OperationAdapter(operations: operations, job: .detection, trigger: NewSecurityEvents(), simultaneousRequests: 8)
+    public static let adapter = OperationAdapter(operations: operations, job: .detection, auditTool: true, trigger: NewSecurityEvents(), simultaneousRequests: 8)
 
     /// The account's scope, such as organizations/123456789012.
     static func scope(_ service: ServiceClient) throws -> (level: String, id: String) {
@@ -309,7 +323,7 @@ public enum GoogleCloud {
         }
         let lower = said.lowercased()
         if lower.contains("insufficient authentication scopes") || lower.contains("access_token_scope_insufficient") {
-            return "the sign-in lacks the scope \(need.scope): add it under Google Auth Platform › Data Access if it is missing, then sign the tool in again in Settings › Tools."
+            return "the sign-in lacks the scope \(need.scope)\(need.scope == platformScope ? "" : ", or \(platformScope) for Google Cloud Audit"): add it under Google Auth Platform › Data Access if it is missing, then sign the tool in again in Settings › Tools."
         }
         if lower.contains("has not been used in project") || lower.contains("service_disabled") || lower.contains("it is disabled") {
             // Google names the page that turns it on, with the project.
@@ -343,7 +357,7 @@ extension GoogleCloud {
         }
         static let name = "audit-logs"
         static let capped = true
-        static let jobs: Set<ToolJob> = [.detection]
+        static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "Cloud Audit Log entries across the scope, its folders and its projects, and any log views named, newest first, by principal (what they did as themselves or while impersonating a service account), method, resource, caller IP, outcome, service and log, with who acted, the service account key and delegation behind it, what an IAM change granted or revoked, the permissions checked and the request's and response's key fields, saying what was and was not searched."
         static let input = JSONSchema.object([
             "principal": .string("Who acted: an email, such as mallory@example.com or a service account, matched also where they acted through a service account they impersonated; or a principal:// identity from workforce or workload identity federation."),
@@ -821,7 +835,7 @@ extension GoogleCloud {
         struct Input: Decodable, Sendable { let severities: [String]?, category: String?, since: String?, limit: Int?, includeMuted: Bool? }
         static let name = "scc-findings"
         static let capped = true
-        static let jobs: Set<ToolJob> = [.audit]
+        static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "Active Security Command Center findings, newest first, by severity, category and time, with their class, the resource each concerns, who acted and from where for threats, and how many matched in all; muted ones only when asked."
         static let input = JSONSchema.object([
             "severities": .array(.string("A severity.", oneOf: ["CRITICAL", "HIGH", "MEDIUM", "LOW"]), "Severities. Critical and high when left out."),
@@ -1184,7 +1198,7 @@ extension GoogleCloud {
     struct CheckAccess: ServiceOperation {
         struct Input: Decodable, Sendable {}
         static let name = "check-access"
-        static let jobs: Set<ToolJob> = [.detection, .audit]
+        static let jobs: Set<ToolJob> = [.detection]
         static let summary = "Tries each thing this tool reads once and says what works and, for what does not, exactly what to change: a scope, an API, a role or Security Command Center's activation; whether Data Access logs can be read; which Security Command Center services report here; and whether the account signed in could change findings. It changes nothing; its IAM check counts as one of the organisation's daily analyses. Run it when a tool is refused."
         static let input = JSONSchema.object([:])
 
@@ -1196,6 +1210,18 @@ extension GoogleCloud {
                              "securitycenter.findings.update", "securitycenter.muteconfigs.create", "securitycenter.findingsecuritymarks.update"]
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
+            let lines = try await Self.checks(on: service) + [Self.readOnlyByRoles]
+            return try ServiceResult(text: lines.joined(separator: "\n"), structured: ["checks": lines])
+        }
+
+        /// One read tried, and whether it works or what to change.
+        static func tried(_ need: Need, on scope: String, _ probe: () async throws -> Void) async -> String {
+            do { try await probe(); return "✓ \(need.title)" }
+            catch { return "✗ \(need.title): " + (GoogleCloud.fix(for: error, need, on: scope) ?? error.localizedDescription) }
+        }
+
+        /// What Detection and Audit both read. Data Access logs are Detection's: Audit's account is not given them.
+        static func checks(on service: ServiceClient, dataAccess: Bool = true) async throws -> [String] {
             let scope = try GoogleCloud.scope(service)
             let own = "\(scope.level)/\(scope.id)"
             let logging = try service.at(host: "logging.googleapis.com"), assets = try service.at(host: "cloudasset.googleapis.com")
@@ -1203,23 +1229,22 @@ extension GoogleCloud {
             let month = "timestamp>=\"\(ServiceInput.daysAgo(30))\""
             struct Body: Encodable { let resourceNames: [String], filter: String, orderBy: String, pageSize: Int }
             struct Entries: Decodable { let entries: [AuditLogs.Entry]? }
-            func check(_ need: Need, _ probe: () async throws -> Void) async -> String {
-                do { try await probe(); return "✓ \(need.title)" }
-                catch { return "✗ \(need.title): " + (GoogleCloud.fix(for: error, need, on: own) ?? error.localizedDescription) }
-            }
+            func check(_ need: Need, _ probe: () async throws -> Void) async -> String { await tried(need, on: own, probe) }
             var lines = [await check(.logs) {
                 _ = try await logging.post(["v2", "entries:list"], body: Body(resourceNames: [own], filter: #"log_id("cloudaudit.googleapis.com/activity") AND "# + month,
                                                                             orderBy: "timestamp desc", pageSize: 1), as: Entries.self)
             }]
             // Logging may leave out logs the account cannot see rather than refuse, so only an entry proves they can be read.
-            do {
-                let found = try await logging.post(["v2", "entries:list"], body: Body(resourceNames: [own], filter: #"log_id("cloudaudit.googleapis.com/data_access") AND "# + month,
-                                                                                    orderBy: "timestamp desc", pageSize: 1), as: Entries.self).entries ?? []
-                lines.append(found.isEmpty
-                    ? "· \(Need.dataAccess.title): none came back from \(own)'s own logs in the last 30 days, so whether they can be read is not established: Data Access logging may be off there, as it is by default for every service but BigQuery, or the account may lack \(Need.dataAccess.role). Until one comes back, no data reads found means unknown."
-                    : "✓ \(Need.dataAccess.title): readable; one came back from the last 30 days.")
-            } catch {
-                lines.append("✗ \(Need.dataAccess.title): " + (GoogleCloud.fix(for: error, .dataAccess, on: own) ?? error.localizedDescription))
+            if dataAccess {
+                do {
+                    let found = try await logging.post(["v2", "entries:list"], body: Body(resourceNames: [own], filter: #"log_id("cloudaudit.googleapis.com/data_access") AND "# + month,
+                                                                                        orderBy: "timestamp desc", pageSize: 1), as: Entries.self).entries ?? []
+                    lines.append(found.isEmpty
+                        ? "· \(Need.dataAccess.title): none came back from \(own)'s own logs in the last 30 days, so whether they can be read is not established: Data Access logging may be off there, as it is by default for every service but BigQuery, or the account may lack \(Need.dataAccess.role). Until one comes back, no data reads found means unknown."
+                        : "✓ \(Need.dataAccess.title): readable; one came back from the last 30 days.")
+                } catch {
+                    lines.append("✗ \(Need.dataAccess.title): " + (GoogleCloud.fix(for: error, .dataAccess, on: own) ?? error.localizedDescription))
+                }
             }
             lines.append(await check(.assets) {
                 _ = try await assets.data(["v1", scope.level, scope.id, "assets"], query: ["contentType": "RESOURCE", "pageSize": "1"])
@@ -1294,8 +1319,7 @@ extension GoogleCloud {
                 lines.append("· Security Command Center services and whether the account can change findings: not checked: "
                              + (GoogleCloud.fix(for: error, .findings, on: own) ?? error.localizedDescription))
             }
-            lines.append(Self.readOnlyByRoles)
-            return try ServiceResult(text: lines.joined(separator: "\n"), structured: ["checks": lines])
+            return lines
         }
     }
 }

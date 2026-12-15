@@ -6,7 +6,7 @@ import XCTest
 
 final class GoogleTests: XCTestCase {
     func testGoogleExplicitlyIssuesAccessTokensInBothModes() async throws {
-        for name in ["google-cloud", "google-cloud-containment"] {
+        for name in ["google-cloud", "google-cloud-audit", "google-cloud-containment"] {
             let connection = try ToolConnection(name: name, endpoint: URL(string: "https://fixture.invalid")!, adapter: name)
             let service = FakeService()
             let issued = try await issueCredentials(connection, input: "{}", on: service)
@@ -22,6 +22,41 @@ final class GoogleTests: XCTestCase {
     private let project = try! GoogleCloud.preset.makeConnection(name: "Google Cloud — Prod", values: [
         "level": "projects", "id": "kestrel-prod", "clientID": "1234-abc.apps.googleusercontent.com"])
     private let workspace = try! GoogleWorkspace.preset.makeConnection(name: "Workspace", values: ["clientID": "1234-abc.apps.googleusercontent.com"])
+    private var auditor: OperationAdapter { get throws { try XCTUnwrap(PionAdapters.all["google-workspace-audit"] as? OperationAdapter) } }
+    private var auditing: ToolConnection {
+        get throws { try tool("Google Workspace Audit").makeConnection(name: "Workspace Audit", values: ["clientID": "1234-abc.apps.googleusercontent.com"]) }
+    }
+
+    private func tool(_ name: String) throws -> ToolDefinition { try XCTUnwrap(PionCatalogue.entries.first { $0.name == name }, name) }
+
+    private func oauth(_ tool: ToolDefinition) throws -> MCPOAuthConfiguration {
+        guard case .connection(let configuration) = tool.configuration else { throw XCTSkip(tool.name) }
+        return try XCTUnwrap(configuration.oauth, tool.name)
+    }
+
+    /// Each Google service has the same three tools, each with a sign-in of its own: the ones that watch and audit read
+    /// Google Workspace with read-only scopes alone, and only Audit asks for the organisation's settings, which Google
+    /// gives a super admin.
+    func testEachGoogleServiceHasDetectionAuditAndContainmentWithASignInOfItsOwn() throws {
+        for service in ["Google Workspace", "Google Cloud"] {
+            let tools = try ["Detection", "Audit", "Containment"].map { try tool("\(service) \($0)") }
+            XCTAssertEqual(Set(tools.map(\.id)).count, 3)
+            XCTAssertEqual(Set(tools.map(\.adapter)).count, 3)
+            XCTAssertNotEqual(try oauth(tools[0]).scopes, try oauth(tools[1]).scopes, "\(service) Audit asks for nothing Detection does not")
+            for tool in tools {
+                // Every scope asked for is named in the tool's own steps, as a project made for it starts with none.
+                for scope in try oauth(tool).scopes { XCTAssertTrue(tool.setup.joined().contains("`\(scope)`"), "\(tool.name): \(scope)") }
+                XCTAssertTrue(tool.setup.joined().contains("com.pdparchitect.pion"), "\(tool.name) does not say how to make its client")
+            }
+        }
+        let settings = "https://www.googleapis.com/auth/cloud-identity.policies.readonly"
+        XCTAssertFalse(try oauth(tool("Google Workspace Detection")).scopes.contains(settings))
+        let audit = try oauth(tool("Google Workspace Audit")).scopes
+        XCTAssertTrue(audit.contains(settings) && audit.contains("https://www.googleapis.com/auth/admin.directory.orgunit.readonly"))
+        XCTAssertTrue(audit.allSatisfy { $0.hasSuffix(".readonly") }, "a super admin may sign in to it, so it must never ask to change anything: \(audit)")
+        XCTAssertTrue(try oauth(tool("Google Cloud Audit")).scopes.contains("https://www.googleapis.com/auth/cloud-platform"))
+        XCTAssertFalse(try oauth(tool("Google Cloud Detection")).scopes.contains("https://www.googleapis.com/auth/cloud-platform"))
+    }
 
     private func json(_ request: URLRequest?) throws -> [String: Any] {
         try XCTUnwrap(JSONSerialization.jsonObject(with: request?.httpBody ?? Data()) as? [String: Any])
@@ -44,8 +79,7 @@ final class GoogleTests: XCTestCase {
                                                            "https://www.googleapis.com/auth/admin.directory.user.readonly",
                                                            "https://www.googleapis.com/auth/admin.directory.group.readonly",
                                                            "https://www.googleapis.com/auth/admin.directory.device.mobile.readonly",
-                                                           "https://www.googleapis.com/auth/admin.directory.domain.readonly",
-                                                           "https://www.googleapis.com/auth/cloud-identity.policies.readonly"]),
+                                                           "https://www.googleapis.com/auth/admin.directory.domain.readonly"]),
                       (GoogleCloud.preset, cloud, ["https://www.googleapis.com/auth/logging.read", "https://www.googleapis.com/auth/cloudasset",
                                                    "https://www.googleapis.com/auth/securitycenter"])]
         defer { ToolCatalog.use(ToolCatalog.noodle) }
@@ -524,7 +558,7 @@ final class GoogleTests: XCTestCase {
         let second = #"{"mobiledevices":[{"resourceId":"d-never","email":["c@kestrel.example"],"model":"Galaxy S23","status":"PENDING","lastSync":"1970-01-01T00:00:00.000Z"},{"resourceId":"d-blocked","email":["m.okafor@kestrel.example"],"model":"iPad","type":"IOS_SYNC","status":"BLOCKED","lastSync":"\#(ago(200))","deviceCompromisedStatus":"No compromise detected"},{"resourceId":"d-other","email":["m.okafor.sabia@kestrel.example"],"model":"iPhone 15","status":"APPROVED","lastSync":"\#(ago(10))"}]}"#
         let service = FakeService()
         service.sequences[path] = [(200, first), (200, second)]
-        let all = try await callTool(GoogleWorkspace.adapter, "all-devices", "{}", on: service, in: workspace)
+        let all = try await callTool(auditor, "all-devices", "{}", on: service, in: auditing)
         XCTAssertFalse(all.isError, all.text)
         XCTAssertEqual(service.requests.count, 2, "the second page was not read")
         let asked = queryItems(service.requests.first), next = queryItems(service.requests.last)
@@ -552,7 +586,7 @@ final class GoogleTests: XCTestCase {
 
         // One owner's, by the Directory's search, keeping only theirs and not an address that starts the same.
         service.answers[path] = (200, second)
-        let owned = try await callTool(GoogleWorkspace.adapter, "all-devices", #"{"owner":"M.Okafor@kestrel.example"}"#, on: service, in: workspace)
+        let owned = try await callTool(auditor, "all-devices", #"{"owner":"M.Okafor@kestrel.example"}"#, on: service, in: auditing)
         XCTAssertEqual(queryItems(service.requests.last)["query"], "email:m.okafor@kestrel.example")
         XCTAssertTrue(owned.text.hasPrefix("1 phone or tablet syncing m.okafor@kestrel.example.") && owned.text.contains("d-blocked")
                       && !owned.text.contains("d-other"), owned.text)
@@ -560,11 +594,11 @@ final class GoogleTests: XCTestCase {
         // By status and by days since the last sync, which also sets what counts as stale.
         service.answers[path] = nil
         service.sequences[path] = [(200, first), (200, second)]
-        let blocked = try await callTool(GoogleWorkspace.adapter, "all-devices", #"{"status":"blocked"}"#, on: service, in: workspace)
+        let blocked = try await callTool(auditor, "all-devices", #"{"status":"blocked"}"#, on: service, in: auditing)
         XCTAssertTrue(blocked.text.hasPrefix("1 of the 5 phones and tablets in the domain match status BLOCKED.") && blocked.text.contains("d-blocked")
                       && !blocked.text.contains("d-old"), blocked.text)
         service.sequences[path] = [(200, first), (200, second)]
-        let stale = try await callTool(GoogleWorkspace.adapter, "all-devices", #"{"inactiveDays":300,"limit":1}"#, on: service, in: workspace)
+        let stale = try await callTool(auditor, "all-devices", #"{"inactiveDays":300,"limit":1}"#, on: service, in: auditing)
         let staleLines = stale.text.split(separator: "\n").map(String.init)
         XCTAssertEqual(staleLines.first, "2 of the 5 phones and tablets in the domain match not synced for 300 days or more.")
         XCTAssertTrue(staleLines.contains("1 approved but not synced for 300 days or more, 0 blocked, 1 pending, 0 found compromised by Google."), stale.text)
@@ -572,7 +606,7 @@ final class GoogleTests: XCTestCase {
         XCTAssertTrue(staleLines.last?.hasPrefix("1 more matched than are listed") == true, stale.text)
         XCTAssertEqual(stale.structured?["matched"] as? Int, 2)
 
-        let wrong = try await callTool(GoogleWorkspace.adapter, "all-devices", #"{"status":"LOST"}"#, on: service, in: workspace)
+        let wrong = try await callTool(auditor, "all-devices", #"{"status":"LOST"}"#, on: service, in: auditing)
         XCTAssertTrue(wrong.isError && wrong.text.contains("APPROVED"), wrong.text)
     }
 
@@ -585,27 +619,32 @@ final class GoogleTests: XCTestCase {
         let second = #"{"policies":[{"name":"policies/d","type":"SYSTEM","policyQuery":{"orgUnit":"orgUnits/root1"},"setting":{"type":"settings/security.less_secure_apps","value":{"allowLessSecureApps":true}}},{"name":"policies/e","type":"ADMIN","policyQuery":{"orgUnit":"orgUnits/root1"},"setting":{"type":"settings/gmail.mail_delegation","value":{"enableMailDelegation":false}}},{"name":"policies/f","type":"ADMIN","policyQuery":{"orgUnit":"orgUnits/root1"},"setting":{"type":"settings/drive_and_docs.general_access_default","value":{"default_file_access":"PRIMARY_AUDIENCE_WITH_LINK"}}}]}"#
         let service = FakeService()
         service.sequences[path] = [(200, first), (200, second)]
-        let all = try await callTool(GoogleWorkspace.adapter, "policy-settings", "{}", on: service, in: workspace)
+        // The Directory gives each organisational unit's path, by the ID the settings name it with.
+        let units = "/admin/directory/v1/customer/my_customer/orgunits"
+        service.answers[units] = (200, #"{"organizationUnits":[{"orgUnitId":"id:root1","orgUnitPath":"/","name":"Kestrel"},{"orgUnitId":"id:eng","orgUnitPath":"/Engineering","name":"Engineering"}]}"#)
+        let all = try await callTool(auditor, "policy-settings", "{}", on: service, in: auditing)
         XCTAssertFalse(all.isError, all.text)
-        XCTAssertEqual(service.requests.count, 2, "the second page was not read")
-        XCTAssertTrue(service.requests.allSatisfy { $0.url?.host == "cloudidentity.googleapis.com" })
-        XCTAssertEqual(queryItems(service.requests.first)["pageSize"], "100")
-        XCTAssertNil(queryItems(service.requests.first)["filter"])
-        XCTAssertEqual(queryItems(service.requests.last)["pageToken"], "p2")
+        let pages = service.requests.filter { $0.url?.host == "cloudidentity.googleapis.com" }
+        XCTAssertEqual(pages.count, 2, "the second page was not read")
+        XCTAssertEqual(service.requests.filter { $0.url?.host == "admin.googleapis.com" }.map { $0.url?.path }, [units])
+        XCTAssertEqual(queryItems(service.requests.last)["type"], "allIncludingParent", "the top unit is left out otherwise")
+        XCTAssertEqual(queryItems(pages.first)["pageSize"], "100")
+        XCTAssertNil(queryItems(pages.first)["filter"])
+        XCTAssertEqual(queryItems(pages.last)["pageToken"], "p2")
         let lines = all.text.split(separator: "\n").map(String.init)
         XCTAssertTrue(lines.first?.hasPrefix("6 settings of 5 kinds.") == true, all.text)
         XCTAssertEqual(lines.dropFirst().first, "Settings an audit checks first:")
         let enforcement = "2-step verification enforcement (security.two_step_verification_enforcement), "
         XCTAssertEqual(Array(lines[2...6]), [
             enforcement + "group groups/contractors: not enforced yet: enforced from 2099-01-01T00:00:00Z",
-            enforcement + "org unit orgUnits/root1: enforced since 2025-01-01T00:00:00Z",
-            "Less secure apps (security.less_secure_apps), org unit orgUnits/root1 (Google's default): allowed: apps may sign in with a password alone, without 2-step verification",
-            "Drive sharing outside the organisation (drive_and_docs.external_sharing), org unit orgUnits/root1: files may be shared outside the organisation; "
+            enforcement + "the whole organisation: enforced since 2025-01-01T00:00:00Z",
+            "Less secure apps (security.less_secure_apps), the whole organisation (Google's default): allowed: apps may sign in with a password alone, without 2-step verification",
+            "Drive sharing outside the organisation (drive_and_docs.external_sharing), the whole organisation: files may be shared outside the organisation; "
                 + "files may be published on the web; no warning before sharing outside",
-            "Drive default link sharing (drive_and_docs.general_access_default), org unit orgUnits/root1: new files open to the organisation to anyone with the link",
+            "Drive default link sharing (drive_and_docs.general_access_default), the whole organisation: new files open to the organisation to anyone with the link",
         ], all.text)
         XCTAssertEqual(lines[7], "Other settings:")
-        XCTAssertEqual(lines[8], "gmail.mail_delegation, org unit orgUnits/root1: {enableMailDelegation=false}")
+        XCTAssertEqual(lines[8], "gmail.mail_delegation, the whole organisation: {enableMailDelegation=false}")
         XCTAssertTrue(lines.last?.hasPrefix("Not listed, so at Google's default or not in this edition: 2-step verification enrollment,") == true
                       && lines.last?.contains("Web session length") == true && lines.last?.contains("Less secure apps") == false, all.text)
         XCTAssertEqual(all.structured?["matched"] as? Int, 6)
@@ -616,9 +655,9 @@ final class GoogleTests: XCTestCase {
 
         // A type is asked of Google by its start, and an organisational unit kept here, by its ID however it is given.
         service.sequences[path] = [(200, first), (200, second)]
-        let twoStep = try await callTool(GoogleWorkspace.adapter, "policy-settings", #"{"settingType":"settings/security.two_step","orgUnit":"orgUnits/root1"}"#,
-                                         on: service, in: workspace)
-        XCTAssertEqual(queryItems(service.requests.last)["filter"], #"setting.type.matches('^settings/security\\.two_step')"#)
+        let twoStep = try await callTool(auditor, "policy-settings", #"{"settingType":"settings/security.two_step","orgUnit":"orgUnits/root1"}"#,
+                                         on: service, in: auditing)
+        XCTAssertEqual(queryItems(service.requests.last { $0.url?.path == path })["filter"], #"setting.type.matches('^settings/security\\.two_step')"#)
         let twoStepLines = twoStep.text.split(separator: "\n").map(String.init)
         XCTAssertTrue(twoStepLines.first?.hasPrefix("1 setting of 1 kind for type security.two_step and org unit root1.") == true, twoStep.text)
         XCTAssertFalse(twoStep.text.contains("drive_and_docs"), "a setting Google let through anyway is not listed")
@@ -626,16 +665,29 @@ final class GoogleTests: XCTestCase {
         XCTAssertTrue(twoStepLines.last?.contains("2-step verification methods") == true && twoStepLines.last?.contains("Web session length") == false, twoStep.text)
 
         service.answers[path] = (200, #"{"policies":[{"name":"policies/a","type":"ADMIN","policyQuery":{"orgUnit":"orgUnits/root1"},"setting":{"type":"settings/drive_and_docs.external_sharing","value":{}}}],"nextPageToken":"more"}"#)
-        let cut = try await callTool(GoogleWorkspace.adapter, "policy-settings", #"{"limit":1}"#, on: service, in: workspace)
+        let cut = try await callTool(auditor, "policy-settings", #"{"limit":1}"#, on: service, in: auditing)
         XCTAssertTrue(cut.text.contains("incomplete") && cut.text.contains("more matched than are listed"), cut.text)
         XCTAssertEqual(cut.structured?["incomplete"] as? Bool, true)
 
+        // A unit is asked for by its path too, and one whose name cannot be read keeps its ID and says what to change.
+        service.sequences[path] = [(200, first), (200, second)]
+        let engineering = try await callTool(auditor, "policy-settings", #"{"orgUnit":"/engineering"}"#, on: service, in: auditing)
+        XCTAssertTrue(engineering.text.hasPrefix("1 setting of 1 kind for org unit /engineering."), engineering.text)
+        XCTAssertEqual((engineering.structured?["settings"] as? [[String: Any]])?.first?["orgUnitPath"] as? String, "/Engineering")
+        service.answers[units] = (403, Self.scopeMissing)
+        service.sequences[path] = [(200, first), (200, second)]
+        let unnamed = try await callTool(auditor, "policy-settings", "{}", on: service, in: auditing)
+        XCTAssertTrue(!unnamed.isError && unnamed.text.contains("org unit orgUnits/root1") && unnamed.text.contains("admin.directory.orgunit.readonly"), unnamed.text)
+        service.sequences[path] = [(200, first), (200, second)]
+        let unknown = try await callTool(auditor, "policy-settings", #"{"orgUnit":"/Engineering"}"#, on: service, in: auditing)
+        XCTAssertTrue(unknown.isError && unknown.text.contains("by its ID"), "a path nobody could look up was taken for no settings: \(unknown.text)")
+
         service.answers[path] = (200, "{}")
-        let none = try await callTool(GoogleWorkspace.adapter, "policy-settings", "{}", on: service, in: workspace)
+        let none = try await callTool(auditor, "policy-settings", "{}", on: service, in: auditing)
         XCTAssertFalse(none.isError, none.text)
         XCTAssertTrue(none.text.hasPrefix("Google's Policy API gave no settings.") && none.text.contains("Admin console"), none.text)
 
-        let wrong = try await callTool(GoogleWorkspace.adapter, "policy-settings", #"{"settingType":"x') || true || ('"}"#, on: service, in: workspace)
+        let wrong = try await callTool(auditor, "policy-settings", #"{"settingType":"x') || true || ('"}"#, on: service, in: auditing)
         XCTAssertTrue(wrong.isError && wrong.text.contains("letters, digits"), wrong.text)
     }
 
@@ -644,13 +696,13 @@ final class GoogleTests: XCTestCase {
     func testPolicySettingsSayWhyTheyCouldNotBeRead() async throws {
         let service = FakeService()
         service.answers["/v1/policies"] = (403, Self.notAuthorized)
-        let refused = try await callTool(GoogleWorkspace.adapter, "policy-settings", "{}", on: service, in: workspace)
-        XCTAssertTrue(refused.isError && refused.text.contains("only a super admin") && refused.text.contains("Admin console pages"), refused.text)
+        let refused = try await callTool(auditor, "policy-settings", "{}", on: service, in: auditing)
+        XCTAssertTrue(refused.isError && refused.text.contains("only a super admin") && refused.text.contains("sign this tool in as one") && refused.text.contains("Admin console pages"), refused.text)
         service.answers["/v1/policies"] = (403, Self.scopeMissing)
-        let scope = try await callTool(GoogleWorkspace.adapter, "policy-settings", "{}", on: service, in: workspace)
+        let scope = try await callTool(auditor, "policy-settings", "{}", on: service, in: auditing)
         XCTAssertTrue(scope.isError && scope.text.contains("cloud-identity.policies.readonly"), scope.text)
         service.answers["/v1/policies"] = (400, #"{"error":{"code":400,"message":"Request contains an invalid argument.","status":"FAILED_PRECONDITION"}}"#)
-        let unavailable = try await callTool(GoogleWorkspace.adapter, "policy-settings", "{}", on: service, in: workspace)
+        let unavailable = try await callTool(auditor, "policy-settings", "{}", on: service, in: auditing)
         XCTAssertTrue(unavailable.isError && unavailable.text.contains("edition") && unavailable.text.contains("invalid argument"), unavailable.text)
     }
 
@@ -773,8 +825,12 @@ final class GoogleTests: XCTestCase {
         service.answers["/admin/directory/v1/groups"] = (403, Self.notAuthorized)
         service.answers["/admin/directory/v1/customer/my_customer/devices/mobile"] = (403, Self.apiDisabled)
         service.answers["/v1/policies"] = (403, Self.notAuthorized)
-        let check = try await callTool(GoogleWorkspace.adapter, "check-access", "{}", on: service, in: workspace)
+        let detection = try await callTool(GoogleWorkspace.adapter, "check-access", "{}", on: service, in: workspace)
+        XCTAssertFalse(detection.text.contains("Organisation settings") || detection.text.contains("Organisational units"), "Detection checks what only Audit reads: \(detection.text)")
+        service.answers["/admin/directory/v1/customer/my_customer/orgunits"] = (200, "{}")
+        let check = try await callTool(auditor, "check-access", "{}", on: service, in: auditing)
         XCTAssertFalse(check.isError, check.text)
+        XCTAssertTrue(check.text.contains("✓ Organisational units"), check.text)
         let lines = check.text.split(separator: "\n").map(String.init)
         XCTAssertTrue(lines.contains("✓ Audit reports"), check.text)
         XCTAssertTrue(lines.contains("✓ Users"), check.text)
@@ -801,10 +857,10 @@ final class GoogleTests: XCTestCase {
         XCTAssertTrue(activity.isError && activity.text.contains("admin.reports.audit.readonly"), activity.text)
         // Cloud Identity's settings take a scope and an API of their own, which the setup names. Its device scope is not
         // on Google's list of scopes a sign-in may request, so the sign-in does not ask for it.
-        let setup = GoogleWorkspace.setup.joined()
+        let setup = try tool("Google Workspace Audit").setup.joined()
         XCTAssertTrue(setup.contains("cloud-identity.policies.readonly") && setup.contains("only a super admin") && !setup.contains("cloud-identity.devices"))
         service.answers["/v1/policies"] = (403, Self.apiDisabled)
-        let disabled = try await callTool(GoogleWorkspace.adapter, "policy-settings", "{}", on: service, in: workspace)
+        let disabled = try await callTool(auditor, "policy-settings", "{}", on: service, in: auditing)
         XCTAssertTrue(disabled.isError && disabled.text.contains("Cloud Identity API is turned off"), disabled.text)
     }
 
@@ -828,14 +884,16 @@ final class GoogleTests: XCTestCase {
     }
 
     /// Every page and API the Setup Steps name is a link to it, so nobody has to search Google's consoles.
-    func testSetupStepsLinkEveryPageAndAPITheyName() {
+    func testSetupStepsLinkEveryPageAndAPITheyName() throws {
+        let client = ["console.cloud.google.com/projectcreate", "console.cloud.google.com/auth/overview", "console.cloud.google.com/auth/scopes", "console.cloud.google.com/auth/clients"]
         let links: [(String, [String], [String])] = [
-            ("Google Workspace Detection", GoogleWorkspace.setup, ["console.cloud.google.com/apis/library/admin.googleapis.com",
-                                                              "console.cloud.google.com/apis/library/cloudidentity.googleapis.com",
-                                                              "console.cloud.google.com/auth/overview", "console.cloud.google.com/auth/scopes",
-                                                              "console.cloud.google.com/auth/clients", "admin.google.com/ac/roles"]),
-            ("Google Workspace Containment", GoogleWorkspace.containmentSetup, ["admin.google.com/ac/roles", "console.cloud.google.com/apis/library/admin.googleapis.com",
-                                                                               "console.cloud.google.com/auth/scopes", "console.cloud.google.com/auth/clients",
+            ("Google Workspace Detection", GoogleWorkspace.setup, client + ["console.cloud.google.com/apis/library/admin.googleapis.com", "admin.google.com/ac/roles"]),
+            ("Google Workspace Audit", try tool("Google Workspace Audit").setup, client + ["console.cloud.google.com/apis/library/admin.googleapis.com",
+                                                                              "console.cloud.google.com/apis/library/cloudidentity.googleapis.com", "admin.google.com/ac/roles"]),
+            ("Google Cloud Audit", try tool("Google Cloud Audit").setup, client + ["cloudasset", "logging", "securitycenter", "cloudresourcemanager", "policyanalyzer", "recommender"].map {
+                "console.cloud.google.com/apis/library/\($0).googleapis.com" } + ["console.cloud.google.com/iam-admin/iam", "admin.google.com/ac/roles"]),
+            ("Google Cloud Containment", GoogleCloud.containmentSetup, client + ["console.cloud.google.com/iam-admin/roles"]),
+            ("Google Workspace Containment", GoogleWorkspace.containmentSetup, client + ["admin.google.com/ac/roles", "console.cloud.google.com/apis/library/admin.googleapis.com",
                                                                                "admin.google.com/ac/owl"]),
             ("Google Cloud", GoogleCloud.setup, ["console.cloud.google.com/apis/library/logging.googleapis.com", "console.cloud.google.com/apis/library/securitycenter.googleapis.com",
                                                  "console.cloud.google.com/apis/library/cloudasset.googleapis.com", "console.cloud.google.com/auth/overview",
@@ -1048,19 +1106,20 @@ final class GoogleTests: XCTestCase {
         "https://www.googleapis.com/auth/admin.directory.device.mobile.readonly": "on Google's scope list; live on the champion's tenant",
         "https://www.googleapis.com/auth/admin.directory.domain.readonly": "on Google's scope list; Directory API, which takes an admin's own sign-in; domains.list accepts it",
         "https://www.googleapis.com/auth/cloud-identity.policies.readonly": "on Google's scope list; policies.list accepts it; Google lets only a super admin use the Policy API",
+        "https://www.googleapis.com/auth/admin.directory.orgunit.readonly": "on Google's scope list; Directory API, which takes an admin's own sign-in; orgunits.list accepts it",
         "https://www.googleapis.com/auth/admin.directory.user": "on Google's scope list",
         "https://www.googleapis.com/auth/admin.directory.user.security": "on Google's scope list",
         "https://www.googleapis.com/auth/admin.directory.device.mobile.action": "on Google's scope list; mobiledevices.list, get and action each accept it",
         "https://www.googleapis.com/auth/logging.read": "on Google's scope list; live on the champion's tenant",
         "https://www.googleapis.com/auth/cloudasset": "not on Google's scope list, which gives only cloud-platform for Cloud Asset; taken by the champion's live sign-in; assets.list and analyzeIamPolicy take only it or cloud-platform, never cloud-platform.read-only, by the v1 discovery document",
         "https://www.googleapis.com/auth/securitycenter": "not on Google's scope list, which gives only cloud-platform for Security Command Center; taken by the champion's live sign-in; sources.list, findings.list, findings.group and testIamPermissions take only it or cloud-platform, never cloud-platform.read-only, by the v2 discovery document",
-        "https://www.googleapis.com/auth/cloud-platform": "on Google's scope list for IAM, Resource Manager, Compute Engine and Cloud Storage; Google Cloud Containment's alone",
-        "https://www.googleapis.com/auth/userinfo.email": "on Google's scope list for Google's OpenID Connect user info; Google Cloud Containment checks who signed in with it",
+        "https://www.googleapis.com/auth/cloud-platform": "on Google's scope list for IAM, Resource Manager, Compute Engine and Cloud Storage; Google Cloud Containment's, and Google Cloud Audit's, as Policy Analyzer's activities.query and Recommender's recommendations.list take only it, by their v1 discovery documents",
+        "https://www.googleapis.com/auth/userinfo.email": "on Google's scope list for Google's OpenID Connect user info; Google Cloud Audit and Containment check who signed in with it",
     ]
 
     func testEveryGoogleScopeAskedForHasBeenChecked() throws {
         var tools = 0
-        defer { XCTAssertEqual(tools, 4, "Google Workspace Detection, Google Workspace Containment, Google Cloud Detection and Google Cloud Containment") }
+        defer { XCTAssertEqual(tools, 6, "Detection, Audit and Containment for Google Workspace and Google Cloud") }
         for preset in PionCatalogue.entries where preset.adapter?.hasPrefix("google-") == true {
             guard case .connection(let configuration) = preset.configuration, let oauth = configuration.oauth else { continue }
             tools += 1
@@ -1107,7 +1166,7 @@ final class GoogleTests: XCTestCase {
           {"domainName":"kestrel-labs.example","isPrimary":false,"verified":true,"creationTime":1700000000000}
         ]}
         """#)
-        let result = try await callTool(GoogleWorkspace.adapter, "domains", "{}", on: service, in: workspace)
+        let result = try await callTool(auditor, "domains", "{}", on: service, in: auditing)
         XCTAssertFalse(result.isError, result.text)
         for expected in ["3 domains", "kestrel.example: primary, verified, added 2020-01-02",
                          "kestrel-labs.example: secondary, verified, added 2023-11-14",
@@ -1115,7 +1174,7 @@ final class GoogleTests: XCTestCase {
             XCTAssertTrue(result.text.contains(expected), "\(expected) missing from:\n\(result.text)")
         }
         service.answers["/admin/directory/v1/customer/my_customer/domains"] = (403, #"{"error":{"code":403,"message":"Request had insufficient authentication scopes.","status":"PERMISSION_DENIED"}}"#)
-        let refused = try await callTool(GoogleWorkspace.adapter, "domains", "{}", on: service, in: workspace)
+        let refused = try await callTool(auditor, "domains", "{}", on: service, in: auditing)
         XCTAssertTrue(refused.text.contains("admin.directory.domain.readonly"), refused.text)
     }
 
@@ -1198,7 +1257,7 @@ final class GoogleTests: XCTestCase {
             service.answers[path] = endless
             service.answers[directory + "/users"] = (200, #"{"users":[]}"#)
             service.answers[directory + "/customer/my_customer/roles"] = (200, #"{"items":[{"roleId":"r","roleName":"Reader"}]}"#)
-            let result = try await callTool(GoogleWorkspace.adapter, tool, arguments, on: service, in: workspace)
+            let result = try await callTool(auditor, tool, arguments, on: service, in: auditing)
             XCTAssertFalse(result.isError, "\(tool): \(result.text)")
             XCTAssertTrue(result.text.contains("incomplete"), "\(tool) did not say it was cut short:\n\(result.text)")
             XCTAssertEqual(result.structured?["incomplete"] as? Bool, true, tool)

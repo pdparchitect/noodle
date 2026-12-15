@@ -9,22 +9,31 @@ way a defender does: who did what in the
 [Cloud Audit Logs](https://docs.cloud.google.com/logging/docs/audit), what
 [Security Command Center](https://docs.cloud.google.com/security-command-center/docs/security-command-center-overview)
 found, and from [Cloud Asset Inventory](https://docs.cloud.google.com/asset-inventory/docs/overview)
-who has access to what, which keys exist, what is public and what changed. It
+who has access to what, which keys exist and what changed. It
 wakes the agents it is assigned to when the audit logs or Security Command
 Center show the way into Google Cloud being opened, or what follows being
 hidden. It only reads: it cannot change a resource, a policy or a finding, and
-agents recommend what to change to you. To let agents act, add
-**Google Cloud Containment**, a separate tool with a sign-in of its own; see
-[Containing an incident](#containing-an-incident).
+agents recommend what to change to you.
 
-It signs in with OAuth as a person, through a client your organisation makes for
-Pion, and acts with that person's own access. It never signs in as a service
+Two more tools, each with a sign-in of its own, do the rest:
+
+- **Google Cloud Audit** reads how it is all set up, as evidence for a review:
+  every role granted, unused roles and keys, what is public and which policies
+  are set. See [Auditing the setup](#auditing-the-setup).
+- **Google Cloud Containment** lets agents act, once you approve; see
+  [Containing an incident](#containing-an-incident).
+
+Each signs in with OAuth as a person, through a client your organisation makes
+for Pion, and acts with that person's own access. None signs in as a service
 account.
 
 The quick steps are under **Setup Steps** in **Settings → Tools**. This guide
-explains them.
+explains them. Which projects, clients and accounts to make for all of Pion's
+Google tools is in
+[Projects and accounts](google-workspace.md#projects-and-accounts): make those
+first.
 
-The pages they use:
+The pages Google Cloud Detection uses:
 
 - The [Cloud Logging API](https://console.cloud.google.com/apis/library/logging.googleapis.com),
   [Security Command Center API](https://console.cloud.google.com/apis/library/securitycenter.googleapis.com)
@@ -51,8 +60,8 @@ request:
 - **The IAM roles of the account that signs in.** Anything outside them is
   refused, whatever Pion asked for.
 
-Pion asks for three scopes, the narrowest each service offers, and never for
-all of Google Cloud:
+Google Cloud Detection asks for three scopes, the narrowest each service offers,
+and never for all of Google Cloud:
 
 - `logging.read`, to read the audit logs. It only reads.
 - `cloudasset`, Cloud Asset Inventory's own, to list resources, keys, policies
@@ -78,7 +87,7 @@ the viewer roles are what keep the sign-in to reading.
 
 ## Optional temporary credentials
 
-Both Google Cloud tools offer `temporary-credentials`. With your sidebar
+Each Google Cloud tool offers `temporary-credentials`. With your sidebar
 approval, Pion obtains a fresh access token for the signed-in Google user and
 saves it privately for a script or suitable command-line tool. The expiry is
 Google's access-token lifetime, not a one-hour period chosen in Pion.
@@ -92,15 +101,17 @@ request to keep the investigation within the adapter. See [Google's access-token
 
 ## Setting it up with least access
 
-1. **Enable the three APIs** in a project of your organisation. Pion's requests
-   count against this project's quotas, whichever organisation, folder or
-   project it reads.
-2. **Set up Google Auth Platform** with the audience **Internal**, so only
+These are Google Cloud Detection's. Audit's and Containment's are in their own
+sections.
+
+1. **Enable the three APIs** in the project kept for Pion's reading tools.
+   Pion's requests count against this project's quotas, whichever organisation,
+   folder or project it reads.
+2. **Set up Google Auth Platform** there with the audience **Internal**, so only
    your organisation's accounts can sign in, and add the three scopes under
-   Data Access. The same client can serve both Google Workspace tools; see
-   [Google Workspace](google-workspace.md).
-3. **Make an iOS client** with the bundle ID `com.pdparchitect.pion`, and paste
-   its Client ID into the tool.
+   Data Access.
+3. **Make an iOS client** there with the bundle ID `com.pdparchitect.pion`, or use
+   the one the other reading tools use, and paste its Client ID into the tool.
 4. **Give the account kept for Pion its roles**, in IAM on the organisation,
    folder or project to investigate:
 
@@ -109,7 +120,7 @@ request to keep the investigation within the adapter. See [Google's access-token
    | **Logs Viewer** | Admin Activity, System Event and Policy Denied audit logs. |
    | **Private Logs Viewer** | Data Access audit logs, which Logs Viewer leaves out ([Google's guide](https://docs.cloud.google.com/logging/docs/access-control)). |
    | **Security Center Findings Viewer** | Security Command Center's findings and sources. |
-   | **Cloud Asset Viewer** | Who has access, resources, service account keys, organisation policies, audit configuration and their history. |
+   | **Cloud Asset Viewer** | Who has access, resources, service account keys, audit configuration and their history. |
    | **Role Viewer** | Access granted through custom roles, which the analysis otherwise cannot expand. |
    | **Groups Reader** (Admin console) | Access granted through Google groups ([Google's guide](https://docs.cloud.google.com/policy-intelligence/docs/analyze-iam-policies)). |
    | **Logs View Accessor** | Only if your organisation routes audit logs to a log bucket of its own: on that bucket's project, or on the view alone with an IAM condition. |
@@ -185,6 +196,8 @@ What Google records, and for how long, decides what any tool can find.
 
 ## What agents can do
 
+With Google Cloud Detection:
+
 **Search and timelines**
 
 - `audit-logs`: audit log entries across the scope, its folders and projects,
@@ -222,13 +235,8 @@ What Google records, and for how long, decides what any tool can find.
   discovered addresses do not establish that a service is reachable.
 - `sa-keys`: service account keys, newest first, flagging user-managed keys,
   which work from anywhere until deleted, uploaded keys and keys made lately.
-- `public-resources`: what anyone on the internet (`allUsers`) or any Google
-  account (`allAuthenticatedUsers`) can reach, by resource type and role.
 - `asset-history`: how the IAM policies or settings of one resource type
   differ now from up to 35 days ago, role by role.
-- `org-policies`: organisation policies across the scope, flagging security
-  constraints loosened, such as service account key creation or public
-  buckets allowed, or members of any domain allowed.
 - `logging-coverage`: for a service, whether each project logs data reads,
   data writes and admin reads, each on, off or unknown, and whom it exempts.
 
@@ -239,8 +247,6 @@ What Google records, and for how long, decides what any tool can find.
   console link. Muted findings only when asked.
 - `scc-finding`: one finding in full, with its MITRE ATT&CK tactics and
   techniques, who acted with which key, and its source's own details.
-- `scc-summary`: how many findings there are by category, severity, project or
-  resource type, to see where to look.
 
 **Setup**
 
@@ -373,7 +379,7 @@ says the same, so an agent can tell you without running the check:
 
 ## What to check on a live account
 
-These follow Google's documentation, but were not tried against a live
+This follows Google's documentation, but was not tried against a live
 organisation:
 
 - that Cloud Asset Inventory's and Security Command Center's reads refuse a
@@ -383,6 +389,93 @@ organisation:
   method Pion calls. Should they take it, Google Cloud Detection could ask for
   it in place of `cloudasset` and `securitycenter`, and its sign-in would then
   only read whatever the account's roles.
+
+## Auditing the setup
+
+**Google Cloud Audit** reads how the organisation, folder or project is set up,
+for an access review or an auditor's evidence. It only reads.
+
+It is a tool of its own because a full audit takes wider access than finding an
+attack. Google gives when keys were last used and which roles nobody needs only
+to a sign-in for all of Google Cloud, with no read-only form. Google Cloud
+Detection stays signed in to watch, so it should not hold that. In exchange,
+Audit's account is not given Data Access logs, so it cannot see who read which
+data.
+
+### Setting it up with least access
+
+1. **Enable six APIs** in the project kept for Pion's reading tools: the
+   [Cloud Asset](https://console.cloud.google.com/apis/library/cloudasset.googleapis.com),
+   [Cloud Logging](https://console.cloud.google.com/apis/library/logging.googleapis.com),
+   [Security Command Center](https://console.cloud.google.com/apis/library/securitycenter.googleapis.com),
+   [Cloud Resource Manager](https://console.cloud.google.com/apis/library/cloudresourcemanager.googleapis.com),
+   [Policy Analyzer](https://console.cloud.google.com/apis/library/policyanalyzer.googleapis.com)
+   and [Recommender](https://console.cloud.google.com/apis/library/recommender.googleapis.com)
+   APIs.
+2. **Add the scopes** `https://www.googleapis.com/auth/cloud-platform` and
+   `https://www.googleapis.com/auth/userinfo.email` under
+   [Data Access](https://console.cloud.google.com/auth/scopes) in that project.
+   The second lets **check-access** say which account signed in. Google's consent
+   screen says it can see, edit and delete Google Cloud data: the account's
+   roles are what keep it from that.
+3. **Make an account for this tool alone**, never a super admin or an account
+   another Pion tool uses, and give it only these roles, in IAM on the
+   organisation, folder or project to audit:
+
+   | Role | What it is for |
+   | --- | --- |
+   | **Cloud Asset Viewer** | Every role granted, resources, keys, what is public, organisation policies, audit configuration and their history. |
+   | **Role Viewer** | What custom roles allow. |
+   | **Logs Viewer** | Admin Activity logs, for who changed what. Leave out Private Logs Viewer. |
+   | **Security Center Findings Viewer** | Security Command Center's findings. |
+   | **Activity Analysis Viewer** | When keys and service accounts were last used. |
+   | **IAM Recommender Viewer** | Roles nobody needs. |
+   | **Groups Reader** (Admin console) | Access granted through Google groups. |
+
+4. **Set Scope and its ID**, choose **Add & Connect**, sign in as that account,
+   and ask an agent to run **check-access**. It tries each read once and warns
+   when the account could change something, such as grant roles, make keys or
+   delete projects.
+
+### What agents can do with it
+
+- `access-review`: every role granted on every resource and to whom, with anyone
+  on the internet, then Owner, Editor and other roles that hand over control,
+  then grants left to deleted accounts first. It counts people by domain, so
+  an outsider stands out, and groups and service accounts. Agents can narrow it
+  to a role or a member. It uses none of the day's IAM analyses.
+- `unused-roles`: roles Google found nobody needs, most pressing first, and the
+  smaller roles it would put in their place.
+- `key-usage`: when each service account key, or each service account, was last
+  used, never used first.
+- `public-resources`: what anyone on the internet (`allUsers`) or any Google
+  account (`allAuthenticatedUsers`) can reach, by resource type and role.
+- `org-policies`: organisation policies across the scope, flagging security
+  constraints loosened, such as service account key creation or public
+  buckets allowed, or members of any domain allowed.
+- `scc-summary`: how many findings there are by category, severity, project or
+  resource type.
+- From Detection too: `audit-logs`, for who changed what, `iam-policies`,
+  `who-can-impersonate`, `sa-keys`, `asset-history`, `logging-coverage`,
+  `find-resources`, `scc-findings` and `scc-finding`.
+
+### Limits you should know
+
+- **Unused roles depend on your plan.** Google looks at up to 90 days of use, and
+  only at basic roles, such as Owner and Editor, unless the organisation has
+  Security Command Center Premium or Enterprise
+  ([Google's guide](https://docs.cloud.google.com/policy-intelligence/docs/role-recommendations-overview)).
+  It allows 100 reads a day for an organisation, one for each project, so
+  agents read up to 50 at a time and say what they did not.
+- **Key use is given by the day**, only as far back as the dates shown, and may miss
+  the last days. Google leaves out disabled keys, so agents compare it with the
+  list of keys.
+- **Access is read from allow policies.** Deny policies, access control lists on
+  objects and signed URLs do not show, and a group counts as one member: read
+  who is in it with Google Workspace Audit.
+- **The rest by hand.** Essential Contacts, Privileged Access Manager grants, VM
+  patch reports and budgets have no read of their own. Agents can ask for
+  temporary credentials to read them, or ask you for the console page.
 
 ## Containing an incident
 
@@ -398,7 +491,7 @@ account.
 
 It asks for `cloud-platform`, which is all of Google Cloud: IAM's key and
 account actions and Resource Manager's policy changes take no narrower one.
-Only this tool asks for it, at its own sign-in. It also asks for
+It asks at a sign-in of its own, in a project apart from the tools that read. It also asks for
 `userinfo.email`, to ask Google which account signed in. So the role of
 the account that signs in is the only real limit: sign in with an account kept
 for containment that holds the Pion Containment custom role below and nothing
@@ -415,16 +508,16 @@ group it belongs to.
 
 ### Setting it up with least access
 
-1. **Enable four more APIs** in the project that holds your Google Cloud Detection
-   client: the
+1. **Enable four APIs** in the project kept for Pion's Containment tools, apart
+   from the one the reading tools use: the
    [IAM API](https://console.cloud.google.com/apis/library/iam.googleapis.com),
    [Cloud Resource Manager API](https://console.cloud.google.com/apis/library/cloudresourcemanager.googleapis.com),
    [Compute Engine API](https://console.cloud.google.com/apis/library/compute.googleapis.com)
    and [Cloud Storage API](https://console.cloud.google.com/apis/library/storage-api.googleapis.com).
 2. **Add the scopes** `https://www.googleapis.com/auth/cloud-platform` and
    `https://www.googleapis.com/auth/userinfo.email` under
-   [Data Access](https://console.cloud.google.com/auth/scopes). The same iOS
-   client serves both tools.
+   [Data Access](https://console.cloud.google.com/auth/scopes) there, and make an
+   iOS client there, or use Google Workspace Containment's.
 3. **Make a custom role**, Pion Containment, with only these permissions. Save
    them as `pion-containment.yaml`:
 
@@ -485,7 +578,10 @@ group it belongs to.
 4. **Grant the role** to the account kept for containment, on the
    organisation, folder or project to act on. If a VM's network is a Shared
    VPC, the isolation's firewall rules go in the network's host project, which
-   must be inside the scope and where the role is granted too.
+   must be inside the scope and where the role is granted too. With
+   [Privileged Access Manager](https://docs.cloud.google.com/iam/docs/pam-overview)
+   the account can hold the role only for the hours it needs, once someone
+   approves.
 5. **Set Scope and its ID** as for Google Cloud Detection, and **Account that signs
    in** to that account's email. Choose **Add & Connect**, sign in as that
    account, and ask an agent to run **check-access**, giving it a project to

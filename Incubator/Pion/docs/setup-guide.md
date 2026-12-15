@@ -23,8 +23,11 @@ in **Settings → Tools**, each with an account, app or key of its own.
 - Give every tool an account of its own, used for nothing else, so its activity
   stands out in the service's own logs and you can revoke it without breaking
   anything else.
-- Keep a service's detection and containment tools apart: their ordinary
-  operations use the reading or response access that each needs.
+- Keep a service's detection, audit and containment tools apart: their ordinary
+  operations use the watching, reviewing or response access that each needs.
+- For Google, make the projects and accounts in **Google Workspace**'s
+  [Projects and accounts](tools/google-workspace.md#projects-and-accounts) first:
+  all six Google tools use them.
 - Give each tool the least access its Setup Steps list, and no more.
 - Protect the accounts that sign in as administrators with the strongest
   sign-in the service offers.

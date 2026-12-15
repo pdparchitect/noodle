@@ -2,7 +2,7 @@ import Foundation
 import NoodleCore
 import NoodleToolConnections
 
-/// Google Cloud Detection's deeper reads, all through the scopes it already holds: who can act as a service account,
+/// Google Cloud's deeper reads, all through the scopes Detection already holds: who can act as a service account,
 /// what is public, which keys exist, what changed in the last 35 days, which organisation policies are set, where
 /// Data Access logging is on, and one Security Command Center finding in full or all of them counted.
 extension GoogleCloud {
@@ -150,7 +150,7 @@ extension GoogleCloud {
     struct FindingDetail: ServiceOperation {
         struct Input: Decodable, Sendable { let name: String }
         static let name = "scc-finding"
-        static let jobs: Set<ToolJob> = [.detection]
+        static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "One Security Command Center finding in full, by the name scc-findings shows: its description and next steps, MITRE ATT&CK tactic and techniques, who acted, from where, with which key and through whom for a threat, the resource and its project, when it was created and last seen, and its source's own properties."
         static let input = JSONSchema.object([
             "name": .string("The finding's full name, such as organizations/123/sources/456/findings/abc."),
@@ -562,7 +562,7 @@ extension GoogleCloud {
             }
             lines.append("\(user.count) user-managed, \(newUser.count) made in the last \(days) days and \(user.filter(\.disabled).count) disabled; \(system.count) system-managed, which Google holds and rotates\(includeSystem || system.isEmpty ? "" : ", counted, not listed; set includeSystemManaged to list them").")
             if let shortfall = GoogleCloud.shortfall(listing, "keys") { lines.append(shortfall) }
-            lines.append("Cloud Asset's IAM data can lag by up to 7 days, so a key made or deleted lately may not show: audit-logs method CreateServiceAccountKey or UploadServiceAccountKey shows each one made, with its name. When each key was last used is not available: Google gives it only through Policy Analyzer's activity API, which needs a scope this tool does not take.")
+            lines.append("Cloud Asset's IAM data can lag by up to 7 days, so a key made or deleted lately may not show: audit-logs method CreateServiceAccountKey or UploadServiceAccountKey shows each one made, with its name. When each key was last used is in Google Cloud Audit's key-usage, as Google gives it only to a sign-in for all of Google Cloud.")
             struct Result: Encodable { let keys: [Kept]; let userManaged: Int; let systemManaged: Int; let recent: Int; let read: Int; let more: Bool; let stopped: String? }
             return try ServiceResult(text: lines.joined(separator: "\n"), structured: Result(keys: Array(listed.prefix(Self.kept)), userManaged: user.count, systemManaged: system.count,
                                                                                       recent: newUser.count, read: listing.read, more: listing.token != nil, stopped: listing.stopped))
@@ -861,7 +861,7 @@ extension GoogleCloud {
         struct Input: Decodable, Sendable { let service: String? }
         static let name = "logging-coverage"
         static let capped = true
-        static let jobs: Set<ToolJob> = [.audit]
+        static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "Where Data Access audit logging is on across the scope, from the audit configuration in the organisation's, folders' and projects' IAM policies: for a service, such as storage.googleapis.com, whether each project logs data reads, data writes and admin reads, each on, off or unknown and why, with whom it exempts; otherwise every configuration set. Run it before taking no reads found as none."
         static let input = JSONSchema.object([
             "service": .string("The service to check, such as storage.googleapis.com, secretmanager.googleapis.com or iamcredentials.googleapis.com. Every configuration set when left out."),

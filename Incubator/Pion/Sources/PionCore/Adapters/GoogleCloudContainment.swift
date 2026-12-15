@@ -55,7 +55,7 @@ extension GoogleCloud {
                      ToolField(key: "id", title: "Organization, folder or project ID", placeholder: "123456789012", kind: .identifier),
                      ToolField(key: "clientID", title: "Client ID", placeholder: "1234-abc.apps.googleusercontent.com", kind: .identifier),
                      ToolField(key: "signer", title: "Account that signs in", placeholder: "pion-containment@example.com", kind: .text)],
-            // IAM, Resource Manager's policy changes and Compute Engine's actions take no narrower scope, so only this
+            // IAM, Resource Manager's policy changes and Compute Engine's actions take no narrower scope, so this
             // tool asks for all of Google Cloud, at a sign-in of its own; the custom role of the account that signs in
             // is what limits it. The email scope lets it ask Google which account signed in, and so check the one
             // entered before removing access.
@@ -67,11 +67,12 @@ extension GoogleCloud {
     static let emailScope = "https://www.googleapis.com/auth/userinfo.email"
 
     static let containmentSetup = [
-        "In the Google Cloud project that holds your Google Cloud Detection client, also enable the [Identity and Access Management (IAM) API](https://console.cloud.google.com/apis/library/iam.googleapis.com), the [Cloud Resource Manager API](https://console.cloud.google.com/apis/library/cloudresourcemanager.googleapis.com), the [Compute Engine API](https://console.cloud.google.com/apis/library/compute.googleapis.com) and the [Cloud Storage API](https://console.cloud.google.com/apis/library/storage-api.googleapis.com). Pion's requests count against this project.",
-        "Under Google Auth Platform's [Data Access](https://console.cloud.google.com/auth/scopes), add the scopes `https://www.googleapis.com/auth/cloud-platform` and `https://www.googleapis.com/auth/userinfo.email`, by which Pion asks Google which account signed in. Only Google Cloud Containment asks for cloud-platform, at a sign-in of its own; Google Cloud Detection keeps its narrower scopes.",
-        "Paste that same iOS client's **Client ID** here, or create one under [Clients](https://console.cloud.google.com/auth/clients) of the type **iOS** with the bundle ID `com.pdparchitect.pion` (`com.pdparchitect.pion.local` for Pion Dev).",
+        GoogleProject.respond("the [Identity and Access Management (IAM) API](https://console.cloud.google.com/apis/library/iam.googleapis.com), the [Cloud Resource Manager API](https://console.cloud.google.com/apis/library/cloudresourcemanager.googleapis.com), the [Compute Engine API](https://console.cloud.google.com/apis/library/compute.googleapis.com) and the [Cloud Storage API](https://console.cloud.google.com/apis/library/storage-api.googleapis.com)") + " Pion's requests count against it.",
+        GoogleProject.consent([platformScope, emailScope]) + " By the second, Pion asks Google which account signed in.",
+        GoogleProject.client,
+        sessionControl,
         "In [Roles](https://console.cloud.google.com/iam-admin/roles), on the organisation, choose **Create role**, name it Pion Containment and add only these permissions: \(containmentPermissions.map { "`\($0)`" }.joined(separator: ", ")). For a project's account, make it on the project and leave out the folder and organisation ones. Leave out any whose action you do not want agents to have: setIamPolicy lets whoever holds it change any binding, granting as well as removing, though Pion only removes.",
-        "Grant that role, and nothing else, to a Google account kept for containment, on the organisation, folder or project to act on. Never sign in with an Owner, Editor or Security Admin: the cloud-platform scope lets this sign-in do whatever the account can, so its role is what limits it.",
+        "Grant that role, and nothing else, to a Google account kept for containment, on the organisation, folder or project to act on. With [Privileged Access Manager](https://console.cloud.google.com/iam-admin/pam), it can hold the role only for the hours it needs, once someone approves. Never sign in with an Owner, Editor or Security Admin: the cloud-platform scope lets this sign-in do whatever the account can, so its role is what limits it.",
         "Set Scope and its ID as for Google Cloud Detection, and **Account that signs in** to that account's email: before removing access, Pion asks Google which account signed in, refuses if it is not this one, and refuses to remove that account's own access. Choose **Add & Connect**, sign in as that account, and ask an agent to run check-access.",
     ]
 

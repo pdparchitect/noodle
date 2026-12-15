@@ -3,14 +3,35 @@ import NoodleCore
 import NoodleToolConnections
 import Security
 
+/// The steps Google Workspace's and Google Cloud's tools share: a Google Cloud project for the four that read and another
+/// for the two that act, each with one iOS client. Signing out revokes what an account granted to a whole project, every
+/// client of it included, so tools that share a project share that; and no client that reads can ask to change anything
+/// in the project that acts.
+enum GoogleProject {
+    static func read(_ apis: String) -> String {
+        "In the Google Cloud console, pick the project kept for Pion's reading tools, or [create it](https://console.cloud.google.com/projectcreate) in your organisation, such as **sec-read**, and enable \(apis) in it. Google Workspace Detection and Audit and Google Cloud Detection and Audit share it; both Containment tools use a project of their own."
+    }
+
+    static func respond(_ apis: String) -> String {
+        "In the Google Cloud console, pick the project kept for Pion's Containment tools, or [create it](https://console.cloud.google.com/projectcreate) in your organisation, such as **sec-respond**, and enable \(apis) in it. Keep it apart from the project the Detection and Audit tools use, with as few people able to change it as possible."
+    }
+
+    static func consent(_ scopes: [String]) -> String {
+        "In that project, set up [Google Auth Platform](https://console.cloud.google.com/auth/overview) with the audience **Internal**, and under [Data Access](https://console.cloud.google.com/auth/scopes) add the scopes \(GoogleCloud.listed(scopes.map { "`\($0)`" })). Data Access takes a scope only once its API is enabled."
+    }
+
+    static let client = "Under [Clients](https://console.cloud.google.com/auth/clients) in that project, choose **Create client** of the type **iOS** with the bundle ID `com.pdparchitect.pion` (`com.pdparchitect.pion.local` for Pion Dev), or open the one already there, and copy its **Client ID** here."
+}
+
 /// Google Workspace's audit reports: sign-ins, admin actions, OAuth grants to apps, Drive and more, read as the admin
 /// who signs in with Google, the way Noodle signs in to Gmail, through an iOS OAuth client their organisation made for
 /// Pion's bundle ID. Each account is one admin's Workspace. Its Alert Center is not read: only a service account
 /// acting for an admin may, and an admin's own sign-in is refused its scope. The audit events behind most of its alerts
 /// are watched instead.
 ///
-/// Containment is a second tool with a sign-in of its own, so only the bots given it can even ask for an action, and
-/// the detection sign-in never carries a scope that can change accounts.
+/// Audit, in GoogleWorkspaceAudit.swift, reads how the organisation is set up, some of which Google gives only a super
+/// admin, so the admin Detection stays signed in as need not be one. Containment has a sign-in of its own too, so only
+/// the bots given it can even ask for an action, and no reading sign-in carries a scope that can change accounts.
 ///
 /// Why each tool asks for what it does, the least access to set each up with, and their caveats:
 /// Incubator/Pion/docs/tools/google-workspace.md. Change it with the scopes, setup steps or operations here.
@@ -35,14 +56,10 @@ public enum GoogleWorkspace {
         domain, a harmful app on a phone, and a file made public on the web or open to anyone with the link. An admin \
         resetting a password can be routine: check who did it and why before calling it an attack. A wake that names \
         an event read only in part means more of it happened than the watch could check: read security-events for its \
-        window and narrow it. To audit who holds what, \
-        admin-roles lists the super admins and every admin role with what it allows and who holds it. For a breach's \
+        window and narrow it. For a breach's \
         scope, users finds accounts by search, such as isEnrolledIn2Sv=false; user-groups and user-devices show what a user \
-        reaches through groups and which phones hold their data; all-devices lists every phone and tablet in the domain, \
-        longest unsynced first, with whose it is, to find one sold or lost but still allowed in; policy-settings reads \
-        the organisation's current settings, such as 2-step verification enforcement, Drive sharing outside and default \
-        link sharing, less secure apps and session length, which Google gives only to a super admin; and the takeout \
-        and vault reports show what was exported. \
+        reaches through groups and which phones hold their data; admin-roles lists the super admins and every admin role \
+        with what it allows and who holds it; and the takeout and vault reports show what was exported. \
         To investigate an account, start with user-timeline, everything it and admins did to it in one list; to follow an \
         address, ip-activity; for a deleted account, users with deleted true gives the profile ID to read its history by. \
         activity filters on an event's details, such as doc_id== for who opened a file or client_id== for an app. In a \
@@ -58,59 +75,64 @@ public enum GoogleWorkspace {
         domain, files made public or open to anyone with the link, and ownership handed over, with file IDs. Drive sharing \
         changes are drive events change_document_visibility, change_document_access_scope and change_user_access. When a \
         tool is refused or something you need seems missing, run check-access and tell the champion exactly what it says \
-        to change. Silence is not proof: Google lists events minutes to hours late, keeps most for 180 days, and Gmail \
-        events only in windows of 30 days; results say what was cut short or could not be read. A wake whose window \
-        holds no events but a report that could not be read means the alert watch cannot read that report: run \
-        check-access and tell the champion what it says. This tool cannot see \
-        current mail forwarding addresses, filters or delegates, a list of laptops and desktops, or Google's Alert \
-        Center; when policy-settings is refused, the Admin console's current settings, such as password, session, \
-        sharing and app access rules, show only as changes in the admin events. The mobile report's events do cover \
-        laptops and desktops enrolled through endpoint verification, as device types DESKTOP_CHROME, MAC, WINDOWS and \
-        LINUX. Use Proofpoint or Microsoft Defender for mail and CrowdStrike or Defender for endpoints, ask \
-        the champion for an Admin console page when a setting matters, and say what you could not check. domains lists \
-        the organisation's domains; their SPF, DKIM and DMARC are public DNS, which a DNS tool checks. \
+        to change. Use Proofpoint or Microsoft Defender for mail and CrowdStrike or Defender for endpoints. \
         Record each finding as evidence, citing the application, user \
         and time window. Hand the champion what to remediate exactly: Drive file IDs, each with the outside people or link \
         sharing to remove, and each phishing mail's Message-ID with who received it, for the Admin console's security \
-        investigation tool. These investigation operations only read: recommend suspending a user, signing them out, resetting their \
+        investigation tool.
+
+        ## Caveats
+
+        - Silence is not proof: Google lists events minutes to hours late, keeps most for 180 days, and Gmail events only in \
+        windows of 30 days; results say what was cut short or could not be read.
+        - A wake whose window holds no events but a report that could not be read means the alert watch cannot read that \
+        report: run check-access and tell the champion what it says.
+        - How the organisation is set up now, such as 2-step verification enforcement and Drive sharing, its domains and \
+        the whole list of phones are in Google Workspace Audit. Here a setting shows only when someone changes it, in the \
+        admin events: without Audit, ask the champion for the Admin console page and say what you could not check.
+        - This tool cannot see current mail forwarding addresses, filters or delegates, a list of laptops and desktops, or \
+        Google's Alert Center. The mobile report's events do cover laptops and desktops enrolled through endpoint \
+        verification, as device types DESKTOP_CHROME, MAC, WINDOWS and LINUX.
+        - These investigation operations only read: recommend suspending a user, signing them out, resetting their \
         password, removing their recovery details, revoking a token, wiping the account from a phone or changing sharing \
         to the champion.
         """,
         iconName: "google-workspace",
         configuration: .connection(.init(endpointTemplate: "https://admin.googleapis.com",
             fields: [ToolField(key: "clientID", title: "Client ID", placeholder: "1234-abc.apps.googleusercontent.com", kind: .identifier)],
-            // Read-only, as the tool only reads: audit reports, users, their admin roles, groups, mobile devices and domains, and
-            // from Cloud Identity the organisation's current settings. Laptops and desktops are in Cloud Identity's device API,
-            // whose read-only scope is not on Google's list of scopes a sign-in may request, so it could fail the whole sign-in.
-            oauth: .google(scopes: ["https://www.googleapis.com/auth/admin.reports.audit.readonly",
-                                    "https://www.googleapis.com/auth/admin.directory.rolemanagement.readonly",
-                                    "https://www.googleapis.com/auth/admin.directory.user.readonly",
-                                    "https://www.googleapis.com/auth/admin.directory.group.readonly",
-                                    "https://www.googleapis.com/auth/admin.directory.device.mobile.readonly",
-                                    "https://www.googleapis.com/auth/admin.directory.domain.readonly",
-                                    "https://www.googleapis.com/auth/cloud-identity.policies.readonly"], clients: []),
+            oauth: .google(scopes: readScopes, clients: []),
             oauthClientField: "clientID", adapter: "google-workspace")),
         setup: setup)
 
     static let setup = [
-        "In the [Google Cloud console](https://console.cloud.google.com), pick or create a project in your organisation, and enable the [Admin SDK API](https://console.cloud.google.com/apis/library/admin.googleapis.com) and the [Cloud Identity API](https://console.cloud.google.com/apis/library/cloudidentity.googleapis.com) in it.",
-        "Set up [Google Auth Platform](https://console.cloud.google.com/auth/overview) with the audience **Internal**, and under [Data Access](https://console.cloud.google.com/auth/scopes) add the scopes `https://www.googleapis.com/auth/admin.reports.audit.readonly`, `https://www.googleapis.com/auth/admin.directory.rolemanagement.readonly`, `https://www.googleapis.com/auth/admin.directory.user.readonly`, `https://www.googleapis.com/auth/admin.directory.group.readonly`, `https://www.googleapis.com/auth/admin.directory.device.mobile.readonly`, `https://www.googleapis.com/auth/admin.directory.domain.readonly` and `https://www.googleapis.com/auth/cloud-identity.policies.readonly`. Data Access takes a scope only once its API is enabled.",
-        "Under [Clients](https://console.cloud.google.com/auth/clients), choose **Create client** of the type **iOS** with the bundle ID `com.pdparchitect.pion` (`com.pdparchitect.pion.local` for Pion Dev), and copy its **Client ID** here.",
-        "In the Admin console's [Admin roles](https://admin.google.com/ac/roles), create a role such as **Pion Detection** with only **Reports**, **Users › Read**, **Groups › Read**, read access to admin roles, devices and domains, and assign it to an admin account kept for Pion, never a super admin. Google lets only a super admin read the organisation's current settings, so with this role policy-settings is refused and agents ask you for those Admin console pages instead.",
+        GoogleProject.read("the [Admin SDK API](https://console.cloud.google.com/apis/library/admin.googleapis.com)"),
+        GoogleProject.consent(readScopes),
+        GoogleProject.client,
+        "In the Admin console's [Admin roles](https://admin.google.com/ac/roles), create a role such as **Pion Detection** with only **Reports**, **Users › Read**, **Groups › Read** and read access to admin roles, devices and domains, and assign it to an admin account kept for Pion, never a super admin, as this tool stays signed in. Google Workspace Audit reads the settings only a super admin may.",
         "Choose **Add & Connect** and sign in as that admin.",
     ]
 
-    /// Every operation of both tools, each naming the jobs it serves; each tool offers those of its own job.
+    /// What Detection and Audit both ask for, read-only: audit reports, users, their admin roles, groups, mobile devices
+    /// and domains. Laptops and desktops are in Cloud Identity's device API, whose read-only scope is not on Google's
+    /// list of scopes a sign-in may request, so it could fail the whole sign-in.
+    static let readScopes = ["https://www.googleapis.com/auth/admin.reports.audit.readonly",
+                             "https://www.googleapis.com/auth/admin.directory.rolemanagement.readonly",
+                             "https://www.googleapis.com/auth/admin.directory.user.readonly",
+                             "https://www.googleapis.com/auth/admin.directory.group.readonly",
+                             "https://www.googleapis.com/auth/admin.directory.device.mobile.readonly",
+                             "https://www.googleapis.com/auth/admin.directory.domain.readonly"]
+
+    /// Every operation of the three tools, each naming the jobs it serves; each tool offers those of its own job.
     static let operations: [any ServiceOperation] = [
         IssueAccessToken(),
         Activity(), SecurityEvents(), AdminRoles(), Users(), UserGroups(), UserDevices(), AllDevices(), PolicySettings(), GroupMembers(), OAuthApps(), AppActivity(), UserTimeline(),
-        IPActivity(), LinkClicks(), Domains(), CheckAccess(), DriveExposure(), MailTrace(), ClientActivity(),
+        IPActivity(), LinkClicks(), Domains(), CheckAccess(), AuditCheckAccess(), DriveExposure(), MailTrace(), ClientActivity(),
         UserState(), Tokens(), Apps(), AppPasswords(), ContainmentDevices(), ContainmentCheckAccess(), SignOut(), ResetPassword(), RemoveRecovery(),
         RevokeToken(), DeleteAppPassword(), InvalidateBackupCodes(), DeviceBlock(), Suspend(), Unsuspend(),
     ]
 
     /// The Reports API turns away part of a burst of about 19 requests at once, well inside its per-minute quota.
-    public static let adapter = OperationAdapter(operations: operations, job: .detection, trigger: NewSecurityEvents(), simultaneousRequests: 8)
+    public static let adapter = OperationAdapter(operations: operations, job: .detection, auditTool: true, trigger: NewSecurityEvents(), simultaneousRequests: 8)
 
     /// Suspending, resetting a password and removing recovery details take the broad user scope, as Google has none
     /// narrower; what the token can really do is set by the signing-in admin's role, which the setup keeps to those and
@@ -147,18 +169,21 @@ public enum GoogleWorkspace {
         iconName: "google-workspace",
         configuration: .connection(.init(endpointTemplate: "https://admin.googleapis.com",
             fields: [ToolField(key: "clientID", title: "Client ID", placeholder: "1234-abc.apps.googleusercontent.com", kind: .identifier)],
-            oauth: .google(scopes: ["https://www.googleapis.com/auth/admin.directory.user",
-                                    "https://www.googleapis.com/auth/admin.directory.user.security",
-                                    "https://www.googleapis.com/auth/admin.directory.device.mobile.action"], clients: []),
+            oauth: .google(scopes: containmentScopes, clients: []),
             oauthClientField: "clientID", adapter: "google-workspace-containment")),
         setup: containmentSetup)
+
+    static let containmentScopes = ["https://www.googleapis.com/auth/admin.directory.user",
+                                    "https://www.googleapis.com/auth/admin.directory.user.security",
+                                    "https://www.googleapis.com/auth/admin.directory.device.mobile.action"]
 
     static let containmentSetup = [
         "In the Admin console's [Admin roles](https://admin.google.com/ac/roles), create a role such as **Pion Containment** with only **Users › Read**, **Users › Update › Suspend users**, **Reset password** and **Force password change**, **Security › User Security Management** and **Services › Mobile Device Management**.",
         "To let agents remove a recovery email or phone too, add **Users › Update** itself: Google names no narrower privilege for recovery details, and it lets the role change any non-admin's profile. Leave it out and Pion's other actions still work.",
         "Assign it to an admin account kept for Pion, never a super admin. Its role, not the sign-in, limits what Pion can do.",
-        "In the Google Cloud project of your Google Workspace Detection client, check the [Admin SDK API](https://console.cloud.google.com/apis/library/admin.googleapis.com) is enabled and add the scopes `https://www.googleapis.com/auth/admin.directory.user`, `https://www.googleapis.com/auth/admin.directory.user.security` and `https://www.googleapis.com/auth/admin.directory.device.mobile.action` under [Data Access](https://console.cloud.google.com/auth/scopes).",
-        "Paste that same iOS client's **Client ID** here, or create one under [Clients](https://console.cloud.google.com/auth/clients) of the type **iOS** with the bundle ID `com.pdparchitect.pion` (`com.pdparchitect.pion.local` for Pion Dev).",
+        GoogleProject.respond("the [Admin SDK API](https://console.cloud.google.com/apis/library/admin.googleapis.com)"),
+        GoogleProject.consent(containmentScopes),
+        GoogleProject.client,
         "If your organisation limits API access, mark the client **Trusted** in the Admin console's [API controls](https://admin.google.com/ac/owl).",
         "Choose **Add & Connect** and sign in as the admin with the Pion Containment role.",
     ]
@@ -724,7 +749,7 @@ extension GoogleWorkspace {
         }
         static let name = "activity"
         static let capped = true
-        static let jobs: Set<ToolJob> = [.detection]
+        static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "Audit events of one report, newest first, by user, event name, IP address, an event's details and time, with each event's details and where its address is."
         static let input = JSONSchema.object([
             "application": .string("Which report.", oneOf: GoogleWorkspace.applications),
@@ -877,7 +902,7 @@ extension GoogleWorkspace {
     struct Tokens: ServiceOperation {
         typealias Input = UserInput
         static let name = "tokens"
-        static let jobs: Set<ToolJob> = [.audit, .containment]
+        static let jobs: Set<ToolJob> = [.containment]
         static let summary = "The apps a user has granted access to their account, with each app's client ID and scopes."
         static let input = userSchema
 
@@ -896,7 +921,7 @@ extension GoogleWorkspace {
     struct AppPasswords: ServiceOperation {
         typealias Input = UserInput
         static let name = "app-passwords"
-        static let jobs: Set<ToolJob> = [.audit, .containment]
+        static let jobs: Set<ToolJob> = [.containment]
         static let summary = "A user's app passwords, which sign in without 2-step verification, with when each was made and last used."
         static let input = userSchema
 
@@ -1660,8 +1685,10 @@ extension GoogleWorkspace {
         /// Google's Policy API overview says only a super admin can use it.
         static let policies = Need(title: "Organisation settings", api: "Cloud Identity API", apiID: "cloudidentity.googleapis.com",
                                    scope: "https://www.googleapis.com/auth/cloud-identity.policies.readonly", privilege: "super admin",
-                                   forbidden: "Google lets only a super admin read the organisation's current settings, and the setup keeps this tool's admin from being one: "
-                                       + "ask the champion for the Admin console pages for the settings that matter, and say what you could not check.")
+                                   forbidden: "Google lets only a super admin read the organisation's current settings: sign this tool in as one, which its read-only scopes "
+                                       + "let change nothing, or ask the champion for the Admin console pages for the settings that matter, and say what you could not check.")
+        static let orgUnits = Need(title: "Organisational units", api: "Admin SDK API", apiID: "admin.googleapis.com",
+                                   scope: "https://www.googleapis.com/auth/admin.directory.orgunit.readonly", privilege: "Organizational Units › Read")
         static let domains = Need(title: "Domains", api: "Admin SDK API", apiID: "admin.googleapis.com",
                                   scope: "https://www.googleapis.com/auth/admin.directory.domain.readonly", privilege: "read access to domains")
         static let containmentUsers = Need(title: "Users", api: "Admin SDK API", apiID: "admin.googleapis.com",
@@ -1734,31 +1761,35 @@ extension GoogleWorkspace {
     struct CheckAccess: ServiceOperation {
         struct Input: Decodable, Sendable {}
         static let name = "check-access"
-        static let jobs: Set<ToolJob> = [.detection, .audit]
+        static let jobs: Set<ToolJob> = [.detection]
         static let summary = "Tries each thing this tool reads once and says what works and, for what does not, exactly what to change: a scope, an API or the admin's role. Run it when a tool is refused."
         static let input = JSONSchema.object([:])
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            let admin = try service.at(host: "admin.googleapis.com"), identity = try service.at(host: "cloudidentity.googleapis.com")
-            let directory = ["admin", "directory", "v1"]
-            let lines = await GoogleWorkspace.check([
-                (.reports, { _ = try await admin.data(["admin", "reports", "v1", "activity", "users", "all", "applications", "login"],
-                                                      query: ["startTime": ServiceInput.daysAgo(1), "maxResults": "1"]) }),
-                (.users, { _ = try await admin.data(directory + ["users"], query: ["customer": "my_customer", "maxResults": "1"]) }),
-                (.adminRoles, { _ = try await admin.data(directory + ["customer", "my_customer", "roles"], query: ["maxResults": "1"]) }),
-                (.groups, { _ = try await admin.data(directory + ["groups"], query: ["customer": "my_customer", "maxResults": "1"]) }),
-                (.mobileDevices, { _ = try await admin.data(directory + ["customer", "my_customer", "devices", "mobile"], query: ["maxResults": "1"]) }),
-                (.domains, { _ = try await admin.data(directory + ["customer", "my_customer", "domains"]) }),
-                (.policies, { _ = try await identity.data(["v1", "policies"], query: ["pageSize": "1"]) }),
-                // A working sign-in report does not prove the others: Gmail's needs a window, and some editions lack it.
-                (Need.report("Takeout report"), { _ = try await admin.data(["admin", "reports", "v1", "activity", "users", "all", "applications", "takeout"],
-                                                                       query: ["startTime": ServiceInput.daysAgo(1), "maxResults": "1"]) }),
-                (Need.report("Gmail report"), { _ = try await admin.data(["admin", "reports", "v1", "activity", "users", "all", "applications", "gmail"],
-                                                                     query: ["startTime": ServiceInput.daysAgo(1), "endTime": ServiceInput.daysAgo(0),
-                                                                             "maxResults": "1"]) }),
-            ])
+            let lines = await GoogleWorkspace.check(try GoogleWorkspace.readProbes(service))
             return try ServiceResult(text: lines.joined(separator: "\n"), structured: ["checks": lines])
         }
+    }
+
+    /// The smallest request for each thing Detection and Audit both read.
+    static func readProbes(_ service: ServiceClient) throws -> [(Need, () async throws -> Void)] {
+        let admin = try service.at(host: "admin.googleapis.com")
+        let directory = ["admin", "directory", "v1"]
+        return [
+            (.reports, { _ = try await admin.data(["admin", "reports", "v1", "activity", "users", "all", "applications", "login"],
+                                                  query: ["startTime": ServiceInput.daysAgo(1), "maxResults": "1"]) }),
+            (.users, { _ = try await admin.data(directory + ["users"], query: ["customer": "my_customer", "maxResults": "1"]) }),
+            (.adminRoles, { _ = try await admin.data(directory + ["customer", "my_customer", "roles"], query: ["maxResults": "1"]) }),
+            (.groups, { _ = try await admin.data(directory + ["groups"], query: ["customer": "my_customer", "maxResults": "1"]) }),
+            (.mobileDevices, { _ = try await admin.data(directory + ["customer", "my_customer", "devices", "mobile"], query: ["maxResults": "1"]) }),
+            (.domains, { _ = try await admin.data(directory + ["customer", "my_customer", "domains"]) }),
+            // A working sign-in report does not prove the others: Gmail's needs a window, and some editions lack it.
+            (Need.report("Takeout report"), { _ = try await admin.data(["admin", "reports", "v1", "activity", "users", "all", "applications", "takeout"],
+                                                                   query: ["startTime": ServiceInput.daysAgo(1), "maxResults": "1"]) }),
+            (Need.report("Gmail report"), { _ = try await admin.data(["admin", "reports", "v1", "activity", "users", "all", "applications", "gmail"],
+                                                                 query: ["startTime": ServiceInput.daysAgo(1), "endTime": ServiceInput.daysAgo(0),
+                                                                         "maxResults": "1"]) }),
+        ]
     }
 
     /// Tries what Google Workspace Containment can safely: reading users, one user's tokens and the mobile devices.
@@ -2102,7 +2133,7 @@ extension GoogleWorkspace {
         struct Input: Decodable, Sendable {}
         static let name = "apps"
         static let capped = true
-        static let jobs: Set<ToolJob> = [.audit, .containment]
+        static let jobs: Set<ToolJob> = [.containment]
         static let summary = "Every app holding access to accounts now, across all users, by client ID, with its scopes and holders, those that read mail or files or administer first."
         static let input = JSONSchema.object([:])
 
@@ -2193,7 +2224,7 @@ extension GoogleWorkspace {
         struct Input: Decodable, Sendable { let user: String?, since: String?, until: String?, limit: Int? }
         static let name = "drive-exposure"
         static let capped = true
-        static let jobs: Set<ToolJob> = [.detection]
+        static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "What left through Drive in a window, for one user or everyone: downloads, copies and prints by person and file, files shared with people outside the organisation by their domain, files made public or open to anyone with the link, and ownership handed over, each with the file's ID and title to fix it by."
         static let input = JSONSchema.object([
             "user": .string("Only what this user did: their email, or the profile ID of a deleted account. Everyone when left out."),

@@ -4,12 +4,15 @@ guides: [setup]
 
 # Google Workspace
 
-Pion has two Google Workspace tools, each with its own sign-in:
+Pion has three Google Workspace tools, each with its own sign-in:
 
 - **Google Workspace Detection** reads your audit reports: sign-ins, admin actions,
   apps granted access, Drive activity and more, and who holds which admin role.
   It wakes the agents it is assigned to when an audit event means an attack. It
   cannot change anything.
+- **Google Workspace Audit** reads how the organisation is set up, as evidence
+  for a review: its current settings, admins, users, groups, phones and
+  domains. It cannot change anything either.
 - **Google Workspace Containment** shows an account's state and contains it:
   signing a user out everywhere, resetting a stolen password, removing
   recovery details an attacker set, revoking an app's access, deleting an app
@@ -19,10 +22,12 @@ Pion has two Google Workspace tools, each with its own sign-in:
   exactly what it will do and the agent's reason, and runs only once approved.
   The Investigation's Audit Log records each request and how it was decided.
 
-They are separate so that the access to change accounts is given on purpose, to
-the agents you choose. An agent with only the detection tool cannot request
-account-containment actions, and its sign-in never carries access that could change an
-account.
+They are separate so that each sign-in holds only what its work needs. Google
+lets only a super admin read the organisation's settings, which an audit needs
+and a tool that stays signed in to watch for attacks should not have. The access
+to change accounts is given on purpose, to the agents you choose: an agent
+without the containment tool cannot request its actions, and the sign-ins of
+the other two never carry access that could change an account.
 
 The quick steps for each are under **Setup Steps** in **Settings → Tools**. This
 guide explains them.
@@ -30,7 +35,7 @@ guide explains them.
 The pages they use:
 
 - [Admin SDK API](https://console.cloud.google.com/apis/library/admin.googleapis.com),
-  to enable in the Google Cloud project, and for Google Workspace Detection the
+  to enable in the Google Cloud project, and for Google Workspace Audit the
   [Cloud Identity API](https://console.cloud.google.com/apis/library/cloudidentity.googleapis.com)
   too. Enable them first: Data Access takes a scope only once its API is
   enabled.
@@ -40,6 +45,61 @@ The pages they use:
 - The Admin console's [Admin roles](https://admin.google.com/ac/roles) for the
   roles, and [API controls](https://admin.google.com/ac/owl) to mark Pion's client
   Trusted.
+
+## Projects and accounts
+
+This is the layout for all six Google tools, Google Workspace's and
+[Google Cloud's](google-cloud.md). Pion signs in to each as a person, through a
+client your organisation makes. It uses no service account, key file or
+domain-wide delegation, so make none for it.
+
+**Two Google Cloud projects**, each with Google Auth Platform set to
+**Internal** and one iOS client with the bundle ID `com.pdparchitect.pion`:
+
+| Project | Tools | APIs to enable |
+| --- | --- | --- |
+| For reading, such as `sec-read` | Google Workspace Detection and Audit, Google Cloud Detection and Audit | Admin SDK, Cloud Identity, Cloud Logging, Cloud Asset, Security Command Center, Cloud Resource Manager, Policy Analyzer, Recommender |
+| For acting, such as `sec-respond` | Google Workspace Containment, Google Cloud Containment | Admin SDK, IAM, Cloud Resource Manager, Compute Engine, Cloud Storage |
+
+The projects hold only the APIs and clients, and no resources. Google asks for a
+billing account on the second before it enables Compute Engine. Let as few
+people as possible change either project, the second above all.
+
+**Five accounts**, used for nothing else:
+
+| Account | Signs in to | Access |
+| --- | --- | --- |
+| Detection | Google Workspace Detection and Google Cloud Detection | An admin role that only reads, and viewer roles in IAM |
+| Workspace Audit | Google Workspace Audit | Super admin, for the organisation's settings, or an admin role that only reads without them |
+| Cloud Audit | Google Cloud Audit | Viewer roles in IAM |
+| Workspace Containment | Google Workspace Containment | The Pion Containment admin role |
+| Cloud Containment | Google Cloud Containment | The Pion Containment custom role in IAM |
+
+Keep the super admin out of every other tool. A super admin can make itself an
+administrator of Google Cloud, and Google Cloud Audit's sign-in can do whatever
+its account can, so the two must not be one account. Protect all five with
+security keys.
+
+Three things to know before signing in:
+
+- **Signing out reaches further than one tool.** Google ends what an account
+  granted to a whole project, not to one client
+  ([Google's guide](https://developers.google.com/identity/protocols/oauth2/native-app)).
+  Signing out of Google Workspace Detection also signs out Google Cloud
+  Detection when both use the same account and project: sign in to the other
+  again.
+- **Google Cloud session control can end the Google Cloud tools' sign-ins.** If
+  your organisation makes people sign in to Google Cloud again every few hours,
+  it applies to every app that asks for Google Cloud's access. Mark Pion's
+  clients **Trusted** in [API controls](https://admin.google.com/ac/owl), and
+  tick **Exempt Trusted apps** under Security › Access and data control ›
+  Google Cloud session control
+  ([Google's guide](https://knowledge.workspace.google.com/admin/security/set-session-length-for-google-cloud-services)).
+  Otherwise the alert watch stops each time, and agents tell you to sign in.
+- **Containment's Google Cloud access can be temporary.** With
+  [Privileged Access Manager](https://docs.cloud.google.com/iam/docs/pam-overview)
+  the Cloud Containment account holds its role only for the hours it needs, once
+  someone approves. It covers roles in IAM, not admin roles in the Admin console.
 
 ## How Google limits what Pion can do
 
@@ -57,7 +117,9 @@ passwords, change recovery details or make someone an admin, and Google offers
 nothing narrower. Pion only ever asks Google for the actions listed in this
 guide, but the admin role is what really limits a sign-in, should anything go
 wrong. So the setup steps have you sign in with an admin account kept for Pion,
-whose role allows only what the tool needs, and never a super admin.
+whose role allows only what the tool needs. The one place for a super admin is
+Google Workspace Audit, where every access Pion asks for is read-only, so the
+sign-in can change nothing whoever signs in.
 
 Anyone in your organisation can complete the sign-in, admin or not. Without the
 right admin role every request is refused, and the agents are told what the
@@ -66,9 +128,8 @@ role is missing.
 ## Google Workspace Detection
 
 Pion asks only for read-only access: to audit reports, and to users, admin
-roles, groups, mobile devices and domains; and through Cloud Identity, to the
-organisation's current settings. With it agents can investigate an account
-and audit how the organisation is set up:
+roles, groups, mobile devices and domains. With it agents can investigate an
+account:
 
 - **Its activity**, and what admins did to it, in one timeline across every
   report it appears in: sign-ins, password, recovery and 2-step verification
@@ -84,27 +145,6 @@ and audit how the organisation is set up:
   recovery email and phone (flagged when they lead outside the domain), aliases.
 - **What it reaches:** its groups and who else reads them, flagging outside
   members; the phones and tablets that sync its mail and files.
-- **Every phone and tablet in the domain:** who owns each, its model, OS and
-  status, when it first and last synced, and whether Google finds it
-  compromised, with counts of those approved but not synced for 90 days or
-  more, blocked, pending and compromised. Approved ones come first, longest
-  unsynced first: a
-  phone sold, lost or replaced stops syncing but stays approved until an admin
-  removes it. Agents can ask for one person's, one status, or only those not
-  synced for a number of days. Google does not say whether a device is
-  personal or company-owned; its type says how it syncs, and for Android
-  whether the account is in a work profile.
-- **The organisation's current settings:** whether 2-step verification is
-  enforced and with which methods, less secure apps, how long web sessions
-  last, the password policy, account recovery, who Drive files can be shared
-  with outside the organisation and how new files are shared by default,
-  automatic mail forwarding, Chat and Meet with people outside, and which apps
-  may reach the organisation's data, each for the organisational unit or group
-  it applies to, said plainly; every other setting Google gives is listed as
-  it gives it. Google lists only settings with a value set, so agents say
-  which of these it did not list. Google lets only a super admin read them,
-  so with the least-access role below they are refused and agents ask you for
-  those Admin console pages instead.
 - **OAuth apps:** every app people granted access in the last six months, by
   client ID and scopes, with who granted and revoked it, and what each app
   pulled through its API calls and how much data. Apps an admin gave
@@ -135,9 +175,6 @@ and audit how the organisation is set up:
   each with the file's ID and title so it can be fixed. When the
   organisation's domains cannot be read, every share and new owner is listed,
   said not known to be inside or outside.
-- **The domains:** every domain and alias the organisation has, which is
-  primary and which are not verified. Whether others can send mail as them
-  (SPF, DKIM, DMARC) is public, and Pion's DNS tool checks it with no setup.
 
 It also wakes the agents for the signs of an account being taken over: a
 suspicious sign-in, whether Google blocked it or it succeeded; 2-step
@@ -188,22 +225,80 @@ Containment.
 
 **Least access:** an admin account kept for Pion, with a custom role holding only
 **Reports**, **Users › Read**, **Groups › Read**, and read access to admin roles,
-mobile devices and domains. Its Google Cloud project needs the
+mobile devices and domains, never a super admin, as this tool stays signed in.
+Its Google Cloud project needs the
 [Admin SDK API](https://console.cloud.google.com/apis/library/admin.googleapis.com)
-and the [Cloud Identity API](https://console.cloud.google.com/apis/library/cloudidentity.googleapis.com)
-enabled. A super admin works too, and is the only admin Google lets read the
-organisation's current settings, but gives a lost sign-in far more reach than
-reading needs.
+enabled.
 
 Google does not say which Admin console privileges let a role read admin roles,
 mobile devices and domains. If agents are told something cannot be read, add the
 privilege for it to the role and try again; audit reports keep working
-meanwhile. Laptops, desktops and company-owned devices are not listed: the
+meanwhile.
+
+## Google Workspace Audit
+
+Pion asks for the same read-only access as Detection, and for two more that only
+an audit needs: the organisation's current settings, through Cloud Identity,
+and its organisational units, to name the ones each setting applies to. With it
+agents gather:
+
+- **The organisation's current settings:** whether 2-step verification is
+  enforced and with which methods, less secure apps, how long web sessions
+  last, the password policy, account recovery, who Drive files can be shared
+  with outside the organisation and how new files are shared by default,
+  automatic mail forwarding, Chat and Meet with people outside, and which apps
+  may reach the organisation's data, each for the organisational unit or group
+  it applies to, said plainly; every other setting Google gives is listed as
+  it gives it. Agents can ask for one organisational unit by its path, such as
+  `/Engineering`. Google lists only settings with a value set, so agents say
+  which of these it did not list.
+- **Who administers it:** the super admins and every admin role, with what it
+  allows and who holds it.
+- **Its accounts:** who lacks 2-step verification, who is suspended and when each
+  last signed in; and for a sampled user, their groups and phones.
+- **Every phone and tablet in the domain:** who owns each, its model, OS and
+  status, when it first and last synced, and whether Google finds it
+  compromised, with counts of those approved but not synced for 90 days or
+  more, blocked, pending and compromised. Approved ones come first, longest
+  unsynced first: a
+  phone sold, lost or replaced stops syncing but stays approved until an admin
+  removes it. Agents can ask for one person's, one status, or only those not
+  synced for a number of days. Google does not say whether a device is
+  personal or company-owned; its type says how it syncs, and for Android
+  whether the account is in a work profile.
+- **The domains:** every domain and alias the organisation has, which is
+  primary and which are not verified. Whether others can send mail as them
+  (SPF, DKIM, DMARC) is public, and Pion's DNS tool checks it with no setup.
+- **Apps and sharing:** the apps people granted access and those given
+  domain-wide delegation, and files shared outside or made public, as far back
+  as Google's audit events go.
+- **Evidence of change:** who changed a setting or a role, and when, from the
+  admin events.
+
+**Who signs in.** Google lets
+[only a super admin](https://docs.cloud.google.com/identity/docs/concepts/overview-policies)
+read the organisation's current settings, so a full audit needs one:
+
+- **A super admin kept for this tool**, with a security key. Every access Pion
+  asks for here is read-only, so a lost sign-in could read the organisation's
+  setup but change nothing.
+- **Or an admin with a custom role** holding only **Reports**, **Users › Read**,
+  **Groups › Read**, **Organizational Units › Read** and read access to admin
+  roles, mobile devices and domains. Everything works but the settings, and
+  agents ask you for those Admin console pages instead.
+
+Its Google Cloud project needs the
+[Admin SDK API](https://console.cloud.google.com/apis/library/admin.googleapis.com)
+and the [Cloud Identity API](https://console.cloud.google.com/apis/library/cloudidentity.googleapis.com)
+enabled.
+
+Laptops, desktops and company-owned devices are not listed: the
 access Google's device list takes is not among those Google lists for a
 sign-in like Pion's. The mobile audit report's events still cover laptops and desktops
 enrolled through endpoint verification, as device types `DESKTOP_CHROME`,
-`MAC`, `WINDOWS` and `LINUX`. A connection made before this
-access was asked for needs to sign in again.
+`MAC`, `WINDOWS` and `LINUX`. The apps that hold access to accounts now and
+users' app passwords are read with Google Workspace Containment, as Google gives
+them only to access that could also end them.
 
 ## Google Workspace Containment
 
@@ -232,10 +327,7 @@ their passwords and block their phones, but could not make anyone an admin or
 act on an admin. Only a super admin can reset another admin's password.
 
 The access to act on mobile devices is the narrowest Google offers that both
-lists them and acts on them. A connection made before this access was
-asked for needs to sign in again, and its Google Cloud project needs the scope
-`https://www.googleapis.com/auth/admin.directory.device.mobile.action` added
-under Data Access.
+lists them and acts on them.
 
 What each action does:
 
@@ -287,13 +379,13 @@ its password and check its recovery details, 2-step verification and apps first.
 - **Your organisation may block the sign-in.** If it limits which apps may reach
   Google's APIs, mark Pion's client as **Trusted** in the Admin console's
   [API controls](https://admin.google.com/ac/owl).
-- **One client serves both tools.** Add the scopes of both to the same Google
-  Cloud client and paste its Client ID into each tool. Each tool still signs in
-  on its own, and can use a different admin account.
+- **Containment has a project and client of its own.** Google's access for
+  changing accounts is then never on offer to the tools that only read; see
+  [Projects and accounts](#projects-and-accounts).
 
 ## Optional temporary credentials
 
-Both Workspace tools offer `temporary-credentials`. With your sidebar
+Each Workspace tool offers `temporary-credentials`. With your sidebar
 approval, Pion obtains a fresh access token for the connected Google admin
 and saves it privately for direct API calls. Its granted permissions and the
 admin's Workspace roles remain the access limits.
@@ -306,7 +398,7 @@ Pion switch for this handoff, and it does not create a command-line login profil
 
 ## When something does not work
 
-Both tools can check their own setup. Ask an agent to run **check-access**: it
+Each tool can check its own setup. Ask an agent to run **check-access**: it
 tries each thing the tool reads once, including the Gmail and Takeout reports,
 which a working sign-in report does not prove, and lists what works and, for
 what does not, exactly what to change: a scope missing from the sign-in (add it under
@@ -344,12 +436,10 @@ change an account, and says instead what each needs.
   events do include laptops and desktops enrolled through endpoint
   verification. Connect Proofpoint or Microsoft Defender for mail, and
   CrowdStrike or Defender for endpoints.
-- **Without a super admin, settings are seen only when they change.** Google
-  lets only a super admin read the organisation's current settings, such as
-  password and session rules, sharing limits and which apps may be granted
-  access. With the least-access role the admin events show every change to
-  them, and when a setting matters, agents ask you for that Admin console
-  page.
+- **Settings as they are now are in Google Workspace Audit**, signed in as a
+  super admin. Detection sees a setting only when someone changes it, in the
+  admin events. Without Audit, agents ask you for the Admin console page when
+  a setting matters.
 - **Containment cannot act on admins.** User Security Management never covers
   admins, and only a super admin can act on a super admin, so agents hand a
   compromised admin to a super admin with exactly what to do in the Admin

@@ -8,9 +8,9 @@ import XCTest
 /// and each tool offers those of its own job.
 final class ToolJobTests: XCTestCase {
     func testCredentialIssuanceIsAnOrdinaryExplicitAdapterOperationInEveryMode() async throws {
-        for name in ["aws", "aws-containment", "google-cloud", "google-cloud-containment", "azure", "azure-containment", "grafana", "splunk", "vercel", "vercel-containment",
+        for name in ["aws", "aws-containment", "google-cloud", "google-cloud-audit", "google-cloud-containment", "azure", "azure-containment", "grafana", "splunk", "vercel", "vercel-containment",
                      "entra", "entra-containment", "defender", "defender-containment", "okta", "okta-containment", "cloudflare", "cloudflare-containment",
-                     "crowdstrike", "crowdstrike-containment", "google-workspace", "google-workspace-containment", "github", "github-audit", "github-containment", "sentry", "wiz", "sentinel"] {
+                     "crowdstrike", "crowdstrike-containment", "google-workspace", "google-workspace-audit", "google-workspace-containment", "github", "github-audit", "github-containment", "sentry", "wiz", "sentinel"] {
             let connection = try ToolConnection(name: name, endpoint: URL(string: "https://fixture.invalid")!, adapter: name)
             let data = try await XCTUnwrap(PionAdapters.all[name]).tools(for: connection)
             let tools = try XCTUnwrap((JSONSerialization.jsonObject(with: data) as? [String: Any])?["tools"] as? [[String: Any]])
@@ -37,12 +37,14 @@ final class ToolJobTests: XCTestCase {
 
     private static let services = [
         Service(name: "GoogleWorkspace", operations: GoogleWorkspace.operations, detection: GoogleWorkspace.adapter, containment: GoogleWorkspace.containmentAdapter,
-                detectionTools: ["activity", "security-events", "admin-roles", "users", "user-groups", "user-devices", "all-devices", "policy-settings",
-                                 "group-members", "oauth-apps", "app-activity", "user-timeline", "ip-activity", "link-clicks", "domains", "check-access", "drive-exposure",
+                detectionTools: ["activity", "security-events", "admin-roles", "users", "user-groups", "user-devices",
+                                 "group-members", "oauth-apps", "app-activity", "user-timeline", "ip-activity", "link-clicks", "check-access", "drive-exposure",
                                  "mail-trace", "client-activity"],
                 containmentTools: ["user", "tokens", "apps", "app-passwords", "devices", "check-access", "sign-out", "reset-password", "remove-recovery",
                                    "revoke-token", "delete-app-password", "invalidate-backup-codes", "device-block", "suspend", "unsuspend"],
-                detectionRequests: 8, containmentRequests: 8),
+                detectionRequests: 8, containmentRequests: 8, audit: PionAdapters.all["google-workspace-audit"] as? OperationAdapter,
+                auditTools: ["policy-settings", "domains", "all-devices", "users", "admin-roles", "user-groups", "user-devices", "group-members", "oauth-apps",
+                             "activity", "drive-exposure", "check-access"]),
         Service(name: "AWS", operations: AWS.operations, detection: AWS.adapter, containment: AWS.containmentAdapter,
                 detectionTools: ["accounts", "regions", "cloudtrail-events", "guardduty-findings", "securityhub-findings", "access-key", "credential-report",
                                  "iam-access", "access-analyzer-findings", "ec2-instances", "find-resources", "open-security-groups", "logs-insights", "config-history",
@@ -55,12 +57,15 @@ final class ToolJobTests: XCTestCase {
                                    "close-findings", "check-access"],
                 detectionRequests: 8, containmentRequests: 2),
         Service(name: "GoogleCloud", operations: GoogleCloud.operations, detection: GoogleCloud.adapter, containment: GoogleCloud.containmentAdapter,
-                detectionTools: ["audit-logs", "security-events", "scc-findings", "scc-finding", "scc-summary", "iam-policies", "who-can-impersonate",
-                                 "public-resources", "sa-keys", "asset-history", "org-policies", "logging-coverage", "find-resources", "check-access"],
+                detectionTools: ["audit-logs", "security-events", "scc-findings", "scc-finding", "iam-policies", "who-can-impersonate",
+                                 "sa-keys", "asset-history", "logging-coverage", "find-resources", "check-access"],
                 containmentTools: ["disable-sa-key", "enable-sa-key", "disable-service-account", "enable-service-account", "remove-iam-member",
                                    "enforce-public-access-prevention", "revert-public-access-prevention", "snapshot-disks", "stop-instance",
                                    "isolate-instance", "unisolate-instance", "operation-status", "check-access"],
-                detectionRequests: 8, containmentRequests: 2),
+                detectionRequests: 8, containmentRequests: 2, audit: PionAdapters.all["google-cloud-audit"] as? OperationAdapter,
+                auditTools: ["access-review", "unused-roles", "key-usage", "audit-logs", "scc-findings", "scc-finding", "scc-summary", "iam-policies",
+                             "who-can-impersonate", "public-resources", "sa-keys", "asset-history", "org-policies", "logging-coverage", "find-resources",
+                             "check-access"]),
         Service(name: "Azure", operations: Azure.operations, detection: Azure.adapter, containment: Azure.containmentAdapter,
                 detectionTools: ["activity-log", "security-events", "defender-alerts", "resource-graph", "role-assignments", "deny-assignments", "check-access"],
                 containmentTools: ["remove-role-assignment", "deallocate-vm", "isolate-vm", "unisolate-vm", "rotate-storage-key", "restrict-storage",
@@ -195,6 +200,7 @@ final class ToolJobTests: XCTestCase {
             XCTAssertNil(service.containment.watchedTool, service.name)
             XCTAssertEqual(service.detection.simultaneousRequests, service.detectionRequests, service.name)
             XCTAssertEqual(service.containment.simultaneousRequests, service.containmentRequests, service.name)
+            XCTAssertEqual(service.audit == nil, service.auditTools.isEmpty, "\(service.name) has no Audit tool")
             if let audit = service.audit {
                 let offered = try await tools(audit)
                 XCTAssertEqual(Set(offered), service.auditTools.union(credentials), "\(service.name) Audit")
@@ -251,10 +257,11 @@ final class ToolJobTests: XCTestCase {
     /// sends must be one a scope of that tool's own sign-in allows, so a read moved into Detection that needs
     /// Containment's scopes, such as an account's tokens, fails here rather than for the champion.
     func testWorkspaceReadsAskOnlyForWhatTheirToolsSignInAllows() async throws {
-        for (preset, job) in [(GoogleWorkspace.preset, ToolJob.detection), (GoogleWorkspace.containment, .containment)] {
+        let audit = try XCTUnwrap(PionCatalogue.entries.first { $0.name == "Google Workspace Audit" })
+        for (preset, job) in [(GoogleWorkspace.preset, ToolJob.detection), (audit, .audit), (GoogleWorkspace.containment, .containment)] {
             guard case .connection(let configuration) = preset.configuration, let oauth = configuration.oauth else { return XCTFail(preset.name) }
             let connection = try preset.makeConnection(name: "Workspace", values: ["clientID": "1234-abc.apps.googleusercontent.com"])
-            for operation in GoogleWorkspace.operations where job.offers(type(of: operation).jobs) && type(of: operation).readOnly {
+            for operation in GoogleWorkspace.operations where job.offers(type(of: operation).jobs, auditTool: true) && type(of: operation).readOnly {
                 let name = type(of: operation).name
                 let service = AnswersEverything()
                 // mail-trace requires none of its fields, but at least one of what names a message.
@@ -313,6 +320,7 @@ final class ToolJobTests: XCTestCase {
         if parts.contains("mobile") { return either("admin.directory.device.mobile").union([auth + "admin.directory.device.mobile.action"]) }
         if parts.contains("roles") || parts.contains("roleassignments") || parts.contains("privileges") { return either("admin.directory.rolemanagement") }
         if parts.contains("domains") { return either("admin.directory.domain") }
+        if parts.contains("orgunits") { return either("admin.directory.orgunit") }
         if parts.contains("groups") { return either("admin.directory.group") }
         if parts.contains("users") { return either("admin.directory.user") }
         return []
