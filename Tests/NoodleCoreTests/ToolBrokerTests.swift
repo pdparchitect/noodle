@@ -60,6 +60,15 @@ final class ToolBrokerTests: XCTestCase {
         await XCTAssertThrowsErrorAsync(try await self.bridge(.call, provider: "vision"))
     }
 
+    /// A connection's service keeps its own time, shorter or, for a long read, longer, so the broker only backs it up.
+    func testTheBrokerLeavesAConnectionsTimeLimitToItsService() throws {
+        let plain = try ToolDescriptor.list(mcp: Data(#"{"tools":[{"name":"a","inputSchema":{"type":"object"}}]}"#.utf8))[0]
+        let declared = try ToolDescriptor.list(mcp: Data(#"{"tools":[{"name":"a","inputSchema":{"type":"object"},"_meta":{"noodle/timeout":600}}]}"#.utf8))[0]
+        XCTAssertEqual(ToolBroker.timeout(plain, of: .builtIn), 120)
+        XCTAssertEqual(ToolBroker.timeout(declared, of: .appExtension), 600)
+        XCTAssertEqual(ToolBroker.timeout(plain, of: .connection), 3600)
+    }
+
     func testCallOpensDeclaredFilesRelativeToTheCallersDirectory() async throws {
         let result = try await bridge(.call, provider: "vision", tool: "ocr",
                                        arguments: #"{"image":"in.png","output":"out.txt"}"#, directory: "sub")

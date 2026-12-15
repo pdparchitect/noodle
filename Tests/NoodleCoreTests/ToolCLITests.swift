@@ -11,6 +11,7 @@ final class ToolCLITests: XCTestCase {
         func call(_ tool: String, arguments: Data, files: [ToolFile], context: ToolCallContext) async throws -> Data {
             let object = try JSONSerialization.jsonObject(with: arguments) as? [String: Any] ?? [:]
             let text = String(repeating: (object["text"] as? String ?? "").uppercased(), count: object["times"] as? Int ?? 1)
+                + (context.scripted ? " from a script" : "")
             return try JSONSerialization.data(withJSONObject: ["content": [["type": "text", "text": text]], "isError": text.isEmpty])
         }
     }
@@ -145,6 +146,15 @@ final class ToolCLITests: XCTestCase {
         XCTAssertTrue(String(decoding: literal, as: UTF8.self).contains("image=@cat.png"))
         XCTAssertThrowsError(try ToolCLI.script(["mcp-pictures", "--eval", "1", "--timeout", "0"]))
         XCTAssertThrowsError(try ToolCLI.script(["mcp-pictures", "--run"]))
+    }
+
+    /// A tool is told a script made the call, as what it returns goes to the script rather than to the bot.
+    func testAScriptsCallsSayTheyAreAScripts() throws {
+        let scripted = try ToolCLI.operation(.call, provider: "shout", tool: "say", arguments: Data(#"{"text":"hi"}"#.utf8), uri: nil, raw: true,
+                                             expandsFiles: false, workspace: layout.workspace, currentDirectory: layout.workspace)
+        XCTAssertTrue(String(decoding: scripted, as: UTF8.self).contains("HI from a script"), String(decoding: scripted, as: UTF8.self))
+        let typed = messenger("tool", "shout", "say", "--text", "hi")
+        XCTAssertFalse(typed.standardOutput.contains("from a script"), typed.standardOutput)
     }
 
     func testMessageTextNamedToolStillSendsAMessage() throws {

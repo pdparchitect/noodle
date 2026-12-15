@@ -57,7 +57,8 @@ public enum ToolCLI {
     public static func operation(_ action: MCPBridgeAction, provider: String, tool: String?, arguments: Data?, uri: String?, raw: Bool,
                                  expandsFiles: Bool, workspace: URL, currentDirectory: URL) throws -> Data {
         func request(_ action: ToolBridgeAction, _ tool: String? = nil, _ input: Data? = nil) throws -> Data {
-            try ToolBridgeClient.request(action, provider: provider, tool: tool, arguments: input, workspace: workspace, currentDirectory: currentDirectory)
+            try ToolBridgeClient.request(action, provider: provider, tool: tool, arguments: input, scripted: true, workspace: workspace,
+                                         currentDirectory: currentDirectory)
         }
         switch action {
         case .tools: return try request(.tools)

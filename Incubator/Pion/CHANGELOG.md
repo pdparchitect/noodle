@@ -7,6 +7,8 @@
 - **Kandji Detection** finds what should not be on your Macs: startup items, apps, system extensions, app permissions and local accounts across the fleet, with what is odd, new or on few Macs first, plus what Iru EDR and Vulnerability Management found.
 - Kandji Detection wakes its agents for malware not quarantined, malicious behavior not blocked and odd startup items no Mac had before. Malware and malicious behavior wake them within minutes, and again when they reach another Mac; startup items come once for the whole fleet, at most once an hour.
 - The Kandji tools read what is on your Macs with either set of permissions Iru lists for it, **Prism** or **v2 APIs (Preview) › Prism Categories**, and check-access names both when a token has neither.
+- Agents can have the Kandji tools read and list everything, past the usual limits, when an answer needs the whole fleet. Scripts agents write get everything unless they ask for less, and each tool’s skill says how and when. A full read may take up to an hour and does not hold up other calls to the same account.
+- Kandji’s fleet-wide reads cover 30,000 records as a rule, up from 6,000.
 - The Kandji tools tell agents what Kandji cannot do, including how to ask you to isolate a Mac in Iru.
 - **Microsoft Sentinel** lists the open high-severity incidents its agents are woken for.
 - **Proofpoint TAP** reads any window of up to 24 hours in the last seven days, not only the last hour.

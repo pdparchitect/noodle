@@ -253,14 +253,12 @@ device that does not exist, so nothing is sent to yours.
   lately has everything on it recorded as new.
 - What looks odd is a reason to look, not a finding: developers' tools often
   start through scripts, and unsigned apps may be your own.
-- The fleet-wide reads stop after 6,000 records and say so: narrow them to a
-  Mac, a name or the last few days.
-- `devices` reads at most 3,000 devices. A larger fleet is counted from the
-  first 3,000, and the result says so.
-- `compliance` reads at most 20 Blueprints, 50 Library Items and 1,200
-  devices for each item, and says when it stopped short: name a Blueprint
-  to narrow it. One run can make a few hundred requests of the tenant's
-  10,000 an hour.
+- The fleet-wide reads stop after 30,000 records, `devices` after 3,000
+  devices, and `compliance` after 20 Blueprints, 50 Library Items and 1,200
+  devices for each item. Each says when it stopped short.
+- Agents can ask for `everything` to read past those limits, and get it in the
+  scripts they write. A full read can take minutes and spends more of the
+  tenant's 10,000 requests an hour, which its other integrations share.
 - FileVault in `devices` is what Kandji last collected from each Mac: a Mac
   out of touch for weeks shows the state it had then. A Mac that has not
   reported its FileVault state is counted as not reported, never as

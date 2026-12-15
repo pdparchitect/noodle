@@ -26,11 +26,18 @@ public protocol ToolConnectionAdapter: Sendable {
     /// How many requests the service takes at once from one connection, for a service known to refuse a burst
     /// beyond that; nil for no limit. The rest wait their turn.
     var simultaneousRequests: Int? { get }
+    /// How long a call may take, for one that reads far more than usual, such as a whole fleet; other calls on its
+    /// connection then run beside it. Nil for the usual limit, one call at a time.
+    func timeLimit(_ tool: String, arguments: Data, scripted: Bool) -> TimeInterval?
+    /// What the adapter adds to the connection's skill; nil for nothing.
+    func skillText(for connection: ToolConnection) -> String?
 }
 
 public extension ToolConnectionAdapter {
     var watchedTool: String? { nil }
     var simultaneousRequests: Int? { nil }
+    func skillText(for connection: ToolConnection) -> String? { nil }
+    func timeLimit(_ tool: String, arguments: Data, scripted: Bool) -> TimeInterval? { nil }
     var alertLookBack: TimeInterval { AlertWatch.overlap }
     func alerts(since: Date, connection: ToolConnection, access: ToolConnectionAccess) async throws -> [ServiceAlert] { [] }
 }
@@ -102,6 +109,8 @@ public struct ToolConnectionAccess: Sendable {
     /// Waits the given seconds before a request is tried again.
     let pause: @Sendable (Double) async throws -> Void
     let configuration: @Sendable () -> URLSessionConfiguration
+    /// Whether a script made the call, so its result need not be kept short for a bot to read.
+    public let scripted: Bool
     private let workspace: URL?
     private let authorize: @Sendable () async -> Bool
     private let refreshAccessToken: (@Sendable () async throws -> (token: String, expiresAt: Date, scope: String?))?
@@ -109,11 +118,11 @@ public struct ToolConnectionAccess: Sendable {
 
     init(endpoint: URL, authorization: ConnectionAuthorization?, gate: RequestGate? = nil,
          pause: @escaping @Sendable (Double) async throws -> Void = { try await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) },
-         workspace: URL? = nil, authorize: @escaping @Sendable () async -> Bool = { true },
+         scripted: Bool = false, workspace: URL? = nil, authorize: @escaping @Sendable () async -> Bool = { true },
          refreshAccessToken: (@Sendable () async throws -> (token: String, expiresAt: Date, scope: String?))? = nil,
          configuration: @escaping @Sendable () -> URLSessionConfiguration) {
         self.endpoint = endpoint; self.authorization = authorization; self.gate = gate; self.pause = pause; self.configuration = configuration
-        self.workspace = workspace; self.authorize = authorize; self.refreshAccessToken = refreshAccessToken
+        self.scripted = scripted; self.workspace = workspace; self.authorize = authorize; self.refreshAccessToken = refreshAccessToken
     }
     private func url(_ request: URLRequest) -> URL? { request.url }
 

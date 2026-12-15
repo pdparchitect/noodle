@@ -492,10 +492,124 @@ final class KandjiTests: XCTestCase {
         let app = record(["name": "Zoom", "path": "/Applications/zoom.us.app", "bundle_id": "us.zoom.xos", "version": "6.2", "signature": "Developer ID Application: Zoom (BJ4HAAB9B3)", "team_id": "BJ4HAAB9B3"])
         try answer(service, "/prism/apps", page([app], cursor: "more"))
         let result = try await callTool(detection, "apps", "{}", on: service, in: kandji)
-        XCTAssertEqual(service.requests.count, 20)
+        XCTAssertEqual(service.requests.count, 100)
         XCTAssertEqual(result.structured?["complete"] as? Bool, false)
-        XCTAssertTrue(result.text.contains("Stopped before every record was read, so counts of Macs are too low"), result.text)
+        XCTAssertTrue(result.text.contains("Stopped before every record was read, so counts of Macs are too low: give everything to read the rest"), result.text)
         checkRequests(service)
+    }
+
+    // MARK: Everything
+
+    /// The usual limits keep an ordinary answer short; a bot may ask for all of it, and a script, whose results the bot
+    /// does not read in full, gets all of it unless it says otherwise.
+    func testEverythingReadsAndListsPastTheUsualLimits() async throws {
+        func app(_ index: Int) -> [String: Any] { record(["name": "App \(index)", "path": "/Applications/App \(index).app"]) }
+        func listed(_ arguments: String, scripted: Bool = false) async throws -> (items: Int, requests: Int, complete: Bool?) {
+            let service = FakeService()
+            service.sequences["/api/v1/prism/apps"] = try (0..<120).map { index in
+                (200, try contract.openAPIResponse("GET", "/prism/apps", page([app(index)], cursor: index < 119 ? "c\(index)" : nil)))
+            }
+            let result = try await callTool(detection, "apps", arguments, on: service, in: kandji, scripted: scripted)
+            XCTAssertFalse(result.isError, result.text)
+            checkRequests(service)
+            return ((result.structured?["items"] as? [Any])?.count ?? 0, service.requests.count, result.structured?["complete"] as? Bool)
+        }
+        let usual = try await listed("{}")
+        XCTAssertEqual([usual.items, usual.requests], [50, 100]); XCTAssertEqual(usual.complete, false)
+        let all = try await listed(#"{"everything":true}"#)
+        XCTAssertEqual([all.items, all.requests], [120, 120]); XCTAssertEqual(all.complete, true)
+        let script = try await listed("{}", scripted: true)
+        XCTAssertEqual([script.items, script.requests], [120, 120]); XCTAssertEqual(script.complete, true)
+        let brief = try await listed(#"{"everything":false}"#, scripted: true)
+        XCTAssertEqual([brief.items, brief.requests], [50, 100])
+        let few = try await listed(#"{"limit":3}"#, scripted: true)
+        XCTAssertEqual([few.items, few.requests], [3, 120], "A limit given still says how many to list")
+    }
+
+    /// Every device a thing is on is named too.
+    func testEverythingNamesEveryMac() async throws {
+        let service = FakeService()
+        try answer(service, "/prism/apps", page((0..<12).map { record(["name": "Zoom", "path": "/Applications/zoom.us.app"], on: "LT-\($0)", serial: "C02\($0)") }))
+        for (arguments, named) in [("{}", 10), (#"{"everything":true}"#, 12)] {
+            let result = try await callTool(detection, "apps", arguments, on: service, in: kandji)
+            let on = (result.structured?["items"] as? [[String: Any]])?.first?["on"] as? [String]
+            XCTAssertEqual(on?.count, named, arguments)
+        }
+    }
+
+    /// Lists that take one request as a rule are followed to their end.
+    func testEverythingFollowsTheListsThatTakeOneRequestAsARule() async throws {
+        let service = FakeService(), found = threat("malware_5", hash: "2ab7", on: "LT-0423", serial: "C02XK1ABJG5H", ago: 1)
+        func full(_ count: Int) -> [String: Any] { threats(Array(repeating: found, count: count)).merging(["count": 1_200]) { $1 } }
+        service.sequences["/api/v1/threat-details"] = [(200, try contract.openAPIResponse("GET", "/threat-details", full(1_000))),
+                                                       (200, try contract.openAPIResponse("GET", "/threat-details", full(200)))]
+        let all = try await callTool(detection, "threats", #"{"everything":true}"#, on: service, in: kandji)
+        XCTAssertEqual((all.structured?["detections"] as? [Any])?.count, 1_200, String(all.text.prefix(300)))
+        XCTAssertEqual(service.requests.map { queryItems($0)["limit"] }, ["1000", "1000"])
+        XCTAssertEqual(service.requests.map { queryItems($0)["offset"] }, [nil, "1000"])
+        checkRequests(service)
+
+        let vulnerability: [String: Any] = ["cve_id": "CVE-2026-1111", "severity": "High", "cvss_score": 7.5, "kev_score": 0, "device_count": 1, "software": ["Chrome"],
+                                            "status": "Active", "first_detection_date": "2026-12-01T13:21:37.792889Z"], list = "/vulnerability-management/vulnerabilities"
+        let scan = FakeService()
+        scan.sequences["/api/v1" + list] = try [50, 50, 3].map { count in
+            (200, try contract.openAPIResponse("GET", list, ["total": 103, "size": 50, "results": Array(repeating: vulnerability, count: count)]))
+        }
+        let vulnerabilities = try await callTool(detection, "vulnerabilities", #"{"everything":true}"#, on: scan, in: kandji)
+        XCTAssertEqual((vulnerabilities.structured?["vulnerabilities"] as? [Any])?.count, 103, String(vulnerabilities.text.prefix(300)))
+        XCTAssertEqual(scan.requests.map { queryItems($0)["page"] }, [nil, "2", "3"])
+        checkRequests(scan)
+
+        let event: [String: Any] = ["id": "e1", "action": "update", "occurred_at": days(ago: 1), "actor_id": "a1", "actor_type": "user", "target_id": "t1",
+                                    "target_type": "blueprint", "target_component": "", "new_state": ["name": "Engineering"]]
+        let log = FakeService()
+        log.sequences["/api/v1/audit/events"] = [
+            (200, try contract.openAPIResponse("GET", "/audit/events", ["next": "https://kestrel.api.kandji.io/api/v1/audit/events?cursor=b2xk&limit=500", "previous": NSNull(), "results": [event]])),
+            (200, try contract.openAPIResponse("GET", "/audit/events", ["next": NSNull(), "previous": NSNull(), "results": [event]])),
+        ]
+        log.answers["/api/v1/admins"] = (403, "{}")
+        let activity = try await callTool(detection, "activity", #"{"everything":true}"#, on: log, in: kandji)
+        XCTAssertEqual(activity.structured?["count"] as? Int, 2, activity.text)
+        XCTAssertEqual(activity.structured?["more"] as? Bool, false)
+        XCTAssertEqual(log.requests.filter { $0.url?.path.hasSuffix("/audit/events") == true }.map { queryItems($0)["cursor"] }, [nil, "b2xk"])
+        checkRequests(log)
+    }
+
+    /// Only a read that stops at a set amount offers everything, and only such a call is given longer.
+    func testEverythingIsOfferedWhereAReadStopsShort() async throws {
+        for (adapter, whole) in [(try detection, ["device", "check-access"]), (try audit, ["device", "check-access"])] {
+            let data = try await adapter.tools(for: kandji)
+            let tools = try XCTUnwrap((JSONSerialization.jsonObject(with: data) as? [String: Any])?["tools"] as? [[String: Any]])
+            for tool in tools {
+                let name = tool["name"] as? String ?? "", properties = (tool["inputSchema"] as? [String: Any])?["properties"] as? [String: Any]
+                XCTAssertEqual(properties?["everything"] != nil, !whole.contains(name), name)
+            }
+        }
+        func limit(_ tool: String, _ arguments: String, scripted: Bool) throws -> TimeInterval? { try detection.timeLimit(tool, arguments: Data(arguments.utf8), scripted: scripted) }
+        XCTAssertNil(try limit("apps", "{}", scripted: false))
+        XCTAssertEqual(try limit("apps", #"{"everything":true}"#, scripted: false), 3600)
+        XCTAssertEqual(try limit("apps", "{}", scripted: true), 3600)
+        XCTAssertNil(try limit("apps", #"{"everything":false}"#, scripted: true))
+        XCTAssertNil(try limit("check-access", "{}", scripted: true))
+    }
+
+    /// Agents learn of it, and to read much in a script, from the tool's skill; a tool whose reads are all whole says nothing.
+    func testTheSkillSaysHowToReadEverythingAndToDoItInAScript() throws {
+        for adapter in [try detection, try audit] {
+            let skill = try XCTUnwrap(adapter.skillText(for: kandji))
+            for words in ["## Large reads", "--everything", "--eval", "tools.call(", "everything: false", "--timeout 3600", "devices"] {
+                XCTAssertTrue(skill.contains(words), "\(words): \(skill)")
+            }
+        }
+        XCTAssertNil(try containment.skillText(for: kandji))
+        // The example runs as it stands.
+        let skill = try XCTUnwrap(detection.skillText(for: kandji)), command = try XCTUnwrap(skill.components(separatedBy: "```").dropFirst().first)
+        let quoted = command.components(separatedBy: "'"), typed = [quoted[0], quoted[2]].map { $0.split(whereSeparator: \.isWhitespace).map(String.init) }
+        XCTAssertEqual(Array(typed[0].prefix(2)), ["./.agents/skills/messenger/messenger", "tool"])
+        let script = try XCTUnwrap(ToolCLI.script(Array(typed[0].dropFirst(2)) + [quoted[1]] + typed[1]), command)
+        XCTAssertEqual(script.provider, kandji.skillName)
+        XCTAssertEqual(script.timeout, 3600)
+        XCTAssertTrue(quoted[1].contains("tools.call(\"\(kandji.skillName)\", "), command)
     }
 
     // MARK: v2
@@ -902,7 +1016,7 @@ final class KandjiTests: XCTestCase {
     func testEachToolsSkillCarriesItsCaveats() throws {
         func skill(_ name: String) throws -> String { try XCTUnwrap(PionCatalogue.entries.first { $0.name == name }).defaultInstructions }
         let caveats: [String: [String]] = [
-            "Kandji Detection": ["## Caveats", "Partial Isolation", "Complete Isolation", "newly enrolled", "6,000 records", "who signed a startup item", "PUP", "once an hour", "reach another Mac"],
+            "Kandji Detection": ["## Caveats", "Partial Isolation", "Complete Isolation", "newly enrolled", "30,000 records", "everything", "who signed a startup item", "PUP", "once an hour", "reach another Mac"],
             "Kandji Audit": ["## Caveats", "3,000 devices", "Identity activity log", "20 Blueprints"],
             "Kandji Containment": ["## Isolating a Mac", "Partial Isolation", "Complete Isolation", "Isolate device", "Restore Access", "Endpoint Detection and Response", "macOS 11.5", "## Caveats"],
         ]

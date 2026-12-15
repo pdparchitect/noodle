@@ -275,9 +275,11 @@ public struct ToolCallContext: Sendable {
     /// sending a command or a staged upload: Noodle answers from the bot's live assignments
     /// and throws if the call is no longer allowed. The decision is never the provider's.
     public let authorize: @Sendable () async throws -> Void
-    public init(agentID: UUID, workspace: URL, assignments: ToolAssignments = .none,
+    /// Whether a script made the call, so its result need not be kept short for a bot to read.
+    public let scripted: Bool
+    public init(agentID: UUID, workspace: URL, assignments: ToolAssignments = .none, scripted: Bool = false,
                 authorize: @escaping @Sendable () async throws -> Void = {}) {
-        self.agentID = agentID; self.workspace = workspace; self.assignments = assignments; self.authorize = authorize
+        self.agentID = agentID; self.workspace = workspace; self.assignments = assignments; self.scripted = scripted; self.authorize = authorize
     }
 }
 

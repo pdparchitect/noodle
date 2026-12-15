@@ -302,9 +302,9 @@ import Observation
     // MARK: Watching
 
     /// What a connection's skill says before the person's own instructions: what its wake means, if it is watched, then
-    /// what the app adds.
+    /// what its adapter and the app add.
     private func instructions(for connection: ToolConnection) -> String? {
-        let parts = [watcher.skillText(for: connection), appInstructions?(connection)].compactMap { $0 }.filter { !$0.isEmpty }
+        let parts = [watcher.skillText(for: connection), connection.adapter.flatMap { watcher.adapters[$0]?.skillText(for: connection) }, appInstructions?(connection)].compactMap { $0 }.filter { !$0.isEmpty }
         return parts.isEmpty ? nil : parts.joined(separator: "\n\n")
     }
 

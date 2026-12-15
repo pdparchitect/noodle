@@ -165,6 +165,7 @@ extension Kandji {
     struct SecurityAlerts: ServiceOperation {
         struct Input: Decodable, Sendable { let since: String? }
         static let name = "security-alerts"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "What needs looking at, newest first, each thing once with the Macs it is on: malware Iru EDR did not quarantine, malicious behavior it did not block, and odd startup items no Mac had before. This is what agents are woken for."
         static let input = JSONSchema.object(["since": .string("The earliest time, in ISO 8601, up to 30 days ago. The last day when left out.")])
@@ -174,11 +175,11 @@ extension Kandji {
             guard since <= Date(), since > Date().addingTimeInterval(-30 * 86_400 - 60) else { throw ServiceError.input("Give a time in the last 30 days.") }
             let (alerts, failures) = try await Kandji.alerts(since: since, on: service), start = ISO8601DateFormatter().string(from: since)
             var text = alerts.isEmpty ? "Nothing to look at since \(start)." : "\(AccessCheck.count(alerts.count, "alert", "alerts")) since \(start):"
-            for alert in alerts.prefix(50) { text += "\n" + alert.line }
-            if alerts.count > 50 { text += "\n… \(alerts.count - 50) more: give a later since, or read threats, behavioral-detections and startup-items." }
+            for alert in alerts.prefix(ReadLimit.most(50)) { text += "\n" + alert.line }
+            if alerts.count > ReadLimit.most(50) { text += "\n… \(alerts.count - 50) more: give everything or a later since, or read threats, behavioral-detections and startup-items." }
             for failure in failures { text += "\n" + failure.line }
             struct Result: Encodable { let since: String, total: Int, alerts: [Alert], notRead: [String] }
-            return try ServiceResult(text: text, structured: Result(since: start, total: alerts.count, alerts: Array(alerts.prefix(50)), notRead: failures.map(\.line)))
+            return try ServiceResult(text: text, structured: Result(since: start, total: alerts.count, alerts: Array(alerts.prefix(ReadLimit.most(50))), notRead: failures.map(\.line)))
         }
     }
 }

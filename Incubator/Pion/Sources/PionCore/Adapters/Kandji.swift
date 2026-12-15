@@ -45,7 +45,7 @@ public enum Kandji {
         EDR's detections, and does not say who signed a startup item.
         - Each Mac is as of its last report, which can be hours or days old: check last check-in before calling one clean.
         - Everything on a newly enrolled Mac is recorded as new.
-        - Fleet-wide reads stop after 6,000 records and say so; then give serialNumber, name or days.
+        - Fleet-wide reads stop after 30,000 records and say so; then give everything, or serialNumber, name or days.
         - threats, behavioral-detections and vulnerabilities need products Iru sells separately. Without them, finding \
         nothing says nothing.
         - These tools only read. To lock or shut down a device use Kandji Containment. Neither can isolate a Mac from the \
@@ -142,7 +142,7 @@ public enum Kandji {
     /// Devices asked for in each page: the API's hard limit.
     static let pageSize = 300
     /// The most pages one device population reads, 3,000 devices; a larger fleet is counted from the first 3,000 and says so.
-    static let maximumPages = 10
+    static var maximumPages: Int { ReadLimit.most(10) }
     /// The values `show` takes, each a kind of issue but all and attention.
     static let shown = ["attention", "all", "unencrypted", "stale", "outdated", "unmanaged", "missing", "lost", "unassigned"]
     /// The platforms the device list takes.
@@ -216,8 +216,7 @@ public enum Kandji {
                 self.minimumVersion = text
             } else { self.minimumVersion = nil }
             self.show = try ServiceInput.oneOf(show ?? "attention", Kandji.shown, "show")
-            self.limit = limit ?? 50
-            guard (1...200).contains(self.limit) else { throw ServiceError.input("List between 1 and 200 devices.") }
+            self.limit = try ReadLimit.listed(limit, 50, maximum: 200, "List between 1 and 200 devices.")
         }
     }
 
@@ -281,6 +280,7 @@ extension Kandji {
     struct Devices: ServiceOperation {
         struct Input: Decodable, Sendable { let platform: String?, show: String?, staleDays: Int?, minimumVersion: String?, limit: Int? }
         static let name = "devices"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "Every device Kandji manages, counted by platform, OS version, MDM, FileVault, last check-in and Blueprint, with missing, lost and unassigned ones, and those needing attention listed first, each with its serial number and owner."
         static let input = JSONSchema.object([
@@ -349,7 +349,7 @@ extension Kandji {
         }
 
         var text: String {
-            var text = "\(read) \(platform.map { "\($0) devices" } ?? "devices")" + (complete ? "" : ", the first read of a larger fleet: the counts cover only those") + ": "
+            var text = "\(read) \(platform.map { "\($0) devices" } ?? "devices")" + (complete ? "" : ", the first read of a larger fleet: the counts cover only those; give everything to read the rest") + ": "
             text += platforms.count > 1 ? platforms.sorted { ($0.value, $1.key) > ($1.value, $0.key) }.map { "\($0.value) \($0.key)" }.joined(separator: ", ") + "; " : ""
             text += "\(mdmEnabled) with MDM enabled; "
             if macs > 0 { text += "\(fileVaultOff) of \(macs) Macs with FileVault off" + (fileVaultUnreported > 0 ? ", \(fileVaultUnreported) not reporting it" : "") + "; " }
@@ -505,11 +505,14 @@ extension Kandji {
 extension Kandji {
     /// The most Blueprints and Library Items one compliance read covers, and pages of statuses for each item, 1,200
     /// devices: about 270 requests at most, well within the tenant's 10,000 an hour.
-    static let maximumBlueprints = 20, maximumItems = 50, statusPages = 4
+    static var maximumBlueprints: Int { ReadLimit.most(20) }
+    static var maximumItems: Int { ReadLimit.most(50) }
+    static var statusPages: Int { ReadLimit.most(4) }
 
     struct Compliance: ServiceOperation {
         struct Input: Decodable, Sendable { let blueprint: String?, limit: Int? }
         static let name = "compliance"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "How each Blueprint's Library Items fare on its devices: per item, how many devices pass, fail, are pending or out of scope, and the devices failing any, each with the items it fails and what the last audit said."
         static let input = JSONSchema.object([
@@ -524,18 +527,21 @@ extension Kandji {
                 guard (1...200).contains(value.count), !value.contains(where: \.isNewline) else { throw ServiceError.input("Give the Blueprint's name on one line.") }
                 return value
             }
-            let limit = input.limit ?? 50
-            guard (1...200).contains(limit) else { throw ServiceError.input("List between 1 and 200 devices.") }
+            let limit = try ReadLimit.listed(input.limit, 50, maximum: 200, "List between 1 and 200 devices.")
             struct Blueprint: Decodable { let id: String?, name: String?, computers_count: Int? }
-            let page = try await service.get(["blueprints"], query: ["name": filter, "limit": "300"], as: Page<Blueprint>.self)
-            let blueprints = (page.results ?? []).filter { $0.id != nil }
+            var count = 0
+            let blueprints = try await ReadLimit.pages(ReadLimit.most(300), size: 300) { size, skipped in
+                let page = try await service.get(["blueprints"], query: ["name": filter, "limit": String(size), "offset": skipped == 0 ? nil : String(skipped)], as: Page<Blueprint>.self)
+                count = page.count ?? 0
+                return page.results ?? []
+            }.filter { $0.id != nil }
             guard !blueprints.isEmpty else {
                 return try ServiceResult(text: filter.map { "Kandji has no Blueprint whose name contains \($0)." } ?? "Kandji has no Blueprints.",
                                          structured: ["blueprints": [String]()])
             }
             var notes: [String] = []
-            if blueprints.count > maximumBlueprints || (page.count ?? 0) > blueprints.count {
-                notes.append("Only the first \(min(blueprints.count, maximumBlueprints)) of \(max(page.count ?? 0, blueprints.count)) Blueprints were read: name one to read it.")
+            if blueprints.count > maximumBlueprints || count > blueprints.count {
+                notes.append("Only the first \(min(blueprints.count, maximumBlueprints)) of \(max(count, blueprints.count)) Blueprints were read: name one to read it, or give everything.")
             }
             let chosen = Array(blueprints.prefix(maximumBlueprints))
             // Each item once, with the Blueprints that assign it.
@@ -549,7 +555,7 @@ extension Kandji {
                     else { items.append((id, item.name ?? id, [blueprint.name ?? "?"])) }
                 }
             }
-            if items.count > maximumItems { notes.append("Only the first \(maximumItems) of \(items.count) Library Items were read: name a Blueprint to narrow it.") }
+            if items.count > maximumItems { notes.append("Only the first \(maximumItems) of \(items.count) Library Items were read: name a Blueprint to narrow it, or give everything.") }
             struct Status: Decodable { let computer: Named?, blueprint: Named?, status: String?, reported_at: String?, last_audit_log: String? }
             /// `pending` counts devices still on their way: waiting, downloading, cached, installing or with changes to apply.
             struct Item: Encodable { let name: String, blueprints: [String], passing: Int, failing: Int, pending: Int, other: Int }
@@ -565,7 +571,7 @@ extension Kandji {
                     statuses += results
                     if results.count < pageSize || answer.next == nil { complete = true; break }
                 }
-                if !complete { notes.append("\(item.name) has statuses for more than \(statusPages * pageSize) devices: only the first were counted.") }
+                if !complete { notes.append("\(item.name) has statuses for more than \(statusPages * pageSize) devices: only the first were counted. Give everything to count the rest.") }
                 // An item assigned elsewhere too lists every Blueprint's devices; only the chosen ones count.
                 statuses = statuses.filter { $0.blueprint?.id.map(scope.contains) ?? true }
                 func count(_ values: Set<String>) -> Int { statuses.filter { values.contains($0.status ?? "") }.count }
@@ -613,7 +619,7 @@ extension Kandji {
     struct AdminPage: Decodable { let next: String?, results: [Admin]? }
 
     /// The most pages of admins read, 1,500 admins.
-    static let adminPages = 5
+    static var adminPages: Int { ReadLimit.most(5) }
 
     /// The tenant's admins, following the cursor in each page's next, and whether every one was read.
     static func admins(_ service: ServiceClient, pages: Int = adminPages) async throws -> (admins: [Admin], complete: Bool) {
@@ -630,6 +636,7 @@ extension Kandji {
     struct Admins: ServiceOperation {
         struct Input: Decodable, Sendable {}
         static let name = "admins"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "Who administers the Kandji tenant: each admin's name, email, role, whether active, and when added, counted by role, for an access review."
         static let input = JSONSchema.object([:])
@@ -638,11 +645,11 @@ extension Kandji {
             let read = try await Kandji.admins(service)
             let roles = Dictionary(read.admins.map { ($0.role ?? "unknown", 1) }, uniquingKeysWith: +)
             let inactive = read.admins.filter { $0.is_active == false }.count
-            var text = "\(AccessCheck.count(read.admins.count, "admin", "admins"))" + (read.complete ? "" : ", the first read") + ": "
+            var text = "\(AccessCheck.count(read.admins.count, "admin", "admins"))" + (read.complete ? "" : ", the first read: give everything to read the rest") + ": "
                 + roles.sorted { ($0.value, $1.key) > ($1.value, $0.key) }.map { "\($0.value) \($0.key)" }.joined(separator: ", ")
                 + "; \(inactive) inactive."
             let sorted = read.admins.sorted { ($0.role ?? "", $0.who) < ($1.role ?? "", $1.who) }
-            for admin in sorted.prefix(200) {
+            for admin in sorted.prefix(ReadLimit.most(200)) {
                 text += "\n- \(admin.who), \(admin.role ?? "no role")" + (admin.is_active == false ? ", inactive" : "")
                     + (admin.created_at.map { ", added \($0.prefix(10))" } ?? "")
             }
@@ -654,6 +661,7 @@ extension Kandji {
     struct Activity: ServiceOperation {
         struct Input: Decodable, Sendable { let days: Int?, limit: Int? }
         static let name = "activity"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "The tenant's audit log, newest first: who created, changed or deleted Blueprints, Library Items and API tokens, viewed sensitive data such as FileVault keys, and device enrolments and removals, with the admin's name where Kandji gives it."
         static let input = JSONSchema.object([
@@ -662,9 +670,8 @@ extension Kandji {
         ])
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            let days = input.days ?? 7, limit = input.limit ?? 100
+            let days = input.days ?? 7, limit = try ReadLimit.listed(input.limit, 100, maximum: 500, "Read between 1 and 500 events.")
             guard (1...90).contains(days) else { throw ServiceError.input("Read between 1 and 90 days back.") }
-            guard (1...500).contains(limit) else { throw ServiceError.input("Read between 1 and 500 events.") }
             // What a target became; only its name is read, its other fields depending on the target.
             struct State: Decodable {
                 let name: String?
@@ -677,8 +684,14 @@ extension Kandji {
             }
             struct Events: Decodable { let next: String?, results: [Event]? }
             let since = ServiceInput.daysAgo(Double(days))
-            let answer = try await service.get(["audit", "events"], query: ["limit": String(limit), "sort_by": "-occurred_at", "start_date": since], as: Events.self)
-            let events = answer.results ?? []
+            var events: [Event] = [], cursor: String?, more = false
+            repeat {
+                let answer = try await service.get(["audit", "events"], query: ["limit": String(min(limit - events.count, 500)), "sort_by": "-occurred_at", "start_date": since, "cursor": cursor],
+                                                   as: Events.self)
+                events += answer.results ?? []
+                more = answer.next != nil
+                cursor = answer.results?.isEmpty == false ? answer.next.flatMap { URLComponents(string: $0)?.queryItems?.first { $0.name == "cursor" }?.value } : nil
+            } while cursor != nil && events.count < limit
             // Admins' names for their IDs, where the token may list them; IDs alone otherwise.
             let names = Dictionary(((try? await Kandji.admins(service, pages: 1))?.admins ?? []).compactMap { admin in admin.id.map { ($0, admin.who) } },
                                    uniquingKeysWith: { first, _ in first })
@@ -692,16 +705,16 @@ extension Kandji {
             let named = Dictionary(events.compactMap { event in event.id.flatMap { id in event.new_state?.name.map { (id, $0) } } }, uniquingKeysWith: { first, _ in first })
             let kinds = Dictionary(lines.map { ("\($0.action ?? "?") \($0.target ?? "?")", 1) }, uniquingKeysWith: +)
             var text = "\(AccessCheck.count(events.count, "event", "events")) in the last \(days) days"
-                + (answer.next != nil && events.count == limit ? ", the newest \(limit) of more: narrow the days or raise the limit" : "") + "."
+                + (more && events.count == limit ? ", the newest \(limit) of more: narrow the days, raise the limit or give everything" : "") + "."
             if !kinds.isEmpty { text += "\nBy kind: " + kinds.sorted { ($0.value, $1.key) > ($1.value, $0.key) }.map { "\($0.key) ×\($0.value)" }.joined(separator: ", ") + "." }
-            for (event, line) in zip(events, lines).prefix(100) {
+            for (event, line) in zip(events, lines).prefix(ReadLimit.most(100)) {
                 text += "\n- \(line.time.map { String($0.prefix(19)).replacingOccurrences(of: "T", with: " ") } ?? "?") \(line.actor ?? line.actorType ?? "?"): "
                     + "\(line.action ?? "?") \(line.target ?? "?")" + (event.id.flatMap { named[$0] }.map { " \($0)" } ?? "")
                     + (line.component.map { " (\($0))" } ?? "")
             }
-            if events.count > 100 { text += "\n… \(events.count - 100) more in the structured result." }
+            if events.count > ReadLimit.most(100) { text += "\n… \(events.count - 100) more in the structured result." }
             struct Result: Encodable { let days: Int, since: String, count: Int, more: Bool, events: [Line] }
-            return try ServiceResult(text: text, structured: Result(days: days, since: since, count: events.count, more: answer.next != nil, events: lines))
+            return try ServiceResult(text: text, structured: Result(days: days, since: since, count: events.count, more: more, events: lines))
         }
     }
 }

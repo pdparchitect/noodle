@@ -14,7 +14,8 @@ public actor ToolConnectionService {
     private let awsSessions: any ConnectionAWSSessionStorage
     private let oauth: MCPOAuth
     private let httpConfiguration: @Sendable () -> URLSessionConfiguration
-    private var queues: [UUID: Task<Data, Error>] = [:]
+    /// Ends when the next call on the connection may start.
+    private var queues: [UUID: Task<Void, Never>] = [:]
     private var queueTickets: [UUID: UUID] = [:]
     private var requests: [UUID: [UUID: MCPActiveRequest]] = [:]
     private var epochs: [UUID: Int] = [:]
@@ -548,7 +549,7 @@ public actor ToolConnectionService {
                 await progress("Waiting for existing requests…")
                 try checkActive(connection.id, epoch: epoch)
                 let waiting = MCPRequestCompletion()
-                Task { waiting.finish(await previous.result) }
+                Task { await previous.value; waiting.finish(.success(Data())) }
                 await withTaskCancellationHandler {
                     _ = try? await waiting.value
                 } onCancel: {
@@ -610,20 +611,26 @@ public actor ToolConnectionService {
         try Task.checkCancellation()
         guard Date() < request.expiresAt else { throw ToolConnectionServiceError.timedOut }
         guard !authenticating.contains(connection.id) else { throw ToolConnectionServiceError.signInRequired }
-        let deadline = min(request.expiresAt, Date().addingTimeInterval(90))
+        let long = longLimit(request, connection)
+        let deadline = min(request.expiresAt, Date().addingTimeInterval(long ?? 90))
         let previous = queues[connection.id]
         let epoch = epochs[connection.id, default: 0]
         let ticket = UUID()
         let completion = MCPRequestCompletion()
+        // A long read gives up its turn once it has signed in, as only renewing a sign-in must never happen twice at once.
+        let (turn, endTurn) = AsyncStream.makeStream(of: Void.self)
         let task = Task {
-            if let previous { _ = try? await previous.value }
+            defer { endTurn.finish() }
+            await previous?.value
             try self.checkActive(connection.id, epoch: epoch, deadline: deadline)
             guard Date() < request.expiresAt else { throw ToolConnectionServiceError.timedOut }
             guard await authorized() else { throw ToolConnectionServiceError.revoked }
             try self.checkActive(connection.id, epoch: epoch, deadline: deadline)
-            return try await self.execute(request, connection: connection, epoch: epoch, deadline: deadline, workspace: workspace, authorized: authorized)
+            return try await self.execute(request, connection: connection, epoch: epoch, deadline: deadline, workspace: workspace, authorized: authorized) {
+                if long != nil { endTurn.finish() }
+            }
         }
-        queues[connection.id] = task
+        queues[connection.id] = Task { for await _ in turn {} }
         queueTickets[connection.id] = ticket
         requests[connection.id, default: [:]][ticket] = MCPActiveRequest(task: task, completion: completion)
         // The caller's deadline includes queueing, permission checks and token refresh.
@@ -653,6 +660,12 @@ public actor ToolConnectionService {
         }
     }
 
+    /// How long the call's adapter gives it, for a long read; nil for an ordinary call.
+    private func longLimit(_ request: MCPBridgeRequest, _ connection: ToolConnection) -> TimeInterval? {
+        guard request.action == .call, let tool = request.tool, let adapter = connection.adapter.flatMap({ adapters[$0] }) else { return nil }
+        return adapter.timeLimit(tool, arguments: request.arguments ?? Data("{}".utf8), scripted: request.scripted == true)
+    }
+
     /// Lists the server's tools without authorization, which only an open server allows. One that refuses is not
     /// open, and since it publishes no way to sign in either, its metadata is what is wrong.
     private func checkOpen(_ connection: ToolConnection, epoch: Int) async throws {
@@ -673,8 +686,8 @@ public actor ToolConnectionService {
     }
 
     /// The header that proves who the connection is: its token as saved, or an OAuth access token,
-    /// renewed first when it is about to expire.
-    private func authorization(for connection: ToolConnection, epoch: Int, deadline: Date, fresh: Bool = false) async throws -> ConnectionAuthorization {
+    /// renewed first when it expires within `lasting` seconds.
+    private func authorization(for connection: ToolConnection, epoch: Int, deadline: Date, fresh: Bool = false, lasting: TimeInterval = 60) async throws -> ConnectionAuthorization {
         if let center = connection.awsIdentityCenter {
             // Signed out shows at once, before an adapter names an account.
             _ = try await awsSession(connection, epoch: epoch, deadline: deadline)
@@ -711,7 +724,7 @@ public actor ToolConnectionService {
         if let exchange = connection.clientCredentials {
             guard var secret = try clients.load(connection.id), secret.endpoint == connection.endpoint,
                   secret.tokenEndpoint == exchange.tokenEndpoint else { throw ToolConnectionServiceError.signInRequired }
-            if fresh || secret.accessToken == nil || (secret.expiresAt ?? .distantPast) < Date().addingTimeInterval(60) {
+            if fresh || secret.accessToken == nil || (secret.expiresAt ?? .distantPast) < Date().addingTimeInterval(lasting) {
                 secret = try await oauth.clientToken(secret, scope: exchange.scope, parameters: exchange.parameters,
                                                      json: exchange.jsonBody == true, requireExpiry: fresh)
                 try checkActive(connection.id, epoch: epoch, deadline: deadline)
@@ -725,7 +738,7 @@ public actor ToolConnectionService {
         try Self.requireOwnServer(connection)
         let oauthConfiguration = Self.oauthConfiguration(for: connection, bundleIdentifier: bundleIdentifier)
         try oauth.validateConfiguration(stored, configuration: oauthConfiguration)
-        if fresh || (stored.expiresAt ?? .distantPast) < Date().addingTimeInterval(60) {
+        if fresh || (stored.expiresAt ?? .distantPast) < Date().addingTimeInterval(lasting) {
             do {
                 stored = try await oauth.refresh(stored, configuration: oauthConfiguration)
                 try checkActive(connection.id, epoch: epoch, deadline: deadline)
@@ -806,14 +819,17 @@ public actor ToolConnectionService {
     /// A connection the app's adapter answers: its tools and calls come from the adapter, which reaches the
     /// service with the connection's credentials, if it has any.
     private func adapt(_ request: MCPBridgeRequest, adapter name: String, connection: ToolConnection, epoch: Int,
-                       deadline: Date, workspace: URL?, authorized: @escaping @Sendable () async -> Bool) async throws -> Data {
+                       deadline: Date, workspace: URL?, authorized: @escaping @Sendable () async -> Bool, signedIn: () -> Void) async throws -> Data {
         guard let adapter = adapters[name] else {
             throw ToolConnectionError.message("\(ProductIdentity.current.name) cannot serve this connection.")
         }
         try Self.requireOwnServer(connection)
         let credentials = connection.keepsSecret || Self.signsInThroughBrowser(connection)
-        let authorization = credentials ? try await authorization(for: connection, epoch: epoch, deadline: deadline) : nil
+        // Services' tokens last half an hour or more, so a long read renews one with less than a quarter of an hour left.
+        let lasting: TimeInterval = longLimit(request, connection) == nil ? 60 : 900
+        let authorization = credentials ? try await authorization(for: connection, epoch: epoch, deadline: deadline, lasting: lasting) : nil
         try checkActive(connection.id, epoch: epoch, deadline: deadline)
+        signedIn()
         switch request.action {
         case .tools:
             let data = try await adapter.tools(for: connection)
@@ -830,7 +846,7 @@ public actor ToolConnectionService {
             try checkActive(connection.id, epoch: epoch, deadline: deadline)
             guard let tool = request.tool, !tool.isEmpty else { throw ToolConnectionServiceError.invalidMetadata }
             let access = ToolConnectionAccess(endpoint: connection.endpoint, authorization: authorization, gate: gate(for: connection),
-                                              workspace: workspace, authorize: {
+                                              scripted: request.scripted == true, workspace: workspace, authorize: {
                                                   guard await authorized() else { return false }
                                                   return (try? await self.checkActive(connection.id, epoch: epoch, deadline: deadline)) != nil
                                               }, refreshAccessToken: {
@@ -859,12 +875,13 @@ public actor ToolConnectionService {
     }
 
     private func execute(_ request: MCPBridgeRequest, connection: ToolConnection, epoch: Int, deadline: Date, workspace: URL? = nil,
-                         authorized: @escaping @Sendable () async -> Bool) async throws -> Data {
+                         authorized: @escaping @Sendable () async -> Bool, signedIn: () -> Void = {}) async throws -> Data {
         if let name = connection.adapter {
             // Only known adapter operation names are logged. Unknown names came from a caller.
             let operation = request.action == .call ? "call" : request.action.rawValue
             return try await diagnoseAdapter(connection, operation: operation) {
-                try await adapt(request, adapter: name, connection: connection, epoch: epoch, deadline: deadline, workspace: workspace, authorized: authorized)
+                try await adapt(request, adapter: name, connection: connection, epoch: epoch, deadline: deadline, workspace: workspace, authorized: authorized,
+                                signedIn: signedIn)
             }
         }
         // An open server is sent no authorization at all.

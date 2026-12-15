@@ -22,10 +22,12 @@ public struct ToolBridgeRequest: Codable, Sendable {
     /// Workspace-relative directory the command ran in; file arguments resolve against it.
     public let currentDirectory: String
     public let expiresAt: Date
+    /// Whether a script made the call: what it returns goes to the script, not to the bot, so a tool need not cut it short.
+    public let scripted: Bool?
     public init(id: UUID = UUID(), session: String, action: ToolBridgeAction, provider: String? = nil, tool: String? = nil,
-                arguments: Data? = nil, currentDirectory: String = "", expiresAt: Date = Date().addingTimeInterval(120)) {
+                arguments: Data? = nil, currentDirectory: String = "", expiresAt: Date = Date().addingTimeInterval(120), scripted: Bool? = nil) {
         self.id = id; self.session = session; self.action = action; self.provider = provider; self.tool = tool
-        self.arguments = arguments; self.currentDirectory = currentDirectory; self.expiresAt = expiresAt
+        self.arguments = arguments; self.currentDirectory = currentDirectory; self.expiresAt = expiresAt; self.scripted = scripted
     }
 }
 
@@ -34,6 +36,12 @@ public typealias ToolBridgeResponse = MCPBridgeResponse
 public enum ToolBroker {
     public static let path = ".noodle/tool-bridge"
     public static let defaultTimeout: TimeInterval = 120
+
+    /// How long the broker waits for a tool. A connection's service keeps its own, usually shorter, limit, so it gets the
+    /// longest any tool may have.
+    static func timeout(_ descriptor: ToolDescriptor, of kind: ToolProviderKind) -> TimeInterval {
+        kind == .connection ? 3600 : descriptor.timeout ?? defaultTimeout
+    }
 
     /// The caller gets an answer at the deadline even when the provider cannot be cancelled.
     static func withTimeout(_ seconds: TimeInterval, tool: String, _ work: @escaping @Sendable () async throws -> Data) async throws -> Data {
@@ -62,7 +70,7 @@ public enum ToolBroker {
                                assignments current: @escaping @Sendable () -> ToolAssignments,
                                context base: ToolCallContext, host: ToolHostServices = .none, approved: Bool = false) async throws -> Data {
         let assignments = current()
-        let context = ToolCallContext(agentID: base.agentID, workspace: base.workspace, assignments: assignments)
+        let context = ToolCallContext(agentID: base.agentID, workspace: base.workspace, assignments: assignments, scripted: request.scripted == true)
         if request.action == .providers {
             guard request.provider == nil, request.tool == nil, request.arguments == nil else { throw ToolProviderError("Invalid tool request.") }
             let kinds = registry.kinds()
@@ -123,12 +131,12 @@ public enum ToolBroker {
             conversation.map { id in host.isMember(context.agentID, id) && links.allSatisfy { host.isPosted($0, context.agentID, id) } } != false
         }
         let checked = ToolCallContext(agentID: context.agentID, workspace: context.workspace, assignments: assignments,
-                                      authorize: {
+                                      scripted: context.scripted, authorize: {
             guard stillAllowed(), stillInConversation() else { throw revoked }
         })
         let outcome: Result<Data, Error>
         do {
-            outcome = .success(try await withTimeout(descriptor.timeout ?? defaultTimeout, tool: descriptor.name) {
+            outcome = .success(try await withTimeout(timeout(descriptor, of: provider.kind), tool: descriptor.name) {
                 try await provider.call(descriptor.name, arguments: arguments, files: files, context: checked)
             })
         } catch { outcome = .failure(error) }

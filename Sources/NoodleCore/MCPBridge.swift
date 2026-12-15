@@ -21,11 +21,14 @@ public struct MCPBridgeRequest: Codable, Sendable {
     public let arguments: Data?
     public let uri: String?
     public let expiresAt: Date
+    /// Whether a script made the call.
+    public let scripted: Bool?
     public init(id: UUID = UUID(), session: String, connectionID: UUID? = nil, skillName: String? = nil, action: MCPBridgeAction,
-                tool: String?, arguments: Data?, uri: String? = nil, expiresAt: Date = Date().addingTimeInterval(120)) {
+                tool: String?, arguments: Data?, uri: String? = nil, expiresAt: Date = Date().addingTimeInterval(120),
+                scripted: Bool? = nil) {
         self.id = id; self.session = session; self.connectionID = connectionID
         self.skillName = skillName
-        self.action = action; self.tool = tool; self.arguments = arguments; self.uri = uri; self.expiresAt = expiresAt
+        self.action = action; self.tool = tool; self.arguments = arguments; self.uri = uri; self.expiresAt = expiresAt; self.scripted = scripted
     }
 
     /// Called by the broker with its own assignment list, never a CLI-supplied registry.

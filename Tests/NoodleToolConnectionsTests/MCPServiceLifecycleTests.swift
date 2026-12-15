@@ -314,6 +314,34 @@ final class MCPServiceLifecycleTests: XCTestCase {
         XCTAssertEqual(fixture.count("tools/call"), 1)
     }
 
+    /// An adapter's call that reads far more than usual is given the time it asks for and runs beside the others on its
+    /// connection, which would wait for it in vain.
+    func testALongReadHasItsOwnTimeLimitAndDoesNotHoldUpOtherCalls() async throws {
+        let fixture = try MCPLifecycleFixture(), adapter = LongReadAdapter()
+        await fixture.service.useAdapters(["long": adapter])
+        let record = try ToolConnection(name: "Long", endpoint: fixture.endpoint, adapter: "long")
+        fixture.vault.save(try XCTUnwrap(fixture.vault.load(fixture.record.id)), id: record.id)
+        func call(_ tool: String, scripted: Bool? = nil) -> LifecycleOperation<Data> {
+            let request = MCPBridgeRequest(session: "", connectionID: record.id, action: .call, tool: tool, arguments: nil, scripted: scripted)
+            return LifecycleOperation { [service = fixture.service] in try await service.perform(request, connection: record) }
+        }
+        let long = call("long", scripted: true)
+        await fulfillment(of: [adapter.gate.entered], timeout: 2)
+        let quick = call("quick")
+        let finished = await quick.wait()
+        XCTAssertTrue(finished, "A call waited for a long read to end")
+        XCTAssertNil(long.result)
+        await adapter.gate.release()
+        await assertCompleted(long)
+        func text(_ operation: LifecycleOperation<Data>) throws -> String { String(decoding: try XCTUnwrap(operation.result).get(), as: UTF8.self) }
+        XCTAssertEqual(try text(long), "scripted=true", "The adapter is told a script made the call")
+        XCTAssertEqual(try text(quick), "scripted=false")
+
+        let brief = call("brief")
+        await assertCompleted(brief)
+        assertFailure(brief, .timedOut)
+    }
+
     func testRequestDeadlineIncludesTokenRefresh() async throws {
         let fixture = try MCPLifecycleFixture(expired: true)
         let held = fixture.hold("refresh_token")
@@ -381,5 +409,17 @@ final class MCPServiceLifecycleTests: XCTestCase {
         case (.revoked, .revoked), (.timedOut, .timedOut): break
         default: XCTFail("Expected \(expected), got \(error)", file: file, line: line)
         }
+    }
+}
+
+/// An adapter with a read that lasts until the test lets it go, one given next to no time, and an ordinary call.
+private struct LongReadAdapter: ToolConnectionAdapter {
+    let gate = LifecycleGate()
+    func tools(for connection: ToolConnection) async throws -> Data { Data(#"{"tools":[]}"#.utf8) }
+    func timeLimit(_ tool: String, arguments: Data, scripted: Bool) -> TimeInterval? { ["long": 3600, "brief": 0.1][tool] }
+    func call(_ tool: String, arguments: Data, connection: ToolConnection, access: ToolConnectionAccess) async throws -> Data {
+        if tool == "long" { await gate.wait() }
+        if tool == "brief" { try await Task.sleep(for: .seconds(1)) }
+        return Data("scripted=\(access.scripted)".utf8)
     }
 }

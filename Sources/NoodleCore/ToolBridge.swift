@@ -15,7 +15,7 @@ public enum ToolBridgeClient {
     public static let maxResponseBytes = 16 * 1_048_576
 
     public static func request(_ action: ToolBridgeAction, provider: String? = nil, tool: String? = nil, arguments: Data? = nil,
-                               workspace: URL, currentDirectory: URL) throws -> Data {
+                               scripted: Bool = false, workspace: URL, currentDirectory: URL) throws -> Data {
         guard (arguments?.count ?? 0) <= maxArgumentBytes else { throw ToolProviderError("Tool arguments exceed 1 MiB.") }
         let root = workspace.resolvingSymlinksInPath().path, current = currentDirectory.resolvingSymlinksInPath().path
         guard current == root || current.hasPrefix(root + "/") else { throw ToolProviderError("Run tool commands from this bot's workspace.") }
@@ -26,7 +26,7 @@ public enum ToolBridgeClient {
             session = try JSONDecoder().decode(MCPBridgeSession.self, from: mailbox.read("session.json", limit: 4096))
         } catch { throw ToolProviderError("\(ProductIdentity.current.name)'s tool bridge is unavailable. Open \(ProductIdentity.current.name) and restart the bot.") }
         let request = ToolBridgeRequest(session: session.token, action: action, provider: provider, tool: tool, arguments: arguments,
-                                        currentDirectory: String(current.dropFirst(root.count + 1)))
+                                        currentDirectory: String(current.dropFirst(root.count + 1)), scripted: scripted)
         let stem = request.id.uuidString.lowercased()
         try mailbox.write(request, named: stem + ".request")
         defer { mailbox.remove(stem + ".request"); mailbox.remove(stem + ".response") }

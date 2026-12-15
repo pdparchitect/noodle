@@ -58,7 +58,9 @@ public struct ToolConnectionCall: Sendable {
                 }
                 do {
                     let result = try await Retries.$counting.withValue(retries) {
-                        try await service.perform(MCPBridgeRequest(session: "", connectionID: id, action: action, tool: tool, arguments: arguments, uri: uri),
+                        try await service.perform(MCPBridgeRequest(session: "", connectionID: id, action: action, tool: tool, arguments: arguments, uri: uri,
+                                                                   // The service's own limits are shorter, but for an adapter's long reads.
+                                                                   expiresAt: Date().addingTimeInterval(3600), scripted: context.scripted),
                                                   connection: current, workspace: context.workspace, authorized: authorized)
                     }
                     await report(nil)

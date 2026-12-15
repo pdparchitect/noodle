@@ -104,12 +104,44 @@ public protocol ServiceOperation: Sendable {
     /// call for the champion's approval, as data a bot reads, such as a phishing mail, could have asked for it; an
     /// ordinary change, which is neither, runs on the bot's call.
     static var destructive: Bool { get }
+    /// Whether it stops reading or listing at a set amount, so a bot may ask for everything instead.
+    static var capped: Bool { get }
     func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult
 }
 
 public extension ServiceOperation {
     static var readOnly: Bool { true }
     static var destructive: Bool { false }
+    static var capped: Bool { false }
+}
+
+/// The amounts an operation reads and lists as a rule, which keep an answer short enough for a bot and a service's request
+/// allowance unspent. They are lifted for a call that gives `everything`, and for a script's, whose results the bot does
+/// not read in full.
+enum ReadLimit {
+    @TaskLocal static var lifted = false
+    /// What `everything` lifts a limit to: more than any service has, and safe to multiply by a page's size.
+    static let unlimited = 1_000_000_000
+
+    /// `count`, or everything there is.
+    static func most(_ count: Int) -> Int { lifted ? unlimited : count }
+
+    /// How many to list: as asked, or `standard`. `refusal` is said of one out of range.
+    static func listed(_ asked: Int?, _ standard: Int, maximum: Int, _ refusal: String) throws -> Int {
+        guard (1...most(maximum)).contains(asked ?? standard) else { throw ServiceError.input(refusal) }
+        return asked ?? most(standard)
+    }
+
+    /// Up to `limit` results of a list that takes a page's size and how many to skip, until a page is not full.
+    static func pages<Item>(_ limit: Int, size: Int, _ read: (_ size: Int, _ skipped: Int) async throws -> [Item]) async throws -> [Item] {
+        var items: [Item] = []
+        while items.count < limit {
+            let size = min(size, limit - items.count), page = try await read(size, items.count)
+            items += page
+            if page.count < size { break }
+        }
+        return items
+    }
 }
 
 extension ServiceAlert {
@@ -737,6 +769,7 @@ public struct OperationAdapter: ToolConnectionAdapter {
     private struct Entry: Sendable {
         /// The tool as listed, in JSON.
         let tool: Data
+        let capped: Bool
         let run: @Sendable (Data, ServiceClient) async throws -> ServiceResult
     }
     private let entries: [(name: String, entry: Entry)]
@@ -775,14 +808,59 @@ public struct OperationAdapter: ToolConnectionAdapter {
                                        account: connection.id)
     }
 
+    private static let everything = "everything"
+
+    /// Whether a call reads all there is: where it says, or else where a script made it.
+    private static func reads(everything arguments: Data, _ entry: Entry, scripted: Bool) -> Bool {
+        let asked = (try? JSONSerialization.jsonObject(with: arguments) as? [String: Any])?[everything] as? Bool
+        return entry.capped && asked ?? scripted
+    }
+
+    /// All there is can take many pages; what keeps it from running for ever is the longest any tool may take.
+    public func timeLimit(_ tool: String, arguments: Data, scripted: Bool) -> TimeInterval? {
+        guard let entry = entries.first(where: { $0.name == tool })?.entry else { return nil }
+        return Self.reads(everything: arguments, entry, scripted: scripted) ? 3600 : nil
+    }
+
+    public func skillText(for connection: ToolConnection) -> String? {
+        let capped = entries.filter(\.entry.capped).map(\.name)
+        guard let example = capped.first else { return nil }
+        let name = connection.skillName
+        return """
+        ## Large reads
+
+        \(capped.joined(separator: ", ")) stop at a set amount and say when there was more. Give `--everything` when the \
+        answer needs all of it, such as a count over the whole population or that something is nowhere; narrow the question \
+        first where that would do. It can take minutes, and spends requests the service allows everyone who uses this \
+        account, so do not repeat it: keep what it found.
+
+        Where much may come back, use a script, so you read the answer and not the data. A script's calls read everything, \
+        unless they give `everything: false`. The fields are in `structuredContent`: look at its keys first, then count or \
+        filter and print only what you need. Give a long one time:
+
+        ```
+        ./.agents/skills/messenger/messenger tool \(name) --eval '
+        const found = tools.call("\(name)", "\(example)", {}).structuredContent
+        print(Object.keys(found))' --timeout 3600
+        ```
+
+        A script may make 100 calls. One result holds at most 8 MiB; narrow a read that is refused for its size. A read \
+        stopped by the service's own limit fails and gives nothing: wait, then narrow it.
+        """
+    }
+
     private static func entry<Operation: ServiceOperation>(_ operation: Operation) -> (name: String, entry: Entry) {
+        var schema = Operation.input.json
+        if Operation.capped {
+            schema["properties"] = (schema["properties"] as? [String: Any] ?? [:]).merging([everything: JSONSchema.boolean("Read and list all there is, past the usual limits. Slower, and the result can be very long: see Large reads.").json]) { $1 }
+        }
         let description: [String: Any] = [
             "name": Operation.name, "description": Operation.summary,
             "annotations": Operation.readOnly ? ["readOnlyHint": true] : ["readOnlyHint": false, "destructiveHint": Operation.destructive],
-            "inputSchema": Operation.input.json,
+            "inputSchema": schema,
         ]
         let tool = (try? JSONSerialization.data(withJSONObject: description, options: [.sortedKeys])) ?? Data("{}".utf8)
-        return (Operation.name, Entry(tool: tool) { arguments, client in
+        return (Operation.name, Entry(tool: tool, capped: Operation.capped) { arguments, client in
             let input: Operation.Input
             do { input = try JSONDecoder().decode(Operation.Input.self, from: arguments) }
             catch {
@@ -799,18 +877,20 @@ public struct OperationAdapter: ToolConnectionAdapter {
     }
 
     public func call(_ tool: String, arguments: Data, connection: ToolConnection, access: ToolConnectionAccess) async throws -> Data {
-        try await run(tool, arguments: arguments, connection: connection, access: access)
+        try await run(tool, arguments: arguments, connection: connection, access: access, scripted: access.scripted)
     }
 
     /// A call through any access, so operations can be tried against a stand-in service.
-    func run(_ tool: String, arguments: Data, connection: ToolConnection, access: any ServiceAccess) async throws -> Data {
+    func run(_ tool: String, arguments: Data, connection: ToolConnection, access: any ServiceAccess, scripted: Bool = false) async throws -> Data {
         guard let entry = entries.first(where: { $0.name == tool })?.entry else {
             throw ToolConnectionError.message("This connection does not offer \(tool).")
         }
         return try await ToolAdapterDiagnostics.withOperation(tool) {
             do {
-                let result = try await entry.run(arguments, ServiceClient(base: connection.endpoint, access: access, settings: connection.settings ?? [:],
-                                                                          account: connection.id))
+                let result = try await ReadLimit.$lifted.withValue(Self.reads(everything: arguments, entry, scripted: scripted)) {
+                    try await entry.run(arguments, ServiceClient(base: connection.endpoint, access: access, settings: connection.settings ?? [:],
+                                                                 account: connection.id))
+                }
                 var object: [String: Any] = ["content": [["type": "text", "text": result.text]], "isError": false]
                 if let structured = result.structured { object["structuredContent"] = try JSONSerialization.jsonObject(with: structured) }
                 return try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])

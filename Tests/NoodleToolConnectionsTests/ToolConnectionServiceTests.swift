@@ -598,6 +598,46 @@ final class ToolConnectionServiceTests: XCTestCase {
             scopes: ["read", "write"], authorizationParameters: parameters, usesResourceIndicator: usesResourceIndicator)
     }
 
+    /// What an adapter says about using it reaches each bot's skill, before the person's own instructions.
+    @MainActor func testAnAdaptersOwnAdviceIsInTheSkillOfItsConnections() throws {
+        struct Advising: ToolConnectionAdapter {
+            func skillText(for connection: ToolConnection) -> String? { "## Large reads\n\nRead them in a script with \(connection.skillName)." }
+            func tools(for connection: ToolConnection) async throws -> Data { Data(#"{"tools":[]}"#.utf8) }
+            func call(_ tool: String, arguments: Data, connection: ToolConnection, access: ToolConnectionAccess) async throws -> Data { Data() }
+        }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("adapter-advice-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let record = try ToolConnection(name: "Service", endpoint: endpoint, instructions: "Only the Sofia fleet.", adapter: "advising")
+        let store = ToolConnections(root: root, service: service(vault: TestVault())), tools = ToolProviderRegistry()
+        store.serve(["advising": Advising()])
+        store.toolRegistry = tools
+        try store.save(record)
+        let provider = try tools.provider(record.skillName, assignments: [ConnectionToolProvider.grantKind: [record.id.uuidString]])
+        let instructions = provider.manifest.instructions
+        let advice = try XCTUnwrap(instructions.range(of: "Read them in a script with \(record.skillName)."), instructions)
+        XCTAssertLessThan(advice.lowerBound, try XCTUnwrap(instructions.range(of: "Only the Sofia fleet.")).lowerBound)
+    }
+
+    /// A long read outlives an access token about to expire, so it starts with one renewed; an ordinary call uses what is
+    /// left of it.
+    func testALongReadStartsWithATokenThatWillLastIt() async throws {
+        struct Reading: ToolConnectionAdapter {
+            func tools(for connection: ToolConnection) async throws -> Data { Data(#"{"tools":[]}"#.utf8) }
+            func timeLimit(_ tool: String, arguments: Data, scripted: Bool) -> TimeInterval? { tool == "long" ? 3600 : nil }
+            func call(_ tool: String, arguments: Data, connection: ToolConnection, access: ToolConnectionAccess) async throws -> Data { Data("{}".utf8) }
+        }
+        let exchange = ConnectionClientCredentials(tokenEndpoint: URL(string: "https://service.example/client-token")!, scope: "read")
+        let record = try ToolConnection(name: "Service", endpoint: endpoint, clientCredentials: exchange, adapter: "reading")
+        let client = service(vault: TestVault())
+        await client.useAdapters(["reading": Reading()])
+        FixtureProtocol.state.clientTokenLifetime = 600
+        try await client.saveClientCredentials(clientID: "app-id", secret: "parent-client-secret", for: record)
+        for (tool, tokens) in [("quick", 1), ("quick", 1), ("long", 2)] {
+            _ = try await client.perform(MCPBridgeRequest(session: "", connectionID: record.id, action: .call, tool: tool, arguments: nil), connection: record)
+            XCTAssertEqual(FixtureProtocol.state.clientExchanges.count, tokens, tool)
+        }
+    }
+
     func testAnAdapterCanRequestFreshClientAccessWithoutExportingItsClientSecret() async throws {
         let exchange = ConnectionClientCredentials(tokenEndpoint: URL(string: "https://service.example/client-token")!, scope: "read")
         let record = try ToolConnection(name: "Service", endpoint: endpoint, clientCredentials: exchange, adapter: "primitive")
