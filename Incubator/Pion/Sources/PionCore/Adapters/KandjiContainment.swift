@@ -83,7 +83,7 @@ extension Kandji {
         guard found.count == 1, let id = found[0].device_id else {
             throw ServiceError.input("Nothing was sent: Kandji has \(found.isEmpty ? "no device" : "\(found.count) devices") with the whole serial number \(serial).")
         }
-        return (id, found[0].platform ?? "?", "\(line(found[0].device_name ?? id)) (\(serial.uppercased()))")
+        return (id, found[0].platform ?? "?", "\(FleetInventory.line(found[0].device_name ?? id)) (\(serial.uppercased()))")
     }
 
     /// Text shown on a locked screen, on one line.

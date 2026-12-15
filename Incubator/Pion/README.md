@@ -201,7 +201,7 @@ Many built-in tools can also check their access and tell you what is missing.
 | **Endpoint and email** | CrowdStrike Falcon Detection, CrowdStrike Falcon Containment, Microsoft Defender XDR Detection, Microsoft Defender XDR Containment, SentinelOne Detection, SentinelOne Containment, Proofpoint TAP |
 | **Logs and monitoring** | Splunk, Elastic, Microsoft Sentinel, Sumo Logic, Grafana, Sentry, Datadog Audit, Tracebit |
 | **Tickets, on-call and policies** | Jira, Linear Audit, ServiceNow, PagerDuty, Opsgenie, Confluence, Notion Audit |
-| **Devices and passwords** | Jamf Pro, Kandji Detection, Kandji Audit, Kandji Containment, 1Password |
+| **Devices and passwords** | Jamf Pro Detection, Jamf Pro Audit, Kandji Detection, Kandji Audit, Kandji Containment, 1Password |
 | **Compliance platforms** | Vanta, Drata |
 | **Cloud and code** | AWS Detection, AWS Containment, Google Cloud Detection, Google Cloud Containment, Microsoft Azure Detection, Microsoft Azure Containment, Cloudflare Detection, Cloudflare Containment, Vercel Detection, Vercel Containment, Vercel, Wiz, GitGuardian, GitHub Detection, GitHub Audit, GitHub Containment, GitLab, Bitbucket |
 

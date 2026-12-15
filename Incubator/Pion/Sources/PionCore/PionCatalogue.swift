@@ -37,7 +37,7 @@ public enum PionCatalogue {
         GoogleCloud.containment, Vercel.preset, Vercel.containment, Vercel.mcp,
         Duo.preset, Duo.containment,
         HuntIO.preset, HuntIO.mcp, GitGuardian.preset, Tracebit.preset,
-        Jira.preset, Confluence.preset, Linear.preset, ServiceNow.preset, Notion.preset, Jamf.cloud, Jamf.server, Kandji.preset, Kandji.audit, Kandji.containment,
+        Jira.preset, Confluence.preset, Linear.preset, ServiceNow.preset, Notion.preset, Jamf.detection, Jamf.cloud, Jamf.server, Kandji.preset, Kandji.audit, Kandji.containment,
         Vanta.preset, Drata.preset, Datadog.preset, PagerDuty.preset, Opsgenie.preset, OnePassword.preset,
         GitLab.cloud, GitLab.server, Bitbucket.preset,
     ] + ToolCatalog.noodle.filter { keptFromNoodle.contains($0.id) }

@@ -455,6 +455,48 @@
         },
         "fileVault2Enabled": {
          "type": "boolean"
+        },
+        "uid": {
+         "type": "string"
+        },
+        "homeDirectory": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     "applications": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "name": {
+         "type": "string"
+        },
+        "path": {
+         "type": "string"
+        },
+        "version": {
+         "type": "string"
+        },
+        "macAppStore": {
+         "type": "boolean"
+        },
+        "bundleId": {
+         "type": "string"
+        }
+       }
+      }
+     },
+     "services": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "name": {
+         "type": "string"
         }
        }
       }

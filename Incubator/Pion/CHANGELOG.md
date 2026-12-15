@@ -9,6 +9,7 @@
 - The Kandji tools read what is on your Macs with either set of permissions Iru lists for it, **Prism** or **v2 APIs (Preview) › Prism Categories**, and check-access names both when a token has neither.
 - Agents can have any tool read and list everything, past its usual limits, when an answer needs the whole company. Scripts agents write get everything unless they ask for less, and each tool’s skill says how and when. A full read may take up to an hour and does not hold up other calls to the same account.
 - Kandji’s fleet-wide reads cover 30,000 records as a rule, up from 6,000.
+- **Jamf Pro Detection** looks for what should not be on your Macs: apps, background services and local accounts across the fleet, with what is odd or on one Mac only first, and Macs with their protections off. It says when Jamf Pro is not set to collect something, so an empty list is not taken for nothing there.
 - The Kandji tools tell agents what Kandji cannot do, including how to ask you to isolate a Mac in Iru.
 - **Microsoft Sentinel** lists the open high-severity incidents its agents are woken for.
 - **Proofpoint TAP** reads any window of up to 24 hours in the last seven days, not only the last hour.
@@ -20,6 +21,7 @@
 ### Changed
 
 - The Kandji tool is now three, Detection, Audit and Containment, each with an API token of its own. Blueprint compliance and the list of admins are in Kandji Audit.
+- The Jamf Pro tools are now **Jamf Pro Audit** and **Self-Hosted Jamf Pro Audit**, and also list the local accounts across your Macs. Accounts you already added keep working. Add Jamf Pro Detection with an API client of its own.
 
 ### Fixed
 

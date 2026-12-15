@@ -90,7 +90,7 @@ extension Kandji {
                 judge("System Integrity Protection", start?.sip)
                 judge("signed system volume", start?.ssv)
                 // An Intel Mac without a T2 chip has no secure boot to report.
-                if let level = start?.secure_boot_level?.lowercased(), level != "full" { mac.issues.append("secure boot \(Kandji.line(level))") }
+                if let level = start?.secure_boot_level?.lowercased(), level != "full" { mac.issues.append("secure boot \(FleetInventory.line(level))") }
                 judge("Gatekeeper", gated[key]?.gatekeeper_status)
                 judge("firewall", walled[key]?.status)
                 for issue in mac.issues { counts[issue, default: 0] += 1 }

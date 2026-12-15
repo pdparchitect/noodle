@@ -19,7 +19,7 @@ extension Kandji {
         /// The device's name, as v1 and v2 call it.
         private let device__name: String?, device_name: String?
         private var name: String? { device__name ?? device_name }
-        var named: String { "\(Kandji.line(name ?? device_id ?? "?")) (\(serial_number ?? "no serial number"))" }
+        var named: String { "\(FleetInventory.line(name ?? device_id ?? "?")) (\(serial_number ?? "no serial number"))" }
         /// What tells devices apart, as two may share a name.
         var key: String { device_id ?? serial_number ?? name ?? "?" }
     }
@@ -102,13 +102,6 @@ extension Kandji {
         return (records, false)
     }
 
-    /// Text a device reports, on one line and no longer than `limit`: whoever put a thing on a Mac chose its name, which
-    /// must not pass for a line of Pion's own.
-    static func line(_ text: String, limit: Int = 300) -> String {
-        let line = text.split(whereSeparator: \.isNewline).joined(separator: " ")
-        return line.count > limit ? line.prefix(limit) + "…" : line
-    }
-
     static func serial(_ value: String) throws -> String {
         let value = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (1...40).contains(value.count), value.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }) else {
@@ -120,118 +113,46 @@ extension Kandji {
     /// A time as Prism's filters take it, with a fraction of a second.
     static func prismTime(_ date: Date) -> String { ISO8601DateFormatter().string(from: date).replacingOccurrences(of: "Z", with: ".000Z") }
 
-    /// What narrows an inventory read.
-    struct InventoryInput: Decodable, Sendable {
-        let serialNumber: String?, name: String?, days: Int?, all: Bool?, limit: Int?
-        var listed: Int { get throws { try ReadLimit.listed(limit, 50, maximum: 200, "List between 1 and 200.") } }
-
-        func filter(name field: String, time: String) throws -> [String: Any] {
-            _ = try listed
-            var filter: [String: Any] = [:]
-            if let serialNumber { filter["serial_number"] = ["in": [try Kandji.serial(serialNumber).uppercased()]] }
-            if let name {
-                let name = name.trimmingCharacters(in: .whitespaces)
-                guard (1...200).contains(name.count), !name.contains(where: \.isNewline) else { throw ServiceError.input("Give the name on one line.") }
-                filter[field] = ["like": [name]]
-            }
-            if let days {
-                guard (1...365).contains(days) else { throw ServiceError.input("Give days between 1 and 365.") }
-                filter[time] = ["gte": Kandji.prismTime(Date().addingTimeInterval(-Double(days) * 86_400))]
-            }
-            return filter
+    /// What narrows an inventory read, as Prism's filter.
+    static func filter(_ input: FleetInventory.Input, name field: String, time: String) throws -> [String: Any] {
+        _ = try input.listed
+        var filter: [String: Any] = [:]
+        if let serialNumber = input.serialNumber { filter["serial_number"] = ["in": [try serial(serialNumber).uppercased()]] }
+        if let name = try input.asked { filter[field] = ["like": [name]] }
+        if let days = input.days {
+            guard (1...365).contains(days) else { throw ServiceError.input("Give days between 1 and 365.") }
+            filter[time] = ["gte": prismTime(Date().addingTimeInterval(-Double(days) * 86_400))]
         }
+        return filter
     }
 
     static func inventorySchema(name: String, days: String = "Only what Kandji first recorded in the last so many days. A Mac enrolled in that time has everything new.",
                                 all: String? = nil) -> JSONSchema {
-        var fields: [String: JSONSchema] = [
-            "serialNumber": .string("Only on the Mac with this serial number. Every Mac when left out."),
-            "name": .string(name),
-            "days": .integer(days, minimum: 1, maximum: 365),
-            "limit": .integer("How many to list, at most. 50 when left out.", minimum: 1, maximum: 200),
-        ]
-        if let all { fields["all"] = .boolean(all) }
-        return .object(fields)
+        FleetInventory.schema(name: name, days: days, all: all)
     }
 
-    /// One thing as found across the fleet: the same on every device it is on.
-    struct Found: Encodable {
-        let name: String, detail: String, concerns: [String]
-        var devices: Int, on: [String], firstRecorded: String?
-
-        var line: String {
-            "- \(name)\(detail); on \(AccessCheck.count(devices, "Mac", "Macs")): \(on.joined(separator: ", "))" + (devices > on.count ? ", …" : "")
-                + (firstRecorded.map { "; first recorded \($0.prefix(10))" } ?? "") + (concerns.isEmpty ? "" : ": " + concerns.joined(separator: "; "))
-        }
-    }
-
-    /// The most devices named for one thing.
-    static var namedDevices: Int { ReadLimit.most(10) }
-
-    /// `records` as the things they are, those with most to look at first, then those on fewest devices.
-    static func found<Item>(_ records: [Prism<Item>], _ describe: (Item) -> (name: String, detail: String, concerns: [String])) -> [Found] {
-        var found: [String: Found] = [:], seen: [String: Set<String>] = [:]
-        for record in records {
-            let thing = describe(record.item), key = [thing.name, thing.detail, thing.concerns.joined()].joined(separator: "\u{0}")
-            if found[key] == nil { found[key] = Found(name: thing.name, detail: thing.detail, concerns: thing.concerns, devices: 0, on: [], firstRecorded: nil) }
-            if let time = record.device.created_at { found[key]!.firstRecorded = min(found[key]!.firstRecorded ?? time, time) }
-            guard seen[key, default: []].insert(record.device.key).inserted else { continue }
-            found[key]!.devices += 1
-            if found[key]!.on.count < namedDevices { found[key]!.on.append(record.device.named) }
-        }
-        return found.values.sorted {
-            $0.concerns.count != $1.concerns.count ? $0.concerns.count > $1.concerns.count
-                : $0.devices != $1.devices ? $0.devices < $1.devices : ($0.name, $0.detail) < ($1.name, $1.detail)
-        }
-    }
-
-    struct Inventory: Encodable { let records: Int, complete: Bool, macs: Int, different: Int, toLookAt: Int, items: [Found] }
-
-    /// An inventory read as its result: how much there is, then what it found. `things` names them, one and several.
-    static func inventory<Item>(_ read: (records: [Prism<Item>], complete: Bool), _ input: InventoryInput, _ things: (one: String, many: String), note: String? = nil,
+    /// Prism's records as what they are across the fleet.
+    static func inventory<Item>(_ read: (records: [Prism<Item>], complete: Bool), _ input: FleetInventory.Input, _ things: (one: String, many: String), note: String? = nil,
                                 _ describe: (Item) -> (name: String, detail: String, concerns: [String])) throws -> ServiceResult {
-        let items = found(read.records, describe), macs = Set(read.records.map(\.device.key)).count, odd = items.filter { !$0.concerns.isEmpty }.count
-        let limit = try input.listed, since = input.days.map { " first recorded in the last \(AccessCheck.count($0, "day", "days"))" } ?? ""
-        var text: String
-        if items.isEmpty, !read.complete {
-            text = "No such \(things.many) in the records read, which are not all of them."
-        } else if items.isEmpty {
-            text = "Kandji has no \(input.serialNumber == nil && input.name == nil ? "" : "such ")\(things.many)\(since)."
-        } else {
-            text = "\(AccessCheck.count(read.records.count, "record", "records")) on \(AccessCheck.count(macs, "Mac", "Macs")): "
-                + "\(items.count) different \(items.count == 1 ? things.one : things.many)\(since), \(odd) with something to look at."
-            text += "\n" + items.prefix(limit).map(\.line).joined(separator: "\n")
-            if items.count > limit { text += "\n… \(items.count - limit) more: raise limit, or give a name, serialNumber or everything." }
+        let records = read.records.map { record in
+            let thing = describe(record.item)
+            return FleetInventory.Record(key: record.device.key, mac: record.device.named, recorded: record.device.created_at,
+                                         name: thing.name, detail: thing.detail, concerns: thing.concerns)
         }
-        if let note { text += "\n" + note }
-        if !read.complete { text += "\nStopped before every record was read, so counts of Macs are too low: give everything to read the rest, or serialNumber, name or days to read less." }
-        return try ServiceResult(text: text, structured: Inventory(records: read.records.count, complete: read.complete, macs: macs, different: items.count,
-                                                                   toLookAt: odd, items: Array(items.prefix(limit))))
-    }
-
-    static let hiddenFolder = "in a hidden folder"
-
-    /// Where in `path` software that belongs on a Mac is seldom kept, said in words.
-    static func oddPlaces(_ path: String) -> [String] {
-        var odd: [String] = []
-        if ["/tmp/", "/private/tmp/", "/var/tmp/", "/private/var/tmp/"].contains(where: path.contains) { odd.append("in a temporary folder") }
-        if path.contains("/Users/Shared/") { odd.append("in /Users/Shared") }
-        if path.contains("/Downloads/") { odd.append("in Downloads") }
-        if path.contains("/.") { odd.append(hiddenFolder) }
-        return odd
+        return try FleetInventory.result(records, complete: read.complete, input, service: "Kandji", things, narrowing: "serialNumber, name or days", note: note)
     }
 
     // MARK: Startup items
 
     struct StartupItems: ServiceOperation {
-        typealias Input = InventoryInput
+        typealias Input = FleetInventory.Input
         struct Item: Decodable {
             let path: String?, label: String?, program: String?, program_arguments: String?, run_at_load: Bool?, disabled: Bool?, is_disabled: Bool?
 
-            var name: String { Kandji.line(label ?? path ?? "?") }
+            var name: String { FleetInventory.line(label ?? path ?? "?") }
             private var command: String { [program, program_arguments].compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: " ") }
             var does: String {
-                "\(Kandji.line(path ?? "?")), runs \(command.isEmpty ? "?" : Kandji.line(command))" + (disabled == true || is_disabled == true ? ", disabled" : "")
+                "\(FleetInventory.line(path ?? "?")), runs \(command.isEmpty ? "?" : FleetInventory.line(command))" + (disabled == true || is_disabled == true ? ", disabled" : "")
             }
 
             /// What is odd about it, for a person or agent to judge.
@@ -243,12 +164,12 @@ extension Kandji {
                 var found: [String] = []
                 if label?.hasPrefix("com.apple.") == true, path?.hasPrefix("/System/") != true { found.append("named as Apple's but outside /System") }
                 if ["http://", "https://", "base64", "curl "].contains(where: command.contains) { found.append("fetches or decodes something as it starts") }
-                return found + Kandji.oddPlaces(command).filter { $0 != Kandji.hiddenFolder }
+                return found + FleetInventory.oddPlaces(command).filter { $0 != FleetInventory.hiddenFolder }
             }
             private var weak: [String] {
                 let start = program?.isEmpty == false ? program! : program_arguments?.components(separatedBy: ", ").first ?? ""
                 let runner = start.split(separator: "/").last.map(String.init) ?? ""
-                return (StartupItems.interpreters.contains(runner) ? ["runs through \(runner)"] : []) + Kandji.oddPlaces(command).filter { $0 == Kandji.hiddenFolder }
+                return (StartupItems.interpreters.contains(runner) ? ["runs through \(runner)"] : []) + FleetInventory.oddPlaces(command).filter { $0 == FleetInventory.hiddenFolder }
             }
         }
         static let name = "startup-items"
@@ -260,7 +181,7 @@ extension Kandji {
         static let interpreters: Set<String> = ["sh", "bash", "zsh", "dash", "ksh", "osascript", "python", "python3", "perl", "ruby", "node", "curl", "env"]
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            let read = try await Kandji.prism(service, "launch_agents_and_daemons", filter: input.filter(name: "label", time: "created_at"), as: Item.self)
+            let read = try await Kandji.prism(service, "launch_agents_and_daemons", filter: Kandji.filter(input, name: "label", time: "created_at"), as: Item.self)
             return try Kandji.inventory(read, input, ("startup item", "startup items")) { ($0.name, ", " + $0.does, $0.concerns) }
         }
     }
@@ -268,7 +189,7 @@ extension Kandji {
     // MARK: Apps and system extensions
 
     struct Apps: ServiceOperation {
-        typealias Input = InventoryInput
+        typealias Input = FleetInventory.Input
         struct Item: Decodable {
             let name: String?, path: String?, version: String?, obtained_from: String?, signature: String?, ad_hoc_code_signed: Bool?, developer_name: String?, team_id: String?
         }
@@ -279,23 +200,23 @@ extension Kandji {
         static let input = Kandji.inventorySchema(name: "Only apps whose name contains this.")
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            let read = try await Kandji.prism(service, "apps", filter: input.filter(name: "name", time: "created_at"), as: Item.self)
+            let read = try await Kandji.prism(service, "apps", filter: Kandji.filter(input, name: "name", time: "created_at"), as: Item.self)
             return try Kandji.inventory(read, input, ("app", "apps")) { item in
                 let source = item.obtained_from?.lowercased() ?? "", path = item.path ?? ""
                 var concerns: [String] = []
                 if item.signature?.isEmpty != false, !source.contains("apple"), !source.contains("app store") { concerns.append("no signature recorded") }
                 if item.ad_hoc_code_signed == true { concerns.append("ad hoc signed") }
                 if source == "unknown" { concerns.append("from an unknown source") }
-                concerns += Kandji.oddPlaces(path)
-                let developer = [item.developer_name.map { Kandji.line($0) }, item.team_id.map { "(\($0))" }].compactMap { $0 }.joined(separator: " ")
-                return ([item.name ?? "?", item.version].compactMap { $0 }.map { Kandji.line($0) }.joined(separator: " "),
-                        ", \(Kandji.line(path))" + (developer.isEmpty ? "" : ", " + developer), concerns)
+                concerns += FleetInventory.oddPlaces(path)
+                let developer = [item.developer_name.map { FleetInventory.line($0) }, item.team_id.map { "(\($0))" }].compactMap { $0 }.joined(separator: " ")
+                return ([item.name ?? "?", item.version].compactMap { $0 }.map { FleetInventory.line($0) }.joined(separator: " "),
+                        ", \(FleetInventory.line(path))" + (developer.isEmpty ? "" : ", " + developer), concerns)
             }
         }
     }
 
     struct SystemExtensions: ServiceOperation {
-        typealias Input = InventoryInput
+        typealias Input = FleetInventory.Input
         struct Item: Decodable {
             let name: String?, identifier: String?, state: String?, short_version: String?, categories: String?, team_id: String?, is_mdm_managed: Bool?
         }
@@ -306,11 +227,11 @@ extension Kandji {
         static let input = Kandji.inventorySchema(name: "Only extensions whose name contains this.")
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            let read = try await Kandji.prism(service, "system_extensions", filter: input.filter(name: "name", time: "created_at"), as: Item.self)
+            let read = try await Kandji.prism(service, "system_extensions", filter: Kandji.filter(input, name: "name", time: "created_at"), as: Item.self)
             return try Kandji.inventory(read, input, ("system extension", "system extensions")) { item in
                 let kind = item.categories?.replacingOccurrences(of: "com.apple.system_extension.", with: "")
-                let parts = [item.identifier, item.team_id.map { "team " + $0 }, kind, item.state].compactMap { $0 }.map { Kandji.line($0) }
-                return ([item.name ?? item.identifier ?? "?", item.short_version].compactMap { $0 }.map { Kandji.line($0) }.joined(separator: " "),
+                let parts = [item.identifier, item.team_id.map { "team " + $0 }, kind, item.state].compactMap { $0 }.map { FleetInventory.line($0) }
+                return ([item.name ?? item.identifier ?? "?", item.short_version].compactMap { $0 }.map { FleetInventory.line($0) }.joined(separator: " "),
                         parts.map { ", " + $0 }.joined(), item.is_mdm_managed == false ? ["not allowed by MDM"] : [])
             }
         }
@@ -319,7 +240,7 @@ extension Kandji {
     // MARK: App permissions and local users
 
     struct AppPermissions: ServiceOperation {
-        typealias Input = InventoryInput
+        typealias Input = FleetInventory.Input
         struct Item: Decodable { let service: String?, application: String?, client_type: String?, status: String?, status_reason: String? }
         static let name = "app-permissions"
         static let capped = true
@@ -331,7 +252,7 @@ extension Kandji {
         static let sensitive = ["AllFiles", "ScreenCapture", "Accessibility", "ListenEvent", "PostEvent", "Microphone", "Camera", "SysAdminFiles", "EndpointSecurity", "AppleEvents"]
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            let read = try await Kandji.prism(service, "transparency_database", filter: input.filter(name: "application", time: "last_modified"), as: Item.self)
+            let read = try await Kandji.prism(service, "transparency_database", filter: Kandji.filter(input, name: "application", time: "last_modified"), as: Item.self)
             let shown = input.all == true ? read.records : read.records.filter { record in
                 let service = record.item.service?.replacingOccurrences(of: " ", with: "") ?? ""
                 return record.item.status?.lowercased() != "denied" && Self.sensitive.contains { service.localizedCaseInsensitiveContains($0) }
@@ -339,39 +260,33 @@ extension Kandji {
             let omitted = read.records.count - shown.count
             let note = omitted == 0 ? nil : "\(AccessCheck.count(omitted, "other", "others")), denied or less sensitive, left out: give all to list them."
             // The time asked for is when a permission changed, which the records' own time is not.
-            return try Kandji.inventory((shown, read.complete), InventoryInput(serialNumber: input.serialNumber, name: input.name, days: nil, all: input.all, limit: input.limit),
+            return try Kandji.inventory((shown, read.complete), FleetInventory.Input(serialNumber: input.serialNumber, name: input.name, days: nil, all: input.all, limit: input.limit),
                                         ("app permission", "app permissions"), note: note) { item in
                 let application = item.application ?? "?"
                 var concerns = item.client_type?.lowercased().contains("path") == true ? ["given to a program by its path, not to an app"] : []
-                if application.hasPrefix("/") { concerns += Kandji.oddPlaces(application) }
-                return (Kandji.line(application), ": \([item.service, item.status].compactMap { $0 }.joined(separator: " "))" + (item.status_reason.map { ", " + $0 } ?? ""), concerns)
+                if application.hasPrefix("/") { concerns += FleetInventory.oddPlaces(application) }
+                return (FleetInventory.line(application), ": \([item.service, item.status].compactMap { $0 }.joined(separator: " "))" + (item.status_reason.map { ", " + $0 } ?? ""), concerns)
             }
         }
     }
 
     struct LocalUsers: ServiceOperation {
-        typealias Input = InventoryInput
+        typealias Input = FleetInventory.Input
         struct Item: Decodable { let username: String?, full_name: String?, uid: Double?, type: String?, hidden_user: Bool? }
         static let name = "local-users"
         static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "The local accounts on the Macs, leaving out macOS's own: administrators, hidden accounts and those numbered as system accounts first, with the Macs each is on and when Kandji first recorded it. Give days for new accounts."
         static let input = Kandji.inventorySchema(name: "Only accounts whose username contains this.")
-        /// macOS's own accounts without the underscore the rest start with.
-        static let system: Set<String> = ["root", "daemon", "nobody"]
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            let read = try await Kandji.prism(service, "local_users", filter: input.filter(name: "username", time: "created_at"), as: Item.self)
-            let people = read.records.filter { record in record.item.username.map { !$0.hasPrefix("_") && !Self.system.contains($0) } ?? true }
-            let omitted = read.records.count - people.count
+            let read = try await Kandji.prism(service, "local_users", filter: Kandji.filter(input, name: "username", time: "created_at"), as: Item.self)
+            let people = read.records.filter { FleetInventory.isPersons($0.item.username) }
             return try Kandji.inventory((people, read.complete), input, ("local account", "local accounts"),
-                                        note: omitted == 0 ? nil : "\(AccessCheck.count(omitted, "system account", "system accounts")) left out.") { item in
-                var concerns: [String] = []
-                if item.type?.lowercased().hasPrefix("admin") == true { concerns.append("administrator") }
-                if item.hidden_user == true { concerns.append("hidden from the login window") }
-                if let uid = item.uid, uid < 500 { concerns.append("uid below 500, as system accounts have") }
-                let name = Kandji.line(item.username ?? "?") + (item.full_name.flatMap { $0.isEmpty ? nil : " (\(Kandji.line($0)))" } ?? "")
-                return (name, (item.uid.map { ", uid \(Int($0))" } ?? "") + (item.type.map { ", " + $0 } ?? ""), concerns)
+                                        note: FleetInventory.systemAccountsNote(read.records.count - people.count)) { item in
+                let uid = item.uid.map { Int($0) }
+                return (FleetInventory.account(item.username, fullName: item.full_name), (uid.map { ", uid \($0)" } ?? "") + (item.type.map { ", " + $0 } ?? ""),
+                        FleetInventory.accountConcerns(administrator: item.type?.lowercased().hasPrefix("admin") == true, hidden: item.hidden_user == true, uid: uid))
             }
         }
     }
@@ -426,7 +341,7 @@ extension Kandji {
             /// The file, what put it there and its hash.
             var found: String {
                 [file_path, process_name.map { "by \($0)" + (process_owner.map { " as \($0)" } ?? "") }, file_hash.map { "SHA-256 " + $0 }]
-                    .compactMap { $0.map { Kandji.line($0) } }.joined(separator: ", ")
+                    .compactMap { $0.map { FleetInventory.line($0) } }.joined(separator: ", ")
             }
         }
         static let name = "threats"
@@ -452,8 +367,8 @@ extension Kandji {
             text += threats.count < total ? " of the newest \(threats.count), listed here; give everything for the rest." : "."
             for threat in threats {
                 let verdict = [threat.threat_name, threat.classification?.lowercased(), threat.status?.lowercased().replacingOccurrences(of: "_", with: " ")]
-                text += "\n- \(Kandji.moment(threat.detection_date)) \(Kandji.line(threat.device_name ?? "?")) (\(threat.device_serial_number ?? "?")): "
-                    + (verdict.compactMap { $0.map { Kandji.line($0) } } + [threat.found]).joined(separator: ", ")
+                text += "\n- \(Kandji.moment(threat.detection_date)) \(FleetInventory.line(threat.device_name ?? "?")) (\(threat.device_serial_number ?? "?")): "
+                    + (verdict.compactMap { $0.map { FleetInventory.line($0) } } + [threat.found]).joined(separator: ", ")
             }
             return try ServiceResult(text: text, structured: Detections(days: days, total: total, detections: threats))
         }
@@ -469,12 +384,12 @@ extension Kandji {
 
             var rule: String {
                 let names = ([threat_id ?? "no rule"] + (malware_family ?? []).prefix(5)).joined(separator: ", ")
-                return "\(Kandji.line(description ?? "no description", limit: 200)) (\(Kandji.line(names)))"
+                return "\(FleetInventory.line(description ?? "no description", limit: 200)) (\(FleetInventory.line(names)))"
             }
             /// What ran, from what, as whom and with which command line.
             var processes: String {
-                Kandji.line([parent_process?.name, target_process?.name].compactMap { $0 }.joined(separator: " › "))
-                    + (target_process?.owner.map { " as \(Kandji.line($0))" } ?? "") + (target_process?.command_line.map { ": " + Kandji.line($0) } ?? "")
+                FleetInventory.line([parent_process?.name, target_process?.name].compactMap { $0 }.joined(separator: " › "))
+                    + (target_process?.owner.map { " as \(FleetInventory.line($0))" } ?? "") + (target_process?.command_line.map { ": " + FleetInventory.line($0) } ?? "")
             }
         }
         static let name = "behavioral-detections"
@@ -499,7 +414,7 @@ extension Kandji {
             var text = "\(AccessCheck.count(total, "behavioral detection", "behavioral detections")) in the last \(AccessCheck.count(days, "day", "days")): \(first?.malicious_count ?? 0) malicious, \(first?.suspicious_count ?? 0) suspicious; \(loose) not blocked"
             text += found.count < total ? " of the newest \(found.count), listed here; give everything for the rest." : "."
             for detection in found {
-                text += "\n- \(Kandji.moment(detection.detection_date)) \(Kandji.line(detection.device_info?.name ?? "?")) (\(detection.device_info?.serial_number ?? "?")): "
+                text += "\n- \(Kandji.moment(detection.detection_date)) \(FleetInventory.line(detection.device_info?.name ?? "?")) (\(detection.device_info?.serial_number ?? "?")): "
                     + "\(detection.classification ?? "?"), \(detection.threat_status ?? "?"), \(detection.rule); \(detection.processes)"
             }
             return try ServiceResult(text: text, structured: Detections(days: days, total: total, detections: found))
@@ -548,7 +463,7 @@ extension Kandji {
                 var text = "\(cve) affects \(AccessCheck.count(total, "device", "devices"))" + (devices.count < total ? ", the first \(devices.count) listed; give everything for the rest" : "") + (devices.isEmpty ? "." : ":")
                 for device in devices {
                     let software = device.software_summary.map { [$0.name, $0.version].compactMap { $0 }.joined(separator: " ") + ($0.path.map { " at " + $0 } ?? "") }
-                    text += "\n- \(Kandji.line(device.name ?? "?")) (\(device.serial_number ?? "?"))" + [device.assigned_user, device.os_version, software].compactMap { $0.map { ", " + Kandji.line($0) } }.joined()
+                    text += "\n- \(FleetInventory.line(device.name ?? "?")) (\(device.serial_number ?? "?"))" + [device.assigned_user, device.os_version, software].compactMap { $0.map { ", " + FleetInventory.line($0) } }.joined()
                 }
                 struct Result: Encodable { let cve: String, total: Int, devices: [Affected] }
                 return try ServiceResult(text: text, structured: Result(cve: cve, total: total, devices: devices))
@@ -560,7 +475,7 @@ extension Kandji {
                 + (found.count < total ? ", the \(found.count) with the highest scores listed; give everything for the rest" : "") + (found.isEmpty ? "." : ":")
             for item in found {
                 text += "\n- \(item.cve_id ?? "?"), \(item.severity ?? "?")\(item.cvss_score.map { " \($0)" } ?? "")" + ((item.kev_score ?? 0) > 0 ? ", known to be exploited" : "")
-                    + ", \(AccessCheck.count(item.device_count ?? 0, "device", "devices")), \(Kandji.line((item.software ?? []).prefix(5).joined(separator: ", ")))"
+                    + ", \(AccessCheck.count(item.device_count ?? 0, "device", "devices")), \(FleetInventory.line((item.software ?? []).prefix(5).joined(separator: ", ")))"
                     + (item.first_detection_date.map { ", since \($0.prefix(10))" } ?? "") + (item.status.map { $0 == "Active" ? "" : ", \($0.lowercased())" } ?? "")
             }
             struct Result: Encodable { let total: Int, vulnerabilities: [Vulnerability] }

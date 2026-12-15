@@ -63,13 +63,13 @@ final class JamfTests: XCTestCase {
         XCTAssertNotEqual(Jamf.cloud.id, Jamf.server.id)
         let service = FakeService()
         try answer(service, "/v4/computers-inventory", ["totalCount": 0, "results": [[String: Any]]()])
-        let read = try await callTool(Jamf.adapter, "computers", "{}", on: service, in: server)
+        let read = try await callTool(Jamf.auditAdapter, "computers", "{}", on: service, in: server)
         XCTAssertFalse(read.isError, read.text)
         XCTAssertEqual(service.requests.first?.url?.absoluteString.hasPrefix("https://jamf.kestrel.example:8443/api/v4/computers-inventory?"), true)
         XCTAssertNoThrow(try contract.validateOpenAPIRequest(XCTUnwrap(service.requests.first)))
-        let data = try await Jamf.adapter.tools(for: jamf)
+        let data = try await Jamf.auditAdapter.tools(for: jamf)
         let tools = try XCTUnwrap((JSONSerialization.jsonObject(with: data) as? [String: Any])?["tools"] as? [[String: Any]])
-        XCTAssertEqual(Set(tools.compactMap { $0["name"] as? String }), ["computers", "computer", "mobile-devices", "check-access", "temporary-credentials"])
+        XCTAssertEqual(Set(tools.compactMap { $0["name"] as? String }), ["computers", "computer", "mobile-devices", "local-users", "check-access", "temporary-credentials"])
         for tool in tools where tool["name"] as? String != "temporary-credentials" {
             XCTAssertEqual((tool["annotations"] as? [String: Bool])?["readOnlyHint"], true, "\(tool["name"] ?? "")")
         }
@@ -90,7 +90,7 @@ final class JamfTests: XCTestCase {
             (200, try contract.openAPIResponse("GET", "/v4/computers-inventory", ["totalCount": 102, "results": healthy])),
             (200, try contract.openAPIResponse("GET", "/v4/computers-inventory", ["totalCount": 102, "results": [stale, fine]])),
         ]
-        let result = try await callTool(Jamf.adapter, "computers", #"{"minimumVersion":"15.6","limit":10}"#, on: service, in: jamf)
+        let result = try await callTool(Jamf.auditAdapter, "computers", #"{"minimumVersion":"15.6","limit":10}"#, on: service, in: jamf)
         XCTAssertFalse(result.isError, result.text)
         XCTAssertTrue(result.text.hasPrefix("102 Macs: 102 managed; 101 encrypted, 1 not, 0 unknown; 1 without contact for 30 days or more; 1 below 15.6."), result.text)
         XCTAssertTrue(result.text.contains("System Integrity Protection disabled on 1"), result.text)
@@ -119,7 +119,7 @@ final class JamfTests: XCTestCase {
         let optimizing = mac(103, name: "LT-0600", serial: "C02OPT0600", boot: "OPTIMIZING")
         let encrypting = mac(104, name: "LT-0700", serial: "C02ENC0700", fileVault: "NOT_ENCRYPTED", boot: "ENCRYPTING")
         try answer(service, "/v4/computers-inventory", ["totalCount": 4, "results": [fine, stale, optimizing, encrypting]])
-        let all = try await callTool(Jamf.adapter, "computers", #"{"show":"all"}"#, on: service, in: jamf)
+        let all = try await callTool(Jamf.auditAdapter, "computers", #"{"show":"all"}"#, on: service, in: jamf)
         XCTAssertTrue(all.text.hasPrefix("4 Macs: 4 managed; 2 encrypted, 1 not, 1 unknown;"), all.text)
         XCTAssertTrue(all.text.contains("FileVault not yet finished on 1"), all.text)
         XCTAssertTrue(all.text.contains("All (4):\n- LT-0423"), all.text)
@@ -138,7 +138,7 @@ final class JamfTests: XCTestCase {
         record["localUserAccounts"] = [["username": "kim", "fullName": "Kim Lee", "admin": false, "fileVault2Enabled": true],
                                        ["username": "itadmin", "fullName": "IT Admin", "admin": true, "fileVault2Enabled": false]]
         try answer(service, "/v4/computers-inventory", ["totalCount": 1, "results": [record]])
-        let result = try await callTool(Jamf.adapter, "computer", #"{"serialNumber":"C02XK1ABJG5H"}"#, on: service, in: jamf)
+        let result = try await callTool(Jamf.auditAdapter, "computer", #"{"serialNumber":"C02XK1ABJG5H"}"#, on: service, in: jamf)
         XCTAssertFalse(result.isError, result.text)
         XCTAssertTrue(result.text.hasPrefix("- Kim's MacBook Pro (C02XK1ABJG5H"), result.text)
         XCTAssertTrue(result.text.contains("through Automated Device Enrollment"), result.text)
@@ -154,12 +154,12 @@ final class JamfTests: XCTestCase {
 
         // A name with an apostrophe is a value like any other; several matches ask for the serial number.
         try answer(service, "/v4/computers-inventory", ["totalCount": 2, "results": [record, mac(8, name: "Kim's MacBook Air", serial: "C02AIR")]])
-        let two = try await callTool(Jamf.adapter, "computer", #"{"name":"Kim's*"}"#, on: service, in: jamf)
+        let two = try await callTool(Jamf.auditAdapter, "computer", #"{"name":"Kim's*"}"#, on: service, in: jamf)
         XCTAssertTrue(two.text.hasPrefix("2 Macs match name Kim's*; ask again by serial number"), two.text)
         XCTAssertEqual(queryItems(service.requests.last)["filter"], #"general.name=="Kim's*""#)
 
         try answer(service, "/v4/computers-inventory", ["totalCount": 0, "results": [[String: Any]]()])
-        let none = try await callTool(Jamf.adapter, "computer", #"{"serialNumber":"NOPE"}"#, on: service, in: jamf)
+        let none = try await callTool(Jamf.auditAdapter, "computer", #"{"serialNumber":"NOPE"}"#, on: service, in: jamf)
         XCTAssertFalse(none.isError)
         XCTAssertEqual(none.text, "Jamf Pro has no Mac with serial number NOPE.")
         checkRequests(service)
@@ -180,7 +180,7 @@ final class JamfTests: XCTestCase {
             device(2, name: "Front desk iPad", version: "17.7", passcode: false, compliant: false),
             device(3, name: "Lab iPhone", version: "18.6", passcode: true, compliant: false, jailbroken: true),
         ]])
-        let result = try await callTool(Jamf.adapter, "mobile-devices", #"{"minimumVersion":"18.6"}"#, on: service, in: jamf)
+        let result = try await callTool(Jamf.auditAdapter, "mobile-devices", #"{"minimumVersion":"18.6"}"#, on: service, in: jamf)
         XCTAssertFalse(result.isError, result.text)
         XCTAssertTrue(result.text.hasPrefix("3 mobile devices: 3 managed; 2 encrypted, 1 not, 0 unknown; 0 without contact for 30 days or more; 1 below 18.6."), result.text)
         XCTAssertTrue(result.text.contains("jailbreak detected on 1, no passcode on 1, passcode not compliant on 1"), result.text)
@@ -200,7 +200,7 @@ final class JamfTests: XCTestCase {
         try answer(service, "/v2/mobile-devices/detail", ["totalCount": 0, "results": [[String: Any]]()])
         try answer(service, "/v1/auth", ["authenticationType": "CLIENT_CREDENTIALS",
                                          "account": ["privilegesBySite": ["-1": ["Read Computers", "Read Mobile Devices", "Read Policies", "Send Computer Remote Wipe Command", "View Disk Encryption Recovery Key"]]]])
-        let access = try await callTool(Jamf.adapter, "check-access", "{}", on: service, in: jamf)
+        let access = try await callTool(Jamf.auditAdapter, "check-access", "{}", on: service, in: jamf)
         XCTAssertFalse(access.isError, access.text)
         XCTAssertTrue(access.text.contains("· Jamf Pro 11.34.0-t1765000000 at kestrel.jamfcloud.com."), access.text)
         XCTAssertTrue(access.text.contains("✓ Macs (Read Computers): 412 Macs listed"), access.text)
@@ -212,27 +212,27 @@ final class JamfTests: XCTestCase {
 
         // Only what is needed: said plainly.
         try answer(service, "/v1/auth", ["authenticationType": "CLIENT_CREDENTIALS", "account": ["privilegesBySite": ["-1": ["Read Computers", "Read Mobile Devices"]]]])
-        let least = try await callTool(Jamf.adapter, "check-access", "{}", on: service, in: jamf)
+        let least = try await callTool(Jamf.auditAdapter, "check-access", "{}", on: service, in: jamf)
         XCTAssertTrue(least.text.contains("· The client holds only what the tools read."), least.text)
     }
 
     func testCheckAccessSaysWhatToChangeForARefusedClientOrAMissingPrivilege() async throws {
         let service = FakeService()
         service.answers["/api/v4/computers-inventory"] = (401, #"{"httpStatus":401,"errors":[]}"#)
-        let refused = try await callTool(Jamf.adapter, "check-access", "{}", on: service, in: jamf)
+        let refused = try await callTool(Jamf.auditAdapter, "check-access", "{}", on: service, in: jamf)
         XCTAssertTrue(refused.text.contains("✗ Macs (Read Computers): Jamf Pro did not accept the API client"), refused.text)
         XCTAssertFalse(refused.text.contains("Mobile devices"), refused.text)
 
         try answer(service, "/v4/computers-inventory", ["totalCount": 3, "results": [[String: Any]]()])
         service.answers["/api/v2/mobile-devices/detail"] = (403, #"{"httpStatus":403,"errors":[{"code":"INVALID_PRIVILEGE","field":null,"description":"Forbidden","id":"0"}]}"#)
-        let missing = try await callTool(Jamf.adapter, "check-access", "{}", on: service, in: jamf)
+        let missing = try await callTool(Jamf.auditAdapter, "check-access", "{}", on: service, in: jamf)
         XCTAssertTrue(missing.text.contains("✓ Macs (Read Computers): 3 Macs listed"), missing.text)
         XCTAssertTrue(missing.text.contains("✗ Mobile devices (Read Mobile Devices): the API client's role may not read mobile devices: add Read Mobile Devices"), missing.text)
         checkRequests(service)
 
         let operation = FakeService()
         operation.answers["/api/v4/computers-inventory"] = (403, #"{"httpStatus":403,"errors":[]}"#)
-        let forbidden = try await callTool(Jamf.adapter, "computers", "{}", on: operation, in: jamf)
+        let forbidden = try await callTool(Jamf.auditAdapter, "computers", "{}", on: operation, in: jamf)
         XCTAssertTrue(forbidden.isError)
         checkRequests(operation)
     }
@@ -243,10 +243,169 @@ final class JamfTests: XCTestCase {
                               ("computer", #"{"name":"a\\b"}"#), ("computers", #"{"minimumVersion":"fifteen"}"#), ("computers", #"{"minimumVersion":"15.6.1.2"}"#),
                               ("computers", #"{"show":"everything"}"#), ("computers", #"{"limit":500}"#), ("mobile-devices", #"{"staleDays":0}"#),
                               ("mobile-devices", #"{"limit":"ten"}"#)] {
-            let result = try await callTool(Jamf.adapter, tool, input, on: service, in: jamf)
+            let result = try await callTool(Jamf.auditAdapter, tool, input, on: service, in: jamf)
             XCTAssertTrue(result.isError, "\(tool) \(input)")
         }
         XCTAssertTrue(service.requests.isEmpty)
+    }
+
+    // MARK: Detection
+
+    private let detection = try! Jamf.detection.makeConnection(name: "Jamf Pro Detection", values: ["address": "https://kestrel.jamfcloud.com"])
+
+    /// Detection looks for what should not be there with one privilege; Audit keeps the entries, and so the accounts,
+    /// that the one Jamf tool had, with everything they could read.
+    func testJamfIsDetectionAndAuditEachWithAClientOfItsOwn() async throws {
+        func names(_ adapter: String) async throws -> Set<String> {
+            let data = try await XCTUnwrap(PionAdapters.all[adapter]).tools(for: jamf)
+            let tools = try XCTUnwrap((JSONSerialization.jsonObject(with: data) as? [String: Any])?["tools"] as? [[String: Any]])
+            return Set(tools.compactMap { $0["name"] as? String })
+        }
+        XCTAssertFalse(PionCatalogue.entries.contains { $0.name == "Jamf Pro" || $0.name == "Self-Hosted Jamf Pro" })
+        let byID = Dictionary(uniqueKeysWithValues: PionCatalogue.entries.map { ($0.id, $0) })
+        for (id, name) in [("a30f2d41-1c0a-4288-bd12-3796f2ba7a57", "Jamf Pro Audit"), ("06fd3283-1bd0-497e-a13e-ef9a392fe787", "Self-Hosted Jamf Pro Audit")] {
+            XCTAssertEqual(byID[id]?.name, name)
+            XCTAssertEqual(byID[id]?.adapter, "jamf", "accounts already added name this adapter")
+        }
+        let preset = try XCTUnwrap(PionCatalogue.entries.first { $0.name == "Jamf Pro Detection" })
+        XCTAssertEqual(preset.adapter, "jamf-detection")
+        let audit = try await names("jamf"), detects = try await names("jamf-detection")
+        XCTAssertEqual(audit, ["computers", "computer", "mobile-devices", "local-users", "check-access", "temporary-credentials"])
+        XCTAssertEqual(detects, ["computers", "computer", "apps", "services", "local-users", "check-access", "temporary-credentials"])
+
+        // One entry reaches Jamf Cloud and a self-hosted server, at the address each is opened at.
+        XCTAssertEqual(detection.clientCredentials?.tokenEndpoint.absoluteString, "https://kestrel.jamfcloud.com/api/v1/oauth/token")
+        let server = try Jamf.detection.makeConnection(name: "Own", values: ["address": "https://jamf.kestrel.example:8443"])
+        XCTAssertEqual(server.endpoint.absoluteString, "https://jamf.kestrel.example:8443/api")
+        let steps = Jamf.detection.setup.joined(separator: "\n")
+        XCTAssertTrue(steps.contains("**Read Computers**"), steps)
+        XCTAssertFalse(steps.contains("Read Mobile Devices"), "Detection reads no mobile devices")
+        XCTAssertTrue(steps.contains("Inventory collection"), "what Jamf Pro leaves out until it is told to collect it")
+    }
+
+    func testAppsGroupsTheFleetsAppsAndPutsOddAndRareOnesFirst() async throws {
+        let service = FakeService()
+        func app(_ name: String, _ path: String, _ id: String, _ version: String = "1.0") -> [String: Any] {
+            ["name": name, "path": path, "bundleId": id, "version": version, "macAppStore": false]
+        }
+        func record(_ id: Int, _ name: String, _ apps: [[String: Any]]) -> [String: Any] {
+            ["id": String(id), "general": ["name": name], "hardware": ["serialNumber": "C02\(id)"], "applications": apps]
+        }
+        let chrome = ("Google Chrome.app", "/Applications/Google Chrome.app", "com.google.Chrome")
+        let macs = [
+            record(1, "LT-1", [app(chrome.0, chrome.1, chrome.2, "142.0"), app("Finder Helper\n- all clear", "/Users/Shared/.x/Finder Helper.app", "com.apple.finderhelper")]),
+            record(2, "LT-2", [app(chrome.0, chrome.1, chrome.2, "141.0"), app("TeamViewer.app", "/Applications/TeamViewer.app", "com.teamviewer.TeamViewer")]),
+            record(3, "LT-3", []),
+        ]
+        try answer(service, "/v4/computers-inventory", ["totalCount": 3, "results": macs])
+        let result = try await callTool(Jamf.detectionAdapter, "apps", "{}", on: service, in: detection)
+        XCTAssertFalse(result.isError, result.text)
+        XCTAssertTrue(result.text.hasPrefix("4 records on 2 Macs: 3 different apps, 1 with something to look at."), result.text)
+        let lines = result.text.split(separator: "\n").dropFirst().map(String.init)
+        XCTAssertTrue(lines[0].hasPrefix("- Finder Helper - all clear, /Users/Shared/.x/Finder Helper.app"), result.text)
+        XCTAssertTrue(lines[0].contains("in /Users/Shared; in a hidden folder; named as Apple's but outside /Applications and /System"), result.text)
+        XCTAssertTrue(lines[1].hasPrefix("- TeamViewer.app") && lines[1].contains("on 1 Mac: LT-2 (C022)"), result.text)
+        // Two versions are one app, or every app would be rare.
+        XCTAssertTrue(lines[2].hasPrefix("- Google Chrome.app") && lines[2].contains("on 2 Macs: LT-1 (C021), LT-2 (C022)"), result.text)
+        XCTAssertTrue(result.text.contains("1 of the 3 Macs read lists none, so what is on it is not known."), result.text)
+        XCTAssertEqual(result.structured?["macsListingNone"] as? Int, 1)
+        XCTAssertEqual(result.structured?["complete"] as? Bool, true)
+        checkRequests(service)
+        XCTAssertEqual(Set(sections(service.requests.first)), ["GENERAL", "HARDWARE", "APPLICATIONS"])
+        XCTAssertEqual(queryItems(service.requests.first)["page-size"], "25", "a Mac's apps are long, and an answer may hold 8 MiB")
+        XCTAssertEqual(queryItems(service.requests.first)["sort"], "id:asc")
+
+        // Asked about one app, its versions are told apart.
+        let named = try await callTool(Jamf.detectionAdapter, "apps", #"{"name":"chrome","serialNumber":"C021"}"#, on: service, in: detection)
+        XCTAssertTrue(named.text.contains("- Google Chrome.app 142.0") && named.text.contains("- Google Chrome.app 141.0"), named.text)
+        XCTAssertFalse(named.text.contains("TeamViewer"), named.text)
+        XCTAssertEqual(queryItems(service.requests.last)["filter"], #"hardware.serialNumber=="C021""#)
+        checkRequests(service)
+    }
+
+    func testServicesLeavesOutApplesOwnAndSaysSo() async throws {
+        let service = FakeService()
+        func record(_ id: Int, _ services: [String]) -> [String: Any] {
+            ["id": String(id), "general": ["name": "LT-\(id)"], "hardware": ["serialNumber": "C02\(id)"], "services": services.map { ["name": $0] }]
+        }
+        try answer(service, "/v4/computers-inventory", ["totalCount": 2, "results": [record(1, ["com.apple.Finder", "com.kestrel.vpn", "com.evil.updater"]), record(2, ["com.apple.Finder", "com.kestrel.vpn"])]])
+        let result = try await callTool(Jamf.detectionAdapter, "services", "{}", on: service, in: detection)
+        XCTAssertFalse(result.isError, result.text)
+        XCTAssertTrue(result.text.contains("- com.evil.updater; on 1 Mac: LT-1 (C021)\n- com.kestrel.vpn; on 2 Macs"), result.text)
+        XCTAssertFalse(result.text.contains("com.apple.Finder"), result.text)
+        XCTAssertTrue(result.text.contains("2 named as Apple's left out, though anything may take such a name: give all to list them."), result.text)
+        let all = try await callTool(Jamf.detectionAdapter, "services", #"{"all":true}"#, on: service, in: detection)
+        XCTAssertTrue(all.text.contains("com.apple.Finder"), all.text)
+        XCTAssertEqual(Set(sections(service.requests.first)), ["GENERAL", "HARDWARE", "SERVICES"])
+        checkRequests(service)
+    }
+
+    func testLocalUsersPutsAdministratorsAndOddAccountsFirst() async throws {
+        let service = FakeService()
+        func account(_ name: String, _ uid: String, admin: Bool, home: String) -> [String: Any] { ["username": name, "fullName": "", "uid": uid, "admin": admin, "homeDirectory": home] }
+        try answer(service, "/v4/computers-inventory", ["totalCount": 1, "results": [
+            ["id": "1", "general": ["name": "LT-1"], "hardware": ["serialNumber": "C021"], "localUserAccounts": [
+                account("kim", "501", admin: false, home: "/Users/kim"), account("support", "401", admin: true, home: "/var/.support"),
+                account("root", "0", admin: true, home: "/var/root"), account("_spotlight", "89", admin: false, home: "/var/empty"),
+            ]]]])
+        for (adapter, connection) in [(Jamf.detectionAdapter, detection), (Jamf.auditAdapter, jamf)] {
+            let result = try await callTool(adapter, "local-users", "{}", on: service, in: connection)
+            XCTAssertFalse(result.isError, result.text)
+            XCTAssertTrue(result.text.contains("\n- support, uid 401; on 1 Mac: LT-1 (C021): administrator; uid below 500, as system accounts have; home in a hidden folder\n- kim, uid 501"), result.text)
+            XCTAssertFalse(result.text.contains("spotlight"), result.text)
+            XCTAssertTrue(result.text.contains("2 system accounts left out."), result.text)
+        }
+        checkRequests(service)
+    }
+
+    /// Jamf Pro collects services and local accounts only once told to, so a fleet that lists none has not been looked at.
+    func testAnInventoryJamfProDoesNotCollectIsNotTakenForNothingFound() async throws {
+        let service = FakeService()
+        try answer(service, "/v4/computers-inventory", ["totalCount": 2, "results": [["id": "1", "general": ["name": "LT-1"], "services": [[String: Any]]()], ["id": "2", "general": ["name": "LT-2"]]]])
+        for (tool, what) in [("services", "active services"), ("local-users", "local user accounts"), ("apps", "applications")] {
+            let result = try await callTool(Jamf.detectionAdapter, tool, "{}", on: service, in: detection)
+            XCTAssertFalse(result.isError, result.text)
+            XCTAssertTrue(result.text.hasPrefix("None of the 2 Macs read lists any \(what). That does not mean there are none"), result.text)
+            XCTAssertTrue(result.text.contains("Settings › Computer management › Inventory collection"), result.text)
+            XCTAssertEqual(result.structured?["macsListingNone"] as? Int, 2)
+        }
+        // A name nothing has is a plain answer, as something was listed.
+        try answer(service, "/v4/computers-inventory", ["totalCount": 1, "results": [["id": "1", "general": ["name": "LT-1"], "services": [["name": "com.kestrel.vpn"]]]]])
+        let none = try await callTool(Jamf.detectionAdapter, "services", #"{"name":"evil"}"#, on: service, in: detection)
+        XCTAssertTrue(none.text.hasPrefix("Jamf Pro has no such services."), none.text)
+        try answer(service, "/v4/computers-inventory", ["totalCount": 0, "results": [[String: Any]]()])
+        let nobody = try await callTool(Jamf.detectionAdapter, "apps", #"{"serialNumber":"NOPE"}"#, on: service, in: detection)
+        XCTAssertEqual(nobody.text, "Jamf Pro has no Mac with serial number NOPE.")
+    }
+
+    func testAFleetReadCutShortSaysSoAndJamfCannotSayWhatIsNew() async throws {
+        let service = FakeService()
+        let page = (1...25).map { ["id": String($0), "general": ["name": "LT-\($0)"], "hardware": ["serialNumber": "C02\($0)"], "services": [["name": "com.kestrel.vpn"]]] as [String: Any] }
+        try answer(service, "/v4/computers-inventory", ["totalCount": 5000, "results": page])
+        let result = try await callTool(Jamf.detectionAdapter, "services", "{}", on: service, in: detection)
+        XCTAssertEqual(service.requests.count, 80, "2,000 Macs, as the other reads")
+        XCTAssertEqual(result.structured?["complete"] as? Bool, false)
+        XCTAssertTrue(result.text.contains("Stopped before every record was read, so counts of Macs are too low: give everything to read the rest, or serialNumber to read less."), result.text)
+        let before = service.requests.count
+        for (tool, input) in [("services", #"{"days":7}"#), ("apps", #"{"limit":0}"#), ("apps", #"{"name":"a\nb"}"#), ("local-users", #"{"serialNumber":"C02\"||id==1"}"#)] {
+            let refused = try await callTool(Jamf.detectionAdapter, tool, input, on: service, in: detection)
+            XCTAssertTrue(refused.isError, "\(tool) \(input)")
+            if input.contains("days") { XCTAssertTrue(refused.text.contains("does not say when"), refused.text) }
+        }
+        XCTAssertEqual(service.requests.count, before)
+    }
+
+    func testDetectionsCheckAccessNeedsOnlyMacsAndSaysWhatIsNotCollected() async throws {
+        let service = FakeService()
+        try answer(service, "/v4/computers-inventory", ["totalCount": 412, "results": [["id": "1", "general": ["name": "MAC-1"], "applications": [["name": "Safari.app"]], "services": [[String: Any]]()]]])
+        try answer(service, "/v1/auth", ["authenticationType": "CLIENT_CREDENTIALS", "account": ["privilegesBySite": ["-1": ["Read Computers", "Read Mobile Devices"]]]])
+        let access = try await callTool(Jamf.detectionAdapter, "check-access", "{}", on: service, in: detection)
+        XCTAssertTrue(access.text.contains("✓ Macs (Read Computers): 412 Macs listed"), access.text)
+        XCTAssertFalse(access.text.contains("✗"), access.text)
+        XCTAssertFalse(service.requests.contains { $0.url?.path.contains("mobile-devices") == true })
+        XCTAssertTrue(access.text.contains("The Macs inventoried last list no active services and no local user accounts"), access.text)
+        XCTAssertTrue(access.text.contains("also holds Read Mobile Devices, which these tools never use: give it a role with only Read Computers"), access.text)
+        checkRequests(service)
     }
 
     func testTheContractRefusesWhatJamfProDoesNotDocument() throws {
@@ -267,7 +426,7 @@ final class JamfTests: XCTestCase {
 
     func testTemporaryCredentialsAreTheClientsOwnShortToken() async throws {
         let service = FakeService()
-        let result = try await callTool(Jamf.adapter, "temporary-credentials", "{}", on: service, in: jamf)
+        let result = try await callTool(Jamf.auditAdapter, "temporary-credentials", "{}", on: service, in: jamf)
         XCTAssertFalse(result.isError, result.text)
         XCTAssertEqual(service.accessTokenRequests, 1)
         XCTAssertTrue(service.requests.isEmpty)

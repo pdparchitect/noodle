@@ -25,7 +25,7 @@ final class ToolCaveatTests: XCTestCase {
             ("Sentry", ["latest event", "when more match"]),
             ("Datadog Audit", ["2,000", "notification rules"]),
             ("PagerDuty", ["100"]), ("Opsgenie", ["last sign-in"]),
-            ("Jamf Pro", ["2,000", "last inventory", "unknown"]),
+            ("Jamf Pro Detection", ["2,000", "last inventory", "/Applications", "not collect", "malware"]), ("Jamf Pro Audit", ["2,000", "last inventory", "unknown"]),
             ("1Password", ["28 October 2026", "20,000"]),
             ("GitLab", ["archived", "UTC"]), ("Bitbucket", ["Premium", "withdrawn"]),
             ("Jira", ["custom field", "import"]), ("Confluence", ["parent page"]), ("Linear Audit", ["audit log"]), ("Notion Audit", ["version history"]),

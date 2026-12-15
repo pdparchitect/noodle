@@ -27,7 +27,7 @@ extension Kandji {
         var line: String {
             let title = switch kind { case .malware: "Malware not quarantined"; case .behavior: "Malicious behavior not blocked"; case .startup: "New startup item" }
             return "- \(title): \(what), \(detail); \(kind == .startup ? "" : AccessCheck.count(times, "time", "times") + " ")on \(AccessCheck.count(on.count, "Mac", "Macs")): "
-                + on.prefix(namedDevices).joined(separator: ", ") + (on.count > namedDevices ? ", …" : "")
+                + on.prefix(FleetInventory.namedDevices).joined(separator: ", ") + (on.count > FleetInventory.namedDevices ? ", …" : "")
                 + "; \(kind == .startup ? "first recorded" : "last") \(ISO8601DateFormatter().string(from: time))"
         }
     }
@@ -50,8 +50,8 @@ extension Kandji {
                 }
                 return once((page.results ?? []).compactMap { threat in
                     guard threat.classification?.uppercased() == "MALWARE", threat.status?.uppercased() == "NOT_QUARANTINED", let time = time(threat.detection_date) else { return nil }
-                    return Alert(kind: .malware, id: "malware:" + (threat.file_hash ?? threat.threat_name ?? "?"), time: time, what: line(threat.threat_name ?? "?"),
-                                 detail: threat.found, times: 1, on: ["\(line(threat.device_name ?? "?")) (\(threat.device_serial_number ?? "?"))"])
+                    return Alert(kind: .malware, id: "malware:" + (threat.file_hash ?? threat.threat_name ?? "?"), time: time, what: FleetInventory.line(threat.threat_name ?? "?"),
+                                 detail: threat.found, times: 1, on: ["\(FleetInventory.line(threat.device_name ?? "?")) (\(threat.device_serial_number ?? "?"))"])
                 })
             }),
             ("Malicious behavior", {
@@ -64,7 +64,7 @@ extension Kandji {
                     let target = detection.target_process
                     return Alert(kind: .behavior, id: "behavior:\(detection.threat_id ?? "?"):\(target?.sha256 ?? target?.image_path ?? target?.name ?? "?")", time: time,
                                  what: detection.rule, detail: detection.processes,
-                                 times: 1, on: ["\(line(detection.device_info?.name ?? "?")) (\(detection.device_info?.serial_number ?? "?"))"])
+                                 times: 1, on: ["\(FleetInventory.line(detection.device_info?.name ?? "?")) (\(detection.device_info?.serial_number ?? "?"))"])
                 })
             }),
             ("Startup items", { try await newStartupItems(since: since, on: service) }),
@@ -106,7 +106,7 @@ extension Kandji {
         for (id, records) in items {
             let dated = records.compactMap { record in time(record.device.created_at).map { (record, $0) } }.sorted { $0.1 < $1.1 }
             guard let (first, time) = dated.first, time >= since else { continue }
-            if let serial = first.device.serial_number, enrolled[serial] == nil, enrolled.count < namedDevices * 2 {
+            if let serial = first.device.serial_number, enrolled[serial] == nil, enrolled.count < FleetInventory.namedDevices * 2 {
                 enrolled[serial] = .some(Kandji.time(try await devices(service, ["serial_number": serial], pages: 1).devices.first { $0.serial_number == serial }?.first_enrollment))
             }
             if let serial = first.device.serial_number, let since = enrolled[serial] ?? nil, time < since.addingTimeInterval(settling) { continue }
