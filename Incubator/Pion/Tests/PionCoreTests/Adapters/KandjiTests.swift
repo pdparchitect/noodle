@@ -61,9 +61,9 @@ final class KandjiTests: XCTestCase {
     func testKandjiIsThreeToolsEachWithATokenOfItsOwn() async throws {
         let expected: [(name: String, adapter: String, tools: Set<String>)] = [
             ("Kandji Detection", "kandji", ["security-alerts", "devices", "device", "startup-items", "apps", "system-extensions", "app-permissions", "local-users", "threats",
-                                            "behavioral-detections", "vulnerabilities", "activity", "check-access"]),
+                                            "behavioral-detections", "vulnerabilities", "fleet-records", "activity", "check-access"]),
             ("Kandji Audit", "kandji-audit", ["devices", "device", "compliance", "security-settings", "app-permissions", "local-users", "vulnerabilities",
-                                              "admins", "activity", "check-access"]),
+                                              "admins", "fleet-records", "activity", "check-access"]),
             ("Kandji Containment", "kandji-containment", ["device", "lock-device", "shut-down-device", "enable-lost-mode", "disable-lost-mode",
                                                           "disable-remote-desktop", "enable-remote-desktop", "action-status", "check-access"]),
         ]
@@ -90,7 +90,8 @@ final class KandjiTests: XCTestCase {
             XCTAssertTrue(try permissions("Kandji Detection").contains("**\(permission)**"), permission)
         }
         for permission in ["Device list", "Device details", "Device Library Items", "Device Parameters", "List Blueprints", "List Library Items",
-                           "Get Library Item Statuses", "List audit events", "List tenant admins", "Startup settings"] {
+                           "Get Library Item Statuses", "List audit events", "List tenant admins", "Startup settings", "Applications", "FileVault", "Desktop and Screensaver",
+                           "Certificates", "Installed profiles", "Device information", "Activation lock", "Kernel Extensions"] {
             XCTAssertTrue(try permissions("Kandji Audit").contains("**\(permission)**"), permission)
         }
         for permission in ["Device list", "Lock Device", "Shutdown", "Enable Lost Mode", "Remote Desktop"] {
@@ -342,7 +343,7 @@ final class KandjiTests: XCTestCase {
                                                                      "previous": NSNull(), "results": [["status": "PASS", "computer": ["id": "mac-7", "name": "MAC-7"]]]])
         try answer(service, "/audit/events", ["next": NSNull(), "previous": NSNull(), "results": [[String: Any]]()])
         try answer(service, "/admins", ["next": NSNull(), "previous": NSNull(), "results": [[String: Any]]()])
-        for category in ["startup_settings", "gatekeeper_and_xprotect", "application_firewall", "transparency_database", "local_users"] { try answer(service, "/prism/" + category, page([])) }
+        for category in Kandji.Permission.allCases.compactMap(\.category) { try answer(service, "/prism/" + category, page([])) }
         try answer(service, "/vulnerability-management/vulnerabilities", ["total": 1, "size": 1, "results": [["cve_id": "CVE-2026-1111"]]])
         try answer(service, "/vulnerability-management/vulnerabilities/CVE-2026-1111/devices", ["total": 0, "page": 1, "size": 1, "results": [[String: Any]]()])
         let access = try await callTool(audit, "check-access", "{}", on: service, in: kandji)
@@ -356,7 +357,7 @@ final class KandjiTests: XCTestCase {
             XCTAssertTrue(access.text.contains(line), line + "\n" + access.text)
         }
         XCTAssertFalse(access.text.contains("✗"), access.text)
-        XCTAssertEqual(service.requests.count, 16)
+        XCTAssertEqual(service.requests.count, 26)
         checkRequests(service)
         XCTAssertEqual(queryItems(service.requests.first)["limit"], "1")
     }
@@ -768,21 +769,184 @@ final class KandjiTests: XCTestCase {
         checkRequests(service)
     }
 
-    func testSecuritySettingsNamesEachMacsProtectionsThatAreOffOrNotReported() async throws {
-        let service = FakeService()
+    func testSecuritySettingsNamesEachMacsProtectionsThatAreOffBehindOrNotReported() async throws {
+        let service = FakeService(), fine = ("LT-0500", "C02FINE0500"), old = ("LT-0600", "C02OLD00600")
+        try answer(service, "/devices", [("LT-0423", "C02XK1ABJG5H"), fine, old, ("LT-0700", "C02SILENT700")].map { device("id-" + $0.1, name: $0.0, serial: $0.1) })
         try answer(service, "/prism/startup_settings", page([
-            record(["sip": true, "ssv": true, "secure_boot_level": "full"]),
-            record(["sip": false, "ssv": true, "secure_boot_level": "reduced"], on: "LT-0500", serial: "C02FINE0500"),
+            record(["sip": true, "ssv": true, "secure_boot_level": "full", "external_boot_level": "allowed"]),
+            record(["sip": false, "ssv": true, "secure_boot_level": "reduced"], on: fine.0, serial: fine.1),
+            record(["sip": true, "ssv": true, "secure_boot_level": "full"], on: old.0, serial: old.1),
         ]))
-        try answer(service, "/prism/gatekeeper_and_xprotect", page([record(["gatekeeper_status": true, "xprotect_version": "5283"]),
-                                                                    record(["gatekeeper_status": false, "xprotect_version": "5283"], on: "LT-0500", serial: "C02FINE0500")]))
-        try answer(service, "/prism/application_firewall", page([record(["status": true])]))
+        try answer(service, "/prism/gatekeeper_and_xprotect", page([
+            record(["gatekeeper_status": true, "xprotect_version": "5283"]), record(["gatekeeper_status": false, "xprotect_version": NSNull()], on: fine.0, serial: fine.1),
+            record(["gatekeeper_status": true, "xprotect_version": "990"], on: old.0, serial: old.1),
+        ]))
+        try answer(service, "/prism/application_firewall", page([record(["status": true, "stealth_mode": false]), record(["status": true], on: old.0, serial: old.1)]))
         let result = try await callTool(audit, "security-settings", "{}", on: service, in: kandji)
         XCTAssertFalse(result.isError, result.text)
-        XCTAssertTrue(result.text.hasPrefix("2 Macs, 1 with something off or not reported: Gatekeeper off on 1; System Integrity Protection off on 1; firewall not reported on 1; secure boot reduced on 1."), result.text)
-        XCTAssertTrue(result.text.contains("\n- LT-0500 (C02FINE0500): System Integrity Protection off; secure boot reduced; Gatekeeper off; firewall not reported"), result.text)
+        XCTAssertTrue(result.text.hasPrefix("4 Macs, 3 with something off, behind or not reported: "), result.text)
+        XCTAssertTrue(result.text.contains("\nXProtect versions: 5283 ×1, 990 ×1, not reported ×2. 5283 is the newest on this fleet, which may not be Apple's latest."), result.text)
+        XCTAssertTrue(result.text.contains("\n- LT-0500 (C02FINE0500): System Integrity Protection off; secure boot reduced; Gatekeeper off; XProtect version not reported; firewall not reported"), result.text)
+        XCTAssertTrue(result.text.contains("\n- LT-0600 (C02OLD00600): XProtect 990, behind 5283"), result.text)
+        // A Mac that reports none of this is in no category, and only the device list shows it is missing.
+        XCTAssertTrue(result.text.contains("\n- LT-0700 (C02SILENT700): nothing reported"), result.text)
         XCTAssertFalse(result.text.contains("- LT-0423"), result.text)
-        XCTAssertEqual(service.requests.count, 3)
+        XCTAssertEqual(service.requests.count, 4)
+        checkRequests(service)
+
+        let all = try await callTool(audit, "security-settings", #"{"all":true}"#, on: service, in: kandji)
+        XCTAssertTrue(all.text.contains("\n- LT-0423 (C02XK1ABJG5H): nothing off; collected 2026-12-15; external_boot_level allowed, secure_boot_level full, sip true, ssv true; gatekeeper_status true, xprotect_version 5283; firewall: status true, stealth_mode false"), all.text)
+        let devices = try XCTUnwrap(all.structured?["devices"] as? [[String: Any]])
+        XCTAssertEqual(devices.count, 4)
+        XCTAssertEqual((devices.first { $0["device"] as? String == "LT-0423 (C02XK1ABJG5H)" }?["gatekeeperAndXProtect"] as? [String: Any])?["xprotect_version"] as? String, "5283")
+    }
+
+    // MARK: Everything Kandji has
+
+    /// A value for every field `schema` documents, each told apart from the rest, and their texts and numbers.
+    private func sample(_ schema: [String: Any], _ name: String, into values: inout [String]) -> Any {
+        let schema = contract.resolved(schema)
+        if let choice = (schema["oneOf"] as? [[String: Any]])?.first { return sample(choice, name, into: &values) }
+        if let listed = (schema["enum"] as? [Any])?.first { return listed }
+        switch schema["type"] as? String {
+        case "object":
+            var object: [String: Any] = [:]
+            for (key, value) in (schema["properties"] as? [String: [String: Any]] ?? [:]).sorted(by: { $0.key < $1.key }) { object[key] = sample(value, key, into: &values) }
+            if schema["properties"] == nil { values.append("inside-" + name); object["detail"] = "inside-" + name }
+            return object
+        case "array": return [sample(schema["items"] as? [String: Any] ?? [:], name, into: &values)]
+        case "boolean": return true
+        case "integer", "number":
+            guard schema["maximum"] == nil else { return 1 }
+            values.append(String(70_000 + values.count)); return 70_000 + values.count - 1
+        default: values.append("\(name)-\(values.count)"); return values.last!
+        }
+    }
+
+    /// No field Iru documents for a read may be left out of what a script or an agent gets: an audit cannot tell a field
+    /// Pion dropped from one Kandji does not have.
+    func testNoFieldKandjiGivesIsDropped() async throws {
+        let paths = try XCTUnwrap(contract.document["paths"] as? [String: [String: [String: Any]]])
+        func answered(_ path: String) throws -> (body: Any, values: [String]) {
+            let content = ((paths[path]?["get"]?["responses"] as? [String: [String: Any]])?["200"]?["content"] as? [String: [String: Any]])
+            var values: [String] = []
+            let body = sample(try XCTUnwrap(content?["application/json"]?["schema"] as? [String: Any], path), "body", into: &values)
+            return (body, values)
+        }
+        // What only pages a listing, and a lost device's whereabouts, which no tool needs.
+        let left = ["next-", "previous-", "cursor-", "latitude-", "longitude-"]
+        let category = Kandji.Permission.allCases.compactMap(\.category)
+        XCTAssertEqual(category.count, 15)
+        let reads: [(tool: OperationAdapter, name: String, arguments: String, path: String, concrete: String)] = try [
+            (detection, "threats", "{}", "/threat-details", "/threat-details"), (detection, "behavioral-detections", "{}", "/behavioral-detections", "/behavioral-detections"),
+            (audit, "vulnerabilities", "{}", "/vulnerability-management/vulnerabilities", "/vulnerability-management/vulnerabilities"),
+            (audit, "vulnerabilities", #"{"cve":"CVE-2026-1111"}"#, "/vulnerability-management/vulnerabilities/{cve_id}/devices", "/vulnerability-management/vulnerabilities/CVE-2026-1111/devices"),
+            (audit, "activity", "{}", "/audit/events", "/audit/events"), (audit, "devices", #"{"show":"all"}"#, "/devices", "/devices"),
+            (audit, "device", #"{"serialNumber":"C02XK1ABJG5H"}"#, "/devices/{device_id}/details", "/devices/id-1/details"),
+            (audit, "device", #"{"serialNumber":"C02XK1ABJG5H"}"#, "/devices/{device_id}/library-items", "/devices/id-1/library-items"),
+            (audit, "device", #"{"serialNumber":"C02XK1ABJG5H"}"#, "/devices/{device_id}/parameters", "/devices/id-1/parameters"),
+            (containment, "action-status", #"{"serialNumber":"C02XK1ABJG5H"}"#, "/devices/{device_id}/commands", "/devices/id-1/commands"),
+        ] + category.map { (try audit, "fleet-records", #"{"category":"\#($0.replacingOccurrences(of: "_", with: "-"))"}"#, "/prism/" + $0, "/prism/" + $0) }
+        for read in reads {
+            let service = FakeService(), (body, values) = try answered(read.path)
+            try answer(service, "/devices", [device("id-1", name: "LT-0423", serial: "C02XK1ABJG5H")])
+            try answer(service, "/devices/id-1/details", [String: Any]()); try answer(service, "/devices/id-1/library-items", [String: Any]())
+            try answer(service, "/devices/id-1/parameters", [String: Any]()); service.answers["/api/v1/admins"] = (403, "{}")
+            try answer(service, read.concrete, body)
+            let result = try await callTool(read.tool, read.name, read.arguments, on: service, in: kandji)
+            XCTAssertFalse(result.isError, "\(read.name): \(result.text)")
+            let given = String(decoding: try JSONSerialization.data(withJSONObject: result.structured ?? [:], options: .withoutEscapingSlashes), as: UTF8.self)
+            XCTAssertGreaterThan(values.count, 2, read.path)
+            // The commands are all one device's, which is named once.
+            let left = read.name == "action-status" ? left + ["device_id-"] : left
+            let dropped = values.filter { value in !given.contains(value) && !left.contains { value.hasPrefix($0) } }
+            XCTAssertEqual(dropped.filter { Int($0) == nil }, [], "\(read.name) drops what \(read.path) gives")
+            // Of the numbers, only a listing's own limit and offset may go.
+            XCTAssertLessThanOrEqual(dropped.filter { Int($0) != nil }.count, 3, "\(read.name): \(dropped)")
+        }
+    }
+
+    /// A whole category, read as it stands, with the Macs that gave nothing named, as silence is not a setting.
+    func testFleetRecordsGivesACategoryInFullAndNamesTheMacsThatGaveNothing() async throws {
+        let service = FakeService()
+        try answer(service, "/devices", [device("id-C02XK1ABJG5H", name: "LT-0423", serial: "C02XK1ABJG5H"), device("id-2", name: "LT-0700", serial: "C02SILENT700")])
+        try answer(service, "/prism/desktop_and_screensaver", page([record(["user_account": "kim", "screensaver_interval": 600, "bottom_left_hot_corner_option": "Disable Screen Saver", "screensaver_path": NSNull()])]))
+        let locks = try await callTool(audit, "fleet-records", #"{"category":"desktop-and-screensaver"}"#, on: service, in: kandji)
+        XCTAssertFalse(locks.isError, locks.text)
+        XCTAssertTrue(locks.text.hasPrefix("1 record of Desktop and Screensaver from 1 device."), locks.text)
+        XCTAssertTrue(locks.text.contains("\n- LT-0423 (C02XK1ABJG5H), collected 2026-12-15: bottom_left_hot_corner_option Disable Screen Saver, screensaver_interval 600, user_account kim"), locks.text)
+        XCTAssertTrue(locks.text.contains("\n1 of 2 Macs gave none: LT-0700 (C02SILENT700)."), locks.text)
+        XCTAssertEqual(locks.structured?["without"] as? [String], ["LT-0700 (C02SILENT700)"])
+        XCTAssertEqual((locks.structured?["records"] as? [[String: Any]])?.first?["screensaver_interval"] as? Int, 600)
+        checkRequests(service)
+
+        // What is nested is said too, and v2 read when the token may not use v1.
+        refuse(service, "installed_profiles")
+        service.answers["/api/v2/prism/installed-profiles"] = (200, try contract2.openAPIResponse("GET", "/prism/installed-profiles", ["data": [
+            record2(["profile_display_name": "Screen lock", "removable": false, "profile_data": [["type": "com.apple.screensaver", "version": 1]]])]]))
+        let profiles = try await callTool(audit, "fleet-records", #"{"category":"installed-profiles","serialNumber":"c02xk1abjg5h"}"#, on: service, in: kandji)
+        XCTAssertTrue(profiles.text.contains("profile_data type com.apple.screensaver, version 1, profile_display_name Screen lock, removable false"), profiles.text)
+        XCTAssertFalse(profiles.text.contains("gave none"), "one Mac was asked for: \(profiles.text)")
+
+        for status in [401, 403] {
+            refuse(service, "filevault", status); service.answers["/api/v2/prism/filevault"] = (status, "{}")
+            let refused = try await callTool(audit, "fleet-records", #"{"category":"filevault"}"#, on: service, in: kandji)
+            XCTAssertTrue(refused.isError)
+            XCTAssertTrue(refused.text.contains("tick FileVault for it under Account Menu › Access › API tokens, either under Prism or under v2 APIs (Preview) › Prism Categories"), refused.text)
+        }
+        let unknown = try await callTool(audit, "fleet-records", #"{"category":"secrets"}"#, on: service, in: kandji)
+        XCTAssertTrue(unknown.isError)
+    }
+
+    /// What an audit asks of each read beyond what it lists first.
+    func testReadsSayWhatAnAuditNeeds() async throws {
+        let service = FakeService(), serial = #"{"serialNumber":"C02XK1ABJG5H"}"#
+        var leaver = device("id-1", name: "LT-0423", serial: "C02XK1ABJG5H", user: kim.merging(["is_archived": true]) { $1 })
+        leaver["supplemental_os_version_extra"] = "(a)"
+        // Tags of another shape than the reference shows must not lose the device list.
+        leaver["tags"] = [["id": "t1", "name": "Loan"]]
+        service.answers["/api/v1/devices"] = (200, String(decoding: try JSONSerialization.data(withJSONObject: [leaver]), as: UTF8.self))
+        let devices = try await callTool(audit, "devices", #"{"show":"archived"}"#, on: service, in: kandji)
+        XCTAssertTrue(devices.text.contains("Mac 15.6.1 (a)") && devices.text.contains("assigned to an archived user"), devices.text)
+        XCTAssertEqual(devices.structured?["archived"] as? Int, 1)
+
+        try answer(service, "/devices/id-1/details", ["recovery_information": ["recovery_lock_enabled": false], "activation_lock": ["device_activation_lock_enabled": true],
+                                                      "lost_mode": ["lost_mode_status": "ENABLED", "last_location": ["latitude": "3.9", "longitude": "-84.4"]]])
+        try answer(service, "/devices/id-1/parameters", ["parameters": [[String: Any]]()])
+        let edr: [String: Any] = ["status": "enabled", "malware_posture": "Detect", "pup_posture": "Protect"]
+        try answer(service, "/devices/id-1/library-items", ["library_items": [["name": "Avert", "type": "threat-security-policy", "status": "PASS", "edr_status": edr]]])
+        let one = try await callTool(audit, "device", serial, on: service, in: kandji)
+        XCTAssertTrue(one.text.contains("\n- recovery_information: recovery_lock_enabled false"), one.text)
+        XCTAssertTrue(one.text.contains("\n- activation_lock: device_activation_lock_enabled true"), one.text)
+        XCTAssertTrue(one.text.contains("\nIru EDR (Avert): malware_posture Detect, pup_posture Protect, status enabled"), one.text)
+        XCTAssertFalse(one.text.contains("84.4"), "where a lost device is stays out: \(one.text)")
+
+        func listed(_ results: [[String: Any]]) -> [String: Any] { ["count": results.count, "next": NSNull(), "previous": NSNull(), "results": results] }
+        try answer(service, "/blueprints", listed([["id": "bp", "name": "Engineering", "computers_count": 2]]))
+        try answer(service, "/blueprints/bp/list-library-items", listed([["id": "li", "name": "Avert"]]))
+        try answer(service, "/library/library-items/li/status", listed([["computer": ["id": "d1", "name": "Dev One"], "status": "PENDING", "edr_status": edr],
+                                                                        ["computer": ["id": "d2", "name": "Dev Two"], "status": "PASS", "edr_status": edr.merging(["malware_posture": "Protect"]) { $1 }]]))
+        let compliance = try await callTool(audit, "compliance", "{}", on: service, in: kandji)
+        XCTAssertTrue(compliance.text.contains("\n  Pending on Dev One"), compliance.text)
+        XCTAssertTrue(compliance.text.contains("\n  Iru EDR enabled, malware Detect, PUP Protect on 1: Dev One"), compliance.text)
+        XCTAssertTrue(compliance.text.contains("\n  Iru EDR enabled, malware Protect, PUP Protect on 1: Dev Two"), compliance.text)
+
+        try answer(service, "/audit/events", ["next": NSNull(), "previous": NSNull(), "results": [
+            ["id": "01J1", "action": "update", "occurred_at": days(ago: 1), "actor_id": "adm-1", "actor_type": "user", "target_id": "bp", "target_type": "blueprint", "target_component": "library_items",
+             "new_state": ["name": "Engineering", "library_items_added": [["id": "li-zoom", "name": "Zoom"]], "library_items_removed": [Any]()]]]])
+        service.answers["/api/v1/admins"] = (403, "{}")
+        let activity = try await callTool(audit, "activity", "{}", on: service, in: kandji)
+        XCTAssertTrue(activity.text.contains("update blueprint Engineering (library_items): library_items_added Zoom"), activity.text)
+
+        try answer(service, "/threat-details", threats([threat("malware_5", hash: "2ab7", on: "LT-0423", serial: "C02XK1ABJG5H", ago: 1).merging(
+            ["status": "RELEASED", "date_of_release": "2026-12-14T18:00:00", "released_by": "Ada Smith", "release_note": "Own tool", "malware_posture": "detect"]) { $1 }]))
+        let found = try await callTool(detection, "threats", "{}", on: service, in: kandji)
+        XCTAssertTrue(found.text.contains(", released 2026-12-14 18:00:00 by Ada Smith: Own tool"), found.text)
+
+        try answer(service, "/devices/id-1/commands", ["device_id": "id-1", "commands": listed([
+            ["uuid": "u1", "command_type": "DeviceLock", "status": 4, "attempts": 2, "date_requested": "2026-12-15T09:00:00Z", "error_chain": [["ErrorCode": 12_021, "LocalizedDescription": "Not supported"]]]])])
+        let status = try await callTool(containment, "action-status", serial, on: service, in: kandji)
+        XCTAssertTrue(status.text.contains("DeviceLock: failed (ErrorCode 12021, LocalizedDescription Not supported), sent 2026-12-15 09:00:00"), status.text)
         checkRequests(service)
     }
 
@@ -1017,7 +1181,7 @@ final class KandjiTests: XCTestCase {
         func skill(_ name: String) throws -> String { try XCTUnwrap(PionCatalogue.entries.first { $0.name == name }).defaultInstructions }
         let caveats: [String: [String]] = [
             "Kandji Detection": ["## Caveats", "Partial Isolation", "Complete Isolation", "newly enrolled", "30,000 records", "everything", "who signed a startup item", "PUP", "once an hour", "reach another Mac"],
-            "Kandji Audit": ["## Caveats", "3,000 devices", "Identity activity log", "20 Blueprints"],
+            "Kandji Audit": ["## Caveats", "3,000 devices", "Identity activity log", "20 Blueprints", "fleet-records", "Apple's latest", "not that it is on"],
             "Kandji Containment": ["## Isolating a Mac", "Partial Isolation", "Complete Isolation", "Isolate device", "Restore Access", "Endpoint Detection and Response", "macOS 11.5", "## Caveats"],
         ]
         for (name, needed) in caveats { for words in needed { XCTAssertTrue(try skill(name).contains(words), "\(name): \(words)") } }

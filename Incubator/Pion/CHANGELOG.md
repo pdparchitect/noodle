@@ -18,6 +18,8 @@
 - Pion’s tools tell agents what each service cannot show or leaves out, such as data a key may not read or a list that stopped at its limit, so they do not report “nothing found” for what they could not see.
 - **Kandji Containment** locks or shuts down a device, turns Lost Mode on or off for an iPhone or iPad, and turns a Mac's Remote Management off or on. Each waits for your approval.
 - **Kandji Audit** also shows Macs with System Integrity Protection, secure boot, Gatekeeper or the firewall off, app permissions, local accounts and vulnerabilities.
+- Kandji Audit shows each Mac’s XProtect version, which Macs are behind the newest on your fleet, and which report nothing at all. It also reads any category Kandji keeps in full, such as screen saver settings, FileVault, certificates, installed profiles and hardware, and names the Macs missing from it. Tick the new permissions on its API token; check-access says which.
+- The Kandji tools also give what an audit asks for and they used to leave out: what each change in the audit log was, who released a file from quarantine, how Iru EDR is set on each device, which devices are pending, why a command failed, and devices still assigned to someone archived.
 
 ### Changed
 

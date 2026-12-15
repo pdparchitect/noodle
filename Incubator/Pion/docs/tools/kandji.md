@@ -45,10 +45,11 @@ whichever section of the list they appear:
 | **Device list** | Needed. Finds devices, with their platform, OS version, last check-in, FileVault, Blueprint and owner. | Yes | Yes | Yes |
 | **Device details** | One device's enrolment, recovery key escrow, local accounts and profiles. | Yes | Yes | Yes |
 | **Device Library Items**, **Device Parameters** | The status of each on one device; only Macs have Parameters. | Yes | Yes | Yes |
-| **Launch Agents and Daemons** | What starts by itself on each Mac. | Yes | No | No |
-| **Applications**, **System Extensions** | The apps and system extensions on each Mac. | Yes | No | No |
+| **Launch Agents and Daemons** | What starts by itself on each Mac. | Yes | Yes | No |
+| **Applications**, **System Extensions** | The apps and system extensions on each Mac. | Yes | Yes | No |
 | **Transparency database**, **Local users** | App permissions and local accounts on each Mac. | Yes | Yes | No |
-| **Startup settings**, **Gatekeeper and XProtect**, **Application firewall** | Whether macOS's own protections are on. | No | Yes | No |
+| **Startup settings**, **Gatekeeper and XProtect**, **Application firewall** | Whether macOS's own protections are on, and each Mac's XProtect version. | No | Yes | No |
+| **FileVault**, **Activation lock**, **Desktop and Screensaver**, **Certificates**, **Installed profiles**, **Kernel Extensions**, **Device information** | What `fleet-records` reads for an audit. Leave out any you do not want read. | No | Yes | No |
 | **Get Threat Details**, **Get Behavioral Detections** | What Iru EDR found. Skip them without it. | Yes | No | No |
 | **List Vulnerabilities**, **List Affected Devices** | What Iru Vulnerability Management found. Skip them without it. | Yes | Yes | No |
 | **List Blueprints**, **List Library Items**, **Get Library Item Statuses** | How each Blueprint's Library Items fare on its devices. | No | Yes | No |
@@ -57,7 +58,7 @@ whichever section of the list they appear:
 | **Lock Device**, **Shutdown**, **Enable Lost Mode**, **Disable Lost Mode**, **Remote Desktop** | The commands themselves. Leave out any you never want sent. | No | No | Yes |
 
 Iru lists the permissions for what is on the Macs twice, from **Launch Agents
-and Daemons** to **Application firewall** in this table: under **Prism**, and
+and Daemons** to **Device information** in this table: under **Prism**, and
 under **v2 APIs (Preview) › Prism Categories**. Tick either; Pion uses
 whichever the token has.
 
@@ -110,12 +111,20 @@ With **Kandji Detection** and **Kandji Audit**:
   Mode or have no assigned user, and how many are on each OS version and
   Blueprint. Give a platform and the oldest version your policy allows,
   such as Mac and 15.6, to count the devices below it. Devices needing
-  attention are listed first, with their serial numbers and owners.
+  attention are listed first, with their serial numbers and owners, among them
+  those still assigned to someone archived in Kandji, such as a leaver.
 - `device` reads one device by serial number or name, for a device an
   auditor sampled: its owner, Blueprint, enrolment, FileVault and whether
   its recovery key is escrowed, local accounts with administrators marked,
-  installed profiles, and each Library Item and, on a Mac, each Parameter,
-  failures first.
+  installed profiles, activation and recovery locks, disks, how Iru EDR is set,
+  and each Library Item and, on a Mac, each Parameter, failures first. It leaves
+  out where a device in Lost Mode is.
+- `fleet-records` gives one category of what Kandji keeps about your devices in
+  full: every field for every device, and which devices gave nothing. With
+  Kandji Audit it covers screen saver and hot corners, FileVault, certificates,
+  installed profiles, activation lock, hardware, and each local account's
+  password date, besides everything the other reads summarize. With Kandji
+  Detection it covers what that token may read.
 - `app-permissions` lists which apps and programs may read every file, record
   the screen, control the Mac, watch the keyboard, or use the camera or
   microphone, and whether a person or your MDM allowed it.
@@ -126,7 +135,8 @@ With **Kandji Detection** and **Kandji Audit**:
   marks those known to be exploited, or names the devices one CVE affects.
 - `activity` reads the audit log for the last 7 days (up to 90): changes to
   Blueprints, Library Items and API tokens, views of sensitive data such as
-  FileVault keys, and device enrolments and removals, with who did each.
+  FileVault keys, and device enrolments and removals, with who did each and what
+  changed.
   Changes to admins are not in it.
 - `check-access` tries each permission once; see below.
 
@@ -148,12 +158,16 @@ With **Kandji Audit** only:
 
 - `compliance` counts, for each Library Item of every Blueprint or of the
   Blueprints named, how many devices pass, fail, are pending or are out of
-  scope, and names the devices failing any, with what the last audit said.
+  scope, and names the devices failing any, with what the last audit said, and
+  those pending. For Iru EDR it says which devices protect and which only detect.
   Devices still downloading, installing or applying an item count as
   pending.
 - `security-settings` names the Macs with System Integrity Protection, the
   signed system volume, secure boot, Gatekeeper or the firewall off or not
-  reported.
+  reported, those whose XProtect is older than the newest on your fleet, and
+  those that reported nothing at all. Ask for all to get every Mac's settings.
+  Kandji gives XProtect's version, not whether it is on or when its definitions
+  were last updated.
 - `admins` lists who administers the tenant, with their role, whether they
   are active and when they were added, for an access review.
 

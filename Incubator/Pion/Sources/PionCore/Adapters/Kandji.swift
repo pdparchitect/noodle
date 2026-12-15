@@ -21,8 +21,10 @@ public enum Kandji {
         for one Mac, or name to see who else has something. threats and behavioral-detections list everything Iru EDR \
         found and whether it was stopped, and vulnerabilities what is out of date. devices and device give a Mac's owner, \
         versions, protections and last check-in. activity reads the tenant's audit log, such as who read FileVault keys \
-        or changed a Blueprint. Record each finding as evidence, citing the device's serial number and when Kandji first \
-        recorded it. When a tool is refused, run check-access and tell the champion exactly what it says to change.
+        or changed a Blueprint. fleet-records gives every field of a category for each Mac, where the others group and leave \
+        out, such as whether a startup item is loaded and as whom; this tool's token reads launch-agents-and-daemons, apps, \
+        system-extensions, transparency-database and local-users, and Kandji Audit's the rest. Record each finding as evidence, citing the \
+        device's serial number and when Kandji first recorded it. When a tool is refused, run check-access and tell the champion exactly what it says to change.
 
         When woken for alerts, look into all that security-alerts gives since the time in the note as one piece of work, \
         and read it once more before finishing. Malware and malicious behavior wake you within minutes, and again when \
@@ -68,13 +70,15 @@ public enum Kandji {
     ]))
 
     /// The API permissions the tools use, as Iru's reference names the endpoint each allows.
-    enum Permission: String {
+    enum Permission: String, CaseIterable {
         case deviceList = "Device list", deviceDetails = "Device details", deviceLibraryItems = "Device Library Items", deviceParameters = "Device Parameters"
         case blueprints = "List Blueprints", libraryItems = "List Library Items", libraryItemStatuses = "Get Library Item Statuses"
         case auditEvents = "List audit events", tenantAdmins = "List tenant admins"
         case launchAgents = "Launch Agents and Daemons", applications = "Applications", systemExtensions = "System Extensions"
         case transparencyDatabase = "Transparency database", localUsers = "Local users", startupSettings = "Startup settings"
-        case gatekeeper = "Gatekeeper and XProtect", firewall = "Application firewall"
+        case gatekeeper = "Gatekeeper and XProtect", firewall = "Application firewall", fileVault = "FileVault", activationLock = "Activation lock"
+        case deviceInformation = "Device information", desktop = "Desktop and Screensaver", certificates = "Certificates"
+        case installedProfiles = "Installed profiles", kernelExtensions = "Kernel Extensions"
         case threatDetails = "Get Threat Details", behavioralDetections = "Get Behavioral Detections"
         case vulnerabilities = "List Vulnerabilities", affectedDevices = "List Affected Devices"
         case deviceCommands = "Get Device Commands", lock = "Lock Device", shutdown = "Shutdown"
@@ -91,6 +95,13 @@ public enum Kandji {
             case .startupSettings: "startup_settings"
             case .gatekeeper: "gatekeeper_and_xprotect"
             case .firewall: "application_firewall"
+            case .fileVault: "filevault"
+            case .activationLock: "activation_lock"
+            case .deviceInformation: "device_information"
+            case .desktop: "desktop_and_screensaver"
+            case .certificates: "certificates"
+            case .installedProfiles: "installed_profiles"
+            case .kernelExtensions: "kernel_extensions"
             default: nil
             }
         }
@@ -116,6 +127,11 @@ public enum Kandji {
     /// Where Iru lists the permissions for what is on the Macs, once for each version of its API; Pion uses either.
     static let eitherPrism = "under Prism or under v2 APIs (Preview) › Prism Categories"
 
+    /// What a refusal of a Prism category means.
+    static func untickedPrism(_ permission: Permission) -> String {
+        "the token may not read this: tick \(permission.rawValue) for it under Account Menu › Access › API tokens, either \(eitherPrism)."
+    }
+
     /// The steps that make a tool's token, `named` after it and holding only `permissions`, which are `only`.
     static func setup(named name: String, permissions: [Permission], only: String) -> [String] {
         let titles = permissions.map { "**\($0.rawValue)**" }, prism = permissions.filter { $0.category != nil }.map(\.rawValue)
@@ -130,7 +146,7 @@ public enum Kandji {
 
     /// Every operation, each naming the jobs it serves.
     static let operations: [any ServiceOperation] = [
-        SecurityAlerts(), Devices(), Device(), StartupItems(), Apps(), SystemExtensions(), AppPermissions(), LocalUsers(), Threats(), BehavioralDetections(), Vulnerabilities(),
+        SecurityAlerts(), Devices(), Device(), StartupItems(), Apps(), SystemExtensions(), AppPermissions(), LocalUsers(), Threats(), BehavioralDetections(), Vulnerabilities(), FleetRecords(),
         Compliance(), SecuritySettings(), Admins(), Activity(), CheckAccess(), AuditCheckAccess(),
         LockDevice(), ShutDownDevice(), EnableLostMode(), DisableLostMode(), DisableRemoteDesktop(), EnableRemoteDesktop(), ActionStatus(), ContainmentCheckAccess(),
     ]
@@ -144,7 +160,7 @@ public enum Kandji {
     /// The most pages one device population reads, 3,000 devices; a larger fleet is counted from the first 3,000 and says so.
     static var maximumPages: Int { ReadLimit.most(10) }
     /// The values `show` takes, each a kind of issue but all and attention.
-    static let shown = ["attention", "all", "unencrypted", "stale", "outdated", "unmanaged", "missing", "lost", "unassigned"]
+    static let shown = ["attention", "all", "unencrypted", "stale", "outdated", "unmanaged", "missing", "lost", "unassigned", "archived"]
     /// The platforms the device list takes.
     static let platforms = ["Mac", "iPhone", "iPad", "AppleTV", "Windows", "Android"]
 
@@ -152,12 +168,13 @@ public enum Kandji {
 
     /// Who a device is assigned to: an object, or an empty string when no one is, which leaves every field nil.
     struct Person: Codable {
-        let id: String?, name: String?, email: String?
+        let id: String?, name: String?, email: String?, is_archived: Bool?
         init(from decoder: Decoder) throws {
             let fields = try? decoder.container(keyedBy: CodingKeys.self)
             id = try fields?.decodeIfPresent(String.self, forKey: .id)
             name = try fields?.decodeIfPresent(String.self, forKey: .name)
             email = try fields?.decodeIfPresent(String.self, forKey: .email)
+            is_archived = try? fields?.decodeIfPresent(Bool.self, forKey: .is_archived)
         }
         var someone: String? { [name, email].compactMap { $0?.isEmpty == false ? $0 : nil }.first }
     }
@@ -168,8 +185,33 @@ public enum Kandji {
         let device_id: String?, device_name: String?, model: String?, serial_number: String?, platform: String?, os_version: String?
         let last_check_in: String?, user: Person?, asset_tag: String?, blueprint_id: String?, blueprint_name: String?
         let mdm_enabled: HuntIO.Lenient<Bool>?, agent_installed: HuntIO.Lenient<Bool>?, is_missing: HuntIO.Lenient<Bool>?
-        let first_enrollment: String?, lost_mode_status: String?
+        let first_enrollment: String?, lost_mode_status: String?, supplemental_build_version: String?, supplemental_os_version_extra: String?
+        let is_removed: HuntIO.Lenient<Bool>?, agent_version: String?, last_enrollment: String?, tags: CellValue?
     }
+
+    /// Something read for what this tool says of it, and kept whole, so that the structured result has every field Kandji gives.
+    struct Whole<Item: Decodable>: Codable {
+        let item: Item, fields: [String: CellValue]
+        init(from decoder: Decoder) throws { item = try Item(from: decoder); fields = try [String: CellValue](from: decoder) }
+        func encode(to encoder: Encoder) throws { try fields.encode(to: encoder) }
+    }
+
+    /// Whatever Kandji gives, in words: each field by its own name, leaving out the empty ones, and what is only an ID and a
+    /// name by its name.
+    static func said(_ value: CellValue) -> String {
+        switch value {
+        case .object(let object):
+            if case .text(let name)? = object["name"], object.keys.allSatisfy(["id", "name"].contains) { return name }
+            return object.sorted { $0.key < $1.key }.compactMap { key, value in
+                let text = said(value)
+                return text.isEmpty ? nil : "\(key) \(text)"
+            }.joined(separator: ", ")
+        case .array(let array): return array.map(said).joined(separator: "; ")
+        default: return value.shown
+        }
+    }
+    /// The most characters of it listed for one thing.
+    static func said(_ fields: [String: CellValue]) -> String { FleetInventory.line(said(.object(fields)), limit: ReadLimit.most(800)) }
 
     /// Every device the list gives for `query`, page by page, up to `maximumPages`, and whether every one was read.
     static func devices(_ service: ServiceClient, _ query: [String: String?] = [:], pages: Int = maximumPages) async throws -> (devices: [Listed], complete: Bool) {
@@ -225,6 +267,8 @@ public enum Kandji {
         let id: String?, name: String?, serialNumber: String?, model: String?, platform: String?, osVersion: String?
         let lastCheckIn: String?, blueprint: String?, owner: String?, assetTag: String?
         let mdmEnabled: Bool?, agentInstalled: Bool?, fileVault: Bool?, missing: Bool?, lostMode: String?
+        let osBuild: String?, osVersionExtra: String?, agentVersion: String?, firstEnrolled: String?, lastEnrolled: String?, removed: Bool?, tags: CellValue?
+        let ownerID: String?, ownerEmail: String?, ownerArchived: Bool?, blueprintID: String?
         /// What needs attention, said in words.
         var issues: [String] = []
         /// The kinds of `issues`, as `show` names them.
@@ -232,7 +276,7 @@ public enum Kandji {
 
         enum CodingKeys: String, CodingKey {
             case id, name, serialNumber, model, platform, osVersion, lastCheckIn, blueprint, owner, assetTag, mdmEnabled, agentInstalled
-            case fileVault, missing, lostMode, issues
+            case fileVault, missing, lostMode, osBuild, osVersionExtra, agentVersion, firstEnrolled, lastEnrolled, removed, tags, ownerID, ownerEmail, ownerArchived, blueprintID, issues
         }
 
         /// `device` judged by `rules`; `fileVault` is whether FileVault is on, nil for a Mac that has not reported it,
@@ -244,6 +288,11 @@ public enum Kandji {
             mdmEnabled = device.mdm_enabled?.value; agentInstalled = device.agent_installed?.value; self.fileVault = fileVault
             missing = device.is_missing?.value
             lostMode = device.lost_mode_status?.isEmpty == false ? device.lost_mode_status : nil
+            osBuild = device.supplemental_build_version; osVersionExtra = device.supplemental_os_version_extra.flatMap { $0.isEmpty ? nil : $0 }
+            agentVersion = device.agent_version; firstEnrolled = device.first_enrollment; lastEnrolled = device.last_enrollment
+            removed = device.is_removed?.value; tags = device.tags
+            ownerID = device.user?.id; ownerEmail = device.user?.email; ownerArchived = device.user?.is_archived; blueprintID = device.blueprint_id
+            if removed == true { flag("unmanaged", "removed from Kandji") }
             if mdmEnabled == false { flag("unmanaged", "MDM not enabled") }
             if platform == "Mac", agentInstalled == false { flag("unmanaged", "agent not installed") }
             if fileVault == false { flag("unencrypted", "FileVault off") }
@@ -255,6 +304,7 @@ public enum Kandji {
             if missing == true { flag("missing", "marked missing") }
             if let lostMode { flag("lost", "Lost Mode \(lostMode.lowercased())") }
             if owner == nil { flag("unassigned", "no assigned user") }
+            if ownerArchived == true { flag("archived", "assigned to an archived user") }
             if let minimum = rules.minimumVersion {
                 if let osVersion, let version = ServiceInput.version(osVersion) {
                     if let floor = ServiceInput.version(minimum), ServiceInput.below(version, floor) { flag("outdated", "\(osVersion) is below \(minimum)") }
@@ -266,7 +316,7 @@ public enum Kandji {
 
         var line: String {
             var line = "- \(name ?? id ?? "?") (\([serialNumber, model].compactMap { $0 }.joined(separator: ", ")))"
-            line += ", \(platform ?? "?") \(osVersion ?? "unknown version"), last check-in \(lastCheckIn.map { String($0.prefix(10)) } ?? "never")"
+            line += ", \(platform ?? "?") \(osVersion ?? "unknown version")\(osVersionExtra.map { " " + $0 } ?? ""), last check-in \(lastCheckIn.map { String($0.prefix(10)) } ?? "never")"
             if let blueprint { line += ", \(blueprint)" }
             if let owner { line += ", \(owner)" }
             return line + (issues.isEmpty ? "" : ": " + issues.joined(separator: "; "))
@@ -282,10 +332,10 @@ extension Kandji {
         static let name = "devices"
         static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
-        static let summary = "Every device Kandji manages, counted by platform, OS version, MDM, FileVault, last check-in and Blueprint, with missing, lost and unassigned ones, and those needing attention listed first, each with its serial number and owner."
+        static let summary = "Every device Kandji manages, counted by platform, OS version, MDM, FileVault, last check-in and Blueprint, with missing, lost and unassigned ones and those still assigned to someone archived, such as a leaver, and those needing attention listed first, each with its serial number and owner."
         static let input = JSONSchema.object([
             "platform": .string("Only devices of this platform. Every platform when left out.", oneOf: Kandji.platforms),
-            "show": .string("Which devices to list: attention, those with any issue (when left out); all; or only unencrypted (FileVault off or not reported), stale, outdated, unmanaged, missing, lost or unassigned ones.", oneOf: Kandji.shown),
+            "show": .string("Which devices to list: attention, those with any issue (when left out); all; or only unencrypted (FileVault off or not reported), stale, outdated, unmanaged, missing, lost or unassigned ones, or archived, those assigned to an archived user.", oneOf: Kandji.shown),
             "staleDays": .integer("A device without a check-in for this many days counts as stale. 30 when left out.", minimum: 1, maximum: 365),
             "minimumVersion": .string("The oldest OS version the policy allows on the platform given, such as 15.6 for Mac; devices below it count as outdated. Needs platform."),
             "limit": .integer("How many devices to list, at most. 50 when left out.", minimum: 1, maximum: 200),
@@ -316,7 +366,7 @@ extension Kandji {
         let platform: String?, read: Int, complete: Bool
         let platforms: [String: Int]
         let mdmEnabled: Int, macs: Int, fileVaultOff: Int, fileVaultUnreported: Int
-        let staleDays: Int, stale: Int, missing: Int, lost: Int, unassigned: Int, unmanaged: Int
+        let staleDays: Int, stale: Int, missing: Int, lost: Int, unassigned: Int, unmanaged: Int, archived: Int
         let minimumVersion: String?, outdated: Int?
         let versions: [String: Int], blueprints: [String: Int]
         let show: String, matching: Int
@@ -331,7 +381,7 @@ extension Kandji {
             fileVaultUnreported = all.filter { $0.platform == "Mac" && $0.fileVault == nil }.count
             func count(_ kind: String) -> Int { all.filter { $0.kinds.contains(kind) }.count }
             staleDays = rules.staleDays; stale = count("stale"); missing = count("missing"); lost = count("lost")
-            unassigned = count("unassigned"); unmanaged = count("unmanaged")
+            unassigned = count("unassigned"); unmanaged = count("unmanaged"); archived = count("archived")
             minimumVersion = rules.minimumVersion
             outdated = rules.minimumVersion.map { _ in count("outdated") }
             versions = Dictionary(all.map { ("\($0.platform ?? "?") \($0.osVersion ?? "unknown")", 1) }, uniquingKeysWith: +)
@@ -354,6 +404,7 @@ extension Kandji {
             text += "\(mdmEnabled) with MDM enabled; "
             if macs > 0 { text += "\(fileVaultOff) of \(macs) Macs with FileVault off" + (fileVaultUnreported > 0 ? ", \(fileVaultUnreported) not reporting it" : "") + "; " }
             text += "\(stale) without a check-in for \(staleDays) days or more; \(missing) marked missing; \(lost) in Lost Mode; \(unassigned) with no assigned user"
+            if archived > 0 { text += "; \(archived) assigned to an archived user" }
             if let minimumVersion, let outdated { text += "; \(outdated) below \(minimumVersion)" }
             text += "."
             func top(_ counts: [String: Int]) -> String {
@@ -393,6 +444,8 @@ extension Kandji {
     /// A Library Item or Parameter's status on one device.
     struct ItemStatus: Codable {
         let name: String?, kind: String?, status: String?, reportedAt: String?, log: String?
+        /// The rest of what Kandji gives of it, in a device's own record.
+        var all: [String: CellValue]?
         /// Whether it failed: a Library Item's audit failure or a profile that did not install, or a Parameter's
         /// failure or muted alert.
         var failed: Bool { ["ERROR", "failed", "WARNING"].contains(status ?? "") }
@@ -407,7 +460,7 @@ extension Kandji {
         struct Input: Decodable, Sendable { let serialNumber: String?, name: String? }
         static let name = "device"
         static let jobs: Set<ToolJob> = [.detection, .audit, .containment]
-        static let summary = "One device by serial number or name: its owner, Blueprint, enrolment and check-ins, OS version, FileVault and recovery key escrow, local accounts with administrators marked, installed profiles, and the status of each Library Item and Parameter on it, failures first."
+        static let summary = "One device by serial number or name: its owner, Blueprint, enrolment and check-ins, OS version, FileVault and recovery key escrow, local accounts with administrators marked, installed profiles, activation and recovery locks, disks, Iru EDR's mode, and the status of each Library Item and Parameter on it, failures first, with every field Kandji gives in the structured result."
         static let input = JSONSchema.object([
             "serialNumber": .string("The device's serial number. Give this or name."),
             "name": .string("The device's name as Kandji shows it."),
@@ -437,23 +490,26 @@ extension Kandji {
                 return try ServiceResult(text: "\(found.count) devices match \(asked); ask again by serial number:\n" + reports.map(\.line).joined(separator: "\n"),
                                          structured: ["devices": reports])
             }
-            let details = try await service.get(["devices", id, "details"], as: Details.self)
+            let read = try await service.get(["devices", id, "details"], as: Whole<Details>.self), details = read.item
+            // Where a device in Lost Mode is stays with whoever is looking for it.
+            var reported = read.fields
+            if case .object(let lost)? = reported["lost_mode"] { reported["lost_mode"] = .object(lost.filter { $0.key != "last_location" }) }
             struct LibraryItems: Decodable {
                 struct Item: Decodable { let name: String?, type: String?, status: String?, reported_at: String?, last_audit_log: String? }
-                let library_items: [Item]?
+                let library_items: [Whole<Item>]?
             }
             struct Parameters: Decodable {
                 struct Parameter: Decodable { let name: String?, category: String?, status: String? }
-                let parameters: [Parameter]?
+                let parameters: [Whole<Parameter>]?
             }
             let items = (try await service.get(["devices", id, "library-items"], as: LibraryItems.self).library_items ?? []).map {
-                ItemStatus(name: $0.name, kind: $0.type, status: $0.status, reportedAt: $0.reported_at, log: $0.last_audit_log)
+                ItemStatus(name: $0.item.name, kind: $0.item.type, status: $0.item.status, reportedAt: $0.item.reported_at, log: $0.item.last_audit_log, all: $0.fields)
             }
             // Parameters apply only to Macs.
             var parameters: [ItemStatus]?
             if listed.platform == "Mac" {
                 parameters = (try await service.get(["devices", id, "parameters"], as: Parameters.self).parameters ?? []).map {
-                    ItemStatus(name: $0.name, kind: $0.category, status: $0.status, reportedAt: nil, log: nil)
+                    ItemStatus(name: $0.item.name, kind: $0.item.category, status: $0.item.status, reportedAt: nil, log: nil, all: $0.fields)
                 }
             }
             let fileVault = listed.platform == "Mac" ? details.filevault?.filevault_enabled : nil
@@ -465,6 +521,8 @@ extension Kandji {
                 let recoveryKeyEscrowed: Bool?, recoveryKeyType: String?
                 let localAccounts: [Account], profiles: [Details.Profile]
                 let libraryItems: [ItemStatus], parameters: [ItemStatus]?
+                /// Everything in the device's record, by Kandji's own names.
+                let details: [String: CellValue]
             }
             let general = details.general
             let full = Full(device: device, enrolled: listed.first_enrollment ?? general?.first_enrollment, lastEnrolled: general?.last_enrollment,
@@ -475,7 +533,8 @@ extension Kandji {
                             localAccounts: (details.users?.regular_users ?? []).map { Account(username: $0.username, admin: $0.admin == "Yes") },
                             profiles: details.installed_profiles ?? [],
                             libraryItems: items.sorted { ($0.failed ? 0 : 1, $0.name ?? "") < ($1.failed ? 0 : 1, $1.name ?? "") },
-                            parameters: parameters?.sorted { ($0.failed ? 0 : 1, $0.name ?? "") < ($1.failed ? 0 : 1, $1.name ?? "") })
+                            parameters: parameters?.sorted { ($0.failed ? 0 : 1, $0.name ?? "") < ($1.failed ? 0 : 1, $1.name ?? "") },
+                            details: reported)
             var text = device.line + "\n"
             text += "Enrolled \(full.enrolled.map { String($0.prefix(10)) } ?? "?"), last \(full.lastEnrolled.map { String($0.prefix(10)) } ?? "?"); "
             text += "supervised: \(full.supervised.map { $0 ? "yes" : "no" } ?? "unknown")" + (full.agentVersion.flatMap { $0.isEmpty ? nil : $0 }.map { "; agent \($0)" } ?? "") + "."
@@ -493,8 +552,16 @@ extension Kandji {
             for (title, list) in [("Library Items", full.libraryItems), ("Parameters", full.parameters)] {
                 guard let list else { text += "\n\(title): only Macs have them."; continue }
                 let failing = list.filter(\.failed)
-                text += "\n\(title): \(list.count), \(failing.count) failing" + (failing.isEmpty ? "." : ":\n" + failing.prefix(30).map { "  " + $0.line }.joined(separator: "\n"))
+                text += "\n\(title): \(list.count), \(failing.count) failing" + (failing.isEmpty ? "." : ":\n" + failing.prefix(ReadLimit.most(30)).map { "  " + $0.line }.joined(separator: "\n"))
+                    + (failing.count > ReadLimit.most(30) ? "\n  … \(failing.count - 30) more in the structured result." : "")
             }
+            for item in full.libraryItems {
+                if case .object(let edr)? = item.all?["edr_status"] { text += "\nIru EDR (\(item.name ?? "?")): \(Kandji.said(edr))" }
+            }
+            // The accounts and profiles are listed above.
+            let sections = reported.filter { !["users", "installed_profiles"].contains($0.key) }.sorted { $0.key < $1.key }
+                .compactMap { key, value in Kandji.said([key: value]).isEmpty ? nil : "\n- \(key): " + FleetInventory.line(Kandji.said(value), limit: 800) }
+            if !sections.isEmpty { text += "\nAs Kandji reports it:" + sections.joined() }
             return try ServiceResult(text: text, structured: full)
         }
     }
@@ -514,7 +581,7 @@ extension Kandji {
         static let name = "compliance"
         static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
-        static let summary = "How each Blueprint's Library Items fare on its devices: per item, how many devices pass, fail, are pending or out of scope, and the devices failing any, each with the items it fails and what the last audit said."
+        static let summary = "How each Blueprint's Library Items fare on its devices: per item, how many devices pass, fail, are pending or out of scope and which are pending, Iru EDR's mode on each device, and the devices failing any, each with the items it fails and what the last audit said."
         static let input = JSONSchema.object([
             "blueprint": .string("Only Blueprints whose name contains this. Every Blueprint when left out."),
             "limit": .integer("How many failing devices to list, at most. 50 when left out.", minimum: 1, maximum: 200),
@@ -556,9 +623,19 @@ extension Kandji {
                 }
             }
             if items.count > maximumItems { notes.append("Only the first \(maximumItems) of \(items.count) Library Items were read: name a Blueprint to narrow it, or give everything.") }
-            struct Status: Decodable { let computer: Named?, blueprint: Named?, status: String?, reported_at: String?, last_audit_log: String? }
+            struct EDR: Decodable, Hashable {
+                let status: String?, malware_posture: String?, pup_posture: String?
+                var text: String { "Iru EDR \(status ?? "?"), malware \(malware_posture ?? "?"), PUP \(pup_posture ?? "?")" }
+            }
+            struct Status: Decodable { let computer: Named?, blueprint: Named?, status: String?, reported_at: String?, last_audit_log: String?, edr_status: EDR? }
+            /// The devices Iru EDR is set one way on.
+            struct Mode: Encodable { let state: String, devices: [String] }
+            func some(_ devices: [String]) -> String {
+                let named = devices.prefix(FleetInventory.namedDevices)
+                return named.joined(separator: ", ") + (devices.count > named.count ? ", and \(devices.count - named.count) more" : "")
+            }
             /// `pending` counts devices still on their way: waiting, downloading, cached, installing or with changes to apply.
-            struct Item: Encodable { let name: String, blueprints: [String], passing: Int, failing: Int, pending: Int, other: Int }
+            struct Item: Encodable { let name: String, blueprints: [String], passing: Int, failing: Int, pending: Int, other: Int, pendingOn: [String], edr: [Mode] }
             struct Failing: Encodable { let device: String, deviceID: String?, failures: [ItemStatus] }
             let scope = Set(chosen.compactMap(\.id))
             var counted: [Item] = [], failing: [String: Failing] = [:]
@@ -575,9 +652,13 @@ extension Kandji {
                 // An item assigned elsewhere too lists every Blueprint's devices; only the chosen ones count.
                 statuses = statuses.filter { $0.blueprint?.id.map(scope.contains) ?? true }
                 func count(_ values: Set<String>) -> Int { statuses.filter { values.contains($0.status ?? "") }.count }
+                func named(_ statuses: [Status]) -> [String] { statuses.map { $0.computer?.name ?? $0.computer?.id ?? "?" }.sorted() }
                 let failed = statuses.filter { ["ERROR", "failed"].contains($0.status ?? "") }
+                let pending = statuses.filter { ["PENDING", "pending", "DOWNLOADING", "CACHED", "INSTALLING", "CHANGE_PENDING"].contains($0.status ?? "") }
+                let modes = Dictionary(grouping: statuses.filter { $0.edr_status != nil }) { $0.edr_status!.text }
                 counted.append(Item(name: item.name, blueprints: item.blueprints, passing: count(["PASS", "success"]), failing: failed.count,
-                                    pending: count(["PENDING", "pending", "DOWNLOADING", "CACHED", "INSTALLING", "CHANGE_PENDING"]), other: count(["AVAILABLE", "EXCLUDED", "INCOMPATIBLE"])))
+                                    pending: pending.count, other: count(["AVAILABLE", "EXCLUDED", "INCOMPATIBLE"]), pendingOn: named(pending),
+                                    edr: modes.map { Mode(state: $0.key, devices: named($0.value)) }.sorted { ($0.devices.count, $0.state) < ($1.devices.count, $1.state) }))
                 for status in failed {
                     let key = status.computer?.id ?? status.computer?.name ?? "?"
                     let failure = ItemStatus(name: item.name, kind: nil, status: status.status, reportedAt: status.reported_at, log: status.last_audit_log)
@@ -593,6 +674,8 @@ extension Kandji {
             let clean = counted.filter { $0.failing == 0 }
             for item in troubled + clean {
                 text += "\n- \(item.name): \(item.failing) failing, \(item.passing) passing, \(item.pending) pending, \(item.other) available, excluded or incompatible"
+                if !item.pendingOn.isEmpty { text += "\n  Pending on " + some(item.pendingOn) }
+                for mode in item.edr { text += "\n  \(mode.state) on \(mode.devices.count): " + some(mode.devices) }
             }
             if !devices.isEmpty {
                 text += "\nFailing devices (\(devices.count > limit ? "first \(limit) of \(devices.count)" : String(devices.count))):"
@@ -663,7 +746,7 @@ extension Kandji {
         static let name = "activity"
         static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
-        static let summary = "The tenant's audit log, newest first: who created, changed or deleted Blueprints, Library Items and API tokens, viewed sensitive data such as FileVault keys, and device enrolments and removals, with the admin's name where Kandji gives it."
+        static let summary = "The tenant's audit log, newest first: who created, changed or deleted Blueprints, Library Items and API tokens, viewed sensitive data such as FileVault keys, and device enrolments and removals, with the admin's name where Kandji gives it and what each thing became."
         static let input = JSONSchema.object([
             "days": .integer("How many days back to read. 7 when left out.", minimum: 1, maximum: 90),
             "limit": .integer("How many events to read, at most. 100 when left out.", minimum: 1, maximum: 500),
@@ -672,15 +755,13 @@ extension Kandji {
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
             let days = input.days ?? 7, limit = try ReadLimit.listed(input.limit, 100, maximum: 500, "Read between 1 and 500 events.")
             guard (1...90).contains(days) else { throw ServiceError.input("Read between 1 and 90 days back.") }
-            // What a target became; only its name is read, its other fields depending on the target.
-            struct State: Decodable {
-                let name: String?
-                enum CodingKeys: String, CodingKey { case name }
-                init(from decoder: Decoder) throws { name = try? decoder.container(keyedBy: CodingKeys.self).decodeIfPresent(String.self, forKey: .name) }
-            }
             struct Event: Decodable {
                 let id: String?, action: String?, occurred_at: String?, actor_id: String?, actor_type: String?
-                let target_id: String?, target_type: String?, target_component: String?, new_state: State?
+                let target_id: String?, target_type: String?, target_component: String?
+                /// What the target became, whose fields depend on what it is.
+                let new_state: CellValue?, metadata: CellValue?
+                var state: [String: CellValue] { if case .object(let state)? = new_state { state } else { [:] } }
+                var name: String? { if case .text(let name)? = state["name"] { name } else { nil } }
             }
             struct Events: Decodable { let next: String?, results: [Event]? }
             let since = ServiceInput.daysAgo(Double(days))
@@ -696,21 +777,23 @@ extension Kandji {
             let names = Dictionary(((try? await Kandji.admins(service, pages: 1))?.admins ?? []).compactMap { admin in admin.id.map { ($0, admin.who) } },
                                    uniquingKeysWith: { first, _ in first })
             struct Line: Encodable {
-                let time: String?, actor: String?, actorType: String?, action: String?, target: String?, targetID: String?, component: String?
+                let id: String?, time: String?, actor: String?, actorID: String?, actorType: String?, action: String?, target: String?, targetID: String?, component: String?
+                let newState: CellValue?, metadata: CellValue?
             }
             let lines = events.map { event in
-                Line(time: event.occurred_at, actor: event.actor_id.map { names[$0] ?? $0 }, actorType: event.actor_type, action: event.action,
-                     target: event.target_type, targetID: event.target_id, component: event.target_component?.isEmpty == false ? event.target_component : nil)
+                Line(id: event.id, time: event.occurred_at, actor: event.actor_id.map { names[$0] ?? $0 }, actorID: event.actor_id, actorType: event.actor_type, action: event.action,
+                     target: event.target_type, targetID: event.target_id, component: event.target_component?.isEmpty == false ? event.target_component : nil, newState: event.new_state, metadata: event.metadata)
             }
-            let named = Dictionary(events.compactMap { event in event.id.flatMap { id in event.new_state?.name.map { (id, $0) } } }, uniquingKeysWith: { first, _ in first })
             let kinds = Dictionary(lines.map { ("\($0.action ?? "?") \($0.target ?? "?")", 1) }, uniquingKeysWith: +)
             var text = "\(AccessCheck.count(events.count, "event", "events")) in the last \(days) days"
                 + (more && events.count == limit ? ", the newest \(limit) of more: narrow the days, raise the limit or give everything" : "") + "."
             if !kinds.isEmpty { text += "\nBy kind: " + kinds.sorted { ($0.value, $1.key) > ($1.value, $0.key) }.map { "\($0.key) ×\($0.value)" }.joined(separator: ", ") + "." }
             for (event, line) in zip(events, lines).prefix(ReadLimit.most(100)) {
                 text += "\n- \(line.time.map { String($0.prefix(19)).replacingOccurrences(of: "T", with: " ") } ?? "?") \(line.actor ?? line.actorType ?? "?"): "
-                    + "\(line.action ?? "?") \(line.target ?? "?")" + (event.id.flatMap { named[$0] }.map { " \($0)" } ?? "")
+                    + "\(line.action ?? "?") \(line.target ?? "?")" + (event.name.map { " \(FleetInventory.line($0))" } ?? "")
                     + (line.component.map { " (\($0))" } ?? "")
+                let became = Kandji.said(.object(event.state.filter { $0.key != "name" }))
+                if !became.isEmpty { text += ": " + FleetInventory.line(became, limit: ReadLimit.most(300)) }
             }
             if events.count > ReadLimit.most(100) { text += "\n… \(events.count - 100) more in the structured result." }
             struct Result: Encodable { let days: Int, since: String, count: Int, more: Bool, events: [Line] }
@@ -824,8 +907,9 @@ extension Kandji {
                     _ = try await service.get(["vulnerability-management", "vulnerabilities", cve, "devices"], query: ["size": "1"], as: Results.self)
                     return "read for one CVE"
                 }
-            case .launchAgents, .applications, .systemExtensions, .transparencyDatabase, .localUsers, .startupSettings, .gatekeeper, .firewall:
-                await check.probe(title, forbidden: "the token may not read this: tick \(title) for it under Account Menu › Access › API tokens, either \(eitherPrism).") {
+            case .launchAgents, .applications, .systemExtensions, .transparencyDatabase, .localUsers, .startupSettings, .gatekeeper, .firewall, .fileVault, .activationLock,
+                 .deviceInformation, .desktop, .certificates, .installedProfiles, .kernelExtensions:
+                await check.probe(title, forbidden: Kandji.untickedPrism(permission)) {
                     let category = permission.category ?? ""
                     do {
                         try await eitherVersion({ _ = try await service.get(["prism", category], query: ["device_families": "Mac", "limit": "1"], as: Anything.self) },

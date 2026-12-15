@@ -184,7 +184,7 @@ extension Kandji {
 
     struct ActionStatus: ServiceOperation {
         typealias Input = DeviceCommand.Input
-        struct Command: Codable { let command_type: String?, status: Int?, date_requested: String?, date_completed: String? }
+        struct Command: Codable { let command_type: String?, status: Int?, date_requested: String?, date_completed: String?, error_chain: CellValue? }
         static let name = "action-status"
         static let jobs: Set<ToolJob> = [.containment]
         static let summary = "The last MDM commands sent to an Apple device and whether it has carried each out, for one a containment tool sent."
@@ -194,14 +194,17 @@ extension Kandji {
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
             struct Answer: Decodable {
-                struct Page: Decodable { let results: [Command]? }
+                struct Page: Decodable { let results: [Whole<Command>]? }
                 let commands: Page?
             }
             let device = try await Kandji.target(input.serialNumber, on: service)
             let commands = (try await service.get(["devices", device.id, "commands"], query: ["limit": "100"], as: Answer.self).commands?.results ?? [])
-                .sorted { ($0.date_requested ?? "") > ($1.date_requested ?? "") }.prefix(20)
-            let text = DeviceCommand.history(device, commands.map { ($0.command_type, $0.status.flatMap { Self.states[$0] }, $0.date_requested, $0.date_completed) })
-            struct Result: Encodable { let device: String, commands: [Command] }
+                .sorted { ($0.item.date_requested ?? "") > ($1.item.date_requested ?? "") }.prefix(20)
+            let text = DeviceCommand.history(device, commands.map(\.item).map { command in
+                let why = command.error_chain.map(Kandji.said) ?? "", state = command.status.flatMap { Self.states[$0] }
+                return (command.command_type, why.isEmpty ? state : "\(state ?? "unknown") (\(FleetInventory.line(why)))", command.date_requested, command.date_completed)
+            })
+            struct Result: Encodable { let device: String, commands: [Whole<Command>] }
             return try ServiceResult(text: text, structured: Result(device: device.named, commands: Array(commands)))
         }
     }

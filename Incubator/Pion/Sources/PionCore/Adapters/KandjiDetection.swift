@@ -15,7 +15,7 @@ extension Kandji {
 
     /// The device a record is on, as every category gives it.
     struct PrismDevice: Decodable {
-        let device_id: String?, serial_number: String?, created_at: String?
+        let device_id: String?, serial_number: String?, created_at: String?, last_collected_at: String?
         /// The device's name, as v1 and v2 call it.
         private let device__name: String?, device_name: String?
         private var name: String? { device__name ?? device_name }
@@ -45,26 +45,26 @@ extension Kandji {
     }
 
     /// A page of `category` through v2, and the cursor of the next, which it gives in a Link header.
-    static func prism2(_ service: ServiceClient, _ category: String, query: [String: String?], repeated: [String: [String]] = [:]) async throws -> (data: Data, next: String?) {
+    static func prism2(_ service: ServiceClient, _ category: String, query: [String: String?], repeated: [String: [String]] = [:], family: String = "Mac") async throws -> (data: Data, next: String?) {
         let (data, response) = try await service.at(host: service.base.host ?? "")
             .exchange(["api", "v2", "prism", category.replacingOccurrences(of: "_", with: "-")],
-                      query: query.merging(["device_family": "Mac"]) { $1 }, repeated: repeated)
+                      query: query.merging(["device_family": family]) { $1 }, repeated: repeated)
         let next = response.value(forHTTPHeaderField: "Link")?.components(separatedBy: ",").first { $0.contains("rel=\"next\"") }
             .flatMap { $0.firstMatch(of: /<([^>]*)>/) }.flatMap { URLComponents(string: String($0.1)) }
         return (data, next?.queryItems?.first { $0.name == "cursor" }?.value)
     }
 
-    /// Every record of `category` on Macs that `filter` lets through, page by page, and whether every one was read.
-    static func prism<Item: Decodable>(_ service: ServiceClient, _ category: String, filter: [String: Any] = [:],
+    /// Every record of `category`, on Macs unless another `family` is named, that `filter` lets through, page by page, and whether every one was read.
+    static func prism<Item: Decodable>(_ service: ServiceClient, _ category: String, filter: [String: Any] = [:], family: String = "Mac",
                                        as: Item.Type = Item.self) async throws -> (records: [Prism<Item>], complete: Bool) {
-        try await eitherVersion({ try await prismV1(service, category, filter: filter) }, { try await prismV2(service, category, filter: filter) })
+        try await eitherVersion({ try await prismV1(service, category, filter: filter, family: family) }, { try await prismV2(service, category, filter: filter, family: family) })
     }
 
-    private static func prismV1<Item: Decodable>(_ service: ServiceClient, _ category: String, filter: [String: Any]) async throws -> (records: [Prism<Item>], complete: Bool) {
+    private static func prismV1<Item: Decodable>(_ service: ServiceClient, _ category: String, filter: [String: Any], family: String) async throws -> (records: [Prism<Item>], complete: Bool) {
         let filter = filter.isEmpty ? nil : String(decoding: try JSONSerialization.data(withJSONObject: filter, options: [.sortedKeys, .withoutEscapingSlashes]), as: UTF8.self)
         var records: [Prism<Item>] = [], cursor = ""
         for _ in 0..<prismPages {
-            let page = try await service.get(["prism", category], query: ["device_families": "Mac", "limit": String(pageSize), "filter": filter, "cursor": cursor], as: PrismPage<Item>.self)
+            let page = try await service.get(["prism", category], query: ["device_families": family, "limit": String(pageSize), "filter": filter, "cursor": cursor], as: PrismPage<Item>.self)
             records += page.data ?? []
             guard let next = page.cursor, !next.isEmpty, page.data?.isEmpty == false else { return (records, true) }
             cursor = next
@@ -74,7 +74,7 @@ extension Kandji {
 
     /// As `prismV1`, `filter` put as v2 takes it. v2 matches text only whole, so part of a name is looked for here, in
     /// more pages, as most of what they hold is left out.
-    private static func prismV2<Item: Decodable>(_ service: ServiceClient, _ category: String, filter: [String: Any]) async throws -> (records: [Prism<Item>], complete: Bool) {
+    private static func prismV2<Item: Decodable>(_ service: ServiceClient, _ category: String, filter: [String: Any], family: String) async throws -> (records: [Prism<Item>], complete: Bool) {
         var query: [String: String?] = [:], repeated: [String: [String]] = [:], part: (field: String, text: String)?
         for (field, asked) in filter {
             let asked = asked as? [String: Any]
@@ -85,7 +85,7 @@ extension Kandji {
         var records: [Prism<Item>] = []
         query["limit"] = String(part == nil ? pageSize : 500)
         for _ in 0..<prismPages {
-            let (data, next) = try await prism2(service, category, query: query, repeated: repeated)
+            let (data, next) = try await prism2(service, category, query: query, repeated: repeated, family: family)
             do {
                 var page = try JSONDecoder().decode(PrismPage<Item>.self, from: data).data ?? []
                 if let part {
@@ -283,6 +283,63 @@ extension Kandji {
         }
     }
 
+    // MARK: Whole categories
+
+    /// A category as Kandji has it. The other reads group and judge, so leave things out; this one does neither.
+    struct FleetRecords: ServiceOperation {
+        struct Input: Decodable, Sendable { let category: String, serialNumber: String?, platform: String?, limit: Int? }
+        static let name = "fleet-records"
+        static let capped = true
+        static let jobs: Set<ToolJob> = [.detection, .audit]
+        static let summary = "Everything Kandji holds in one category, device by device, every field as Kandji gives it, and which devices gave nothing: screen saver and hot corners, FileVault and key escrow, certificates, installed profiles, activation lock, hardware and OS, local accounts with password dates, FileVault and secure token, Gatekeeper and XProtect versions, the firewall's options, apps with bundle IDs, startup items with whether they are loaded, and more."
+        /// The permission that reads each category, by the name asked for.
+        static let categories = Dictionary(uniqueKeysWithValues: Permission.allCases.compactMap { permission in
+            permission.category.map { ($0.replacingOccurrences(of: "_", with: "-"), permission) }
+        })
+        static let platforms = ["Mac", "iPhone", "iPad"]
+        static let input = JSONSchema.object([
+            "category": .string("What to read.", oneOf: categories.keys.sorted()),
+            "serialNumber": .string("Only the device with this serial number. Every device when left out."),
+            "platform": .string("Which devices to read. Mac when left out; most categories are only for Macs.", oneOf: platforms),
+            "limit": .integer("How many records to list, at most. 50 when left out.", minimum: 1, maximum: 200),
+        ], required: ["category"])
+        /// What every record says of its device, which is named once.
+        static let ofTheDevice: Set<String> = [
+            "device_id", "device__name", "device__family", "device__user_id", "device__user_name", "device__user_email", "device_name", "device_family", "device_user_id",
+            "device_user_name", "device_user_email", "blueprint_id", "blueprint_name", "tags", "asset_tag", "serial_number", "model_id", "count", "created_at", "updated_at",
+            "last_changed_at", "last_collected_at",
+        ]
+        static func own(_ fields: [String: CellValue]) -> [String: CellValue] { fields.filter { !ofTheDevice.contains($0.key) } }
+
+        func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
+            let category = try ServiceInput.oneOf(input.category, Self.categories.keys.sorted(), "category"), permission = Self.categories[category]!
+            let platform = try ServiceInput.oneOf(input.platform ?? "Mac", Self.platforms, "platform")
+            let limit = try ReadLimit.listed(input.limit, 50, maximum: 200, "List between 1 and 200 records.")
+            let filter: [String: Any] = try input.serialNumber.map { ["serial_number": ["in": [try DeviceCommand.serial($0).uppercased()]]] } ?? [:]
+            // A device that has reported nothing is in no category: only the device list shows it is missing.
+            let fleet = input.serialNumber == nil ? try await Kandji.devices(service, ["platform": platform]) : nil
+            let read: (records: [Prism<[String: CellValue]>], complete: Bool)
+            do { read = try await Kandji.prism(service, permission.category ?? "", filter: filter, family: platform) }
+            catch ServiceError.forbidden, ServiceError.rejected { throw ServiceError.input("Kandji would not give this: " + Kandji.untickedPrism(permission)) }
+            let gave = Set(read.records.map(\.device.key)), kind = platform == "Mac" ? ("Mac", "Macs") : ("\(platform)", "\(platform)s")
+            let without = read.complete ? (fleet?.devices ?? []).filter { !gave.contains($0.device_id ?? "") }.map { "\($0.device_name ?? "?") (\($0.serial_number ?? "no serial number"))" }.sorted() : []
+            var text = "\(AccessCheck.count(read.records.count, "record", "records")) of \(permission.rawValue) from \(AccessCheck.count(gave.count, "device", "devices"))."
+            for record in read.records.prefix(limit) {
+                text += "\n- \(record.device.named)" + (record.device.last_collected_at.map { ", collected \($0.prefix(10))" } ?? "") + ": " + Kandji.said(Self.own(record.item))
+            }
+            if read.records.count > limit { text += "\n… \(read.records.count - limit) more: raise limit, give serialNumber or ask for everything." }
+            if !without.isEmpty {
+                text += "\n\(without.count) of \(AccessCheck.count(fleet?.devices.count ?? 0, kind.0, kind.1)) gave none: " + without.prefix(ReadLimit.most(50)).joined(separator: ", ")
+                    + (without.count > ReadLimit.most(50) ? ", …" : "") + "."
+            }
+            if fleet?.complete == false { text += "\nNot every device was read, so more may have given none: give everything to read the rest." }
+            if !read.complete { text += "\nStopped before every record was read, so this is not the whole fleet: give everything to read the rest." }
+            struct Result: Encodable { let category: String, total: Int, devices: Int, complete: Bool, without: [String], records: [[String: CellValue]] }
+            return try ServiceResult(text: text, structured: Result(category: category, total: read.records.count, devices: gave.count, complete: read.complete && fleet?.complete != false,
+                                                                    without: without, records: read.records.prefix(limit).map(\.item)))
+        }
+    }
+
     // MARK: EDR
 
     /// A read of a part of Kandji the tenant pays for separately, its refusal naming both the permission and the part.
@@ -326,7 +383,15 @@ extension Kandji {
         struct Threat: Codable {
             let threat_name: String?, classification: String?, status: String?, process_name: String?, process_owner: String?, device_name: String?
             let device_serial_number: String?, detection_date: String?, file_path: String?, file_hash: String?
+            let date_of_release: String?, released_by: String?, release_note: String?
 
+            /// Who let it out of quarantine, when and why, if anyone did.
+            var released: String? {
+                guard let date_of_release, !date_of_release.isEmpty else { return nil }
+                func given(_ text: String?) -> String? { text.flatMap { $0.isEmpty ? nil : FleetInventory.line($0) } }
+                let by = given(released_by).map { " by " + $0 } ?? "", why = given(release_note).map { ": " + $0 } ?? ""
+                return "released \(DeviceCommand.moment(date_of_release))" + by + why
+            }
             /// The file, what put it there and its hash.
             var found: String {
                 [file_path, process_name.map { "by \($0)" + (process_owner.map { " as \($0)" } ?? "") }, file_hash.map { "SHA-256 " + $0 }]
@@ -340,26 +405,26 @@ extension Kandji {
         static let input = DetectionInput.schema
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            struct Page: Decodable { let count: Int?, malware_count: Int?, pup_count: Int?, results: [Threat]? }
+            struct Page: Decodable { let count: Int?, malware_count: Int?, pup_count: Int?, results: [Whole<Threat>]? }
             let (days, limit, query) = try input.query()
             var first: Page?
-            let threats = try await ReadLimit.pages(limit, size: detectionPage) { size, skipped in
+            let found = try await ReadLimit.pages(limit, size: detectionPage) { size, skipped in
                 let page = try await Kandji.addOn(.threatDetails, Kandji.edr) {
                     try await service.get(["threat-details"], query: DetectionInput.page(query, size, skipped), as: Page.self)
                 }
                 first = first ?? page
                 return page.results ?? []
             }
-            let total = first?.count ?? threats.count
+            let threats = found.map(\.item), total = first?.count ?? threats.count
             let loose = threats.filter { $0.status?.uppercased() != "QUARANTINED" }.count
             var text = "\(AccessCheck.count(total, "threat", "threats")) in the last \(AccessCheck.count(days, "day", "days")): \(first?.malware_count ?? 0) malware, \(first?.pup_count ?? 0) potentially unwanted; \(loose) not quarantined"
             text += threats.count < total ? " of the newest \(threats.count), listed here; give everything for the rest." : "."
             for threat in threats {
                 let verdict = [threat.threat_name, threat.classification?.lowercased(), threat.status?.lowercased().replacingOccurrences(of: "_", with: " ")]
                 text += "\n- \(DeviceCommand.moment(threat.detection_date)) \(FleetInventory.line(threat.device_name ?? "?")) (\(threat.device_serial_number ?? "?")): "
-                    + (verdict.compactMap { $0.map { FleetInventory.line($0) } } + [threat.found]).joined(separator: ", ")
+                    + (verdict.compactMap { $0.map { FleetInventory.line($0) } } + [threat.found, threat.released].compactMap { $0 }).joined(separator: ", ")
             }
-            return try ServiceResult(text: text, structured: Detections(days: days, total: total, detections: threats))
+            return try ServiceResult(text: text, structured: Detections(days: days, total: total, detections: found))
         }
     }
 
@@ -388,7 +453,7 @@ extension Kandji {
         static let input = DetectionInput.schema
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            struct Page: Decodable { let total_count: Int?, malicious_count: Int?, suspicious_count: Int?, results: [Detection]? }
+            struct Page: Decodable { let total_count: Int?, malicious_count: Int?, suspicious_count: Int?, results: [Whole<Detection>]? }
             let (days, limit, query) = try input.query()
             var first: Page?
             let found = try await ReadLimit.pages(limit, size: detectionPage) { size, skipped in
@@ -399,10 +464,10 @@ extension Kandji {
                 return page.results ?? []
             }
             let total = first?.total_count ?? found.count
-            let loose = found.filter { $0.threat_status?.lowercased() != "blocked" }.count
+            let loose = found.filter { $0.item.threat_status?.lowercased() != "blocked" }.count
             var text = "\(AccessCheck.count(total, "behavioral detection", "behavioral detections")) in the last \(AccessCheck.count(days, "day", "days")): \(first?.malicious_count ?? 0) malicious, \(first?.suspicious_count ?? 0) suspicious; \(loose) not blocked"
             text += found.count < total ? " of the newest \(found.count), listed here; give everything for the rest." : "."
-            for detection in found {
+            for detection in found.map(\.item) {
                 text += "\n- \(DeviceCommand.moment(detection.detection_date)) \(FleetInventory.line(detection.device_info?.name ?? "?")) (\(detection.device_info?.serial_number ?? "?")): "
                     + "\(detection.classification ?? "?"), \(detection.threat_status ?? "?"), \(detection.rule); \(detection.processes)"
             }
@@ -415,7 +480,7 @@ extension Kandji {
     struct Vulnerabilities: ServiceOperation {
         struct Input: Decodable, Sendable { let cve: String?, severity: String? }
         struct Vulnerability: Codable {
-            let cve_id: String?, severity: String?, cvss_score: Double?, kev_score: Double?, device_count: Int?, software: [String]?, status: String?, first_detection_date: String?
+            let cve_id: String?, severity: String?, cvss_score: Double?, kev_score: Double?, device_count: Int?, software: [String]?, status: String?, first_detection_date: String?, latest_detection_date: String?
         }
         struct Affected: Codable {
             struct Software: Codable { let name: String?, path: String?, version: String? }
@@ -448,26 +513,26 @@ extension Kandji {
             }
             if let cve = input.cve?.trimmingCharacters(in: .whitespaces).uppercased() {
                 guard cve.range(of: #"^CVE-\d{4}-\d{4,}$"#, options: .regularExpression) != nil else { throw ServiceError.input("Give the CVE in full, such as CVE-2026-1111.") }
-                let (devices, total): ([Affected], Int) = try await read(.affectedDevices, [cve, "devices"])
+                let (devices, total): ([Whole<Affected>], Int) = try await read(.affectedDevices, [cve, "devices"])
                 var text = "\(cve) affects \(AccessCheck.count(total, "device", "devices"))" + (devices.count < total ? ", the first \(devices.count) listed; give everything for the rest" : "") + (devices.isEmpty ? "." : ":")
-                for device in devices {
+                for device in devices.map(\.item) {
                     let software = device.software_summary.map { [$0.name, $0.version].compactMap { $0 }.joined(separator: " ") + ($0.path.map { " at " + $0 } ?? "") }
                     text += "\n- \(FleetInventory.line(device.name ?? "?")) (\(device.serial_number ?? "?"))" + [device.assigned_user, device.os_version, software].compactMap { $0.map { ", " + FleetInventory.line($0) } }.joined()
                 }
-                struct Result: Encodable { let cve: String, total: Int, devices: [Affected] }
+                struct Result: Encodable { let cve: String, total: Int, devices: [Whole<Affected>] }
                 return try ServiceResult(text: text, structured: Result(cve: cve, total: total, devices: devices))
             }
             let severity = try input.severity.map { try ServiceInput.oneOf($0, Self.severities, "severity") }
-            let (found, total): ([Vulnerability], Int) = try await read(.vulnerabilities, [],
+            let (found, total): ([Whole<Vulnerability>], Int) = try await read(.vulnerabilities, [],
                                                                         ["sort_by": "-cvss_score", "filter": severity.map { #"{"severity":{"in":["\#($0)"]}}"# }])
             var text = AccessCheck.count(total, "vulnerability", "vulnerabilities") + (severity.map { " of \($0.lowercased()) severity" } ?? "")
                 + (found.count < total ? ", the \(found.count) with the highest scores listed; give everything for the rest" : "") + (found.isEmpty ? "." : ":")
-            for item in found {
+            for item in found.map(\.item) {
                 text += "\n- \(item.cve_id ?? "?"), \(item.severity ?? "?")\(item.cvss_score.map { " \($0)" } ?? "")" + ((item.kev_score ?? 0) > 0 ? ", known to be exploited" : "")
                     + ", \(AccessCheck.count(item.device_count ?? 0, "device", "devices")), \(FleetInventory.line((item.software ?? []).prefix(5).joined(separator: ", ")))"
-                    + (item.first_detection_date.map { ", since \($0.prefix(10))" } ?? "") + (item.status.map { $0 == "Active" ? "" : ", \($0.lowercased())" } ?? "")
+                    + (item.first_detection_date.map { ", since \($0.prefix(10))" } ?? "") + (item.latest_detection_date.map { ", last found \($0.prefix(10))" } ?? "") + (item.status.map { $0 == "Active" ? "" : ", \($0.lowercased())" } ?? "")
             }
-            struct Result: Encodable { let total: Int, vulnerabilities: [Vulnerability] }
+            struct Result: Encodable { let total: Int, vulnerabilities: [Whole<Vulnerability>] }
             return try ServiceResult(text: text, structured: Result(total: total, vulnerabilities: found))
         }
     }

@@ -1,7 +1,7 @@
 {
  "openapi": "3.0.3",
  "dialect": "openapi-3",
- "source": "Pion's own, written from https://api-docs.iru.com/ (the Iru Endpoint Management API reference, formerly api-docs.kandji.io), https://docs.iru.com/openapi/iru-endpoint-openapi.json (version 1.0.0, read for parameters only; it carries no licence) and https://docs.iru.com/en/endpoint/api/iru-api-overview on 2026-12-08, and, for Prism, threats, vulnerabilities, commands and device actions, https://api-docs.iru.com/api/v1/openapi.json on 2026-12-15; not Iru's or Kandji's specification. It covers only the operations, parameters and response fields Pion uses. The reference promises none of these fields, so none is required; a device's assigned user is an object, or an empty string when no one is assigned, as the reference's Apple TV example shows.",
+ "source": "Pion's own, written from https://api-docs.iru.com/ (the Iru Endpoint Management API reference, formerly api-docs.kandji.io), https://docs.iru.com/openapi/iru-endpoint-openapi.json (version 1.0.0, read for parameters only; it carries no licence) and https://docs.iru.com/en/endpoint/api/iru-api-overview on 2026-12-08, and, for Prism, threats, vulnerabilities, commands and device actions, https://api-docs.iru.com/api/v1/openapi.json on 2026-12-15; not Iru's or Kandji's specification. It covers only the operations and parameters Pion uses, with every response field the reference shows for them but a command's payload, as KandjiTests checks that none is dropped. The reference promises none of these fields, so none is required; a device's assigned user is an object, or an empty string when no one is assigned, as the reference's Apple TV example shows.",
  "info": {
   "title": "Iru Endpoint (Kandji) API: what Pion reads and the few actions it takes",
   "version": "1.0.0"
@@ -227,6 +227,14 @@
                "REMEDIATED",
                "WARNING"
               ]
+             },
+             "item_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "subcategory": {
+              "type": "string",
+              "nullable": true
              }
             }
            }
@@ -489,6 +497,57 @@
              "last_audit_log": {
               "type": "string",
               "nullable": true
+             },
+             "log": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_audit_run": {
+              "type": "string",
+              "nullable": true
+             },
+             "control_log": {
+              "type": "string",
+              "nullable": true
+             },
+             "control_reported_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "edr_status": {
+              "type": "object",
+              "nullable": true,
+              "additionalProperties": false,
+              "properties": {
+               "status": {
+                "type": "string",
+                "nullable": true
+               },
+               "malware_posture": {
+                "type": "string",
+                "nullable": true
+               },
+               "pup_posture": {
+                "type": "string",
+                "nullable": true
+               },
+               "last_baseline_scan": {
+                "type": "string",
+                "nullable": true
+               },
+               "next_baseline_scan": {
+                "type": "string",
+                "nullable": true
+               },
+               "baseline_scan_runtime": {
+                "type": "string",
+                "nullable": true
+               }
+              }
+             },
+             "type": {
+              "type": "string",
+              "nullable": true
              }
             }
            }
@@ -613,6 +672,10 @@
              "new_state": {
               "type": "object",
               "description": "What the target became; its fields depend on the target.",
+              "nullable": true
+             },
+             "metadata": {
+              "type": "object",
               "nullable": true
              }
             }
@@ -884,6 +947,122 @@
              "executable": {
               "type": "string",
               "nullable": true
+             },
+             "app_clip": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "app_store_vendable": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "apple_scriptable": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "beta_app": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "bundle_display_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "bundle_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "bundle_region": {
+              "type": "string",
+              "nullable": true
+             },
+             "bundle_size": {
+              "type": "integer",
+              "nullable": true
+             },
+             "bundle_type": {
+              "type": "string",
+              "nullable": true
+             },
+             "category": {
+              "type": "string",
+              "nullable": true
+             },
+             "compiler": {
+              "type": "string",
+              "nullable": true
+             },
+             "copyright": {
+              "type": "string",
+              "nullable": true
+             },
+             "count": {
+              "type": "integer",
+              "nullable": true
+             },
+             "device_based_vpp": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "download_canceled": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "download_failed": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "download_paused": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "download_waiting": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "dynamic_size": {
+              "type": "integer",
+              "nullable": true
+             },
+             "environment_variables": {
+              "type": "string",
+              "nullable": true
+             },
+             "external_version_identifier": {
+              "type": "integer",
+              "nullable": true
+             },
+             "has_update_available": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "info": {
+              "type": "string",
+              "nullable": true
+             },
+             "installing": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "last_opened_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "minimum_system_version": {
+              "type": "string",
+              "nullable": true
+             },
+             "short_version": {
+              "type": "string",
+              "nullable": true
+             },
+             "tags": {
+              "type": "string",
+              "nullable": true
+             },
+             "validated": {
+              "type": "boolean",
+              "nullable": true
              }
             }
            }
@@ -1087,6 +1266,62 @@
              "user_agent_local_user": {
               "type": "string",
               "nullable": true
+             },
+             "count": {
+              "type": "integer",
+              "nullable": true
+             },
+             "domain": {
+              "type": "object",
+              "nullable": true
+             },
+             "group_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "pid": {
+              "type": "integer",
+              "nullable": true
+             },
+             "process_type": {
+              "type": "string",
+              "nullable": true
+             },
+             "queue_directories": {
+              "type": "string",
+              "nullable": true
+             },
+             "root_directory": {
+              "type": "string",
+              "nullable": true
+             },
+             "standard_error_path": {
+              "type": "string",
+              "nullable": true
+             },
+             "standard_out_path": {
+              "type": "string",
+              "nullable": true
+             },
+             "start_on_mount": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "tags": {
+              "type": "string",
+              "nullable": true
+             },
+             "user_agent_local_user_id": {
+              "type": "integer",
+              "nullable": true
+             },
+             "watch_paths": {
+              "type": "string",
+              "nullable": true
+             },
+             "working_directory": {
+              "type": "string",
+              "nullable": true
              }
             }
            }
@@ -1264,6 +1499,22 @@
              "is_mdm_managed": {
               "type": "boolean",
               "nullable": true
+             },
+             "bundle_path": {
+              "type": "string",
+              "nullable": true
+             },
+             "bundle_version": {
+              "type": "string",
+              "nullable": true
+             },
+             "count": {
+              "type": "integer",
+              "nullable": true
+             },
+             "tags": {
+              "type": "string",
+              "nullable": true
              }
             }
            }
@@ -1439,6 +1690,14 @@
               "nullable": true
              },
              "local_user": {
+              "type": "string",
+              "nullable": true
+             },
+             "count": {
+              "type": "integer",
+              "nullable": true
+             },
+             "tags": {
               "type": "string",
               "nullable": true
              }
@@ -1639,6 +1898,46 @@
              "password_last_set": {
               "type": "string",
               "nullable": true
+             },
+             "count": {
+              "type": "integer",
+              "nullable": true
+             },
+             "directory": {
+              "type": "string",
+              "nullable": true
+             },
+             "failed_login_time": {
+              "type": "string",
+              "nullable": true
+             },
+             "generated_uid": {
+              "type": "string",
+              "nullable": true
+             },
+             "home_folder_secure": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "logged_in_time": {
+              "type": "string",
+              "nullable": true
+             },
+             "mdm_enabled": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "mobile_account": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "tags": {
+              "type": "string",
+              "nullable": true
+             },
+             "volume_owner": {
+              "type": "boolean",
+              "nullable": true
              }
             }
            }
@@ -1800,6 +2099,42 @@
              "secure_boot_level": {
               "type": "string",
               "nullable": true
+             },
+             "any_signed_os": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "bootstrap_token_auth": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "bootstrap_token_escrowed": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "count": {
+              "type": "integer",
+              "nullable": true
+             },
+             "kext_requires_bst": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "mdm_manages_kext": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "software_update_requires_bst": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "tags": {
+              "type": "string",
+              "nullable": true
+             },
+             "user_manages_kext": {
+              "type": "boolean",
+              "nullable": true
              }
             }
            }
@@ -1955,6 +2290,26 @@
               "nullable": true
              },
              "xprotect_version": {
+              "type": "string",
+              "nullable": true
+             },
+             "count": {
+              "type": "integer",
+              "nullable": true
+             },
+             "gatekeeper_opaque_version": {
+              "type": "string",
+              "nullable": true
+             },
+             "gatekeeper_version": {
+              "type": "string",
+              "nullable": true
+             },
+             "malware_removal_tool_version": {
+              "type": "string",
+              "nullable": true
+             },
+             "tags": {
               "type": "string",
               "nullable": true
              }
@@ -2113,6 +2468,34 @@
              },
              "stealth_mode": {
               "type": "boolean",
+              "nullable": true
+             },
+             "allow_signed_applications": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "count": {
+              "type": "integer",
+              "nullable": true
+             },
+             "logging": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "logging_option": {
+              "type": "string",
+              "nullable": true
+             },
+             "tags": {
+              "type": "string",
+              "nullable": true
+             },
+             "unloading": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "version": {
+              "type": "string",
               "nullable": true
              }
             }
@@ -3237,6 +3620,1460 @@
      }
     }
    }
+  },
+  "/prism/activation_lock": {
+   "get": {
+    "summary": "Activation lock, a record for each on each device, at most 300 a request.",
+    "parameters": [
+     {
+      "name": "device_families",
+      "in": "query",
+      "required": false,
+      "description": "Only these device families, separated by commas, such as Mac.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "filter",
+      "in": "query",
+      "required": false,
+      "description": "A JSON object of fields, each with an operator: in, not_in, like and not_like with lists of text, eq with true or false, lt, gt, lte and gte with a time.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "A hard upper limit of 300 a request.",
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 300
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "description": "Empty for the first page, then the cursor of the one before; not with offset.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Activation lock",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "offset": {
+           "type": "integer",
+           "nullable": true
+          },
+          "limit": {
+           "type": "integer"
+          },
+          "total": {
+           "type": "integer",
+           "nullable": true
+          },
+          "cursor": {
+           "type": "string",
+           "nullable": true
+          },
+          "data": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+             "device_id": {
+              "type": "string"
+             },
+             "device__name": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__family": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__user_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__user_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__user_email": {
+              "type": "string",
+              "nullable": true
+             },
+             "blueprint_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "blueprint_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "asset_tag": {
+              "type": "string",
+              "nullable": true
+             },
+             "serial_number": {
+              "type": "string",
+              "nullable": true
+             },
+             "model_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "created_at": {
+              "type": "string",
+              "nullable": true,
+              "description": "When Prism first recorded it."
+             },
+             "updated_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_changed_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_collected_at": {
+              "type": "string",
+              "nullable": true,
+              "description": "When the device last reported it."
+             },
+             "bypass_code_expired": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "count": {
+              "type": "integer",
+              "nullable": true
+             },
+             "device_activation_lock_status": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "device_albc": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "is_activation_lock_supported": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "tags": {
+              "type": "string",
+              "nullable": true
+             },
+             "user_activation_lock_allowed": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "user_activation_lock_status": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "user_albc_escrowed": {
+              "type": "boolean",
+              "nullable": true
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/prism/certificates": {
+   "get": {
+    "summary": "Certificates, a record for each on each device, at most 300 a request.",
+    "parameters": [
+     {
+      "name": "device_families",
+      "in": "query",
+      "required": false,
+      "description": "Only these device families, separated by commas, such as Mac.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "filter",
+      "in": "query",
+      "required": false,
+      "description": "A JSON object of fields, each with an operator: in, not_in, like and not_like with lists of text, eq with true or false, lt, gt, lte and gte with a time.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "A hard upper limit of 300 a request.",
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 300
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "description": "Empty for the first page, then the cursor of the one before; not with offset.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Certificates",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "offset": {
+           "type": "integer",
+           "nullable": true
+          },
+          "limit": {
+           "type": "integer"
+          },
+          "total": {
+           "type": "integer",
+           "nullable": true
+          },
+          "cursor": {
+           "type": "string",
+           "nullable": true
+          },
+          "data": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+             "device_id": {
+              "type": "string"
+             },
+             "device__name": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__family": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__user_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__user_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__user_email": {
+              "type": "string",
+              "nullable": true
+             },
+             "blueprint_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "blueprint_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "asset_tag": {
+              "type": "string",
+              "nullable": true
+             },
+             "serial_number": {
+              "type": "string",
+              "nullable": true
+             },
+             "model_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "created_at": {
+              "type": "string",
+              "nullable": true,
+              "description": "When Prism first recorded it."
+             },
+             "updated_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_changed_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_collected_at": {
+              "type": "string",
+              "nullable": true,
+              "description": "When the device last reported it."
+             },
+             "common_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "count": {
+              "type": "integer",
+              "nullable": true
+             },
+             "identity_certificate": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "tags": {
+              "type": "string",
+              "nullable": true
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/prism/desktop_and_screensaver": {
+   "get": {
+    "summary": "Desktop and Screensaver, a record for each on each device, at most 300 a request.",
+    "parameters": [
+     {
+      "name": "device_families",
+      "in": "query",
+      "required": false,
+      "description": "Only these device families, separated by commas, such as Mac.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "filter",
+      "in": "query",
+      "required": false,
+      "description": "A JSON object of fields, each with an operator: in, not_in, like and not_like with lists of text, eq with true or false, lt, gt, lte and gte with a time.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "A hard upper limit of 300 a request.",
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 300
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "description": "Empty for the first page, then the cursor of the one before; not with offset.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Desktop and Screensaver",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "offset": {
+           "type": "integer",
+           "nullable": true
+          },
+          "limit": {
+           "type": "integer"
+          },
+          "total": {
+           "type": "integer",
+           "nullable": true
+          },
+          "cursor": {
+           "type": "string",
+           "nullable": true
+          },
+          "data": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+             "device_id": {
+              "type": "string"
+             },
+             "device__name": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__family": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__user_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__user_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__user_email": {
+              "type": "string",
+              "nullable": true
+             },
+             "blueprint_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "blueprint_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "asset_tag": {
+              "type": "string",
+              "nullable": true
+             },
+             "serial_number": {
+              "type": "string",
+              "nullable": true
+             },
+             "model_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "created_at": {
+              "type": "string",
+              "nullable": true,
+              "description": "When Prism first recorded it."
+             },
+             "updated_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_changed_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_collected_at": {
+              "type": "string",
+              "nullable": true,
+              "description": "When the device last reported it."
+             },
+             "bottom_left_hot_corner_modifier": {
+              "type": "string",
+              "nullable": true
+             },
+             "bottom_left_hot_corner_option": {
+              "type": "string",
+              "nullable": true
+             },
+             "bottom_right_hot_corner_modifier": {
+              "type": "string",
+              "nullable": true
+             },
+             "bottom_right_hot_corner_option": {
+              "type": "string",
+              "nullable": true
+             },
+             "count": {
+              "type": "integer",
+              "nullable": true
+             },
+             "screensaver_interval": {
+              "type": "integer",
+              "nullable": true
+             },
+             "screensaver_path": {
+              "type": "string",
+              "nullable": true
+             },
+             "show_with_clock": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "tags": {
+              "type": "string",
+              "nullable": true
+             },
+             "top_left_hot_corner_modifier": {
+              "type": "string",
+              "nullable": true
+             },
+             "top_left_hot_corner_option": {
+              "type": "string",
+              "nullable": true
+             },
+             "top_right_hot_corner_modifier": {
+              "type": "string",
+              "nullable": true
+             },
+             "top_right_hot_corner_option": {
+              "type": "string",
+              "nullable": true
+             },
+             "user_account": {
+              "type": "string",
+              "nullable": true
+             },
+             "uses_random_screensaver": {
+              "type": "boolean",
+              "nullable": true
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/prism/device_information": {
+   "get": {
+    "summary": "Device information, a record for each on each device, at most 300 a request.",
+    "parameters": [
+     {
+      "name": "device_families",
+      "in": "query",
+      "required": false,
+      "description": "Only these device families, separated by commas, such as Mac.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "filter",
+      "in": "query",
+      "required": false,
+      "description": "A JSON object of fields, each with an operator: in, not_in, like and not_like with lists of text, eq with true or false, lt, gt, lte and gte with a time.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "A hard upper limit of 300 a request.",
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 300
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "description": "Empty for the first page, then the cursor of the one before; not with offset.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Device information",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "offset": {
+           "type": "integer",
+           "nullable": true
+          },
+          "limit": {
+           "type": "integer"
+          },
+          "total": {
+           "type": "integer",
+           "nullable": true
+          },
+          "cursor": {
+           "type": "string",
+           "nullable": true
+          },
+          "data": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+             "device_id": {
+              "type": "string"
+             },
+             "device__name": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__family": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__user_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__user_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__user_email": {
+              "type": "string",
+              "nullable": true
+             },
+             "blueprint_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "blueprint_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "asset_tag": {
+              "type": "string",
+              "nullable": true
+             },
+             "serial_number": {
+              "type": "string",
+              "nullable": true
+             },
+             "model_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "created_at": {
+              "type": "string",
+              "nullable": true,
+              "description": "When Prism first recorded it."
+             },
+             "updated_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_changed_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_collected_at": {
+              "type": "string",
+              "nullable": true,
+              "description": "When the device last reported it."
+             },
+             "agent_installed": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "agent_version": {
+              "type": "string",
+              "nullable": true
+             },
+             "alert_status": {
+              "type": "string",
+              "nullable": true
+             },
+             "api_level": {
+              "type": "string",
+              "nullable": true
+             },
+             "apple_silicon": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "available_device_capacity": {
+              "type": "number",
+              "nullable": true
+             },
+             "available_device_capacity_percent": {
+              "type": "integer",
+              "nullable": true
+             },
+             "battery_health": {
+              "type": "string",
+              "nullable": true
+             },
+             "beta_enrollment": {
+              "type": "string",
+              "nullable": true
+             },
+             "bluetooth_mac": {
+              "type": "string",
+              "nullable": true
+             },
+             "cellular_technology": {
+              "type": "string",
+              "nullable": true
+             },
+             "count": {
+              "type": "integer",
+              "nullable": true
+             },
+             "data_roaming": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "device_capacity": {
+              "type": "number",
+              "nullable": true
+             },
+             "display_os_version": {
+              "type": "string",
+              "nullable": true
+             },
+             "ethernet_mac": {
+              "type": "string",
+              "nullable": true
+             },
+             "first_enrollment_date": {
+              "type": "string",
+              "nullable": true
+             },
+             "full_software_version": {
+              "type": "string",
+              "nullable": true
+             },
+             "hardware_uuid": {
+              "type": "string",
+              "nullable": true
+             },
+             "host_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "hotspot": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "ip_address": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_checkin": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_checkin_agent": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_checkin_mdm": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_enrollment_date": {
+              "type": "string",
+              "nullable": true
+             },
+             "local_hostname": {
+              "type": "string",
+              "nullable": true
+             },
+             "lost_mode_status": {
+              "type": "string",
+              "nullable": true
+             },
+             "manufacturer": {
+              "type": "string",
+              "nullable": true
+             },
+             "marketing_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "mdm_enabled": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "memory": {
+              "type": "string",
+              "nullable": true
+             },
+             "model": {
+              "type": "string",
+              "nullable": true
+             },
+             "model_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "network_isolation_status": {
+              "type": "string",
+              "nullable": true
+             },
+             "number_of_processors": {
+              "type": "integer",
+              "nullable": true
+             },
+             "os_build": {
+              "type": "string",
+              "nullable": true
+             },
+             "os_edition": {
+              "type": "string",
+              "nullable": true
+             },
+             "os_version": {
+              "type": "string",
+              "nullable": true
+             },
+             "processor_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "processor_speed": {
+              "type": "string",
+              "nullable": true
+             },
+             "public_ip": {
+              "type": "string",
+              "nullable": true
+             },
+             "security_patch_level": {
+              "type": "string",
+              "nullable": true
+             },
+             "shared_ipad": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "supplemental_build_version": {
+              "type": "string",
+              "nullable": true
+             },
+             "supplemental_os_version_extra": {
+              "type": "string",
+              "nullable": true
+             },
+             "tags": {
+              "type": "string",
+              "nullable": true
+             },
+             "total_number_of_cores": {
+              "type": "integer",
+              "nullable": true
+             },
+             "update_build_revision": {
+              "type": "string",
+              "nullable": true
+             },
+             "wifi_mac": {
+              "type": "string",
+              "nullable": true
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/prism/filevault": {
+   "get": {
+    "summary": "FileVault, a record for each on each device, at most 300 a request.",
+    "parameters": [
+     {
+      "name": "device_families",
+      "in": "query",
+      "required": false,
+      "description": "Only these device families, separated by commas, such as Mac.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "filter",
+      "in": "query",
+      "required": false,
+      "description": "A JSON object of fields, each with an operator: in, not_in, like and not_like with lists of text, eq with true or false, lt, gt, lte and gte with a time.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "A hard upper limit of 300 a request.",
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 300
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "description": "Empty for the first page, then the cursor of the one before; not with offset.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "FileVault",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "offset": {
+           "type": "integer",
+           "nullable": true
+          },
+          "limit": {
+           "type": "integer"
+          },
+          "total": {
+           "type": "integer",
+           "nullable": true
+          },
+          "cursor": {
+           "type": "string",
+           "nullable": true
+          },
+          "data": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+             "device_id": {
+              "type": "string"
+             },
+             "device__name": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__family": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__user_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__user_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__user_email": {
+              "type": "string",
+              "nullable": true
+             },
+             "blueprint_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "blueprint_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "asset_tag": {
+              "type": "string",
+              "nullable": true
+             },
+             "serial_number": {
+              "type": "string",
+              "nullable": true
+             },
+             "model_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "created_at": {
+              "type": "string",
+              "nullable": true,
+              "description": "When Prism first recorded it."
+             },
+             "updated_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_changed_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_collected_at": {
+              "type": "string",
+              "nullable": true,
+              "description": "When the device last reported it."
+             },
+             "count": {
+              "type": "integer",
+              "nullable": true
+             },
+             "key_escrowed": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "key_type": {
+              "type": "string",
+              "nullable": true
+             },
+             "regeneration_needed": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "scheduled_key_rotation": {
+              "type": "string",
+              "nullable": true
+             },
+             "status": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "tags": {
+              "type": "string",
+              "nullable": true
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/prism/installed_profiles": {
+   "get": {
+    "summary": "Installed profiles, a record for each on each device, at most 300 a request.",
+    "parameters": [
+     {
+      "name": "device_families",
+      "in": "query",
+      "required": false,
+      "description": "Only these device families, separated by commas, such as Mac.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "filter",
+      "in": "query",
+      "required": false,
+      "description": "A JSON object of fields, each with an operator: in, not_in, like and not_like with lists of text, eq with true or false, lt, gt, lte and gte with a time.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "A hard upper limit of 300 a request.",
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 300
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "description": "Empty for the first page, then the cursor of the one before; not with offset.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Installed profiles",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "offset": {
+           "type": "integer",
+           "nullable": true
+          },
+          "limit": {
+           "type": "integer"
+          },
+          "total": {
+           "type": "integer",
+           "nullable": true
+          },
+          "cursor": {
+           "type": "string",
+           "nullable": true
+          },
+          "data": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+             "device_id": {
+              "type": "string"
+             },
+             "device__name": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__family": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__user_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__user_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__user_email": {
+              "type": "string",
+              "nullable": true
+             },
+             "blueprint_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "blueprint_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "asset_tag": {
+              "type": "string",
+              "nullable": true
+             },
+             "serial_number": {
+              "type": "string",
+              "nullable": true
+             },
+             "model_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "created_at": {
+              "type": "string",
+              "nullable": true,
+              "description": "When Prism first recorded it."
+             },
+             "updated_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_changed_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_collected_at": {
+              "type": "string",
+              "nullable": true,
+              "description": "When the device last reported it."
+             },
+             "count": {
+              "type": "integer",
+              "nullable": true
+             },
+             "malware_removal_tool_version": {
+              "type": "string",
+              "nullable": true
+             },
+             "tags": {
+              "type": "string",
+              "nullable": true
+             },
+             "encrypted": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "managed": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "organization": {
+              "type": "string",
+              "nullable": true
+             },
+             "payload_identifier": {
+              "type": "string",
+              "nullable": true
+             },
+             "payload_uuid": {
+              "type": "string",
+              "nullable": true
+             },
+             "profile_data": {
+              "type": "array",
+              "nullable": true,
+              "items": {
+               "type": "object"
+              }
+             },
+             "profile_description": {
+              "type": "string",
+              "nullable": true
+             },
+             "profile_display_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "removable": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "removal_passcode": {
+              "type": "boolean",
+              "nullable": true
+             },
+             "signed": {
+              "type": "boolean",
+              "nullable": true
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/prism/kernel_extensions": {
+   "get": {
+    "summary": "Kernel Extensions, a record for each on each device, at most 300 a request.",
+    "parameters": [
+     {
+      "name": "device_families",
+      "in": "query",
+      "required": false,
+      "description": "Only these device families, separated by commas, such as Mac.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "filter",
+      "in": "query",
+      "required": false,
+      "description": "A JSON object of fields, each with an operator: in, not_in, like and not_like with lists of text, eq with true or false, lt, gt, lte and gte with a time.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "A hard upper limit of 300 a request.",
+      "schema": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 300
+      }
+     },
+     {
+      "name": "cursor",
+      "in": "query",
+      "required": false,
+      "description": "Empty for the first page, then the cursor of the one before; not with offset.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Kernel Extensions",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "offset": {
+           "type": "integer",
+           "nullable": true
+          },
+          "limit": {
+           "type": "integer"
+          },
+          "total": {
+           "type": "integer",
+           "nullable": true
+          },
+          "cursor": {
+           "type": "string",
+           "nullable": true
+          },
+          "data": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+             "device_id": {
+              "type": "string"
+             },
+             "device__name": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__family": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__user_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__user_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "device__user_email": {
+              "type": "string",
+              "nullable": true
+             },
+             "blueprint_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "blueprint_name": {
+              "type": "string",
+              "nullable": true
+             },
+             "asset_tag": {
+              "type": "string",
+              "nullable": true
+             },
+             "serial_number": {
+              "type": "string",
+              "nullable": true
+             },
+             "model_id": {
+              "type": "string",
+              "nullable": true
+             },
+             "created_at": {
+              "type": "string",
+              "nullable": true,
+              "description": "When Prism first recorded it."
+             },
+             "updated_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_changed_at": {
+              "type": "string",
+              "nullable": true
+             },
+             "last_collected_at": {
+              "type": "string",
+              "nullable": true,
+              "description": "When the device last reported it."
+             },
+             "count": {
+              "type": "integer",
+              "nullable": true
+             },
+             "malware_removal_tool_version": {
+              "type": "string",
+              "nullable": true
+             },
+             "tags": {
+              "type": "string",
+              "nullable": true
+             },
+             "identifier": {
+              "type": "string",
+              "nullable": true
+             },
+             "linked_against": {
+              "type": "string",
+              "nullable": true
+             },
+             "memory_size": {
+              "type": "integer",
+              "nullable": true
+             },
+             "name": {
+              "type": "string",
+              "nullable": true
+             },
+             "path": {
+              "type": "string",
+              "nullable": true
+             },
+             "references": {
+              "type": "integer",
+              "nullable": true
+             },
+             "version": {
+              "type": "string",
+              "nullable": true
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {
@@ -3255,6 +5092,10 @@
        },
        "email": {
         "type": "string"
+       },
+       "is_archived": {
+        "type": "boolean",
+        "nullable": true
        }
       }
      },
@@ -3318,6 +5159,33 @@
      "lost_mode_status": {
       "type": "string",
       "description": "Lost Mode's status, for iOS and iPadOS; blank for other platforms."
+     },
+     "supplemental_build_version": {
+      "type": "string",
+      "nullable": true
+     },
+     "supplemental_os_version_extra": {
+      "type": "string",
+      "nullable": true
+     },
+     "is_removed": {
+      "type": "boolean",
+      "nullable": true
+     },
+     "agent_version": {
+      "type": "string",
+      "nullable": true
+     },
+     "last_enrollment": {
+      "type": "string",
+      "nullable": true
+     },
+     "tags": {
+      "type": "array",
+      "nullable": true,
+      "items": {
+       "type": "string"
+      }
      }
     }
    },
@@ -3340,6 +5208,58 @@
        },
        "assigned_user": {
         "$ref": "#/components/schemas/AssignedUser"
+       },
+       "device_id": {
+        "type": "string",
+        "nullable": true
+       },
+       "device_name": {
+        "type": "string",
+        "nullable": true
+       },
+       "platform": {
+        "type": "string",
+        "nullable": true
+       },
+       "blueprint_name": {
+        "type": "string",
+        "nullable": true
+       },
+       "blueprint_uuid": {
+        "type": "string",
+        "nullable": true
+       },
+       "asset_tag": {
+        "type": "string",
+        "nullable": true
+       },
+       "model": {
+        "type": "string",
+        "nullable": true
+       },
+       "os_version": {
+        "type": "string",
+        "nullable": true
+       },
+       "supplemental_build_version": {
+        "type": "string",
+        "nullable": true
+       },
+       "supplemental_os_version_extra": {
+        "type": "string",
+        "nullable": true
+       },
+       "system_version": {
+        "type": "string",
+        "nullable": true
+       },
+       "boot_volume": {
+        "type": "string",
+        "nullable": true
+       },
+       "time_since_boot": {
+        "type": "string",
+        "nullable": true
        }
       }
      },
@@ -3357,6 +5277,15 @@
        },
        "last_check_in": {
         "type": "string"
+       },
+       "install_date": {
+        "type": "string",
+        "nullable": true
+       },
+       "mdm_enabled_user": {
+        "type": "array",
+        "nullable": true,
+        "items": {}
        }
       }
      },
@@ -3373,6 +5302,14 @@
        },
        "filevault_prk_escrowed": {
         "type": "boolean"
+       },
+       "filevault_next_rotation": {
+        "type": "string",
+        "nullable": true
+       },
+       "filevault_regen_required": {
+        "type": "boolean",
+        "nullable": true
        }
       }
      },
@@ -3389,6 +5326,10 @@
        },
        "agent_version": {
         "type": "string"
+       },
+       "install_date": {
+        "type": "string",
+        "nullable": true
        }
       }
      },
@@ -3411,6 +5352,11 @@
           }
          }
         }
+       },
+       "system_users": {
+        "type": "array",
+        "nullable": true,
+        "items": {}
        }
       }
      },
@@ -3429,6 +5375,228 @@
         "install_date": {
          "type": "string"
         }
+       }
+      }
+     },
+     "hardware_overview": {
+      "type": "object",
+      "nullable": true,
+      "additionalProperties": false,
+      "properties": {
+       "uuid": {
+        "type": "string",
+        "nullable": true
+       },
+       "serial_number": {
+        "type": "string",
+        "nullable": true
+       },
+       "model_identifier": {
+        "type": "string",
+        "nullable": true
+       }
+      }
+     },
+     "volumes": {
+      "type": "array",
+      "nullable": true,
+      "items": {
+       "type": "object",
+       "nullable": true,
+       "additionalProperties": false,
+       "properties": {
+        "name": {
+         "type": "string",
+         "nullable": true
+        },
+        "format": {
+         "type": "string",
+         "nullable": true
+        },
+        "percent_used": {
+         "type": "string",
+         "nullable": true
+        },
+        "identifier": {
+         "type": "string",
+         "nullable": true
+        },
+        "capacity": {
+         "type": "string",
+         "nullable": true
+        },
+        "available": {
+         "type": "string",
+         "nullable": true
+        },
+        "encrypted": {
+         "type": "string",
+         "nullable": true
+        }
+       }
+      }
+     },
+     "network": {
+      "type": "object",
+      "nullable": true
+     },
+     "recovery_information": {
+      "type": "object",
+      "nullable": true,
+      "additionalProperties": false,
+      "properties": {
+       "recovery_lock_enabled": {
+        "type": "boolean",
+        "nullable": true
+       },
+       "firmware_password_exist": {
+        "type": "boolean",
+        "nullable": true
+       },
+       "firmware_password_pending": {
+        "type": "boolean",
+        "nullable": true
+       },
+       "password_rotation_scheduled": {
+        "type": "string",
+        "nullable": true
+       }
+      }
+     },
+     "apple_business_manager": {
+      "type": "object",
+      "nullable": true,
+      "additionalProperties": false,
+      "properties": {
+       "model": {
+        "type": "string",
+        "nullable": true
+       },
+       "color": {
+        "type": "string",
+        "nullable": true
+       },
+       "description": {
+        "type": "string",
+        "nullable": true
+       },
+       "serial_number": {
+        "type": "string",
+        "nullable": true
+       },
+       "device_family": {
+        "type": "string",
+        "nullable": true
+       },
+       "os": {
+        "type": "string",
+        "nullable": true
+       },
+       "device_assigned_date": {
+        "type": "string",
+        "nullable": true
+       },
+       "device_assigned_by": {
+        "type": "string",
+        "nullable": true
+       }
+      }
+     },
+     "security_information": {
+      "type": "object",
+      "nullable": true,
+      "additionalProperties": false,
+      "properties": {
+       "remote_desktop_enabled": {
+        "type": "boolean",
+        "nullable": true
+       }
+      }
+     },
+     "tags": {
+      "type": "array",
+      "nullable": true,
+      "items": {
+       "type": "string"
+      }
+     },
+     "activation_lock": {
+      "type": "object",
+      "nullable": true,
+      "additionalProperties": false,
+      "properties": {
+       "bypass_code_failed": {
+        "type": "boolean",
+        "nullable": true
+       },
+       "user_activation_lock_enabled": {
+        "type": "boolean",
+        "nullable": true
+       },
+       "device_activation_lock_enabled": {
+        "type": "boolean",
+        "nullable": true
+       },
+       "activation_lock_allowed_while_supervised": {
+        "type": "boolean",
+        "nullable": true
+       },
+       "activation_lock_supported": {
+        "type": "boolean",
+        "nullable": true
+       }
+      }
+     },
+     "automated_device_enrollment": {
+      "type": "object",
+      "nullable": true,
+      "additionalProperties": false,
+      "properties": {
+       "auto_enroll_eligible": {
+        "type": "boolean",
+        "nullable": true
+       },
+       "auto_enrolled": {
+        "type": "boolean",
+        "nullable": true
+       }
+      }
+     },
+     "lost_mode": {
+      "type": "object",
+      "nullable": true,
+      "additionalProperties": false,
+      "properties": {
+       "lost_mode_status": {
+        "type": "string",
+        "nullable": true
+       },
+       "enabled_by": {
+        "type": "string",
+        "nullable": true
+       },
+       "enable_status_at": {
+        "type": "string",
+        "nullable": true
+       },
+       "last_location": {
+        "type": "object",
+        "nullable": true,
+        "additionalProperties": false,
+        "properties": {
+         "latitude": {
+          "type": "string",
+          "nullable": true
+         },
+         "longitude": {
+          "type": "string",
+          "nullable": true
+         }
+        }
+       },
+       "last_location_at": {
+        "type": "string",
+        "nullable": true
        }
       }
      }
@@ -3469,6 +5637,61 @@
      },
      "last_audit_log": {
       "type": "string",
+      "nullable": true
+     },
+     "log": {
+      "type": "string",
+      "nullable": true
+     },
+     "last_audit_run": {
+      "type": "string",
+      "nullable": true
+     },
+     "control_log": {
+      "type": "string",
+      "nullable": true
+     },
+     "control_reported_at": {
+      "type": "string",
+      "nullable": true
+     },
+     "edr_status": {
+      "type": "object",
+      "nullable": true,
+      "additionalProperties": false,
+      "properties": {
+       "status": {
+        "type": "string",
+        "nullable": true
+       },
+       "malware_posture": {
+        "type": "string",
+        "nullable": true
+       },
+       "pup_posture": {
+        "type": "string",
+        "nullable": true
+       },
+       "last_baseline_scan": {
+        "type": "string",
+        "nullable": true
+       },
+       "next_baseline_scan": {
+        "type": "string",
+        "nullable": true
+       },
+       "baseline_scan_runtime": {
+        "type": "string",
+        "nullable": true
+       }
+      }
+     },
+     "item_id": {
+      "type": "string",
+      "nullable": true
+     },
+     "rules_present": {
+      "type": "boolean",
       "nullable": true
      }
     }

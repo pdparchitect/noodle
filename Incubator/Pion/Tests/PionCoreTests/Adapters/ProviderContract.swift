@@ -37,7 +37,7 @@ struct ProviderContract {
         }
     }
 
-    private func resolved(_ node: [String: Any]) -> [String: Any] {
+    func resolved(_ node: [String: Any]) -> [String: Any] {
         (node["$ref"] as? String).flatMap { resolve($0) as? [String: Any] }.map(resolved) ?? node
     }
 
