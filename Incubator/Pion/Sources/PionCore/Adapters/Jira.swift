@@ -30,8 +30,8 @@ public enum Jira {
         only as a change to it, or not at all.
         - Jira gives when an approval completed, not when each approver decided.
         - A ticket's history can be cut short by a migration or an import: a missing step is not proof it was skipped.
-        - status-changes reads up to 5,000 changes and ticket-history 1,000 of one ticket. Each says when it stopped \
-        short.
+        - Unless you ask for everything, status-changes reads up to 5,000 changes and ticket-history 1,000 of one \
+        ticket. Each says when it stopped short.
         """,
         iconName: "atlassian",
         configuration: .connection(.init(endpointTemplate: "https://api.atlassian.com/ex/jira/{cloudId}",
@@ -247,6 +247,7 @@ extension Jira {
     struct Tickets: ServiceOperation {
         struct Input: Decodable, Sendable { let jql: String?, since: String?, until: String?, dateField: String?, limit: Int?, nextPageToken: String? }
         static let name = "tickets"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit, .detection]
         static let summary = "A population of tickets by JQL over a period, such as every change created in the audit period, with each one's type, status, reporter, assignee, when created and resolved and the time to resolve, and the median."
         static let input = JSONSchema.object([
@@ -259,8 +260,7 @@ extension Jira {
         ])
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            let limit = input.limit ?? 100
-            guard (1...500).contains(limit) else { throw ServiceError.input("Ask for between 1 and 500 tickets.") }
+            let limit = try ReadLimit.listed(input.limit, 100, maximum: 500, "Ask for between 1 and 500 tickets.")
             let (jql, period, since, until) = try Jira.jql(input.jql, by: input.dateField, since: input.since, until: input.until)
             let found = try await Jira.search(jql, limit: limit, from: try input.nextPageToken.map { try ServiceInput.query($0, limit: 2_000) }, on: service)
             let tickets = found.issues.map(Ticket.init)
@@ -279,6 +279,7 @@ extension Jira {
     struct StatusChanges: ServiceOperation {
         struct Input: Decodable, Sendable { let jql: String?, since: String?, until: String?, dateField: String?, limit: Int? }
         static let name = "status-changes"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "For a population of tickets by JQL over a period, who moved each one into each status and when, and who it was assigned to; flags a ticket moved into an approved status by its own reporter or assignee."
         static let input = JSONSchema.object([
@@ -290,8 +291,7 @@ extension Jira {
         ])
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            let limit = input.limit ?? 50
-            guard (1...100).contains(limit) else { throw ServiceError.input("Ask for between 1 and 100 tickets.") }
+            let limit = try ReadLimit.listed(input.limit, 50, maximum: 100, "Ask for between 1 and 100 tickets.")
             let (jql, period, _, _) = try Jira.jql(input.jql, by: input.dateField, since: input.since, until: input.until)
             let found = try await Jira.search(jql, limit: limit, from: nil, on: service)
             let tickets = found.issues.map(Ticket.init)
@@ -299,14 +299,17 @@ extension Jira {
             struct Body: Encodable { let issueIdsOrKeys: [String]; let fieldIds: [String]; let maxResults: Int; let nextPageToken: String? }
             struct Log: Decodable { let issueId: String?; let changeHistories: [History]? }
             struct Page: Decodable { let issueChangeLogs: [Log]?; let nextPageToken: String? }
-            var histories: [String: [History]] = [:], token: String?, pages = 0
-            if !tickets.isEmpty {
+            var histories: [String: [History]] = [:], token: String?
+            // Jira takes up to 1,000 tickets at a time.
+            for start in stride(from: 0, to: tickets.count, by: 1_000) {
+                let batch = tickets[start..<min(start + 1_000, tickets.count)].map(\.id)
+                var pages = 0
                 repeat {
                     let page = try await service.post(Jira.api + ["changelog", "bulkfetch"], body: Body(
-                        issueIdsOrKeys: tickets.map(\.id), fieldIds: ["status", "assignee"], maxResults: 1_000, nextPageToken: token), as: Page.self)
+                        issueIdsOrKeys: batch, fieldIds: ["status", "assignee"], maxResults: 1_000, nextPageToken: token), as: Page.self)
                     for log in page.issueChangeLogs ?? [] { histories[log.issueId ?? "", default: []] += log.changeHistories ?? [] }
                     token = page.nextPageToken; pages += 1
-                } while token != nil && pages < 5
+                } while token != nil && pages < ReadLimit.most(5)
             }
             struct Kept: Encodable { let ticket: Ticket; let changes: [Change]; let approvedByOwnReporterOrAssignee: Bool }
             let kept = tickets.map { ticket in
@@ -318,7 +321,7 @@ extension Jira {
                 return Kept(ticket: ticket, changes: changes, approvedByOwnReporterOrAssignee: own)
             }
             var text = "\(AccessCheck.count(tickets.count, "ticket", "tickets")) for \(period), by \(jql)"
-            text += found.next == nil ? "." : "; more match than the limit, so narrow the JQL or the period."
+            text += found.next == nil ? "." : "; more match than the limit, so narrow the JQL or the period, or ask for everything."
             if token != nil { text += " Jira had more changes than Pion reads at once: the most recent changes of some tickets may be missing; read them with ticket-history." }
             let flagged = kept.filter(\.approvedByOwnReporterOrAssignee)
             if !flagged.isEmpty { text += " Moved into an approved status by its own reporter or assignee: \(flagged.map(\.ticket.key).joined(separator: ", "))." }
@@ -336,6 +339,7 @@ extension Jira {
     struct TicketHistory: ServiceOperation {
         struct Input: Decodable, Sendable { let key: String }
         static let name = "ticket-history"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit, .detection]
         static let summary = "One ticket in full: its details and time to resolve, every status and assignee change with who made it and when, the other fields changed, and its Jira Service Management approvals with each approver's decision."
         static let input = JSONSchema.object(["key": .string("The ticket's key, such as CHG-42.")], required: ["key"])
@@ -343,10 +347,10 @@ extension Jira {
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
             let key = try Jira.key(input.key)
             let ticket = Ticket(try await service.get(Jira.api + ["issue", key], query: ["fields": Jira.fields], as: Issue.self))
-            // The whole changelog, oldest first, up to 1,000 entries.
+            // The whole changelog, oldest first, up to 1,000 entries as a rule.
             struct Page: Decodable { let values: [History]?; let isLast: Bool?; let total: Int? }
             var histories: [History] = [], complete = false
-            for _ in 0..<10 {
+            for _ in 0..<ReadLimit.most(10) {
                 let page = try await service.get(Jira.api + ["issue", key, "changelog"], query: ["startAt": String(histories.count), "maxResults": "100"], as: Page.self)
                 let values = page.values ?? []
                 histories += values
@@ -365,7 +369,7 @@ extension Jira {
             if !others.isEmpty {
                 lines.append("Other changes: " + others.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value.count)" }.joined(separator: ", ") + "; each in the structured result.")
             }
-            if !complete { lines.append("The changelog runs past 1,000 entries; only the first 1,000 are read.") }
+            if !complete { lines.append("The changelog runs past 1,000 entries; only the first 1,000 are read: ask for everything to read the rest.") }
             struct Kept: Encodable { let ticket: Ticket; let changes: [Change]; let complete: Bool; let approvals: [Approval]?; let approvalsNote: String? }
             return try ServiceResult(text: lines.joined(separator: "\n"), structured: Kept(
                 ticket: ticket, changes: changes, complete: complete, approvals: approvals.approvals, approvalsNote: approvals.note))

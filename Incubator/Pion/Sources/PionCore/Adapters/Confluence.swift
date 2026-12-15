@@ -222,6 +222,7 @@ extension Confluence {
     struct Spaces: ServiceOperation {
         struct Input: Decodable, Sendable { let keys: [String]?; let limit: Int? }
         static let name = "spaces"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "The current spaces the account sees, or those with the given keys, each with its key, name, type, owner and when it was made."
         static let input = JSONSchema.object([
@@ -230,8 +231,7 @@ extension Confluence {
         ])
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            let limit = input.limit ?? 100
-            guard (1...500).contains(limit) else { throw ServiceError.input("Ask for between 1 and 500 spaces.") }
+            let limit = try ReadLimit.listed(input.limit, 100, maximum: 500, "Ask for between 1 and 500 spaces.")
             let keys = try input.keys.map { try ServiceInput.list($0, limit: 50) { key in
                 let key = key.trimmingCharacters(in: .whitespaces)
                 guard !key.isEmpty, key.count <= 255, key.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "~:-_".contains($0)) }) else {
@@ -262,6 +262,7 @@ extension Confluence {
             let space: String?, label: String?, title: String?, text: String?, reviewDays: Int?, overdueOnly: Bool?, limit: Int?
         }
         static let name = "find-pages"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "Search pages by space, label, title or text, oldest change first, with each one's ID, space and when it last changed, marking those not changed within the review period."
         static let input = JSONSchema.object([
@@ -275,8 +276,7 @@ extension Confluence {
         ])
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            let limit = input.limit ?? 50, reviewDays = input.reviewDays ?? 365
-            guard (1...200).contains(limit) else { throw ServiceError.input("Ask for between 1 and 200 pages.") }
+            let limit = try ReadLimit.listed(input.limit, 50, maximum: 200, "Ask for between 1 and 200 pages."), reviewDays = input.reviewDays ?? 365
             guard (1...3650).contains(reviewDays) else { throw ServiceError.input("Give a review period between 1 and 3650 days.") }
             let filters = [("space", "space =", input.space), ("label", "label =", input.label), ("title", "title ~", input.title), ("text", "text ~", input.text)]
             var clauses = ["type = page"]
@@ -311,6 +311,7 @@ extension Confluence {
     struct Page: ServiceOperation {
         struct Input: Decodable, Sendable { let id: String; let maxCharacters: Int? }
         static let name = "page"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "One page: its owner, author, current version with its author, date and message, labels, restrictions and link, and its text."
         static let input = JSONSchema.object([
@@ -319,8 +320,8 @@ extension Confluence {
         ], required: ["id"])
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            let id = try Confluence.pageID(input.id), most = input.maxCharacters ?? 20_000
-            guard (0...100_000).contains(most) else { throw ServiceError.input("Ask for between 0 and 100000 characters of text.") }
+            let id = try Confluence.pageID(input.id), most = input.maxCharacters ?? ReadLimit.most(20_000)
+            guard (0...ReadLimit.most(100_000)).contains(most) else { throw ServiceError.input("Ask for between 0 and 100000 characters of text.") }
             struct Version: Codable { let number: Int?; let createdAt: String?; let authorId: String?; let message: String?; let minorEdit: Bool? }
             struct Representation: Decodable { let value: String? }
             struct Body: Decodable { let storage: Representation? }
@@ -377,6 +378,7 @@ extension Confluence {
     struct PageVersions: ServiceOperation {
         struct Input: Decodable, Sendable { let id: String; let limit: Int? }
         static let name = "page-versions"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "A page's versions, newest first, each with its number, date, author, message and whether it was a minor edit, and how many fell in the last year."
         static let input = JSONSchema.object([
@@ -385,8 +387,7 @@ extension Confluence {
         ], required: ["id"])
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            let id = try Confluence.pageID(input.id), limit = input.limit ?? 100
-            guard (1...500).contains(limit) else { throw ServiceError.input("Ask for between 1 and 500 versions.") }
+            let id = try Confluence.pageID(input.id), limit = try ReadLimit.listed(input.limit, 100, maximum: 500, "Ask for between 1 and 500 versions.")
             struct Version: Codable { let number: Int?; let createdAt: String?; let authorId: String?; let message: String?; let minorEdit: Bool? }
             let (versions, more, _): ([Version], Bool, Int?) = try await Confluence.read(Confluence.pagesNeed, missing: Confluence.missing(id)) {
                 try await Confluence.list(["api", "v2", "pages", id, "versions"], query: ["sort": "-modified-date"], limit: limit, size: 250, on: service)

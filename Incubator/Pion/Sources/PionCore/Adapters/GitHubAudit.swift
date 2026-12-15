@@ -47,7 +47,8 @@ extension GitHub {
         repository their owner can.
         - Which OAuth apps the organisation allows, and the webhooks they made, cannot be read: ask the champion \
         to check them in the organisation's settings on GitHub.
-        - security-alerts lists open alerts only, code scanning's on default branches, and the newest 1,000 of each kind.
+        - security-alerts lists open alerts only, code scanning's on default branches, and the newest 1,000 of each kind \
+        unless you ask for everything.
         """,
         iconName: "github",
         configuration: .connection(.init(endpointTemplate: "https://\(host)", fields: fields, oauth: oauth,
@@ -113,6 +114,7 @@ extension GitHub {
     struct Repositories: ServiceOperation {
         struct Input: Decodable, Sendable {}
         static let name = "repositories"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "The organisation's repositories, most recently pushed first: each one's visibility, default branch, language, when it was last pushed and whether it is archived, with the address to clone it. It reads up to 1,000 and says when it stopped."
         static let input = JSONSchema.object([:])
@@ -159,6 +161,7 @@ extension GitHub {
     struct WorkflowRuns: ServiceOperation {
         struct Input: Decodable, Sendable { let repository: String?, status: String?, branch: String?, limit: Int?, repos: Int? }
         static let name = "workflow-runs"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "One repository's GitHub Actions workflow runs, newest first, each with its workflow, branch, commit, event, who started it and how it ended; or, without a repository, the latest run on the default branch of each of the most recently pushed repositories, failures first."
         static let statuses = ["completed", "action_required", "cancelled", "failure", "neutral", "skipped", "stale", "success", "timed_out",
@@ -182,18 +185,18 @@ extension GitHub {
             }
             struct Runs: Decodable { let workflow_runs: [ActionsRun]? }
             if let repository = input.repository {
-                let limit = input.limit ?? 20
-                guard (1...100).contains(limit) else { throw ServiceError.input("Ask for between 1 and 100 runs.") }
+                let limit = try ReadLimit.listed(input.limit, 20, maximum: 100, "Ask for between 1 and 100 runs.")
                 let path = try GitHub.repoPath(repository, service, "actions", "runs")
-                let runs = try await GitHub.read(GitHub.runsReadNeed) {
-                    try await GitHub.get(service, path, query: ["status": status, "branch": branch, "per_page": String(limit)], as: Runs.self)
-                }.workflow_runs ?? []
-                let text = runs.isEmpty ? "No workflow runs match." : runs.map { "\($0.created_at ?? "?") \($0.title): \($0.outcome)" }.joined(separator: "\n")
-                return try ServiceResult(text: text, structured: ["runs": runs])
+                let found: Listing<ActionsRun> = try await GitHub.read(GitHub.runsReadNeed) {
+                    try await GitHub.list(service, path, query: ["status": status, "branch": branch], key: "workflow_runs", size: min(100, limit), pages: (limit + 99) / 100)
+                }
+                var text = found.items.isEmpty ? "No workflow runs match." : found.items.map { "\($0.created_at ?? "?") \($0.title): \($0.outcome)" }.joined(separator: "\n")
+                if found.more { text += "\nMore runs match than the \(found.items.count) read: narrow by status or branch, or ask for everything." }
+                struct Kept: Encodable { let runs: [ActionsRun]; let complete: Bool }
+                return try ServiceResult(text: text, structured: Kept(runs: found.items, complete: !found.more))
             }
-            let cap = input.repos ?? 20
-            guard (1...100).contains(cap) else { throw ServiceError.input("Read between 1 and 100 repositories.") }
-            let repos = try await GitHub.repositories(service, pages: 2)
+            let cap = try ReadLimit.listed(input.repos, 20, maximum: 100, "Read between 1 and 100 repositories.")
+            let repos = try await GitHub.repositories(service, pages: ReadLimit.most(2))
             let live = repos.items.filter { $0.archived != true && $0.default_branch != nil }
             let checked = Array(live.prefix(cap))
             let answers = await GitHub.each(checked) { repo -> ActionsRun? in

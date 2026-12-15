@@ -193,6 +193,7 @@ extension Cloudflare {
     struct ZoneSettings: ServiceOperation {
         struct Input: Decodable, Sendable { let zone: String?, limit: Int? }
         static let name = "zone-settings"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "Each zone's security settings at the edge, weak ones first: SSL/TLS mode, minimum TLS version, Always Use HTTPS, Automatic HTTPS Rewrites, HSTS, TLS 1.3, DNSSEC, Opportunistic Encryption, Security Level, Browser Integrity Check and the WAF managed rulesets deployed at the zone, led by zones served over Flexible or Off SSL, allowing TLS below 1.2, not enforcing HTTPS or without DNSSEC; one zone, or every zone the sign-in sees. Says what it could not read and which scope that needs."
         static let input = JSONSchema.object([
@@ -206,7 +207,7 @@ extension Cloudflare {
             let domain = try input.zone.map(ServiceInput.domain)
             if let domain { query["name"] = domain }
             let listing = try await Cloudflare.read(Cloudflare.zonesNeed) {
-                try await Cloudflare.list(service, ["zones"], query: query, as: Item.self, size: 50, pages: domain == nil ? 3 : 2, limit: limit, partial: domain == nil)
+                try await Cloudflare.list(service, ["zones"], query: query, as: Item.self, size: 50, pages: domain == nil ? ReadLimit.most(3) : 2, limit: limit, partial: domain == nil)
             }
             var zones = listing.value
             if let domain {
@@ -263,7 +264,7 @@ extension Cloudflare {
                 lines.append("Edge settings reach only the hostnames Cloudflare proxies; a DNS-only record reaches its origin directly.")
             }
             let cut = listing.value.count > read.count || (listing.more && listing.stopped == nil)
-            if cut { lines.append("More zones match than the \(read.count) read\(listing.total.map { " (Cloudflare says \($0))" } ?? ""): give a zone, or raise limit.") }
+            if cut { lines.append("More zones match than the \(read.count) read\(listing.total.map { " (Cloudflare says \($0))" } ?? ""): give a zone, raise limit or ask for everything.") }
             else if !listing.complete { lines.append(Cloudflare.stopped(listing, "zones").trimmingCharacters(in: .whitespacesAndNewlines)) }
             struct Kept: Encodable { let zones: [ZoneAudit]; let weakZones: Int; let total: Int?; let complete: Bool }
             return try ServiceResult(text: lines.joined(separator: "\n"),
@@ -490,6 +491,7 @@ extension Cloudflare {
     struct DNSExposure: ServiceOperation {
         struct Input: Decodable, Sendable { let zone: String, lookups: Int? }
         static let name = "dns-exposure"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "A zone's DNS records that point outside it, grouped by the provider their target shows (such as Heroku, GitHub Pages, S3, Azure, Netlify, Vercel, Shopify or Zendesk), for the owner to confirm each is still in use; led by CNAMEs whose target doesn't resolve, marked possible takeover where the provider is one where others have claimed such names, CNAMEs to names in the zone no record answers, and private addresses published in public DNS. Looks the targets up through Cloudflare's DNS-over-HTTPS resolver, which already holds the zone's records, at most lookups of them, and says which it left out. It never visits a target, and never says a record can be taken over."
         static let input = JSONSchema.object([
@@ -500,11 +502,11 @@ extension Cloudflare {
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
             let domain = try ServiceInput.domain(input.zone)
-            let most = input.lookups ?? 40
-            guard (0...100).contains(most) else { throw ServiceError.input("Ask for between 0 and 100 lookups.") }
+            let most = input.lookups ?? ReadLimit.most(40)
+            guard (0...ReadLimit.most(100)).contains(most) else { throw ServiceError.input("Ask for between 0 and 100 lookups.") }
             let id = try await Cloudflare.zone(domain, on: service)
             let listing = try await Cloudflare.read(Cloudflare.dnsNeed) {
-                try await Cloudflare.list(service, ["zones", id, "dns_records"], query: [:], as: Item.self, size: 500, pages: 10)
+                try await Cloudflare.list(service, ["zones", id, "dns_records"], query: [:], as: Item.self, size: 500, pages: ReadLimit.most(10))
             }
             func bare(_ name: String) -> String {
                 var name = name.trimmingCharacters(in: .whitespaces).lowercased()

@@ -23,8 +23,8 @@ public enum Jamf {
 
         ## Caveats
 
-        - computers and mobile-devices read at most 2,000 devices each and say so: counts of a larger fleet cover only \
-        those.
+        - computers and mobile-devices read 2,000 devices each unless you ask for everything, and say so: until then, \
+        counts of a larger fleet cover only those.
         - Everything is as of each device's last inventory, which can be weeks old: check it before calling a device \
         compliant or not.
         - minimumVersion judges iPhones and iPads only among mobile devices. Apple TV, Apple Watch and Vision Pro are \
@@ -81,7 +81,7 @@ public enum Jamf {
     /// Devices asked for in each page: Jamf Pro's default.
     static let pageSize = 100
     /// The most pages one population reads, 2,000 devices; a larger fleet is counted from the first 2,000 and says so.
-    static let maximumPages = 20
+    static var maximumPages: Int { ReadLimit.most(20) }
     /// The values `show` takes, each a kind of issue but all and attention.
     static let shown = ["attention", "all", "unencrypted", "stale", "outdated", "unmanaged"]
 
@@ -313,6 +313,7 @@ extension Jamf {
     struct Computers: ServiceOperation {
         struct Input: Decodable, Sendable { let show: String?, staleDays: Int?, minimumVersion: String?, limit: Int? }
         static let name = "computers"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "Every Mac Jamf Pro manages, counted by managed state, FileVault, last contact and macOS version, with System Integrity Protection, Gatekeeper, firewall and automatic login turned off, and those needing attention listed first, each with its serial number and owner."
         static let input = JSONSchema.object([
@@ -440,6 +441,7 @@ extension Jamf {
     struct MobileDevices: ServiceOperation {
         struct Input: Decodable, Sendable { let show: String?, staleDays: Int?, minimumVersion: String?, limit: Int? }
         static let name = "mobile-devices"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "Every iPhone, iPad and other mobile device Jamf Pro manages, counted by managed state, data protection, last contact and OS version, with missing or non-compliant passcodes and jailbreaks, and those needing attention listed first, each with its serial number and owner."
         static let input = JSONSchema.object([

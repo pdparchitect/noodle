@@ -13,7 +13,8 @@ extension Okta {
     /// The most System Log pages one check of the watch reads, and one call of security-events. The watch asks only for
     /// the watched event types, a thousand to a page, and the System Log has its own low rate limit, so both leave most
     /// of it for investigations.
-    static let watchPages = 5, eventsPages = 10, logPage = 1_000
+    static let watchPages = 5, logPage = 1_000
+    static var eventsPages: Int { ReadLimit.most(10) }
 
     // MARK: Watched events
 
@@ -151,6 +152,7 @@ extension Okta {
     struct SecurityEvents: ServiceOperation {
         struct Input: Decodable, Sendable { let since: String?, until: String? }
         static let name = "security-events"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "What the alert watch wakes for, for a window, newest first and each kind in turn: admin roles granted to users or groups, API tokens created, sign-in factors changed or reset by someone other than their user, policies and policy rules turned off or changed, admins impersonating users, identity providers and apps added, network zones changed, threats ThreatInsight detected, suspicious activity users reported and org rate limits hit; saying what it searched, whether it read everything and why not, and what it does not watch."
         static let input = JSONSchema.object([

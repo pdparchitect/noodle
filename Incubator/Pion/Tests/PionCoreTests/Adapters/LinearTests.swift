@@ -351,7 +351,7 @@ final class LinearTests: XCTestCase {
         "children":{"nodes":[{"identifier":"ENG-413","title":"Update the service's secret","completedAt":"2026-10-05T15:00:00.000Z","state":{"name":"Done","type":"completed"},"assignee":\(ben)}]},\
         "attachments":{"nodes":[{"title":"Rotate payments DB password #881","url":"https://github.com/kestrel/payments/pull/881","sourceType":"github","createdAt":"2026-10-03T09:00:00.000Z","creator":null}]},\
         "comments":{"nodes":[{"createdAt":"2026-10-04T10:58:00.000Z","body":"\(long)","user":\(ada)},{"createdAt":"2026-10-03T08:05:00.000Z","body":"Approved.","user":\(ben)}]},\
-        "history":{"nodes":[\(history)],"pageInfo":{"hasNextPage":true}}}}
+        "history":{"nodes":[\(history)],"pageInfo":{"hasNextPage":true,"endCursor":"h-4"}}}}
         """
         service.answers[path] = (200, try schema.answer(Linear.IssueHistory.query, data))
         let result = try await callTool(Linear.adapter, "issue-history", #"{"issue":"ENG-412","limit":4}"#, on: service, in: linear)
@@ -367,17 +367,18 @@ final class LinearTests: XCTestCase {
         """), result.text)
         XCTAssertTrue(result.text.contains("ENG-413 [Done] Update the service's secret"), result.text)
         XCTAssertTrue(result.text.contains("github: Rotate payments DB password #881 https://github.com/kestrel/payments/pull/881"), result.text)
-        XCTAssertTrue(result.text.contains("Older history is left out: ask for a larger limit, up to 250."), result.text)
+        XCTAssertTrue(result.text.contains("Older history is left out: ask for a larger limit, up to 250, or for everything."), result.text)
         XCTAssertTrue(result.text.contains("Comments, oldest first:\n2026-10-03 08:05 Ben Ode: Approved.\n2026-10-04 10:58 Ada Hart: Reviewed the rollout plan."), result.text)
         let kept = try XCTUnwrap(((result.structured?["issue"] as? [String: Any])?["comments"] as? [String: Any])?["nodes"] as? [[String: Any]])
         XCTAssertEqual((kept.last?["body"] as? String)?.count, 501)
         // The oldest comments, where approvals are, and archived sub-issues too.
         let query = try XCTUnwrap(body(service.requests.first)["query"] as? String)
-        XCTAssertTrue(query.contains("comments(last: 20)"), query)
-        XCTAssertTrue(query.contains("children(first: 50, includeArchived: true)"), query)
+        XCTAssertTrue(query.contains("comments(last: $related)"), query)
+        XCTAssertTrue(query.contains("children(first: $subIssues, includeArchived: true)"), query)
         let sent = try variables(service.requests.first)
         XCTAssertEqual(sent["id"] as? String, "ENG-412")
         XCTAssertEqual(sent["first"] as? Int, 4)
+        XCTAssertEqual([sent["subIssues"] as? Int, sent["related"] as? Int], [50, 20])
         checkRequests(service)
     }
 

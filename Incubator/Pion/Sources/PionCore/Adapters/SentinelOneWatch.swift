@@ -12,7 +12,8 @@ extension SentinelOne {
     // MARK: Limits
 
     /// The most pages of each feed one check of the watch reads, and one call of security-events.
-    static let watchPages = 4, eventsPages = 10
+    static let watchPages = 4
+    static var eventsPages: Int { ReadLimit.most(10) }
     /// How many each page asks for.
     static let watchPage = 500
     /// The most disconnected agents the watch reads; a console with more is told it was cut short.
@@ -187,6 +188,7 @@ extension SentinelOne {
     struct SecurityEvents: ServiceOperation {
         struct Input: Decodable, Sendable { let since: String?, until: String? }
         static let name = "security-events"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "What the alert watch wakes for, for a window, newest first and each kind in turn: unresolved threats of malicious or suspicious confidence, and network disconnects and threat mitigations a person issued; and the agents disconnected from the network or with a disconnect pending now, with when the watch first saw each; saying, for each feed, what it searched, what is off, what it could not read and why, and what it does not watch."
         static let input = JSONSchema.object([

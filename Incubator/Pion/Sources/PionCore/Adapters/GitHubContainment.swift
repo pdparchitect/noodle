@@ -1035,6 +1035,7 @@ extension GitHub {
     struct UndoRecords: ServiceOperation {
         struct Input: Decodable, Sendable { let record: String? }
         static let name = "undo-records"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.containment]
         static let summary = "Pion's records of what GitHub Containment did through this connection, newest first, each with what it recorded and the operation that undoes it, or one by its ID. It changes nothing."
         static let input = JSONSchema.object(["record": .string("One record's ID. All when left out.")])
@@ -1053,7 +1054,7 @@ extension GitHub {
                     + (kept.isEmpty ? "" : ". Recorded: \(kept)")
                     + (record.grants.isEmpty ? "" : ". Repositories: \(GitHub.grantsLine(record.grants))")
             }
-            return try ServiceResult(text: lines.joined(separator: "\n"), structured: ["records": Array(records.prefix(200))])
+            return try ServiceResult(text: lines.joined(separator: "\n"), structured: ["records": Array(records.prefix(ReadLimit.most(200)))])
         }
     }
 

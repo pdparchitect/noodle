@@ -120,6 +120,7 @@ extension Grafana {
     struct Dashboards: ServiceOperation {
         struct Input: Decodable, Sendable { let query: String?, tag: String?, limit: Int? }
         static let name = "dashboards"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "Find dashboards by title or tag, with each one's UID, folder and tags."
         static let input = JSONSchema.object([
@@ -129,19 +130,23 @@ extension Grafana {
         ])
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            let limit = input.limit ?? 30
-            guard (1...100).contains(limit) else { throw ServiceError.input("Ask for between 1 and 100 dashboards.") }
+            let limit = try ReadLimit.listed(input.limit, 30, maximum: 100, "Ask for between 1 and 100 dashboards.")
             struct Item: Codable { let uid: String?; let title: String?; let folderTitle: String?; let tags: [String]? }
-            let items = try await service.get(["search"], query: [
-                "type": "dash-db", "limit": String(limit), "query": try input.query.map { try ServiceInput.query($0, limit: 200) },
-                "tag": try input.tag.map { try ServiceInput.query($0, limit: 100) },
-            ], as: [Item].self)
+            let words = try input.query.map { try ServiceInput.query($0, limit: 200) }, tag = try input.tag.map { try ServiceInput.query($0, limit: 100) }
+            // Grafana gives up to 5,000 in a page, and counts pages from 1.
+            let size = min(5_000, limit)
+            let items = try await ReadLimit.pages(limit, size: size) { _, skipped in
+                try await service.get(["search"], query: ["type": "dash-db", "limit": String(size), "page": skipped > 0 ? String(skipped / size + 1) : nil,
+                                                          "query": words, "tag": tag], as: [Item].self)
+            }
             let text = items.isEmpty ? "No dashboards match." : items.map { item in
                 "\(item.title ?? "Untitled") (\(item.uid ?? "?"))\(item.folderTitle.map { " in \($0)" } ?? "")"
                     + ((item.tags ?? []).isEmpty ? "" : " [\((item.tags ?? []).joined(separator: ", "))]")
             }.joined(separator: "\n")
-            struct Kept: Encodable { let dashboards: [Item] }
-            return try ServiceResult(text: text, structured: Kept(dashboards: items))
+            struct Kept: Encodable { let dashboards: [Item]; let complete: Bool }
+            let more = items.count == limit
+            return try ServiceResult(text: text, structured: Kept(dashboards: items, complete: !more))
+                .adding(more ? "\nMore than these \(limit) may match: narrow by query or tag, or ask for everything." : "")
         }
     }
 
@@ -217,6 +222,7 @@ extension Grafana {
     struct Query: ServiceOperation {
         struct Input: Decodable, Sendable { let datasource: String, query: String, from: String?, to: String? }
         static let name = "query"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "Run one query over a data source and time range and return its results as rows. Read-only: SQL, InfluxQL and Flux that could change anything are refused, as are data sources of a kind Pion cannot check."
         static let input = JSONSchema.object([
@@ -277,8 +283,11 @@ extension Grafana {
     struct Annotations: ServiceOperation {
         struct Input: Decodable, Sendable { let from: String?, to: String?, tags: [String]?, limit: Int? }
         static let name = "annotations"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "Annotations over a time range, such as deploys and incidents marked on dashboards, newest first."
+        /// The most asked of Grafana at once: it has no pages of annotations.
+        static let most = 100_000
         static let input = JSONSchema.object([
             "from": .string("The start: now-1h, now-7d or ISO 8601. The last day when left out."),
             "to": .string("The end, in the same forms. Now when left out."),
@@ -287,8 +296,7 @@ extension Grafana {
         ])
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            let limit = input.limit ?? 50
-            guard (1...200).contains(limit) else { throw ServiceError.input("Ask for between 1 and 200 annotations.") }
+            let limit = try ReadLimit.listed(input.limit, 50, maximum: 200, "Ask for between 1 and 200 annotations.")
             func epoch(_ value: String?, _ fallback: String) throws -> String {
                 let value = try Grafana.time(value, default: fallback)
                 guard value.hasPrefix("now") else { return value }
@@ -302,7 +310,7 @@ extension Grafana {
                 } else if !rest.isEmpty { throw ServiceError.input("Give annotation times as now-6h, now-7d or ISO 8601.") }
                 return String(Int64((Date().timeIntervalSince1970 + offset) * 1000))
             }
-            var query: [String: String?] = ["from": try epoch(input.from, "now-1d"), "to": try epoch(input.to, "now"), "limit": String(limit)]
+            var query: [String: String?] = ["from": try epoch(input.from, "now-1d"), "to": try epoch(input.to, "now"), "limit": String(min(Self.most, limit))]
             if let tags = input.tags, !tags.isEmpty {
                 query["tags"] = try ServiceInput.list(tags, limit: 10) { try ServiceInput.query($0, limit: 100) }.joined(separator: ",")
                 query["matchAny"] = "false"
@@ -318,8 +326,10 @@ extension Grafana {
             let text = kept.isEmpty ? "No annotations in that time." : kept.map { item in
                 "\(item.time ?? "?"): \(item.text ?? "")" + (item.tags.isEmpty ? "" : " [\(item.tags.joined(separator: ", "))]")
             }.joined(separator: "\n")
-            struct List: Encodable { let annotations: [Kept] }
-            return try ServiceResult(text: text, structured: List(annotations: kept))
+            struct List: Encodable { let annotations: [Kept]; let complete: Bool }
+            let more = items.count >= min(Self.most, limit)
+            return try ServiceResult(text: text, structured: List(annotations: kept, complete: !more))
+                .adding(more ? "\nMore than these \(items.count) may match: narrow the time range or the tags\(ReadLimit.lifted ? "" : ", or ask for everything")." : "")
         }
     }
 

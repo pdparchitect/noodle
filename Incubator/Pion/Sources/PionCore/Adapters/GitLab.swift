@@ -252,8 +252,7 @@ public enum GitLab {
 
     /// The group's own projects, its subgroups' included, without archived ones or those shared into it.
     static func projects(_ service: ServiceClient, search: String?, limit: Int?) async throws -> Listing<Project> {
-        let limit = limit ?? 50
-        guard (1...100).contains(limit) else { throw ServiceError.input("Ask for between 1 and 100 projects.") }
+        let limit = try ReadLimit.listed(limit, 50, maximum: 100, "Ask for between 1 and 100 projects.")
         let query: [String: String?] = ["include_subgroups": "true", "archived": "false", "with_shared": "false", "order_by": "path", "sort": "asc",
                                         "search": try search.map { try ServiceInput.query($0, limit: 100) }]
         let path = try groupPath(service, "projects")
@@ -261,7 +260,7 @@ public enum GitLab {
     }
 
     static func projectsNote(_ listing: Listing<Project>) -> String {
-        listing.more ? "\nStopped at \(listing.items.count) projects; the group has more: narrow with search or raise limit." : ""
+        listing.more ? "\nStopped at \(listing.items.count) projects; the group has more: narrow with search, raise limit or ask for everything." : ""
     }
 }
 
@@ -351,6 +350,7 @@ extension GitLab {
     struct Members: ServiceOperation {
         struct Input: Decodable, Sendable { let minimumRole: String?; let limit: Int? }
         static let name = "members"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let roleNames = ["guest", "planner", "reporter", "security-manager", "developer", "maintainer", "owner"]
         static let summary = "Everyone with access to the group, inherited and invited members included, with their role, account state, when they were added and by whom, and when their access expires; counts by role, and who has no two-factor authentication, which GitLab shows only to a token with the Owner role."
@@ -365,8 +365,7 @@ extension GitLab {
         }
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            let limit = input.limit ?? 500
-            guard (1...2_000).contains(limit) else { throw ServiceError.input("Ask for between 1 and 2000 members.") }
+            let limit = try ReadLimit.listed(input.limit, 500, maximum: 2_000, "Ask for between 1 and 2000 members.")
             let levels = ["guest": 10, "planner": 15, "reporter": 20, "security-manager": 25, "developer": 30, "maintainer": 40, "owner": 50]
             let minimum = try input.minimumRole.map { levels[try ServiceInput.oneOf($0, Self.roleNames, "minimumRole")]! } ?? 0
             let path = try GitLab.groupPath(service, "members", "all")
@@ -399,7 +398,7 @@ extension GitLab {
             if !inactive.isEmpty { lines.append("⚠ Members whose account is not active (\(inactive.count)): " + inactive.map { "\($0.username ?? "?") (\($0.state ?? "?"))" }.joined(separator: ", ")) }
             lines += kept.prefix(60).map(line)
             if kept.count > 60 { lines.append("… \(kept.count - 60) more in the structured result.") }
-            if listing.more { lines.append("Stopped after \(all.count) members; the group has more: raise limit.") }
+            if listing.more { lines.append("Stopped after \(all.count) members; the group has more: raise limit or ask for everything.") }
             struct Result: Encodable { let group: String; let members: [Kept]; let more: Bool }
             return try ServiceResult(text: lines.joined(separator: "\n"), structured: Result(group: group, members: kept, more: listing.more))
         }
@@ -437,6 +436,7 @@ extension GitLab {
     struct BranchProtection: ServiceOperation {
         struct Input: Decodable, Sendable { let search: String?; let limit: Int? }
         static let name = "branch-protection"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "Each of the group's projects with its default branch and protected branches: who may push and merge, whether force push is allowed and code owners must approve, and whether pipelines must succeed. It flags default branches left unprotected, open to direct pushes or to force pushes."
         static let input = JSONSchema.object(GitLab.projectsInput)
@@ -453,7 +453,7 @@ extension GitLab {
                 let branches: [Branch]
                 do {
                     branches = try await GitLab.read(GitLab.branchesNeed) {
-                        try await GitLab.list(service, ["projects", String(project.id), "protected_branches"], limit: 100, as: Branch.self).items
+                        try await GitLab.list(service, ["projects", String(project.id), "protected_branches"], limit: ReadLimit.most(100), as: Branch.self).items
                     }
                 } catch ServiceError.input(let said) {
                     reports.append(Report(project: project.title, id: project.id, defaultBranch: project.default_branch, defaultProtected: nil, protectedBranches: [],
@@ -497,6 +497,7 @@ extension GitLab {
     struct ApprovalRules: ServiceOperation {
         struct Input: Decodable, Sendable { let search: String?; let limit: Int? }
         static let name = "approval-rules"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "Each of the group's projects' merge request approval rules, with how many approvals each needs from whom and for which branches, and its approval settings: whether authors and committers may approve, whether approvals reset on new commits and whether rules may be changed per merge request. Needs GitLab Premium or Ultimate."
         static let input = JSONSchema.object(GitLab.projectsInput)
@@ -521,7 +522,7 @@ extension GitLab {
                 let settings: Settings, rules: [Rule]
                 do {
                     settings = try await GitLab.read(GitLab.rulesNeed) { try await service.get(["projects", id, "approvals"], as: Settings.self) }
-                    rules = try await GitLab.read(GitLab.rulesNeed) { try await GitLab.list(service, ["projects", id, "approval_rules"], limit: 100, as: Rule.self).items }
+                    rules = try await GitLab.read(GitLab.rulesNeed) { try await GitLab.list(service, ["projects", id, "approval_rules"], limit: ReadLimit.most(100), as: Rule.self).items }
                 } catch ServiceError.input(let said) {
                     reports.append(Report(project: project.title, id: project.id, rules: [], settings: nil, flags: [], failure: said))
                     lines.append("✗ \(project.title): \(said)")
@@ -562,6 +563,7 @@ extension GitLab {
     struct MergedChanges: ServiceOperation {
         struct Input: Decodable, Sendable { let since: String?; let until: String?; let targetBranch: String?; let limit: Int? }
         static let name = "merged-changes"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "The merge requests merged in the group's projects over a period, oldest first, each with its author, who merged it and who approved it; it flags those merged with no approval, approved only by their author, or merged by their author. A population and sample for change management."
         static let input = JSONSchema.object(GitLab.periodInput.merging([
@@ -578,8 +580,7 @@ extension GitLab {
         struct Approvals: Decodable, Sendable { let approved_by: [Approval]? }
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            let limit = input.limit ?? 100
-            guard (1...300).contains(limit) else { throw ServiceError.input("Ask for between 1 and 300 merge requests.") }
+            let limit = try ReadLimit.listed(input.limit, 100, maximum: 300, "Ask for between 1 and 300 merge requests.")
             let period = try GitLab.period(input.since, input.until, days: 90)
             let branch = try input.targetBranch.map { try ServiceInput.quoted($0, "the target branch") }
             let query: [String: String?] = ["state": "merged", "scope": "all", "merged_after": period.after, "merged_before": period.before,
@@ -624,7 +625,7 @@ extension GitLab {
             }
             if flagged.count > 50 { lines.append("… \(flagged.count - 50) more flagged in the structured result.") }
             if flagged.isEmpty, !kept.isEmpty, unread == 0 { lines.append("· Every one was approved by someone other than its author.") }
-            if listing.more { lines.append("Stopped at \(kept.count); more were merged in the period: narrow it or raise limit.") }
+            if listing.more { lines.append("Stopped at \(kept.count); more were merged in the period: narrow it, raise limit or ask for everything.") }
             struct Result: Encodable { let period: String; let mergeRequests: [Kept]; let more: Bool }
             return try ServiceResult(text: lines.joined(separator: "\n"), structured: Result(period: period.said, mergeRequests: kept, more: listing.more))
         }
@@ -633,6 +634,7 @@ extension GitLab {
     struct AuditEvents: ServiceOperation {
         struct Input: Decodable, Sendable { let since: String?; let until: String?; let event: String?; let limit: Int? }
         static let name = "audit-events"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit, .detection]
         static let summary = "The group's audit events over a period, newest first: who changed what and when, such as members added or removed, roles changed, protected branches or approval rules changed, and access tokens made. Needs GitLab Premium or Ultimate and, for every user's events, a token with the Owner role."
         static let input = JSONSchema.object(GitLab.periodInput.merging([
@@ -645,8 +647,7 @@ extension GitLab {
         }
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            let limit = input.limit ?? 200
-            guard (1...1_000).contains(limit) else { throw ServiceError.input("Ask for between 1 and 1000 events.") }
+            let limit = try ReadLimit.listed(input.limit, 200, maximum: 1_000, "Ask for between 1 and 1000 events.")
             let period = try GitLab.period(input.since, input.until, days: 30)
             let filter = try input.event.map { try ServiceInput.query($0, limit: 100).lowercased() }
             let path = try GitLab.groupPath(service, "audit_events")
@@ -673,7 +674,7 @@ extension GitLab {
             if kept.isEmpty { lines.append("· None. A token without the Owner role sees only its own actions.") }
             lines += kept.prefix(50).map { "\($0.at ?? "?") \($0.event ?? "event") by \($0.author)\($0.ip.map { " from \($0)" } ?? "") on \($0.entity ?? "?"): \($0.what)" }
             if kept.count > 50 { lines.append("… \(kept.count - 50) more in the structured result.") }
-            if listing.more { lines.append("Stopped after \(listing.items.count) events; there are more: narrow the period or raise limit.") }
+            if listing.more { lines.append("Stopped after \(listing.items.count) events; there are more: narrow the period, raise limit or ask for everything.") }
             struct Result: Encodable { let period: String; let events: [Kept]; let more: Bool }
             return try ServiceResult(text: lines.joined(separator: "\n"), structured: Result(period: period.said, events: kept, more: listing.more))
         }

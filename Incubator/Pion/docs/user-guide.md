@@ -110,6 +110,20 @@ blocked, the threat is **Mitigated**. To check whether a control still holds,
 ask the team to review it. Only direct evidence collected after the control
 and recorded as verified can lift the block.
 
+## Reading everything
+
+A tool stops after a set amount, such as the newest 100 events, so an ordinary
+question is answered quickly and spends few of the requests your service
+allows. The result says when there was more.
+
+When an answer needs all of it, such as a count over the whole company, agents
+can ask for everything, and the scripts they write get it unless they ask for
+less. You can also tell an agent to read everything. A full read takes longer,
+up to an hour for a large account, and spends more of the service's request
+allowance, which your other integrations may share. Some services end a search
+at a limit of their own, such as 50,000 results in Splunk; the result says when
+that happened.
+
 ## Temporary access for troubleshooting
 
 When a connected tool cannot complete an investigation, an agent can request

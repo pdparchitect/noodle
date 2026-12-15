@@ -13,7 +13,8 @@ extension CrowdStrike {
 
     /// The most pages of each feed one check of the watch reads, and one call of security-events: Falcon allows each
     /// customer so many requests a minute, so both leave most of it for investigations.
-    static let watchPages = 4, eventsPages = 10
+    static let watchPages = 4
+    static var eventsPages: Int { ReadLimit.most(10) }
     /// How many each page asks for: Falcon's combined alerts give up to 1,000 a page, its session audit far fewer.
     static let alertsPage = 500, sessionsPage = 100
     /// The most contained hosts the watch reads; a customer with more is told it was cut short.
@@ -157,6 +158,7 @@ extension CrowdStrike {
     struct SecurityEvents: ServiceOperation {
         struct Input: Decodable, Sendable { let since: String?, until: String? }
         static let name = "security-events"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "What the alert watch wakes for, for a window, newest first and each kind in turn: high and critical alerts not closed, and Real Time Response sessions opened, by anyone; and the hosts contained or with containment pending now, with when the watch first saw each; saying, for each feed, what it searched, what is off, what it could not read and why, and what it does not watch."
         static let input = JSONSchema.object([

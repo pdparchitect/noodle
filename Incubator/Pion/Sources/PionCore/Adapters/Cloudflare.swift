@@ -135,7 +135,7 @@ public enum Cloudflare {
     // MARK: Limits
 
     /// The most pages one listing reads.
-    static let maximumPages = 10
+    static var maximumPages: Int { ReadLimit.most(10) }
     /// How far back searches by time may reach.
     static let keptDays = 365.0
 
@@ -547,14 +547,14 @@ public enum Cloudflare {
         if let reason = listing.stopped {
             return "\nIncomplete: stopped at page \(listing.stoppedAt ?? listing.pages + 1) reading \(name) because \(reason); what the \(plural(listing.pages, "page")) before held is kept."
         }
-        return listing.more ? "\nIncomplete: stopped after \(plural(listing.pages, "page")) reading \(name), the most read at once; more remain\(listing.total.map { ", of \($0) Cloudflare said match" } ?? "")." : ""
+        return listing.more ? "\nIncomplete: stopped after \(plural(listing.pages, "page")) reading \(name), the most read at once; more remain\(listing.total.map { ", of \($0) Cloudflare said match" } ?? ""): ask for everything to read them." : ""
     }
 
     /// What a listing kept, said: the lines, and when more matched than it kept or it stopped early.
     static func summary<Element>(_ listing: Listing<Element>, limit: Int, name: String, narrow: String) -> (kept: [Element], cut: Bool, notice: String) {
         let kept = Array(listing.value.prefix(limit))
         let cut = listing.value.count > limit || (listing.more && listing.stopped == nil)
-        var notice = cut ? "\nMore \(name) match than the \(kept.count) kept\(listing.total.map { " (Cloudflare says \($0) match)" } ?? ""): \(narrow)." : ""
+        var notice = cut ? "\nMore \(name) match than the \(kept.count) kept\(listing.total.map { " (Cloudflare says \($0) match)" } ?? ""): \(narrow), or ask for everything." : ""
         if listing.stopped != nil || !cut { notice += stopped(listing, name) }
         return (kept, cut, notice)
     }
@@ -732,9 +732,7 @@ public enum Cloudflare {
 
     /// A limit given, or its default, within its bounds.
     static func limit(_ value: Int?, default fallback: Int, maximum: Int, _ name: String) throws -> Int {
-        let limit = value ?? fallback
-        guard (1...maximum).contains(limit) else { throw ServiceError.input("Ask for between 1 and \(maximum) \(name).") }
-        return limit
+        try ReadLimit.listed(value, fallback, maximum: maximum, "Ask for between 1 and \(maximum) \(name).")
     }
 
     /// A zone's ID from its name: the one zone of this account with exactly that name, read whole.
@@ -786,6 +784,7 @@ extension Cloudflare {
     struct Zones: ServiceOperation {
         struct Input: Decodable, Sendable { let name: String?, limit: Int? }
         static let name = "zones"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "The account's zones the sign-in can see, with each one's ID, status, plan, type, whether it is paused, its name servers and when it was activated, saying when more matched than it kept."
         static let input = JSONSchema.object([
@@ -798,7 +797,7 @@ extension Cloudflare {
             if let name = input.name { query["name"] = try ServiceInput.domain(name) }
             let limit = try Cloudflare.limit(input.limit, default: 200, maximum: 1_000, "zones")
             let listing = try await Cloudflare.read(Cloudflare.zonesNeed) {
-                try await Cloudflare.list(service, ["zones"], query: query, as: Item.self, size: 50, pages: 20, limit: limit)
+                try await Cloudflare.list(service, ["zones"], query: query, as: Item.self, size: 50, pages: ReadLimit.most(20), limit: limit)
             }
             let (zones, cut, notice) = Cloudflare.summary(listing, limit: limit, name: "zones", narrow: "give a name")
             let lines = zones.map { zone in
@@ -820,6 +819,7 @@ extension Cloudflare {
     struct ZoneDNS: ServiceOperation {
         struct Input: Decodable, Sendable { let zone: String, type: String?, name: String?, limit: Int? }
         static let name = "zone-dns"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "A zone's DNS records, read whole, with whether each is proxied, its TTL and when it last changed, the apex, MX and NS records first, optionally of one type or whose name contains some words; says when it read only part."
         static let input = JSONSchema.object([
@@ -837,7 +837,7 @@ extension Cloudflare {
             let limit = try Cloudflare.limit(input.limit, default: 300, maximum: 5_000, "records")
             let id = try await Cloudflare.zone(domain, on: service)
             let listing = try await Cloudflare.read(Cloudflare.dnsNeed) {
-                try await Cloudflare.list(service, ["zones", id, "dns_records"], query: query, as: Item.self, size: 500, pages: 10)
+                try await Cloudflare.list(service, ["zones", id, "dns_records"], query: query, as: Item.self, size: 500, pages: ReadLimit.most(10))
             }
             let matching = listing.value.filter { words == nil || ($0.text("name")?.lowercased().contains(words!) ?? false) }
             func key(_ record: Item) -> Bool { record.text("name")?.lowercased() == domain || ["MX", "NS"].contains(record.text("type")?.uppercased() ?? "") }
@@ -860,6 +860,7 @@ extension Cloudflare {
     struct FirewallEvents: ServiceOperation {
         struct Input: Decodable, Sendable { let zone: String, ip: String?, action: String?, since: String?, until: String?, limit: Int? }
         static let name = "firewall-events"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "Firewall events at a zone's edge, newest first, by client IP address, action and time, each with its action, client IP, country and network, host, method, path and query, the rule and the product that acted, and its Ray ID; says when more matched than it kept."
         static let input = JSONSchema.object([
@@ -876,7 +877,8 @@ extension Cloudflare {
             var filter = ["datetime_geq": Cloudflare.iso(since), "datetime_leq": Cloudflare.iso(until)]
             if let ip = input.ip { filter["clientIP"] = try ServiceInput.ip(ip) }
             if let action = input.action { filter["action"] = try ServiceInput.oneOf(action, Cloudflare.firewallActions, "action") }
-            let limit = try Cloudflare.limit(input.limit, default: 100, maximum: 1_000, "events")
+            // GraphQL gives at most 10,000 rows, one of them to say more matched.
+            let limit = min(9_999, try Cloudflare.limit(input.limit, default: 100, maximum: 1_000, "events"))
             let id = try await Cloudflare.zone(input.zone, on: service)
             struct Variables: Encodable { let zoneTag: String; let filter: [String: String]; let limit: Int }
             struct Zone: Decodable { let firewallEventsAdaptive: [Value]? }
@@ -910,7 +912,7 @@ extension Cloudflare {
             let window = "from \(Cloudflare.iso(since)) to \(Cloudflare.iso(until))"
             var text = kept.isEmpty ? "No firewall events \(window) match." : "\(Cloudflare.plural(kept.count, "event")) \(window), newest first:\n" + lines.prefix(60).joined(separator: "\n")
             if kept.count > 60 { text += "\n\(kept.count - 60) more in the structured result." }
-            if events.count > limit { text += "\nMore events match than the \(limit) kept, the newest: narrow the window, address or action." }
+            if events.count > limit { text += "\nMore events match than the \(limit) kept, the newest: narrow the window, address or action, or ask for everything." }
             struct Kept: Encodable { let zone: String; let events: [String]; let since: String; let until: String; let complete: Bool }
             return try ServiceResult(text: text, structured: Kept(zone: id, events: lines, since: Cloudflare.iso(since), until: Cloudflare.iso(until), complete: events.count <= limit))
         }
@@ -933,6 +935,7 @@ extension Cloudflare {
     struct AuditLog: ServiceOperation {
         struct Input: Decodable, Sendable { let since: String?, until: String?, actor: String?, actionType: String?, zone: String?, limit: Int? }
         static let name = "audit-log"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "Changes in the account, newest first: who did what, to which resource, from which IP address and through the dashboard or the API, by time, person, action and zone; says when more matched than it kept."
         static let input = JSONSchema.object([
@@ -976,13 +979,14 @@ extension Cloudflare {
     struct Members: ServiceOperation {
         struct Input: Decodable, Sendable {}
         static let name = "members"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "Everyone in the account with their roles or permission policies and whether they use 2FA, administrators first; says when it read only part."
         static let input = JSONSchema.object([:])
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
             let listing = try await Cloudflare.read(Cloudflare.membersNeed) {
-                try await Cloudflare.list(service, ["accounts", try Cloudflare.account(service), "members"], query: [:], as: Item.self, size: 50, pages: 20)
+                try await Cloudflare.list(service, ["accounts", try Cloudflare.account(service), "members"], query: [:], as: Item.self, size: 50, pages: ReadLimit.most(20))
             }
             func roles(_ member: Item) -> [String] {
                 let named = (member.fields["roles"]?.items ?? []).compactMap { $0["name"]?.text }

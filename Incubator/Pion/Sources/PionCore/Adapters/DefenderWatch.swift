@@ -12,7 +12,8 @@ extension Defender {
 
     /// The most pages of each feed one check of the watch reads, and one call of security-events: Graph throttles each
     /// app in each tenant, so both leave most of it for investigations.
-    static let watchPages = 4, eventsPages = 10
+    static let watchPages = 4
+    static var eventsPages: Int { ReadLimit.most(10) }
     /// How many each page asks for: Graph pages incidents in fewer than alerts.
     static let alertsPage = "100", incidentsPage = "50"
 
@@ -134,6 +135,7 @@ extension Defender {
     struct SecurityEvents: ServiceOperation {
         struct Input: Decodable, Sendable { let since: String?, until: String? }
         static let name = "security-events"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "What the alert watch wakes for, for a window, newest first and each kind in turn: high-severity alerts that are not resolved, and high-severity incidents that are active, in progress or awaiting action; saying, for each feed, what it searched, what is off, what it could not read and why, and what it does not watch."
         static let input = JSONSchema.object([

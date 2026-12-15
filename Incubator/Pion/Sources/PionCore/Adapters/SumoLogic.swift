@@ -33,10 +33,10 @@ public enum SumoLogic {
 
         - The role's search filter leaves logs out without a word, so finding nothing can mean no access rather than \
         nothing there.
-        - search gives only the first 100 messages or records, and says how many matched when there were more: narrow it, \
-        or end it with count, before drawing a conclusion from them.
+        - search gives the first 100 messages or records unless you ask for everything, and says how many matched when \
+        there were more: narrow it, or end it with count, before drawing a conclusion from them.
         - It looks at the last 24 hours unless you give since, and gives up on a search still running after half a \
-        minute: narrow its time range.
+        minute, or 50 for everything: narrow its time range.
         - Each search can spend the account's credits by how much it scans: name the source and keep the range short.
         - Sumo Logic's own alerts do not wake you.
         """,
@@ -71,6 +71,7 @@ extension SumoLogic {
     struct Search: ServiceOperation {
         struct Input: Decodable, Sendable { let query: String, since: String?, until: String? }
         static let name = "search"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "Run a Sumo Logic search over a time range and return its messages, or for an aggregate query its records. Read-only."
         static let input = JSONSchema.object([
@@ -99,11 +100,11 @@ extension SumoLogic {
             }
         }
 
-        /// Waits for the job to finish gathering, then reads its first page.
+        /// Waits for the job to finish gathering, then reads its first page, or every page.
         private func read(_ job: String, headers: [String: String], on service: ServiceClient) async throws -> ServiceResult {
             struct Status: Decodable { let state: String?; let messageCount: Int?; let recordCount: Int? }
             var status: Status?
-            for _ in 0..<30 {
+            for _ in 0..<min(3_000, ReadLimit.most(30)) {
                 let current = try JSONDecoder().decode(Status.self, from: try await service.data(["search", "jobs", job], headers: headers))
                 if current.state == "DONE GATHERING RESULTS" { status = current; break }
                 if current.state == "CANCELLED" || current.state == "FORCE PAUSED" { throw ServiceError.refused("the search was \(current.state!.lowercased())") }
@@ -114,13 +115,18 @@ extension SumoLogic {
             struct Row: Decodable { let map: [String: CellValue] }
             struct Page: Decodable { let fields: [Field]?; let messages: [Row]?; let records: [Row]? }
             let aggregate = (status.recordCount ?? 0) > 0
-            let page = try JSONDecoder().decode(Page.self, from: try await service.data(["search", "jobs", job, aggregate ? "records" : "messages"],
-                                                                                       query: ["offset": "0", "limit": "100"], headers: headers))
-            let rows = (aggregate ? page.records : page.messages) ?? []
-            let columns = page.fields?.map(\.name).filter { !$0.hasPrefix("_") || $0 == "_messagetime" } ?? []
+            var fields: [Field] = []
+            // Sumo Logic gives up to 10,000 in a page.
+            let rows = try await ReadLimit.pages(ReadLimit.most(100), size: ReadLimit.lifted ? 10_000 : 100) { size, skipped in
+                let page = try JSONDecoder().decode(Page.self, from: try await service.data(
+                    ["search", "jobs", job, aggregate ? "records" : "messages"], query: ["offset": String(skipped), "limit": String(size)], headers: headers))
+                if skipped == 0 { fields = page.fields ?? [] }
+                return (aggregate ? page.records : page.messages) ?? []
+            }
+            let columns = fields.map(\.name).filter { !$0.hasPrefix("_") || $0 == "_messagetime" }
             let matched = (aggregate ? status.recordCount : status.messageCount) ?? 0, more = matched > rows.count
             return try ServiceTable(columns: columns, rows: rows.map { row in columns.map { row.map[$0] ?? .none } }).result(complete: !more)
-                .adding(more ? "\n\(matched) \(aggregate ? "records" : "messages") matched, and only the first \(rows.count) were read: narrow the search, or end it with count." : "")
+                .adding(more ? "\n\(matched) \(aggregate ? "records" : "messages") matched, and only the first \(rows.count) were read: narrow the search, end it with count, or ask for everything." : "")
         }
     }
 }

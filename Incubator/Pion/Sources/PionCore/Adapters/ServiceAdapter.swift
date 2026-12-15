@@ -142,6 +142,21 @@ enum ReadLimit {
         }
         return items
     }
+
+    /// Up to `limit` results of a list the service pages by cursor, from `cursor`, and where it goes on. A limit within
+    /// one page reads that page alone, whose cursor the bot follows itself.
+    static func followed<Item>(_ limit: Int, size: Int, from cursor: String? = nil,
+                               _ read: (_ size: Int, _ cursor: String?) async throws -> (items: [Item], next: String?)) async throws
+        -> (items: [Item], next: String?) {
+        var items: [Item] = [], cursor = cursor
+        repeat {
+            let page = try await read(min(size, limit - items.count), cursor)
+            items += page.items
+            // A cursor given back again would never end.
+            cursor = page.next == cursor ? nil : page.next
+        } while cursor != nil && limit > size && items.count < limit
+        return (items, cursor)
+    }
 }
 
 extension ServiceAlert {
@@ -345,7 +360,7 @@ public struct ServiceTable: Sendable {
             let columns: [String]; let rows: [[String: CellValue]]; let total: Int; let truncated: Bool
             let nextPageToken: String?; let complete: Bool?
         }
-        let kept = rows.prefix(100).map { row in
+        let kept = rows.prefix(ReadLimit.most(100)).map { row in
             Dictionary(zip(columns, row), uniquingKeysWith: { first, _ in first })
         }
         guard !rows.isEmpty else {
@@ -355,7 +370,7 @@ public struct ServiceTable: Sendable {
         let shown = rows.prefix(20).map { $0.map(\.shown).joined(separator: " | ") }
         var text = "\(rows.count) row\(rows.count == 1 ? "" : "s")\(rows.count > kept.count ? ", first \(kept.count) kept" : ""):\n"
         text += columns.joined(separator: " | ") + "\n" + shown.joined(separator: "\n")
-        if rows.count > shown.count { text += "\n… \(min(rows.count, 100) - shown.count) more rows in the structured result." }
+        if rows.count > shown.count { text += "\n… \(kept.count - shown.count) more rows in the structured result." }
         return try ServiceResult(text: text, structured: Kept(columns: columns, rows: kept, total: rows.count, truncated: rows.count > kept.count,
                                                             nextPageToken: nextPageToken, complete: complete))
     }

@@ -124,7 +124,7 @@ final class BitbucketTests: XCTestCase {
         XCTAssertEqual(queryItems(service.requests.last)["pagelen"], "10")
         XCTAssertEqual(service.requests.count, 2)
         XCTAssertTrue(result.text.contains("keeps every repository private"), result.text)
-        XCTAssertTrue(result.text.contains("2 repositories, the most recently updated; more exist: raise limit. None is public."), result.text)
+        XCTAssertTrue(result.text.contains("2 repositories, the most recently updated; more exist: raise limit or ask for everything. None is public."), result.text)
         XCTAssertEqual(result.structured?["complete"] as? Bool, false)
     }
 
@@ -294,7 +294,7 @@ final class BitbucketTests: XCTestCase {
         let first = try await callTool(Bitbucket.adapter, "merged-pull-requests", #"{"repository":"api","since":"2026-01-01","until":"2026-01-31","limit":1}"#,
                                        on: service, in: bitbucket)
         assertRequestsFitTheContract(service)
-        XCTAssertTrue(first.text.hasPrefix("3 pull requests of kestrel/api merged 2026-01-01 to 2026-01-31, the first 1 read: narrow the period or raise limit for the rest."), first.text)
+        XCTAssertTrue(first.text.hasPrefix("3 pull requests of kestrel/api merged 2026-01-01 to 2026-01-31, the first 1 read: narrow the period, raise limit or ask for everything to see the rest."), first.text)
         XCTAssertEqual(service.requests.count, 2)
         XCTAssertEqual(first.structured?["complete"] as? Bool, false)
     }

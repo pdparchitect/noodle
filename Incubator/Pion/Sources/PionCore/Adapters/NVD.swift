@@ -112,17 +112,31 @@ public enum NVD {
     struct Entry: Codable { let cve: Item }
     struct Answer: Codable { let totalResults: Int?; let vulnerabilities: [Entry]? }
 
-    /// CVEs matching `query`, the newest `limit` of them: NVD lists oldest first, so the newest are on its last page.
-    static func newest(_ service: ServiceClient, _ query: [String: String?], limit: Int, by date: (Item) -> String?) async throws -> [Item] {
-        var query = query
-        query["resultsPerPage"] = String(limit)
-        query["noRejected"] = ""
-        var answer = try await asked { try await service.get(["cves", "2.0"], query: query, as: Answer.self) }
-        if let total = answer.totalResults, total > limit {
-            query["startIndex"] = String(total - limit)
-            answer = try await asked { try await service.get(["cves", "2.0"], query: query, as: Answer.self) }
+    /// The most CVEs NVD gives in a page.
+    static let largestPage = 2_000
+
+    /// CVEs matching `query`, the newest `limit` of them, and how many match: NVD lists oldest first, so the newest are
+    /// on its last page.
+    static func newest(_ service: ServiceClient, _ query: [String: String?], limit: Int,
+                       by date: (Item) -> String?) async throws -> (items: [Item], total: Int) {
+        func page(from start: Int?) async throws -> Answer {
+            var query = query
+            query["resultsPerPage"] = String(min(largestPage, limit))
+            query["noRejected"] = ""
+            query["startIndex"] = start.map(String.init)
+            return try await asked { try await service.get(["cves", "2.0"], query: query, as: Answer.self) }
         }
-        return (answer.vulnerabilities ?? []).map(\.cve).sorted { (date($0) ?? "") > (date($1) ?? "") }
+        var answer = try await page(from: nil), items = answer.vulnerabilities ?? []
+        let total = answer.totalResults ?? items.count
+        if limit <= largestPage {
+            if total > limit { items = try await page(from: total - limit).vulnerabilities ?? [] }
+        } else {
+            while items.count < total, answer.vulnerabilities?.isEmpty == false {
+                answer = try await page(from: items.count)
+                items += answer.vulnerabilities ?? []
+            }
+        }
+        return (items.map(\.cve).sorted { (date($0) ?? "") > (date($1) ?? "") }, total)
     }
 }
 
@@ -130,6 +144,7 @@ extension NVD {
     struct Products: ServiceOperation {
         struct Input: Decodable, Sendable { let query: String }
         static let name = "products"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "Find a product's name as NVD knows it, vendor:product, to search its CVEs with recent."
         static let input = JSONSchema.object(["query": .string("Words in the product's name, such as grafana or google chrome.")], required: ["query"])
@@ -138,10 +153,17 @@ extension NVD {
             struct Title: Codable { let title: String?; let lang: String? }
             struct Name: Codable { let cpeName: String; let titles: [Title]? }
             struct Product: Codable { let cpe: Name }
-            struct Answer: Codable { let products: [Product]? }
-            let products = try await NVD.asked {
-                try await service.get(["cpes", "2.0"], query: ["keywordSearch": try ServiceInput.query(input.query, limit: 200), "resultsPerPage": "200"],
-                                      as: Answer.self).products ?? []
+            struct Answer: Codable { let products: [Product]?; let totalResults: Int? }
+            let words = try ServiceInput.query(input.query, limit: 200)
+            // NVD gives up to 10,000 names in a page.
+            var total = 0
+            let products = try await ReadLimit.pages(ReadLimit.most(200), size: ReadLimit.lifted ? 10_000 : 200) { size, skipped in
+                let answer = try await NVD.asked {
+                    try await service.get(["cpes", "2.0"], query: ["keywordSearch": words, "resultsPerPage": String(size),
+                                                                   "startIndex": skipped > 0 ? String(skipped) : nil], as: Answer.self)
+                }
+                total = answer.totalResults ?? 0
+                return answer.products ?? []
             }
             let kinds = ["a": "application", "o": "operating system", "h": "hardware"]
             var seen: [String] = [], found: [(name: String, kind: String, example: String)] = []
@@ -165,6 +187,7 @@ extension NVD {
     struct Recent: ServiceOperation {
         struct Input: Decodable, Sendable { let product: String?, keyword: String?, since: String?, severity: String?, exploited: Bool?, limit: Int? }
         static let name = "recent"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "CVEs published since a date for a product or by keyword, newest first, with CVSS scores and whether CISA has seen them exploited."
         static let input = JSONSchema.object([
@@ -178,17 +201,17 @@ extension NVD {
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
             guard input.product != nil || input.keyword != nil else { throw ServiceError.input("Give a product, a keyword or both.") }
-            let limit = input.limit ?? 20
-            guard (1...50).contains(limit) else { throw ServiceError.input("Ask for between 1 and 50 CVEs.") }
+            let limit = try ReadLimit.listed(input.limit, 20, maximum: 50, "Ask for between 1 and 50 CVEs.")
             var query: [String: String?] = ["pubStartDate": try NVD.day(input.since, defaultDays: 7), "pubEndDate": NVD.stamp(Date())]
             if let product = input.product { query["virtualMatchString"] = try NVD.match(product) }
             if let keyword = input.keyword { query["keywordSearch"] = try ServiceInput.query(keyword, limit: 200) }
             if let severity = input.severity { query["cvssV3Severity"] = try ServiceInput.oneOf(severity.uppercased(), NVD.severities, "severity") }
             if input.exploited == true { query["hasKev"] = "" }
-            let items = try await NVD.newest(service, query, limit: limit) { $0.published }
+            let (items, total) = try await NVD.newest(service, query, limit: limit) { $0.published }
             let text = items.isEmpty ? "No CVE matches." : items.map(\.line).joined(separator: "\n")
-            struct Kept: Encodable { let cves: [Item] }
-            return try ServiceResult(text: text, structured: Kept(cves: items))
+            struct Kept: Encodable { let cves: [Item]; let total: Int }
+            return try ServiceResult(text: text, structured: Kept(cves: items, total: total))
+                .adding(total > items.count ? "\n\(total) match, and only the newest \(items.count) are given: narrow the search, or ask for everything." : "")
         }
     }
 
@@ -237,6 +260,7 @@ extension NVD {
     struct Exploited: ServiceOperation {
         struct Input: Decodable, Sendable { let since: String?, product: String?, keyword: String?, limit: Int? }
         static let name = "exploited"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "CVEs CISA has added to its catalogue of those exploited in the wild since a date, newest first, with the date to fix them by."
         static let input = JSONSchema.object([
@@ -247,20 +271,21 @@ extension NVD {
         ])
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            let limit = input.limit ?? 25
-            guard (1...100).contains(limit) else { throw ServiceError.input("Ask for between 1 and 100 CVEs.") }
+            let limit = try ReadLimit.listed(input.limit, 25, maximum: 100, "Ask for between 1 and 100 CVEs.")
             var query: [String: String?] = ["hasKev": "", "kevStartDate": try NVD.day(input.since, defaultDays: 30), "kevEndDate": NVD.stamp(Date())]
             if let product = input.product { query["virtualMatchString"] = try NVD.match(product) }
             if let keyword = input.keyword { query["keywordSearch"] = try ServiceInput.query(keyword, limit: 200) }
             // NVD lists CISA's additions by publication, not by when CISA added them, so up to 500 in the range are
             // read, a few months' worth, and the newest additions kept.
-            let items = Array(try await NVD.newest(service, query, limit: 500) { $0.cisaExploitAdd }.prefix(limit))
+            let (read, total) = try await NVD.newest(service, query, limit: ReadLimit.most(500)) { $0.cisaExploitAdd }
+            let items = Array(read.prefix(limit))
             let text = items.isEmpty ? "CISA has added none since then." : items.map { item in
                 "\(item.id) (\(item.exploited?.dropFirst("exploited: ".count) ?? "")): \(item.cisaVulnerabilityName ?? item.summary.prefix(160) + "")"
                     + (item.cisaRequiredAction.map { ". \($0)" } ?? "")
             }.joined(separator: "\n")
-            struct Kept: Encodable { let cves: [Item] }
-            return try ServiceResult(text: text, structured: Kept(cves: items))
+            struct Kept: Encodable { let cves: [Item]; let total: Int }
+            return try ServiceResult(text: text, structured: Kept(cves: items, total: total))
+                .adding(total > items.count ? "\nCISA added \(total), and only \(items.count) are given: narrow the period, or ask for everything." : "")
         }
     }
 }

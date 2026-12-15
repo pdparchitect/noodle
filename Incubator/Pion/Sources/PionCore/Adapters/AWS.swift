@@ -141,7 +141,7 @@ public enum AWS {
     // MARK: Limits
 
     /// The most pages one lookup reads, each up to AWS's own page size.
-    static let maximumPages = 10
+    static var maximumPages: Int { ReadLimit.most(10) }
     /// The most accounts check-access tries when none is named.
     static let checkAccounts = 5
     /// CloudTrail keeps 90 days of management events in its event history.
@@ -278,9 +278,7 @@ public enum AWS {
     }
 
     static func limit(_ value: Int?, default fallback: Int, maximum: Int) throws -> Int {
-        let limit = value ?? fallback
-        guard (1...maximum).contains(limit) else { throw ServiceError.input("Ask for between 1 and \(maximum).") }
-        return limit
+        try ReadLimit.listed(value, fallback, maximum: maximum, "Ask for between 1 and \(maximum).")
     }
 
     // MARK: Requests
@@ -440,6 +438,7 @@ extension AWS {
             let since: String?, until: String?, limit: Int?, region: String?, account: String?
         }
         static let name = "cloudtrail-events"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "CloudTrail management events, newest first, by one of user, event name, event source, resource or access key, with who acted (root, an IAM user or an assumed role and the role behind it, and from which account), source IP, agent, whether MFA was used and any error; reading the default region and us-east-1, where IAM, STS, Organizations and console sign-ins are logged, unless a region is named, and saying when more matched than were read."
         static let input = JSONSchema.object([
@@ -539,7 +538,7 @@ extension AWS {
             if kept.count > 50 { lines.append("\(kept.count - 50) more in the structured result.") }
             if sorted.count > kept.count { lines.append("\(sorted.count) matched in what was read; the newest \(kept.count) are kept.") }
             if !more.isEmpty {
-                lines.append("More events matched in \(GoogleCloud.listed(more)) than were read: narrow since and until, or the lookup, to see the rest.")
+                lines.append("More events matched in \(GoogleCloud.listed(more)) than were read: narrow since and until, or the lookup, or ask for everything, to see the rest.")
             }
             if input.region != nil, regions == [first.region], first.region != "us-east-1" {
                 lines.append("Only \(first.region) was read; IAM, STS, Organizations and console sign-in events are logged in us-east-1.")
@@ -608,6 +607,7 @@ extension AWS {
     struct GuardDutyFindings: ServiceOperation {
         struct Input: Decodable, Sendable { let minimumSeverity: Double?, includeArchived: Bool?, limit: Int?, region: String?, account: String? }
         static let name = "guardduty-findings"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "GuardDuty findings that are not archived, most recently updated first, from a minimum severity, with the resource and identity each concerns and the account and region it is in, saying when more matched than were read."
         static let input = JSONSchema.object([
@@ -683,6 +683,7 @@ extension AWS {
     struct SecurityHubFindings: ServiceOperation {
         struct Input: Decodable, Sendable { let severities: [String]?, workflowStatuses: [String]?, limit: Int?, region: String?, account: String? }
         static let name = "securityhub-findings"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "Active Security Hub findings, most recently updated first, by severity and workflow status, NEW and NOTIFIED unless asked, with the product, resources, and the account and region each is in, which differ in an aggregating account; saying when more matched than were read."
         static let input = JSONSchema.object([
@@ -715,7 +716,7 @@ extension AWS {
             let kept = Array(findings.prefix(limit))
             var lines = kept.isEmpty ? ["No active Security Hub findings that are \(GoogleCloud.listed(workflow)) and \(GoogleCloud.listed(severities)) in \(target.place). Without cross-region aggregation, other regions were not read."]
                 : kept.map { $0.line(account: target.account.id) }
-            if findings.count > kept.count || token != nil { lines.append("More findings matched than the \(kept.count) kept: narrow severities or raise the limit to see the rest.") }
+            if findings.count > kept.count || token != nil { lines.append("More findings matched than the \(kept.count) kept: narrow severities, raise the limit or ask for everything to see the rest.") }
             if !kept.isEmpty { lines.append("Read \(target.place).") }
             struct Found: Encodable { let findings: [SecurityHubFinding]; let account: String; let region: String; let complete: Bool }
             return try ServiceResult(text: lines.joined(separator: "\n"),
@@ -773,6 +774,7 @@ extension AWS {
     struct CredentialReport: ServiceOperation {
         struct Input: Decodable, Sendable { let account: String? }
         static let name = "credential-report"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "Every IAM user's password and access key use, key ages and whether MFA is on, from the account's credential report, saying when it was made: AWS reuses one up to four hours old."
         static let input = JSONSchema.object(["account": AWS.accountInput])
@@ -839,6 +841,7 @@ extension AWS {
     struct AccessAnalyzerFindings: ServiceOperation {
         struct Input: Decodable, Sendable { let limit: Int?, region: String?, account: String? }
         static let name = "access-analyzer-findings"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "Active IAM Access Analyzer findings of the region's external access analyzer, the organisation's or the account's: resources shared outside, and whether publicly; saying when more matched than were read."
         static let input = JSONSchema.object(["limit": .integer("How many findings, at most. 50 when left out.", minimum: 1, maximum: 100), "region": AWS.regionInput, "account": AWS.accountInput])
@@ -877,7 +880,7 @@ extension AWS {
                 "\(finding.resource ?? finding.id) is \(finding.isPublic == true ? "public" : "shared outside \(kind)")\(finding.actions.isEmpty ? "" : " for \(finding.actions.prefix(4).joined(separator: ", "))")"
                     + (finding.owner.map { $0 != target.account.id ? " (in account \($0))" : "" } ?? "")
             }
-            if findings.count > kept.count || token != nil { lines.append("More findings matched than the \(kept.count) kept: raise the limit to see the rest.") }
+            if findings.count > kept.count || token != nil { lines.append("More findings matched than the \(kept.count) kept: raise the limit or ask for everything to see the rest.") }
             if !kept.isEmpty { lines.append("Read \(target.place)'s \(kind == "the organisation" ? "organisation" : "account") analyzer.") }
             struct Found: Encodable { let findings: [Finding]; let analyzer: String; let account: String; let region: String; let complete: Bool }
             return try ServiceResult(text: lines.joined(separator: "\n"), structured: Found(findings: kept, analyzer: arn, account: target.account.id, region: target.region,
@@ -888,6 +891,7 @@ extension AWS {
     struct Instances: ServiceOperation {
         struct Input: Decodable, Sendable { let instanceId: String?, ip: String?, region: String?, account: String?, nextToken: String?; let limit: Int? }
         static let name = "ec2-instances"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "Discover EC2 instances, or look one up by ID or IP, with DNS, public, private and IPv6 addresses, network interfaces, security groups and profile. Returns a continuation token when more remain."
         static let input = JSONSchema.object(["instanceId": .string("The instance ID, such as i-0abc…."),
@@ -898,7 +902,9 @@ extension AWS {
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
             var query: [String: String?] = ["Action": "DescribeInstances", "Version": "2016-11-15"]
-            let limit = input.limit ?? 100
+            // Every page, the fullest EC2 gives, rather than the one asked for.
+            let whole = ReadLimit.lifted && input.limit == nil
+            let limit = input.limit ?? (whole ? 1000 : 100)
             guard (5...1000).contains(limit) else { throw ServiceError.input("Read between 5 and 1000 instances per page.") }
             guard input.instanceId == nil || (input.ip == nil && input.nextToken == nil && input.limit == nil) else {
                 throw ServiceError.input("Look up an instance ID alone, without an IP address or pagination.")
@@ -916,7 +922,14 @@ extension AWS {
                 query["NextToken"] = input.nextToken
             }
             let target = try await AWS.target(.ec2, region: input.region, account: input.account, on: service)
-            let answer = try await AWS.read("EC2's instances", needs: ["ec2:DescribeInstances"]) { try await target.client.xml([], query: query) }
+            var answers: [XMLNode] = [], next: String?
+            repeat {
+                if let next { query["NextToken"] = next }
+                let asked = query
+                let answer = try await AWS.read("EC2's instances", needs: ["ec2:DescribeInstances"]) { try await target.client.xml([], query: asked) }
+                answers.append(answer)
+                next = answer.value("nextToken")
+            } while next != nil && whole
             struct NetworkInterface: Encodable {
                 let id: String?, subnet: String?, vpc: String?, privateDNS: String?
                 let privateIPs: [String], publicIPs: [String], ipv6: [String], securityGroups: [String]
@@ -928,7 +941,7 @@ extension AWS {
                 let tags: [String: String]
             }
             struct Found: Encodable { let instances: [Instance]; let account: String; let region: String; let nextPageToken: String?; let complete: Bool }
-            let instances = answer.all("instancesSet").flatMap { $0.children }.map { item in
+            let instances = answers.flatMap { $0.all("instancesSet") }.flatMap { $0.children }.map { item in
                 Instance(id: item.value("instanceId"), name: item.child("tagSet")?.children.first { $0.value("key") == "Name" }?.value("value"),
                          type: item.value("instanceType"), state: item.value("instanceState", "name"), privateIP: item.value("privateIpAddress"),
                          publicIP: item.value("ipAddress"), launched: item.value("launchTime"),
@@ -951,7 +964,6 @@ extension AWS {
             var text = instances.isEmpty ? "No instance matches in \(target.place)." : instances.prefix(20).map { instance in
                 "\(instance.id ?? "?")\(instance.name.map { " (\($0))" } ?? ""): \(instance.state ?? "?"), \(instance.type ?? "?"), \([instance.privateIP, instance.publicIP].compactMap { $0 }.joined(separator: " / ")), groups \(instance.securityGroups.joined(separator: ", "))\(instance.instanceProfile.map { ", profile \($0)" } ?? ""), launched \(instance.launched ?? "?")"
             }.joined(separator: "\n") + "\nRead \(target.place)."
-            let next = answer.value("nextToken")
             if instances.count > 20 { text += "\nAll \(instances.count) instances are in the structured result, including DNS and every network interface's addresses." }
             if next != nil { text += "\nMore instances remain. Continue with nextPageToken as nextToken and the same account, region and filters." }
             return try ServiceResult(text: text, structured: Found(instances: instances, account: target.account.id, region: target.region,
@@ -971,6 +983,7 @@ extension AWS {
     struct OpenSecurityGroups: ServiceOperation {
         struct Input: Decodable, Sendable { let region: String?, account: String? }
         static let name = "open-security-groups"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "Security groups that let anyone on the internet in, over IPv4 (0.0.0.0/0) or IPv6 (::/0), with the ports they open."
         static let input = JSONSchema.object(["region": AWS.regionInput, "account": AWS.accountInput])
@@ -1021,6 +1034,7 @@ extension AWS {
     struct LogsInsights: ServiceOperation {
         struct Input: Decodable, Sendable { let logGroups: [String], query: String, since: String?, until: String?, limit: Int?, region: String?, account: String? }
         static let name = "logs-insights"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "Run a CloudWatch Logs Insights query over log groups, such as VPC Flow Logs or CloudTrail delivered to CloudWatch, saying how many records matched when more did than were returned. Read-only."
         static let input = JSONSchema.object([
@@ -1035,7 +1049,8 @@ extension AWS {
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
             let groups = try ServiceInput.list(input.logGroups, limit: 10) { try ServiceInput.quoted($0, "the log group") }
             let window = try AWS.window(input.since, input.until, days: 1)
-            let limit = try AWS.limit(input.limit, default: 100, maximum: 1000)
+            // CloudWatch returns no more than 10,000 rows of a query.
+            let limit = min(10_000, try AWS.limit(input.limit, default: 100, maximum: 1000))
             let target = try await AWS.target(.logs, region: input.region, account: input.account, on: service)
             let started = try await AWS.read("starting the query", needs: ["logs:StartQuery"]) {
                 try await AWS.call(target, operation: "Logs_20140328.StartQuery", body: [
@@ -1043,8 +1058,9 @@ extension AWS {
                     "startTime": Int(window.since.timeIntervalSince1970), "endTime": Int(window.until.timeIntervalSince1970), "limit": limit])
             }
             guard let id = AWS.text(started["queryId"]) else { throw ServiceError.unreadable }
-            // Queries run on AWS; their results are read until they finish, for up to half a minute.
-            for _ in 0..<30 {
+            // Queries run on AWS; their results are read until they finish, for up to half a minute, or most of an hour for
+            // everything.
+            for _ in 0..<(ReadLimit.lifted ? 3_000 : 30) {
                 let results = try await AWS.read("the query's results", needs: ["logs:GetQueryResults"]) {
                     try await AWS.call(target, operation: "Logs_20140328.GetQueryResults", body: ["queryId": id])
                 }

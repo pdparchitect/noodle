@@ -7,7 +7,7 @@
 - **Kandji Detection** finds what should not be on your Macs: startup items, apps, system extensions, app permissions and local accounts across the fleet, with what is odd, new or on few Macs first, plus what Iru EDR and Vulnerability Management found.
 - Kandji Detection wakes its agents for malware not quarantined, malicious behavior not blocked and odd startup items no Mac had before. Malware and malicious behavior wake them within minutes, and again when they reach another Mac; startup items come once for the whole fleet, at most once an hour.
 - The Kandji tools read what is on your Macs with either set of permissions Iru lists for it, **Prism** or **v2 APIs (Preview) › Prism Categories**, and check-access names both when a token has neither.
-- Agents can have the Kandji tools read and list everything, past the usual limits, when an answer needs the whole fleet. Scripts agents write get everything unless they ask for less, and each tool’s skill says how and when. A full read may take up to an hour and does not hold up other calls to the same account.
+- Agents can have any tool read and list everything, past its usual limits, when an answer needs the whole company. Scripts agents write get everything unless they ask for less, and each tool’s skill says how and when. A full read may take up to an hour and does not hold up other calls to the same account.
 - Kandji’s fleet-wide reads cover 30,000 records as a rule, up from 6,000.
 - The Kandji tools tell agents what Kandji cannot do, including how to ask you to isolate a Mac in Iru.
 - **Microsoft Sentinel** lists the open high-severity incidents its agents are woken for.
@@ -27,6 +27,7 @@
 - Microsoft Sentinel wakes agents for an incident raised to High after it was made, and no longer for one already closed.
 - GitHub’s `security-alerts` reads up to 1,000 alerts of each kind instead of 100, and says how many it did not show.
 - Splunk and Sumo Logic searches, and lists of Wiz and Sentry issues, say when more matched than they show.
+- GitHub’s audit log and workflow runs, Sentry’s projects, NVD’s CVEs, urlscan searches, and Grafana’s dashboards and annotations also say when there are more than they show.
 - After you approve a call or close its popover, pressing Return no longer reaches that popover. It could stop a message being sent and say “This approval was already decided.”, or approve a call you had closed without deciding.
 
 ## [0.22.0] - 2026-12-14

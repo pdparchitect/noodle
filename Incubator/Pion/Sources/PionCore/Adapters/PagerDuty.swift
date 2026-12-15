@@ -27,7 +27,8 @@ public enum PagerDuty {
 
         ## Caveats
 
-        - response-times reads up to 100 incidents: read a long period in parts before giving an average for it.
+        - response-times reads up to 100 incidents: ask for everything before giving an average for a long period. \
+        PagerDuty gives the first 10,000 of a period at most.
         - With a user's token rather than the account's read-only key, only what that user may see is there. \
         check-access says which it is.
         """,
@@ -122,6 +123,8 @@ public enum PagerDuty {
         let decoder = JSONDecoder()
         decoder.userInfo[Page<Item>.list] = name
         var items: [Item] = [], more = true
+        // PagerDuty gives nothing past the 10,000th item of a list.
+        let limit = min(limit, 10_000 - offset)
         while more && items.count < limit {
             var asked = query
             asked["limit"] = String(min(100, limit - items.count)); asked["offset"] = String(offset + items.count)
@@ -183,6 +186,12 @@ public enum PagerDuty {
                        repeated: filters, limit: limit, offset: offset, on: service)
     }
 
+    /// How to read the incidents past the first `read`.
+    static func goOn(_ read: Int) -> String {
+        read <= 9_000 ? "; more match: pass offset \(read) to go on, or ask for everything."
+            : "; more match, and PagerDuty gives nothing past the 10,000th: read the rest in shorter periods."
+    }
+
     /// What a population is said to be: its period and filters.
     static func described(_ period: String, _ filters: [String: [String]]) -> String {
         let named = [("urgencies[]", "urgency"), ("statuses[]", "status"), ("service_ids[]", "service")].compactMap { key, title in
@@ -230,6 +239,7 @@ extension PagerDuty {
     struct Incidents: ServiceOperation {
         struct Input: Decodable, Sendable { let since: String?, until: String?, urgency: String?, status: String?, service: String?, limit: Int?, offset: Int? }
         static let name = "incidents"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit, .detection]
         static let summary = "The incidents created in a period, such as the audit period, with each one's urgency, status, priority, service and escalation policy, when it was created and resolved and by whom, and the median time to resolve."
         static let input = JSONSchema.object([
@@ -243,8 +253,7 @@ extension PagerDuty {
         ])
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            let limit = input.limit ?? 100, offset = input.offset ?? 0
-            guard (1...500).contains(limit) else { throw ServiceError.input("Ask for between 1 and 500 incidents.") }
+            let limit = try ReadLimit.listed(input.limit, 100, maximum: 500, "Ask for between 1 and 500 incidents."), offset = input.offset ?? 0
             guard (0...9_000).contains(offset) else { throw ServiceError.input("Give an offset between 0 and 9000.") }
             let period = try PagerDuty.period(input.since, input.until)
             let filters = try PagerDuty.filters(urgency: input.urgency, status: input.status, service: input.service)
@@ -253,20 +262,21 @@ extension PagerDuty {
             let hours = incidents.compactMap(\.hoursToResolve), high = incidents.filter { $0.urgency == "high" }.count
             var text = "\(AccessCheck.count(incidents.count, "incident", "incidents")) \(PagerDuty.described(period.said, filters))"
             text += offset > 0 ? " from \(offset + 1) on" : ""
-            text += found.more ? "; more match: pass offset \(offset + incidents.count) to go on." : "."
+            text += found.more ? PagerDuty.goOn(offset + incidents.count) : "."
             if !incidents.isEmpty { text += " \(high) high urgency." }
             if let median = PagerDuty.median(hours) { text += " \(hours.count) resolved, median \(PagerDuty.span(median * 3_600)) to resolve." }
             if !incidents.isEmpty { text += "\n" + incidents.prefix(50).map(\.line).joined(separator: "\n") }
             if incidents.count > 50 { text += "\n… \(incidents.count - 50) more in the structured result." }
             struct Result: Encodable { let period: String, incidents: [Kept], medianHoursToResolve: Double?, nextOffset: Int? }
             return try ServiceResult(text: text, structured: Result(period: period.said, incidents: incidents, medianHoursToResolve: PagerDuty.median(hours),
-                                                                  nextOffset: found.more ? offset + incidents.count : nil))
+                                                                  nextOffset: found.more && offset + incidents.count <= 9_000 ? offset + incidents.count : nil))
         }
     }
 
     struct ResponseTimes: ServiceOperation {
         struct Input: Decodable, Sendable { let since: String?, until: String?, urgency: String?, status: String?, service: String?, limit: Int?, offset: Int? }
         static let name = "response-times"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "For the incidents created in a period, up to 100, when each was first acknowledged and by whom, when it was resolved and by whom or by its service, and the medians; flags incidents resolved without being acknowledged."
         static let input = JSONSchema.object([
@@ -280,8 +290,7 @@ extension PagerDuty {
         ])
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            let limit = input.limit ?? 50, offset = input.offset ?? 0
-            guard (1...100).contains(limit) else { throw ServiceError.input("Ask for between 1 and 100 incidents.") }
+            let limit = try ReadLimit.listed(input.limit, 50, maximum: 100, "Ask for between 1 and 100 incidents."), offset = input.offset ?? 0
             guard (0...9_000).contains(offset) else { throw ServiceError.input("Give an offset between 0 and 9000.") }
             let period = try PagerDuty.period(input.since, input.until)
             let filters = try PagerDuty.filters(urgency: input.urgency, status: input.status, service: input.service)
@@ -294,7 +303,7 @@ extension PagerDuty {
             // Each incident's overview, the log entries that change it, one page of up to 100.
             for incident in found.items {
                 let entries: (items: [Entry], more: Bool) = try await PagerDuty.list(["incidents", incident.id, "log_entries"], "log_entries",
-                                                       query: ["is_overview": "true", "time_zone": "Etc/UTC"], limit: 100, on: service)
+                                                       query: ["is_overview": "true", "time_zone": "Etc/UTC"], limit: ReadLimit.most(100), on: service)
                 let ordered = PagerDuty.ordered(entries.items)
                 let ack = ordered.first { $0.type == "acknowledge_log_entry" }
                 let resolve = ordered.last { $0.type == "resolve_log_entry" }
@@ -309,7 +318,7 @@ extension PagerDuty {
             let acks = responses.compactMap(\.minutesToAcknowledge), resolves = responses.compactMap(\.minutesToResolve)
             let unacknowledged = responses.filter { $0.incident.status == "resolved" && $0.acknowledged == nil }
             var text = "\(AccessCheck.count(responses.count, "incident", "incidents")) \(PagerDuty.described(period.said, filters))"
-            text += found.more ? "; more match: pass offset \(offset + responses.count) to go on." : "."
+            text += found.more ? PagerDuty.goOn(offset + responses.count) : "."
             if let median = PagerDuty.median(acks) { text += " \(acks.count) acknowledged, median \(PagerDuty.span(median * 60)) to acknowledge." }
             if let median = PagerDuty.median(resolves) { text += " \(resolves.count) resolved, median \(PagerDuty.span(median * 60)) to resolve." }
             if !unacknowledged.isEmpty {
@@ -336,13 +345,14 @@ extension PagerDuty {
             }
             return try ServiceResult(text: text, structured: Result(
                 period: period.said, incidents: responses, medianMinutesToAcknowledge: PagerDuty.median(acks), medianMinutesToResolve: PagerDuty.median(resolves),
-                resolvedWithoutAcknowledgement: unacknowledged.map(\.incident.name), nextOffset: found.more ? offset + responses.count : nil))
+                resolvedWithoutAcknowledgement: unacknowledged.map(\.incident.name), nextOffset: found.more && offset + responses.count <= 9_000 ? offset + responses.count : nil))
         }
     }
 
     struct IncidentTimeline: ServiceOperation {
         struct Input: Decodable, Sendable { let incident: String }
         static let name = "incident-timeline"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit, .detection]
         static let summary = "One incident in full: its details, every log entry of its timeline, who triggered, acknowledged, escalated, reassigned and resolved it and when, and its notes."
         static let input = JSONSchema.object(["incident": .string("The incident's ID, such as Q2KAJR3MZD4BXE, or its number, such as 1042.")], required: ["incident"])
@@ -353,7 +363,7 @@ extension PagerDuty {
             let incident = try await PagerDuty.get(["incidents", asked], on: service, as: Answer.self).incident
             let kept = Kept(incident)
             let found: (items: [Entry], more: Bool) = try await PagerDuty.list(["incidents", incident.id, "log_entries"], "log_entries",
-                                                                               query: ["time_zone": "Etc/UTC"], limit: 500, on: service)
+                                                                               query: ["time_zone": "Etc/UTC"], limit: ReadLimit.most(500), on: service)
             struct Note: Decodable { let content: String?; let created_at: String?; let user: Ref? }
             struct Notes: Decodable { let notes: [Note]? }
             let notes = try await PagerDuty.get(["incidents", incident.id, "notes"], on: service, as: Notes.self).notes ?? []
@@ -369,7 +379,7 @@ extension PagerDuty {
                 "  \(event.at ?? "?") \(event.summary ?? event.type ?? "?")" + (event.channel.map { " (via \($0))" } ?? "") + (event.note.map { ": \($0)" } ?? "")
             }
             if shown.count > 80 { lines.append("  … \(shown.count - 80) more in the structured result.") }
-            if found.more { lines.append("The timeline runs past 500 entries; only the first 500 are read.") }
+            if found.more { lines.append("The timeline runs past \(found.items.count) entries, the most read\(ReadLimit.lifted ? "" : "; ask for everything to read the rest").") }
             lines.append("Notes: " + (notes.isEmpty ? "none" : String(notes.count)))
             lines += notes.map { "  \($0.created_at ?? "?") \($0.user?.summary ?? "someone"): \(String(($0.content ?? "").prefix(500)))" }
             struct Said: Encodable { let at: String?, by: String?, content: String? }
@@ -396,12 +406,13 @@ extension PagerDuty {
 
     /// Every escalation policy, up to 500.
     static func policies(on service: ServiceClient) async throws -> (items: [Policy], more: Bool) {
-        try await list(["escalation_policies"], "escalation_policies", query: ["sort_by": "name"], limit: 500, on: service)
+        try await list(["escalation_policies"], "escalation_policies", query: ["sort_by": "name"], limit: ReadLimit.most(500), on: service)
     }
 
     struct Services: ServiceOperation {
         struct Input: Decodable, Sendable { let query: String?, limit: Int? }
         static let name = "services"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "The services, each with its status, team and escalation policy, the policy's levels with their targets and delays; flags policies with one level only, and disabled services."
         static let input = JSONSchema.object([
@@ -410,8 +421,7 @@ extension PagerDuty {
         ])
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            let limit = input.limit ?? 200
-            guard (1...500).contains(limit) else { throw ServiceError.input("Ask for between 1 and 500 services.") }
+            let limit = try ReadLimit.listed(input.limit, 200, maximum: 500, "Ask for between 1 and 500 services.")
             let query = try input.query.map { try ServiceInput.query($0, limit: 200) }
             struct Service: Decodable { let id: String; let name: String?; let status: String?; let escalation_policy: Ref?; let teams: [Ref]?; let last_incident_timestamp: String? }
             let services: (items: [Service], more: Bool) = try await PagerDuty.list(["services"], "services", query: [
@@ -441,7 +451,7 @@ extension PagerDuty {
                     + " → \(item.escalationPolicy ?? "no escalation policy")" + (item.levels.map { ": \($0)" } ?? "")
             }
             if kept.count > 60 { text += "\n… \(kept.count - 60) more in the structured result." }
-            if policies.more { text += "\nThe account has more than 500 escalation policies; the levels of some services may be missing." }
+            if policies.more { text += "\nThe account has more than \(policies.items.count) escalation policies; the levels of some services may be missing." }
             struct Result: Encodable { let services: [Kept], singleLevelPolicies: [String], complete: Bool }
             return try ServiceResult(text: text, structured: Result(services: kept, singleLevelPolicies: single.compactMap(\.name), complete: !services.more && !policies.more))
         }
@@ -450,6 +460,7 @@ extension PagerDuty {
     struct OnCall: ServiceOperation {
         struct Input: Decodable, Sendable { let at: String? }
         static let name = "on-call"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit, .detection]
         static let summary = "Who is on call, now or at a time, for each escalation policy and level, from which schedule and until when; flags escalation policies with nobody on call at the first level."
         static let input = JSONSchema.object([
@@ -461,7 +472,7 @@ extension PagerDuty {
             struct Shift: Decodable { let escalation_policy: Ref?; let user: Ref?; let schedule: Ref?; let escalation_level: Int?; let start: String?; let end: String? }
             let shifts: (items: [Shift], more: Bool) = try await PagerDuty.list(["oncalls"], "oncalls", query: [
                 "since": at, "until": at, "time_zone": "Etc/UTC",
-            ], limit: 1_000, on: service)
+            ], limit: ReadLimit.most(1_000), on: service)
             let policies = try await PagerDuty.policies(on: service)
             struct Level: Encodable { let level: Int, people: [String] }
             struct Kept: Encodable { let policy: String, id: String?, levels: [Level] }
@@ -482,7 +493,7 @@ extension PagerDuty {
                 text += "\n\(item.policy): " + item.levels.map { "L\($0.level) \($0.people.joined(separator: ", "))" }.joined(separator: "; ")
             }
             if kept.count > 60 { text += "\n… \(kept.count - 60) more in the structured result." }
-            if shifts.more { text += "\nMore than 1,000 on-call entries: some policies are left out, and none is flagged." }
+            if shifts.more { text += "\nMore than \(shifts.items.count) on-call entries: some policies are left out, and none is flagged\(ReadLimit.lifted ? "" : "; ask for everything to read the rest")." }
             struct Result: Encodable { let at: String?, policies: [Kept], nobodyAtFirstLevel: [String], complete: Bool }
             return try ServiceResult(text: text, structured: Result(at: at, policies: kept, nobodyAtFirstLevel: uncovered.compactMap(\.name),
                                                                   complete: !shifts.more && !policies.more))
@@ -496,6 +507,7 @@ extension PagerDuty {
     struct Users: ServiceOperation {
         struct Input: Decodable, Sendable { let role: String?, query: String?, limit: Int? }
         static let name = "users"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "The account's users, with each one's base role, email, job title and teams, counts by role, who administers the account, and invitations not yet accepted."
         static let input = JSONSchema.object([
@@ -506,8 +518,7 @@ extension PagerDuty {
         ])
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            let limit = input.limit ?? 1_000
-            guard (1...2_000).contains(limit) else { throw ServiceError.input("Ask for between 1 and 2000 users.") }
+            let limit = try ReadLimit.listed(input.limit, 1_000, maximum: 2_000, "Ask for between 1 and 2000 users.")
             let role = try input.role.map { try ServiceInput.oneOf($0, PagerDuty.roles.keys.sorted(), "role") }
             let query = try input.query.map { try ServiceInput.query($0, limit: 200) }
             struct User: Decodable { let id: String; let name: String?; let email: String?; let role: String?; let job_title: String?; let invitation_sent: Bool?; let teams: [Ref]? }

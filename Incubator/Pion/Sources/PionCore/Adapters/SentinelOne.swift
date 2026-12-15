@@ -81,7 +81,7 @@ public enum SentinelOne {
     // MARK: Limits
 
     /// The most pages one listing reads.
-    static let maximumPages = 10
+    static var maximumPages: Int { ReadLimit.most(10) }
     /// How far back searches by time may reach.
     static let keptDays = 365.0
 
@@ -307,7 +307,7 @@ public enum SentinelOne {
         if let reason = listing.stopped {
             return "\nIncomplete: stopped at page \(listing.stoppedAt ?? listing.pages + 1) reading \(name) because \(reason); what the \(plural(listing.pages, "page")) before held is kept."
         }
-        return listing.more ? "\nIncomplete: stopped after \(plural(listing.pages, "page")) reading \(name), the most read at once; more remain\(listing.total.map { ", of \($0) SentinelOne said match" } ?? "")." : ""
+        return listing.more ? "\nIncomplete: stopped after \(plural(listing.pages, "page")) reading \(name), the most read at once; more remain\(listing.total.map { ", of \($0) SentinelOne said match" } ?? ""): ask for everything to read them." : ""
     }
 
     /// What SentinelOne says of one thing asked for by its exact ID.
@@ -538,6 +538,7 @@ extension SentinelOne {
     struct Agents: ServiceOperation {
         struct Input: Decodable, Sendable { let name: String?, networkStatus: String?, infected: Bool?, osType: String?, siteId: String?, groupId: String?, activeSince: String?, limit: Int? }
         static let name = "agents"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "Find agents by part of their computer name, network status, infection, OS, site or group, most recently active first, with each one's ID, OS, whether it is disconnected from the network, infected and in touch with the console, and when last active, saying when more matched than it kept."
         static let input = JSONSchema.object([
@@ -560,8 +561,7 @@ extension SentinelOne {
             if let site = input.siteId { query["siteIds"] = try SentinelOne.requireID(site, "the site's ID") }
             if let group = input.groupId { query["groupIds"] = try SentinelOne.requireID(group, "the group's ID") }
             if let since = input.activeSince { query["lastActiveDate__gte"] = try ServiceInput.time(since) }
-            let limit = input.limit ?? 50
-            guard (1...500).contains(limit) else { throw ServiceError.input("Ask for between 1 and 500 agents.") }
+            let limit = try ReadLimit.listed(input.limit, 50, maximum: 500, "Ask for between 1 and 500 agents.")
             let listing = try await SentinelOne.read(SentinelOne.agentsNeed) {
                 try await SentinelOne.list(service, ["agents"], query: query, as: Agent.self, size: min(limit, 500), limit: limit)
             }
@@ -570,7 +570,7 @@ extension SentinelOne {
                 : "\(SentinelOne.plural(agents.count, "agent")), most recently active first:\n" + agents.prefix(40).map(\.line).joined(separator: "\n")
             if agents.count > 40 { text += "\n\(agents.count - 40) more in the structured result." }
             let cut = listing.value.count > limit || (listing.more && listing.stopped == nil)
-            text += cut ? "\nMore agents match than the \(agents.count) kept\(listing.total.map { " (SentinelOne says \($0) match)" } ?? ""): narrow the name, status or site." : SentinelOne.stopped(listing, "agents")
+            text += cut ? "\nMore agents match than the \(agents.count) kept\(listing.total.map { " (SentinelOne says \($0) match)" } ?? ""): narrow the name, status or site, or ask for everything." : SentinelOne.stopped(listing, "agents")
             struct Kept: Encodable { let agents: [[String: CellValue]]; let total: Int?; let complete: Bool }
             return try ServiceResult(text: text, structured: Kept(agents: agents.map(\.fields), total: listing.total, complete: listing.complete && !cut))
         }
@@ -741,6 +741,7 @@ extension SentinelOne {
     struct Threats: ServiceOperation {
         struct Input: Decodable, Sendable { let computerName: String?, agentId: String?, incidentStatus: String?, confidence: String?, since: String?, until: String?, limit: Int? }
         static let name = "threats"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "Threats agents detected, newest first, by computer, agent, incident status, confidence and time, with each one's classification, confidence, mitigation status, incident status, analyst verdict and file, saying when more matched than it kept."
         static let input = JSONSchema.object([
@@ -760,8 +761,7 @@ extension SentinelOne {
             if let agent = input.agentId { query["agentIds"] = try SentinelOne.requireID(agent, "the agent's ID") }
             if let status = input.incidentStatus { query["incidentStatuses"] = try ServiceInput.oneOf(status, SentinelOne.incidentStatuses, "incidentStatus") }
             if let confidence = input.confidence { query["confidenceLevels"] = try ServiceInput.oneOf(confidence, SentinelOne.confidenceLevels, "confidence") }
-            let limit = input.limit ?? 50
-            guard (1...500).contains(limit) else { throw ServiceError.input("Ask for between 1 and 500 threats.") }
+            let limit = try ReadLimit.listed(input.limit, 50, maximum: 500, "Ask for between 1 and 500 threats.")
             let listing = try await SentinelOne.threats(query: query, limit: limit, service)
             let threats = Array(listing.value.prefix(limit))
             let window = "detected from \(SentinelOne.iso(since)) to \(SentinelOne.iso(until))"
@@ -769,7 +769,7 @@ extension SentinelOne {
                 : "\(SentinelOne.plural(threats.count, "threat")) \(window), newest first:\n" + threats.prefix(30).map(\.line).joined(separator: "\n")
             if threats.count > 30 { text += "\n\(threats.count - 30) more in the structured result." }
             let cut = listing.value.count > limit || (listing.more && listing.stopped == nil)
-            text += cut ? "\nMore threats match than the \(threats.count) kept, the newest\(listing.total.map { " (SentinelOne says \($0) match)" } ?? ""): narrow the window, computer or status." : SentinelOne.stopped(listing, "threats")
+            text += cut ? "\nMore threats match than the \(threats.count) kept, the newest\(listing.total.map { " (SentinelOne says \($0) match)" } ?? ""): narrow the window, computer or status, or ask for everything." : SentinelOne.stopped(listing, "threats")
             struct Kept: Encodable { let id: String; let line: String; let agent: String?; let incidentStatus: String?; let verdict: String?; let confidence: String?; let sha1: String?; let sha256: String? }
             struct All: Encodable { let threats: [Kept]; let since: String; let until: String; let total: Int?; let complete: Bool }
             return try ServiceResult(text: text, structured: All(threats: threats.map { Kept(id: $0.id, line: $0.line, agent: $0.agentID, incidentStatus: $0.incidentStatus, verdict: $0.verdict,
@@ -858,7 +858,7 @@ extension SentinelOne {
             var notes: [String] = []
             do {
                 let listing = try await SentinelOne.read(SentinelOne.threatsNeed) {
-                    try await SentinelOne.list(service, ["threats", id, "notes"], query: [:], as: Note.self, size: 100, pages: 2)
+                    try await SentinelOne.list(service, ["threats", id, "notes"], query: [:], as: Note.self, size: 100, pages: ReadLimit.most(2))
                 }
                 notes = listing.value.map { "\($0.createdAt ?? "?") \($0.creator ?? "someone not named"): \(String(($0.text ?? "").prefix(500)))" }
                 lines.append(notes.isEmpty ? "Notes: none\(listing.complete ? "" : " in what was read")." : "Notes:\n" + notes.joined(separator: "\n"))
@@ -911,6 +911,7 @@ extension SentinelOne {
     struct Activities: ServiceOperation {
         struct Input: Decodable, Sendable { let agentId: String?, threatId: String?, userId: String?, types: [Int]?, since: String?, until: String?, limit: Int? }
         static let name = "activities"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "The activity log, newest first: who did what and when, by agent, threat, user, activity type and time, each entry with its type, description and who did it, saying when more matched than it kept."
         static let input = JSONSchema.object([
@@ -933,8 +934,7 @@ extension SentinelOne {
                 guard (1...50).contains(types.count), types.allSatisfy({ (0...1_000_000).contains($0) }) else { throw ServiceError.input("Give between 1 and 50 activity types, as activity-types lists them.") }
                 query["activityTypes"] = types.map(String.init).joined(separator: ",")
             }
-            let limit = input.limit ?? 100
-            guard (1...1_000).contains(limit) else { throw ServiceError.input("Ask for between 1 and 1,000 entries.") }
+            let limit = try ReadLimit.listed(input.limit, 100, maximum: 1_000, "Ask for between 1 and 1,000 entries.")
             let listing = try await SentinelOne.read(SentinelOne.activitiesNeed) {
                 try await SentinelOne.list(service, ["activities"], query: query, as: Activity.self, size: min(limit, 1_000), limit: limit)
             }
@@ -944,7 +944,7 @@ extension SentinelOne {
                 : "\(SentinelOne.plural(entries.count, "entry")) \(window), newest first:\n" + entries.prefix(50).map(\.line).joined(separator: "\n")
             if entries.count > 50 { text += "\n\(entries.count - 50) more in the structured result." }
             let cut = listing.value.count > limit || (listing.more && listing.stopped == nil)
-            text += cut ? "\nMore entries match than the \(entries.count) kept, the newest\(listing.total.map { " (SentinelOne says \($0) match)" } ?? ""): narrow the window or types." : SentinelOne.stopped(listing, "the activity log")
+            text += cut ? "\nMore entries match than the \(entries.count) kept, the newest\(listing.total.map { " (SentinelOne says \($0) match)" } ?? ""): narrow the window or types, or ask for everything." : SentinelOne.stopped(listing, "the activity log")
             struct Kept: Encodable { let entries: [String]; let total: Int?; let complete: Bool }
             return try ServiceResult(text: text, structured: Kept(entries: entries.map(\.line), total: listing.total, complete: listing.complete && !cut))
         }
@@ -972,13 +972,13 @@ extension SentinelOne {
     struct Sites: ServiceOperation {
         struct Input: Decodable, Sendable { let limit: Int? }
         static let name = "sites"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "The sites this token sees, with each one's ID, account, state, type and licences, saying when more matched than it kept."
         static let input = JSONSchema.object(["limit": .integer("How many sites, at most. 200 when left out.", minimum: 1, maximum: 1_000)])
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            let limit = input.limit ?? 200
-            guard (1...1_000).contains(limit) else { throw ServiceError.input("Ask for between 1 and 1,000 sites.") }
+            let limit = try ReadLimit.listed(input.limit, 200, maximum: 1_000, "Ask for between 1 and 1,000 sites.")
             let listing = try await SentinelOne.read(SentinelOne.sitesNeed) { try await SentinelOne.sites(service, query: [:], limit: limit) }
             let sites = Array(listing.value.prefix(limit))
             let lines = sites.map { site in
@@ -1007,6 +1007,7 @@ extension SentinelOne {
     struct Groups: ServiceOperation {
         struct Input: Decodable, Sendable { let siteId: String?, limit: Int? }
         static let name = "groups"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "Groups of agents, with each one's ID, site, type, how many agents it holds and whether it is the site's default, optionally of one site, saying when more matched than it kept."
         static let input = JSONSchema.object([
@@ -1017,8 +1018,7 @@ extension SentinelOne {
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
             var query: [String: String?] = [:]
             if let site = input.siteId { query["siteIds"] = try SentinelOne.requireID(site, "the site's ID") }
-            let limit = input.limit ?? 200
-            guard (1...1_000).contains(limit) else { throw ServiceError.input("Ask for between 1 and 1,000 groups.") }
+            let limit = try ReadLimit.listed(input.limit, 200, maximum: 1_000, "Ask for between 1 and 1,000 groups.")
             let listing = try await SentinelOne.read(SentinelOne.groupsNeed) {
                 try await SentinelOne.list(service, ["groups"], query: query, as: [String: CellValue].self, size: min(limit, 300), limit: limit)
             }
@@ -1038,6 +1038,7 @@ extension SentinelOne {
     struct Exclusions: ServiceOperation {
         struct Input: Decodable, Sendable { let type: String?, osType: String?, limit: Int? }
         static let name = "exclusions"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "Exclusions, newest first: what each lets the agents ignore (a path, hash, certificate, browser or file type), its mode, OS and scope, and who added it and when. An exclusion an attacker added hides what they do. Says when it read only part."
         static let input = JSONSchema.object([
@@ -1050,8 +1051,7 @@ extension SentinelOne {
             var query: [String: String?] = [:]
             if let type = input.type { query["type"] = try ServiceInput.oneOf(type, SentinelOne.exclusionTypes, "type") }
             if let os = input.osType { query["osTypes"] = try ServiceInput.oneOf(os, SentinelOne.osTypes, "osType") }
-            let limit = input.limit ?? 200
-            guard (1...1_000).contains(limit) else { throw ServiceError.input("Ask for between 1 and 1,000 exclusions.") }
+            let limit = try ReadLimit.listed(input.limit, 200, maximum: 1_000, "Ask for between 1 and 1,000 exclusions.")
             // Read whole, then newest first, so the newest are those shown whatever order SentinelOne lists them in.
             let listing = try await SentinelOne.read(SentinelOne.exclusionsNeed) {
                 try await SentinelOne.list(service, ["exclusions"], query: query, as: [String: CellValue].self, size: 1_000)

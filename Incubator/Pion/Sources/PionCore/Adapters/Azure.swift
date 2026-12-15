@@ -109,11 +109,12 @@ public enum Azure {
     static let activityVersion = "2015-04-01", alertsVersion = "2022-01-01", authorizationVersion = "2022-04-01"
     static let graphVersion = "2022-10-01", pricingsVersion = "2024-01-01", eligibilityVersion = "2020-10-01"
     /// The most pages one listing reads.
-    static let maximumPages = 20
+    static var maximumPages: Int { ReadLimit.most(20) }
     /// The most role definitions role-assignments looks up by name, one request each.
-    static let definitionLookups = 40
+    static var definitionLookups: Int { ReadLimit.most(40) }
     /// The most pages of Resource Graph rows one query reads, and the rows it reads before stopping: what a result keeps.
-    static let graphPages = 5, graphRows = 100
+    static var graphPages: Int { ReadLimit.most(5) }
+    static var graphRows: Int { ReadLimit.most(100) }
 
     // MARK: Inputs
 
@@ -315,6 +316,7 @@ extension Azure {
             let failuresOnly: Bool?, since: String?, until: String?, limit: Int?
         }
         static let name = "activity-log"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "Subscription activity log events, newest first, by time, caller, one of resource group, resource, resource provider or correlation ID, operation and outcome, with each event's caller IP, claims, the permission it used and its correlation ID, saying when it stopped before reading everything."
         static let input = JSONSchema.object([
@@ -382,7 +384,7 @@ extension Azure {
                 throw ServiceError.input("Azure's activity log takes one of resourceGroup, resource, resourceProvider and correlationId at a time, with the time range and optionally caller and failuresOnly; give only one of \(narrowed.joined(separator: " and ")).")
             }
             let (since, until) = try Self.window(input.since, input.until)
-            let limit = Int(try Graph.limit(input.limit, default: 25, maximum: 100))!
+            let limit = try Graph.limit(input.limit, default: 25, maximum: 100)
             var filter = ["eventTimestamp ge '\(since)'", "eventTimestamp le '\(until)'"]
             if let caller = input.caller { filter.append("caller eq '\(try ServiceInput.quoted(caller, "caller"))'") }
             if let group = input.resourceGroup { filter.append("resourceGroupName eq '\(try ServiceInput.quoted(group, "resourceGroup"))'") }
@@ -429,6 +431,7 @@ extension Azure {
     struct DefenderAlerts: ServiceOperation {
         struct Input: Decodable, Sendable { let severity: String?, status: String?, since: String?, limit: Int? }
         static let name = "defender-alerts"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "Microsoft Defender for Cloud alerts, newest first, by severity, status and time, with their entities, techniques and evidence."
         static let input = JSONSchema.object([
@@ -442,7 +445,7 @@ extension Azure {
             let severity = try input.severity.map { try ServiceInput.oneOf($0, ["Informational", "Low", "Medium", "High"], "severity") }
             let status = try input.status.map { try ServiceInput.oneOf($0, ["Active", "InProgress", "Resolved", "Dismissed"], "status") }
             let since = ServiceAlert.time(try input.since.map(ServiceInput.time) ?? ServiceInput.daysAgo(7))!
-            let limit = Int(try Graph.limit(input.limit, default: 25, maximum: 100))!
+            let limit = try Graph.limit(input.limit, default: 25, maximum: 100)
             let listing = try await Azure.alerts(service)
             let made = { (alert: Alert) in ServiceAlert.time(alert.properties?.timeGeneratedUtc) }
             let matched = listing.value.filter { alert in
@@ -464,6 +467,7 @@ extension Azure {
     struct ResourceGraph: ServiceOperation {
         struct Input: Decodable, Sendable { let query: String; let pageToken: String?; let pageSize: Int? }
         static let name = "resource-graph"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "Run a KQL query over the subscription's resources and return its columns and rows, saying when more matched than were read. Read-only."
         static let input = JSONSchema.object([
@@ -512,19 +516,20 @@ extension Azure {
                 notice += "\nMore rows remain than the \(rows.count) read. Summarize, filter or project fewer rows to see the rest."
             }
             if truncated && token == nil { notice += "\nAzure cut the result short and could not page it, so rows past those returned are missing: order the query and use take, or summarize." }
-            if token != nil && rows.count <= 100 { notice += "\nContinue with nextPageToken and the same query, subscription and pageSize." }
-            if rows.count > 100 { notice += "\nOnly the first 100 rows are kept. Run again with pageSize to collect every page without skipping rows." }
+            if token != nil && rows.count <= ReadLimit.most(100) { notice += "\nContinue with nextPageToken and the same query, subscription and pageSize." }
+            if rows.count > ReadLimit.most(100) { notice += "\nOnly the first 100 rows are kept. Run again with pageSize to collect every page without skipping rows." }
             // On a resumed page totalRecords still counts the whole query, not just the remaining rows.
-            let complete = token == nil && !truncated && rows.count <= 100
+            let complete = token == nil && !truncated && rows.count <= ReadLimit.most(100)
                 && (input.pageToken != nil || (total.map { $0 <= rows.count } ?? true))
             return try ServiceTable(columns: columns, rows: rows)
-                .result(nextPageToken: rows.count <= 100 ? token : nil, complete: complete).adding(notice)
+                .result(nextPageToken: rows.count <= ReadLimit.most(100) ? token : nil, complete: complete).adding(notice)
         }
     }
 
     struct RoleAssignments: ServiceOperation {
         struct Input: Decodable, Sendable { let principalId: String?, atScope: Bool? }
         static let name = "role-assignments"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "Who has access to the subscription, with each assignment's role name and scope, and the roles eligible through Privileged Identity Management, saying what it does not cover."
         static let input = JSONSchema.object([
@@ -595,6 +600,7 @@ extension Azure {
     struct DenyAssignments: ServiceOperation {
         struct Input: Decodable, Sendable {}
         static let name = "deny-assignments"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "Deny assignments on the subscription: which actions are denied to whom, at which scope, and who is exempt."
         static let input = JSONSchema.object([:])

@@ -60,6 +60,7 @@ public enum CrtSh {
     struct Certificates: ServiceOperation {
         struct Input: Decodable, Sendable { let domain: String, subdomains: Bool?, expired: Bool?, limit: Int? }
         static let name = "certificates"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "The hosts under a domain and the other domains they share certificates with, from every certificate issued for its names, newest first."
         static let input = JSONSchema.object([
@@ -71,8 +72,7 @@ public enum CrtSh {
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
             let domain = try CrtSh.domain(input.domain)
-            let limit = input.limit ?? 20
-            guard (1...100).contains(limit) else { throw ServiceError.input("Ask for between 1 and 100 certificates.") }
+            let limit = try ReadLimit.listed(input.limit, 20, maximum: 100, "Ask for between 1 and 100 certificates.")
             var query: [String: String?] = ["q": input.subdomains == false ? domain : "%." + domain, "output": "json", "deduplicate": "Y"]
             if input.expired != true { query["exclude"] = "expired" }
             let entries: [Entry]
@@ -94,7 +94,7 @@ public enum CrtSh {
                 let host = name.hasPrefix("*.") ? String(name.dropFirst(2)) : name
                 if host == domain || host.hasSuffix("." + domain) { names.insert(name) } else { others.insert(name) }
             }
-            let shownNames = names.sorted().prefix(300), shownOthers = others.sorted().prefix(50)
+            let shownNames = names.sorted().prefix(ReadLimit.most(300)), shownOthers = others.sorted().prefix(ReadLimit.most(50))
             var lines = ["\(entries.count) \(kind) for \(domain)\(input.subdomains == false ? "" : " and its subdomains"), naming \(names.count) hosts under it."]
             lines.append("Hosts: " + shownNames.joined(separator: ", ") + (names.count > shownNames.count ? ", and \(names.count - shownNames.count) more" : ""))
             if !others.isEmpty {

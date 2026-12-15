@@ -20,7 +20,8 @@ extension Azure {
                                    "Microsoft.Network", "Microsoft.Compute"]
     /// The most activity log requests one check of the watch sends, and one call of security-events: Azure allows a
     /// subscription's reader thousands of reads an hour, so both leave most for investigations.
-    static let watchRequests = 12, eventsRequests = 30
+    static let watchRequests = 12
+    static var eventsRequests: Int { ReadLimit.most(30) }
     /// The most pages of the directory activity log one read takes.
     static let directoryPages = 2
 
@@ -358,6 +359,7 @@ extension Azure {
     struct SecurityEvents: ServiceOperation {
         struct Input: Decodable, Sendable { let since: String?, until: String? }
         static let name = "security-events"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "What the alert watch wakes for, for a window, newest first and each kind in turn: open high-severity Defender for Cloud alerts, and activity log entries that open the way in or hide what follows: Owner, Contributor, User Access Administrator or Role Based Access Control Administrator granted on the subscription, Key Vault access changed, diagnostic settings deleted, locks and policy assignments removed, network rules opened to the internet, commands run on VMs, storage opened to public or shared key access, and access elevated by a Global Administrator; saying what it searched, what it could not read and why, and what it does not watch."
         static let input = JSONSchema.object([

@@ -26,9 +26,9 @@ public enum Vanta {
 
         ## Caveats
 
-        - Reads stop at 1,000 people, 500 tests, documents, vendors and controls, and 300 policies, and say so: a larger \
-        population is counted only from those.
-        - Failing resources are read for the first ten tests listed only: the others have them too.
+        - Unless you ask for everything, reads stop at 1,000 people, 500 tests, documents, vendors and controls, and 300 \
+        policies, and say so: a larger population is counted only from those.
+        - As a rule failing resources are read for the first ten tests listed only: the others have them too.
         """,
         iconName: "vanta",
         configuration: .connection(.init(endpoint: URL(string: "https://api.vanta.com/v1")!,
@@ -89,9 +89,7 @@ public enum Vanta {
     }
 
     static func limit(_ value: Int?, _ fallback: Int, _ most: Int, _ what: String) throws -> Int {
-        let value = value ?? fallback
-        guard (1...most).contains(value) else { throw ServiceError.input("List between 1 and \(most) \(what).") }
-        return value
+        try ReadLimit.listed(value, fallback, maximum: most, "List between 1 and \(most) \(what).")
     }
 
     /// A date as the day alone.
@@ -124,7 +122,7 @@ public enum Vanta {
     /// `missing`'s answer when a framework was asked for and the program has no such framework; nil otherwise.
     static func unknown(framework wanted: String?, on service: ServiceClient) async throws -> ServiceResult? {
         guard let wanted else { return nil }
-        let frameworks: (items: [Framework], complete: Bool) = try await all(service, ["frameworks"], pages: 3)
+        let frameworks: (items: [Framework], complete: Bool) = try await all(service, ["frameworks"], pages: ReadLimit.most(3))
         return frameworks.items.contains { $0.id == wanted } ? nil : try missing(wanted, frameworks.items)
     }
 }
@@ -153,6 +151,7 @@ extension Vanta {
     struct Frameworks: ServiceOperation {
         struct Input: Decodable, Sendable { let framework: String?, limit: Int? }
         static let name = "frameworks"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "The frameworks in the Vanta program, such as SOC 2 or ISO 27001, each with how many controls are complete and documents and tests passing; with a framework, its controls too, each with its owner, those without one first."
         static let input = JSONSchema.object([
@@ -163,14 +162,14 @@ extension Vanta {
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
             let wanted = try input.framework.map { try Vanta.identifier($0, "framework") }
             let limit = try Vanta.limit(input.limit, 50, 200, "controls")
-            let frameworks: (items: [Framework], complete: Bool) = try await Vanta.all(service, ["frameworks"], pages: 3)
+            let frameworks: (items: [Framework], complete: Bool) = try await Vanta.all(service, ["frameworks"], pages: ReadLimit.most(3))
             guard let wanted else {
                 struct Report: Encodable { let frameworks: [Framework] }
                 let text = frameworks.items.isEmpty ? "The Vanta program has no frameworks." : frameworks.items.map(\.line).joined(separator: "\n")
                 return try ServiceResult(text: text, structured: Report(frameworks: frameworks.items))
             }
             guard let framework = frameworks.items.first(where: { $0.id == wanted }) else { return try Vanta.missing(wanted, frameworks.items) }
-            let controls: (items: [Control], complete: Bool) = try await Vanta.all(service, ["frameworks", framework.id, "controls"], pages: 5)
+            let controls: (items: [Control], complete: Bool) = try await Vanta.all(service, ["frameworks", framework.id, "controls"], pages: ReadLimit.most(5))
             let unowned = controls.items.filter { $0.owner == nil }
             let listed = (unowned + controls.items.filter { $0.owner != nil }).prefix(limit)
             struct Report: Encodable {
@@ -209,6 +208,7 @@ extension Vanta {
     struct FailingTests: ServiceOperation {
         struct Input: Decodable, Sendable { let framework: String?, status: String?, limit: Int?, entities: Int? }
         static let name = "failing-tests"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "Vanta's automated tests that need attention, soonest remediation deadline first, each with its category, integrations, owner, how many items fail and by when they must be fixed, and the resources failing the first ten, such as an account, bucket or person."
         static let input = JSONSchema.object([
@@ -219,18 +219,18 @@ extension Vanta {
         ])
 
         /// The most tests whose failing resources are read, each one more request.
-        static let detailed = 10
+        static var detailed: Int { ReadLimit.most(10) }
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
             let framework = try input.framework.map { try Vanta.identifier($0, "framework") }
             let status = try ServiceInput.oneOf(input.status ?? "NEEDS_ATTENTION", Vanta.testStatuses, "status")
             let limit = try Vanta.limit(input.limit, 25, 100, "tests")
-            let perTest = input.entities ?? 10
+            let perTest = input.entities ?? ReadLimit.most(10)
             guard (0...50).contains(perTest) else { throw ServiceError.input("Read between 0 and 50 failing resources for each test.") }
             // Vanta answers an unknown framework with no tests, which would read as none failing.
             if let unknown = try await Vanta.unknown(framework: framework, on: service) { return unknown }
             let read: (items: [Test], complete: Bool) = try await Vanta.all(service, ["tests"], query: ["statusFilter": status, "frameworkFilter": framework],
-                                                                           pages: 5)
+                                                                           pages: ReadLimit.most(5))
             // Most urgent first: the soonest deadline, then those without one, by name.
             let tests = read.items.sorted { a, b in
                 switch (ServiceAlert.time(a.remediationStatusInfo?.soonestRemediateByDate), ServiceAlert.time(b.remediationStatusInfo?.soonestRemediateByDate)) {
@@ -245,7 +245,7 @@ extension Vanta {
             if status == "NEEDS_ATTENTION", perTest > 0 {
                 for test in listed.prefix(Self.detailed) {
                     failing[test.id] = try await Vanta.all(service, ["tests", test.id, "entities"], query: ["entityStatus": "FAILING"],
-                                                           pageSize: perTest, pages: 1).items
+                                                           pageSize: min(Vanta.pageSize, perTest), pages: input.entities == nil ? ReadLimit.most(1) : 1).items
                 }
             }
             let byRemediation = Dictionary(tests.map { ($0.remediationStatusInfo?.status ?? "unknown", 1) }, uniquingKeysWith: +)
@@ -311,6 +311,7 @@ extension Vanta {
     struct People: ServiceOperation {
         struct Input: Decodable, Sendable { let employment: String?, show: String?, limit: Int? }
         static let name = "people"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "Everyone Vanta tracks, current staff by default, with how many have completed, are due soon or are overdue on security training, policy acceptance, background checks and device monitoring, and those overdue or due soon listed with which trainings and policies they still owe."
         static let input = JSONSchema.object([
@@ -324,7 +325,7 @@ extension Vanta {
             let show = try ServiceInput.oneOf(input.show ?? "attention", ["attention", "overdue", "all"], "show")
             let limit = try Vanta.limit(input.limit, 50, 200, "people")
             let read: (items: [Person], complete: Bool) = try await Vanta.all(service, ["people"],
-                query: ["employmentStatus": employment == "ALL" ? nil : employment], pages: 10)
+                query: ["employmentStatus": employment == "ALL" ? nil : employment], pages: ReadLimit.most(10))
             let people = read.items
             // Counts of each task's status, by kind of task; a disabled task counts as disabled whatever its status.
             var counts: [String: [String: Int]] = [:]
@@ -391,6 +392,7 @@ extension Vanta {
     struct Policies: ServiceOperation {
         struct Input: Decodable, Sendable { let maxAgeDays: Int?, show: String?, limit: Int? }
         static let name = "policies"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "Every policy in Vanta with its status, when it was last approved and its latest version's state, flagging those never approved, approved longer ago than a year (or as asked), expired or needing remediation."
         static let input = JSONSchema.object([
@@ -404,7 +406,7 @@ extension Vanta {
             guard (30...1095).contains(maxAge) else { throw ServiceError.input("Give maxAgeDays between 30 and 1095.") }
             let show = try ServiceInput.oneOf(input.show ?? "attention", ["attention", "all"], "show")
             let limit = try Vanta.limit(input.limit, 100, 200, "policies")
-            let read: (items: [Policy], complete: Bool) = try await Vanta.all(service, ["policies"], pages: 3)
+            let read: (items: [Policy], complete: Bool) = try await Vanta.all(service, ["policies"], pages: ReadLimit.most(3))
             func issues(_ policy: Policy) -> [String] {
                 var issues: [String] = []
                 if policy.status == "NEEDS_REMEDIATION" { issues.append("needs remediation") }
@@ -438,6 +440,7 @@ extension Vanta {
     struct Documents: ServiceOperation {
         struct Input: Decodable, Sendable { let framework: String?, show: String?, limit: Int? }
         static let name = "documents"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "The evidence documents Vanta asks for, counted by status, with those that need a document or an update listed with their category and since when."
         static let input = JSONSchema.object([
@@ -453,7 +456,7 @@ extension Vanta {
             // Vanta answers an unknown framework with no documents, which would read as none missing.
             if let unknown = try await Vanta.unknown(framework: framework, on: service) { return unknown }
             let read: (items: [Document], complete: Bool) = try await Vanta.all(service, ["documents"],
-                repeated: framework.map { ["frameworkMatchesAny": [$0]] } ?? [:], pages: 5)
+                repeated: framework.map { ["frameworkMatchesAny": [$0]] } ?? [:], pages: ReadLimit.most(5))
             let needing = ["Needs document", "Needs update"]
             let matched = read.items.filter { show == "all" || needing.contains($0.uploadStatus ?? "") }
                 .sorted { (needing.contains($0.uploadStatus ?? "") ? 0 : 1, $0.title ?? "") < (needing.contains($1.uploadStatus ?? "") ? 0 : 1, $1.title ?? "") }
@@ -483,6 +486,7 @@ extension Vanta {
     struct Vendors: ServiceOperation {
         struct Input: Decodable, Sendable { let status: String?, show: String?, limit: Int? }
         static let name = "vendors"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "Vanta's vendor inventory, counted by inherent risk, each with its residual risk, security owner and last and next security review, flagging reviews overdue, critical and high-risk vendors never reviewed, and vendors without a security owner or risk score."
         static let input = JSONSchema.object([
@@ -495,7 +499,7 @@ extension Vanta {
             let status = try ServiceInput.oneOf(input.status ?? "MANAGED", Vanta.vendorStatuses, "status")
             let show = try ServiceInput.oneOf(input.show ?? "attention", ["attention", "all"], "show")
             let limit = try Vanta.limit(input.limit, 50, 200, "vendors")
-            let read: (items: [Vendor], complete: Bool) = try await Vanta.all(service, ["vendors"], repeated: ["statusMatchesAny": [status]], pages: 5)
+            let read: (items: [Vendor], complete: Bool) = try await Vanta.all(service, ["vendors"], repeated: ["statusMatchesAny": [status]], pages: ReadLimit.most(5))
             func issues(_ vendor: Vendor) -> [String] {
                 var issues: [String] = []
                 if let late = Vanta.days(since: vendor.nextSecurityReviewDueDate), late > 0 { issues.append("security review overdue by \(late) days") }

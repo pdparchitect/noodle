@@ -127,33 +127,33 @@ public enum GoogleCloud {
 
     /// The most pages of up to 1000 folders and projects one listing reads, 10,000 in all: Cloud Asset allows 100
     /// listings a minute for a project, so this leaves room for the rest of an investigation.
-    static let listingPages = 10
+    static var listingPages: Int { ReadLimit.most(10) }
     /// The most resources Logging searches in one request, which Google does not raise.
     static let namesPerSearch = 100
     /// The most Logging requests one audit log search sends, across all its resources: Logging allows 60 searches a
     /// minute for the project Pion's requests count against, and an investigation runs several.
-    static let searchRequests = 20
+    static var searchRequests: Int { ReadLimit.most(20) }
     /// The most pages one search of up to 100 resources reads, as Logging may hand back empty pages that still lead on.
-    static let searchPages = 10
+    static var searchPages: Int { ReadLimit.most(10) }
     /// The most pages of findings or resources one call reads.
-    static let findingPages = 5
-    static let resourcePages = 10
+    static var findingPages: Int { ReadLimit.most(5) }
+    static var resourcePages: Int { ReadLimit.most(10) }
     /// How many results each lists in its text; the structured result keeps more.
     static let shown = 30
     /// The most pages of up to 1000 IAM policies, keys or organisation policies one call reads, 10,000 in all, as for
     /// folders and projects: well under Cloud Asset's 100 listings a minute for the project Pion's requests count
     /// against and 800 a minute for an organisation.
-    static let policyPages = 10
+    static var policyPages: Int { ReadLimit.most(10) }
     /// The most pages one snapshot of asset-history reads; it reads two, then and now, so ten requests in all.
-    static let historyPages = 5
+    static var historyPages: Int { ReadLimit.most(5) }
     /// The most pages of up to 100 Security Command Center sources check-access reads, and how many of them it asks
     /// which permissions the account holds, one request each: an organisation has one source per built-in service and
     /// integration, a few dozen at most.
-    static let sourcePages = 5
-    static let sourceChecks = 20
+    static var sourcePages: Int { ReadLimit.most(5) }
+    static var sourceChecks: Int { ReadLimit.most(20) }
     /// The most pages of up to 1000 groups scc-summary reads: more groups than categories, severities and projects
     /// usually make.
-    static let groupPages = 3
+    static var groupPages: Int { ReadLimit.most(3) }
 
     // MARK: Folders and projects
 
@@ -342,6 +342,7 @@ extension GoogleCloud {
             let logViews: [String]?, since: String?, until: String?, limit: Int?
         }
         static let name = "audit-logs"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "Cloud Audit Log entries across the scope, its folders and its projects, and any log views named, newest first, by principal (what they did as themselves or while impersonating a service account), method, resource, caller IP, outcome, service and log, with who acted, the service account key and delegation behind it, what an IAM change granted or revoked, the permissions checked and the request's and response's key fields, saying what was and was not searched."
         static let input = JSONSchema.object([
@@ -439,7 +440,7 @@ extension GoogleCloud {
         static let responseFields = ["name", "uniqueId", "email", "keyType", "keyOrigin", "validAfterTime", "validBeforeTime", "disabled",
                                      "targetLink", "operationType", "writerIdentity"]
         /// How many characters of each request or response field are kept.
-        static let fieldLength = 200
+        static var fieldLength: Int { ReadLimit.most(200) }
 
         struct Payload: Codable {
             let methodName: String?, serviceName: String?, resourceName: String?, authenticationInfo: Authentication?
@@ -631,8 +632,7 @@ extension GoogleCloud {
             }
             filter.append("timestamp>=\"\(since)\"")
             if let until { filter.append("timestamp<=\"\(until)\"") }
-            let limit = input.limit ?? 50
-            guard (1...200).contains(limit) else { throw ServiceError.input("Ask for between 1 and 200 entries.") }
+            let limit = try ReadLimit.listed(input.limit, 50, maximum: 200, "Ask for between 1 and 200 entries.")
             let query = filter.joined(separator: " AND ")
             var coverage = Coverage(since: since, until: until)
 
@@ -686,7 +686,7 @@ extension GoogleCloud {
                 let need = kind == .view ? Need.logViews : Need.logs, on = kind == .view ? GoogleCloud.listed(names) : own
                 while found.calls < allowed {
                     let body = Body(resourceNames: names, filter: query, orderBy: "timestamp desc",
-                                    pageSize: min(limit - found.entries.count, pageSize ?? limit), pageToken: page)
+                                    pageSize: min(1_000, limit - found.entries.count, pageSize ?? limit), pageToken: page)
                     found.calls += 1
                     let answer: Entries
                     do {
@@ -820,6 +820,7 @@ extension GoogleCloud {
     struct Findings: ServiceOperation {
         struct Input: Decodable, Sendable { let severities: [String]?, category: String?, since: String?, limit: Int?, includeMuted: Bool? }
         static let name = "scc-findings"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "Active Security Command Center findings, newest first, by severity, category and time, with their class, the resource each concerns, who acted and from where for threats, and how many matched in all; muted ones only when asked."
         static let input = JSONSchema.object([
@@ -849,8 +850,7 @@ extension GoogleCloud {
             filter.append("(" + severities.map { "severity=\"\($0)\"" }.joined(separator: " OR ") + ")")
             if let category = input.category { filter.append("category=" + (try GoogleCloud.quoted(category, "the category"))) }
             if let since = input.since { filter.append("event_time>=\"\(try ServiceInput.time(since))\"") }
-            let limit = input.limit ?? 25
-            guard (1...100).contains(limit) else { throw ServiceError.input("Ask for between 1 and 100 findings.") }
+            let limit = try ReadLimit.listed(input.limit, 25, maximum: 100, "Ask for between 1 and 100 findings.")
             let center = try service.at(host: "securitycenter.googleapis.com")
             var results: [Result] = [], token: String?, total: Int?, stopped: String?
             for page in 0..<findingPages {
@@ -859,7 +859,7 @@ extension GoogleCloud {
                     answer = try await GoogleCloud.read(.findings, own) {
                         try await center.get(["v2", scope.level, scope.id, "sources", "-", "findings"], query: [
                             "filter": filter.joined(separator: " AND "), "orderBy": "event_time desc",
-                            "pageSize": String(limit - results.count), "pageToken": token,
+                            "pageSize": String(min(1_000, limit - results.count)), "pageToken": token,
                         ], as: Answer.self)
                     }
                 } catch where page > 0 {
@@ -893,7 +893,7 @@ extension GoogleCloud {
             }
             let more = token != nil || (total.map { $0 > results.count } ?? false)
             if more {
-                lines.append("Showing \(results.count)\(total.map { " of the \($0)" } ?? "") matching findings; more exist: narrow by category or since, or raise limit up to 100.")
+                lines.append("Showing \(results.count)\(total.map { " of the \($0)" } ?? "") matching findings; more exist: narrow by category or since, raise limit up to 100, or ask for everything.")
             } else if let total, !results.isEmpty {
                 lines.append("All \(total) matching findings are shown.")
             }
@@ -911,6 +911,7 @@ extension GoogleCloud {
     struct IAMPolicies: ServiceOperation {
         struct Input: Decodable, Sendable { let member: String?, resource: String?, role: String? }
         static let name = "iam-policies"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "Who can do what on which resource across the scope, under IAM allow policies: for a member, including access through groups, or for a resource, with each binding's condition and what the analysis could not cover."
         static let input = JSONSchema.object([
@@ -1024,6 +1025,7 @@ extension GoogleCloud {
             let pageSize: Int?
         }
         static let name = "find-resources"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "Discover resources by type, name, creation time and location. Keeps full resource properties, including network interfaces, addresses, endpoints and configuration where Cloud Asset supplies them. Supports resumable pages; inventory may lag the live service."
         static let input = JSONSchema.object([
@@ -1036,7 +1038,7 @@ extension GoogleCloud {
         ], required: ["assetTypes"])
 
         /// The most resources the structured result keeps.
-        static let kept = 100
+        static var kept: Int { ReadLimit.most(100) }
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
             let scope = try GoogleCloud.scope(service)
@@ -1157,7 +1159,7 @@ extension GoogleCloud {
             if token != nil {
                 lines.append(paged ? "More assets remain. Continue with nextPageToken and the same scope, types, filters and pageSize."
                     : matching.count >= Self.kept
-                    ? "More may match: reading stopped once \(Self.kept) were found; narrow by name or type."
+                    ? "More may match: reading stopped once \(Self.kept) were found; narrow by name or type, or ask for everything."
                     : "More may match: only the first \(read) resources were read, the most one search reads; narrow by name or type, or set the account to a folder or project.")
             }
             if let stopped { lines.append("Read only in part: a later page could not be read (\(stopped)).") }
@@ -1165,7 +1167,7 @@ extension GoogleCloud {
                 lines.append("\(undated) of the resources read record no creation time Cloud Asset shows, so whether they were made since \(createdSince ?? "then") is unknown and they were left out; audit-logs shows what was made, such as method compute.instances.insert.")
             }
             if let retiredNote { lines.append(retiredNote) }
-            if matching.count > Self.kept { lines.append("Only the first 100 matches are kept. Run again with pageSize to collect every page without skipping matches.") }
+            if matching.count > Self.kept { lines.append("Only the first 100 matches are kept. Ask for everything, or run again with pageSize to collect every page without skipping matches.") }
             let next = matching.count <= Self.kept ? token : nil
             struct Kept: Encodable {
                 let resources: [Asset]; let read: Int; let more: Bool; let stopped: String?; let undated: Int

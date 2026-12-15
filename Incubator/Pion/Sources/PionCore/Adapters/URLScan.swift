@@ -37,6 +37,7 @@ extension URLScan {
     struct Search: ServiceOperation {
         struct Input: Decodable, Sendable { let query: String, limit: Int? }
         static let name = "search"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "Search earlier scans, newest first, with each page's URL, domain, IP address, country, title and verdict."
         static let input = JSONSchema.object([
@@ -46,25 +47,35 @@ extension URLScan {
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
             let query = try ServiceInput.query(input.query, limit: 500)
-            let limit = input.limit ?? 20
-            guard (1...100).contains(limit) else { throw ServiceError.input("Ask for between 1 and 100 scans.") }
+            let limit = try ReadLimit.listed(input.limit, 20, maximum: 100, "Ask for between 1 and 100 scans.")
             struct Task: Codable { let url: String?; let time: String? }
             struct Page: Codable { let domain: String?, ip: String?, country: String?, title: String?, status: String? }
             struct Overall: Codable { let malicious: Bool?; let score: Int? }
             struct Verdicts: Codable { let overall: Overall? }
             struct Scan: Codable { let _id: String?, task: Task?, page: Page?, verdicts: Verdicts?, result: String?, screenshot: String? }
-            struct Answer: Decodable { let total: Int?; let results: [Scan]? }
-            struct Scans: Encodable { let total: Int?; let scans: [Scan] }
-            let answer = try await service.get(["search"], query: ["q": query, "size": String(limit)], trailingSlash: true, as: Answer.self)
-            let scans = answer.results ?? []
-            let text = scans.isEmpty ? "No scans match." : "\(answer.total ?? scans.count) scan\(scans.count == 1 ? "" : "s") match, newest first:\n" + scans.prefix(20).map { scan in
+            struct Place: Decodable { let sort: [CellValue]? }
+            struct Answer: Decodable { let total: Int?; let results: [Scan]?; let has_more: Bool? }
+            struct Places: Decodable { let results: [Place]? }
+            struct Scans: Encodable { let total: Int?; let scans: [Scan]; let complete: Bool }
+            var total: Int?
+            let (scans, next): ([Scan], String?) = try await ReadLimit.followed(limit, size: 100) { size, after in
+                let data = try await service.exchange(["search"], query: ["q": query, "size": String(size), "search_after": after], trailingSlash: true).data
+                guard let answer = try? JSONDecoder().decode(Answer.self, from: data) else { throw ServiceError.unreadable }
+                total = total ?? answer.total
+                // The next page starts after the last scan's place in the order.
+                let last = (try? JSONDecoder().decode(Places.self, from: data))?.results?.last?.sort?.map(\.shown).joined(separator: ",")
+                return (answer.results ?? [], answer.has_more == true ? last : nil)
+            }
+            let more = next != nil || total ?? 0 > scans.count
+            let text = scans.isEmpty ? "No scans match." : "\(total ?? scans.count) scan\(scans.count == 1 ? "" : "s") match, newest first:\n" + scans.prefix(20).map { scan in
                 var line = "\(scan.task?.time ?? "?") \(scan.task?.url ?? "?")"
                 if let overall = scan.verdicts?.overall, overall.malicious == true { line += " — malicious (score \(overall.score ?? 0))" }
                 let page = [scan.page?.ip, scan.page?.country, scan.page?.title.map { "\"\($0)\"" }].compactMap { $0 }
                 if !page.isEmpty { line += " — " + page.joined(separator: ", ") }
                 return line
             }.joined(separator: "\n")
-            return try ServiceResult(text: text, structured: Scans(total: answer.total, scans: scans))
+            return try ServiceResult(text: text, structured: Scans(total: total, scans: scans, complete: !more))
+                .adding(more ? "\nMore match than these \(scans.count): narrow the search, or ask for everything." : "")
         }
     }
 }

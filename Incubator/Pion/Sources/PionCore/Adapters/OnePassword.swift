@@ -31,8 +31,8 @@ public enum OnePassword {
         - Sign-in attempts are recorded from 28 October 2026, item usage from 9 July 2026 in shared vaults and 28 August \
         2026 in Employee vaults: nothing earlier means not recorded, not none.
         - Older events than 120 days have to be downloaded by the champion from the audit log on 1Password.com.
-        - A read stops after 20,000 events of any kind and says the time to ask again from: go on from there before \
-        counting.
+        - A read stops after 20,000 events of any kind and says the time to ask again from: go on from there, or ask for \
+        everything, before counting.
         - Groups are flagged as privileged by name, so one renamed, or a custom group with the same rights, is not \
         flagged.
         """,
@@ -79,7 +79,8 @@ public enum OnePassword {
 
     /// Events asked for in each page, the most 1Password gives, and pages read at most: 20,000 events, 20 of the
     /// account's 600 requests a minute.
-    static let pageSize = 1000, pages = 20
+    static let pageSize = 1000
+    static var pages: Int { ReadLimit.most(20) }
 
     /// The period a tool reads: from `since`, a week before its end when not given, to `until` or now.
     struct Window {
@@ -218,9 +219,7 @@ public enum OnePassword {
     }
 
     static func limit(_ value: Int?) throws -> Int {
-        let limit = value ?? 50
-        guard (1...200).contains(limit) else { throw ServiceError.input("Give a limit between 1 and 200.") }
-        return limit
+        try ReadLimit.listed(value, 50, maximum: 200, "Give a limit between 1 and 200.")
     }
 
     /// An action or the start of one, such as user.suspend or vault.access.
@@ -257,6 +256,7 @@ extension OnePassword {
     struct AdminChanges: ServiceOperation {
         struct Input: Decodable, Sendable { let area: String?, action: String?, since: String?, until: String?, email: String?, limit: Int? }
         static let name = "admin-changes"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "Who changed people, group membership, vault access or security settings in a period, with who made each change and when, privileged groups flagged."
         static let input = JSONSchema.object(OnePassword.periodInput.merging([
@@ -293,7 +293,7 @@ extension OnePassword {
             // Privileged changes first, so a long period cannot push them out of the list.
             let listed = Array((privileged + found.kept.filter { !OnePassword.privileged($0) }).prefix(limit))
             if !listed.isEmpty { text += "\n" + listed.map(OnePassword.line).joined(separator: "\n") }
-            if found.kept.count > listed.count { text += "\n\(found.kept.count - listed.count) more not listed." }
+            if found.kept.count > listed.count { text += "\n\(found.kept.count - listed.count) more not listed: raise limit, or ask for everything." }
             return try ServiceResult(text: text + OnePassword.notice(window, found), structured: OnePassword.report(window, found, counts: actions, listed: listed))
         }
     }
@@ -302,6 +302,7 @@ extension OnePassword {
     struct SignInAttempts: ServiceOperation {
         struct Input: Decodable, Sendable { let show: String?, since: String?, until: String?, email: String?, limit: Int? }
         static let name = "sign-in-attempts"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "Sign-in attempts in a period counted by outcome, and the failed ones listed with who, why, from where and with which app, with lockouts."
         static let input = JSONSchema.object(OnePassword.periodInput.merging([
@@ -340,7 +341,7 @@ extension OnePassword {
                     return line
                 }.joined(separator: "\n")
             }
-            if shown.count > listed.count { text += "\n\(shown.count - listed.count) more not listed." }
+            if shown.count > listed.count { text += "\n\(shown.count - listed.count) more not listed: raise limit, or ask for everything." }
             return try ServiceResult(text: text + OnePassword.notice(window, found), structured: OnePassword.report(window, found, counts: results, listed: listed))
         }
     }
@@ -349,6 +350,7 @@ extension OnePassword {
     struct ItemUsage: ServiceOperation {
         struct Input: Decodable, Sendable { let vault: String?, show: String?, since: String?, until: String?, email: String?, limit: Int? }
         static let name = "item-usage"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "Who used items in a period, in one vault or by one person: counts by action and person, and each use listed with the item, place and app."
         static let input = JSONSchema.object(OnePassword.periodInput.merging([
@@ -394,7 +396,7 @@ extension OnePassword {
                     return line
                 }.joined(separator: "\n")
             }
-            if shown.count > listed.count { text += "\n\(shown.count - listed.count) more not listed." }
+            if shown.count > listed.count { text += "\n\(shown.count - listed.count) more not listed: raise limit, or ask for everything." }
             return try ServiceResult(text: text + OnePassword.notice(window, found), structured: OnePassword.report(window, found, counts: actions, listed: listed))
         }
     }

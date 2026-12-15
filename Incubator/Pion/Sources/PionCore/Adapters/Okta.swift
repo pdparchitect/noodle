@@ -45,7 +45,7 @@ public enum Okta {
         - sign-on-policies does not say which apps an authentication policy covers: ask the champion to check the app's \
         Sign On tab.
         - admin-roles looks up the roles of the first 100 holders, and the policy operations the rules of the first 100 \
-        policies of a kind. Each says when there are more.
+        policies of a kind, unless you ask for everything. Each says when there are more.
         - find-user matches the start of a first name, last name or email, not a login: give the other tools a full \
         login.
         - A Classic Engine org has no authentication policies or authenticators, so their absence there is not a gap.
@@ -109,9 +109,10 @@ public enum Okta {
     // MARK: Limits
 
     /// The most pages one listing reads.
-    static let maximumPages = 10
+    static var maximumPages: Int { ReadLimit.most(10) }
     /// The most admins admin-roles reads the roles of, one request each, and the most token owners api-tokens names.
-    static let adminLookups = 100, ownerLookups = 50
+    static var adminLookups: Int { ReadLimit.most(100) }
+    static var ownerLookups: Int { ReadLimit.most(50) }
     /// How many days the System Log keeps.
     static let logDays = 90.0
 
@@ -322,7 +323,7 @@ public enum Okta {
         if let reason = listing.stopped {
             return "\nIncomplete: stopped at page \(listing.stoppedAt ?? listing.pages + 1) reading \(name) because \(reason); what the \(listing.pages) page\(listing.pages == 1 ? "" : "s") before held is kept."
         }
-        return listing.more ? "\nIncomplete: stopped after \(listing.pages) page\(listing.pages == 1 ? "" : "s") reading \(name), the most read at once; more remain." : ""
+        return listing.more ? "\nIncomplete: stopped after \(listing.pages) page\(listing.pages == 1 ? "" : "s") reading \(name), the most read at once; more remain: ask for everything to read them." : ""
     }
 
     // MARK: Refusals
@@ -433,6 +434,7 @@ extension Okta {
     struct FindUser: ServiceOperation {
         struct Input: Decodable, Sendable { let query: String; let limit: Int? }
         static let name = "find-user"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "Find users whose first name, last name or email starts with the query, with their status and last sign-in, saying when more match than it kept. It does not search logins; give a full login to the other tools."
         static let input = JSONSchema.object(["query": .string("The start of a first name, last name or email address."),
@@ -440,16 +442,16 @@ extension Okta {
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
             let query = try Okta.user(input.query)
-            let limit = input.limit ?? 10
-            guard (1...50).contains(limit) else { throw ServiceError.input("Ask for between 1 and 50 users.") }
+            let limit = try ReadLimit.listed(input.limit, 10, maximum: 50, "Ask for between 1 and 50 users.")
             let listing = try await Okta.read(.users) {
-                try await Okta.list(service, ["users"], query: ["q": query, "limit": String(limit)], as: User.self, pages: 1)
+                try await Okta.list(service, ["users"], query: ["q": query, "limit": String(min(200, limit))], as: User.self,
+                                    pages: ReadLimit.most(1), limit: limit)
             }
             let users = listing.value.prefix(limit).map(UserSummary.init)
             struct Found: Encodable { let users: [UserSummary]; let complete: Bool }
             var text = users.isEmpty ? "No user's first name, last name or email starts with \"\(query)\"."
                 : "Found \(users.count) user\(users.count == 1 ? "" : "s"): " + users.map(\.sentence).joined(separator: "; ") + "."
-            if listing.more { text += "\nMore users match than the \(users.count) kept: give more of the name or email, or a higher limit." }
+            if listing.more { text += "\nMore users match than the \(users.count) kept: give more of the name or email, give a higher limit or ask for everything." }
             return try ServiceResult(text: text, structured: Found(users: Array(users), complete: !listing.more))
         }
     }
@@ -457,6 +459,7 @@ extension Okta {
     struct UserGroups: ServiceOperation {
         struct Input: Decodable, Sendable { let user: String }
         static let name = "user-groups"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "The groups a user belongs to, with each group's type, read page after page."
         static let input = JSONSchema.object(["user": .string("The user's Okta ID or login.")], required: ["user"])
@@ -480,6 +483,7 @@ extension Okta {
     struct UserApps: ServiceOperation {
         struct Input: Decodable, Sendable { let user: String }
         static let name = "user-apps"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "Every app assigned to a user, directly or through a group, hidden ones included, read page after page."
         static let input = JSONSchema.object(["user": .string("The user's Okta ID or login.")], required: ["user"])
@@ -537,6 +541,7 @@ extension Okta {
             let user: String?, target: String?, ip: String?, eventType: String?, failuresOnly: Bool?, since: String?, until: String?, limit: Int?
         }
         static let name = "sign-in-events"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "System Log events of any kind, newest first, by the user who acted, the user or thing acted on, IP address, event type, failures only and time, saying when more matched than it kept. Okta keeps 90 days."
         static let input = JSONSchema.object([
@@ -570,15 +575,15 @@ extension Okta {
                 filter.append("eventType eq \"\(type)\"")
             }
             if input.failuresOnly == true { filter.append("outcome.result eq \"FAILURE\"") }
-            let limit = input.limit ?? 50
-            guard (1...100).contains(limit) else { throw ServiceError.input("Ask for between 1 and 100 events.") }
+            let limit = try ReadLimit.listed(input.limit, 50, maximum: 100, "Ask for between 1 and 100 events.")
             let (since, until) = try Okta.window(input.since, input.until, days: 7)
             // Bounded, with until always given, so Okta's pages end; newest first, one page of the limit, its next link
             // saying more matched.
             let listing = try await Okta.read(.logs) {
                 try await Okta.list(service, ["logs"], query: ["filter": filter.isEmpty ? nil : filter.joined(separator: " and "),
-                                                              "since": Okta.iso(since), "until": Okta.iso(until), "limit": String(limit),
-                                                              "sortOrder": "DESCENDING"], as: LogEvent.self, pages: 1)
+                                                              "since": Okta.iso(since), "until": Okta.iso(until), "limit": String(min(1_000, limit)),
+                                                              "sortOrder": "DESCENDING"], as: LogEvent.self,
+                                    pages: ReadLimit.most(1), limit: limit)
             }
             let events = listing.value.prefix(limit).map {
                 Kept(id: $0.uuid, time: $0.published, type: $0.eventType, message: $0.displayMessage, outcome: $0.outcome?.result,
@@ -599,7 +604,7 @@ extension Okta {
             var text = events.isEmpty ? "No System Log events match \(window)."
                 : "\(events.count) event\(events.count == 1 ? "" : "s") \(window), newest first:\n" + lines.joined(separator: "\n")
                     + (events.count > lines.count ? "\n… and \(events.count - lines.count) more in the structured result." : "")
-            if listing.more { text += "\nMore events match than the \(events.count) kept, the newest: narrow the window or the filters, or raise the limit, to see older ones." }
+            if listing.more { text += "\nMore events match than the \(events.count) kept, the newest: narrow the window or the filters, raise the limit or ask for everything, to see older ones." }
             struct Events: Encodable { let events: [Kept]; let since: String; let until: String; let complete: Bool }
             return try ServiceResult(text: text, structured: Events(events: Array(events), since: Okta.iso(since), until: Okta.iso(until), complete: !listing.more))
         }
@@ -613,6 +618,7 @@ extension Okta {
     struct UserGrants: ServiceOperation {
         struct Input: Decodable, Sendable { let user: String }
         static let name = "user-grants"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "The apps a user let act for them through OAuth, with the scopes each holds and whether the user or an admin granted it, read page after page."
         static let input = JSONSchema.object(["user": .string("The user's Okta ID or login.")], required: ["user"])
@@ -652,6 +658,7 @@ extension Okta {
     struct AdminRoles: ServiceOperation {
         struct Input: Decodable, Sendable {}
         static let name = "admin-roles"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "Everyone Okta lists as holding an admin role, with which roles and whether through a group, super administrators first, saying when it read only some."
         static let input = JSONSchema.object([:])
@@ -692,6 +699,7 @@ extension Okta {
     struct APITokens: ServiceOperation {
         struct Input: Decodable, Sendable {}
         static let name = "api-tokens"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "Every API token, with who made it, when it expires and where it may be used from, read page after page."
         static let input = JSONSchema.object([:])

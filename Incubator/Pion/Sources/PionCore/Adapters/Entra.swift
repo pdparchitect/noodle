@@ -115,9 +115,9 @@ public enum Entra {
     // MARK: Limits
 
     /// The most pages one listing reads.
-    static let maximumPages = 10
+    static var maximumPages: Int { ReadLimit.most(10) }
     /// The most apps app-permissions names by asking for each, one request each.
-    static let nameLookups = 50
+    static var nameLookups: Int { ReadLimit.most(50) }
     /// How many days the audit and sign-in logs keep, with Entra ID P1 or P2.
     static let logDays = 30.0
     /// Microsoft Graph's own app, the same in every tenant.
@@ -305,7 +305,7 @@ public enum Entra {
         if let reason = listing.stopped {
             return "\nIncomplete: stopped at page \(listing.stoppedAt ?? listing.pages + 1) reading \(name) because \(reason); what the \(listing.pages) page\(listing.pages == 1 ? "" : "s") before held is kept."
         }
-        return listing.more ? "\nIncomplete: stopped after \(listing.pages) page\(listing.pages == 1 ? "" : "s") reading \(name), the most read at once; more remain." : ""
+        return listing.more ? "\nIncomplete: stopped after \(listing.pages) page\(listing.pages == 1 ? "" : "s") reading \(name), the most read at once; more remain: ask for everything to read them." : ""
     }
 
     // MARK: Refusals
@@ -449,6 +449,7 @@ extension Entra {
     struct FindUser: ServiceOperation {
         struct Input: Decodable, Sendable { let query: String; let limit: Int? }
         static let name = "find-user"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "Find users whose display name, user principal name or email starts with the query, with whether they can sign in and when they were made, saying when more match than it kept."
         static let input = JSONSchema.object(["query": .string("The start of a name, user principal name or email address."),
@@ -458,13 +459,12 @@ extension Entra {
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
             let value = try Graph.literal(input.query, "the start of a name or address")
-            let limit = input.limit ?? 10
-            guard (1...50).contains(limit) else { throw ServiceError.input("Ask for between 1 and 50 users.") }
+            let limit = try ReadLimit.listed(input.limit, 10, maximum: 50, "Ask for between 1 and 50 users.")
             let listing = try await Entra.read(.users) {
                 try await Entra.list(service, ["users"], query: [
                     "$filter": ["displayName", "userPrincipalName", "mail"].map { "startswith(\($0),\(value))" }.joined(separator: " or "),
-                    "$select": "id,displayName,userPrincipalName,mail,accountEnabled,createdDateTime,jobTitle,department", "$top": String(limit),
-                ], as: User.self, pages: 1)
+                    "$select": "id,displayName,userPrincipalName,mail,accountEnabled,createdDateTime,jobTitle,department", "$top": String(min(limit, 999)),
+                ], as: User.self, pages: ReadLimit.most(1), limit: limit)
             }
             let users = Array(listing.value.prefix(limit))
             var text = users.isEmpty ? "No user's name, user principal name or email starts with \(value)."
@@ -472,7 +472,7 @@ extension Entra {
                     let state = user.accountEnabled == false ? "sign-in disabled" : user.accountEnabled == true ? "sign-in enabled" : "sign-in state unknown"
                     return "\(user.displayName ?? user.id) (\(user.userPrincipalName ?? user.id), \(state)\(user.jobTitle.map { ", \($0)" } ?? ""), id \(user.id))"
                 }.joined(separator: "; ") + "."
-            if listing.more { text += "\nMore users match than the \(users.count) kept: give more of the name, or a higher limit." }
+            if listing.more { text += "\nMore users match than the \(users.count) kept: give more of the name, give a higher limit or ask for everything." }
             struct Found: Encodable { let users: [User]; let complete: Bool }
             return try ServiceResult(text: text, structured: Found(users: users, complete: !listing.more))
         }
@@ -481,6 +481,7 @@ extension Entra {
     struct UserGroups: ServiceOperation {
         struct Input: Decodable, Sendable { let user: String }
         static let name = "user-groups"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "The groups and directory roles a user is a member of, directly or through nested groups, read page after page."
         static let input = JSONSchema.object(["user": .string("The user's object ID or user principal name.")], required: ["user"])
@@ -531,6 +532,7 @@ extension Entra {
     struct SignInMethods: ServiceOperation {
         struct Input: Decodable, Sendable { let user: String }
         static let name = "user-sign-in-methods"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "The sign-in methods a user has registered, such as Microsoft Authenticator, a phone or a security key, with each one's ID and when it was added."
         static let input = JSONSchema.object(["user": .string("The user's object ID or user principal name.")], required: ["user"])
@@ -552,6 +554,7 @@ extension Entra {
     struct SignIns: ServiceOperation {
         struct Input: Decodable, Sendable { let user: String?, ip: String?, failuresOnly: Bool?, since: String?, until: String?, limit: Int? }
         static let name = "sign-ins"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "Interactive sign-ins, newest first, by user principal name, IP address, failures only and time, with app, location, conditional access and risk, saying when more matched than it kept. Needs Entra ID P1; the log keeps 30 days."
         static let input = JSONSchema.object([
@@ -585,11 +588,10 @@ extension Entra {
             let (since, until) = try Entra.window(input.since, input.until, days: 7)
             filter.append("createdDateTime ge \(Entra.iso(since))")
             filter.append("createdDateTime le \(Entra.iso(until))")
-            let limit = input.limit ?? 50
-            guard (1...200).contains(limit) else { throw ServiceError.input("Ask for between 1 and 200 sign-ins.") }
+            let limit = try ReadLimit.listed(input.limit, 50, maximum: 200, "Ask for between 1 and 200 sign-ins.")
             let listing = try await Entra.read(.signIns) {
-                try await Entra.list(service, ["auditLogs", "signIns"], query: ["$filter": filter.joined(separator: " and "), "$top": String(limit)],
-                                     as: SignIn.self, pages: 3, limit: limit)
+                try await Entra.list(service, ["auditLogs", "signIns"], query: ["$filter": filter.joined(separator: " and "), "$top": String(min(limit, 999))],
+                                     as: SignIn.self, pages: ReadLimit.most(3), limit: limit)
             }
             let signIns = listing.value.prefix(limit).map { item in
                 Kept(id: item.id, time: item.createdDateTime, user: item.userPrincipalName, app: item.appDisplayName, ip: item.ipAddress,
@@ -613,7 +615,7 @@ extension Entra {
                 : "\(signIns.count) sign-in\(signIns.count == 1 ? "" : "s") \(window), newest first:\n" + lines.joined(separator: "\n")
                     + (signIns.count > lines.count ? "\n… and \(signIns.count - lines.count) more in the structured result." : "")
             if listing.stopped != nil { text += Entra.stopped(listing, "sign-ins") }
-            else if listing.more { text += "\nMore sign-ins match than the \(signIns.count) kept: narrow the window or the filters, or raise the limit, to see the rest." }
+            else if listing.more { text += "\nMore sign-ins match than the \(signIns.count) kept: narrow the window or the filters, raise the limit or ask for everything, to see the rest." }
             struct Kept2: Encodable { let signIns: [Kept]; let since: String; let until: String; let complete: Bool }
             return try ServiceResult(text: text, structured: Kept2(signIns: Array(signIns), since: Entra.iso(since), until: Entra.iso(until), complete: listing.complete))
         }
@@ -622,6 +624,7 @@ extension Entra {
     struct RiskyUsers: ServiceOperation {
         struct Input: Decodable, Sendable { let limit: Int? }
         static let name = "risky-users"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "The users Identity Protection currently rates at risk, with how high, why and since when, highest first, saying when more are at risk than it kept. Needs Entra ID P2."
         static let input = JSONSchema.object(["limit": .integer("How many users, at most. 100 when left out.", minimum: 1, maximum: 500)])
@@ -629,8 +632,7 @@ extension Entra {
         struct Risky: Codable { let id: String, userPrincipalName: String?, riskLevel: String?, riskState: String?, riskDetail: String?, riskLastUpdatedDateTime: String? }
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            let limit = input.limit ?? 100
-            guard (1...500).contains(limit) else { throw ServiceError.input("Ask for between 1 and 500 users.") }
+            let limit = try ReadLimit.listed(input.limit, 100, maximum: 500, "Ask for between 1 and 500 users.")
             let listing = try await Entra.read(.risky) {
                 try await Entra.list(service, ["identityProtection", "riskyUsers"], query: ["$filter": "riskState eq 'atRisk'", "$top": String(min(limit, 500))],
                                      as: Risky.self, limit: limit)
@@ -642,7 +644,7 @@ extension Entra {
                     + users.map { "\($0.userPrincipalName ?? $0.id) (\($0.riskLevel ?? "level unknown")\($0.riskDetail.map { ", \($0)" } ?? "")\($0.riskLastUpdatedDateTime.map { ", since \($0)" } ?? ""), id \($0.id))" }
                         .joined(separator: "; ") + "."
             if listing.stopped != nil { text += Entra.stopped(listing, "risky users") }
-            else if listing.more { text += "\nMore users are at risk than the \(users.count) kept: raise the limit to see the rest." }
+            else if listing.more { text += "\nMore users are at risk than the \(users.count) kept: raise the limit or ask for everything to see the rest." }
             struct Users: Encodable { let users: [Risky]; let complete: Bool }
             return try ServiceResult(text: text, structured: Users(users: Array(users), complete: listing.complete))
         }
@@ -663,6 +665,7 @@ extension Entra {
     struct RoleHolders: ServiceOperation {
         struct Input: Decodable, Sendable { let role: String? }
         static let name = "role-holders"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "Each directory role and who holds it, actively or eligible to activate it in Privileged Identity Management: users, groups and apps, Global Administrator and the other privileged roles first, saying what it could not read."
         static let input = JSONSchema.object(["role": .string("Only roles whose name contains this, such as Global or Exchange.")])
@@ -723,6 +726,7 @@ extension Entra {
     struct AppPermissions: ServiceOperation {
         struct Input: Decodable, Sendable {}
         static let name = "app-permissions"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "Which apps hold which Microsoft Graph permissions, granted to the app itself or consented for people, with those that can change the tenant or make administrators flagged, saying what it could not read."
         static let input = JSONSchema.object([:])
@@ -813,6 +817,7 @@ extension Entra {
     struct DirectoryAudit: ServiceOperation {
         struct Input: Decodable, Sendable { let user: String?, activity: String?, category: String?, since: String?, until: String?, limit: Int? }
         static let name = "directory-audit"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "Changes to the directory, newest first, by who made them, the activity, category and time, with what they changed and from which IP address, saying when more matched than it kept. The log keeps 30 days."
         static let input = JSONSchema.object([
@@ -830,11 +835,10 @@ extension Entra {
             if let user = input.user { filters.append("initiatedBy/user/userPrincipalName eq " + (try Graph.literal(user, "the user principal name"))) }
             if let activity = input.activity { filters.append("startswith(activityDisplayName," + (try Graph.literal(activity, "the activity")) + ")") }
             if let category = input.category { filters.append("category eq " + (try Graph.literal(category, "the category"))) }
-            let limit = input.limit ?? 100
-            guard (1...500).contains(limit) else { throw ServiceError.input("Ask for between 1 and 500 changes.") }
+            let limit = try ReadLimit.listed(input.limit, 100, maximum: 500, "Ask for between 1 and 500 changes.")
             let listing = try await Entra.read(.audit) {
-                try await Entra.list(service, ["auditLogs", "directoryAudits"], query: ["$filter": filters.joined(separator: " and "), "$top": String(limit)],
-                                     as: Audit.self, pages: 5, limit: limit)
+                try await Entra.list(service, ["auditLogs", "directoryAudits"], query: ["$filter": filters.joined(separator: " and "), "$top": String(min(limit, 999))],
+                                     as: Audit.self, pages: ReadLimit.most(5), limit: limit)
             }
             let changes = listing.value.prefix(limit).sorted { (ServiceAlert.time($0.activityDateTime) ?? .distantPast) > (ServiceAlert.time($1.activityDateTime) ?? .distantPast) }
             let window = "from \(Entra.iso(since)) to \(Entra.iso(until))"
@@ -844,7 +848,7 @@ extension Entra {
                     + (targets.isEmpty ? "" : " on " + targets.joined(separator: ", ")) + (change.result == "success" || change.result == nil ? "" : " (\(change.result!))")
             }.joined(separator: "\n") + (changes.count > 50 ? "\n… and \(changes.count - 50) more in the structured result." : "")
             if listing.stopped != nil { text += Entra.stopped(listing, "directory changes") }
-            else if listing.more { text += "\nMore changes match than the \(changes.count) kept: narrow the window or the filters, or raise the limit, to see the rest." }
+            else if listing.more { text += "\nMore changes match than the \(changes.count) kept: narrow the window or the filters, raise the limit or ask for everything, to see the rest." }
             struct Kept: Encodable { let changes: [Audit]; let since: String; let until: String; let complete: Bool }
             return try ServiceResult(text: text, structured: Kept(changes: Array(changes), since: Entra.iso(since), until: Entra.iso(until), complete: listing.complete))
         }
@@ -855,6 +859,7 @@ extension Entra {
     struct AppCredentials: ServiceOperation {
         struct Input: Decodable, Sendable {}
         static let name = "app-credentials"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "The secrets and certificates apps sign in with, newest first, with each app's object ID and each credential's keyId, flagging those added in the last 30 days, valid for more than two years, or expired, saying when it read only some apps."
         static let input = JSONSchema.object([:])

@@ -34,6 +34,7 @@ extension GoogleWorkspace {
     struct PolicySettings: ServiceOperation {
         struct Input: Decodable, Sendable { let settingType: String?, orgUnit: String?, limit: Int? }
         static let name = "policy-settings"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "The organisation's current settings, by setting and the organisational unit or group each applies to: 2-step verification enforcement and methods, less secure apps, session length, passwords, account recovery, Drive external sharing and default link sharing, mail forwarding, outside Chat and Meet, and app access first, said plainly, then every other setting as Google gives it; optionally only settings whose type starts with some text, or one organisational unit's. Google lets only a super admin read them."
         static let input = JSONSchema.object([
@@ -55,8 +56,7 @@ extension GoogleWorkspace {
         }
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            let limit = input.limit ?? 300
-            guard (1...2000).contains(limit) else { throw ServiceError.input("Ask for between 1 and 2000 settings.") }
+            let limit = try ReadLimit.listed(input.limit, 300, maximum: 2000, "Ask for between 1 and 2000 settings.")
             var prefix = input.settingType?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             if let given = prefix, given.hasPrefix("settings/") { prefix = String(given.dropFirst("settings/".count)) }
             if prefix?.isEmpty == true { prefix = nil }
@@ -76,7 +76,7 @@ extension GoogleWorkspace {
             let read: [Policy], more: Bool
             do {
                 (read, more) = try await GoogleWorkspace.read(.policies) {
-                    try await GoogleWorkspace.identityList(identity, ["v1", "policies"], query: query, pageSize: 100, limit: 5000)
+                    try await GoogleWorkspace.identityList(identity, ["v1", "policies"], query: query, pageSize: 100, limit: ReadLimit.most(5000))
                 }
             } catch let error as ServiceError {
                 switch error {
@@ -136,7 +136,7 @@ extension GoogleWorkspace {
                 lines.append("\(item.title.map { "\($0) (\(item.settingType))" } ?? item.settingType), \(item.appliesTo): \(value)")
             }
             if ordered.count > listed.count {
-                lines.append("\(ordered.count - listed.count) more matched than are listed; narrow by settingType or orgUnit, or raise limit.")
+                lines.append("\(ordered.count - listed.count) more matched than are listed; narrow by settingType or orgUnit, raise limit or ask for everything.")
             }
             if !pool.isEmpty, !missing.isEmpty {
                 lines.append("Not listed, so at Google's default or not in this edition: \(missing.joined(separator: ", ")).")

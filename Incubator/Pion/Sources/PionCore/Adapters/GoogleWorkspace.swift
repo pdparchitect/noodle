@@ -254,7 +254,7 @@ public enum GoogleWorkspace {
 
     /// The most events read of a report read whole, or of a watched event mostly left out here, such as the apps granted
     /// access, before it is said to be cut short.
-    static let mostRead = 5000
+    static var mostRead: Int { ReadLimit.most(5000) }
 
     /// How many more pages one read of the watched events may ask Google for, across every watched event kept here only
     /// in part that is read on, so a busy domain's routine grants or phones' ordinary changes cannot hide a risky one.
@@ -374,7 +374,7 @@ public enum GoogleWorkspace {
     ]
 
     /// The most pages one read takes, so a report Google answers in short pages, as it may with filters, still ends.
-    static let mostPages = 100
+    static var mostPages: Int { ReadLimit.most(100) }
 
     /// A report's events, newest first, only those named `event` when it is given, reading page after page up to
     /// `limit`. A Gmail report takes only a window of 30 days at most, with an end.
@@ -661,9 +661,9 @@ public enum GoogleWorkspace {
     /// A Directory list read page after page up to `limit`, and whether there was more, so a large org's admins,
     /// members or users are not left out unsaid.
     static func listAll<Item: Decodable>(_ client: ServiceClient, _ path: [String], query: [String: String?], pageSize: Int = 500,
-                                         limit: Int = 5000) async throws -> (items: [Item], more: Bool) {
+                                         limit: Int = ReadLimit.most(5000)) async throws -> (items: [Item], more: Bool) {
         var query = query, items: [Item] = []
-        for _ in 0..<100 {
+        for _ in 0..<ReadLimit.most(100) {
             query["maxResults"] = String(min(pageSize, limit - items.count))
             let page = try await client.get(path, query: query, as: DirectoryPage<Item>.self)
             items += page.listed
@@ -723,6 +723,7 @@ extension GoogleWorkspace {
             let application: String, user: String?, eventName: String?, ip: String?, filters: String?, since: String?, until: String?, limit: Int?
         }
         static let name = "activity"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "Audit events of one report, newest first, by user, event name, IP address, an event's details and time, with each event's details and where its address is."
         static let input = JSONSchema.object([
@@ -739,8 +740,7 @@ extension GoogleWorkspace {
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
             let application = try ServiceInput.oneOf(input.application, GoogleWorkspace.applications, "application")
             let user = try input.user.map(GoogleWorkspace.reportUser) ?? "all"
-            let limit = input.limit ?? 500
-            guard (1...5000).contains(limit) else { throw ServiceError.input("Ask for between 1 and 5000 events.") }
+            let limit = try ReadLimit.listed(input.limit, 500, maximum: 5000, "Ask for between 1 and 5000 events.")
             var query: [String: String?] = ["startTime": try input.since.map(ServiceInput.time) ?? ServiceInput.daysAgo(7)]
             if let until = input.until { query["endTime"] = try ServiceInput.time(until) }
             if let event = input.eventName { query["eventName"] = try ServiceInput.quoted(event, "the event name") }
@@ -756,7 +756,7 @@ extension GoogleWorkspace {
                 : page.events.prefix(50).map(\.line).joined(separator: "\n")
             if page.events.count > 50 { text += "\n\(page.events.count - 50) more in the structured result." }
             if let stopped = page.stopped { text += "\n" + stopped }
-            else if page.more { text += "\nThere are more events than the \(limit) read; narrow the window or raise limit." }
+            else if page.more { text += "\nThere are more events than the \(limit) read; narrow the window, raise limit or ask for everything." }
             struct Events: Encodable { let events: [Event]; let more: Bool; let partlyRead: String? }
             return try ServiceResult(text: text, structured: Events(events: page.events, more: page.more, partlyRead: page.failure?.localizedDescription))
         }
@@ -765,6 +765,7 @@ extension GoogleWorkspace {
     struct SecurityEvents: ServiceOperation {
         struct Input: Decodable, Sendable { let since: String?, until: String? }
         static let name = "security-events"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "The audit events that mean an attack or a takeover, newest first: suspicious and blocked sign-ins, accounts Google disabled, government-backed attack warnings, admin privileges, SSO and 2-step verification changes, recovery changes, mail forwarded out or monitored, an admin taking over an account, domain mail rules, defences loosened, Takeout and Vault exports, retention changes, data transfers, apps granted access to mail, files or the domain, files made public or open to anyone with the link, compromised devices, harmful apps and rules that fired above low."
         static let input = JSONSchema.object([
@@ -774,7 +775,7 @@ extension GoogleWorkspace {
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
             let since = try input.since.map(ServiceInput.time) ?? ServiceInput.daysAgo(1)
-            let gathered = await GoogleWorkspace.securityEvents(service, since: since, until: try input.until.map(ServiceInput.time), limit: 500)
+            let gathered = await GoogleWorkspace.securityEvents(service, since: since, until: try input.until.map(ServiceInput.time), limit: ReadLimit.most(500))
             if gathered.searched.isEmpty, let first = gathered.failed.first { throw ServiceError.input(first.1) }
             // The first 80 taken in turn from each event, so a burst of one does not hide the rest.
             var text = gathered.events.isEmpty ? gathered.nothing("No security events")
@@ -1166,6 +1167,7 @@ extension GoogleWorkspace {
     struct LinkClicks: ServiceOperation {
         struct Input: Decodable, Sendable { let link: String?, message: String?, user: String?, since: String?, until: String?, limit: Int? }
         static let name = "link-clicks"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "Who clicked links in mail, newest first: in the body or in an attachment preview, by the link's address or domain, the message's subject or ID, or the user."
         static let input = JSONSchema.object([
@@ -1181,8 +1183,7 @@ extension GoogleWorkspace {
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
             let user = try input.user.map(GoogleWorkspace.reportUser) ?? "all"
-            let limit = input.limit ?? 2000
-            guard (1...5000).contains(limit) else { throw ServiceError.input("Ask for between 1 and 5000 clicks.") }
+            let limit = try ReadLimit.listed(input.limit, 2000, maximum: 5000, "Ask for between 1 and 5000 clicks.")
             var query: [String: String?] = ["startTime": try input.since.map(ServiceInput.time) ?? ServiceInput.daysAgo(7)]
             if let until = input.until { query["endTime"] = try ServiceInput.time(until) }
             let wanted = [input.link, input.message].map { $0?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
@@ -1301,6 +1302,7 @@ extension GoogleWorkspace {
     struct AdminRoles: ServiceOperation {
         struct Input: Decodable, Sendable { let user: String? }
         static let name = "admin-roles"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "The super admins, and every admin role with what it allows and who holds it, with groups' members, organisational units and conditions; or the roles one user holds, directly or through a group."
         static let input = JSONSchema.object([
@@ -1340,7 +1342,7 @@ extension GoogleWorkspace {
                 return (roles.items, assignments.items)
             }
             var names = Dictionary(superAdmins.map { ($0.id, $0.primaryEmail ?? $0.id) }, uniquingKeysWith: { first, _ in first })
-            for id in Set(assignments.filter { !$0.group }.map(\.assignedTo)).subtracting(names.keys).sorted().prefix(500) {
+            for id in Set(assignments.filter { !$0.group }.map(\.assignedTo)).subtracting(names.keys).sorted().prefix(ReadLimit.most(500)) {
                 // A holder the users do not know is not a person's account: a service account given a role shows only
                 // its ID, which is a way back in that no user's sign-in shows.
                 do { names[id] = try await directory.get(base + ["users", id], as: User.self).primaryEmail ?? id }
@@ -1351,11 +1353,11 @@ extension GoogleWorkspace {
             var flaggedWithout = false
             // A group is named with its members, nested groups' included, as each of them holds the role.
             var groups: [String: String] = [:]
-            for id in Set(assignments.filter(\.group).map(\.assignedTo)).sorted().prefix(100) {
+            for id in Set(assignments.filter(\.group).map(\.assignedTo)).sorted().prefix(ReadLimit.most(100)) {
                 let email = (try? await directory.get(base + ["groups", id], as: Group.self).email) ?? id
                 let domain = email.contains("@") ? email.split(separator: "@").last.map { String($0).lowercased() } : nil
                 let listed: (items: [Member], more: Bool)? = try? await GoogleWorkspace.listAll(
-                    directory, base + ["groups", id, "members"], query: ["includeDerivedMembership": "true"], pageSize: 200, limit: 200)
+                    directory, base + ["groups", id, "members"], query: ["includeDerivedMembership": "true"], pageSize: 200, limit: ReadLimit.most(200))
                 let members = (listed?.items ?? []).map { member -> String in
                     let address = member.email ?? member.id ?? "?"
                     let outside = (domains != nil || domain != nil) && GoogleWorkspace.isOutside(address, domains: domains, fallback: Set([domain].compactMap { $0 }))
@@ -1404,6 +1406,7 @@ extension GoogleWorkspace {
     struct Users: ServiceOperation {
         struct Input: Decodable, Sendable { let query: String?, deleted: Bool?, limit: Int? }
         static let name = "users"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "Accounts in the domain, optionally by search such as isEnrolledIn2Sv=false, isSuspended=true or orgUnitPath=/Finance, with admin, 2-step verification and its enforcement, recovery email and phone, aliases and last sign-in."
         static let input = JSONSchema.object([
@@ -1413,8 +1416,7 @@ extension GoogleWorkspace {
         ])
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            let limit = input.limit ?? 2000
-            guard (1...10000).contains(limit) else { throw ServiceError.input("Ask for between 1 and 10000 accounts.") }
+            let limit = try ReadLimit.listed(input.limit, 2000, maximum: 10000, "Ask for between 1 and 10000 accounts.")
             struct User: Codable {
                 let id: String?, primaryEmail: String?, isAdmin: Bool?, isDelegatedAdmin: Bool?, isEnrolledIn2Sv: Bool?, isEnforcedIn2Sv: Bool?, suspended: Bool?
                 let lastLoginTime: String?, creationTime: String?, orgUnitPath: String?
@@ -1451,7 +1453,7 @@ extension GoogleWorkspace {
                 if input.deleted == true, let id = user.id { parts.append("deleted; read its history with user \(id)") }
                 return "\(user.primaryEmail ?? "?"): " + parts.filter { !$0.isEmpty }.joined(separator: ", ")
             }.joined(separator: "\n")
-            if more { text += "\nThere are more accounts than the \(limit) read; narrow the search or raise limit." }
+            if more { text += "\nThere are more accounts than the \(limit) read; narrow the search, raise limit or ask for everything." }
             if flaggedWithout { text += "\n" + GoogleWorkspace.domainsUnread("each account's own domains") }
             return try ServiceResult(text: text, structured: Listed(users: users))
         }
@@ -1461,6 +1463,7 @@ extension GoogleWorkspace {
     struct UserGroups: ServiceOperation {
         struct Input: Decodable, Sendable { let user: String }
         static let name = "user-groups"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "The groups a user is a member of, and so the shared drives, lists and access granted to them."
         static let input = userSchema
@@ -1508,6 +1511,7 @@ extension GoogleWorkspace {
     struct AllDevices: ServiceOperation {
         struct Input: Decodable, Sendable { let owner: String?, inactiveDays: Int?, status: String?, limit: Int? }
         static let name = "all-devices"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "Every phone and tablet in the domain, approved ones first and longest unsynced first, with whose it is, its model, OS, status, first and last sync, whether Google finds it compromised and its resource ID, and counts of those approved but not synced for months, blocked, pending and compromised; optionally only one owner's, one status or those not synced for some days."
         /// The states Google gives a device (https://developers.google.com/workspace/admin/directory/reference/rest/v1/mobiledevices).
@@ -1523,8 +1527,7 @@ extension GoogleWorkspace {
             + "managedAccountIsOnOwnerProfile,supportsWorkProfile)"
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            let limit = input.limit ?? 500
-            guard (1...5000).contains(limit) else { throw ServiceError.input("Ask for between 1 and 5000 devices.") }
+            let limit = try ReadLimit.listed(input.limit, 500, maximum: 5000, "Ask for between 1 and 5000 devices.")
             let staleDays = input.inactiveDays ?? 90
             guard (1...3650).contains(staleDays) else { throw ServiceError.input("Ask for between 1 and 3650 days.") }
             let owner = try input.owner.map(ServiceInput.email)
@@ -1538,7 +1541,7 @@ extension GoogleWorkspace {
             let (read, more): ([MobileDevice], Bool) = try await GoogleWorkspace.read(.mobileDevices) {
                 try await GoogleWorkspace.listAll(service.at(host: "admin.googleapis.com"),
                                                   ["admin", "directory", "v1", "customer", "my_customer", "devices", "mobile"],
-                                                  query: query, pageSize: 100, limit: 10000)
+                                                  query: query, pageSize: 100, limit: ReadLimit.most(10000))
             }
             // Days since each device last synced; nil for one that never did, which Google may give as 1970.
             let now = Date()
@@ -1590,7 +1593,7 @@ extension GoogleWorkspace {
                 lines.append("\(owners.isEmpty ? "No owner listed" : owners): " + parts.joined(separator: ", "))
             }
             if matched.count > listed.count {
-                lines.append("\(matched.count - listed.count) more matched than are listed; narrow by owner, status or inactiveDays, or raise limit.")
+                lines.append("\(matched.count - listed.count) more matched than are listed; narrow by owner, status or inactiveDays, raise limit or ask for everything.")
             }
             if more { lines.append(GoogleWorkspace.incomplete("devices") + " The counts cover only those read.") }
             struct Kept: Encodable {
@@ -1838,6 +1841,7 @@ extension GoogleWorkspace {
     struct GroupMembers: ServiceOperation {
         struct Input: Decodable, Sendable { let group: String }
         static let name = "group-members"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "Who is in a group, with their role, flagging members outside the domain."
         static let input = JSONSchema.object(["group": .string("The group's email address.")], required: ["group"])
@@ -1874,6 +1878,7 @@ extension GoogleWorkspace {
     struct OAuthApps: ServiceOperation {
         struct Input: Decodable, Sendable { let since: String?, until: String? }
         static let name = "oauth-apps"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "Every app people granted access to their accounts in a window, by client ID, with its scopes and who granted or revoked it, those that read mail or files or administer first; and every app an admin gave domain-wide delegation, which acts as anyone without their consent."
         static let input = JSONSchema.object([
@@ -1892,7 +1897,7 @@ extension GoogleWorkspace {
             // One after another, through the paced connection, not as child tasks: see gather.
             func read(_ application: String, _ event: String) async throws -> EventPage {
                 try await GoogleWorkspace.read(.reports) {
-                    try await GoogleWorkspace.events(service, application: application, event: event, query: query, limit: 20000)
+                    try await GoogleWorkspace.events(service, application: application, event: event, query: query, limit: ReadLimit.most(20000))
                 }
             }
             let grantPage = try await read("token", "authorize"), revokePage = try await read("token", "revoke")
@@ -1956,6 +1961,7 @@ extension GoogleWorkspace {
     struct AppActivity: ServiceOperation {
         struct Input: Decodable, Sendable { let clientId: String?, user: String?, since: String?, until: String? }
         static let name = "app-activity"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "API calls apps made on people's behalf and the data they pulled, by app, user and method, the largest first; by client ID, user or both."
         static let input = JSONSchema.object([
@@ -1970,7 +1976,7 @@ extension GoogleWorkspace {
             if let until = input.until { query["endTime"] = try ServiceInput.time(until) }
             if let client = input.clientId { query["filters"] = "client_id==" + (try ServiceInput.quoted(client, "the client ID")) }
             let user = try input.user.map(GoogleWorkspace.reportUser) ?? "all"
-            let page = try await GoogleWorkspace.events(service, application: "token", user: user, event: "activity", query: query, limit: 20000)
+            let page = try await GoogleWorkspace.events(service, application: "token", user: user, event: "activity", query: query, limit: ReadLimit.most(20000))
             let calls = page.events
             struct Usage: Encodable { let app: String, clientId: String, user: String, method: String, calls: Int, bytes: Int }
             let usage = Dictionary(grouping: calls) { [$0.parameters["app_name"] ?? "?", $0.parameters["client_id"] ?? "?", $0.user ?? "?",
@@ -2001,6 +2007,7 @@ extension GoogleWorkspace {
     struct UserTimeline: ServiceOperation {
         struct Input: Decodable, Sendable { let user: String, since: String?, until: String? }
         static let name = "user-timeline"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "One account's activity across every report it appears in, and what admins did to it, newest first: sign-ins, account and recovery changes, app grants, Drive, Gmail, Calendar, Chat, Meet, Keep, Chrome, rules it set off, Looker Studio, Google Cloud, Gemini, Takeout exports, groups and admin actions. It says which reports it searched and which it could not read."
         static let input = JSONSchema.object([
@@ -2026,7 +2033,7 @@ extension GoogleWorkspace {
             let reads = Self.applications.map { (label: $0, application: $0, user: user, event: String?.none, query: $0 == "gmail" ? mail?.query ?? query : query) }
                 + (user.contains("@") ? [(label: "admin, about them", application: "admin", user: "all", event: String?.none,
                                           query: query.merging(["filters": "USER_EMAIL==\(user)"]) { $1 })] : [])
-            var gathered = await GoogleWorkspace.gather(service, reads, limit: 1000)
+            var gathered = await GoogleWorkspace.gather(service, reads, limit: ReadLimit.most(1000))
             if gathered.searched.isEmpty, let first = gathered.failed.first { throw ServiceError.input(first.1) }
             if let mail, gathered.searched.contains("gmail") {
                 gathered.partial.append(("gmail", "only the window's last 30 days, from \(mail.from), as Google takes Gmail events for 30 days at most"))
@@ -2053,6 +2060,7 @@ extension GoogleWorkspace {
     struct IPActivity: ServiceOperation {
         struct Input: Decodable, Sendable { let ip: String, since: String?, until: String? }
         static let name = "ip-activity"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "Everything one IP address did across every report and account, newest first: sign-ins, app grants, Drive, Gmail, Chrome, rules set off, admin actions, exports and more. It says which reports it searched and which it could not read; Gmail only for the window's last 30 days."
         static let input = JSONSchema.object([
@@ -2071,7 +2079,7 @@ extension GoogleWorkspace {
             let mail = GoogleWorkspace.lastThirtyDays(query)
             var gathered = await GoogleWorkspace.gather(service, Self.applications.map {
                 (label: $0, application: $0, user: "all", event: String?.none, query: $0 == "gmail" ? mail?.query ?? query : query)
-            }, limit: 1000)
+            }, limit: ReadLimit.most(1000))
             if gathered.searched.isEmpty, let first = gathered.failed.first { throw ServiceError.input(first.1) }
             if let mail, gathered.searched.contains("gmail") {
                 gathered.partial.append(("gmail", "only the window's last 30 days, from \(mail.from), as Google takes Gmail events for 30 days at most"))
@@ -2093,6 +2101,7 @@ extension GoogleWorkspace {
     struct Apps: ServiceOperation {
         struct Input: Decodable, Sendable {}
         static let name = "apps"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit, .containment]
         static let summary = "Every app holding access to accounts now, across all users, by client ID, with its scopes and holders, those that read mail or files or administer first."
         static let input = JSONSchema.object([:])
@@ -2130,7 +2139,7 @@ extension GoogleWorkspace {
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
             struct User: Decodable { let primaryEmail: String? }
             let (users, more): ([User], Bool) = try await read(.containmentUsers) {
-                try await GoogleWorkspace.listAll(service, ["admin", "directory", "v1", "users"], query: ["customer": "my_customer"], limit: 10000)
+                try await GoogleWorkspace.listAll(service, ["admin", "directory", "v1", "users"], query: ["customer": "my_customer"], limit: ReadLimit.most(10000))
             }
             let emails = users.compactMap(\.primaryEmail)
             // One account refused, as an admin is under User Security Management, leaves the rest. A few at a time, each
@@ -2183,6 +2192,7 @@ extension GoogleWorkspace {
     struct DriveExposure: ServiceOperation {
         struct Input: Decodable, Sendable { let user: String?, since: String?, until: String?, limit: Int? }
         static let name = "drive-exposure"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "What left through Drive in a window, for one user or everyone: downloads, copies and prints by person and file, files shared with people outside the organisation by their domain, files made public or open to anyone with the link, and ownership handed over, each with the file's ID and title to fix it by."
         static let input = JSONSchema.object([
@@ -2203,8 +2213,7 @@ extension GoogleWorkspace {
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
             let user = try input.user.map(GoogleWorkspace.reportUser) ?? "all"
-            let limit = input.limit ?? 5000
-            guard (1...20000).contains(limit) else { throw ServiceError.input("Ask for between 1 and 20000 events of each kind.") }
+            let limit = try ReadLimit.listed(input.limit, 5000, maximum: 20000, "Ask for between 1 and 20000 events of each kind.")
             var query: [String: String?] = ["startTime": try input.since.map(ServiceInput.time) ?? ServiceInput.daysAgo(7)]
             if let until = input.until { query["endTime"] = try ServiceInput.time(until) }
             let gathered = await GoogleWorkspace.gather(service, Self.events.map {
@@ -2312,6 +2321,7 @@ extension GoogleWorkspace {
             let messageId: String?, sender: String?, recipient: String?, subject: String?, user: String?, since: String?, until: String?, limit: Int?
         }
         static let name = "mail-trace"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "What happened to a message in every mailbox, for up to 30 days, by its Message-ID, sender, recipient or subject: who received it, opened it, replied, forwarded it, clicked in it, downloaded its attachments, had it reclassified or deleted it, and who may still hold it."
         static let input = JSONSchema.object([
@@ -2344,8 +2354,7 @@ extension GoogleWorkspace {
                 throw ServiceError.input("Give the message's Message-ID, sender, recipient or subject.")
             }
             let user = try input.user.map(GoogleWorkspace.reportUser) ?? "all"
-            let limit = input.limit ?? 5000
-            guard (1...20000).contains(limit) else { throw ServiceError.input("Ask for between 1 and 20000 events.") }
+            let limit = try ReadLimit.listed(input.limit, 5000, maximum: 20000, "Ask for between 1 and 20000 events.")
             var query: [String: String?] = ["startTime": try input.since.map(ServiceInput.time) ?? ServiceInput.daysAgo(7)]
             if let until = input.until { query["endTime"] = try ServiceInput.time(until) }
             let page = try await GoogleWorkspace.read(.report("Gmail report")) {
@@ -2417,7 +2426,7 @@ extension GoogleWorkspace {
             if matched.count > 60 { lines.append("\(matched.count - 60) more in the structured result.") }
             if page.more {
                 lines.insert("This result is incomplete: not every Gmail event in this window was read, so there may be more mailboxes and events than "
-                             + "these; narrow the window, name the mailbox or raise limit.", at: 0)
+                             + "these; narrow the window, name the mailbox, raise limit or ask for everything.", at: 0)
             }
             if let stopped = page.stopped { lines.append(stopped) }
             lines.append("Google lists Gmail events minutes to hours late, and keeps them for windows of 30 days at most.")
@@ -2435,6 +2444,7 @@ extension GoogleWorkspace {
     struct ClientActivity: ServiceOperation {
         struct Input: Decodable, Sendable { let clientId: String, user: String?, since: String?, until: String?, limit: Int? }
         static let name = "client-activity"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "Everything one OAuth client ID did across Drive, Gmail, Calendar, admin actions and its tokens, by the account it acted as and whether it impersonated them, for an app given domain-wide delegation or granted access. It says which reports it searched and which were cut short."
         static let input = JSONSchema.object([
@@ -2451,8 +2461,7 @@ extension GoogleWorkspace {
             let client = try ServiceInput.quoted(input.clientId.trimmingCharacters(in: .whitespacesAndNewlines), "the client ID")
             guard !client.isEmpty else { throw ServiceError.input("Give the app's client ID.") }
             let user = try input.user.map(GoogleWorkspace.reportUser) ?? "all"
-            let limit = input.limit ?? 5000
-            guard (1...20000).contains(limit) else { throw ServiceError.input("Ask for between 1 and 20000 events of each report.") }
+            let limit = try ReadLimit.listed(input.limit, 5000, maximum: 20000, "Ask for between 1 and 20000 events of each report.")
             var query: [String: String?] = ["startTime": try input.since.map(ServiceInput.time) ?? ServiceInput.daysAgo(7)]
             if let until = input.until { query["endTime"] = try ServiceInput.time(until) }
             let mail = GoogleWorkspace.lastThirtyDays(query)

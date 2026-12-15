@@ -138,8 +138,8 @@ Deactivating the account stops every token it has.
 - **History is what Jira kept.** A ticket's history shows changes made in
   Jira; one whose history was cut by a migration or an import shows only
   what remains. `status-changes` reads up to 5,000 status and assignee changes
-  at once, and `ticket-history` up to 1,000 changes of one ticket; each says
-  when it stopped short.
+  at once, and `ticket-history` up to 1,000 changes of one ticket, unless an
+  agent asks for everything; each says when it stopped short.
 - **Moved tickets** keep their history, under their new key.
 
 ## What to check on a live account

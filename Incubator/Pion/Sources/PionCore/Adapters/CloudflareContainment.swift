@@ -298,7 +298,7 @@ extension Cloudflare {
     }
 
     /// The most IP Access rules Pion reads to find one by its ID: 5,000 in a scope.
-    static let rulePages = 50
+    static var rulePages: Int { ReadLimit.most(50) }
 
     /// One rule by its exact ID, from every IP Access rule in its scope (the account, or that zone) read whole, never
     /// from the rules for one value, as a rule whose value someone changed keeps its ID. Cloudflare reads a zone's rule

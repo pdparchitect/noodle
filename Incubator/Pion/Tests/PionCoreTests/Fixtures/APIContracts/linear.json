@@ -231,6 +231,10 @@
      "type": "IssueHistoryConnection!",
      "description": "Changes recorded for this issue, including updates to its properties and relations. Each entry contains only the changes it records, with previous and new values where available.",
      "args": {
+      "after": {
+       "type": "String",
+       "description": "Returns results after this cursor. Pair with `first` and the previous page's `endCursor` to fetch the next page. Keep the filters and ordering unchanged between pages. Cannot be combined with `last` or `before`."
+      },
       "first": {
        "type": "Int",
        "description": "The maximum number of results to return, starting after `after` if supplied. Between 1 and 250. Defaults to 50 when neither `first` nor `last` is supplied. Cannot be combined with `last` or `before`."

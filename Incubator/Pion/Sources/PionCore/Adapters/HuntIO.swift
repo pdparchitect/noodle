@@ -333,6 +333,7 @@ extension HuntIO {
     struct DomainLookup: ServiceOperation {
         struct Input: Decodable, Sendable { let domain: String }
         static let name = "domain-lookup"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "A domain's apex and DNS addresses, Hunt.io's tags, its latest WHOIS registrar and dates, and its subdomains. For threat reports that name it, use ioc-hunter-search."
         static let input = JSONSchema.object(["domain": .string("A domain name, such as example.com.")], required: ["domain"])
@@ -365,9 +366,9 @@ extension HuntIO {
             let unavailable = (answer.value.upstream?.value ?? [:]).filter { HuntIO.count($0.value).map { !(200..<300).contains($0) } ?? false }
                 .map { "\($0.key) (\($0.value.shown))" }.sorted()
             let report = Report(domain: answer.value.domain ?? domain, apex: section?.apex_domain, addresses: section?.dns?.value?.a ?? [],
-                                tags: results?.tags?.value ?? [], whois: whois, subdomains: Array(subdomains.prefix(100)),
+                                tags: results?.tags?.value ?? [], whois: whois, subdomains: Array(subdomains.prefix(ReadLimit.most(100))),
                                 subdomainCount: max(listing?.subdomain_count.map { Int($0) } ?? 0, subdomains.count),
-                                truncated: listing?.truncated ?? false || subdomains.count > 100, unavailable: unavailable)
+                                truncated: listing?.truncated ?? false || subdomains.count > ReadLimit.most(100), unavailable: unavailable)
             if report.apex == nil && report.addresses.isEmpty && report.tags.isEmpty && whois == nil && subdomains.isEmpty {
                 let missing = unavailable.isEmpty ? "" : " Hunt.io could not read \(unavailable.joined(separator: ", "))."
                 return try ServiceResult(text: "Hunt.io has no record of \(domain).\(missing)", structured: report).adding(answer.quotaNotice)
@@ -435,6 +436,7 @@ extension HuntIO {
             let days: Int?, limit: Int?
         }
         static let name = "ioc-hunter-search"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "Threat reports in Hunt.io's IOC Hunter that name an IP address or network (kind ip) or a host (kind host), or the file hashes reported (kind sha256), each with its threat actor, malware family, source and date; narrowed by actor, malware family and age. Hunt.io's API looks file hashes up by actor or family only, not by the hash itself."
         static let input = JSONSchema.object([
@@ -454,8 +456,7 @@ extension HuntIO {
 
         struct Query: Encodable {
             let includeRows = true, includeTotal = true, includeFacets = false
-            let limit: Int
-            let offset = 0
+            let limit: Int, offset: Int
             let ip: String?, netblock: String?, domainKeyword: String?
             let adversaries: [String]?, malwareFamilies: [String]?
             let createdAfterMs: Int64?
@@ -476,23 +477,25 @@ extension HuntIO {
             let kind = try ServiceInput.oneOf(input.kind, ["ip", "host", "sha256"], "kind")
             guard kind == "ip" || (input.ip == nil && input.netblock == nil) else { throw ServiceError.input("ip and netblock are for kind ip.") }
             guard kind == "host" || input.domain == nil else { throw ServiceError.input("domain is for kind host.") }
-            let limit = input.limit ?? 10
-            guard (1...25).contains(limit) else { throw ServiceError.input("limit is between 1 and 25.") }
+            let limit = try ReadLimit.listed(input.limit, 10, maximum: 25, "limit is between 1 and 25.")
             if let days = input.days, !(1...3650).contains(days) { throw ServiceError.input("days is between 1 and 3650.") }
             let ip = try input.ip.map(HuntIO.ipv4), netblock = try input.netblock.map(Self.netblock)
             let domain = try input.domain.map { try ServiceInput.quoted($0, "domain") }
             let adversary = try input.adversary.map { try ServiceInput.quoted($0, "adversary") }
             let family = try input.malwareFamily.map { try ServiceInput.quoted($0, "malwareFamily") }
             let after = input.days.map { Int64((Date().timeIntervalSince1970 - Double($0) * 86_400) * 1000) }
-            let query = Query(limit: limit, ip: ip, netblock: netblock, domainKeyword: domain, adversaries: adversary.map { [$0] },
-                              malwareFamilies: family.map { [$0] }, createdAfterMs: after)
             let what = [ip ?? netblock ?? domain, adversary.map { "actor \($0)" }, family.map { "malware \($0)" },
                         input.days.map { "the last \($0) days" }].compactMap { $0 }.joined(separator: ", ")
             let indicator = ["ip": "ip", "host": "url", "sha256": "sha256"][kind]!
-            let answer: Answer<Found>
-            do { answer = try await HuntIO.post(service, ["search", "ioc-hunter", kind], body: query, as: Found.self) }
-            catch ServiceError.notFound { answer = Answer(value: Found(rows: [], total: 0), authz: nil) }
-            let rows = answer.value.rows ?? []
+            var answer = Answer(value: Found(rows: [], total: 0), authz: nil)
+            let rows: [[String: CellValue]] = try await ReadLimit.pages(limit, size: 25) { size, skipped in
+                do {
+                    answer = try await HuntIO.post(service, ["search", "ioc-hunter", kind], body: Query(
+                        limit: size, offset: skipped, ip: ip, netblock: netblock, domainKeyword: domain, adversaries: adversary.map { [$0] },
+                        malwareFamilies: family.map { [$0] }, createdAfterMs: after), as: Found.self)
+                } catch ServiceError.notFound { return [] }
+                return answer.value.rows ?? []
+            }
             let total = max(answer.value.total.map { Int($0) } ?? rows.count, rows.count)
             let reports = rows.map { HuntIO.pick($0, [indicator] + Self.kept) }
             let report = Report(kind: kind, total: total, shown: reports.count, truncated: total > reports.count, reports: reports)
@@ -558,6 +561,7 @@ extension HuntIO {
     struct ThreatActors: ServiceOperation {
         struct Input: Decodable, Sendable { let query: String?; let country: String?; let limit: Int? }
         static let name = "threat-actors"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "Threat actors Hunt.io tracks, by name, alias or keyword and the country they are attributed to: their aliases, headline, victims, categories, how many IP addresses, hosts and file hashes Hunt.io links to them and when it last saw them."
         static let input = JSONSchema.object([
@@ -574,8 +578,7 @@ extension HuntIO {
             let q: String?
             let countryCodes: [String]?
             let includeRows = true, includeTotal = true, includeFacets = false
-            let limit: Int
-            let offset = 0
+            let limit: Int, offset: Int
         }
         /// An actor's row, with its aliases, which Hunt.io lists as name, naming company and its address.
         struct Actor: Decodable {
@@ -598,15 +601,16 @@ extension HuntIO {
                 return code
             }
             guard query != nil || country != nil else { throw ServiceError.input("Give a query, a country, or both.") }
-            let limit = input.limit ?? 5
-            guard (1...10).contains(limit) else { throw ServiceError.input("limit is between 1 and 10.") }
+            let limit = try ReadLimit.listed(input.limit, 5, maximum: 10, "limit is between 1 and 10.")
             let what = [query.map { "\"\($0)\"" }, country.map { "country \($0)" }].compactMap { $0 }.joined(separator: ", ")
-            let answer: Answer<Found>
-            do {
-                answer = try await HuntIO.post(service, ["threat-actors", "listing", "search"],
-                                               body: Query(q: query, countryCodes: country.map { [$0] }, limit: limit), as: Found.self)
-            } catch ServiceError.notFound { answer = Answer(value: Found(rows: [], total: 0), authz: nil) }
-            let rows = answer.value.rows ?? []
+            var answer = Answer(value: Found(rows: [], total: 0), authz: nil)
+            let rows: [Actor] = try await ReadLimit.pages(limit, size: 10) { size, skipped in
+                do {
+                    answer = try await HuntIO.post(service, ["threat-actors", "listing", "search"], body: Query(
+                        q: query, countryCodes: country.map { [$0] }, limit: size, offset: skipped), as: Found.self)
+                } catch ServiceError.notFound { return [] }
+                return answer.value.rows ?? []
+            }
             let total = max(answer.value.total.map { Int($0) } ?? rows.count, rows.count)
             let actors = rows.map { actor in
                 var kept = HuntIO.pick(actor.fields, Self.kept)

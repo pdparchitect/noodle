@@ -321,7 +321,8 @@ GitHub Audit, besides `people`, `teams` and `security-alerts`:
   first.
 - **check-access**: see [When something does not work](#when-something-does-not-work).
 
-**Listings are bounded and say so.** Each reads up to ten pages of a hundred.
+**Listings are bounded and say so.** Each reads up to ten pages of a hundred,
+unless an agent asks for everything.
 Reads that go repository by repository, such as rules, deploy keys and the
 latest workflow runs, take
 the most recently pushed first and say when there were more.

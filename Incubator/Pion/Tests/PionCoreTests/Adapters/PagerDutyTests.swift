@@ -103,7 +103,7 @@ final class PagerDutyTests: XCTestCase {
         let next = try await callTool(PagerDuty.adapter, "incidents", #"{"since":"2026-11-01","until":"2026-11-30","urgency":"high","status":"resolved","service":"psvc001","limit":1,"offset":5}"#,
                                       on: filtered, in: account)
         XCTAssertFalse(next.isError, next.text)
-        XCTAssertTrue(next.text.hasPrefix("1 incident created 2026-11-01 to 2026-11-30, urgency high, status resolved, service PSVC001 from 6 on; more match: pass offset 6 to go on."), next.text)
+        XCTAssertTrue(next.text.hasPrefix("1 incident created 2026-11-01 to 2026-11-30, urgency high, status resolved, service PSVC001 from 6 on; more match: pass offset 6 to go on, or ask for everything."), next.text)
         XCTAssertEqual(next.structured?["nextOffset"] as? Int, 6)
         let paged = queryItems(filtered.requests.first)
         XCTAssertEqual(paged["urgencies[]"], "high")

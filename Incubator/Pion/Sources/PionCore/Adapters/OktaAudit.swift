@@ -8,7 +8,8 @@ import NoodleToolConnections
 /// through okta.policies.read, okta.authenticators.read and okta.networkZones.read, which only read.
 extension Okta {
     /// The most policies whose rules are read, one request each, and the most groups and users named, one request each.
-    static let policyLookups = 100, nameLookups = 50
+    static var policyLookups: Int { ReadLimit.most(100) }
+    static var nameLookups: Int { ReadLimit.most(50) }
 
     /// A policy as Okta lists it. Its conditions and settings differ by type, so they are kept as Okta gives them.
     struct PolicyRecord: Codable, Sendable {
@@ -237,6 +238,7 @@ extension Okta {
     struct SignOnPolicies: ServiceOperation {
         struct Input: Decodable, Sendable { let type: String?, sessionHours: Int?, limit: Int? }
         static let name = "sign-on-policies"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "The global session policies and authentication policies, in the order Okta applies them, with every rule: whom it reaches by group and user, from which network zones, whether it allows or denies, whether MFA or a phishing-resistant factor is required, and how long sessions and re-authentication last; gaps first, such as rules that let a password alone in, sessions that never end, or rules that apply from any network. Inactive ones are listed but not counted."
         static let types = ["OKTA_SIGN_ON", "ACCESS_POLICY"]
@@ -249,8 +251,7 @@ extension Okta {
         static let idleMinutes = 120.0
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            let limit = input.limit ?? 100
-            guard (1...500).contains(limit) else { throw ServiceError.input("Ask for between 1 and 500 policies.") }
+            let limit = try ReadLimit.listed(input.limit, 100, maximum: 500, "Ask for between 1 and 500 policies.")
             let hours = input.sessionHours ?? 12
             guard (1...720).contains(hours) else { throw ServiceError.input("Ask for between 1 and 720 hours.") }
             let type = input.type?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
@@ -287,7 +288,7 @@ extension Okta {
                 lines.append(policy.heading)
                 lines += policy.lines
             }
-            if said.count > limit { lines.append("\(said.count - limit) more policies were read than are listed; their gaps are counted above. Narrow by type, or raise limit.") }
+            if said.count > limit { lines.append("\(said.count - limit) more policies were read than are listed; their gaps are counted above. Narrow by type, raise limit or ask for everything.") }
             lines += gaps + names.gaps
             if read.contains(where: { $0.gap != nil }) { complete = false }
             struct Kept: Encodable { let policies: [PolicySaid]; let gaps: [String]; let matched: Int, sessionHours: Int; let complete: Bool }
@@ -437,6 +438,7 @@ extension Okta {
     struct MFAPolicies: ServiceOperation {
         struct Input: Decodable, Sendable {}
         static let name = "mfa-policies"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "The org's authenticators, active or not and what each may be used for, and the authenticator enrollment policies, in the order Okta applies them: for whom each requires, offers or refuses each authenticator, and when its rules ask people to enroll; gaps first, such as SMS, voice or a security question allowed, or a policy that requires nothing beyond a password and email. Inactive policies are listed but not counted."
         static let input = JSONSchema.object([:])
@@ -566,6 +568,7 @@ extension Okta {
     struct PasswordPolicies: ServiceOperation {
         struct Input: Decodable, Sendable { let minLength: Int? }
         static let name = "password-policies"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "The password policies, in the order Okta applies them, for whom each applies: minimum length and character classes, common passwords and the username refused or not, maximum and minimum age, history, lockout after failed attempts and unlock, breached-password protection, recovery by email, SMS, voice call or security question, and each rule's self-service change, reset and unlock; gaps first, such as passwords shorter than asked, no lockout, common passwords allowed, or recovery by SMS or a security question. Inactive policies are listed but not counted."
         static let input = JSONSchema.object([

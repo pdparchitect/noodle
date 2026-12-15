@@ -110,7 +110,7 @@ public enum CrowdStrike {
     // MARK: Limits
 
     /// The most pages one listing reads.
-    static let maximumPages = 10
+    static var maximumPages: Int { ReadLimit.most(10) }
     /// How far back alerts may be searched, as Falcon keeps them by default.
     static let keptDays = 90.0
     /// The furthest Falcon's offset paging reaches: offset and limit together at most this.
@@ -383,7 +383,7 @@ public enum CrowdStrike {
         if let reason = listing.stopped {
             return "\nIncomplete: stopped at page \(listing.stoppedAt ?? listing.pages + 1) reading \(name) because \(reason); what the \(plural(listing.pages, "page")) before held is kept."
         }
-        return listing.more ? "\nIncomplete: stopped after \(plural(listing.pages, "page")) reading \(name), the most read at once; more remain\(listing.total.map { ", of \($0) Falcon said match" } ?? "")." : ""
+        return listing.more ? "\nIncomplete: stopped after \(plural(listing.pages, "page")) reading \(name), the most read at once; more remain\(listing.total.map { ", of \($0) Falcon said match" } ?? ""): ask for everything to read them." : ""
     }
 
     /// Items by ID, fetched in batches of `batch`, each answer checked to be for an ID asked for. What Falcon did not
@@ -636,6 +636,7 @@ extension CrowdStrike {
     struct Hosts: ServiceOperation {
         struct Input: Decodable, Sendable { let name: String?, ip: String?, platform: String?, status: String?, group: String?, seenSince: String?, limit: Int? }
         static let name = "hosts"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "Find hosts by the start of their name, an IP address, platform, containment status or host group, most recently seen first, with each one's device ID, sensor, containment status and when last seen, saying when more matched than it kept."
         static let input = JSONSchema.object([
@@ -656,8 +657,7 @@ extension CrowdStrike {
             if let status = input.status { filter.append("status:'\(try ServiceInput.oneOf(status, CrowdStrike.statuses, "status"))'") }
             if let group = input.group { filter.append("groups:'\(try CrowdStrike.plainID(group, "the host group's ID"))'") }
             if let since = input.seenSince { filter.append("last_seen:>='\(try ServiceInput.time(since))'") }
-            let limit = input.limit ?? 50
-            guard (1...500).contains(limit) else { throw ServiceError.input("Ask for between 1 and 500 hosts.") }
+            let limit = try ReadLimit.listed(input.limit, 50, maximum: 500, "Ask for between 1 and 500 hosts.")
             let (listing, hosts, missing) = try await CrowdStrike.read(CrowdStrike.hostsNeed) {
                 let listing = try await CrowdStrike.list(service, ["devices", "queries", "devices", "v1"],
                                                          query: ["filter": filter.isEmpty ? nil : filter.joined(separator: "+"), "sort": "last_seen.desc"],
@@ -671,7 +671,7 @@ extension CrowdStrike {
             if hosts.count > 40 { text += "\n\(hosts.count - 40) more in the structured result." }
             if !missing.isEmpty { text += "\nFalcon listed \(CrowdStrike.plural(missing.count, "host")) it then did not describe: \(missing.prefix(10).joined(separator: ", "))." }
             let cut = listing.more && listing.stopped == nil
-            text += cut ? "\nMore hosts match than the \(hosts.count) kept\(listing.total.map { " (Falcon says \($0) match)" } ?? ""): narrow the name, platform or status." : CrowdStrike.stopped(listing, "hosts")
+            text += cut ? "\nMore hosts match than the \(hosts.count) kept\(listing.total.map { " (Falcon says \($0) match)" } ?? ""): narrow the name, platform or status, or ask for everything." : CrowdStrike.stopped(listing, "hosts")
             struct Kept: Encodable { let hosts: [[String: CellValue]]; let total: Int?; let missing: [String]; let complete: Bool }
             return try ServiceResult(text: text, structured: Kept(hosts: hosts.map(\.fields), total: listing.total, missing: missing, complete: listing.complete && missing.isEmpty))
         }
@@ -777,7 +777,7 @@ extension CrowdStrike {
             id = alert.composite_id; title = alert.title; severity = alert.severity_name; status = alert.status; created = alert.created_timestamp
             host = alert.device?.hostname; hostID = alert.hostID; technique = [alert.technique_id, alert.technique].compactMap { $0 }.joined(separator: " ")
             if technique?.isEmpty == true { technique = nil }
-            file = alert.filepath ?? alert.filename; commandLine = alert.cmdline.map { String($0.prefix(300)) }; sha256 = alert.sha256; link = alert.falcon_host_link
+            file = alert.filepath ?? alert.filename; commandLine = alert.cmdline.map { String($0.prefix(ReadLimit.most(300))) }; sha256 = alert.sha256; link = alert.falcon_host_link
         }
         var line: String {
             var line = "\(created ?? "?") \(severity ?? "severity unknown") \(status ?? "status unknown"): \(title)"
@@ -812,6 +812,7 @@ extension CrowdStrike {
     struct Alerts: ServiceOperation {
         struct Input: Decodable, Sendable { let host: String?, severity: String?, status: String?, since: String?, until: String?, limit: Int? }
         static let name = "alerts"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "Alerts Falcon raised, newest first, by host, least severity, status and time, with the host, file, command line and MITRE technique, saying when more matched than it kept."
         static let input = JSONSchema.object([
@@ -835,8 +836,7 @@ extension CrowdStrike {
                 filter.append("severity_name:[\(CrowdStrike.severities[index...].map { "'\($0)'" }.joined(separator: ","))]")
             }
             if let status = input.status { filter.append("status:'\(try ServiceInput.oneOf(status, CrowdStrike.alertStatuses, "status"))'") }
-            let limit = input.limit ?? 50
-            guard (1...500).contains(limit) else { throw ServiceError.input("Ask for between 1 and 500 alerts.") }
+            let limit = try ReadLimit.listed(input.limit, 50, maximum: 500, "Ask for between 1 and 500 alerts.")
             let listing = try await CrowdStrike.alerts(filter: filter.joined(separator: "+"), limit: limit, service)
             let alerts = listing.value.prefix(limit).map(KeptAlert.init)
             let window = "raised from \(CrowdStrike.iso(since)) to \(CrowdStrike.iso(until))"
@@ -844,7 +844,7 @@ extension CrowdStrike {
                 : "\(CrowdStrike.plural(alerts.count, "alert")) \(window), newest first:\n" + alerts.prefix(30).map(\.line).joined(separator: "\n")
             if alerts.count > 30 { text += "\n\(alerts.count - 30) more in the structured result." }
             let cut = listing.value.count > limit || (listing.more && listing.stopped == nil)
-            text += cut ? "\nMore alerts match than the \(alerts.count) kept, the newest\(listing.total.map { " (Falcon says \($0) match)" } ?? ""): narrow the window, host or severity." : CrowdStrike.stopped(listing, "alerts")
+            text += cut ? "\nMore alerts match than the \(alerts.count) kept, the newest\(listing.total.map { " (Falcon says \($0) match)" } ?? ""): narrow the window, host or severity, or ask for everything." : CrowdStrike.stopped(listing, "alerts")
             struct Kept: Encodable { let alerts: [KeptAlert]; let since: String; let until: String; let total: Int?; let complete: Bool }
             return try ServiceResult(text: text, structured: Kept(alerts: Array(alerts), since: CrowdStrike.iso(since), until: CrowdStrike.iso(until), total: listing.total,
                                                                   complete: listing.complete && !cut))
@@ -929,6 +929,7 @@ extension CrowdStrike {
     struct RTRSessions: ServiceOperation {
         struct Input: Decodable, Sendable { let host: String?, user: String?, since: String?, until: String?, limit: Int? }
         static let name = "rtr-sessions"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "Real Time Response sessions, newest first, by host, user and time: who opened each on which host, and every command they ran in it, saying when more matched than it kept."
         static let input = JSONSchema.object([
@@ -947,8 +948,7 @@ extension CrowdStrike {
                 filter.append("device_id:'\(id)'")
             }
             if let user = input.user { filter.append("user_id:'\(try ServiceInput.quoted(user, "the user"))'") }
-            let limit = input.limit ?? 50
-            guard (1...500).contains(limit) else { throw ServiceError.input("Ask for between 1 and 500 sessions.") }
+            let limit = try ReadLimit.listed(input.limit, 50, maximum: 500, "Ask for between 1 and 500 sessions.")
             let listing = try await CrowdStrike.read(CrowdStrike.rtrAuditNeed) {
                 try await CrowdStrike.sessions(filter: filter.joined(separator: "+"), pages: CrowdStrike.maximumPages, size: min(limit, 100), limit: limit, service)
             }
@@ -963,7 +963,7 @@ extension CrowdStrike {
             if sessions.count > 30 { lines.append("\(sessions.count - 30) more sessions in the structured result.") }
             if shown >= 200 { lines.append("Commands past the first 200 are in the structured result.") }
             let cut = listing.more && listing.stopped == nil
-            let said = cut ? "More sessions match than the \(sessions.count) kept\(listing.total.map { " (Falcon says \($0) match)" } ?? ""): narrow the window, host or user." : String(CrowdStrike.stopped(listing, "sessions").dropFirst())
+            let said = cut ? "More sessions match than the \(sessions.count) kept\(listing.total.map { " (Falcon says \($0) match)" } ?? ""): narrow the window, host or user, or ask for everything." : String(CrowdStrike.stopped(listing, "sessions").dropFirst())
             if !said.isEmpty { lines.append(said) }
             struct Kept: Encodable { let id: String; let host: String?; let device: String?; let user: String; let origin: String?; let opened: String?; let closed: String?; let commands: [String] }
             struct All: Encodable { let sessions: [Kept]; let total: Int?; let complete: Bool }
@@ -989,6 +989,7 @@ extension CrowdStrike {
     struct HostGroups: ServiceOperation {
         struct Input: Decodable, Sendable { let group: String?, limit: Int? }
         static let name = "host-groups"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "Host groups, with each one's type and assignment rule; or, given a group, the hosts in it, saying when more matched than it kept."
         static let input = JSONSchema.object([
@@ -997,8 +998,7 @@ extension CrowdStrike {
         ])
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            let limit = input.limit ?? 100
-            guard (1...500).contains(limit) else { throw ServiceError.input("Ask for between 1 and 500.") }
+            let limit = try ReadLimit.listed(input.limit, 100, maximum: 500, "Ask for between 1 and 500.")
             if let group = input.group {
                 let id = try CrowdStrike.plainID(group, "the host group's ID")
                 let listing = try await CrowdStrike.read(CrowdStrike.hostGroupsNeed) {
@@ -1031,6 +1031,7 @@ extension CrowdStrike {
     struct ContainerImages: ServiceOperation {
         struct Input: Decodable, Sendable { let repository: String?, minimumSeverity: String?, limit: Int? }
         static let name = "container-images"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "Container images Falcon assessed, by repository and least vulnerability severity, with each one's registry, tag, highest vulnerability severity, vulnerability and detection counts, base OS and when first and last seen, saying when more matched than it kept. Read-only."
         static let input = JSONSchema.object([
@@ -1047,8 +1048,7 @@ extension CrowdStrike {
                 let index = order.firstIndex(of: try ServiceInput.oneOf(severity, order, "minimumSeverity"))!
                 filter.append("(" + order[...index].map { "vulnerability_severity:'\($0.uppercased())'" }.joined(separator: ",") + ")")
             }
-            let limit = input.limit ?? 50
-            guard (1...200).contains(limit) else { throw ServiceError.input("Ask for between 1 and 200 images.") }
+            let limit = try ReadLimit.listed(input.limit, 50, maximum: 200, "Ask for between 1 and 200 images.")
             let listing = try await CrowdStrike.read(CrowdStrike.imagesNeed) {
                 try await CrowdStrike.list(service, ["container-security", "combined", "image-assessment", "images", "v1"],
                                            query: ["filter": filter.isEmpty ? nil : filter.joined(separator: "+")],
@@ -1064,7 +1064,7 @@ extension CrowdStrike {
             }
             var result = images.isEmpty ? "No assessed images match\(listing.complete ? "" : " in what was read"). Images Falcon never assessed are not listed." : "\(CrowdStrike.plural(images.count, "image")):\n" + lines.prefix(40).joined(separator: "\n")
             if images.count > 40 { result += "\n\(images.count - 40) more in the structured result." }
-            result += listing.more && listing.stopped == nil ? "\nMore images match than the \(images.count) kept\(listing.total.map { " (Falcon says \($0))" } ?? ""): narrow by repository or severity." : CrowdStrike.stopped(listing, "images")
+            result += listing.more && listing.stopped == nil ? "\nMore images match than the \(images.count) kept\(listing.total.map { " (Falcon says \($0))" } ?? ""): narrow by repository or severity, or ask for everything." : CrowdStrike.stopped(listing, "images")
             struct Kept: Encodable { let images: [[String: CellValue]]; let total: Int?; let complete: Bool }
             return try ServiceResult(text: result, structured: Kept(images: images, total: listing.total, complete: listing.complete))
         }
@@ -1078,6 +1078,7 @@ extension CrowdStrike {
     struct Users: ServiceOperation {
         struct Input: Decodable, Sendable {}
         static let name = "users"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "Everyone who can use the Falcon console, with their roles, administrators first, saying what it could not read."
         static let input = JSONSchema.object([:])

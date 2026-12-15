@@ -24,7 +24,7 @@ public enum Sentry {
         ## Caveats
 
         - issues gives unresolved ones of the last day unless told otherwise, 25 unless asked for up to 100. It says \
-        when more match, but not how many: narrow the search or the period before counting.
+        when more match, but not how many: narrow the search or the period, or ask for everything, before counting.
         - issue-event gives an issue's latest event only, which may not be the one from the incident: check its time.
         - Projects outside the signed-in person's teams may be missing. Who changed what in Sentry is not read.
         """
@@ -119,6 +119,18 @@ public enum Sentry {
         }
     }
 
+    /// Up to `limit` items of a list, 100 at a time, and the cursor of what is left. Sentry always names a next page in
+    /// its Link header, and says in results whether it holds anything.
+    static func list<Item: Decodable>(_ service: ServiceClient, _ path: [String], query: [String: String?] = [:],
+                                      limit: Int) async throws -> (items: [Item], next: String?) {
+        try await ReadLimit.followed(limit, size: 100) { size, cursor in
+            let answer = try await service.exchange(path, query: query.merging(["limit": String(size), "cursor": cursor]) { $1 }, trailingSlash: true)
+            guard let items = try? JSONDecoder().decode([Item].self, from: answer.data) else { throw ServiceError.unreadable }
+            let next = answer.response.value(forHTTPHeaderField: "Link")?.components(separatedBy: ",").first { $0.contains(#"rel="next"; results="true""#) }
+            return (items, next?.firstMatch(of: /cursor="([^"]+)"/).map { String($0.1) })
+        }
+    }
+
     /// A request, with a refusal said as what to change.
     static func read<Result>(_ need: Need, _ body: () async throws -> Result) async throws -> Result {
         do { return try await body() } catch {
@@ -153,24 +165,29 @@ extension Sentry {
     struct Projects: ServiceOperation {
         struct Input: Decodable, Sendable {}
         static let name = "projects"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "The organisation's projects, with each one's ID, slug and platform."
         static let input = JSONSchema.object([:])
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
             struct Project: Codable { let id: String?; let slug: String?; let name: String?; let platform: String? }
-            let projects = try await Sentry.read(Sentry.projectsNeed) { try await service.get(["projects"], trailingSlash: true, as: [Project].self) }
+            let (projects, next): ([Project], String?) = try await Sentry.read(Sentry.projectsNeed) {
+                try await Sentry.list(service, ["projects"], limit: ReadLimit.most(1_000))
+            }
             let text = projects.isEmpty ? "The organisation has no projects." : projects.map {
                 "\($0.name ?? $0.slug ?? "?") (\($0.slug ?? "?"), ID \($0.id ?? "?"))\($0.platform.map { ", \($0)" } ?? "")"
             }.joined(separator: "\n")
-            struct Kept: Encodable { let projects: [Project] }
-            return try ServiceResult(text: text, structured: Kept(projects: projects))
+            struct Kept: Encodable { let projects: [Project]; let complete: Bool }
+            return try ServiceResult(text: text, structured: Kept(projects: projects, complete: next == nil))
+                .adding(next == nil ? "" : "\nThe organisation has more than these \(projects.count): ask for everything.")
         }
     }
 
     struct Issues: ServiceOperation {
         struct Input: Decodable, Sendable { let query: String?, project: String?, period: String?, sort: String?, limit: Int? }
         static let name = "issues"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "Search the organisation's issues, with each one's short ID, level, status, counts and when it was first and last seen."
         static let input = JSONSchema.object([
@@ -182,8 +199,7 @@ extension Sentry {
         ])
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            let limit = input.limit ?? 25
-            guard (1...100).contains(limit) else { throw ServiceError.input("Ask for between 1 and 100 issues.") }
+            let limit = try ReadLimit.listed(input.limit, 25, maximum: 100, "Ask for between 1 and 100 issues.")
             if let project = input.project, !project.allSatisfy(\.isNumber) || project.isEmpty {
                 throw ServiceError.input("Give the project by its ID from projects, such as 4504.")
             }
@@ -195,12 +211,9 @@ extension Sentry {
             let query: [String: String?] = [
                 "query": try ServiceInput.query(input.query ?? "is:unresolved", limit: 1_000), "statsPeriod": try Sentry.period(input.period),
                 "project": input.project, "sort": try input.sort.map { try ServiceInput.oneOf($0, ["date", "new", "freq", "user"], "sort") },
-                "limit": String(limit),
             ]
-            let answer = try await Sentry.read(Sentry.issuesNeed) { try await service.exchange(["issues"], query: query, trailingSlash: true) }
-            guard let issues = try? JSONDecoder().decode([Issue].self, from: answer.data) else { throw ServiceError.unreadable }
-            // Sentry always names a next page, and says in results whether it holds anything.
-            let more = answer.response.value(forHTTPHeaderField: "Link")?.contains(#"rel="next"; results="true""#) == true
+            let (issues, next): ([Issue], String?) = try await Sentry.read(Sentry.issuesNeed) { try await Sentry.list(service, ["issues"], query: query, limit: limit) }
+            let more = next != nil
             let text = issues.isEmpty ? "No issues match." : issues.map { issue in
                 "\(issue.shortId ?? issue.id ?? "?") [\(issue.level ?? "?"), \(issue.status ?? "?")] \(issue.title ?? "")"
                     + " — \(issue.count ?? "?") events, \(issue.userCount ?? 0) users, last seen \(issue.lastSeen ?? "?")"
@@ -208,7 +221,7 @@ extension Sentry {
             }.joined(separator: "\n")
             struct Kept: Encodable { let issues: [Issue], complete: Bool }
             return try ServiceResult(text: text, structured: Kept(issues: issues, complete: !more))
-                .adding(more ? "\nMore than these \(issues.count) match: narrow the search or the period." : "")
+                .adding(more ? "\nMore than these \(issues.count) match: narrow the search or the period, or ask for everything." : "")
         }
     }
 

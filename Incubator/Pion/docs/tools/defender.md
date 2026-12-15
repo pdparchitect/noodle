@@ -164,7 +164,7 @@ Then ask an agent to run **check-access**.
   does not list them newest first, so what is kept is what Graph listed first:
   narrow the window when it says more matched.
 - **Advanced hunting returns at most 100,000 rows** per query, and Pion keeps
-  the first 100 in its result. A query whose rows reach that limit says more
+  the first 100 in its result unless an agent asks for everything. A query whose rows reach that limit says more
   may match. A query's KQL error is shown in Microsoft's words.
 - **`devices` and `device` read DeviceInfo for the last 30 days**, the latest
   record of each device. A device silent for longer, not onboarded, or outside

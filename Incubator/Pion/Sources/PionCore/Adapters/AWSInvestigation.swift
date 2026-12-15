@@ -158,6 +158,7 @@ extension AWS {
     struct IAMAccess: ServiceOperation {
         struct Input: Decodable, Sendable { let account: String? }
         static let name = "iam-access"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "Who holds which permissions in an account: each IAM user, with its groups' policies, and each role, with who can assume it; full administrators first, then who could make themselves one (iam:PassRole with Lambda, EC2 or CloudFormation, policy versions, attaching or writing policies, trust changes, other users' keys or passwords, assuming an administrator role), by their policies, with IAM's policy simulator's answer for each action and what it was asked; and roles that anyone, accounts outside the sign-in's or an identity provider's tokens for any subject, such as any GitHub repository, could assume. Says when the account had more than was read."
         static let input = JSONSchema.object(["account": AWS.accountInput])
@@ -215,9 +216,9 @@ extension AWS {
             .init(actions: ["iam:PassRole", "cloudformation:CreateStack"], how: "have CloudFormation act as a more powerful role"),
         ]
 
-        static let pages = 20
+        static var pages: Int { ReadLimit.most(20) }
         /// The most principals asked about in IAM's policy simulator, one request each.
-        static let simulated = 20
+        static var simulated: Int { ReadLimit.most(20) }
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
             let (account, signed) = try await AWS.account(input.account, on: service)
@@ -396,7 +397,7 @@ extension AWS {
                 }
                 marker = result.value("IsTruncated") == "true" ? result.value("Marker") : nil
                 pages += 1
-            } while marker != nil && pages < 5
+            } while marker != nil && pages < ReadLimit.most(5)
             return decisions
         }
 
@@ -416,6 +417,7 @@ extension AWS {
             let resourceType: String, resourceId: String, since: String?, until: String?, limit: Int?, region: String?, account: String?
         }
         static let name = "config-history"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "How a resource's configuration changed, from AWS Config's history, newest first: what each change made different from the configuration before it, and who made it, from CloudTrail's event history on that resource between the two, saying plainly when no event matched; and whether Config records that resource type in the region, saying when it does not. Config keeps what a resource looked like, not who changed it, and CloudTrail keeps 90 days."
         static let input = JSONSchema.object([
@@ -443,7 +445,7 @@ extension AWS {
         struct Unread: Encodable { let id: String; let reason: String }
 
         /// The most linked events looked up by ID in one lookup.
-        static let linkedLookupLimit = 10
+        static var linkedLookupLimit: Int { ReadLimit.most(10) }
 
         struct Change: Encodable {
             let time: String, status: String, differences: [String]
@@ -639,7 +641,7 @@ extension AWS {
                             if let last = page.map(\.date).min() { oldest = min(oldest ?? last, last) }
                             events += page.filter { $0.readOnly != true && $0.error == nil }
                             next = answer.NextToken.flatMap { $0.isEmpty ? nil : $0 }
-                        } while next != nil && read < 4
+                        } while next != nil && read < ReadLimit.most(4)
                         if next != nil {
                             let reached = oldest ?? end
                             searchedBack = max(searchedBack ?? reached, reached)
@@ -735,7 +737,7 @@ extension AWS {
                     }
                 }
             }
-            if more { lines.append("More changes were recorded in the window than the \(kept.count) kept: narrow since and until, or raise the limit.") }
+            if more { lines.append("More changes were recorded in the window than the \(kept.count) kept: narrow since and until, raise the limit or ask for everything.") }
             if let searchedBack { lines.append("CloudTrail held more events on the resource than were read, so it was searched back only to \(AWS.iso(searchedBack)); changes before that may be missing their events.") }
             lines += notes
             if !changes.isEmpty {
@@ -765,6 +767,7 @@ extension AWS {
     struct S3Exposure: ServiceOperation {
         struct Input: Decodable, Sendable { let bucket: String?, limit: Int?, region: String?, account: String? }
         static let name = "s3-exposure"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "Whether an account's buckets, or one bucket, are open to the internet or to other accounts: the account's and each bucket's Block Public Access, whether S3 judges its policy public, the policy's statements for anyone or other accounts with their conditions, such as aws:PrincipalOrgID, ACL grants to everyone, any AWS account or other accounts, object ownership, and Access Analyzer's findings for it. Says when the account has more buckets than were read, and when a setting could not be read, rather than calling a bucket private."
         static let input = JSONSchema.object([
@@ -1123,7 +1126,7 @@ extension AWS {
                 if !bucket.unread.isEmpty { parts.append("could not read \(bucket.unread.joined(separator: "; "))") }
                 lines.append("\(bucket.name) [\(bucket.region)]: \(bucket.verdict) — \(parts.joined(separator: "; ")).")
             }
-            if more { lines.append("The account has more buckets than the \(buckets.count) read: name one with bucket, or raise the limit.") }
+            if more { lines.append("The account has more buckets than the \(buckets.count) read: name one with bucket, raise the limit or ask for everything.") }
             lines += notes + analyzerNotes
             lines.append("Not read: objects' own ACLs, which can make an object public while ACLs are on and IgnorePublicAcls is off; access points; and Multi-Region Access Points.")
             struct Found: Encodable { let buckets: [Bucket]; let account: String; let accountBlockPublicAccess: [String: Bool]?; let complete: Bool }
@@ -1140,6 +1143,7 @@ extension AWS {
     struct IdentityCenterAssignments: ServiceOperation {
         struct Input: Decodable, Sendable { let inAccount: String?, permissionSet: String?, principal: String?, region: String?, account: String? }
         static let name = "identity-center-assignments"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "Who holds which IAM Identity Center permission set in which account: each user and group by name, with permission sets that make their holders full administrators, AdministratorAccess or an inline policy allowing everything, flagged; filtered by account, permission set, or a user, with the groups they are in, or a group. Read from the organisation's management account or Identity Center's delegated administrator, in Identity Center's region; says when it stopped before reading everything."
         static let input = JSONSchema.object([
@@ -1151,7 +1155,7 @@ extension AWS {
         ])
 
         /// The most requests one lookup sends; an organisation's every account and permission set can take many.
-        static let budget = 400
+        static var budget: Int { ReadLimit.most(400) }
 
         struct Assignment: Encodable {
             let account: String, accountName: String?, permissionSet: String, permissionSetArn: String
@@ -1340,7 +1344,7 @@ extension AWS {
 
             // Names for the users and groups, from the identity store.
             var principals: [String: String] = [:]
-            for (id, type) in Dictionary(assignments.map { ($0.principalId, $0.principalType) }, uniquingKeysWith: { first, _ in first }).sorted(by: { $0.key < $1.key }).prefix(200) {
+            for (id, type) in Dictionary(assignments.map { ($0.principalId, $0.principalType) }, uniquingKeysWith: { first, _ in first }).sorted(by: { $0.key < $1.key }).prefix(ReadLimit.most(200)) {
                 guard calls < Self.budget else { stopped = true; break }
                 do {
                     if type == "USER" {
@@ -1407,6 +1411,7 @@ extension AWS {
     struct CredentialHygiene: ServiceOperation {
         struct Input: Decodable, Sendable { let days: Int?, account: String? }
         static let name = "credential-hygiene"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "Weak and stale credentials in an account, from its credential report: whether root has MFA and access keys, console users without MFA, other users without it, active access keys older than a number of days or unused for as long, and console passwords unused as long; saying how old the report is, as AWS reuses one up to four hours old."
         static let input = JSONSchema.object([
@@ -1514,6 +1519,7 @@ extension AWS {
     struct InspectorFindings: ServiceOperation {
         struct Input: Decodable, Sendable { let severities: [String]?, limit: Int?, region: String?, account: String? }
         static let name = "inspector-findings"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "Amazon Inspector's active findings, critical and high unless asked, most severe first: vulnerable packages and network reachability on instances, container images and Lambda functions, with the resource, its account and region, and whether an exploit and a fix are known; saying when more matched than were read, or when Inspector is off."
         static let input = JSONSchema.object([
@@ -1562,7 +1568,7 @@ extension AWS {
                     return line
                 }
             if unreadable > 0 { lines.append("\(unreadable) findings Inspector returned had no finding ARN and could not be read, so what they found is not known.") }
-            if !kept.isEmpty, findings.count > kept.count || token != nil { lines.append("More findings matched than the \(kept.count) kept: narrow severities or raise the limit to see the rest.") }
+            if !kept.isEmpty, findings.count > kept.count || token != nil { lines.append("More findings matched than the \(kept.count) kept: narrow severities, raise the limit or ask for everything to see the rest.") }
             if !kept.isEmpty || unreadable > 0 { lines.append("Read \(target.place).") }
             struct Found: Encodable { let findings: [Finding]; let unreadable: Int; let account: String; let region: String; let complete: Bool }
             return try ServiceResult(text: lines.joined(separator: "\n"),
@@ -1574,9 +1580,10 @@ extension AWS {
     struct MacieFindings: ServiceOperation {
         struct Input: Decodable, Sendable { let limit: Int?, region: String?, account: String? }
         static let name = "macie-findings"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         /// The most pages of finding IDs one lookup reads.
-        static let pages = 5
+        static var pages: Int { ReadLimit.most(5) }
         static let summary = "Amazon Macie's sensitive data findings that are not archived, newest first: which bucket and object hold what kind of sensitive data, such as credentials or personal information, and how much; saying when more matched than were read, or when Macie is off."
         static let input = JSONSchema.object([
             "limit": .integer("How many findings, at most. 25 when left out.", minimum: 1, maximum: 50), "region": AWS.regionInput, "account": AWS.accountInput,
@@ -1591,7 +1598,7 @@ extension AWS {
             do {
                 repeat {
                     var body: [String: Any] = ["findingCriteria": ["criterion": ["category": ["eq": ["CLASSIFICATION"]], "archived": ["eq": ["false"]]]],
-                                               "maxResults": limit - ids.count, "sortCriteria": ["attributeName": "updatedAt", "orderBy": "DESC"]]
+                                               "maxResults": min(50, limit - ids.count), "sortCriteria": ["attributeName": "updatedAt", "orderBy": "DESC"]]
                     if let token { body["nextToken"] = token }
                     let listed = try await AWS.read("Macie's findings", needs: ["macie2:ListFindings"]) { try await AWS.call(target, ["findings"], body: body) }
                     guard case .object = listed, listed["findingIds"].map({ if case .array = $0 { true } else { false } }) != false else { throw ServiceError.unreadable }
@@ -1611,10 +1618,12 @@ extension AWS {
             ids = Array(ids.prefix(limit))
             struct Finding: Encodable { let id: String, account: String?, region: String?, severity: String?, type: String?, bucket: String?, object: String?, sensitive: [String], count: Int?, updatedAt: String? }
             var findings: [Finding] = []
-            if !ids.isEmpty {
-                let described = try await AWS.read("Macie's findings", needs: ["macie2:GetFindings"]) { try await AWS.call(target, ["findings", "describe"], body: ["findingIds": ids]) }
+            // Macie describes up to 50 at a time.
+            for start in stride(from: 0, to: ids.count, by: 50) {
+                let batch = Array(ids[start..<min(start + 50, ids.count)])
+                let described = try await AWS.read("Macie's findings", needs: ["macie2:GetFindings"]) { try await AWS.call(target, ["findings", "describe"], body: ["findingIds": batch]) }
                 guard case .array(let items)? = described["findings"] else { throw ServiceError.unreadable }
-                findings = items.compactMap { json in
+                findings += items.compactMap { json in
                     guard let id = AWS.text(json["id"]) else { return nil }
                     let sensitive = AWS.items(json["classificationDetails"]?["result"]?["sensitiveData"]).flatMap { category in
                         AWS.items(category["detections"]).compactMap { detection in
@@ -1625,8 +1634,9 @@ extension AWS {
                                    type: AWS.text(json["type"]), bucket: AWS.text(json["resourcesAffected"]?["s3Bucket"]?["name"]),
                                    object: AWS.text(json["resourcesAffected"]?["s3Object"]?["key"]), sensitive: sensitive,
                                    count: AWS.number(json["count"]).map { Int($0) }, updatedAt: AWS.text(json["updatedAt"]))
-                }.sorted { ($0.updatedAt ?? "") > ($1.updatedAt ?? "") }
+                }
             }
+            findings.sort { ($0.updatedAt ?? "") > ($1.updatedAt ?? "") }
             // Only a listing that came back empty says there are none; a finding listed whose details did not come back is said.
             let missing = Set(ids).subtracting(findings.map(\.id)).sorted()
             var lines = ids.isEmpty && !more ? ["No sensitive data findings that are not archived in \(target.place). Other regions were not read; Macie finds only in the buckets its discovery jobs and automated discovery cover."]
@@ -1640,7 +1650,7 @@ extension AWS {
             if !missing.isEmpty {
                 lines.append("\(missing.count) of the \(ids.count) findings Macie listed came back without their details, so what they found is not known: read them again, or in the Macie console.")
             }
-            if more, !ids.isEmpty { lines.append("More findings matched than the \(ids.count) listed: raise the limit to see the rest.") }
+            if more, !ids.isEmpty { lines.append("More findings matched than the \(ids.count) listed: raise the limit or ask for everything to see the rest.") }
             if !ids.isEmpty { lines.append("Read \(target.place).") }
             struct Found: Encodable { let findings: [Finding]; let missingDetails: [String]; let account: String; let region: String; let complete: Bool }
             return try ServiceResult(text: lines.joined(separator: "\n"), structured: Found(findings: findings, missingDetails: missing, account: target.account.id, region: target.region,

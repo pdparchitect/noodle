@@ -488,6 +488,7 @@ extension Defender {
     struct MachineActions: ServiceOperation {
         struct Input: Decodable, Sendable { let device: String?, type: String?, status: String?, since: String?, limit: Int? }
         static let name = "machine-actions"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.containment]
         static let summary = "Machine actions taken on devices, by anyone, newest first, by device, type, status and time, with who asked, why and where each stands, saying when more matched than it kept."
         static let input = JSONSchema.object([
@@ -510,11 +511,10 @@ extension Defender {
             if let status = input.status { filter.append("status eq '\(try ServiceInput.oneOf(status, ["Pending", "InProgress", "Succeeded", "Failed", "TimeOut", "Cancelled"], "status"))'") }
             let (since, _) = try Defender.window(input.since, nil, days: 7)
             filter.append("creationDateTimeUtc ge \(Entra.iso(since))")
-            let limit = input.limit ?? 50
-            guard (1...500).contains(limit) else { throw ServiceError.input("Ask for between 1 and 500.") }
+            let limit = try ReadLimit.listed(input.limit, 50, maximum: 500, "Ask for between 1 and 500.")
             let listing = try await Defender.read(Defender.actionsNeed) {
                 try await Defender.list(service, ["api", "machineactions"], query: ["$filter": filter.joined(separator: " and "), "$top": String(min(limit + 1, 200))],
-                                        as: MachineAction.self, api: Defender.endpointAPI, pages: 5, limit: limit + 1) { action in
+                                        as: MachineAction.self, api: Defender.endpointAPI, pages: ReadLimit.most(5), limit: limit + 1) { action in
                     device.map { action.machineId == $0 } ?? true
                 }
             }
@@ -523,7 +523,7 @@ extension Defender {
                 : "\(Defender.plural(actions.count, "machine action")) since \(Entra.iso(since)), newest first:\n" + actions.prefix(40).map(\.line).joined(separator: "\n")
             if actions.count > 40 { text += "\n\(actions.count - 40) more in the structured result." }
             let more = listing.value.count > limit
-            text += more ? "\nMore match than the \(limit) kept, which are the newest of those Defender listed first: narrow by device, type, status or time." : Defender.stopped(listing, "machine actions")
+            text += more ? "\nMore match than the \(limit) kept, which are the newest of those Defender listed first: narrow by device, type, status or time, or ask for everything." : Defender.stopped(listing, "machine actions")
             struct Kept: Encodable { let id: String; let type: String?; let status: String?; let device: String?; let requestor: String?; let comment: String?; let created: String? }
             struct All: Encodable { let actions: [Kept]; let complete: Bool }
             return try ServiceResult(text: text, structured: All(actions: actions.map { Kept(id: $0.id, type: $0.type, status: $0.status, device: $0.machineId, requestor: $0.requestor, comment: $0.comment, created: $0.created) },

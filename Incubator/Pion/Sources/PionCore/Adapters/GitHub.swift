@@ -44,7 +44,7 @@ public enum GitHub {
         - Code scanning alerts are those of each repository's default branch, not of other branches or pull requests.
         - You are not woken for medium or low code and dependency alerts: read security-alerts for those when asked to \
         review the organisation.
-        - security-alerts reads the newest 1,000 alerts of each kind and says when there are more.
+        - security-alerts reads the newest 1,000 alerts of each kind unless you ask for everything, and says when there are more.
         - Classic personal access tokens cannot be listed or tied to a person here.
         """,
         iconName: "github",
@@ -143,7 +143,7 @@ public enum GitHub {
     static let apiVersion = "2022-11-28"
     static let headers = ["Accept": "application/vnd.github+json", "X-GitHub-Api-Version": apiVersion]
     /// The most pages of a hundred one listing reads.
-    static let maximumPages = 10
+    static var maximumPages: Int { ReadLimit.most(10) }
 
     /// The API the connection reaches, or a refusal before anything is sent: https, api.github.com and no path.
     static func api(_ service: ServiceClient) throws {
@@ -419,6 +419,7 @@ extension GitHub {
     struct AuditLog: ServiceOperation {
         struct Input: Decodable, Sendable { let phrase: String?, limit: Int? }
         static let name = "audit-log"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "The organisation's audit log, newest first, filtered by a search phrase such as actor:mallory action:repo.destroy created:>=2026-11-13. Needs GitHub Enterprise Cloud and an owner."
         static let input = JSONSchema.object([
@@ -427,9 +428,8 @@ extension GitHub {
         ])
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            let limit = input.limit ?? 50
-            guard (1...100).contains(limit) else { throw ServiceError.input("Ask for between 1 and 100 events.") }
-            var query: [String: String?] = ["include": "all", "order": "desc", "per_page": String(limit)]
+            let limit = try ReadLimit.listed(input.limit, 50, maximum: 100, "Ask for between 1 and 100 events.")
+            var query: [String: String?] = ["include": "all", "order": "desc", "per_page": String(min(100, limit))]
             if let phrase = input.phrase?.trimmingCharacters(in: .whitespacesAndNewlines), !phrase.isEmpty {
                 guard phrase.count <= 300, !phrase.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else {
                     throw ServiceError.input("Give the search phrase on one line.")
@@ -453,12 +453,17 @@ extension GitHub {
                 }
             }
             struct Kept: Encodable { let time: String?, action: String?, actor: String?, ip: String?, user: String?, repo: String?, country: String? }
-            struct Events: Encodable { let events: [Kept] }
+            struct Events: Encodable { let events: [Kept]; let complete: Bool }
             let path = try GitHub.orgPath(service, "audit-log")
-            let events = try await GitHub.read(GitHub.auditNeed) { try await GitHub.get(service, path, query: query, as: [Event].self) }.map {
-                Kept(time: $0.time, action: $0.action, actor: $0.actor, ip: $0.ip, user: $0.user, repo: $0.repo, country: $0.country)
-            }
-            let text = events.isEmpty ? "No audit log events match." : events.prefix(30).map { event in
+            var events: [Kept] = [], next: [String: String?] = [:]
+            repeat {
+                let asked = query.merging(next) { $1 }
+                let answer = try await GitHub.read(GitHub.auditNeed) { try await GitHub.send(service, path, query: asked) }
+                let page: [Event] = try GitHub.decode(answer.data)
+                events += page.map { Kept(time: $0.time, action: $0.action, actor: $0.actor, ip: $0.ip, user: $0.user, repo: $0.repo, country: $0.country) }
+                next = page.isEmpty ? [:] : GitHub.nextPage(answer.response)
+            } while !next.isEmpty && events.count < limit
+            var text = events.isEmpty ? "No audit log events match." : events.prefix(30).map { event in
                 var line = "\(event.time ?? "?") \(event.action ?? "?")"
                 if let actor = event.actor { line += " by \(actor)" }
                 if let ip = event.ip { line += " from \(ip)" }
@@ -467,13 +472,16 @@ extension GitHub {
                 if let user = event.user { line += " affecting \(user)" }
                 return line
             }.joined(separator: "\n")
-            return try ServiceResult(text: text, structured: Events(events: events))
+            if events.count > 30 { text += "\n… \(events.count - 30) more in the structured result." }
+            if !next.isEmpty { text += "\nMore events match than the \(events.count) read: narrow the phrase, or ask for everything." }
+            return try ServiceResult(text: text, structured: Events(events: events, complete: next.isEmpty))
         }
     }
 
     struct People: ServiceOperation {
         struct Input: Decodable, Sendable {}
         static let name = "people"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "The organisation's members, which of them are owners, and its outside collaborators."
         static let input = JSONSchema.object([:])
@@ -564,6 +572,7 @@ extension GitHub {
     struct SecurityAlerts: ServiceOperation {
         struct Input: Decodable, Sendable { let kind: String?, since: String?, repository: String? }
         static let name = "security-alerts"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "Open secret scanning, code scanning and Dependabot alerts across the organisation's repositories or in one, newest first, by kind and time, with the repository, the severity and whether a secret is still valid."
         static let input = JSONSchema.object([
@@ -641,6 +650,7 @@ extension GitHub {
     struct Teams: ServiceOperation {
         struct Input: Decodable, Sendable {}
         static let name = "teams"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "The organisation's teams, with their members and the team each sits within."
         static let input = JSONSchema.object([:])
@@ -654,7 +664,7 @@ extension GitHub {
                 try await withThrowingTaskGroup(of: (String, [String]).self) { group in
                     for team in teams.items {
                         let path = try GitHub.orgPath(service, "teams", try GitHub.slug(team.slug), "members")
-                        group.addTask { (team.slug, try await GitHub.list(service, path, pages: 3, as: Member.self).items.map(\.login)) }
+                        group.addTask { (team.slug, try await GitHub.list(service, path, pages: ReadLimit.most(3), as: Member.self).items.map(\.login)) }
                     }
                     return try await group.reduce(into: [String: [String]]()) { $0[$1.0] = $1.1 }
                 }
@@ -679,6 +689,7 @@ extension GitHub {
     struct OrgSettings: ServiceOperation {
         struct Input: Decodable, Sendable {}
         static let name = "org-settings"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "The organisation's security settings: whether two-factor authentication is required, the base repository permission, what members may create, fork, delete and invite, web commit sign-off, deploy keys, and the code security configurations that set up secret scanning and push protection. GitHub shows most of these only to an owner, and it says which were hidden."
         static let input = JSONSchema.object([:])
@@ -718,7 +729,7 @@ extension GitHub {
             }
             struct Default: Codable { let default_for_new_repos: String?; let configuration: Configuration? }
             let configurations = await GitHub.attempt(GitHub.codeSecurityNeed) {
-                try await GitHub.list(service, try GitHub.orgPath(service, "code-security", "configurations"), pages: 2, as: Configuration.self).items
+                try await GitHub.list(service, try GitHub.orgPath(service, "code-security", "configurations"), pages: ReadLimit.most(2), as: Configuration.self).items
             }
             if let found = configurations.value {
                 lines.append(found.isEmpty ? "⚠ No code security configurations: secret scanning and push protection are not set up for the organisation's repositories through one."
@@ -741,6 +752,7 @@ extension GitHub {
     struct MembersWithout2FA: ServiceOperation {
         struct Input: Decodable, Sendable {}
         static let name = "members-without-2fa"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "Members and outside collaborators without two-factor authentication, and those using a method GitHub counts as insecure, such as SMS. GitHub filters these only for an organisation owner."
         static let input = JSONSchema.object([:])
@@ -771,6 +783,7 @@ extension GitHub {
     struct AppInstallations: ServiceOperation {
         struct Input: Decodable, Sendable {}
         static let name = "app-installations"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let suspendNote = "GitHub's API cannot suspend or remove another App's installation: an owner does it in the organisation's Settings › GitHub Apps, choosing Configure on the App, then Suspend or Uninstall."
         static let summary = "The GitHub Apps installed on the organisation, riskiest first: those that can write to administration, contents, members, workflows or secrets, across all repositories, with whether each is suspended. \(suspendNote)"
@@ -835,6 +848,7 @@ extension GitHub {
     struct Webhooks: ServiceOperation {
         struct Input: Decodable, Sendable {}
         static let name = "webhooks"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "Where the organisation's webhooks send its events: each hook's host, events and whether it is active, flagging those that skip TLS verification, use plain HTTP, have no secret or send every event. GitHub does not list hooks that OAuth apps made."
         static let input = JSONSchema.object([:])
@@ -889,6 +903,7 @@ extension GitHub {
     struct RepoSecurity: ServiceOperation {
         struct Input: Decodable, Sendable { let rules: Int? }
         static let name = "repo-security"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "Each repository's secret scanning and push protection, led by private and internal repositories without them, and the rules on the default branch of the most recently pushed repositories, led by those with none. Rules come from rulesets; classic branch protection is not read. It reads up to 1,000 repositories and says when it stopped."
         static let input = JSONSchema.object([
@@ -896,8 +911,8 @@ extension GitHub {
         ])
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            let cap = input.rules ?? 30
-            guard (0...100).contains(cap) else { throw ServiceError.input("Read the rules of between 0 and 100 repositories.") }
+            let cap = input.rules ?? ReadLimit.most(30)
+            guard (0...ReadLimit.most(100)).contains(cap) else { throw ServiceError.input("Read the rules of between 0 and 100 repositories.") }
             let repos = try await GitHub.repositories(service)
             let live = repos.items.filter { $0.archived != true }
             var lines = ["\(GitHub.plural(repos.items.count, "repository")) read, \(live.count) not archived\(repos.more ? "; stopped after \(GitHub.maximumPages * 100), there are more" : "")."]
@@ -936,7 +951,7 @@ extension GitHub {
                 if !failed.isEmpty { lines.append("Rules could not be read for: " + failed.prefix(5).joined(separator: "; ")) }
             }
             struct Kept: Encodable { let name: String; let visibility: String?; let secretScanning: String?; let pushProtection: String?; let rules: [String]? }
-            return try ServiceResult(text: lines.joined(separator: "\n"), structured: ["repositories": live.prefix(200).map {
+            return try ServiceResult(text: lines.joined(separator: "\n"), structured: ["repositories": live.prefix(ReadLimit.most(200)).map {
                 Kept(name: $0.name, visibility: $0.visibility, secretScanning: $0.secretScanning, pushProtection: $0.pushProtection, rules: rules[$0.name])
             }])
         }
@@ -949,6 +964,7 @@ extension GitHub {
     struct DeployKeys: ServiceOperation {
         struct Input: Decodable, Sendable { let repo: String?; let repos: Int? }
         static let name = "deploy-keys"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "Deploy keys of one repository, or of the most recently pushed repositories, keys that can write first, with who added each and when it was last used. GitHub lists them only repository by repository."
         static let input = JSONSchema.object([
@@ -961,15 +977,14 @@ extension GitHub {
             if let repo = input.repo {
                 names = [try GitHub.repository(repo, service)]
             } else {
-                let cap = input.repos ?? 30
-                guard (1...100).contains(cap) else { throw ServiceError.input("Read between 1 and 100 repositories.") }
+                let cap = try ReadLimit.listed(input.repos, 30, maximum: 100, "Read between 1 and 100 repositories.")
                 let live = try await GitHub.repositories(service).items.filter { $0.archived != true }
                 names = Array(live.prefix(cap).map(\.name))
                 total = live.count
             }
             let answers = await GitHub.each(names) { name in
                 let path = try GitHub.repoPath(name, service, "keys")
-                return try await GitHub.read(GitHub.deployKeysNeed) { try await GitHub.list(service, path, pages: 2, as: DeployKey.self).items }
+                return try await GitHub.read(GitHub.deployKeysNeed) { try await GitHub.list(service, path, pages: ReadLimit.most(2), as: DeployKey.self).items }
             }
             var found: [(String, DeployKey)] = [], failed: [String] = []
             for (name, answer) in answers {
@@ -983,7 +998,7 @@ extension GitHub {
             var lines = found.isEmpty ? ["No deploy keys in the \(GitHub.plural(names.count - failed.count, "repository")) read."] : found.map { repo, key in
                 "\(key.read_only == false ? "⚠ write" : "· read-only") \(repo): \(key.title ?? "untitled") [key \(key.id)], added \(key.created_at ?? "?")\(key.added_by.map { " by \($0)" } ?? ""), last used \(key.last_used ?? "never or not given")\(key.enabled == false ? ", disabled" : "")"
             }
-            if let total, total > names.count { lines.append("Read the \(names.count) most recently pushed repositories of \(total); ask for more with repos, or name one with repo.") }
+            if let total, total > names.count { lines.append("Read the \(names.count) most recently pushed repositories of \(total); ask for more with repos, for everything, or name one with repo.") }
             if !failed.isEmpty { lines.append("Could not be read: " + failed.prefix(5).joined(separator: "; ")) }
             struct Kept: Encodable { let repo: String; let id: Int; let title: String?; let readOnly: Bool?; let addedBy: String?; let lastUsed: String? }
             return try ServiceResult(text: lines.joined(separator: "\n"), structured: ["keys": found.map {
@@ -1018,6 +1033,7 @@ extension GitHub {
     struct FineGrainedTokens: ServiceOperation {
         struct Input: Decodable, Sendable {}
         static let name = "fine-grained-tokens"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "Fine-grained personal access tokens that can reach the organisation, and requests waiting for approval, riskiest first: those that write, never expire or reach every repository. Classic tokens are not listed: only SAML credential authorizations show them, on Enterprise Cloud."
         static let input = JSONSchema.object([:])
@@ -1048,6 +1064,7 @@ extension GitHub {
     struct ActionsSettings: ServiceOperation {
         struct Input: Decodable, Sendable {}
         static let name = "actions-settings"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "The organisation's GitHub Actions policy: which repositories may run Actions and which actions they may use, the GITHUB_TOKEN's default permissions and whether workflows may approve pull requests, and its self-hosted runners."
         static let input = JSONSchema.object([:])
@@ -1060,7 +1077,7 @@ extension GitHub {
             let policy = await GitHub.attempt(GitHub.actionsNeed) { try await GitHub.get(service, try GitHub.orgPath(service, "actions", "permissions"), as: Policy.self) }
             let workflow = await GitHub.attempt(GitHub.actionsNeed) { try await GitHub.get(service, try GitHub.orgPath(service, "actions", "permissions", "workflow"), as: Workflow.self) }
             let runners = await GitHub.attempt(GitHub.runnersNeed) {
-                try await GitHub.list(service, try GitHub.orgPath(service, "actions", "runners"), key: "runners", pages: 3, as: Runner.self)
+                try await GitHub.list(service, try GitHub.orgPath(service, "actions", "runners"), key: "runners", pages: ReadLimit.most(3), as: Runner.self)
             }
             if policy.value == nil, workflow.value == nil, runners.value == nil {
                 throw ServiceError.input([policy.failure, workflow.failure, runners.failure].compactMap { $0 }.joined(separator: "\n"))
@@ -1097,6 +1114,7 @@ extension GitHub {
     struct CredentialAuthorizations: ServiceOperation {
         struct Input: Decodable, Sendable { let login: String? }
         static let name = "credential-authorizations"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "Credentials authorized for the organisation's SAML single sign-on: classic and fine-grained personal access tokens, SSH keys and OAuth and GitHub App tokens, with who holds each, when it was last used and when it expires. Only GitHub Enterprise Cloud with SAML single sign-on has them; an owner reads them."
         static let input = JSONSchema.object(["login": .string("Only this user's credentials.")])

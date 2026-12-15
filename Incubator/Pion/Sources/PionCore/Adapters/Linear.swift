@@ -74,9 +74,7 @@ public enum Linear {
 
     /// The page size asked for, between 1 and `most`, or `standard` when left out.
     static func limit(_ value: Int?, standard: Int = 50, most: Int = 100) throws -> Int {
-        let limit = value ?? standard
-        guard (1...most).contains(limit) else { throw ServiceError.input("Ask for between 1 and \(most) at a time.") }
-        return limit
+        try ReadLimit.listed(value, standard, maximum: most, "Ask for between 1 and \(most) at a time.")
     }
 
     /// A cursor from an earlier page, as Linear gave it.
@@ -99,7 +97,12 @@ public enum Linear {
     struct State: Codable { let name: String?; let type: String? }
     struct TeamRef: Codable { let key: String?; let name: String? }
     struct Labels: Codable { let nodes: [Named]? }
-    struct PageInfo: Codable { let hasNextPage: Bool; let endCursor: String? }
+    struct PageInfo: Codable {
+        let hasNextPage: Bool; let endCursor: String?
+        var next: String? { hasNextPage ? endCursor : nil }
+    }
+    /// The most Linear gives in a page.
+    static let largestPage = 250
 
     /// A day and time as Linear gives it, to the minute.
     static func when(_ value: String?) -> String { value.map { String($0.prefix(16)).replacingOccurrences(of: "T", with: " ") } ?? "?" }
@@ -113,6 +116,7 @@ extension Linear {
             let team: String?, label: String?, states: [String]?, field: String?, since: String?, until: String?, limit: Int?, cursor: String?
         }
         static let name = "issues"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "Issues by team, label, workflow state and a time window on when they were created, updated or completed, with their state, dates, creator, assignee and labels: a population of changes or incidents, a page at a time."
         static let states = ["triage", "backlog", "unstarted", "started", "completed", "canceled", "duplicate"]
@@ -177,13 +181,14 @@ extension Linear {
             let limit = try Linear.limit(input.limit)
             struct Page: Decodable { let nodes: [Issue]; let pageInfo: PageInfo }
             struct Answer: Decodable { let issues: Page }
-            let page = try await Linear.ask(service, Self.query, Variables(filter: filter, first: limit, after: try Linear.cursor(input.cursor)),
-                                            as: Answer.self).issues
+            let (issues, next) = try await ReadLimit.followed(limit, size: Linear.largestPage, from: try Linear.cursor(input.cursor)) { first, after in
+                let page = try await Linear.ask(service, Self.query, Variables(filter: filter, first: first, after: after), as: Answer.self).issues
+                return (page.nodes, page.pageInfo.next)
+            }
             struct Report: Encodable { let issues: [Issue]; let field: String; let since: String; let until: String?; let nextCursor: String? }
-            let next = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : nil
             let scope = [input.team.map { "in \($0)" }, input.label.map { "labelled \($0)" }].compactMap { $0 }.joined(separator: ", ")
-            var text = "\(AccessCheck.count(page.nodes.count, "issue", "issues"))\(scope.isEmpty ? "" : " " + scope) \(field) from \(window.gte)\(window.lte.map { " to \($0)" } ?? "")"
-            text += page.nodes.isEmpty ? "." : ":\n" + page.nodes.map { issue in
+            var text = "\(AccessCheck.count(issues.count, "issue", "issues"))\(scope.isEmpty ? "" : " " + scope) \(field) from \(window.gte)\(window.lte.map { " to \($0)" } ?? "")"
+            text += issues.isEmpty ? "." : ":\n" + issues.map { issue in
                 var line = "\(issue.identifier) [\(issue.state?.name ?? "?")] \(issue.title ?? "")"
                 line += " — created \(Linear.when(issue.createdAt))"
                 if let completed = issue.completedAt { line += ", completed \(Linear.when(completed))" }
@@ -194,7 +199,7 @@ extension Linear {
                 return line
             }.joined(separator: "\n")
             if let next { text += "\nMore issues match: pass cursor \(next) with the same filter and since \(window.gte) for the next page." }
-            return try ServiceResult(text: text, structured: Report(issues: page.nodes, field: field, since: window.gte, until: window.lte, nextCursor: next))
+            return try ServiceResult(text: text, structured: Report(issues: issues, field: field, since: window.gte, until: window.lte, nextCursor: next))
         }
     }
 
@@ -203,6 +208,7 @@ extension Linear {
     struct IssueHistory: ServiceOperation {
         struct Input: Decodable, Sendable { let issue: String; let limit: Int? }
         static let name = "issue-history"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "One issue by its identifier, such as ENG-123: each change of state, assignee, labels and priority with who made it and when, its sub-issues, linked pull requests and other attachments, and its oldest 20 comments, for the approval and review trail of a sampled change or incident."
         static let input = JSONSchema.object([
@@ -211,26 +217,26 @@ extension Linear {
         ], required: ["issue"])
 
         static let query = """
-        query IssueHistory($id: String!, $first: Int) {
+        query IssueHistory($id: String!, $first: Int, $after: String, $subIssues: Int, $related: Int) {
           issue(id: $id) {
             id identifier title url priorityLabel createdAt startedAt completedAt canceledAt
             state { name type } team { key name } creator { name email } assignee { name email }
             labels(first: 20) { nodes { name } }
             parent { identifier title }
-            children(first: 50, includeArchived: true) { nodes { identifier title completedAt state { name type } assignee { name email } } }
-            attachments(first: 20) { nodes { title url sourceType createdAt creator { name email } } }
-            comments(last: 20) { nodes { createdAt body user { name email } } }
-            history(first: $first) {
+            children(first: $subIssues, includeArchived: true) { nodes { identifier title completedAt state { name type } assignee { name email } } }
+            attachments(first: $related) { nodes { title url sourceType createdAt creator { name email } } }
+            comments(last: $related) { nodes { createdAt body user { name email } } }
+            history(first: $first, after: $after) {
               nodes {
                 createdAt actor { name email } fromState { name } toState { name } fromAssignee { name email } toAssignee { name email }
                 addedLabels { name } removedLabels { name } fromPriority toPriority
               }
-              pageInfo { hasNextPage }
+              pageInfo { hasNextPage endCursor }
             }
           }
         }
         """
-        struct Variables: Encodable { let id: String; let first: Int }
+        struct Variables: Encodable { let id: String; let first: Int; let after: String?; let subIssues: Int; let related: Int }
 
         struct Parent: Codable { let identifier: String?; let title: String? }
         struct Child: Codable { let identifier: String?, title: String?, completedAt: String?, state: State?, assignee: Person? }
@@ -246,8 +252,8 @@ extension Linear {
             let id: String, identifier: String, title: String?, url: String?, priorityLabel: String?
             let createdAt: String?, startedAt: String?, completedAt: String?, canceledAt: String?
             let state: State?, team: TeamRef?, creator: Person?, assignee: Person?, labels: Labels?, parent: Parent?
-            let children: Nodes<Child>, attachments: Nodes<Attachment>, history: History
-            var comments: Nodes<Comment>
+            let children: Nodes<Child>, attachments: Nodes<Attachment>
+            var comments: Nodes<Comment>, history: History
         }
 
         static let priorities = [0: "no priority", 1: "urgent", 2: "high", 3: "medium", 4: "low"]
@@ -259,19 +265,28 @@ extension Linear {
             }
             let limit = try Linear.limit(input.limit, most: 250)
             struct Answer: Decodable { let issue: Issue }
-            var issue: Issue
-            do { issue = try await Linear.ask(service, Self.query, Variables(id: id, first: limit), as: Answer.self).issue }
-            catch ServiceError.refused(let said) where said.lowercased().contains("not found") {
+            let subIssues = min(Linear.largestPage, ReadLimit.most(50)), related = min(Linear.largestPage, ReadLimit.most(20))
+            var first: Issue?, history: [Change] = [], older: String?
+            do {
+                (history, older) = try await ReadLimit.followed(limit, size: Linear.largestPage) { size, after in
+                    let page = try await Linear.ask(service, Self.query, Variables(id: id, first: size, after: after, subIssues: subIssues, related: related),
+                                                    as: Answer.self).issue
+                    first = first ?? page
+                    return (page.history.nodes, page.history.pageInfo.next)
+                }
+            } catch ServiceError.refused(let said) where said.lowercased().contains("not found") {
                 return try ServiceResult(text: "Linear has no issue \(id) that this key may read.", structured: ["issue": id])
             }
             // The oldest comments, where approvals and reviews usually are, cut short: the trail needs who said what and
             // when, not whole discussions.
+            guard var issue = first else { throw ServiceError.unreadable }
             let comments = issue.comments.nodes.sorted { ($0.createdAt ?? "") < ($1.createdAt ?? "") }.map { comment in
                 var kept = comment
-                kept.body = comment.body.map { $0.count > 500 ? String($0.prefix(500)) + "…" : $0 }
+                kept.body = comment.body.map { $0.count > ReadLimit.most(500) ? String($0.prefix(500)) + "…" : $0 }
                 return kept
             }
             issue.comments = Nodes(nodes: comments)
+            issue.history = History(nodes: history, pageInfo: PageInfo(hasNextPage: older != nil, endCursor: older))
 
             var text = "\(issue.identifier) \(issue.title ?? "") — \(issue.state?.name ?? "?") in \(issue.team?.key ?? "?"), created \(Linear.when(issue.createdAt)) by \(issue.creator?.name ?? "?")"
             if let completed = issue.completedAt { text += ", completed \(Linear.when(completed))" }
@@ -294,9 +309,7 @@ extension Linear {
                 return "\(Linear.when(change.createdAt)) \(change.actor?.name ?? "Linear or an integration"): " + parts.joined(separator: "; ")
             }
             text += changes.isEmpty ? "\nNo state, assignee, label or priority changes recorded." : "\nHistory, oldest first:\n" + changes.joined(separator: "\n")
-            if issue.history.pageInfo.hasNextPage {
-                text += limit < 250 ? "\nOlder history is left out: ask for a larger limit, up to 250." : "\nOlder history is left out: Linear gives at most 250 changes at a time."
-            }
+            if older != nil { text += "\nOlder history is left out: ask for a larger limit, up to 250, or for everything." }
             if !issue.children.nodes.isEmpty {
                 text += "\nSub-issues:\n" + issue.children.nodes.map { "\($0.identifier ?? "?") [\($0.state?.name ?? "?")] \($0.title ?? "")" }.joined(separator: "\n")
             }
@@ -304,7 +317,7 @@ extension Linear {
                 text += "\nAttached:\n" + issue.attachments.nodes.map { "\($0.sourceType ?? "link"): \($0.title ?? "") \($0.url ?? "")" }.joined(separator: "\n")
             }
             if !comments.isEmpty {
-                text += "\nComments, oldest first\(comments.count == 20 ? ", the first 20; later ones are left out" : ""):\n" + comments.map { comment in
+                text += "\nComments, oldest first\(comments.count == related ? ", the first \(related); later ones are left out" : ""):\n" + comments.map { comment in
                     "\(Linear.when(comment.createdAt)) \(comment.user?.name ?? "?"): \((comment.body ?? "").split(whereSeparator: \.isNewline).joined(separator: " ").prefix(160))"
                 }.joined(separator: "\n")
             }
@@ -317,6 +330,7 @@ extension Linear {
     struct Teams: ServiceOperation {
         struct Input: Decodable, Sendable { let limit: Int?, cursor: String? }
         static let name = "teams"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "The teams the key may read, with their keys, whether each is public, private or restricted, when it was made, and its workflow states, such as a review state changes pass through."
         static let input = JSONSchema.object([
@@ -339,15 +353,17 @@ extension Linear {
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
             struct Page: Decodable { let nodes: [Team]; let pageInfo: PageInfo }
             struct Answer: Decodable { let teams: Page }
-            let page = try await Linear.ask(service, Self.query, Variables(first: try Linear.limit(input.limit), after: try Linear.cursor(input.cursor)),
-                                            as: Answer.self).teams
-            let next = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : nil
-            var text = page.nodes.isEmpty ? "The key may read no teams." : "\(AccessCheck.count(page.nodes.count, "team", "teams")):\n" + page.nodes.map { team in
+            let limit = try Linear.limit(input.limit)
+            let (teams, next) = try await ReadLimit.followed(limit, size: Linear.largestPage, from: try Linear.cursor(input.cursor)) { first, after in
+                let page = try await Linear.ask(service, Self.query, Variables(first: first, after: after), as: Answer.self).teams
+                return (page.nodes, page.pageInfo.next)
+            }
+            var text = teams.isEmpty ? "The key may read no teams." : "\(AccessCheck.count(teams.count, "team", "teams")):\n" + teams.map { team in
                 "\(team.key) \(team.name ?? "")\(team.visibility.map { $0 == "public" ? "" : " (\($0))" } ?? ""): " + (team.states?.nodes ?? []).map { "\($0.name ?? "?") (\($0.type ?? "?"))" }.joined(separator: ", ")
             }.joined(separator: "\n")
             if let next { text += "\nMore teams: pass cursor \(next) for the next page." }
             struct Report: Encodable { let teams: [Team]; let nextCursor: String? }
-            return try ServiceResult(text: text, structured: Report(teams: page.nodes, nextCursor: next))
+            return try ServiceResult(text: text, structured: Report(teams: teams, nextCursor: next))
         }
     }
 
@@ -356,6 +372,7 @@ extension Linear {
     struct Members: ServiceOperation {
         struct Input: Decodable, Sendable { let admins: Bool?, includeDisabled: Bool?, limit: Int?, cursor: String? }
         static let name = "members"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "The workspace's members with their role (owner, admin, member, guest or app), whether active, when added and last seen, a page at a time; the first page also gives the workspace's SAML, SCIM and allowed sign-in methods."
         static let input = JSONSchema.object([
@@ -403,10 +420,12 @@ extension Linear {
             struct Page: Decodable { let nodes: [Member]; let pageInfo: PageInfo }
             struct Answer: Decodable { let users: Page }
             let cursor = try Linear.cursor(input.cursor)
-            let page = try await Linear.ask(service, Self.query, Variables(filter: input.admins == true ? Filter.admins : nil,
-                                                                         first: try Linear.limit(input.limit, standard: 100), after: cursor,
-                                                                         includeDisabled: input.includeDisabled), as: Answer.self).users
-            let next = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : nil
+            let limit = try Linear.limit(input.limit, standard: 100)
+            let (members, next) = try await ReadLimit.followed(limit, size: Linear.largestPage, from: cursor) { first, after in
+                let page = try await Linear.ask(service, Self.query, Variables(filter: input.admins == true ? Filter.admins : nil, first: first,
+                                                                             after: after, includeDisabled: input.includeDisabled), as: Answer.self).users
+                return (page.nodes, page.pageInfo.next)
+            }
             var text = ""
             var workspace: Workspace?
             if cursor == nil {
@@ -422,14 +441,14 @@ extension Linear {
                     text += "Linear did not show this key the workspace's sign-in settings.\n"
                 }
             }
-            let counts = Dictionary(grouping: page.nodes, by: \.role).mapValues(\.count)
-            text += "\(AccessCheck.count(page.nodes.count, "person", "people"))" + (counts.isEmpty ? "." : " (" + counts.sorted { $0.key < $1.key }.map { "\($0.value) \($0.key)" }.joined(separator: ", ") + "):\n")
-            text += page.nodes.map { member in
+            let counts = Dictionary(grouping: members, by: \.role).mapValues(\.count)
+            text += "\(AccessCheck.count(members.count, "person", "people"))" + (counts.isEmpty ? "." : " (" + counts.sorted { $0.key < $1.key }.map { "\($0.value) \($0.key)" }.joined(separator: ", ") + "):\n")
+            text += members.map { member in
                 "\(member.name ?? "?") <\(member.email ?? "?")> — \(member.role)\(member.active == false ? ", disabled" : ""), added \(Linear.when(member.createdAt)), last seen \(member.lastSeen.map { Linear.when($0) } ?? "never")"
             }.joined(separator: "\n")
             if let next { text += "\nMore people: pass cursor \(next) with the same filter for the next page." }
             struct Report: Encodable { let workspace: Workspace?; let members: [Member]; let nextCursor: String? }
-            return try ServiceResult(text: text, structured: Report(workspace: workspace, members: page.nodes, nextCursor: next))
+            return try ServiceResult(text: text, structured: Report(workspace: workspace, members: members, nextCursor: next))
         }
     }
 }

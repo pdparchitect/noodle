@@ -19,8 +19,8 @@ public enum Elastic {
 
         - A pattern such as logs-* covers only the indices the key may read, and does not name the rest, so finding \
         nothing can mean no access: check-access lists them.
-        - A result keeps 100 rows, and without a LIMIT Elasticsearch stops at 1,000: use STATS COUNT(*) for how many \
-        there are.
+        - A result keeps 100 rows unless you ask for everything, and without a LIMIT Elasticsearch stops at 1,000 \
+        whatever you ask: give a LIMIT, up to 10,000, and use STATS COUNT(*) for how many there are.
         - Elastic's own detection alerts do not wake you. Query them only where the key may read their index.
         """,
         iconName: "elastic",
@@ -43,6 +43,7 @@ extension Elastic {
     struct ESQL: ServiceOperation {
         struct Input: Decodable, Sendable { let query: String }
         static let name = "esql"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "Run an ES|QL query and return its columns and rows. Read-only."
         static let input = JSONSchema.object(["query": .string("The ES|QL query. Filter by time and end with LIMIT.")], required: ["query"])

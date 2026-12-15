@@ -156,11 +156,12 @@ extension CrowdStrike {
     static func policies(_ count: Int, _ kind: String? = nil) -> String { "\(count) \(kind.map { $0 + " " } ?? "")polic\(count == 1 ? "y" : "ies")" }
 
     /// The most policies whose hosts are counted, one request each.
-    static let memberCounts = 60
+    static var memberCounts: Int { ReadLimit.most(60) }
 
     struct PreventionPolicies: ServiceOperation {
         struct Input: Decodable, Sendable { let platform: String?, limit: Int? }
         static let name = "prevention-policies"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "Prevention policies by platform, in the order Falcon applies them, each with whether it is enabled, its host groups, how many hosts it reaches and its protections (sensor tampering protection, quarantine, machine learning levels, exploit and ransomware protections), led by disabled policies, hosts on each platform's default policy or whose policy is not yet applied, and protections turned off in enabled policies."
         static let input = JSONSchema.object([
@@ -169,8 +170,7 @@ extension CrowdStrike {
         ])
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            let limit = input.limit ?? 100
-            guard (1...500).contains(limit) else { throw ServiceError.input("Ask for between 1 and 500 policies.") }
+            let limit = try ReadLimit.listed(input.limit, 100, maximum: 500, "Ask for between 1 and 500 policies.")
             let platform = try input.platform.map { try ServiceInput.oneOf($0, CrowdStrike.platforms, "platform") }
             var query: [String: String?] = ["filter": platform.map { "platform_name:'\($0)'" }, "sort": "precedence.asc"]
             let listing: Listing<PreventionPolicy>
@@ -265,7 +265,7 @@ extension CrowdStrike {
             }
             if !gaps.isEmpty { lines.append("Could not read: \(gaps.joined(separator: "; ")).") }
             let cut = listing.value.count > limit || (listing.more && listing.stopped == nil)
-            if cut { lines.append("More policies match than the \(policies.count) kept\(listing.total.map { " (Falcon says \($0))" } ?? ""): give a platform, or raise limit.") }
+            if cut { lines.append("More policies match than the \(policies.count) kept\(listing.total.map { " (Falcon says \($0))" } ?? ""): give a platform, raise limit or ask for everything.") }
             else if !listing.complete { lines.append(String(CrowdStrike.stopped(listing, "prevention policies").dropFirst())) }
             struct Kept: Encodable {
                 let policies: [KeptPolicy]; let disabled: Int; let weakened: Int; let hostsNotApplied: Int?; let ordered: Bool; let couldNotRead: [String]
@@ -391,6 +391,7 @@ extension CrowdStrike {
     struct Exclusions: ServiceOperation {
         struct Input: Decodable, Sendable { let kind: String?, limit: Int? }
         static let name = "exclusions"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "Machine learning, IOA and sensor visibility exclusions, each with its pattern, whether it applies to every host or which host groups, what it is excluded from, who made and last changed it and when, led by broad ones: those for every host, and patterns that match every file, a whole drive, any folder or any process. Optionally one kind."
         static let input = JSONSchema.object([
@@ -399,8 +400,7 @@ extension CrowdStrike {
         ])
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            let limit = input.limit ?? 500
-            guard (1...2000).contains(limit) else { throw ServiceError.input("Ask for between 1 and 2000 of each kind.") }
+            let limit = try ReadLimit.listed(input.limit, 500, maximum: 2000, "Ask for between 1 and 2000 of each kind.")
             let kinds = try input.kind.map { key in
                 guard let kind = CrowdStrike.exclusionKinds.first(where: { $0.key == key }) else {
                     throw ServiceError.input("kind is one of \(CrowdStrike.exclusionKinds.map(\.key).joined(separator: ", ")).")
@@ -452,7 +452,7 @@ extension CrowdStrike {
                 if items.count > 60 { lines.append("  \(items.count - 60) more in the structured result.") }
                 if !missing.isEmpty { lines.append("  Falcon listed \(CrowdStrike.plural(missing.count, "exclusion")) it then did not describe: \(missing.prefix(10).joined(separator: ", ")).") }
                 let cut = listing.more && listing.stopped == nil
-                if cut { lines.append("  More match than the \(items.count) kept\(listing.total.map { " (Falcon says \($0))" } ?? ""): raise limit.") }
+                if cut { lines.append("  More match than the \(items.count) kept\(listing.total.map { " (Falcon says \($0))" } ?? ""): raise limit or ask for everything.") }
                 else if !listing.complete { lines.append("  " + String(CrowdStrike.stopped(listing, kind.title.lowercased()).dropFirst())) }
             }
             for (kind, error) in refused { lines.append("\(kind.title) not read: \(error.localizedDescription)") }

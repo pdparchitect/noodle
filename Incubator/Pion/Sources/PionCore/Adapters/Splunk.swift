@@ -20,7 +20,7 @@ public enum Splunk {
 
         - An index the token's role may not search is left out without a word, so finding nothing can mean no access: \
         check-access lists the indexes it may search.
-        - search gives 100 results unless asked for up to 500, and a result keeps 100 rows at most. It says when more \
+        - search gives 100 results unless you ask for everything, which Splunk ends at 50,000. It says when more \
         matched, but not how many: use stats count for that.
         - It looks at the last 24 hours unless you give earliest.
         - Splunk's own alerts and notable events do not wake you: search for them when asked to review.
@@ -97,6 +97,7 @@ extension Splunk {
     struct Search: ServiceOperation {
         struct Input: Decodable, Sendable { let query: String, earliest: String?, latest: String?, limit: Int? }
         static let name = "search"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "Run an SPL search once and return its results. Read-only."
         static let input = JSONSchema.object([
@@ -118,8 +119,8 @@ extension Splunk {
                 }
                 return value
             }
-            let limit = input.limit ?? 100
-            guard (1...500).contains(limit) else { throw ServiceError.input("Ask for between 1 and 500 results.") }
+            // Splunk gives at most 50,000 results of a search run at once, and says nothing of the rest.
+            let limit = min(49_999, try ReadLimit.listed(input.limit, 100, maximum: 500, "Ask for between 1 and 500 results."))
             struct Field: Decodable { let name: String }
             struct Answer: Decodable { let fields: [Field]?; let results: [[String: CellValue]]? }
             // One more than asked for, as Splunk does not say whether more matched.
@@ -130,7 +131,7 @@ extension Splunk {
             let found = answer.results ?? [], results = found.prefix(limit), more = found.count > limit
             let columns = answer.fields?.map(\.name) ?? Array(Set(results.flatMap(\.keys))).sorted()
             return try ServiceTable(columns: columns, rows: results.map { row in columns.map { row[$0] ?? .none } }).result(complete: !more)
-                .adding(more ? "\nMore than these \(limit) matched: narrow the search, or count them with stats count." : "")
+                .adding(more ? "\nMore than these \(limit) matched: narrow the search, count them with stats count, or ask for everything, up to 49,999." : "")
         }
     }
 }

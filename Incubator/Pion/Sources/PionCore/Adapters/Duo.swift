@@ -82,7 +82,7 @@ public enum Duo {
     // MARK: Limits
 
     /// The most pages one listing reads.
-    static let maximumPages = 10
+    static var maximumPages: Int { ReadLimit.most(10) }
     /// How many days Duo keeps its logs.
     static let logDays = 180.0
 
@@ -301,7 +301,7 @@ public enum Duo {
             return "\nIncomplete: stopped at page \(listing.pages + 1) reading \(name) because \(reason); what the \(listing.pages) page\(listing.pages == 1 ? "" : "s") before held is kept."
         }
         let of = listing.total.map { " of \($0)" } ?? ""
-        return listing.more ? "\nIncomplete: read \(listing.value.count)\(of) \(name) in \(listing.pages) page\(listing.pages == 1 ? "" : "s"), the most read at once; more remain." : ""
+        return listing.more ? "\nIncomplete: read \(listing.value.count)\(of) \(name) in \(listing.pages) page\(listing.pages == 1 ? "" : "s"), the most read at once; more remain: ask for everything to read them." : ""
     }
 
     // MARK: Refusals

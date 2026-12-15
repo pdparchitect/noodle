@@ -17,10 +17,8 @@ enum Graph {
     }
 
     /// How many items, between 1 and `maximum`.
-    static func limit(_ value: Int?, default fallback: Int, maximum: Int) throws -> String {
-        let limit = value ?? fallback
-        guard (1...maximum).contains(limit) else { throw ServiceError.input("Ask for between 1 and \(maximum).") }
-        return String(limit)
+    static func limit(_ value: Int?, default fallback: Int, maximum: Int) throws -> Int {
+        try ReadLimit.listed(value, fallback, maximum: maximum, "Ask for between 1 and \(maximum).")
     }
 
     /// A user named by its object ID or user principal name, as Graph's paths take it.

@@ -92,6 +92,7 @@ extension Cloudflare {
     struct AccessLogs: ServiceOperation {
         struct Input: Decodable, Sendable { let email: String?, blocked: Bool?, since: String?, until: String?, limit: Int? }
         static let name = "access-logs"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "Access authentication logs, newest first: who signed in to which Access application, allowed or blocked, from which IP address and country, by person, outcome and time; says when more matched than it kept."
         static let input = JSONSchema.object([
@@ -122,7 +123,7 @@ extension Cloudflare {
                 : "\(Cloudflare.plural(kept.count, "login")) \(window), \(blocked) blocked, newest first:\n" + kept.prefix(80).map(\.line).joined(separator: "\n")
             if kept.count > 80 { text += "\n\(kept.count - 80) more in the structured result." }
             let cut = matching.count > limit || (listing.more && listing.stopped == nil)
-            text += cut ? "\nMore logins match than the \(kept.count) kept, the newest: narrow the window or give an email." : ""
+            text += cut ? "\nMore logins match than the \(kept.count) kept, the newest: narrow the window, give an email or ask for everything." : ""
             if listing.stopped != nil || !cut { text += Cloudflare.stopped(listing, "Access logins") }
             struct Kept: Encodable { let logins: [String]; let blocked: Int; let since: String; let until: String; let complete: Bool }
             return try ServiceResult(text: text, structured: Kept(logins: kept.map(\.line), blocked: blocked, since: Cloudflare.iso(since), until: Cloudflare.iso(until),
@@ -166,6 +167,7 @@ extension Cloudflare {
     struct AccessApps: ServiceOperation {
         struct Input: Decodable, Sendable { let search: String?, limit: Int? }
         static let name = "access-apps"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "Access applications, with each one's ID, type, domain, session length and when it last changed, optionally whose name or domain contains some words; access-app reads one with its policies. Says when it read only part."
         static let input = JSONSchema.object([
@@ -178,7 +180,7 @@ extension Cloudflare {
             if let search = input.search { query["search"] = try ServiceInput.quoted(search, "the words") }
             let limit = try Cloudflare.limit(input.limit, default: 200, maximum: 2_000, "applications")
             let listing = try await Cloudflare.read(Cloudflare.accessAppsNeed) {
-                try await Cloudflare.list(service, ["accounts", try Cloudflare.account(service), "access", "apps"], query: query, as: Item.self, size: 200, pages: 10, limit: limit)
+                try await Cloudflare.list(service, ["accounts", try Cloudflare.account(service), "access", "apps"], query: query, as: Item.self, size: 200, pages: ReadLimit.most(10), limit: limit)
             }
             let (apps, cut, notice) = Cloudflare.summary(listing, limit: limit, name: "applications", narrow: "give words to search for")
             let lines = apps.map(Cloudflare.appLine)
@@ -191,6 +193,7 @@ extension Cloudflare {
     struct AccessApp: ServiceOperation {
         struct Input: Decodable, Sendable { let id: String }
         static let name = "access-app"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "One Access application by its ID, with every policy that applies to it in order, reusable ones included: each one's decision (allow, deny, bypass or service auth), who it includes, requires and excludes, and when it last changed. Bypass and service-auth policies are evaluated first, then the rest in order."
         static let input = JSONSchema.object(["id": .string("The application's ID, a UUID, as access-apps lists it.")], required: ["id"])
@@ -211,7 +214,7 @@ extension Cloudflare {
             }
             var lines = [Cloudflare.appLine(app)]
             let listing = try await Cloudflare.read(Cloudflare.accessAppsNeed) {
-                try await Cloudflare.list(service, ["accounts", account, "access", "apps", id, "policies"], query: [:], as: Item.self, size: 200, pages: 5)
+                try await Cloudflare.list(service, ["accounts", account, "access", "apps", id, "policies"], query: [:], as: Item.self, size: 200, pages: ReadLimit.most(5))
             }
             let ordered = listing.value.sorted { ($0.number("precedence") ?? .max, $0.id) < ($1.number("precedence") ?? .max, $1.id) }
             let first = ordered.filter { ["bypass", "non_identity"].contains($0.text("decision")?.lowercased() ?? "") }
@@ -241,6 +244,7 @@ extension Cloudflare {
     struct AccessUsers: ServiceOperation {
         struct Input: Decodable, Sendable { let search: String?, limit: Int? }
         static let name = "access-users"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "Zero Trust users, with each one's ID, email, last successful login, active devices and seats, optionally whose name or email contains some words; access-user reads one with its sessions. Says when it read only part."
         static let input = JSONSchema.object([
@@ -253,7 +257,7 @@ extension Cloudflare {
             if let search = input.search { query["search"] = try ServiceInput.quoted(search, "the words") }
             let limit = try Cloudflare.limit(input.limit, default: 200, maximum: 5_000, "users")
             let listing = try await Cloudflare.read(Cloudflare.accessUsersNeed) {
-                try await Cloudflare.list(service, ["accounts", try Cloudflare.account(service), "access", "users"], query: query, as: Item.self, size: 500, pages: 10, limit: limit)
+                try await Cloudflare.list(service, ["accounts", try Cloudflare.account(service), "access", "users"], query: query, as: Item.self, size: 500, pages: ReadLimit.most(10), limit: limit)
             }
             let (users, cut, notice) = Cloudflare.summary(listing, limit: limit, name: "users", narrow: "give words to search for")
             let lines = users.map(Cloudflare.userLine)
@@ -273,7 +277,7 @@ extension Cloudflare {
         let email = try ServiceInput.email(value)
         let listing: Listing<Item>
         do {
-            listing = try await read(need) { try await list(service, path, query: ["email": email], as: Item.self, size: 100, pages: 5, partial: false) }
+            listing = try await read(need) { try await list(service, path, query: ["email": email], as: Item.self, size: 100, pages: ReadLimit.most(5), partial: false) }
         } catch let error as ServiceError {
             if case .input(let reason) = error, reason.hasPrefix("Cloudflare refused") { throw error }
             return .inconclusive("reading the user \(email): \(error.localizedDescription)")
@@ -290,7 +294,7 @@ extension Cloudflare {
     /// A user's active Access sessions, read whole, or the reason they could not be.
     static func sessions(_ user: String, _ service: ServiceClient, need: Need = accessUsersNeed) async throws -> Listing<Value> {
         try await read(need) {
-            try await list(service, ["accounts", try account(service), "access", "users", user, "active_sessions"], query: [:], as: Value.self, size: 100, pages: 5, partial: false)
+            try await list(service, ["accounts", try account(service), "access", "users", user, "active_sessions"], query: [:], as: Value.self, size: 100, pages: ReadLimit.most(5), partial: false)
         }
     }
 
@@ -353,6 +357,7 @@ extension Cloudflare {
     struct GatewayActivity: ServiceOperation {
         struct Input: Decodable, Sendable { let kind: String?, since: String?, until: String?, limit: Int? }
         static let name = "gateway-activity"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "Gateway's decisions for a window, from Cloudflare's GraphQL Analytics API, which gives them only as counts by group: DNS queries by domain and resolver decision, HTTP requests by host and action, or how many network sessions there were. Cloudflare samples these, so counts are estimates; per-person and per-device logs come only from Logpush or the dashboard."
         static let input = JSONSchema.object([
@@ -365,7 +370,8 @@ extension Cloudflare {
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
             let kind = try ServiceInput.oneOf(input.kind ?? "dns", Cloudflare.gatewayKinds, "kind")
             let (since, until) = try Cloudflare.window(input.since, input.until, days: 1, maximum: 30)
-            let limit = try Cloudflare.limit(input.limit, default: 100, maximum: 1_000, "groups")
+            // GraphQL gives at most 10,000 rows, one of them to say more matched.
+            let limit = min(9_999, try Cloudflare.limit(input.limit, default: 100, maximum: 1_000, "groups"))
             let dataset: String, dimensions: String
             switch kind {
             case "dns": (dataset, dimensions) = ("gatewayResolverQueriesAdaptiveGroups", "dimensions { queryNameReversed resolverDecision }")
@@ -410,7 +416,7 @@ extension Cloudflare {
             }
             let window = "from \(Cloudflare.iso(since)) to \(Cloudflare.iso(until))"
             var text = kept.isEmpty ? "Gateway logged no \(kind) activity \(window)." : "Gateway's \(kind) activity \(window), most first (sampled, so counts are estimates):\n" + lines.joined(separator: "\n")
-            if groups.count > limit { text += "\nMore groups than the \(limit) kept: narrow the window." }
+            if groups.count > limit { text += "\nMore groups than the \(limit) kept: narrow the window, or ask for everything." }
             struct Kept: Encodable { let kind: String; let groups: [String]; let since: String; let until: String; let complete: Bool }
             return try ServiceResult(text: text, structured: Kept(kind: kind, groups: lines, since: Cloudflare.iso(since), until: Cloudflare.iso(until), complete: groups.count <= limit))
         }
@@ -437,6 +443,7 @@ extension Cloudflare {
     struct GatewayRules: ServiceOperation {
         struct Input: Decodable, Sendable { let kind: String? }
         static let name = "gateway-rules"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "Gateway's policies in order of precedence: each one's action, the traffic it applies to (DNS, HTTP, network), its expression, identity and device posture conditions, whether it is turned off, and when it last changed; a rule turned off or an allow ahead of a block can open a path. Says when it read only part."
         static let input = JSONSchema.object(["kind": .string("Only rules on this traffic.", oneOf: ["dns", "http", "l4", "egress", "dns_resolver"])])
@@ -458,6 +465,7 @@ extension Cloudflare {
     struct GatewayLists: ServiceOperation {
         struct Input: Decodable, Sendable { let id: String? }
         static let name = "gateway-lists"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "Gateway's lists, such as domains, IP addresses or URLs that rules name, with each one's ID, type, how many items it holds and when it changed; with an ID, that list's items in full. Says when it read only part."
         static let input = JSONSchema.object(["id": .string("A list's ID, a UUID, to read its items.")])
@@ -467,7 +475,7 @@ extension Cloudflare {
             if let raw = input.id {
                 let id = try Cloudflare.requireUUID(raw, "the list's ID")
                 let listing = try await Cloudflare.read(Cloudflare.gatewayNeed) {
-                    try await Cloudflare.list(service, ["accounts", account, "gateway", "lists", id, "items"], query: [:], as: Value.self, size: 1_000, pages: 10)
+                    try await Cloudflare.list(service, ["accounts", account, "gateway", "lists", id, "items"], query: [:], as: Value.self, size: 1_000, pages: ReadLimit.most(10))
                 }
                 let items = listing.value.map { "\($0["value"]?.text ?? "?")\($0["description"]?.text.map { " — \(String($0.prefix(200)))" } ?? "")\($0["created_at"]?.text.map { ", added \($0)" } ?? "")" }
                 var text = items.isEmpty ? "List \(id) holds no items\(listing.complete ? "" : " in what was read")." : "List \(id), \(Cloudflare.plural(items.count, "item")):\n" + items.prefix(300).joined(separator: "\n")
@@ -504,6 +512,7 @@ extension Cloudflare {
     struct Devices: ServiceOperation {
         struct Input: Decodable, Sendable { let search: String?, status: String?, seenSince: String?, limit: Int? }
         static let name = "devices"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "WARP device registrations, most recently seen first: each device and its registration ID, its user, whether it is revoked or deleted, its client and version, its device profile and when last seen, by search, status and time. Cloudflare gives no posture results per device; access-user gives those of a user's last seen device. Says when more matched than it kept."
         static let input = JSONSchema.object([
@@ -520,7 +529,7 @@ extension Cloudflare {
             let limit = try Cloudflare.limit(input.limit, default: 200, maximum: 5_000, "devices")
             let listing = try await Cloudflare.read(Cloudflare.devicesNeed) {
                 try await Cloudflare.list(service, ["accounts", try Cloudflare.account(service), "devices", "registrations"], query: query, as: Item.self, paging: .cursor,
-                                          size: 500, pages: 10, limit: limit)
+                                          size: 500, pages: ReadLimit.most(10), limit: limit)
             }
             let (registrations, cut, notice) = Cloudflare.summary(listing, limit: limit, name: "devices", narrow: "give a search or status")
             let lines = registrations.map(Cloudflare.registrationLine)
@@ -537,6 +546,7 @@ extension Cloudflare {
     struct Tunnels: ServiceOperation {
         struct Input: Decodable, Sendable { let id: String?, includeDeleted: Bool? }
         static let name = "tunnels"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "Cloudflare Tunnels, with each one's ID, status (healthy, degraded, down or inactive), when it was made and last connected or disconnected; with an ID, that tunnel's connectors and their connections: the data centre, origin IP address, version and when each opened. A tunnel nobody expected is a way into the network. Says when it read only part."
         static let input = JSONSchema.object([
@@ -563,7 +573,7 @@ extension Cloudflare {
             var query: [String: String?] = [:]
             if input.includeDeleted != true { query["is_deleted"] = "false" }
             let listing = try await Cloudflare.read(Cloudflare.tunnelsNeed) {
-                try await Cloudflare.list(service, ["accounts", account, "cfd_tunnel"], query: query, as: Item.self, size: 500, pages: 10)
+                try await Cloudflare.list(service, ["accounts", account, "cfd_tunnel"], query: query, as: Item.self, size: 500, pages: ReadLimit.most(10))
             }
             let lines = listing.value.sorted { ($0.text("created_at") ?? "") > ($1.text("created_at") ?? "") }.map { tunnel in
                 let origins = Set((tunnel.fields["connections"]?.items ?? []).compactMap { $0["origin_ip"]?.text }).sorted()

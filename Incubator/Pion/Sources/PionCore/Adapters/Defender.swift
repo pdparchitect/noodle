@@ -44,7 +44,8 @@ public enum Defender {
 
         - alerts and incidents reach back 180 days. When more match than are kept, what is kept is not the newest: \
         narrow the window.
-        - hunt keeps the first 100 rows, so summarize or narrow rather than read long lists.
+        - hunt keeps the first 100 rows unless you ask for everything, and Microsoft gives 100,000 at most: summarize or \
+        narrow rather than read long lists.
         - devices lists only those Defender for Endpoint heard from in the last 30 days: one missing may be silent, not \
         onboarded or outside the admin's device groups, not gone.
         """,
@@ -82,7 +83,7 @@ public enum Defender {
     // MARK: Limits
 
     /// The most pages one listing reads.
-    static let maximumPages = 10
+    static var maximumPages: Int { ReadLimit.most(10) }
     /// How many days the security API's alerts and incidents may be searched back, as Defender keeps them.
     static let keptDays = 180.0
     /// How many days of DeviceInfo devices and device read back.
@@ -213,7 +214,7 @@ public enum Defender {
         if let reason = listing.stopped {
             return "\nIncomplete: stopped at page \(listing.stoppedAt ?? listing.pages + 1) reading \(name) because \(reason); what the \(listing.pages) page\(listing.pages == 1 ? "" : "s") before held is kept."
         }
-        return listing.more ? "\nIncomplete: stopped after \(listing.pages) page\(listing.pages == 1 ? "" : "s") reading \(name), the most read at once; more remain." : ""
+        return listing.more ? "\nIncomplete: stopped after \(listing.pages) page\(listing.pages == 1 ? "" : "s") reading \(name), the most read at once; more remain: ask for everything to read them." : ""
     }
 
     /// A window of at most `maximum` days, since before until; `days` back from now when since is left out.
@@ -379,6 +380,7 @@ extension Defender {
     struct Alerts: ServiceOperation {
         struct Input: Decodable, Sendable { let severity: String?, status: String?, source: String?, incident: String?, since: String?, until: String?, limit: Int? }
         static let name = "alerts"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "Security alerts across Microsoft Defender XDR by severity, status, source, incident and time, with the entities each involves, saying when more matched than it kept."
         static let input = JSONSchema.object([
@@ -399,8 +401,7 @@ extension Defender {
             if let incident = input.incident { filter.append("incidentId eq '\(try Defender.id(incident, "the incident"))'") }
             let (since, until) = try Defender.window(input.since, input.until, days: 7)
             filter.append("createdDateTime ge \(Entra.iso(since)) and createdDateTime le \(Entra.iso(until))")
-            let limit = input.limit ?? 50
-            guard (1...500).contains(limit) else { throw ServiceError.input("Ask for between 1 and 500 alerts.") }
+            let limit = try ReadLimit.listed(input.limit, 50, maximum: 500, "Ask for between 1 and 500 alerts.")
             let listing = try await Defender.read(Defender.alertsNeed) {
                 try await Defender.list(service, ["security", "alerts_v2"], query: ["$filter": filter.joined(separator: " and "), "$top": String(min(limit, 100))],
                                         as: Alert.self, limit: limit)
@@ -411,7 +412,7 @@ extension Defender {
                 : "\(Defender.plural(alerts.count, "alert")) \(window), newest first:\n" + alerts.prefix(30).map(\.line).joined(separator: "\n")
             if alerts.count > 30 { text += "\n\(alerts.count - 30) more in the structured result." }
             if listing.value.count > limit || (listing.more && listing.stopped == nil && listing.value.count >= limit) {
-                text += "\nMore alerts match than the \(alerts.count) kept, which are those Graph listed first, not necessarily the newest: narrow the window or the severity."
+                text += "\nMore alerts match than the \(alerts.count) kept, which are those Graph listed first, not necessarily the newest: narrow the window or the severity, or ask for everything."
             } else {
                 text += Defender.stopped(listing, "alerts")
             }
@@ -459,6 +460,7 @@ extension Defender {
     struct Incidents: ServiceOperation {
         struct Input: Decodable, Sendable { let severity: String?, status: String?, since: String?, until: String?, limit: Int? }
         static let name = "incidents"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "Incidents, which gather related alerts, by severity, status and time, saying when more matched than it kept."
         static let input = JSONSchema.object([
@@ -475,8 +477,7 @@ extension Defender {
             if let status = input.status { filter.append("status eq '\(try ServiceInput.oneOf(status, Defender.incidentStatuses, "status"))'") }
             let (since, until) = try Defender.window(input.since, input.until, days: 30)
             filter.append("createdDateTime ge \(Entra.iso(since)) and createdDateTime le \(Entra.iso(until))")
-            let limit = input.limit ?? 50
-            guard (1...200).contains(limit) else { throw ServiceError.input("Ask for between 1 and 200 incidents.") }
+            let limit = try ReadLimit.listed(input.limit, 50, maximum: 200, "Ask for between 1 and 200 incidents.")
             let listing = try await Defender.read(Defender.incidentsNeed) {
                 try await Defender.list(service, ["security", "incidents"], query: ["$filter": filter.joined(separator: " and "), "$top": String(min(limit, 50))],
                                         as: Incident.self, limit: limit)
@@ -487,7 +488,7 @@ extension Defender {
                 : "\(Defender.plural(incidents.count, "incident")) \(window), newest first:\n" + incidents.prefix(30).map(\.line).joined(separator: "\n")
             if incidents.count > 30 { text += "\n\(incidents.count - 30) more in the structured result." }
             let cut = listing.value.count > limit || (listing.more && listing.stopped == nil && listing.value.count >= limit)
-            text += cut ? "\nMore incidents match than the \(incidents.count) kept, which are those Graph listed first, not necessarily the newest: narrow the window, severity or status."
+            text += cut ? "\nMore incidents match than the \(incidents.count) kept, which are those Graph listed first, not necessarily the newest: narrow the window, severity or status, or ask for everything."
                 : Defender.stopped(listing, "incidents")
             struct Kept: Encodable { let incidents: [Incident]; let complete: Bool }
             return try ServiceResult(text: text, structured: Kept(incidents: Array(incidents), complete: listing.complete && !cut))
@@ -553,6 +554,7 @@ extension Defender {
     struct Hunt: ServiceOperation {
         struct Input: Decodable, Sendable { let query: String, timespan: String? }
         static let name = "hunt"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "Run a KQL query over Defender's advanced hunting tables, such as DeviceProcessEvents or EmailEvents, saying when the results may be cut short. Read-only."
         static let input = JSONSchema.object([
@@ -608,6 +610,7 @@ extension Defender {
     struct Devices: ServiceOperation {
         struct Input: Decodable, Sendable { let name: String?, platform: String?, onboarding: String?, limit: Int? }
         static let name = "devices"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "The devices Defender for Endpoint reported in the last 30 days, newest seen first, by the start of their name, platform and onboarding, with each one's Defender for Endpoint ID, sensor health, exposure and device group, saying when more matched than it kept."
         static let input = JSONSchema.object([
@@ -618,8 +621,8 @@ extension Defender {
         ])
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            let limit = input.limit ?? 50
-            guard (1...500).contains(limit) else { throw ServiceError.input("Ask for between 1 and 500 devices.") }
+            // One more than the limit is asked for, within the most rows hunting returns.
+            let limit = min(Defender.huntRows - 1, try ReadLimit.listed(input.limit, 50, maximum: 500, "Ask for between 1 and 500 devices."))
             var query = "DeviceInfo\n| where Timestamp > ago(\(Defender.deviceDays)d)"
             if let name = input.name { query += "\n| where DeviceName startswith \"\(try Defender.deviceName(name))\"" }
             if let platform = input.platform { query += "\n| where OSPlatform == \"\(try ServiceInput.oneOf(platform, Defender.platforms, "platform"))\"" }
@@ -632,7 +635,7 @@ extension Defender {
             var text = devices.isEmpty ? "Defender for Endpoint reported no device that matches in the last \(Defender.deviceDays) days, among those the signed-in admin may see. That is not proof there is none: a device not onboarded, outside the admin's device groups or silent for longer is not listed."
                 : "\(Defender.plural(devices.count, "device")), newest seen first:\n" + devices.prefix(40).map(\.line).joined(separator: "\n")
             if devices.count > 40 { text += "\n\(devices.count - 40) more in the structured result." }
-            if answer.results.count > limit { text += "\nMore devices match than the \(limit) kept: give more of the name, a platform or a higher limit." }
+            if answer.results.count > limit { text += "\nMore devices match than the \(limit) kept: give more of the name or a platform, a higher limit, or ask for everything." }
             text += "\nRead with advanced hunting: \(query.replacingOccurrences(of: "\n", with: " "))"
             struct Kept: Encodable { let devices: [Device]; let query: String; let complete: Bool }
             return try ServiceResult(text: text, structured: Kept(devices: Array(devices), query: query, complete: answer.results.count <= limit))

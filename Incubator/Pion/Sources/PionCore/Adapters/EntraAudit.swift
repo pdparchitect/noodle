@@ -7,7 +7,7 @@ import NoodleToolConnections
 /// first. They read through Policy.Read.All, which only reads, and Global Reader may read them.
 extension Entra {
     /// The most apps named by asking for each, one request each.
-    static let appLookups = 20
+    static var appLookups: Int { ReadLimit.most(20) }
 
     /// Apps whose IDs are the same in every tenant, named without asking.
     static let knownApps: [String: String] = [
@@ -102,6 +102,7 @@ extension Entra {
     struct ConditionalAccess: ServiceOperation {
         struct Input: Decodable, Sendable { let state: String?, limit: Int? }
         static let name = "conditional-access"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "The Conditional Access policies, enabled, report-only and disabled, each with whom it includes and excludes by user, group, role and guest, its apps, locations, platforms, client apps, risk levels, grant controls (block, MFA, authentication strength, compliant device) and session controls; led by whether MFA is required for all users and for each privileged role, whether legacy authentication is blocked, which policies only report, whom enforcing policies exclude, broad trusted locations, and whether security defaults are on. Needs Policy.Read.All."
         static let states = ["enabled", "enabledForReportingButNotEnforced", "disabled"]
@@ -111,8 +112,7 @@ extension Entra {
         ])
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            let limit = input.limit ?? 100
-            guard (1...500).contains(limit) else { throw ServiceError.input("Ask for between 1 and 500 policies.") }
+            let limit = try ReadLimit.listed(input.limit, 100, maximum: 500, "Ask for between 1 and 500 policies.")
             let wanted = input.state?.trimmingCharacters(in: .whitespacesAndNewlines)
             if let wanted, !Self.states.contains(wanted) { throw ServiceError.input("A state is enabled, enabledForReportingButNotEnforced or disabled.") }
             let listing = try await Entra.read(.accessPolicies) {
@@ -227,7 +227,7 @@ extension Entra {
             lines.append(wanted.map { "Policies in the state \($0):" } ?? "Policies:")
             for policy in shown.prefix(limit) { lines += Self.lines(policy, names) }
             if shown.isEmpty { lines.append("None.") }
-            if shown.count > limit { lines.append("\(shown.count - limit) more matched than are listed; narrow by state, or raise limit.") }
+            if shown.count > limit { lines.append("\(shown.count - limit) more matched than are listed; narrow by state, raise limit or ask for everything.") }
             lines += gaps
             if !listing.complete { lines.append(Entra.stopped(listing, "Conditional Access policies").trimmingCharacters(in: .whitespacesAndNewlines) + " The facts above cover only those read.") }
 

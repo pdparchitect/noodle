@@ -19,7 +19,7 @@ public enum Wiz {
         ## Caveats
 
         - issues gives 25 unless asked for up to 100. It says when more match, but not how many: narrow by severity, \
-        status or since before counting.
+        status or since, or ask for everything, before counting.
         - Only the projects and scopes the service account holds are seen, so no issues can mean no access. A query for \
         something else, such as vulnerability findings, may need a scope the champion has to add.
         - You are woken only for new critical and high issues: read issues for the rest.
@@ -72,8 +72,9 @@ extension Wiz {
             var severity: [String]?
             var createdAt: After?
         }
-        struct Variables: Encodable { let filterBy: Filter; let first: Int }
+        struct Variables: Encodable { let filterBy: Filter; let first: Int; var after: String? = nil }
         static let name = "issues"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "Cloud security issues, by severity, status and time, with the rule that raised each and the resource it concerns."
         static let input = JSONSchema.object([
@@ -91,24 +92,27 @@ extension Wiz {
                 filter.severity = try severities.map { try ServiceInput.oneOf($0, ["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFORMATIONAL"], "severity") }
             }
             if let since = input.since { filter.createdAt = .init(after: try ServiceInput.time(since)) }
-            let limit = input.limit ?? 25
-            guard (1...100).contains(limit) else { throw ServiceError.input("Ask for between 1 and 100 issues.") }
+            let limit = try ReadLimit.listed(input.limit, 25, maximum: 100, "Ask for between 1 and 100 issues.")
             struct Rule: Codable { let name: String? }
             struct Entity: Codable { let name: String?, type: String?, cloudPlatform: String?, region: String?, subscriptionName: String? }
             struct Issue: Codable { let id: String, severity: String?, status: String?, createdAt: String?, sourceRule: Rule?, entitySnapshot: Entity? }
-            struct Nodes: Decodable { let nodes: [Issue]? }
+            struct PageInfo: Decodable { let hasNextPage: Bool?; let endCursor: String? }
+            struct Nodes: Decodable { let nodes: [Issue]?; let pageInfo: PageInfo? }
             struct Data: Decodable { let issues: Nodes? }
             struct Issues: Encodable { let issues: [Issue], complete: Bool }
             let query = """
-            query Issues($filterBy: IssueFilters, $first: Int) {
-              issues: issuesV2(filterBy: $filterBy, first: $first) {
+            query Issues($filterBy: IssueFilters, $first: Int, $after: String) {
+              issues: issuesV2(filterBy: $filterBy, first: $first, after: $after) {
                 nodes { id severity status createdAt sourceRule { name } entitySnapshot { name type cloudPlatform region subscriptionName } }
+                pageInfo { hasNextPage endCursor }
               }
             }
             """
-            // One more than asked for, to tell whether more match.
-            let found = try await service.graphQL(query: query, variables: Variables(filterBy: filter, first: limit + 1), as: Data.self).issues?.nodes ?? []
-            let issues = Array(found.prefix(limit)), more = found.count > limit
+            let (issues, next): ([Issue], String?) = try await ReadLimit.followed(limit, size: 100) { size, after in
+                let page = try await service.graphQL(query: query, variables: Variables(filterBy: filter, first: size, after: after), as: Data.self).issues
+                return (page?.nodes ?? [], page?.pageInfo?.hasNextPage == true ? page?.pageInfo?.endCursor : nil)
+            }
+            let more = next != nil
             let text = issues.isEmpty ? "No issues match." : issues.map { issue in
                 var line = "\(issue.severity ?? "?") \(issue.status ?? "?"): \(issue.sourceRule?.name ?? issue.id)"
                 if let entity = issue.entitySnapshot {
@@ -117,7 +121,7 @@ extension Wiz {
                 return line
             }.joined(separator: "\n")
             return try ServiceResult(text: text, structured: Issues(issues: issues, complete: !more))
-                .adding(more ? "\nMore than these \(limit) match: narrow by severity, status or since." : "")
+                .adding(more ? "\nMore than these \(limit) match: narrow by severity, status or since, or ask for everything." : "")
         }
     }
 

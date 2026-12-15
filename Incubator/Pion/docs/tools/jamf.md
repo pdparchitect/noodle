@@ -124,8 +124,8 @@ what to change.
 
 ## Caveats
 
-- Each population reads at most 2,000 devices. A larger fleet is counted from
-  the first 2,000, and the result says so.
+- Each population reads 2,000 devices unless an agent asks for everything. Until
+  then a larger fleet is counted from the first 2,000, and the result says so.
 - What Jamf Pro knows is as fresh as each device's last inventory: a Mac out
   of touch for weeks shows the settings it had then.
 - The minimum version applies to iOS and iPadOS; Apple TV, Apple Watch and

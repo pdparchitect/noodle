@@ -155,6 +155,7 @@ extension Duo {
     struct SecurityEvents: ServiceOperation {
         struct Input: Decodable, Sendable { let since: String?, until: String? }
         static let name = "security-events"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "What the alert watch wakes for, for a window, newest first and each kind in turn: fraud users reported; attempts denied from anonymous networks, restricted locations or denied networks, for too many attempts or from rooted phones; bypass codes created or viewed; users or groups set to bypass; administrators added or changed and how they sign in; Admin API applications created, their permissions changed or any application's secret key viewed; policies and global settings changed; phones added by administrators; and Trust Monitor's events; saying what it read, what it could not and why, and what it does not watch."
         static let input = JSONSchema.object([

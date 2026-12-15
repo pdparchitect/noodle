@@ -78,6 +78,7 @@ extension Duo {
             let since: String?, until: String?, limit: Int?, nextOffset: String?
         }
         static let name = "auth-logs"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "Duo's authentication log, newest first, by user, result, reason, factor, application and time, with each attempt's access device (IP, location, operating system, browser), the device that approved it and the transaction ID; one page per call, with the offset to read on. Duo keeps 180 days and publishes new attempts about two minutes late."
         static let input = JSONSchema.object([
@@ -94,8 +95,7 @@ extension Duo {
         ])
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            let limit = input.limit ?? 100
-            guard (1...1_000).contains(limit) else { throw ServiceError.input("Ask for between 1 and 1000 attempts.") }
+            let limit = try ReadLimit.listed(input.limit, 100, maximum: 1_000, "Ask for between 1 and 1000 attempts.")
             let (since, until) = try Duo.window(input.since, input.until, days: 1)
             var repeated: [String: [String]] = [:]
             var named: String?
@@ -116,20 +116,22 @@ extension Duo {
             if let factor = input.factor { repeated["factors"] = [try Duo.word(factor, "the factor")] }
             if let application = input.application { repeated["applications"] = [try Duo.id(application, prefix: "DI", "the application's integration key")] }
             let ip = try input.ip.map(ServiceInput.ip)
-            var query: [String: String?] = ["mintime": Duo.milliseconds(since), "maxtime": Duo.milliseconds(until), "limit": String(limit), "sort": "ts:desc"]
+            var query: [String: String?] = ["mintime": Duo.milliseconds(since), "maxtime": Duo.milliseconds(until), "limit": String(min(1_000, limit)), "sort": "ts:desc"]
             if let offset = input.nextOffset { query["next_offset"] = try Duo.logOffset(offset) }
-            let page = try await Duo.read(.logs) {
-                try await Duo.get(service, ["admin", "v2", "logs", "authentication"], query: query, repeated: repeated, as: AuthLogPage.self).value
+            let filters = repeated
+            let (read, next, stopped) = try await Duo.logPages(query, limit: limit) { query in
+                let page = try await Duo.get(service, ["admin", "v2", "logs", "authentication"], query: query, repeated: filters, as: AuthLogPage.self).value
+                return (page.authlogs ?? [], page.metadata)
             }
-            let logs = (page.authlogs ?? []).map(KeptAuth.init).filter { log in ip.map { log.accessIP == $0 || log.authDeviceIP == $0 } ?? true }
-            let next = page.metadata?.next_offset?.value
+            let logs = read.map(KeptAuth.init).filter { log in ip.map { log.accessIP == $0 || log.authDeviceIP == $0 } ?? true }
             let window = "from \(Duo.iso(since)) to \(Duo.iso(until))\(named.map { " for \($0)" } ?? "")"
             let lines = logs.prefix(25).map(\.line)
             var text = logs.isEmpty ? "No authentication attempts match \(window)\(ip == nil ? "" : " in the page read")."
                 : "\(logs.count) attempt\(logs.count == 1 ? "" : "s") \(window), newest first:\n" + lines.joined(separator: "\n")
                     + (logs.count > lines.count ? "\n… and \(logs.count - lines.count) more in the structured result." : "")
+            if let stopped { text += "\nIncomplete: Duo stopped answering (\(stopped)); what it gave before is kept." }
             if let next { text += "\nMore attempts match, older than these: call again with nextOffset \(next), the same filters and window." }
-            if ip != nil { text += "\nThe IP address was matched within the \((page.authlogs ?? []).count) attempts read; Duo does not search by it." }
+            if ip != nil { text += "\nThe IP address was matched within the \(read.count) attempts read; Duo does not search by it." }
             struct Kept: Encodable { let attempts: [KeptAuth]; let since: String; let until: String; let nextOffset: String?; let complete: Bool }
             return try ServiceResult(text: text, structured: Kept(attempts: logs, since: Duo.iso(since), until: Duo.iso(until), nextOffset: next, complete: next == nil))
         }
@@ -175,6 +177,7 @@ extension Duo {
     struct AdminLogs: ServiceOperation {
         struct Input: Decodable, Sendable { let since: String?; let until: String?; let action: String?; let admin: String?; let object: String? }
         static let name = "admin-logs"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "What Duo administrators and the Admin API changed, newest first, by action (such as bypass_create, user_update, admin_create, policy_update or integration_skey_view), administrator and the user or object changed, with Duo's description of each change. Duo gives the 1000 earliest entries from since at a time, and the result says when more follow."
         static let input = JSONSchema.object([
@@ -190,8 +193,16 @@ extension Duo {
             let action = try input.action.map { try Duo.word($0, "the action") }
             let admin = try input.admin.map { try Duo.username($0).lowercased() }
             let object = try input.object.map { try Duo.username($0).lowercased() }
-            let read = try await Duo.adminLog(service, since: since)
-            let cut = read.count >= Duo.adminLogPage
+            var read = try await Duo.adminLog(service, since: since), page = read.count
+            // For everything, each next read starts at the last second given, whose entries it gives again.
+            while ReadLimit.lifted, page >= Duo.adminLogPage, let last = read.compactMap(\.time).max(), last < until {
+                let next = try await Duo.adminLog(service, since: last)
+                guard let latest = next.compactMap(\.time).max(), latest > last else { break }
+                read.removeAll { $0.time == last }
+                read += next
+                page = next.count
+            }
+            let cut = page >= Duo.adminLogPage && (read.compactMap(\.time).max() ?? .distantPast) < until
             let entries = read.filter { entry in
                 guard let time = entry.time, time <= until.addingTimeInterval(1) else { return false }
                 if let action, entry.action != action { return false }
@@ -214,11 +225,31 @@ extension Duo {
         }
     }
 
+    /// The entries of one of Duo's paged logs, up to `limit`, and the offset of the next page when there is one. Duo
+    /// refuses logs asked for too fast, so when a page after the first fails, what was read is kept, with why.
+    static func logPages<Entry>(_ query: [String: String?], limit: Int, _ page: ([String: String?]) async throws -> (entries: [Entry], metadata: Metadata?)) async throws
+        -> (entries: [Entry], next: String?, stopped: String?) {
+        var entries: [Entry] = [], query = query, next: String?
+        repeat {
+            if let next { query["next_offset"] = next }
+            do {
+                let read = try await Duo.read(.logs) { try await page(query) }
+                entries += read.entries
+                next = read.entries.isEmpty ? nil : read.metadata?.next_offset?.value
+            } catch {
+                guard !entries.isEmpty else { throw error }
+                return (entries, next, error.localizedDescription)
+            }
+        } while next != nil && entries.count < limit
+        return (entries, next, nil)
+    }
+
     // MARK: Telephony log
 
     struct TelephonyLogs: ServiceOperation {
         struct Input: Decodable, Sendable { let since: String?; let until: String?; let limit: Int?; let nextOffset: String? }
         static let name = "telephony-logs"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "The SMS and phone calls Duo sent, newest first, with the phone number, why (such as an authentication or an administrator login), the credits each used and the transaction it served; one page per call, with the offset to read on. A burst to one number, or calls a user did not ask for, can mean push or call fatigue."
         static let input = JSONSchema.object([
@@ -234,14 +265,14 @@ extension Duo {
         struct Page: Decodable { let items: [Item]?; let metadata: Metadata? }
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            let limit = input.limit ?? 100
-            guard (1...1_000).contains(limit) else { throw ServiceError.input("Ask for between 1 and 1000 events.") }
+            let limit = try ReadLimit.listed(input.limit, 100, maximum: 1_000, "Ask for between 1 and 1000 events.")
             let (since, until) = try Duo.window(input.since, input.until, days: 1)
-            var query: [String: String?] = ["mintime": Duo.milliseconds(since), "maxtime": Duo.milliseconds(until), "limit": String(limit), "sort": "ts:desc"]
+            var query: [String: String?] = ["mintime": Duo.milliseconds(since), "maxtime": Duo.milliseconds(until), "limit": String(min(1_000, limit)), "sort": "ts:desc"]
             if let offset = input.nextOffset { query["next_offset"] = try Duo.logOffset(offset) }
-            let page = try await Duo.read(.logs) { try await Duo.get(service, ["admin", "v2", "logs", "telephony"], query: query, as: Page.self).value }
-            let items = page.items ?? []
-            let next = page.metadata?.next_offset?.value
+            let (items, next, stopped) = try await Duo.logPages(query, limit: limit) { query in
+                let page = try await Duo.get(service, ["admin", "v2", "logs", "telephony"], query: query, as: Page.self).value
+                return (page.items ?? [], page.metadata)
+            }
             let byPhone = Dictionary(grouping: items) { $0.phone ?? "?" }.map { ($0.key, $0.value.count) }.sorted { $0.1 > $1.1 }
             let window = "from \(Duo.iso(since)) to \(Duo.iso(until))"
             var text = items.isEmpty ? "Duo sent no SMS or calls \(window)."
@@ -250,6 +281,7 @@ extension Duo {
                 }.joined(separator: "\n")
             if items.count > 25 { text += "\n… and \(items.count - 25) more in the structured result." }
             if let top = byPhone.first, top.1 >= 5 { text += "\nMost to one number: \(top.1) to \(top.0)." }
+            if let stopped { text += "\nIncomplete: Duo stopped answering (\(stopped)); what it gave before is kept." }
             if let next { text += "\nMore follow, older than these: call again with nextOffset \(next) and the same window." }
             struct Kept: Encodable { let events: [Item]; let since: String; let until: String; let nextOffset: String?; let complete: Bool }
             return try ServiceResult(text: text, structured: Kept(events: items, since: Duo.iso(since), until: Duo.iso(until), nextOffset: next, complete: next == nil))

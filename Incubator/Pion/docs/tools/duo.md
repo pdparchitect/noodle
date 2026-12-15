@@ -118,8 +118,8 @@ Then ask an agent to run **check-access** on each.
 - **Administrators**: Duo does not offer its Administrators API to accounts set
   up through Cisco Security Cloud Control after May 11, 2026; `admins` then
   says Duo refused it.
-- **Listings read up to ten pages**, such as 3,000 users or 5,000 phones, and
-  say when more remain.
+- **Listings read up to ten pages**, such as 3,000 users or 5,000 phones,
+  unless an agent asks for everything, and say when more remain.
 - **Bypass codes are never shown.** Duo's API gives only when each was made, by
   whom, when it expires and how often it may be used; Pion counts and dates
   them. Applications' secret keys are never shown either.

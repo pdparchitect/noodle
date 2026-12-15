@@ -105,9 +105,20 @@ public enum Drata {
 
     /// One page of a list, with a refusal said as what to change.
     static func list<Item: Decodable & Sendable>(_ permission: Permission, _ path: [String], query: [String: String?] = [:],
-                                                 repeated: [String: [String]] = [:], as item: Item.Type,
+                                                 repeated: [String: [String]] = [:], limit: Int = largestPage, as item: Item.Type,
                                                  on service: ServiceClient) async throws -> List<Item> {
-        do { return try await service.get(path, query: query, repeated: repeated, as: List<Item>.self) } catch {
+        do {
+            var total: Int?
+            let found = try await ReadLimit.followed(limit, size: largestPage, from: query["cursor"] ?? nil) { _, cursor in
+                var query = query
+                query["cursor"] = cursor
+                if total != nil { query["includeTotalCount"] = nil }
+                let page = try await service.get(path, query: query, repeated: repeated, as: List<Item>.self)
+                total = total ?? page.pagination?.totalCount
+                return (page.data, page.pagination?.cursor.flatMap { $0.isEmpty ? nil : $0 })
+            }
+            return List(data: found.items, pagination: Pagination(cursor: found.next, totalCount: total))
+        } catch {
             let refusal: (said: String?, fix: String) = switch error {
             case ServiceError.rejected(let reason): (reason, fixes.rejected)
             case ServiceError.forbidden(let reason): (reason, missing(permission) + " Running check-access shows what the key reaches.")
@@ -121,8 +132,7 @@ public enum Drata {
 
     /// Paging values: a page of `limit`, 100 when left out, and where it starts.
     static func paging(_ limit: Int?, _ cursor: String?) throws -> (size: Int, cursor: String?) {
-        let size = limit ?? 100
-        guard (1...500).contains(size) else { throw ServiceError.input("Ask for between 1 and 500 at a time.") }
+        let size = try ReadLimit.listed(limit, 100, maximum: 500, "Ask for between 1 and 500 at a time.")
         guard let cursor else { return (size, nil) }
         let trimmed = cursor.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed.count <= 1000, !trimmed.contains(where: { $0.isWhitespace }) else {
@@ -131,9 +141,12 @@ public enum Drata {
         return (size, trimmed)
     }
 
+    /// The most Drata gives in a page.
+    static let largestPage = 500
+
     /// The query every page sends, asking for the total on the first page where the list counts.
     static func pageQuery(_ paging: (size: Int, cursor: String?), counted: Bool = true) -> [String: String?] {
-        ["size": String(paging.size), "cursor": paging.cursor, "includeTotalCount": counted && paging.cursor == nil ? "true" : nil]
+        ["size": String(min(largestPage, paging.size)), "cursor": paging.cursor, "includeTotalCount": counted && paging.cursor == nil ? "true" : nil]
     }
 
     struct Workspace: Decodable, Sendable { let id: Int; let primary: Bool?; let name: String? }
@@ -205,6 +218,7 @@ extension Drata {
     struct Controls: ServiceOperation {
         struct Input: Decodable, Sendable { let workspace: Int?, framework: String?, notReady: Bool?, limit: Int?, cursor: String? }
         static let name = "controls"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "A workspace's controls, with whether each is ready, has evidence, a policy, a test and an owner, its owners and frameworks; names those not ready or without an owner."
         static let input = JSONSchema.object([
@@ -239,7 +253,7 @@ extension Drata {
             query["isArchived"] = "false"
             if input.notReady == true { query["isReady"] = "false" }
             let page = try await Drata.list(Drata.controls, ["workspaces", String(workspace.id), "controls"], query: query,
-                                            repeated: ["expand[]": ["flags", "frameworkTags", "owners"]], as: Control.self, on: service)
+                                            repeated: ["expand[]": ["flags", "frameworkTags", "owners"]], limit: paging.size, as: Control.self, on: service)
             let controls = framework.map { tag in page.data.filter { $0.frameworkTags?.contains(tag) == true } } ?? page.data
             let notReady = controls.filter { $0.flags?.isReady != true }
             let ownerless = controls.filter { $0.flags?.hasOwner == false || $0.owners?.data.isEmpty == true }
@@ -270,6 +284,7 @@ extension Drata {
     struct MonitoringTests: ServiceOperation {
         struct Input: Decodable, Sendable { let workspace: Int?, result: String?, limit: Int?, cursor: String? }
         static let name = "monitoring-tests"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "A workspace's automated monitoring tests with a given latest result, failed when left out: since when each has failed, when it last passed, and the controls it tests."
         static let results = ["failed", "error", "passed", "all"]
@@ -297,7 +312,7 @@ extension Drata {
             var query = Drata.pageQuery(paging)
             if result != "all" { query["checkResultStatus"] = result.uppercased() }
             let page = try await Drata.list(Drata.monitors, ["workspaces", String(workspace.id), "monitoring-tests"], query: query,
-                                            repeated: ["expand[]": ["controls"]], as: Test.self, on: service)
+                                            repeated: ["expand[]": ["controls"]], limit: paging.size, as: Test.self, on: service)
             let tests = page.data.sorted { ($0.failedSince ?? "~") < ($1.failedSince ?? "~") }
             let counted = page.pagination?.totalCount ?? tests.count
             var text = "\(Drata.named(workspace)), read \(Drata.today()): \(AccessCheck.count(counted, "monitoring test", "monitoring tests"))"
@@ -319,6 +334,7 @@ extension Drata {
     struct Evidence: ServiceOperation {
         struct Input: Decodable, Sendable { let workspace: Int?, status: String?, limit: Int?, cursor: String? }
         static let name = "evidence"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "A workspace's evidence library: items needing attention, or all, with status, renewal date and schedule, owners and the controls they support."
         static let statuses = ["attention", "all"]
@@ -347,7 +363,7 @@ extension Drata {
             var repeated = ["expand[]": ["owners", "controls"]]
             if status == "attention" { repeated["evidenceStatuses[]"] = Self.attention }
             let page = try await Drata.list(Drata.evidence, ["workspaces", String(workspace.id), "evidence"],
-                                            query: Drata.pageQuery(paging, counted: false), repeated: repeated, as: Item.self, on: service)
+                                            query: Drata.pageQuery(paging, counted: false), repeated: repeated, limit: paging.size, as: Item.self, on: service)
             let items = page.data.sorted { ($0.renewalDate ?? "~") < ($1.renewalDate ?? "~") }
             let today = Drata.today()
             let overdue = items.filter { ($0.renewalDate.map { String($0.prefix(10)) } ?? "~") < today }
@@ -368,6 +384,7 @@ extension Drata {
     struct Personnel: ServiceOperation {
         struct Input: Decodable, Sendable { let employment: String?, failingOnly: Bool?, limit: Int?, cursor: String? }
         static let name = "personnel"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "Current or former personnel with their compliance checks: security training, accepted policies, MFA, background check, device checks and offboarding; counts each failing check and names who fails it."
         static let employments = ["current", "former", "all"]
@@ -401,7 +418,7 @@ extension Drata {
             if let statuses = Self.statuses[employment] { repeated["employmentStatus[]"] = statuses }
             if input.failingOnly == true { repeated["complianceStatus[]"] = ["FAIL"] }
             let page = try await Drata.list(Drata.personnel, ["personnel"], query: Drata.pageQuery(paging), repeated: repeated,
-                                            as: Person.self, on: service)
+                                            limit: paging.size, as: Person.self, on: service)
             // The overall check repeats the others; a failing one is any Drata does not pass or excuse.
             func failing(_ person: Person) -> [Check] {
                 (person.complianceChecks ?? []).filter { $0.type != "FULL_COMPLIANCE" && ["FAIL", "MISCONFIGURED"].contains($0.status) }
@@ -434,6 +451,7 @@ extension Drata {
     struct Vendors: ServiceOperation {
         struct Input: Decodable, Sendable { let review: String?, limit: Int?, cursor: String? }
         static let name = "vendors"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "The vendors in use, with risk, criticality, impact, personal data, sub-processor, MFA, renewal date and review status, and who owns each; names those overdue for review."
         static let reviews = ["overdue": "OVERDUE", "due-soon": "DUE_SOON"]
@@ -465,7 +483,7 @@ extension Drata {
                 let chosen = try ServiceInput.oneOf(review, ["overdue", "due-soon"], "review")
                 repeated["nextReviewDeadlineStatus[]"] = [Self.reviews[chosen]!]
             }
-            let page = try await Drata.list(Drata.vendors, ["vendors"], query: Drata.pageQuery(paging), repeated: repeated, as: Vendor.self, on: service)
+            let page = try await Drata.list(Drata.vendors, ["vendors"], query: Drata.pageQuery(paging), repeated: repeated, limit: paging.size, as: Vendor.self, on: service)
             let order = ["HIGH": 0, "MODERATE": 1, "LOW": 2]
             let vendors = page.data.sorted { (order[$0.risk ?? ""] ?? 3, $0.name) < (order[$1.risk ?? ""] ?? 3, $1.name) }
             let counted = page.pagination?.totalCount ?? vendors.count
@@ -499,6 +517,7 @@ extension Drata {
     struct Risks: ServiceOperation {
         struct Input: Decodable, Sendable { let status: String?, limit: Int?, cursor: String? }
         static let name = "risks"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "The risk register, highest residual score first: each risk's treatment, inherent and residual score, owners, mapped controls and target date; names untreated risks and treatments past their date."
         static let statuses = ["active", "closed", "all"]
@@ -529,7 +548,7 @@ extension Drata {
             query["sortDir"] = "DESC"
             var repeated = ["expand[]": ["owners", "controls"]]
             if status != "all" { repeated["status[]"] = [status.uppercased()] }
-            let page = try await Drata.list(Drata.risks, ["risks-search"], query: query, repeated: repeated, as: Risk.self, on: service)
+            let page = try await Drata.list(Drata.risks, ["risks-search"], query: query, repeated: repeated, limit: paging.size, as: Risk.self, on: service)
             let today = Drata.today()
             let late = page.data.filter { $0.completionDate == nil && ($0.anticipatedCompletionDate.map { String($0.prefix(10)) } ?? "~") < today }
             let untreated = page.data.filter { $0.treatmentPlan == "UNTREATED" }

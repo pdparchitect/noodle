@@ -129,6 +129,7 @@ extension Bitbucket {
     struct Repositories: ServiceOperation {
         struct Input: Decodable, Sendable { let limit: Int? }
         static let name = "repositories"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "The workspace's settings, whether it keeps everything private, how its repositories may be forked and whether commits must be signed, and every repository with its visibility, project, main branch, fork policy and when it was created and last updated, public ones first."
         static let input = JSONSchema.object([
@@ -136,8 +137,7 @@ extension Bitbucket {
         ])
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            let limit = input.limit ?? 300
-            guard (1...1_000).contains(limit) else { throw ServiceError.input("Ask for between 1 and 1,000 repositories.") }
+            let limit = try ReadLimit.listed(input.limit, 300, maximum: 1_000, "Ask for between 1 and 1,000 repositories.")
             let workspace = try service.setting("workspace")
             let settings = try await service.get(["workspaces", workspace], as: Workspace.self)
             let found: (items: [Repository], more: Bool) = try await Bitbucket.list(["repositories", workspace], query: ["sort": "-updated_on"], limit: limit, on: service)
@@ -152,7 +152,7 @@ extension Bitbucket {
             if let enforced = settings.is_privacy_enforced { text += enforced ? ", keeps every repository private" : ", allows public repositories" }
             if let forking = settings.forking_mode { text += forking == "internal_only" ? ", forks stay inside the workspace" : ", forking unrestricted" }
             if let signed = settings.enforced_signed_commits { text += signed ? ", signed commits required" : ", signed commits not required" }
-            text += ".\n\(AccessCheck.count(kept.count, "repository", "repositories"))" + (found.more ? ", the most recently updated; more exist: raise limit." : ".")
+            text += ".\n\(AccessCheck.count(kept.count, "repository", "repositories"))" + (found.more ? ", the most recently updated; more exist: raise limit or ask for everything." : ".")
             text += publicOnes.isEmpty ? " None is public." : " Public: \(publicOnes.compactMap(\.fullName).joined(separator: ", "))."
             for repository in kept.prefix(50) {
                 text += "\n\(repository.isPrivate == false ? "PUBLIC" : "private") \(repository.fullName ?? repository.name ?? "?")"
@@ -173,6 +173,7 @@ extension Bitbucket {
     struct Members: ServiceOperation {
         struct Input: Decodable, Sendable { let permission: String?, limit: Int? }
         static let name = "members"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "Who belongs to the workspace and with which role, owners first, with when each was added and last active where Bitbucket still keeps it."
         static let input = JSONSchema.object([
@@ -181,8 +182,7 @@ extension Bitbucket {
         ])
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            let limit = input.limit ?? 500
-            guard (1...2_000).contains(limit) else { throw ServiceError.input("Ask for between 1 and 2,000 members.") }
+            let limit = try ReadLimit.listed(input.limit, 500, maximum: 2_000, "Ask for between 1 and 2,000 members.")
             let permission = try input.permission.map { try ServiceInput.oneOf($0, ["owner", "member"], "permission") }
             let workspace = try service.setting("workspace")
             let found: (items: [Membership], more: Bool) = try await Bitbucket.list(["workspaces", workspace, "permissions"],
@@ -193,7 +193,7 @@ extension Bitbucket {
                 .sorted { (order[$0.permission ?? ""] ?? 9, $0.name ?? "") < (order[$1.permission ?? ""] ?? 9, $1.name ?? "") }
             let owners = kept.filter { $0.permission == "owner" }
             var text = "\(AccessCheck.count(kept.count, "member", "members")) of \(workspace)\(permission.map { " with the \($0) role" } ?? "")"
-            text += found.more ? "; more exist: raise limit." : "."
+            text += found.more ? "; more exist: raise limit or ask for everything." : "."
             if permission == nil { text += " \(AccessCheck.count(owners.count, "owner", "owners")): \(owners.isEmpty ? "none listed" : owners.compactMap(\.name).joined(separator: ", "))." }
             for member in kept.prefix(100) {
                 text += "\n\(member.permission ?? "?"): \(member.name ?? "?")" + (member.added.map { ", added \(Bitbucket.day($0))" } ?? "")
@@ -279,6 +279,7 @@ extension Bitbucket {
     struct BranchRestrictions: ServiceOperation {
         struct Input: Decodable, Sendable { let repository: String?, limit: Int? }
         static let name = "branch-restrictions"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "What protects the main branch of one repository, or of the most recently updated ones: approvals required to merge, who may push and merge, whether force pushes and deletion are blocked and whether merge checks are enforced or only warn, with every restriction on each repository; led by repositories whose main branch has gaps. Bitbucket shows restrictions only with the admin:repository:bitbucket scope and Admin on the repository."
         static let input = JSONSchema.object([
@@ -287,8 +288,7 @@ extension Bitbucket {
         ])
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            let limit = input.limit ?? 10
-            guard (1...25).contains(limit) else { throw ServiceError.input("Ask for between 1 and 25 repositories.") }
+            let limit = try ReadLimit.listed(input.limit, 10, maximum: 25, "Ask for between 1 and 25 repositories.")
             let slug = try input.repository.map(Bitbucket.repository)
             let workspace = try service.setting("workspace")
             var repositories: [Repository] = [], more = false
@@ -307,7 +307,7 @@ extension Bitbucket {
                 let name = repository.full_name ?? slug
                 let restrictions: [Restriction]
                 do {
-                    let found: (items: [Restriction], more: Bool) = try await Bitbucket.list(["repositories", workspace, slug, "branch-restrictions"], limit: 500, on: service)
+                    let found: (items: [Restriction], more: Bool) = try await Bitbucket.list(["repositories", workspace, slug, "branch-restrictions"], limit: ReadLimit.most(500), on: service)
                     restrictions = found.items
                 } catch ServiceError.rejected, ServiceError.forbidden {
                     kept.append(Kept(repository: name, mainBranch: repository.mainbranch?.name, protection: nil, gaps: [], restrictions: [],
@@ -345,7 +345,7 @@ extension Bitbucket {
             let read = kept.filter { $0.protection != nil }
             var text = "\(AccessCheck.count(repositories.count, "repository", "repositories"))" + (slug == nil ? ", the most recently updated" : "")
                 + ": \(read.filter { !$0.gaps.isEmpty }.count) of \(read.count) read have gaps on the main branch."
-            if more { text += " More repositories exist: raise limit, or name one." }
+            if more { text += " More repositories exist: raise limit or ask for everything, or name one." }
             for item in kept {
                 text += "\n\(item.repository)" + (item.mainBranch.map { " (\($0))" } ?? "")
                 if let protection = item.protection { text += ": \(protection.line)." }
@@ -362,6 +362,7 @@ extension Bitbucket {
     struct MergedPullRequests: ServiceOperation {
         struct Input: Decodable, Sendable { let repository: String, since: String?, until: String?, limit: Int? }
         static let name = "merged-pull-requests"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "One repository's pull requests merged in a period, each with its author, who merged it and when, its branches and who approved it and when; flags those merged without another person's approval, approved by their own author or merged by their author."
         static let input = JSONSchema.object([
@@ -380,8 +381,7 @@ extension Bitbucket {
         }
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            let limit = input.limit ?? 50
-            guard (1...100).contains(limit) else { throw ServiceError.input("Ask for between 1 and 100 pull requests.") }
+            let limit = try ReadLimit.listed(input.limit, 50, maximum: 100, "Ask for between 1 and 100 pull requests.")
             let slug = try Bitbucket.repository(input.repository)
             let period = try Bitbucket.period(since: input.since, until: input.until)
             let workspace = try service.setting("workspace")
@@ -390,7 +390,7 @@ extension Bitbucket {
             // and the merge time picks those of the period.
             let found: (items: [Listed], more: Bool) = try await Bitbucket.list(path, query: [
                 "state": "MERGED", "q": "updated_on >= \(Jira.dayFormat.string(from: period.start))", "sort": "-updated_on",
-            ], limit: 1_000, on: service)
+            ], limit: ReadLimit.most(1_000), on: service)
             let inPeriod = found.items.compactMap { item -> (Int, Date)? in
                 guard let merged = ServiceAlert.time(item.closed_on ?? item.updated_on), merged >= period.start, merged < period.end else { return nil }
                 return (item.id, merged)
@@ -416,7 +416,7 @@ extension Bitbucket {
                                  mergedByAuthor: author != nil && pull.closed_by?.uuid == author))
             }
             var text = "\(AccessCheck.count(inPeriod.count, "pull request", "pull requests")) of \(workspace)/\(slug) merged \(period.text)"
-            text += inPeriod.count > kept.count ? ", the first \(kept.count) read: narrow the period or raise limit for the rest." : "."
+            text += inPeriod.count > kept.count ? ", the first \(kept.count) read: narrow the period, raise limit or ask for everything to see the rest." : "."
             if found.more { text += " Bitbucket listed more than 1,000 updated since the start, so some merged in the period may be missing: narrow the period." }
             for (flag, title) in [(\Kept.mergedWithoutApproval, "Merged without another person's approval"), (\Kept.selfApproved, "Approved by their own author"),
                                   (\Kept.mergedByAuthor, "Merged by their own author")] {

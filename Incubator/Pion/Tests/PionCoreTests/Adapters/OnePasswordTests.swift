@@ -168,7 +168,7 @@ final class OnePasswordTests: XCTestCase {
         XCTAssertTrue(bob.text.hasPrefix("2 sign-in attempts from "), bob.text)
         XCTAssertTrue(bob.text.contains(" by bob@kestrel.example: failure ×2. 1 lockout."), bob.text)
         XCTAssertTrue(bob.text.contains("\n- 2026-12-01T09:02:00Z system locked out"), bob.text)
-        XCTAssertTrue(bob.text.hasSuffix("\n2 more not listed."), bob.text)
+        XCTAssertTrue(bob.text.hasSuffix("\n2 more not listed: raise limit, or ask for everything."), bob.text)
         checkRequests(service)
     }
 

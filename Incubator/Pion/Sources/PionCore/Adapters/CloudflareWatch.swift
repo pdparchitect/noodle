@@ -11,7 +11,8 @@ extension Cloudflare {
     // MARK: Limits
 
     /// The most pages of each feed one check of the watch reads, and one call of security-events.
-    static let watchPages = 4, eventsPages = 10
+    static let watchPages = 4
+    static var eventsPages: Int { ReadLimit.most(10) }
     /// How many each page of the audit log asks for; tests ask for fewer.
     @TaskLocal static var watchPage = 500
     /// How many blocked logins, from one address or for one person within one hour, make a burst.
@@ -232,6 +233,7 @@ extension Cloudflare {
     struct SecurityEvents: ServiceOperation {
         struct Input: Decodable, Sendable { let since: String?, until: String? }
         static let name = "security-events"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "What the alert watch wakes for, for a window, newest first and each kind in turn: high-risk changes in the account audit log (API tokens made or rolled, members and roles added, DNS changes on a zone's apex, MX or NS, firewall, WAF and Gateway rules turned off or deleted, Access policies and applications changed, WARP devices enrolled, revoked or unrevoked, and tunnels made) and bursts of blocked Access logins; saying, for each feed, what it searched, what is off, what it could not read and why, and what it does not watch."
         static let input = JSONSchema.object([

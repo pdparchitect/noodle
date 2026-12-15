@@ -27,7 +27,7 @@ public enum Datadog {
 
         - A monitor can also notify through notification rules, which are not read: one flagged as notifying no one may \
         still do so, so confirm with the champion.
-        - incidents reads the newest 2,000 and says when it could not reach the start of the period.
+        - incidents reads the newest 2,000 unless you ask for everything, and says when it could not reach the start of the period.
         - Audit Trail holds nothing from before it was turned on: an empty period is not proof nothing changed.
         """,
         iconName: "datadog",
@@ -179,6 +179,7 @@ extension Datadog {
     struct Monitors: ServiceOperation {
         struct Input: Decodable, Sendable { let name: String?, tags: String?, limit: Int? }
         static let name = "monitors"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "The organisation's monitors, its alert rules: each one's type, state, priority, the @-handles its message notifies, whether it alerts on missing data, and the downtimes muting it now. Flags monitors that notify no one."
         static let input = JSONSchema.object([
@@ -188,8 +189,7 @@ extension Datadog {
         ])
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            let limit = input.limit ?? 500
-            guard (1...1000).contains(limit) else { throw ServiceError.input("Ask for between 1 and 1000 monitors.") }
+            let limit = try ReadLimit.listed(input.limit, 500, maximum: 1000, "Ask for between 1 and 1000 monitors.")
             let name = try input.name.map { try ServiceInput.query($0, limit: 200) }
             let tags = try input.tags.map { try ServiceInput.query($0, limit: 500) }
             let size = min(limit, 100)
@@ -208,7 +208,7 @@ extension Datadog {
             let records = monitors.map(MonitorRecord.init)
             let silent = records.filter(\.notifies.isEmpty), muted = records.filter { !$0.mutedByDowntimes.isEmpty }
             var text = "\(records.count) monitor\(records.count == 1 ? "" : "s")"
-                + (complete ? "" : ", the first \(records.count): more may exist, so raise limit or narrow by name or tags")
+                + (complete ? "" : ", the first \(records.count): more may exist, so raise limit, ask for everything or narrow by name or tags")
                 + (records.isEmpty ? "." : ": \(Datadog.tally(records.map { $0.state ?? "unknown" })).")
             if !silent.isEmpty { text += "\nNotify no one: " + silent.prefix(20).map { "\($0.name ?? "?") (#\($0.id.map(String.init) ?? "?"))" }.joined(separator: ", ") + "." }
             if !muted.isEmpty { text += "\nMuted by a downtime now: " + muted.prefix(20).map { "\($0.name ?? "?") (#\($0.id.map(String.init) ?? "?"))" }.joined(separator: ", ") + "." }
@@ -261,7 +261,7 @@ extension Datadog {
             actor = value("usr.email") ?? value("usr.name") ?? value("usr.id"); actorType = value("evt.actor.type")
             onBehalfOf = value("delegator.email") ?? value("delegator.id")
             self.event = value("evt.name"); action = value("action"); assetType = value("asset.type"); asset = value("asset.name")
-            method = value("http.method"); message = event.attributes?.message.map { String($0.prefix(300)) }
+            method = value("http.method"); message = event.attributes?.message.map { String($0.prefix(ReadLimit.most(300))) }
         }
 
         var line: String {
@@ -273,6 +273,7 @@ extension Datadog {
     struct AuditTrail: ServiceOperation {
         struct Input: Decodable, Sendable { let query: String?, since: String?, until: String?, limit: Int?, cursor: String? }
         static let name = "audit-trail"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit, .detection]
         static let summary = "Datadog's Audit Trail over a period, newest first: who did what to which asset, such as a monitor deleted, an index's retention changed or a role modified, with the actor, any user an agent acted for, the action and the event type."
         static let input = JSONSchema.object([
@@ -284,8 +285,7 @@ extension Datadog {
         ])
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            let limit = input.limit ?? 100
-            guard (1...1000).contains(limit) else { throw ServiceError.input("Ask for between 1 and 1000 events.") }
+            let limit = try ReadLimit.listed(input.limit, 100, maximum: 1000, "Ask for between 1 and 1000 events.")
             let query = try input.query.map { try ServiceInput.query($0, limit: 2_000) }
             let period = try Datadog.period(input.since, input.until, days: 30)
             var events: [AuditEvent] = [], cursor = input.cursor, timedOut = false, warnings: [String] = []
@@ -519,6 +519,7 @@ extension Datadog {
     struct Incidents: ServiceOperation {
         struct Input: Decodable, Sendable { let since: String?, until: String?, limit: Int? }
         static let name = "incidents"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit, .detection]
         static let summary = "The incidents declared in a period, newest first, each with its severity, state, commander and milestones: detected, declared, customer impact start and end, and resolved, with hours to detect, repair and resolve. Flags those still open or without a commander."
         static let input = JSONSchema.object([
@@ -528,11 +529,10 @@ extension Datadog {
         ])
 
         /// The most incidents read, newest created first, to reach the start of the period.
-        static let scanned = 2_000
+        static var scanned: Int { ReadLimit.most(2_000) }
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            let limit = input.limit ?? 100
-            guard (1...500).contains(limit) else { throw ServiceError.input("Ask for between 1 and 500 incidents.") }
+            let limit = try ReadLimit.listed(input.limit, 100, maximum: 500, "Ask for between 1 and 500 incidents.")
             let period = try Datadog.period(input.since, input.until, days: 365)
             guard let start = Datadog.date(period.since), let end = Datadog.date(period.until) else { throw ServiceError.input("Give times in ISO 8601, such as 2026-11-13T00:00:00Z.") }
             // Reads until an incident created before the period, or one more than limit, which says more were declared.
@@ -554,7 +554,7 @@ extension Datadog {
             let records = sorted.prefix(limit).map { IncidentRecord($0, users: users) }
             let more = sorted.count > limit, open = records.filter { $0.resolved == nil }, leaderless = records.filter { $0.commander == nil }
             var text = "\(records.count) incident\(records.count == 1 ? "" : "s") declared from \(period.since) to \(period.until)"
-                + (more ? ", the newest \(records.count): more were declared, so narrow the period or raise limit" : "")
+                + (more ? ", the newest \(records.count): more were declared, so narrow the period, raise limit or ask for everything" : "")
                 + (records.isEmpty ? "." : ": \(Datadog.tally(records.map { $0.severity ?? "no severity" })).")
             if !complete { text += "\nRead the newest \(read) incidents created in Datadog without reaching the start of the period, so older ones of it may be missing: narrow the period." }
             if !open.isEmpty { text += "\nNot resolved: " + open.prefix(20).map { "#\($0.number.map(String.init) ?? $0.id)" }.joined(separator: ", ") + "." }

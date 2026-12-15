@@ -124,8 +124,8 @@ the application belongs to, and says what to change if it cannot.
 - A period is matched against when 1Password **stored** each event, which can
   come after it happened. Each event shows when it happened.
 - 1Password returns every kind of event in one stream, so each tool reads the
-  whole period and keeps its own. A read stops after 20,000 events and says the
-  time to ask again from.
+  whole period and keeps its own. A read stops after 20,000 events, unless an
+  agent asks for everything, and says the time to ask again from.
 - Groups are flagged as privileged by their names, where 1Password names the
   group in the event.
 

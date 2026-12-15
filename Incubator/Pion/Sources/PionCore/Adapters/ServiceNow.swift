@@ -119,9 +119,22 @@ public enum ServiceNow {
         return Page(records: answer.result, total: response.value(forHTTPHeaderField: "X-Total-Count").flatMap { Int($0) })
     }
 
-    /// As `fetch`, with a refusal said as what to change.
+    /// The most asked for in a page.
+    static let largestPage = 1_000
+
+    /// As `fetch`, page after page when `limit` passes one, with a refusal said as what to change.
     static func read(_ table: Table, query: String, limit: Int, offset: Int = 0, on service: ServiceClient) async throws -> Page {
-        do { return try await fetch(table, query: query, limit: limit, offset: offset, on: service) } catch {
+        do {
+            var records: [Record] = [], covered = 0
+            while true {
+                let size = min(largestPage, limit - covered)
+                let page = try await fetch(table, query: query, limit: size, offset: offset + covered, on: service)
+                records += page.records
+                covered += size
+                // Read ACLs drop records after ServiceNow pages, so a short page is not the last one.
+                guard covered < limit, page.total.map({ offset + covered < $0 }) ?? !page.records.isEmpty else { return Page(records: records, total: page.total) }
+            }
+        } catch {
             let refusal: (said: String?, fix: String) = switch error {
             case ServiceError.rejected(let reason): (reason, fixes.rejected)
             case ServiceError.forbidden(let reason): (reason, table.forbidden + " Running check-access shows what the user reaches.")
@@ -136,7 +149,7 @@ public enum ServiceNow {
     /// pages and counts before its read ACLs drop records, so a page covers `limit` rows however few it shows.
     static func shown(_ page: Page, offset: Int, limit: Int, _ noun: String) -> String {
         guard let total = page.total else {
-            return page.records.isEmpty ? "" : " ServiceNow gave no count: ask again with offset \(offset + limit) to see whether there are more."
+            return page.records.isEmpty || limit == ReadLimit.unlimited ? "" : " ServiceNow gave no count: ask again with offset \(offset + limit) to see whether there are more."
         }
         let end = min(offset + limit, total)
         guard end > offset else { return offset > 0 ? " Nothing from offset \(offset): ServiceNow counts \(total) \(noun)." : "" }
@@ -188,8 +201,7 @@ public enum ServiceNow {
     }
 
     static func paging(_ limit: Int?, _ offset: Int?, most: Int = 200) throws -> (limit: Int, offset: Int) {
-        let limit = limit ?? 100, offset = offset ?? 0
-        guard (1...most).contains(limit) else { throw ServiceError.input("Ask for between 1 and \(most) records.") }
+        let limit = try ReadLimit.listed(limit, 100, maximum: most, "Ask for between 1 and \(most) records."), offset = offset ?? 0
         guard (0...100_000).contains(offset) else { throw ServiceError.input("Give an offset between 0 and 100000.") }
         return (limit, offset)
     }
@@ -204,6 +216,7 @@ extension ServiceNow {
     struct ChangeRequests: ServiceOperation {
         struct Input: Decodable, Sendable { let from: String?, to: String?, dates: String?, type: String?, limit: Int?, offset: Int? }
         static let name = "change-requests"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "Change requests opened or closed in a period, with type, risk, approval, state, who requested and implemented each, and when it was planned, worked and closed; names normal and emergency changes closed without approval."
         static let input = JSONSchema.object([
@@ -250,6 +263,7 @@ extension ServiceNow {
     struct ChangeApprovals: ServiceOperation {
         struct Input: Decodable, Sendable { let number: String }
         static let name = "change-approvals"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "One change request's approvers, each one's decision and when it was made, and whether anyone approved a change they requested."
         static let input = JSONSchema.object(["number": .string("The change's number, such as CHG0030001.")], required: ["number"])
@@ -263,7 +277,7 @@ extension ServiceNow {
                   let id = change["sys_id"]?.value, ServiceNow.isSysID(id) else {
                 return try ServiceResult(text: "ServiceNow has no change request \(number) the user may read.", structured: ["number": number])
             }
-            let page = try await ServiceNow.read(ServiceNow.approvals, query: "sysapproval=\(id)^ORDERBYsys_created_on", limit: 100, on: service)
+            let page = try await ServiceNow.read(ServiceNow.approvals, query: "sysapproval=\(id)^ORDERBYsys_created_on", limit: ReadLimit.most(100), on: service)
             let requester = change["requested_by"]?.value
             let own = page.records.filter { $0["state"]?.value == "approved" && requester?.isEmpty == false && $0["approver"]?.value == requester }
                 .compactMap { $0["approver"]?.display_value }
@@ -283,7 +297,7 @@ extension ServiceNow {
             if !own.isEmpty { text += "\nApproved by the person who requested it: " + own.joined(separator: ", ") + "." }
             if !page.records.isEmpty, counted > page.records.count {
                 text += "\nServiceNow counts \(counted) approval records; \(page.records.count) are shown"
-                    + (counted > 100 ? ", the first 100." : ", the rest hidden from the user by ServiceNow's access rules.")
+                    + (counted > ReadLimit.most(100) ? ", the first 100: ask for everything to read the rest." : ", the rest hidden from the user by ServiceNow's access rules.")
             }
             struct Kept: Encodable { let change: [String: String], approvals: [[String: String]], selfApproved: [String], total: Int? }
             return try ServiceResult(text: text, structured: Kept(change: kept, approvals: page.records.map(ServiceNow.approvals.flat),
@@ -294,6 +308,7 @@ extension ServiceNow {
     struct Incidents: ServiceOperation {
         struct Input: Decodable, Sendable { let from: String?, to: String?, priority: Int?, limit: Int?, offset: Int? }
         static let name = "incidents"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit, .detection]
         static let summary = "Incidents opened in a period, with priority, state, category, caller and assignee, and when each was opened, resolved and closed, with the hours to resolve."
         static let input = JSONSchema.object([
@@ -340,6 +355,7 @@ extension ServiceNow {
     struct InactiveUsers: ServiceOperation {
         struct Input: Decodable, Sendable { let days: Int?, limit: Int?, offset: Int? }
         static let name = "inactive-users"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "Active users, made before the cut-off, who have not signed in for a number of days or never have, longest first, with web-service-only accounts marked."
         static let input = JSONSchema.object([

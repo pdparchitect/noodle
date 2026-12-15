@@ -199,6 +199,7 @@ extension Notion {
     struct FindPolicies: ServiceOperation {
         struct Input: Decodable, Sendable { let query: String?; let kind: String?; let limit: Int? }
         static let name = "find-policies"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "Pages and databases shared with Pion whose titles match, such as policies or a risk register, newest edit first, with who created and last edited each and when; pages not edited for a year are flagged."
         static let input = JSONSchema.object([
@@ -216,15 +217,14 @@ extension Notion {
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
             let query = try input.query.map { try ServiceInput.query($0, limit: 200) } ?? "policy"
             let kind = try input.kind.map { try ServiceInput.oneOf($0, ["page", "database"], "kind") }
-            let limit = input.limit ?? 50
-            guard (1...100).contains(limit) else { throw ServiceError.input("List between 1 and 100.") }
+            let limit = try ReadLimit.listed(input.limit, 50, maximum: 100, "List between 1 and 100.")
             struct Filter: Encodable { let property = "object"; let value: String }
             struct Search: Encodable { let query: String; let filter: Filter?; let page_size: Int; let start_cursor: String? }
             var found: [Found] = [], cursor: String? = nil, more = false
-            for _ in 0..<5 {
+            for _ in 0..<ReadLimit.most(5) {
                 let list: List = try await Notion.post(service, ["search"], body: Search(
                     query: query, filter: kind.map { Filter(value: $0 == "database" ? "data_source" : "page") },
-                    page_size: limit - found.count, start_cursor: cursor))
+                    page_size: min(100, limit - found.count), start_cursor: cursor))
                 found += list.results.filter { if case .other = $0 { return false }; return true }
                 cursor = list.next_cursor
                 more = list.has_more == true && cursor != nil
@@ -264,7 +264,7 @@ extension Notion {
                     + (item.notEditedForAYear ? " (not edited for over a year)" : "") + "; id \(item.id)" + (item.url.map { ", \($0)" } ?? "")
                     + (item.kind == "database" ? "; read it with policy-register" : "")
             }.joined(separator: "\n")
-            if more { text += "\nThere are more matches: narrow the query or raise the limit." }
+            if more { text += "\nThere are more matches: narrow the query, raise the limit or ask for everything." }
             text += "\nSearch matches titles only and may miss pages Notion has not indexed yet." + names.notice
             struct Report: Encodable { let query: String; let items: [Item]; let more: Bool }
             return try ServiceResult(text: text, structured: Report(query: query, items: items, more: more))
@@ -279,6 +279,7 @@ extension Notion {
     struct PolicyPage: ServiceOperation {
         struct Input: Decodable, Sendable { let page: String; let maxCharacters: Int? }
         static let name = "policy-page"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "One page's title, URL, who created and last edited it and when, its properties such as owner, status, review date and a wiki's verification, and its text as Markdown, up to a length."
         static let input = JSONSchema.object([
@@ -288,8 +289,8 @@ extension Notion {
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
             let id = try Notion.id(input.page, "the page")
-            let most = input.maxCharacters ?? 20_000
-            guard (1000...100_000).contains(most) else { throw ServiceError.input("Return between 1000 and 100000 characters.") }
+            let most = input.maxCharacters ?? ReadLimit.most(20_000)
+            guard (1000...ReadLimit.most(100_000)).contains(most) else { throw ServiceError.input("Return between 1000 and 100000 characters.") }
             let page: Page
             do { page = try await Notion.get(service, ["pages", id]) } catch ServiceError.notFound {
                 throw ServiceError.input("Notion has no page \(id) shared with the connection: share it, or a page above it, with the connection, or find it with find-policies.")
@@ -341,6 +342,7 @@ extension Notion {
     struct PolicyRegister: ServiceOperation {
         struct Input: Decodable, Sendable { let database: String; let limit: Int? }
         static let name = "policy-register"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "A database of policies or risks: each entry's owner, approver, review or approval date, status, a wiki's verification and last edit, read from the columns named so, flagging reviews overdue or more than a year old, verification expired or missing, and entries without an owner or review date."
         static let input = JSONSchema.object([
@@ -357,8 +359,7 @@ extension Notion {
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
             let id = try Notion.id(input.database, "the database")
-            let limit = input.limit ?? 200
-            guard (1...500).contains(limit) else { throw ServiceError.input("Read between 1 and 500 entries.") }
+            let limit = try ReadLimit.listed(input.limit, 200, maximum: 500, "Read between 1 and 500 entries.")
             // find-policies lists a data source; the address in Notion names its database, which holds one or more. Notion
             // does not say whether a database's ID is refused as not found or as invalid, so either leads to the database.
             var others: [String] = []

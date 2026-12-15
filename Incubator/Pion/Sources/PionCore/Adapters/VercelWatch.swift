@@ -16,7 +16,8 @@ extension Vercel {
     // MARK: Limits
 
     /// The most pages of the activity log one check of the watch reads, and one call of security-events or activity-log.
-    static let watchPages = 4, eventsPages = 10
+    static let watchPages = 4
+    static var eventsPages: Int { ReadLimit.most(10) }
     /// How many events each page of the activity log asks for; tests ask for fewer.
     @TaskLocal static var activityPage = 100
     /// The most projects whose attacks the watch and security-events read, one request each, most recently changed first.
@@ -107,6 +108,7 @@ extension Vercel {
     struct ActivityLog: ServiceOperation {
         struct Input: Decodable, Sendable { let since: String?; let until: String?; let types: [String]?; let principal: String?; let project: String?; let limit: Int? }
         static let name = "activity-log"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "The team's Activity Log, newest first, by event type, who acted, project and time: who created tokens, added or removed members and changed roles, read or changed environment variables, changed the firewall, protection and domains, deployed and rolled back, with Vercel's own sentence for each. Every plan keeps it. Vercel's Enterprise Audit Log is exported or drained, not read through the API, so it is not this."
         static let input = JSONSchema.object([
@@ -138,7 +140,7 @@ extension Vercel {
             let kept = Array(events.prefix(limit))
             let window = "from \(Vercel.iso(since)) to \(Vercel.iso(until))"
             var text = kept.isEmpty ? "No activity log events match \(window)." : "\(Vercel.plural(kept.count, "event")) \(window), newest first:\n" + kept.map(Vercel.eventLine).joined(separator: "\n")
-            if events.count > limit { text += "\nMore events match than the \(kept.count) kept, the newest: narrow the window or the types, or raise the limit." }
+            if events.count > limit { text += "\nMore events match than the \(kept.count) kept, the newest: narrow the window or the types, raise the limit or ask for everything." }
             if let reason = read.stopped { text += "\nIncomplete: stopped after \(Vercel.plural(read.pages, "page")) because \(reason); events before \(read.oldest.map(Vercel.iso) ?? "the last read") were not read." }
             else if !read.complete { text += "\nIncomplete: stopped after \(Vercel.plural(read.pages, "page")), the most read at once; events before \(read.oldest.map(Vercel.iso) ?? "the last read") were not read." }
             struct Event: Encodable { let id: String?; let time: String?; let type: String?; let actor: String; let text: String? }
@@ -160,6 +162,7 @@ extension Vercel {
     struct FirewallEvents: ServiceOperation {
         struct Input: Decodable, Sendable { let project: String; let since: String?; let until: String?; let ip: String?; let action: String?; let limit: Int? }
         static let name = "firewall-events"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "What the Vercel Firewall did on one project, newest first: each action (deny, challenge, log, rate limit, bypass) against one client IP on one host, with how many requests, when, whether it is still going on and the rule, Vercel's own or the team's; and any attack Vercel detected on it, such as a DDoS, with the hosts it hit."
         static let input = JSONSchema.object([
@@ -213,7 +216,7 @@ extension Vercel {
                 : "\(Vercel.plural(kept.count, "firewall action")) on \(Vercel.projectName(project)) \(window), newest first:\n" + kept.joined(separator: "\n")
             text += attackLines.isEmpty ? "\nNo attack detected on it in that window." : "\n" + attackLines.joined(separator: "\n")
             if let stopped { text += "\nIncomplete: stopped after \(Vercel.plural(pages, "page")) because \(stopped)." }
-            else if more || actions.count > limit { text += "\nMore actions match than the \(kept.count) kept: narrow the window, give ip or action, or raise the limit." }
+            else if more || actions.count > limit { text += "\nMore actions match than the \(kept.count) kept: narrow the window, give ip or action, raise the limit or ask for everything." }
             struct Kept: Encodable { let actions: [String]; let attacks: [String]; let complete: Bool }
             return try ServiceResult(text: text, structured: Kept(actions: Array(kept), attacks: attackLines, complete: !more && stopped == nil && actions.count <= limit))
         }
@@ -352,6 +355,7 @@ extension Vercel {
     struct SecurityEvents: ServiceOperation {
         struct Input: Decodable, Sendable { let since: String?, until: String? }
         static let name = "security-events"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = "What the alert watch wakes for, for a window, newest first and each kind in turn: high-risk changes in the activity log (access tokens created, members added or roles changed, two-factor removed, sign-in rules, firewall, bypass and deployment protection changed, Git fork protection changed, environment variables pulled, integrations installed, log drains removed, domains moved away, DNS changed, production rolled back) and attacks the Vercel Firewall detected on the 20 most recently changed projects; saying, for each feed, what it searched, what it could not read and why, and what it does not watch."
         static let input = JSONSchema.object([

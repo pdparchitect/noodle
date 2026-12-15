@@ -121,10 +121,16 @@ public enum Opsgenie {
     }
 
     static func paging(_ limit: Int?, _ offset: Int?, most: Int = 100) throws -> (limit: Int, offset: Int) {
-        let limit = limit ?? most, offset = offset ?? 0
-        guard (1...most).contains(limit) else { throw ServiceError.input("Ask for between 1 and \(most) at a time.") }
+        let limit = try ReadLimit.listed(limit, most, maximum: most, "Ask for between 1 and \(most) at a time."), offset = offset ?? 0
         guard (0...20_000).contains(offset) else { throw ServiceError.input("Give an offset between 0 and 20000.") }
         return (limit, offset)
+    }
+
+    /// Up to `limit` items from `offset`, 100 at a time. Opsgenie gives nothing past the 20,000th.
+    static func pages<Item>(_ limit: Int, _ offset: Int, _ read: (_ query: [String: String?]) async throws -> [Item]) async throws -> [Item] {
+        try await ReadLimit.pages(min(limit, max(1, 20_000 - offset)), size: 100) { size, skipped in
+            try await read(["limit": String(size), "offset": offset + skipped > 0 ? String(offset + skipped) : nil])
+        }
     }
 
     /// A priority from P1, the most urgent, to P5.
@@ -162,6 +168,9 @@ public enum Opsgenie {
     static func shown(_ count: Int, offset: Int, total: Int?, more: Bool, _ noun: String) -> String {
         guard count > 0 else { return "" }
         let last = offset + count
+        if last >= 20_000, total ?? Int.max > last {
+            return "\nShowing \(offset + 1)–\(last)\(total.map { " of \($0)" } ?? "") \(noun); Opsgenie gives nothing past the 20,000th: narrow the period for the rest."
+        }
         if let total { return last < total ? "\nShowing \(offset + 1)–\(last) of \(total) \(noun); ask again with offset \(last) for more." : "" }
         return more ? "\nShowing \(offset + 1)–\(last); there are more: ask again with offset \(last)." : ""
     }
@@ -171,6 +180,7 @@ extension Opsgenie {
     struct Alerts: ServiceOperation {
         struct Input: Decodable, Sendable { let from: String?, to: String?, limit: Int?, offset: Int? }
         static let name = "alerts"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit, .detection]
         static let summary = "Alerts created in a period, oldest first, with priority, status, owner and source, who acknowledged and closed each and how long after it was created; counts them, and names those never acknowledged."
         static let input = JSONSchema.object([
@@ -188,9 +198,10 @@ extension Opsgenie {
                 try await service.get(["v2", "alerts", "count"], query: ["query": period.query], as: Envelope<Count>.self).data?.count
             }
             let alerts = try await Opsgenie.read("alerts", forbidden: Opsgenie.alertsForbidden) {
-                try await service.get(["v2", "alerts"], query: [
-                    "query": period.query, "limit": String(limit), "offset": offset > 0 ? String(offset) : nil, "sort": "createdAt", "order": "asc",
-                ], as: Envelope<[Alert]>.self).data ?? []
+                try await Opsgenie.pages(limit, offset) { page in
+                    try await service.get(["v2", "alerts"], query: page.merging(["query": period.query, "sort": "createdAt", "order": "asc"]) { $1 },
+                                          as: Envelope<[Alert]>.self).data ?? []
+                }
             }
             let unacknowledged = alerts.filter { $0.report?.ackTime == nil && $0.acknowledged != true }.map { "#" + ($0.tinyId ?? $0.id) }
             let open = alerts.filter { $0.status == "open" }.count
@@ -219,6 +230,7 @@ extension Opsgenie {
     struct AlertLog: ServiceOperation {
         struct Input: Decodable, Sendable { let alert: String, after: String? }
         static let name = "alert-log"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit, .detection]
         static let summary = "One alert, by its number or ID, with its priority, status and timings, and its log, oldest first: every notification, acknowledgement, escalation, note and close, by whom and when."
         static let input = JSONSchema.object([
@@ -247,12 +259,15 @@ extension Opsgenie {
             }
             struct Entry: Codable { let log: String?, type: String?, owner: String?, createdAt: String?, offset: String? }
             struct Logs: Decodable { let data: [Entry]?, paging: Paging? }
-            let logs = try await Opsgenie.read("the alert's log", forbidden: Opsgenie.alertsForbidden) {
-                try await service.get(["v2", "alerts", alert.id, "logs"], query: [
-                    "limit": "100", "order": "asc", "offset": input.after, "direction": input.after == nil ? nil : "next",
-                ], as: Logs.self)
+            let (entries, next) = try await Opsgenie.read("the alert's log", forbidden: Opsgenie.alertsForbidden) {
+                try await ReadLimit.followed(ReadLimit.most(100), size: 100, from: input.after) { _, after -> ([Entry], String?) in
+                    let logs = try await service.get(["v2", "alerts", alert.id, "logs"], query: [
+                        "limit": "100", "order": "asc", "offset": after, "direction": after == nil ? nil : "next",
+                    ], as: Logs.self)
+                    let entries = logs.data ?? []
+                    return (entries, logs.paging?.next != nil && entries.count == 100 ? entries.last?.offset : nil)
+                }
             }
-            let entries = logs.data ?? []
             var text = "#\(alert.tinyId ?? alert.id) [\(alert.priority ?? "?"), \(alert.status ?? "?")] \(alert.message ?? "") — created \(alert.createdAt ?? "?")"
             if let report = alert.report {
                 text += Opsgenie.lasted(report.ackTime).map { ", acknowledged by \(report.acknowledgedBy ?? "?") after \($0)" } ?? ", never acknowledged"
@@ -263,7 +278,6 @@ extension Opsgenie {
             for entry in entries {
                 text += "\n\(entry.createdAt ?? "?") \(entry.type ?? "?") \(entry.owner.map { "by \($0)" } ?? ""): \(entry.log ?? "")"
             }
-            let next = logs.paging?.next != nil && entries.count == 100 ? entries.last?.offset : nil
             if let next { text += "\nThe log goes on: ask again with after \(next)." }
             struct Kept: Encodable { let alert: Alert, log: [Entry], after: String? }
             return try ServiceResult(text: text, structured: Kept(alert: alert, log: entries, after: next))
@@ -273,6 +287,7 @@ extension Opsgenie {
     struct Incidents: ServiceOperation {
         struct Input: Decodable, Sendable { let from: String?, to: String?, priority: String?, limit: Int?, offset: Int? }
         static let name = "incidents"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit, .detection]
         static let summary = "Incidents created in a period, oldest first, with priority, status, owner team and responders, and when each was created and last updated."
         static let input = JSONSchema.object([
@@ -293,12 +308,15 @@ extension Opsgenie {
                 query += " AND (" + levels.map { "priority: \($0)" }.joined(separator: " OR ") + ")"
             }
             struct Page: Decodable { let data: [Incident]?, paging: Paging? }
-            let page = try await Opsgenie.read("incidents", forbidden: Opsgenie.alertsForbidden) {
-                try await service.get(["v1", "incidents"], query: [
-                    "query": query, "limit": String(limit), "offset": offset > 0 ? String(offset) : nil, "sort": "createdAt", "order": "asc",
-                ], as: Page.self)
+            var next: String?
+            let incidents = try await Opsgenie.read("incidents", forbidden: Opsgenie.alertsForbidden) {
+                try await Opsgenie.pages(limit, offset) { page in
+                    let page = try await service.get(["v1", "incidents"], query: page.merging(["query": query, "sort": "createdAt", "order": "asc"]) { $1 },
+                                                     as: Page.self)
+                    next = page.paging?.next
+                    return page.data ?? []
+                }
             }
-            let incidents = page.data ?? []
             let open = incidents.filter { $0.status == "open" }.count
             var text = "\(AccessCheck.count(incidents.count, "incident", "incidents")) shown, created \(period.from) to \(period.to)"
             if let priority = input.priority { text += " at \(priority.uppercased()) or more urgent" }
@@ -309,7 +327,7 @@ extension Opsgenie {
                 let responders = Dictionary(grouping: incident.responders ?? []) { $0.type }.sorted { $0.key < $1.key }
                 if !responders.isEmpty { text += "; responders: " + responders.map { AccessCheck.count($0.value.count, $0.key, $0.key + "s") }.joined(separator: ", ") }
             }
-            text += Opsgenie.shown(incidents.count, offset: offset, total: nil, more: page.paging?.next != nil && incidents.count == limit, "incidents")
+            text += Opsgenie.shown(incidents.count, offset: offset, total: nil, more: next != nil && incidents.count >= min(limit, 20_000 - offset), "incidents")
             struct Kept: Encodable { let from: String, to: String, offset: Int, incidents: [Incident] }
             return try ServiceResult(text: text, structured: Kept(from: period.from, to: period.to, offset: offset, incidents: incidents))
         }
@@ -381,6 +399,7 @@ extension Opsgenie {
     struct Users: ServiceOperation {
         struct Input: Decodable, Sendable { let limit: Int?, offset: Int? }
         static let name = "users"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "The account's users with their role, when each was added, and whether blocked or unverified; counts them by role and names the owners and admins."
         static let input = JSONSchema.object([
@@ -393,30 +412,35 @@ extension Opsgenie {
             struct Role: Codable { let id: String?, name: String? }
             struct User: Codable { let id: String?, username: String?, fullName: String?, role: Role?, blocked: Bool?, verified: Bool?, createdAt: String? }
             struct Page: Decodable { let data: [User]?, totalCount: Int? }
-            let page = try await Opsgenie.read("users", forbidden: Opsgenie.configurationForbidden) {
-                try await service.get(["v2", "users"], query: ["limit": String(limit), "offset": offset > 0 ? String(offset) : nil], as: Page.self)
+            var total: Int?
+            let users = try await Opsgenie.read("users", forbidden: Opsgenie.configurationForbidden) {
+                try await Opsgenie.pages(limit, offset) { page in
+                    let page = try await service.get(["v2", "users"], query: page, as: Page.self)
+                    total = page.totalCount
+                    return page.data ?? []
+                }
             }
-            let users = page.data ?? []
             let roles = Dictionary(grouping: users) { $0.role?.name ?? "?" }.sorted { $0.key < $1.key }.map { "\($0.value.count) \($0.key)" }
             let privileged = users.filter { ["owner", "admin"].contains($0.role?.name?.lowercased() ?? "") }.map { $0.username ?? $0.id ?? "?" }
-            var text = "\(AccessCheck.count(page.totalCount ?? users.count, "user", "users"))"
+            var text = "\(AccessCheck.count(total ?? users.count, "user", "users"))"
             text += users.isEmpty ? "." : " (\(roles.joined(separator: ", ")) shown)."
-            let whole = offset == 0 && users.count == (page.totalCount ?? users.count)
+            let whole = offset == 0 && users.count == (total ?? users.count)
             if !privileged.isEmpty { text += (whole ? "\nOwners and admins: " : "\nOwners and admins shown: ") + privileged.joined(separator: ", ") + "." }
             for user in users {
                 text += "\n\(user.username ?? user.id ?? "?") (\(user.fullName ?? "?")): \(user.role?.name ?? "?"), added \(user.createdAt ?? "?")"
                 if user.blocked == true { text += "; blocked" }
                 if user.verified == false { text += "; not verified" }
             }
-            text += Opsgenie.shown(users.count, offset: offset, total: page.totalCount, more: users.count == limit, "users")
+            text += Opsgenie.shown(users.count, offset: offset, total: total, more: users.count == limit, "users")
             struct Kept: Encodable { let total: Int?, offset: Int, privileged: [String], users: [User] }
-            return try ServiceResult(text: text, structured: Kept(total: page.totalCount, offset: offset, privileged: privileged, users: users))
+            return try ServiceResult(text: text, structured: Kept(total: total, offset: offset, privileged: privileged, users: users))
         }
     }
 
     struct Teams: ServiceOperation {
         struct Input: Decodable, Sendable { let limit: Int?, offset: Int? }
         static let name = "teams"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "The account's teams, each with its members and their team role; names teams with no admin or no members."
         static let input = JSONSchema.object([

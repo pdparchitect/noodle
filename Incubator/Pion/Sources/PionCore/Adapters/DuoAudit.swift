@@ -16,6 +16,7 @@ extension Duo {
     struct Users: ServiceOperation {
         struct Input: Decodable, Sendable {}
         static let name = "users"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "Every user, counted by status, led by those in bypass status (who skip Duo's second factor), not enrolled, locked out or disabled, then those who never logged in, each with their devices; up to 3,000 users, saying when there are more."
         static let input = JSONSchema.object([:])
@@ -73,6 +74,7 @@ extension Duo {
     struct Admins: ServiceOperation {
         struct Input: Decodable, Sendable {}
         static let name = "admins"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "Every Duo administrator with their role, status and last login, owners first, flagging those without a hardware token or security key for the Admin Panel, and those who never logged in or must change their password."
         static let input = JSONSchema.object([:])
@@ -147,6 +149,7 @@ extension Duo {
     struct Integrations: ServiceOperation {
         struct Input: Decodable, Sendable {}
         static let name = "integrations"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "Every application Duo protects, with its type, who may use it, and the policy assigned, led by the Admin API applications that can change Duo, with their permissions and the networks they may be used from. Secret keys are never shown."
         static let input = JSONSchema.object([:])
@@ -183,6 +186,7 @@ extension Duo {
     struct Phones: ServiceOperation {
         struct Input: Decodable, Sendable {}
         static let name = "phones"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
         static let summary = "Every phone, counted by platform, led by those Duo reports jailbroken or rooted, unencrypted, without a screen lock or biometrics, or never activated for Duo Mobile, and landlines that only take calls or SMS, each with its users; device health shows only on Duo Premier and Duo Advantage."
         static let input = JSONSchema.object([:])
@@ -291,6 +295,7 @@ extension Duo {
     struct Policies: ServiceOperation {
         struct Input: Decodable, Sendable {}
         static let name = "policies"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "The global policy and every custom policy, with the applications each applies to, led by what they let through: SMS or phone calls allowed, bypass codes accepted, Duo Push without Verified Push, new users let in without a second factor, everyone bypassed, networks that skip Duo, browsers remembered for long, jailbroken phones or phones without a screen lock allowed, and anonymous networks not acted on. It says what the policies allow, not who logged in under them, which auth-logs shows."
         static let input = JSONSchema.object([:])
@@ -302,7 +307,7 @@ extension Duo {
             } catch ServiceError.notFound {
                 throw ServiceError.input("Duo has no Policies API for this account (it answered 404): its edition or age may not offer it. Read the policies in the Admin Panel under **Policies**.")
             }
-            let listing = try await Duo.read(.resources) { try await Duo.list(service, ["admin", "v2", "policies"], limit: 100, pages: 5, as: Policy.self) }
+            let listing = try await Duo.read(.resources) { try await Duo.list(service, ["admin", "v2", "policies"], limit: 100, pages: ReadLimit.most(5), as: Policy.self) }
             let custom = listing.value.filter { $0.is_global_policy != true }
             var applied: [String: [String]] = [:]
             if let summary = try? await Duo.get(service, ["admin", "v2", "policies", "summary"], as: PolicySummary.self).value {
@@ -330,6 +335,7 @@ extension Duo {
     struct BypassCodes: ServiceOperation {
         struct Input: Decodable, Sendable {}
         static let name = "bypass-codes"
+        static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = "Every bypass code's metadata, by user: how many each holds, when made and by which administrator, led by codes that never expire or can be used without limit. Duo's API never gives the codes themselves, and Pion never shows them."
         static let input = JSONSchema.object([:])
