@@ -60,7 +60,7 @@ import WinUI
           <StackPanel Spacing="2" VerticalAlignment="Center">
             <TextBlock x:Name="Name" Style="{StaticResource BodyStrongTextBlockStyle}"/>
             <StackPanel Orientation="Horizontal" Spacing="8">
-              <ProgressRing x:Name="Busy" IsActive="True" Width="14" Height="14" Visibility="Collapsed"/>
+              <Grid x:Name="Busy" Visibility="Collapsed"><ProgressRing IsActive="True" Width="14" Height="14"/></Grid>
               <TextBlock x:Name="Status" TextWrapping="Wrap" Style="{StaticResource CaptionTextBlockStyle}"
                          Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
             </StackPanel>
@@ -75,7 +75,7 @@ import WinUI
         let installation = setup.snapshots[provider]?.installation ?? runtime.installation(provider)
         let activity = setup.activity[provider]
         let busy = activity != nil || setup.checking.contains(provider)
-        (Xaml.find(card, "Busy") as FrameworkElement).visibility = busy ? .visible : .collapsed
+        (Xaml.find(card, "Busy") as Grid).visibility = busy ? .visible : .collapsed
         (Xaml.find(card, "Status") as TextBlock).text = status(provider, installation, setup)
         if let problem = setup.errors[provider] {
             let text: TextBlock = Xaml.find(card, "Problem")
