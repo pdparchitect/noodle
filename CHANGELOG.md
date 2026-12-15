@@ -6,6 +6,14 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Added
+
+- Noodle for Windows can add tools and sign in to them for the bots on this PC, from **More → Tools**, and a bot's profile card chooses which of them it uses.
+
+### Changed
+
+- On Windows, a bot waiting for a harness sign-in says so in its conversation, with **Sign in…** and **Retry**, where before its messages stayed at Sent with no reply. A dialog that opens while another is showing now waits its turn instead of being lost.
+
 ## [0.108.0] - 2026-12-14
 
 ### Added

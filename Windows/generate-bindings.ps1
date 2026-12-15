@@ -33,6 +33,7 @@ $Include = @(
     "Microsoft.UI.Xaml.Controls.NavigationViewItem"
     "Microsoft.UI.Xaml.Controls.NavigationViewItemHeader"
     "Microsoft.UI.Xaml.Controls.InfoBadge"
+    "Microsoft.UI.Xaml.Controls.InfoBar"
     "Microsoft.UI.Xaml.Controls.Grid"
     "Microsoft.UI.Xaml.Controls.StackPanel"
     "Microsoft.UI.Xaml.Controls.TextBlock"

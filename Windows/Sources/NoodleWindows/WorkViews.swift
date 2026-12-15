@@ -8,12 +8,14 @@ import WinUI
 /// What bots work with, each in a dialog over the window: a call held for approval, a task and the Tasks list, the
 /// person's tool connections and their sign-in, which tools a bot may use, whom a bot is shared with, and Set Away.
 @MainActor final class WorkViews {
-    private let hubs: HubSource
+    /// The joined Hubs, for what only they have: tasks, sharing, Away, forwarding and backgrounds. This PC's window
+    /// has only the tool dialogs.
+    private let hubs: HubSource?
     private let root: UIElement
     /// Opens a conversation, by its sidebar ID.
     var opened: ((String) -> Void)?
 
-    init(hubs: HubSource, root: UIElement) {
+    init(hubs: HubSource?, root: UIElement) {
         self.hubs = hubs
         self.root = root
     }
@@ -139,6 +141,7 @@ import WinUI
 
     /// Every bot's open tasks, those waiting on the person first, filtered by state and words; one opens on its own.
     func showTasks() async {
+        guard let hubs else { return }
         let dialog = dialog("Tasks", close: "Close", content: """
 
               <StackPanel Orientation="Horizontal" Spacing="8">
@@ -194,8 +197,7 @@ import WinUI
     }
 
     /// The person's connections on the Hub, how each stands, and adding, editing, signing in and deleting them.
-    func showTools() async {
-        guard let chats = hubs.chatsForNew else { return }
+    func showTools(on chats: any ToolActions, problem: String? = nil) async {
         try? await chats.loadConnections()
         while true {
             var step: ToolStep?
@@ -206,6 +208,7 @@ import WinUI
                              Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                   <StackPanel x:Name="Adding" Orientation="Horizontal" Spacing="8"/>
             """)
+            if let problem { fail(dialog, ToolCredentialKeyError(problem)) }
             let list: StackPanel = Xaml.find(dialog, "List")
             (Xaml.find(dialog, "None") as TextBlock).visibility = chats.connections.isEmpty ? .visible : .collapsed
             func choose(_ chosen: ToolStep) {
@@ -250,7 +253,7 @@ import WinUI
         }
     }
 
-    private func addFromCatalog(on chats: HubChats) async {
+    private func addFromCatalog(on chats: any ToolActions) async {
         let presets: [LinkToolPreset]
         do { presets = try await chats.toolCatalog() } catch { return await Dialog.tell("That didn't work", error.localizedDescription, over: root) }
         let dialog = dialog("Add from Catalog", close: "Cancel", content: """
@@ -284,7 +287,7 @@ import WinUI
     }
 
     /// A connection's name, address, description and instructions, new or changed.
-    private func editConnection(_ connection: LinkConnection?, on chats: HubChats) async {
+    private func editConnection(_ connection: LinkConnection?, on chats: any ToolActions) async {
         let dialog = dialog(connection == nil ? "Add Custom Tool" : "Edit Tool", primary: connection == nil ? "Add" : "Save",
                             close: "Cancel", content: """
 
@@ -326,7 +329,7 @@ import WinUI
         }
     }
 
-    private func deleteConnection(_ connection: LinkConnection, on chats: HubChats) async {
+    private func deleteConnection(_ connection: LinkConnection, on chats: any ToolActions) async {
         let bots = connection.botIDs.compactMap { id in chats.bots.first { $0.id == id }?.draft.name }
         let losing = bots.isEmpty ? "" : " \(bots.joined(separator: ", ")) can no longer use it."
         guard await Dialog.ask("Delete \(connection.draft.name)?", "Its sign-in is deleted too.\(losing)", confirm: "Delete",
@@ -338,7 +341,7 @@ import WinUI
 
     /// Signs a connection in through the person's browser, which comes back to this PC's loopback when done. Cancel
     /// stops waiting for it.
-    private func signIn(_ connection: LinkConnection, on chats: HubChats) async {
+    private func signIn(_ connection: LinkConnection, on chats: any ToolActions) async {
         let redirect: LoopbackRedirect
         do { redirect = try LoopbackRedirect() } catch { return await Dialog.tell("Not signed in", error.localizedDescription, over: root) }
         let waiting = dialog("Signing In to \(connection.draft.name)", close: "Cancel", content: """
@@ -370,7 +373,7 @@ import WinUI
     // MARK: A bot's tools and sharing
 
     /// Which tools, and computers and browsers where the Hub lends any, the bot may use.
-    func showBotTools(_ bot: LinkBot, on chats: HubChats) async {
+    func showBotTools(_ bot: LinkBot, on chats: any ToolActions) async {
         try? await chats.loadConnections()
         let dialog = dialog("Tools for \(bot.draft.name)", close: "Done", content: "")
         let body: StackPanel = Xaml.find(dialog, "Body")
@@ -429,6 +432,7 @@ import WinUI
 
     /// Tells the person's bots when they will be back, with a note.
     func setAway() async {
+        guard let hubs else { return }
         let dialog = dialog("Set Away", primary: "Set Away", close: "Cancel", content: """
 
               <ComboBox x:Name="Duration" Header="Duration" MinWidth="160"/>
@@ -451,6 +455,7 @@ import WinUI
     }
 
     func back() async {
+        guard let hubs else { return }
         do { try await hubs.setOwnerAway(nil) } catch { await Dialog.tell("That didn't work", error.localizedDescription, over: root) }
     }
 
@@ -458,6 +463,7 @@ import WinUI
 
     /// Forward…: the bots and groups a file can go to, with words to send with it; one click sends it there.
     func showForward(_ attachment: ShownAttachment, in id: String) async {
+        guard let hubs else { return }
         let dialog = dialog("Forward \(attachment.filename)", close: "Cancel", content: """
 
               <TextBox x:Name="Words" PlaceholderText="Add a message" AcceptsReturn="True" TextWrapping="Wrap"/>
@@ -486,6 +492,7 @@ import WinUI
 
     /// Change Background…: one of Noodle's gradients behind the conversation, or none, for every device.
     func changeBackground(in id: String, current: String?) async {
+        guard let hubs else { return }
         let dialog = dialog("Change Background", primary: "Save", close: "Cancel", content: """
 
               <ComboBox x:Name="Preset" Header="Background" MinWidth="220"/>

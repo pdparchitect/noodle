@@ -19,9 +19,17 @@ import WinUI
     /// Set while lists are refilled, when their selection changes are the editor's own.
     private var filling = false
 
+    /// Set while an editor is open.
+    private static var isOpen = false
+
     /// Opens the editor for `bot`, or for a new bot on `chats`'s Hub. Returns the bot as the Hub saved it, if it did.
+    /// Nothing while an editor is already open: asked for twice, as New Bot chosen through UI Automation is, it
+    /// opens once.
     static func run(_ bot: LinkBot?, on chats: any ConversationEditing, over root: UIElement, pickPicture: @escaping () async -> URL?) async -> LinkBot? {
-        await BotEditor(bot, on: chats, over: root, pickPicture: pickPicture).run()
+        guard !isOpen else { return nil }
+        isOpen = true
+        defer { isOpen = false }
+        return await BotEditor(bot, on: chats, over: root, pickPicture: pickPicture).run()
     }
 
     private init(_ bot: LinkBot?, on chats: any ConversationEditing, over root: UIElement, pickPicture: @escaping () async -> URL?) {

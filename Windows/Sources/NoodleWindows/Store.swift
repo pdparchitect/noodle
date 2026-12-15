@@ -123,10 +123,12 @@ import NoodleRuntime
                          canReact: runtime != nil && message.author != .system,
                          canTryAgain: false, canDiscard: false)
         }
-        return ShownChat(id: id, title: conversation.title(among: store.agents), detail: store.detail(of: conversation) ?? "",
-                         status: store.statusLine(of: conversation).map { ShownChat.Status(line: $0.line, isStale: $0.isStale) },
-                         unavailable: store.composerUnavailableReason(for: conversation), messages: Array(messages), hasEarlier: first > 0,
-                         isWorking: working.contains(conversation.id), canStop: working.contains(conversation.id))
+        var chat = ShownChat(id: id, title: conversation.title(among: store.agents), detail: store.detail(of: conversation) ?? "",
+                             status: store.statusLine(of: conversation).map { ShownChat.Status(line: $0.line, isStale: $0.isStale) },
+                             unavailable: store.composerUnavailableReason(for: conversation), messages: Array(messages), hasEarlier: first > 0,
+                             isWorking: working.contains(conversation.id), canStop: working.contains(conversation.id))
+        chat.pause = runtime?.pause(of: conversation.id)
+        return chat
     }
 
     func show(_ id: String?) {
