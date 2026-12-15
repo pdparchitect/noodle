@@ -145,6 +145,8 @@ import WinUI
             let work = WorkViews(hubs: nil, root: root)
             self.work = work
             let card = ProfileCard(runtime: runtime, root: root, work: work) { [window] in await Self.pickPicture(for: window) }
+            let pickFolder = { [window] in await Self.pickFolder(for: window) }
+            card.export = { id in Task { @MainActor in await work.showExport(on: runtime, choosing: [id], pickFolder: pickFolder) } }
             self.card = card
             conversation.showProfile = { [card] id, target in card.show(id, at: target) }
             // A bot waiting for a sign-in says so over the composer, with Sign in… and Retry.
@@ -166,6 +168,15 @@ import WinUI
                 }
             }
             more.items.append(tools)
+            more.items.append(MenuFlyoutSeparator())
+            // Moving bots and groups between machines, as the Mac's File menu offers it.
+            for (title, run) in [("Export…", { await work.showExport(on: runtime, pickFolder: pickFolder) }),
+                                 ("Import…", { await work.importExport(on: runtime, pickFolder: pickFolder) })] as [(String, @MainActor () async -> Void)] {
+                let item = MenuFlyoutItem()
+                item.text = title
+                item.click.addHandler { _, _ in MainActor.assumeIsolated { Task { @MainActor in await run() } } }
+                more.items.append(item)
+            }
             (Xaml.find(root, "More") as NavigationViewItem).visibility = .visible
             navigation.isSettingsVisible = true
             navigation.itemInvoked.addHandler { [weak self] _, args in
@@ -372,6 +383,14 @@ import WinUI
         for type in [".png", ".jpg", ".jpeg", ".gif", ".heic", ".webp"] { picker.fileTypeFilter.append(type) }
         guard let picked = try? await picker.pickSingleFileAsync().get() else { return nil }
         return picked.path.isEmpty ? nil : URL(fileURLWithPath: picked.path)
+    }
+
+    /// A folder, from Windows App SDK's picker: where an export goes, or the export to import.
+    private static func pickFolder(for window: Window) async -> URL? {
+        guard let id = window.appWindow?.id else { return nil }
+        let picker = FolderPicker(id)
+        guard let picked = try? await picker.pickSingleFolderAsync().get() else { return nil }
+        return picked.path.isEmpty ? nil : URL(fileURLWithPath: picked.path, isDirectory: true)
     }
 
     /// Windows App SDK's own picker, which an app without a package can use given its window.

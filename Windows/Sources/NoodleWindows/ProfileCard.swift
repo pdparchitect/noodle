@@ -23,6 +23,8 @@ import WinUI
     private let find: (String) -> Subject?
     /// Called with a bot or group just made, to open its conversation.
     var opened: ((String) -> Void)?
+    /// Exports a bot or group of this PC, by its ID, to move it to another machine.
+    var export: ((Foundation.UUID) -> Void)?
 
     init(hubs: HubSource, root: UIElement, work: WorkViews, pickPicture: @escaping () async -> URL?) {
         self.hubs = hubs
@@ -102,9 +104,22 @@ import WinUI
             }
             actions.children.append(button)
         }
+        if thread.isArchived {
+            // Nothing else applies until it is brought back, as on the Mac.
+            line("Subtitle", "Archived")
+            if thread.bot?.owner == nil {
+                action("Unarchive") { [self] in await perform { try await chats.setArchived(false, thread) } }
+                switch thread {
+                case .bot(let bot): action("Delete Bot") { [self] in await delete(bot, on: chats) }
+                case .group(let group): action("Delete Group") { [self] in await delete(group, on: chats) }
+                }
+            }
+            actions.visibility = actions.children.size > 0 ? .visible : .collapsed
+            return card
+        }
         switch thread {
         case .bot(let bot):
-            line("Owner", bot.owner.map { "\($0)'s bot" })
+            line("Subtitle", bot.owner.map { "\($0)'s bot" })
             line("Activity", bot.activity)
             let harness = chats.harnesses(keeping: bot.draft).first { $0.provider == bot.draft.provider && $0.profile == bot.draft.profile }
             let model: String? = harness?.models.first { $0.id == bot.draft.model }?.name ?? bot.draft.model
@@ -124,12 +139,14 @@ import WinUI
             action("New Session") { [self] in await newSession(bot, on: chats) }
             if bot.phase == .ready { action("Organize") { [self] in await perform { try await chats.organize(bot) } } }
             if chats.suspendsBots { addSuspend(bot, on: chats, to: actions, closing: flyout) }
+            if let export { action("Export…") { export(bot.id) } }
             action("Delete Bot") { [self] in await delete(bot, on: chats) }
         case .group(let group):
             line("Members", chats.members(of: group).map { group.draft.leadID == $0.id ? "\($0.draft.name) (lead)" : $0.draft.name }
                 .joined(separator: ", "))
             if chats.mutesGroups { addNotifications(group, on: chats, to: card) }
             action("Edit…") { [self] in _ = await GroupEditor.run(group, on: chats, over: root) }
+            if let export { action("Export…") { export(group.id) } }
             action("Delete Group") { [self] in await delete(group, on: chats) }
         }
         if let work, hubs != nil {
@@ -259,7 +276,7 @@ import WinUI
         <Grid x:Name="Picture" Width="64" Height="64"/>
         <StackPanel VerticalAlignment="Center" Spacing="2" MaxWidth="230">
           <TextBlock x:Name="Name" Style="{StaticResource SubtitleTextBlockStyle}" TextWrapping="Wrap"/>
-          <TextBlock x:Name="Owner" Visibility="Collapsed" Style="{StaticResource CaptionTextBlockStyle}"
+          <TextBlock x:Name="Subtitle" Visibility="Collapsed" Style="{StaticResource CaptionTextBlockStyle}"
                      Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
         </StackPanel>
       </StackPanel>
@@ -295,6 +312,7 @@ import WinUI
     func confirmKick(_ confirmation: LinkKickConfirmation, for bot: LinkBot) async throws
     func startNewSession(_ bot: LinkBot) async throws
     func organize(_ bot: LinkBot) async throws
+    func setArchived(_ archived: Bool, _ thread: HubThread) async throws
     func delete(_ bot: LinkBot) async throws
     func deleteGroup(_ group: LinkGroup) async throws
 }

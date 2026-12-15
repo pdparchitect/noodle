@@ -46,7 +46,8 @@ import NoodleRuntime
 
     private func load() {
         do {
-            let store = try Store(repository: runtime?.repository ?? WorkspaceRepository(rootURL: folder))
+            let store = try Store(repository: runtime?.repository ?? WorkspaceRepository(rootURL: folder),
+                                  pinnedIDs: runtime?.pinnedConversations)
             self.store = store
             working = runtime?.working ?? []
             if let runtime {
@@ -87,14 +88,17 @@ import NoodleRuntime
     var sections: [ChatSection] {
         guard let store else { return [] }
         return [("Pinned", store.pinned), ("Bots", store.bots), ("Groups", store.groups)].filter { !$0.1.isEmpty }.map { title, list in
-            ChatSection(title: title, rows: list.map { conversation in
-                let title = conversation.title(among: store.agents)
-                return ChatRow(id: conversation.id.uuidString, title: title, lastActivity: store.lastMessageDate(of: conversation),
-                               picture: store.picture(of: conversation), isUnread: unreadIDs.contains(conversation.id),
-                               isWorking: working.contains(conversation.id), isPinned: store.pinned.contains { $0.id == conversation.id }, isArchived: false, isOwned: true,
-                               tip: [store.about(conversation), store.statusLine(of: conversation)?.line].compactMap { $0 }.joined(separator: "\n"))
-            })
+            ChatSection(title: title, rows: list.map { row($0, in: store) })
         }
+    }
+
+    private func row(_ conversation: BotConversation, in store: Store) -> ChatRow {
+        let isArchived = store.archived.contains { $0.id == conversation.id }
+        return ChatRow(id: conversation.id.uuidString, title: conversation.title(among: store.agents),
+                       lastActivity: store.lastMessageDate(of: conversation), picture: store.picture(of: conversation),
+                       isUnread: !isArchived && unreadIDs.contains(conversation.id), isWorking: working.contains(conversation.id),
+                       isPinned: store.pinned.contains { $0.id == conversation.id }, isArchived: isArchived, isOwned: true,
+                       tip: [store.about(conversation), store.statusLine(of: conversation)?.line].compactMap { $0 }.joined(separator: "\n"))
     }
 
     var emptyState: (title: String, detail: String) {
@@ -162,13 +166,30 @@ import NoodleRuntime
 
     var reactions: [String] { runtime == nil ? [] : HubChats.reactions }
 
-    // What a store read directly does not do: nothing goes undelivered, and the store is not reorganized.
+    // What a store read directly does not do: nothing goes undelivered.
     func tryAgain(_ message: UUID, in id: String) async {}
     func discard(_ message: UUID, in id: String) {}
-    var archived: [ChatRow] { [] }
-    var canOrganize: Bool { false }
-    func setPinned(_ pinned: Bool, _ id: String) async throws {}
-    func setArchived(_ archived: Bool, _ id: String) async throws {}
+
+    var archived: [ChatRow] {
+        guard let store else { return [] }
+        return store.archived.map { row($0, in: store) }
+            .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+    }
+
+    /// Bots run here are pinned and archived here; a store read directly is not reorganized.
+    var canOrganize: Bool { runtime != nil }
+
+    func setPinned(_ pinned: Bool, _ id: String) async throws {
+        guard let runtime, let conversation = UUID(uuidString: id) else { return }
+        try runtime.setPinned(pinned, conversation: conversation)
+        refresh()
+    }
+
+    func setArchived(_ archived: Bool, _ id: String) async throws {
+        guard let runtime, let conversation = UUID(uuidString: id) else { return }
+        try runtime.setArchived(archived, conversation: conversation)
+        refresh()
+    }
     var unreadCount: Int { unreadIDs.count }
     var onReply: ((Reply) -> Void)?
     func mentionNames(in id: String) -> (preferred: [String], others: [String]) { ([], []) }
@@ -206,22 +227,27 @@ struct Store {
     let agents: [AgentRecord]
     /// The sidebar's sections, ordered as the Mac app orders them by default.
     let pinned: [BotConversation], bots: [BotConversation], groups: [BotConversation]
+    /// Archived bots' conversations and archived groups, listed apart.
+    let archived: [BotConversation]
     let unread: Set<UUID>
     private let messagesByConversation: [UUID: [ChatMessage]]
     private let attachmentsByID: [UUID: ConversationAttachment]
 
-    init(repository: WorkspaceRepository) throws {
+    /// `pinnedIDs`, in order, when pins are kept elsewhere than in the store, as the runtime here keeps them.
+    init(repository: WorkspaceRepository, pinnedIDs: [UUID]? = nil) throws {
         self.repository = repository
         let agents = try repository.loadAgents()
         self.agents = agents
         let unread = try repository.loadUnreadConversationIDs()
         self.unread = unread
-        let shown = try repository.loadConversations().filter { $0.isShownHere && !$0.isArchived(among: agents) }
-        let messages = Dictionary(uniqueKeysWithValues: shown.map { ($0.id, (try? repository.loadMessages(conversationID: $0.id)) ?? []) })
+        let all = try repository.loadConversations().filter(\.isShownHere)
+        let shown = all.filter { !$0.isArchived(among: agents) }
+        archived = all.filter { $0.isArchived(among: agents) }
+        let messages = Dictionary(uniqueKeysWithValues: all.map { ($0.id, (try? repository.loadMessages(conversationID: $0.id)) ?? []) })
         messagesByConversation = messages
-        attachmentsByID = Dictionary(shown.flatMap { (try? repository.loadAttachments(conversationID: $0.id)) ?? [] }.map { ($0.id, $0) },
+        attachmentsByID = Dictionary(all.flatMap { (try? repository.loadAttachments(conversationID: $0.id)) ?? [] }.map { ($0.id, $0) },
                                      uniquingKeysWith: { first, _ in first })
-        let sections = ConversationOrder.standard.sections(shown, pinned: try repository.loadPinnedConversationIDs(),
+        let sections = ConversationOrder.standard.sections(shown, pinned: try pinnedIDs ?? repository.loadPinnedConversationIDs(),
                                                            lastActivity: { $0.lastMessageDate(in: messages[$0.id] ?? []) },
                                                            isUnread: { unread.contains($0.id) })
         pinned = sections.pinned
@@ -232,7 +258,7 @@ struct Store {
     var conversations: [BotConversation] { pinned + bots + groups }
 
     func conversation(withID id: UUID) -> BotConversation? {
-        conversations.first { $0.id == id }
+        conversations.first { $0.id == id } ?? archived.first { $0.id == id }
     }
 
     func agent(_ id: UUID) -> AgentRecord? { agents.first { $0.id == id } }

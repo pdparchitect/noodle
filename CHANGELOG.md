@@ -13,10 +13,13 @@ All notable changes to Noodle are documented here, following
 ### Added
 
 - Noodle for Windows can add tools and sign in to them for the bots on this PC, from **More → Tools**, and a bot's profile card chooses which of them it uses.
+- On Windows, the bots and groups on this PC can be pinned and archived from the sidebar, as on the Mac, and an archived one's profile card offers only **Unarchive** and **Delete**.
+- On Windows, **More → Export…** and **Import…**, and **Export…** on a profile card, move bots and groups between this PC and another machine as a `.noodleexport`, as the Mac's File menu does. What is exported is archived here.
 
 ### Changed
 
 - On Windows, a bot waiting for a harness sign-in says so in its conversation, with **Sign in…** and **Retry**, where before its messages stayed at Sent with no reply. A dialog that opens while another is showing now waits its turn instead of being lost.
+- On Windows, Signing In to a tool now stays open until the sign-in has finished and been checked, then says if it failed, and closes by itself for a tool that turns out to need no sign-in instead of waiting for the browser.
 
 ### Fixed
 

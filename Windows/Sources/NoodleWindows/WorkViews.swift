@@ -3,6 +3,7 @@ import HubClient
 import HubLink
 import NoodleWallpaperCore
 import WindowsFoundation
+import WinSDK
 import WinUI
 
 /// What bots work with, each in a dialog over the window: a call held for approval, a task and the Tasks list, the
@@ -339,8 +340,9 @@ import WinUI
         }
     }
 
-    /// Signs a connection in through the person's browser, which comes back to this PC's loopback when done. Cancel
-    /// stops waiting for it.
+    /// Signs a connection in through the person's browser, which comes back to this PC's loopback when done. The
+    /// dialog stays until the sign-in itself has ended, its token exchanged and the service checked, which for one that
+    /// needs no browser happens without the browser coming back. Cancel stops waiting for it.
     private func signIn(_ connection: LinkConnection, on chats: any ToolActions) async {
         let redirect: LoopbackRedirect
         do { redirect = try LoopbackRedirect() } catch { return await Dialog.tell("Not signed in", error.localizedDescription, over: root) }
@@ -348,26 +350,47 @@ import WinUI
 
               <TextBlock Text="Finish signing in in your browser." TextWrapping="Wrap"/>
         """)
-        var finished = false
+        let outcome = SignInOutcome()
         let finishing = Task { @MainActor () -> Swift.Error? in
-            defer {
-                finished = true
-                try? waiting.hide()
-            }
             do {
                 try await chats.startSignIn(connection.id, redirect: redirect.url)
-                let callback = try await redirect.wait()
-                try await chats.finishSignIn(connection.id, callback: callback)
-                try? await chats.loadConnections()
-                return nil
             } catch {
+                outcome.end(error)
+                try? waiting.hide()
                 return error
             }
+            // The browser coming back hands the sign-in on; only its failing ends the wait early.
+            Task { @MainActor in
+                do {
+                    let callback = try await redirect.wait()
+                    try await chats.finishSignIn(connection.id, callback: callback)
+                } catch {
+                    outcome.end(error)
+                }
+            }
+            Task { @MainActor in
+                await chats.signInEnded(connection.id)
+                try? await chats.loadConnections()
+                let problem = chats.connections.first { $0.id == connection.id }?.problem
+                outcome.end(problem.map { LinkError($0) })
+            }
+            let error = await outcome.value
+            try? waiting.hide()
+            return error
         }
         _ = await Dialog.show(waiting)
-        let cancelled = !finished
-        if cancelled { redirect.cancel() }
-        if let error = await finishing.value, !cancelled { await Dialog.tell("Not signed in", error.localizedDescription, over: root) }
+        guard outcome.isEnded else {
+            // Cancelled: stop listening for the browser. The sign-in may still end by itself, and the Tools list shows how.
+            redirect.cancel()
+            outcome.end(nil)
+            return
+        }
+        if let error = await finishing.value {
+            redirect.cancel()
+            await Dialog.tell("Not signed in", error.localizedDescription, over: root)
+        }
+        // Otherwise the browser's return address is left to finish, or to close itself when it times out: a Hub can end
+        // the wait before the browser is back.
     }
 
     // MARK: A bot's tools and sharing
@@ -426,6 +449,101 @@ import WinUI
             body.children.insertAt(UInt32(index), box)
         }
         _ = await Dialog.show(dialog)
+    }
+
+    // MARK: Export and import
+
+    /// Packs this PC's bots and groups to move to another machine into one export, in a folder the person chooses, as
+    /// the Mac's Export window does; `chosen` starts ticked. What was packed is archived here.
+    func showExport(on runtime: LocalRuntime, choosing chosen: Set<Foundation.UUID> = [],
+                    pickFolder: @escaping () async -> URL?) async {
+        let bots = runtime.exportableBots, groups = runtime.exportableGroups
+        guard !bots.isEmpty else {
+            return await Dialog.tell("Nothing to export", "Only your own bots that are not archived can be exported.", over: root)
+        }
+        let dialog = dialog("Export", primary: "Export…", close: "Cancel", content: "")
+        let body: StackPanel = Xaml.find(dialog, "Body")
+        var index: UInt32 = 0
+        func add(_ element: UIElement) {
+            body.children.insertAt(index, element)
+            index += 1
+        }
+        var chosenBots = Set(bots.map(\.id)).intersection(chosen.union(groups.filter { chosen.contains($0.id) }.flatMap(\.draft.botIDs)))
+        var chosenGroups = Set(groups.map(\.id)).intersection(chosen)
+        var botBoxes: [Foundation.UUID: CheckBox] = [:], groupBoxes: [Foundation.UUID: CheckBox] = [:]
+        func update() { dialog.isPrimaryButtonEnabled = !chosenBots.isEmpty }
+        // A group takes its bots along; a bot left out takes out the groups it is in.
+        func box(_ name: String, on: Bool, _ set: @escaping (Bool) -> Void) -> CheckBox {
+            let box = CheckBox()
+            box.content = name
+            box.isChecked = on
+            box.checked.addHandler { _, _ in MainActor.assumeIsolated { set(true) } }
+            box.unchecked.addHandler { _, _ in MainActor.assumeIsolated { set(false) } }
+            return box
+        }
+        if !groups.isEmpty {
+            add(text("Groups", style: "BodyStrongTextBlockStyle"))
+            for group in groups {
+                let made = box(group.draft.name, on: chosenGroups.contains(group.id)) { on in
+                    if on {
+                        chosenGroups.insert(group.id)
+                        for id in group.draft.botIDs { botBoxes[id]?.isChecked = true }
+                    } else {
+                        chosenGroups.remove(group.id)
+                    }
+                    update()
+                }
+                groupBoxes[group.id] = made
+                add(made)
+            }
+        }
+        add(text("Bots", style: "BodyStrongTextBlockStyle"))
+        for bot in bots {
+            let made = box(bot.draft.name, on: chosenBots.contains(bot.id)) { on in
+                if on {
+                    chosenBots.insert(bot.id)
+                } else {
+                    chosenBots.remove(bot.id)
+                    for group in groups where group.draft.botIDs.contains(bot.id) { groupBoxes[group.id]?.isChecked = false }
+                }
+                update()
+            }
+            botBoxes[bot.id] = made
+            add(made)
+        }
+        add(text("What you export is archived here. Import the export on the other machine.", secondary: true))
+        update()
+        guard await Dialog.show(dialog) == .primary, let folder = await pickFolder() else { return }
+        let packed = [count(chosenBots.count, "bot"), count(chosenGroups.count, "group")].filter { !$0.isEmpty }.joined(separator: " and ")
+        let bundle: URL
+        do {
+            bundle = try runtime.export(bots: bots.map(\.id).filter(chosenBots.contains), groups: groups.map(\.id).filter(chosenGroups.contains),
+                                        into: folder)
+        } catch {
+            return await Dialog.tell("Not exported", error.localizedDescription, over: root)
+        }
+        let done = self.dialog("Exported", primary: "Show in File Explorer", close: "Done", content: "")
+        (Xaml.find(done, "Body") as StackPanel).children.insertAt(0, text(
+            "Exported \(packed) to \(bundle.lastPathComponent) in \(folder.lastPathComponent)."))
+        if await Dialog.show(done) == .primary {
+            let path = bundle.withUnsafeFileSystemRepresentation { $0.map { String(cString: $0) } } ?? bundle.path
+            _ = ShellExecuteW(nil, "open".wide, "explorer.exe".wide, "/select,\"\(path)\"".wide, nil, SW_SHOWNORMAL)
+        }
+    }
+
+    private func count(_ number: Int, _ noun: String) -> String {
+        number == 0 ? "" : number == 1 ? "1 \(noun)" : "\(number) \(noun)s"
+    }
+
+    /// Takes bots and groups exported on another machine here, from the export folder the person chooses.
+    func importExport(on runtime: LocalRuntime, pickFolder: @escaping () async -> URL?) async {
+        guard let bundle = await pickFolder() else { return }
+        do {
+            let contents = try runtime.importExport(from: bundle)
+            await Dialog.tell("Imported", "Imported \(contents.summary).", over: root)
+        } catch {
+            await Dialog.tell("Not imported", error.localizedDescription, over: root)
+        }
     }
 
     // MARK: Away
@@ -511,5 +629,27 @@ import WinUI
                 fail(dialog, error)
             }
         }
+    }
+}
+
+/// How a sign-in the dialog waits on ended: the first of its endings to arrive.
+@MainActor private final class SignInOutcome {
+    private(set) var isEnded = false
+    private var error: Swift.Error?
+    private var waiters: [CheckedContinuation<Swift.Error?, Never>] = []
+
+    var value: Swift.Error? {
+        get async {
+            if isEnded { return error }
+            return await withCheckedContinuation { waiters.append($0) }
+        }
+    }
+
+    func end(_ error: Swift.Error?) {
+        guard !isEnded else { return }
+        isEnded = true
+        self.error = error
+        for waiter in waiters { waiter.resume(returning: error) }
+        waiters = []
     }
 }

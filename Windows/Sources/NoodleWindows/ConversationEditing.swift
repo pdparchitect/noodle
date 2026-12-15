@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import HubClient
 import HubLink
 import NoodleCore
@@ -46,8 +47,24 @@ extension HubChats: ConversationEditing {}
     /// Opens the service's sign-in page in the browser, which comes back to `redirect`.
     func startSignIn(_ connectionID: UUID, redirect: URL) async throws
     func finishSignIn(_ connectionID: UUID, callback: URL) async throws
+    /// Returns once the sign-in `startSignIn` began has ended, whether it worked or not; the connection's `problem` then
+    /// says why one failed.
+    func signInEnded(_ connectionID: UUID) async
     func tools(_ kind: HubChats.Tool, for bot: LinkBot) -> [(id: UUID, name: String, detail: String?, assigned: Bool)]
     func setAssigned(_ assigned: Bool, _ kind: HubChats.Tool, _ id: UUID, for bot: LinkBot) async throws
 }
 
-extension HubChats: ToolActions {}
+extension HubChats: ToolActions {
+    /// A Hub says a sign-in ended by sending the connections again, so this waits for a list in which the connection is
+    /// signed in or says why not. Problems are cleared as a sign-in starts; one signed in before can end this early.
+    func signInEnded(_ connectionID: UUID) async {
+        while connections.contains(where: { $0.id == connectionID }) {
+            await withCheckedContinuation { (changed: CheckedContinuation<Void, Never>) in
+                withObservationTracking { _ = connections } onChange: { changed.resume() }
+            }
+            // The change is announced before it is made, which happens on this actor before this resumes.
+            guard let connection = connections.first(where: { $0.id == connectionID }) else { return }
+            if connection.signedIn || connection.problem != nil { return }
+        }
+    }
+}

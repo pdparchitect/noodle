@@ -25,6 +25,10 @@ import WinSDK
     let toolCredentialProblem: String?
     let owner: HubUser
     private let coordinator: AgentRuntimeCoordinator
+    /// Sign-ins this PC started, until the shared flow for each ends, worked or not.
+    private var signInWaits: [Foundation.UUID: SignInWait] = [:]
+    /// Connections whose sign-in flow just returned, which `onSignInEnded`, coming right after, ends the waits of.
+    private var signInsEnding: Set<Foundation.UUID> = []
     private let installations: [HarnessProvider: String]
 
     init(root: URL, messenger: URL) throws {
@@ -83,6 +87,30 @@ import WinSDK
                        notifications: root.appendingPathComponent("notifications.json"))
         self.repository = repository
         self.owner = owner
+        // The shared sign-in says which person's sign-in ended, not which connection's: the flow says that, just before.
+        let flow = connections.signInFlow
+        connections.signInFlow = { [weak self] record, redirect, browser in
+            do {
+                let signed = try await flow(record, redirect, browser)
+                await self?.signInEnding(record.id)
+                return signed
+            } catch {
+                await self?.signInEnding(record.id)
+                throw error
+            }
+        }
+        let ended = connections.onSignInEnded
+        connections.onSignInEnded = { [weak self] user in
+            ended?(user)
+            MainActor.assumeIsolated { self?.endSignIns() }
+        }
+    }
+
+    private func signInEnding(_ id: Foundation.UUID) { signInsEnding.insert(id) }
+
+    private func endSignIns() {
+        for id in signInsEnding { signInWaits.removeValue(forKey: id)?.end() }
+        signInsEnding = []
     }
 
     /// Claude Code and Codex, each where its own installer puts it or on the PATH.
@@ -231,6 +259,47 @@ extension LocalRuntime: ConversationEditing {
     }
 }
 
+// MARK: Pinning, archiving, export and import
+
+extension LocalRuntime {
+    /// The conversations pinned here, in the order they were pinned.
+    var pinnedConversations: [Foundation.UUID] {
+        let pins = bots.compactMap { bot in bot.pinnedAt.map { (bot.conversationID, $0) } }
+            + groups.compactMap { group in group.pinnedAt.map { (group.id, $0) } }
+        return pins.sorted { $0.1 < $1.1 }.map(\.0)
+    }
+
+    func setPinned(_ pinned: Bool, conversation: Foundation.UUID) throws {
+        try hub.setPinned(pinned, conversation: conversation, for: owner)
+    }
+
+    /// Archives or brings back the bot of a conversation, or the group it is. An archived bot stops until it is back.
+    func setArchived(_ archived: Bool, conversation: Foundation.UUID) throws {
+        let id = bots.first { $0.conversationID == conversation }?.id ?? conversation
+        try hub.setArchived(archived, id: id, for: owner)
+    }
+
+    /// The bots that can move to another machine: this PC's own, not archived.
+    var exportableBots: [LinkBot] { bots.filter { $0.owner == nil && $0.archivedAt == nil } }
+
+    /// The groups that can move with them: every bot in each can.
+    var exportableGroups: [LinkGroup] {
+        let ids = Set((try? hub.exportableGroups(of: owner.id))?.map(\.id) ?? [])
+        return groups.filter { ids.contains($0.id) }
+    }
+
+    /// Packs these bots and groups, with every bot in those groups, into one export in `folder` to move to another
+    /// machine, and archives them here, as the Mac does, so none runs in two places. Answers where the export went.
+    func export(bots: [Foundation.UUID], groups: [Foundation.UUID], into folder: URL) throws -> URL {
+        try hub.moveOut(bots: bots, groups: groups, into: folder)
+    }
+
+    /// Takes bots and groups exported on another machine here, each under its own ID, and starts the bots.
+    func importExport(from bundle: URL) throws -> NoodleExport.Contents {
+        try hub.adminImport(bundle, for: owner).contents
+    }
+}
+
 extension LocalRuntime: ProfileActions {
     var keptOn: String { "this PC" }
     var suspendsBots: Bool { true }
@@ -258,6 +327,7 @@ extension LocalRuntime: ProfileActions {
 
     func startNewSession(_ bot: LinkBot) async throws { try hub.startNewSession(bot.id, for: owner) }
     func organize(_ bot: LinkBot) async throws { try hub.organize(bot.id, for: owner) }
+    func setArchived(_ archived: Bool, _ thread: HubThread) async throws { try hub.setArchived(archived, id: thread.id, for: owner) }
     func delete(_ bot: LinkBot) async throws { try await hub.delete(bot.id, for: owner) }
     func deleteGroup(_ group: LinkGroup) async throws { try hub.deleteGroup(group.id, for: owner) }
 }
@@ -282,6 +352,13 @@ extension LocalRuntime: ToolActions {
             Browser.open(page)
             return true
         }
+        signInWaits[connectionID] = SignInWait()
+    }
+
+    /// Returns once this PC's sign-in of the connection has ended: its token exchanged and the service checked, or
+    /// failed, as the connection's `problem` then says. One that needs no browser ends without coming back to it.
+    func signInEnded(_ connectionID: Foundation.UUID) async {
+        await signInWaits[connectionID]?.wait()
     }
 
     func finishSignIn(_ connectionID: Foundation.UUID, callback: URL) async throws {
@@ -299,5 +376,22 @@ extension LocalRuntime: ToolActions {
         var ids = Set(tools(.connection, for: bot).filter(\.assigned).map(\.id))
         if assigned { ids.insert(id) } else { ids.remove(id) }
         try toolConnections.assign(ids, to: bot.id, for: owner)
+    }
+}
+
+/// One sign-in being waited for, which ends once.
+@MainActor private final class SignInWait {
+    private var ended = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func wait() async {
+        guard !ended else { return }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+
+    func end() {
+        ended = true
+        for waiter in waiters { waiter.resume() }
+        waiters = []
     }
 }
