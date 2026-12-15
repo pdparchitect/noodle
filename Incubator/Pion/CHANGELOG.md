@@ -10,6 +10,7 @@
 - Agents can have any tool read and list everything, past its usual limits, when an answer needs the whole company. Scripts agents write get everything unless they ask for less, and each tool’s skill says how and when. A full read may take up to an hour and does not hold up other calls to the same account.
 - Kandji’s fleet-wide reads cover 30,000 records as a rule, up from 6,000.
 - **Jamf Pro Detection** looks for what should not be on your Macs: apps, background services and local accounts across the fleet, with what is odd or on one Mac only first, and Macs with their protections off. It says when Jamf Pro is not set to collect something, so an empty list is not taken for nothing there.
+- **Jamf Pro Containment** locks, restarts or shuts down a Mac, iPhone or iPad, turns Lost Mode on or off for an iPhone or iPad, and turns a Mac’s Remote Management off or on. Each waits for your approval.
 - The Kandji tools tell agents what Kandji cannot do, including how to ask you to isolate a Mac in Iru.
 - **Microsoft Sentinel** lists the open high-severity incidents its agents are woken for.
 - **Proofpoint TAP** reads any window of up to 24 hours in the last seven days, not only the last hour.

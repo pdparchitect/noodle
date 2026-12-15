@@ -5,9 +5,10 @@ import NoodleToolConnections
 /// Jamf Pro: the Macs, iPhones and iPads it manages, with their OS versions, check-ins, FileVault and data protection,
 /// security settings and owners, as evidence that endpoints are managed, encrypted and patched. Read through an API
 /// client's ID and secret, exchanged for short tokens, at Jamf Cloud or at a self-hosted server's own address and port.
-/// Two tools, each with a client of its own: Detection looks for what should not be on the Macs (JamfDetection.swift) with
-/// only Read Computers, and Audit, here, also takes Read Mobile Devices for mobile-devices. check-access tries each read
-/// once and lists any privilege the client holds beyond those, where Jamf Pro says.
+/// Three tools, each with a client of its own: Detection looks for what should not be on the Macs (JamfDetection.swift) with
+/// only Read Computers, Audit, here, also takes Read Mobile Devices for mobile-devices, and Containment sends commands
+/// (JamfContainment.swift). check-access tries each read once and lists any privilege the client holds beyond those,
+/// where Jamf Pro says.
 ///
 /// The tool's guide is Incubator/Pion/docs/tools/jamf.md. Change it with the setup steps, privileges or operations here.
 public enum Jamf {
@@ -84,6 +85,7 @@ public enum Jamf {
     /// Every operation, each naming the jobs it serves.
     static let operations: [any ServiceOperation] = [
         IssueAccessToken(), Computers(), Computer(), MobileDevices(), Apps(), Services(), LocalUsers(), CheckAccess(), DetectionCheckAccess(),
+        LockDevice(), RestartDevice(), ShutDownDevice(), EnableLostMode(), DisableLostMode(), DisableRemoteDesktop(), EnableRemoteDesktop(), ActionStatus(), ContainmentCheckAccess(),
     ]
 
     public static let auditAdapter = OperationAdapter(operations: operations, job: .audit)
@@ -259,6 +261,8 @@ extension Jamf {
             let name: String?, lastContact: String?, reportDate: String?, lastEnrolledDate: String?
             let remoteManagement: Management?
             let supervised: Bool?, userApprovedMdm: Bool?, enrolledViaAutomatedDeviceEnrollment: Bool?
+            /// What a command names the device by.
+            let managementId: String?
         }
         struct Hardware: Decodable { let serialNumber: String?, model: String? }
         struct OperatingSystem: Decodable { let name: String?, version: String?, build: String?, fileVault2Status: String? }
@@ -352,7 +356,7 @@ extension Jamf {
     struct Computer: ServiceOperation {
         struct Input: Decodable, Sendable { let serialNumber: String?, name: String? }
         static let name = "computer"
-        static let jobs: Set<ToolJob> = [.detection, .audit]
+        static let jobs: Set<ToolJob> = [.detection, .audit, .containment]
         static let summary = "One Mac by serial number or name: its owner, enrolment, last contact and inventory, macOS version, FileVault and recovery key, System Integrity Protection, Gatekeeper, firewall, the configuration profiles installed and its local accounts, administrators marked."
         static let input = JSONSchema.object([
             "serialNumber": .string("The Mac's serial number. Give this or name."),
@@ -419,7 +423,7 @@ extension Jamf {
     struct Mobile: Decodable {
         struct General: Decodable {
             let displayName: String?, osVersion: String?, lastInventoryUpdateDate: String?, lastContactDate: String?
-            let managed: Bool?, supervised: Bool?, deviceOwnershipType: String?
+            let managed: Bool?, supervised: Bool?, deviceOwnershipType: String?, managementId: String?
         }
         struct Hardware: Decodable { let serialNumber: String?, model: String? }
         struct Security: Decodable { let dataProtected: Bool?, passcodePresent: Bool?, passcodeCompliant: Bool?, jailBreakDetected: Bool? }
@@ -457,7 +461,7 @@ extension Jamf {
         struct Input: Decodable, Sendable { let show: String?, staleDays: Int?, minimumVersion: String?, limit: Int? }
         static let name = "mobile-devices"
         static let capped = true
-        static let jobs: Set<ToolJob> = [.audit]
+        static let jobs: Set<ToolJob> = [.audit, .containment]
         static let summary = "Every iPhone, iPad and other mobile device Jamf Pro manages, counted by managed state, data protection, last contact and OS version, with missing or non-compliant passcodes and jailbreaks, and those needing attention listed first, each with its serial number and owner."
         static let input = JSONSchema.object([
             "show": .string("Which devices to list: attention, those with any issue (when left out); all; or only unencrypted, stale, outdated or unmanaged ones.", oneOf: Jamf.shown),
@@ -509,8 +513,8 @@ extension Jamf {
 
     /// Reads one Mac, and one mobile device where `privileges` have it, each with only its General section, says which of
     /// `collects` the Macs inventoried last list none of, then lists the privileges the client's token holds beyond
-    /// `privileges`, where Jamf Pro says.
-    static func checkAccess(_ privileges: [String], collects: [Listed], on service: ServiceClient) async throws -> ServiceResult {
+    /// `privileges`, where Jamf Pro says. Of `commands`, the privileges of those a tool sends, it says which are held.
+    static func checkAccess(_ privileges: [String], commands: [String] = [], collects: [Listed], on service: ServiceClient) async throws -> ServiceResult {
         var check = AccessCheck(fixes)
         struct Version: Decodable { let version: String? }
         if let version = try? await service.get(["v1", "jamf-pro-version"], as: Version.self).version {
@@ -523,10 +527,16 @@ extension Jamf {
             return page.totalCount.map { "\(AccessCheck.count($0, "Mac", "Macs")) listed" } ?? "Macs can be listed"
         }) else { return try check.result() }
         if privileges.contains(readMobileDevices) {
-            await check.probe("Mobile devices (\(readMobileDevices))", forbidden: "the API client's role may not read mobile devices: add \(readMobileDevices) to it, or leave it out to go without mobile-devices.") {
+            await check.probe("Mobile devices (\(readMobileDevices))", forbidden: "the API client's role may not read mobile devices: add \(readMobileDevices) to it, or leave it out to go without iPhones and iPads.") {
                 let page = try await service.get(["v2", "mobile-devices", "detail"], query: ["page": "0", "page-size": "1"], repeated: ["section": ["GENERAL"]],
                                                  as: Page<Item>.self)
                 return page.totalCount.map { "\(AccessCheck.count($0, "mobile device", "mobile devices")) listed" } ?? "mobile devices can be listed"
+            }
+        }
+        if privileges.contains(viewCommands) {
+            await check.probe("Commands (\(viewCommands))", forbidden: "the API client's role may not send commands or see what became of them: add \(viewCommands) to it, not the one that begins with Send.") {
+                _ = try await service.get(["v2", "mdm", "commands"], query: ["page": "0", "page-size": "1", "filter": "clientManagementId==\"00000000-0000-0000-0000-000000000000\""], as: Page<Item>.self)
+                return "what became of a command can be read"
             }
         }
         if !collects.isEmpty, let macs = try? await service.get(["v4", "computers-inventory"], query: ["page": "0", "page-size": "5", "sort": "general.reportDate:desc"],
@@ -541,16 +551,20 @@ extension Jamf {
             let account: Account?
         }
         if let held = try? await service.get(["v1", "auth"], as: Authorization.self).account?.privilegesBySite, !held.isEmpty {
-            let extra = Set(held.values.joined()).subtracting(privileges).sorted()
+            let holds = Set(held.values.joined())
+            for command in commands {
+                if holds.contains(command) { check.pass(command, "held") } else { check.fail(command, "not held, so that command is refused: add it to the role, unless you never want it sent.") }
+            }
+            let extra = holds.subtracting(privileges + commands).sorted()
             if extra.isEmpty {
-                check.note("The client holds only what the tools read.")
+                check.note("The client holds only what the tools use.")
             } else {
                 // View privileges show what Jamf Pro guards, such as recovery keys; the rest but Read change something.
                 let views = extra.filter { $0.hasPrefix("View ") }, changes = extra.filter { !$0.hasPrefix("Read ") && !$0.hasPrefix("View ") }
                 check.note("The client also holds \(extra.prefix(20).joined(separator: ", "))\(extra.count > 20 ? " and \(extra.count - 20) more" : ""), which these tools never use"
                     + (views.isEmpty ? "" : "; \(views.joined(separator: ", ")) can reveal secrets or sensitive records")
                     + (changes.isEmpty ? "" : "; \(changes.joined(separator: ", ")) can change Jamf Pro or its devices")
-                    + ": give it a role with only \(privileges.joined(separator: " and ")), and rotate its secret.")
+                    + ": give it a role with only \(privileges.joined(separator: " and "))\(commands.isEmpty ? "" : " and the commands you want sent"), and rotate its secret.")
             }
         }
         return try check.result()

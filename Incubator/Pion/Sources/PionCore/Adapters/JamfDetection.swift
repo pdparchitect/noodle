@@ -33,17 +33,22 @@ extension Jamf {
         - Everything is as of each Mac's last inventory, often a day or more old, and Jamf Pro does not say when a thing \
         first appeared: to know what is new, keep what you found and compare.
         - 2,000 Macs are read unless you ask for everything. Until then what looks rare may not be.
-        - You cannot lock or isolate a Mac with this tool: ask the champion to.
+        - This tool changes nothing. Locking or shutting down a Mac is Jamf Pro Containment's, and neither isolates one from \
+        the network: ask the champion to.
         """,
         iconName: "jamf",
         configuration: .connection(.init(endpointTemplate: "{address}/api",
-                                         fields: [ToolField(key: "address", title: "Jamf Pro address", placeholder: "https://kestrel.jamfcloud.com", kind: .address)],
+                                         fields: [addressField],
                                          clientCredentials: ClientCredentialsPreset(tokenEndpointTemplate: "{address}/api/v1/oauth/token"),
                                          adapter: "jamf-detection")),
         setup: client(named: "Pion Detection", "only **\(readComputers)**") + [
             "Jamf Pro lists less than it could until it is told to. In **Settings › Computer management › [Inventory collection](\(inventoryGuide))**, choose **Edit** and have it collect local user accounts, hidden ones too, and active services, and under **Software** add search paths for apps kept outside `/Applications`. Each Mac reports them at its next inventory.",
-            "For the address, give the one you open Jamf Pro at, with `https://`, such as `https://kestrel.jamfcloud.com`; a self-hosted server's with its port and any path, such as `https://jamf.example.com:8443`. Then ask an agent to run check-access.",
+            addressStep,
         ])
+
+    /// Jamf Cloud's address or a self-hosted server's, for the tools that take either.
+    static let addressField = ToolField(key: "address", title: "Jamf Pro address", placeholder: "https://kestrel.jamfcloud.com", kind: .address)
+    static let addressStep = "For the address, give the one you open Jamf Pro at, with `https://`, such as `https://kestrel.jamfcloud.com`; a self-hosted server's with its port and any path, such as `https://jamf.example.com:8443`. Then ask an agent to run check-access."
 
     /// Jamf's own page on what its inventory collects.
     static let inventoryGuide = "https://learn.jamf.com/r/en-US/jamf-pro-documentation-current/Configuring_the_Computer_Inventory_Collection_Settings"

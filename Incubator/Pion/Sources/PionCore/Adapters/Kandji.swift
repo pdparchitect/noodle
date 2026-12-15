@@ -417,7 +417,7 @@ extension Kandji {
             let query: [String: String?], asked: String
             switch (input.serialNumber, input.name) {
             case (let serial?, nil):
-                let value = try Kandji.serial(serial)
+                let value = try DeviceCommand.serial(serial)
                 query = ["serial_number": value]; asked = "serial number \(value)"
             case (nil, let name?):
                 let value = name.trimmingCharacters(in: .whitespacesAndNewlines)

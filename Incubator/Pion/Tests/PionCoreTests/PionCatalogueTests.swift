@@ -12,7 +12,7 @@ final class PionCatalogueTests: XCTestCase {
                          "Splunk", "Elastic", "Microsoft Sentinel", "Cloudflare Detection", "Cloudflare Containment", "Cloudflare Radar", "Wiz", "AbuseIPDB", "GreyNoise", "CrowdSec CTI", "NVD", "crt.sh", "cve.now", "SecurityContext", "AWS Detection", "AWS Containment", "Microsoft Azure Detection", "Microsoft Azure Containment",
                          "Google Cloud Detection", "Google Workspace Detection", "Google Workspace Containment", "Grafana Cloud", "Self-Hosted Grafana", "Sentry", "Self-Hosted Sentry",
                          "Vercel Detection", "Vercel Containment", "Vercel", "Duo Detection", "Duo Containment", "Hunt.io Detection", "Hunt.io", "GitHub Detection", "GitHub Containment",
-                         "Jira", "Confluence", "Linear Audit", "ServiceNow", "Notion Audit", "Jamf Pro Detection", "Jamf Pro Audit", "Self-Hosted Jamf Pro Audit", "Kandji Detection", "Kandji Audit", "Kandji Containment", "Vanta", "Drata",
+                         "Jira", "Confluence", "Linear Audit", "ServiceNow", "Notion Audit", "Jamf Pro Detection", "Jamf Pro Audit", "Self-Hosted Jamf Pro Audit", "Jamf Pro Containment", "Kandji Detection", "Kandji Audit", "Kandji Containment", "Vanta", "Drata",
                          "Datadog Audit", "PagerDuty", "Opsgenie", "1Password", "GitLab", "Self-Managed GitLab", "Bitbucket", "GitGuardian", "Tracebit"] {
             XCTAssertTrue(names.contains(security), security)
         }

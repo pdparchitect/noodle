@@ -956,7 +956,7 @@ public enum PionAdapters {
                                                                   "duo": Duo.adapter, "duo-containment": Duo.containmentAdapter,
                                                                   "huntio": HuntIO.adapter,
                                                                   "jira": Jira.adapter, "confluence": Confluence.adapter, "linear": Linear.adapter, "servicenow": ServiceNow.adapter,
-                                                                  "notion": Notion.adapter, "jamf": Jamf.auditAdapter, "jamf-detection": Jamf.detectionAdapter, "kandji": Kandji.adapter, "kandji-audit": Kandji.auditAdapter, "kandji-containment": Kandji.containmentAdapter, "vanta": Vanta.adapter, "drata": Drata.adapter,
+                                                                  "notion": Notion.adapter, "jamf": Jamf.auditAdapter, "jamf-detection": Jamf.detectionAdapter, "jamf-containment": Jamf.containmentAdapter, "kandji": Kandji.adapter, "kandji-audit": Kandji.auditAdapter, "kandji-containment": Kandji.containmentAdapter, "vanta": Vanta.adapter, "drata": Drata.adapter,
                                                                   "datadog": Datadog.adapter, "pagerduty": PagerDuty.adapter, "opsgenie": Opsgenie.adapter, "onepassword": OnePassword.adapter,
                                                                   "gitlab": GitLab.adapter, "bitbucket": Bitbucket.adapter]
 }

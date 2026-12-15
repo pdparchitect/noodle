@@ -213,7 +213,7 @@ final class JamfTests: XCTestCase {
         // Only what is needed: said plainly.
         try answer(service, "/v1/auth", ["authenticationType": "CLIENT_CREDENTIALS", "account": ["privilegesBySite": ["-1": ["Read Computers", "Read Mobile Devices"]]]])
         let least = try await callTool(Jamf.auditAdapter, "check-access", "{}", on: service, in: jamf)
-        XCTAssertTrue(least.text.contains("· The client holds only what the tools read."), least.text)
+        XCTAssertTrue(least.text.contains("· The client holds only what the tools use."), least.text)
     }
 
     func testCheckAccessSaysWhatToChangeForARefusedClientOrAMissingPrivilege() async throws {
@@ -408,14 +408,224 @@ final class JamfTests: XCTestCase {
         checkRequests(service)
     }
 
+    // MARK: Containment
+
+    private func containment() throws -> (adapter: OperationAdapter, connection: ToolConnection) {
+        let preset = try XCTUnwrap(PionCatalogue.entries.first { $0.name == "Jamf Pro Containment" }, "no Jamf Pro Containment")
+        return (try XCTUnwrap(PionAdapters.all["jamf-containment"] as? OperationAdapter, "no jamf-containment adapter"),
+                try preset.makeConnection(name: preset.name, values: ["address": "https://kestrel.jamfcloud.com"]))
+    }
+
+    private func sent(_ service: FakeService) -> [URLRequest] { service.requests.filter { $0.httpMethod == "POST" } }
+
+    /// The command of each request sent, and the device it names.
+    private func commands(_ service: FakeService) throws -> [(device: [[String: String]]?, command: [String: Any]?)] {
+        try sent(service).map {
+            let body = try JSONSerialization.jsonObject(with: XCTUnwrap($0.httpBody)) as? [String: Any]
+            return (body?["clientData"] as? [[String: String]], body?["commandData"] as? [String: Any])
+        }
+    }
+
+    /// The Macs and mobile devices Jamf Pro answers with, and that it queues any command.
+    private func fleet(_ service: FakeService, macs: [[String: Any]] = [], mobiles: [[String: Any]] = []) throws {
+        try answer(service, "/v4/computers-inventory", ["totalCount": macs.count, "results": macs])
+        try answer(service, "/v2/mobile-devices/detail", ["totalCount": mobiles.count, "results": mobiles])
+        service.answers["/api/v2/mdm/commands"] = (201, try contract.openAPIResponse("POST", "/v2/mdm/commands", status: 201, [["id": "1", "href": "/api/v2/mdm/commands/1"]]))
+    }
+
+    private func target(mac id: String, name: String, serial: String, managed: Bool = true) -> [String: Any] {
+        ["id": "7", "general": ["name": name, "managementId": id, "remoteManagement": ["managed": managed]], "hardware": ["serialNumber": serial]]
+    }
+
+    private func target(mobile id: String, name: String, serial: String, supervised: Bool = true, type: String = "iOS") -> [String: Any] {
+        ["mobileDeviceId": "9", "deviceType": type, "general": ["displayName": name, "managementId": id, "managed": true, "supervised": supervised], "hardware": ["serialNumber": serial]]
+    }
+
+    private func checkCommands(_ service: FakeService, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertFalse(service.requests.isEmpty, file: file, line: line)
+        for request in service.requests { XCTAssertNoThrow(try contract.validateOpenAPIRequest(request), request.url?.absoluteString ?? "", file: file, line: line) }
+    }
+
+    func testContainmentIsAToolOfItsOwnAndEveryCommandWaitsForApproval() async throws {
+        let (adapter, connection) = try containment()
+        XCTAssertEqual(connection.endpoint.absoluteString, "https://kestrel.jamfcloud.com/api")
+        XCTAssertEqual(connection.clientCredentials?.tokenEndpoint.absoluteString, "https://kestrel.jamfcloud.com/api/v1/oauth/token")
+        let data = try await adapter.tools(for: connection)
+        let tools = try XCTUnwrap((JSONSerialization.jsonObject(with: data) as? [String: Any])?["tools"] as? [[String: Any]])
+        let reads: Set<String> = ["computer", "mobile-devices", "action-status", "check-access"]
+        let acts: Set<String> = ["lock-device", "restart-device", "shut-down-device", "enable-lost-mode", "disable-lost-mode", "disable-remote-desktop", "enable-remote-desktop"]
+        XCTAssertEqual(Set(tools.compactMap { $0["name"] as? String }), reads.union(acts).union(["temporary-credentials"]))
+        for tool in tools {
+            let name = tool["name"] as? String ?? "", hints = tool["annotations"] as? [String: Bool]
+            XCTAssertEqual(hints?["readOnlyHint"], reads.contains(name), name)
+            if acts.contains(name) { XCTAssertEqual(hints?["destructiveHint"], true, "\(name) must wait for approval") }
+        }
+        let steps = try XCTUnwrap(PionCatalogue.entries.first { $0.name == "Jamf Pro Containment" }).setup.joined(separator: "\n")
+        // The names Jamf Pro's own role page gives, each kind of device and command having one.
+        for privilege in ["Read Computers", "Read Mobile Devices", "View MDM command information in Jamf Pro API", "Send Computer Remote Lock Command", "Send Computer Restart Command",
+                          "Send Computer Shut Down Command", "Send Computer Remote Desktop Command", "Send Mobile Device Remote Lock Command", "Send Mobile Device Restart Device Command",
+                          "Send Mobile Device Shut Down Command", "Send Mobile Device Lost Mode Command"] { XCTAssertTrue(steps.contains("**\(privilege)**"), privilege) }
+        XCTAssertFalse(steps.contains("Wipe"))
+    }
+
+    /// Jamf Pro takes the PIN from whoever locks a Mac, so Pion makes one, never says it, and keeps a copy before it
+    /// locks anything, as a Mac whose PIN nobody has can only be erased.
+    func testLockingAMacMakesAPINAndNeverSaysIt() async throws {
+        let (adapter, connection) = try containment(), service = FakeService()
+        try fleet(service, macs: [target(mac: "m-7", name: "LT-0423", serial: "C02XK1ABJG5H")])
+        var pins: Set<String> = []
+        for _ in 0..<3 {
+            let result = try await callTool(adapter, "lock-device", #"{"serialNumber":"C02XK1ABJG5H","message":"Call IT","phoneNumber":"+44 20 7946 0000"}"#, on: service, in: connection)
+            XCTAssertFalse(result.isError, result.text)
+            XCTAssertTrue(result.text.contains("lock LT-0423 (C02XK1ABJG5H)"), result.text)
+            XCTAssertTrue(result.text.contains("action-status"), result.text)
+            let last = try XCTUnwrap(commands(service).last)
+            XCTAssertEqual(last.device, [["managementId": "m-7"]])
+            var command = try XCTUnwrap(last.command as? [String: String])
+            let pin = try XCTUnwrap(command.removeValue(forKey: "pin"))
+            XCTAssertEqual(command, ["commandType": "DEVICE_LOCK", "message": "Call IT", "phoneNumber": "+44 20 7946 0000"])
+            XCTAssertFalse(result.text.contains(pin), "the PIN is never said")
+            XCTAssertFalse("\(result.structured ?? [:])".contains(pin))
+            let file = try XCTUnwrap(service.privateFiles.first { String(decoding: $0.value, as: UTF8.self).contains(pin) }, "a copy of the PIN")
+            XCTAssertTrue(result.text.contains(file.key), result.text)
+            pins.insert(pin)
+        }
+        XCTAssertGreaterThan(pins.count, 1, "a PIN of its own each time")
+        XCTAssertFalse(service.requests.contains { $0.url?.path.contains("mobile-devices") == true }, "a Mac found needs no look among mobile devices")
+        checkCommands(service)
+    }
+
+    func testAnIPhoneLocksToItsOwnPasscode() async throws {
+        let (adapter, connection) = try containment(), service = FakeService()
+        try fleet(service, mobiles: [target(mobile: "p-1", name: "Front desk iPhone", serial: "F2L1")])
+        let result = try await callTool(adapter, "lock-device", #"{"serialNumber":"f2l1"}"#, on: service, in: connection)
+        XCTAssertFalse(result.isError, result.text)
+        XCTAssertEqual(try commands(service).first?.command as? [String: String], ["commandType": "DEVICE_LOCK"], "it takes no PIN")
+        XCTAssertTrue(service.privateFiles.isEmpty)
+        checkCommands(service)
+    }
+
+    func testEachCommandSendsItsOwnBodyToTheOneDevice() async throws {
+        let (adapter, connection) = try containment(), service = FakeService()
+        try fleet(service, macs: [target(mac: "m-7", name: "LT-0423", serial: "C02XK1ABJG5H")], mobiles: [target(mobile: "p-1", name: "Front desk iPhone", serial: "F2L1")])
+        let mac = #"{"serialNumber":"C02XK1ABJG5H"}"#
+        for (tool, input, device, command, undo) in [
+            ("restart-device", mac, "m-7", ["commandType": "RESTART_DEVICE"], "by itself"), ("shut-down-device", mac, "m-7", ["commandType": "SHUT_DOWN_DEVICE"], "by hand"),
+            ("disable-remote-desktop", mac, "m-7", ["commandType": "DISABLE_REMOTE_DESKTOP"], "enable-remote-desktop"),
+            ("enable-remote-desktop", mac, "m-7", ["commandType": "ENABLE_REMOTE_DESKTOP"], "disable-remote-desktop"),
+        ] {
+            let result = try await callTool(adapter, tool, input, on: service, in: connection)
+            XCTAssertFalse(result.isError, result.text)
+            XCTAssertTrue(result.text.hasPrefix("Sent: ") && result.text.contains("LT-0423 (C02XK1ABJG5H)") && result.text.contains(undo), result.text)
+            XCTAssertEqual(try commands(service).last?.device, [["managementId": device]], tool)
+            XCTAssertEqual(try commands(service).last?.command as? [String: String], command, tool)
+        }
+        try fleet(service, mobiles: [target(mobile: "p-1", name: "Front desk iPhone", serial: "F2L1")])
+        let lost = try await callTool(adapter, "enable-lost-mode", #"{"serialNumber":"F2L1","message":"Please call","phoneNumber":"+44 20 7946 0000"}"#, on: service, in: connection)
+        XCTAssertFalse(lost.isError, lost.text)
+        XCTAssertEqual(try commands(service).last?.command as? [String: String], ["commandType": "ENABLE_LOST_MODE", "lostModeMessage": "Please call", "lostModePhone": "+44 20 7946 0000"])
+        for (tool, command) in [("disable-lost-mode", "DISABLE_LOST_MODE"), ("restart-device", "RESTART_DEVICE"), ("shut-down-device", "SHUT_DOWN_DEVICE")] {
+            let result = try await callTool(adapter, tool, #"{"serialNumber":"F2L1"}"#, on: service, in: connection)
+            XCTAssertFalse(result.isError, result.text)
+            XCTAssertEqual(try commands(service).last?.device, [["managementId": "p-1"]], tool)
+            XCTAssertEqual(try commands(service).last?.command as? [String: String], ["commandType": command], tool)
+        }
+        checkCommands(service)
+    }
+
+    /// A command goes only to the one device whose whole serial number was given, and only to one that can take it.
+    func testNothingIsSentToADeviceNotNamedExactlyOrThatCannotTakeIt() async throws {
+        let (adapter, connection) = try containment(), service = FakeService()
+        func refuses(_ tool: String, _ input: String, _ why: String, line: UInt = #line) async throws {
+            let result = try await callTool(adapter, tool, input, on: service, in: connection)
+            XCTAssertTrue(result.isError && result.text.contains("Nothing was sent") && result.text.contains(why), result.text, line: line)
+        }
+        let mac = #"{"serialNumber":"C02XK1ABJG5H"}"#, phone = #"{"serialNumber":"F2L1"}"#, lost = #"{"serialNumber":"F2L1","message":"Lost"}"#
+        try fleet(service, macs: [target(mac: "m-8", name: "LT-0424", serial: "C02XK1ABJG5HX")])
+        for tool in ["lock-device", "shut-down-device", "disable-remote-desktop"] { try await refuses(tool, mac, "with the whole serial number C02XK1ABJG5H") }
+        try fleet(service, macs: [target(mac: "m-7", name: "LT-0423", serial: "C02XK1ABJG5H"), target(mac: "m-9", name: "LT-0423", serial: "C02XK1ABJG5H")])
+        try await refuses("lock-device", mac, "2 devices")
+        try fleet(service, macs: [target(mac: "m-7", name: "LT-0423", serial: "C02XK1ABJG5H", managed: false)])
+        try await refuses("lock-device", mac, "no longer manages")
+        // Lost Mode, and turning it off and on again, are only for a supervised iPhone or iPad.
+        try fleet(service, mobiles: [target(mobile: "p-1", name: "Own iPhone", serial: "F2L1", supervised: false)])
+        for (tool, input) in [("enable-lost-mode", lost), ("restart-device", phone), ("shut-down-device", phone)] { try await refuses(tool, input, "supervised") }
+        try await refuses("disable-remote-desktop", phone, "no Mac")
+        try fleet(service, mobiles: [target(mobile: "t-1", name: "Lobby Apple TV", serial: "F2L1", type: "tvOS")])
+        for (tool, input) in [("enable-lost-mode", lost), ("lock-device", phone)] { try await refuses(tool, input, "tvOS") }
+        XCTAssertTrue(sent(service).isEmpty)
+        XCTAssertTrue(service.privateFiles.isEmpty)
+        checkCommands(service)
+        let before = service.requests.count
+        for (tool, input) in [("lock-device", "{}"), ("lock-device", #"{"serialNumber":""}"#), ("lock-device", #"{"serialNumber":"C02*"}"#), ("lock-device", #"{"serialNumber":"C02","message":"a\nb"}"#),
+                              ("enable-lost-mode", phone), ("action-status", #"{"serialNumber":"C02\"||id==1"}"#)] {
+            let result = try await callTool(adapter, tool, input, on: service, in: connection)
+            XCTAssertTrue(result.isError, "\(tool) \(input)")
+        }
+        XCTAssertEqual(service.requests.count, before)
+    }
+
+    func testActionStatusSaysWhatBecameOfEachCommand() async throws {
+        let (adapter, connection) = try containment(), service = FakeService()
+        try fleet(service, macs: [target(mac: "m-7", name: "LT-0423", serial: "C02XK1ABJG5H")])
+        func command(_ type: String, _ state: String, sent: String, done: String? = nil, error: String? = nil) -> [String: Any] {
+            var command: [String: Any] = ["uuid": type, "commandType": type, "commandState": state, "dateSent": sent, "client": ["managementId": "m-7", "clientType": "COMPUTER"]]
+            command["dateCompleted"] = done
+            command["commandError"] = error.map { ["errorCode": 12021, "errorEnglishDescription": $0] }
+            return command
+        }
+        try answer(service, "/v2/mdm/commands", ["totalCount": 4, "results": [
+            command("DEVICE_LOCK", "PENDING", sent: "2026-12-15T09:00:00.133Z"), command("RESTART_DEVICE", "NOT_NOW", sent: "2026-12-15T08:30:00.133Z"),
+            command("SHUT_DOWN_DEVICE", "ERROR", sent: "2026-12-15T08:00:00.133Z", done: "2026-12-15T08:00:05.1Z", error: "Not\nallowed"),
+            command("DISABLE_REMOTE_DESKTOP", "ACKNOWLEDGED", sent: "2026-12-15T07:00:00.133Z", done: "2026-12-15T07:00:05.1Z")]])
+        let result = try await callTool(adapter, "action-status", #"{"serialNumber":"C02XK1ABJG5H"}"#, on: service, in: connection)
+        XCTAssertFalse(result.isError, result.text)
+        XCTAssertTrue(result.text.contains("\n- DEVICE_LOCK: waiting for the device, sent 2026-12-15 09:00:00\n- RESTART_DEVICE: put off by the device"), result.text)
+        XCTAssertTrue(result.text.contains("\n- SHUT_DOWN_DEVICE: failed (Not allowed), sent 2026-12-15 08:00:00, answered 2026-12-15 08:00:05"), result.text)
+        XCTAssertTrue(result.text.contains("\n- DISABLE_REMOTE_DESKTOP: done, sent 2026-12-15 07:00:00"), result.text)
+        XCTAssertEqual(queryItems(service.requests.last)["filter"], #"clientManagementId=="m-7""#)
+        XCTAssertEqual(queryItems(service.requests.last)["sort"], "dateSent:desc")
+        checkRequests(service)
+    }
+
+    /// The commands are never tried: what the client may send is read from what its token carries.
+    func testContainmentsCheckAccessSendsNoCommandAndNamesThoseItMayNotSend() async throws {
+        let (adapter, connection) = try containment(), service = FakeService()
+        try fleet(service)
+        try answer(service, "/v2/mdm/commands", ["totalCount": 0, "results": [[String: Any]]()])
+        let reads = ["Read Computers", "Read Mobile Devices", "View MDM command information in Jamf Pro API"]
+        try answer(service, "/v1/auth", ["account": ["privilegesBySite": ["-1": reads + ["Send Computer Remote Lock Command", "Send Computer Remote Wipe Command"]]]])
+        let result = try await callTool(adapter, "check-access", "{}", on: service, in: connection)
+        XCTAssertTrue(result.text.contains("✓ Commands (View MDM command information in Jamf Pro API)"), result.text)
+        XCTAssertTrue(result.text.contains("✓ Send Computer Remote Lock Command"), result.text)
+        XCTAssertTrue(result.text.contains("✗ Send Mobile Device Lost Mode Command"), result.text)
+        XCTAssertTrue(result.text.contains("also holds Send Computer Remote Wipe Command, which these tools never use"), result.text)
+        XCTAssertTrue(sent(service).isEmpty)
+        checkRequests(service)
+
+        service.answers["/api/v2/mdm/commands"] = (403, #"{"httpStatus":403,"errors":[]}"#)
+        let missing = try await callTool(adapter, "check-access", "{}", on: service, in: connection)
+        XCTAssertTrue(missing.text.contains("add View MDM command information in Jamf Pro API"), missing.text)
+    }
+
     func testTheContractRefusesWhatJamfProDoesNotDocument() throws {
         func request(_ path: String) -> URLRequest { URLRequest(url: URL(string: "https://kestrel.jamfcloud.com/api" + path)!) }
         XCTAssertNoThrow(try contract.validateOpenAPIRequest(request("/v4/computers-inventory?page=0&page-size=100&section=GENERAL&section=SECURITY")))
         XCTAssertThrowsError(try contract.validateOpenAPIRequest(request("/v4/computers-inventory?pageSize=100")), "Jamf Pro calls it page-size")
         XCTAssertThrowsError(try contract.validateOpenAPIRequest(request("/v4/computers-inventory?section=FILEVAULT")), "No such section")
         XCTAssertThrowsError(try contract.validateOpenAPIRequest(request("/v1/computers-inventory")), "Not the version Pion documents")
-        XCTAssertThrowsError(try contract.validateOpenAPIRequest(request("/v2/mobile-devices/detail?filter=managed==true")), "Pion sends no filter there")
+        XCTAssertThrowsError(try contract.validateOpenAPIRequest(request("/v2/mobile-devices/detail?search=F2L1")), "No such parameter")
         XCTAssertNoThrow(try contract.validateOpenAPIRequest(request("/v2/mobile-devices/detail?sort=mobileDeviceId:asc")))
+        func command(_ data: [String: Any]) throws -> URLRequest {
+            var command = request("/v2/mdm/commands")
+            command.httpMethod = "POST"
+            command.httpBody = try JSONSerialization.data(withJSONObject: ["clientData": [["managementId": "m-1"]], "commandData": data])
+            return command
+        }
+        XCTAssertNoThrow(try contract.validateOpenAPIRequest(command(["commandType": "DEVICE_LOCK", "pin": "012345"])))
+        XCTAssertThrowsError(try contract.validateOpenAPIRequest(command(["commandType": "DEVICE_LOCK", "pin": "1234"])), "A PIN is six digits")
+        XCTAssertThrowsError(try contract.validateOpenAPIRequest(command(["commandType": "SHUT_DOWN_DEVICE", "message": "x"])), "It takes no message")
+        XCTAssertThrowsError(try contract.validateOpenAPIRequest(command(["commandType": "ERASE_DEVICE"])), "Pion never erases")
         XCTAssertThrowsError(try contract.validateOpenAPIRequest(request("/v4/computers-inventory?sort=mobileDeviceId:asc")), "Macs sort by id")
         XCTAssertThrowsError(try contract.validateOpenAPIRequest(request("/v4/computers-inventory?sort=id:up")), "Only asc or desc")
         // An answer naming a field the reference does not, such as v1's lastContactTime, or a value outside its enum, is refused.

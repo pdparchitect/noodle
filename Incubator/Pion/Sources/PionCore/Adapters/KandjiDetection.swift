@@ -102,14 +102,6 @@ extension Kandji {
         return (records, false)
     }
 
-    static func serial(_ value: String) throws -> String {
-        let value = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard (1...40).contains(value.count), value.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }) else {
-            throw ServiceError.input("Give the serial number as letters and digits.")
-        }
-        return value
-    }
-
     /// A time as Prism's filters take it, with a fraction of a second.
     static func prismTime(_ date: Date) -> String { ISO8601DateFormatter().string(from: date).replacingOccurrences(of: "Z", with: ".000Z") }
 
@@ -117,7 +109,7 @@ extension Kandji {
     static func filter(_ input: FleetInventory.Input, name field: String, time: String) throws -> [String: Any] {
         _ = try input.listed
         var filter: [String: Any] = [:]
-        if let serialNumber = input.serialNumber { filter["serial_number"] = ["in": [try serial(serialNumber).uppercased()]] }
+        if let serialNumber = input.serialNumber { filter["serial_number"] = ["in": [try DeviceCommand.serial(serialNumber).uppercased()]] }
         if let name = try input.asked { filter[field] = ["like": [name]] }
         if let days = input.days {
             guard (1...365).contains(days) else { throw ServiceError.input("Give days between 1 and 365.") }
@@ -301,9 +293,6 @@ extension Kandji {
     }
     static let edr = "Endpoint Detection and Response", vulnerabilityManagement = "Vulnerability Management"
 
-    /// A detection's time as listed: the day and the time to the second.
-    static func moment(_ text: String?) -> String { text.map { String($0.prefix(19)).replacingOccurrences(of: "T", with: " ") } ?? "?" }
-
     struct DetectionInput: Decodable, Sendable {
         let days: Int?, term: String?, limit: Int?
 
@@ -367,7 +356,7 @@ extension Kandji {
             text += threats.count < total ? " of the newest \(threats.count), listed here; give everything for the rest." : "."
             for threat in threats {
                 let verdict = [threat.threat_name, threat.classification?.lowercased(), threat.status?.lowercased().replacingOccurrences(of: "_", with: " ")]
-                text += "\n- \(Kandji.moment(threat.detection_date)) \(FleetInventory.line(threat.device_name ?? "?")) (\(threat.device_serial_number ?? "?")): "
+                text += "\n- \(DeviceCommand.moment(threat.detection_date)) \(FleetInventory.line(threat.device_name ?? "?")) (\(threat.device_serial_number ?? "?")): "
                     + (verdict.compactMap { $0.map { FleetInventory.line($0) } } + [threat.found]).joined(separator: ", ")
             }
             return try ServiceResult(text: text, structured: Detections(days: days, total: total, detections: threats))
@@ -414,7 +403,7 @@ extension Kandji {
             var text = "\(AccessCheck.count(total, "behavioral detection", "behavioral detections")) in the last \(AccessCheck.count(days, "day", "days")): \(first?.malicious_count ?? 0) malicious, \(first?.suspicious_count ?? 0) suspicious; \(loose) not blocked"
             text += found.count < total ? " of the newest \(found.count), listed here; give everything for the rest." : "."
             for detection in found {
-                text += "\n- \(Kandji.moment(detection.detection_date)) \(FleetInventory.line(detection.device_info?.name ?? "?")) (\(detection.device_info?.serial_number ?? "?")): "
+                text += "\n- \(DeviceCommand.moment(detection.detection_date)) \(FleetInventory.line(detection.device_info?.name ?? "?")) (\(detection.device_info?.serial_number ?? "?")): "
                     + "\(detection.classification ?? "?"), \(detection.threat_status ?? "?"), \(detection.rule); \(detection.processes)"
             }
             return try ServiceResult(text: text, structured: Detections(days: days, total: total, detections: found))
