@@ -89,7 +89,7 @@ import WinSDK
         var rescan: @MainActor () -> Void = {}
         harnessSetup = HarnessSetupController(
             providers: Dictionary(uniqueKeysWithValues: Self.offeredHarnesses.map { provider in
-                (provider, LocalHarnessLogin(provider, profiles: profiles, messenger: messenger) as any HarnessSetupProviding)
+                (provider, LocalHarnessLogin(provider, profiles: profiles) as any HarnessSetupProviding)
             }),
             installer: LocalHarnessInstaller(rescan: { rescan() }),
             profiles: profiles, signOut: { login in try profiles.signOut(login, deleteSecret: { _, _ in }) })

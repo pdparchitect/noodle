@@ -59,14 +59,19 @@ import WinUI
           </Grid.ColumnDefinitions>
           <StackPanel Spacing="2" VerticalAlignment="Center">
             <TextBlock x:Name="Name" Style="{StaticResource BodyStrongTextBlockStyle}"/>
-            <StackPanel Orientation="Horizontal" Spacing="8">
+            <Grid ColumnSpacing="8">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+              </Grid.ColumnDefinitions>
               <Grid x:Name="Busy" Visibility="Collapsed"><ProgressRing IsActive="True" Width="14" Height="14"/></Grid>
-              <TextBlock x:Name="Status" TextWrapping="Wrap" Style="{StaticResource CaptionTextBlockStyle}"
+              <TextBlock x:Name="Status" Grid.Column="1" TextWrapping="Wrap" Style="{StaticResource CaptionTextBlockStyle}"
                          Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-            </StackPanel>
+            </Grid>
             <TextBlock x:Name="Code" Visibility="Collapsed" IsTextSelectionEnabled="True" FontFamily="Consolas" FontSize="16"/>
             <TextBlock x:Name="Problem" Visibility="Collapsed" TextWrapping="Wrap" IsTextSelectionEnabled="True"
                        Foreground="{ThemeResource SystemFillColorCriticalBrush}"/>
+            <StackPanel x:Name="Links" Orientation="Horizontal" Spacing="16"/>
           </StackPanel>
           <StackPanel x:Name="Actions" Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center"/>
         </Grid>
@@ -82,18 +87,28 @@ import WinUI
             text.text = problem
             text.visibility = .visible
         }
-        let actions: StackPanel = Xaml.find(card, "Actions")
+        let actions: StackPanel = Xaml.find(card, "Actions"), links: StackPanel = Xaml.find(card, "Links")
         func add(_ title: String, accent: Bool = false, _ action: @escaping @MainActor () -> Void) {
             let button = Self.button(title, accent: accent)
             button.click.addHandler { _, _ in MainActor.assumeIsolated { action() } }
             actions.children.append(button)
+        }
+        // Pages on the web, under the card's words, so its one button keeps room beside them.
+        func link(_ title: String, _ url: URL) {
+            let button = Xaml.load("""
+            <Button xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Padding="0" Background="Transparent"
+                    BorderThickness="0" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
+            """) as! Button
+            button.content = title
+            button.click.addHandler { _, _ in MainActor.assumeIsolated { Browser.open(url) } }
+            links.children.append(button)
         }
         if let challenge = setup.challenges[provider] {
             // A code to enter on the vendor's page, as Codex signs in.
             let code: TextBlock = Xaml.find(card, "Code")
             code.text = challenge.code
             code.visibility = .visible
-            add("Open Sign-In Page", accent: true) { Browser.open(challenge.url) }
+            link("Open Sign-In Page", challenge.url)
         }
         if activity != nil {
             add("Cancel") { setup.cancel(provider) }
@@ -101,7 +116,7 @@ import WinUI
             // Checking: nothing to do until it answers.
         } else if !installation.isAvailable {
             if let guide = setup.installationGuide(for: provider) {
-                add("Installation Guide") { Browser.open(guide.documentationURL) }
+                link("Installation Guide", guide.documentationURL)
             }
             if setup.canInstall(provider) { add("Install", accent: true) { [runtime] in runtime.installHarness(provider) } }
         } else if setup.authentication[provider] == .authenticated {
@@ -197,13 +212,11 @@ import WinUI
 @MainActor final class LocalHarnessLogin: HarnessSetupProviding, HarnessAccountNaming {
     private let provider: HarnessProvider
     private let profiles: HarnessProfileStore
-    private let messenger: URL
     var onAccount: (@MainActor (String) -> Void)?
 
-    init(_ provider: HarnessProvider, profiles: HarnessProfileStore, messenger: URL) {
+    init(_ provider: HarnessProvider, profiles: HarnessProfileStore) {
         self.provider = provider
         self.profiles = profiles
-        self.messenger = messenger
     }
 
     var installationGuide: HarnessInstallationGuide {
@@ -212,7 +225,8 @@ import WinUI
 
     private func login() throws -> (profile: HarnessProfile, environment: [String: String]) {
         let profile = try profiles.defaultProfile(provider)
-        return (profile, RestrictedTokenSandbox.environment(login: profile, profiles: profiles, messenger: messenger))
+        // The person's own environment, pointed at the login: the browser a sign-in opens is theirs.
+        return (profile, profiles.environment(profile, over: ProcessInfo.processInfo.environment))
     }
 
     func status(for installation: HarnessInstallation) async throws -> HarnessAuthenticationStatus {
