@@ -24,7 +24,7 @@ enum ToolOAuthConfigurations {
             "Paste its **Client ID** here and sign in with Google."
         ]
         return ToolDefinition(id: id, name: name, summary: summary, defaultInstructions: defaultInstructions, iconName: iconName,
-                              configuration: .connection(configuration), maturity: .experimental, setup: setup)
+                              configuration: .connection(configuration), setup: setup)
     }
 
     private static let googleClients = [

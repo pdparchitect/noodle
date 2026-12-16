@@ -9,7 +9,7 @@
 - Agents can report how long a tool connection took, including request counts, rate limits and retry waits where available. Google Workspace Audit and Detection also report pages, records, time and completeness for each part of an OAuth grant search.
 - Google Workspace Audit and Detection can check managed Chrome profiles, browser versions, pending updates, installed extensions and ChromeOS devices. Detection also watches for Chrome password breaches and reuse, suspicious launches, unsafe site visits and malware transfers.
 - Google Workspace Audit reads policies visible to delegated admins. Both tools check which account signed in, distinguish failed requests from an expired sign-in and show gaps in report access. Reconnect for account identification and Chrome inventory.
-- Connect **Google Drive**, **Google Docs**, **Gmail** and **Google Calendar** with your own Google Client ID. These experimental tools let agents work with files, mail and events in the account you choose.
+- Connect **Google Drive**, **Google Docs**, **Gmail** and **Google Calendar** with your own Google Client ID. These tools let agents work with files, mail and events in the account you choose.
 - **GitHub Audit** lists deployment environments, protection rules and reviewers. See Actions secret and variable names, dates and repository access across the organisation, individual repositories and environments. The inventory omits values. Existing Audit Apps need additional read permissions for these inventories.
 - **Kandji Detection** finds what should not be on your Macs: startup items, apps, system extensions, app permissions and local accounts across the fleet, with what is odd, new or on few Macs first, plus what Iru EDR and Vulnerability Management found.
 - Kandji Detection wakes its agents for malware not quarantined, malicious behavior not blocked and odd startup items no Mac had before. Malware and malicious behavior wake them within minutes, and again when they reach another Mac; startup items come once for the whole fleet, at most once an hour.
@@ -34,6 +34,7 @@
 
 ### Changed
 
+- Gmail, Google Calendar, Google Docs and Google Drive now appear in alphabetical order without the **Experimental** badge.
 - Reopening a tool page within a minute reuses its list of tools. The list stays visible during the next refresh.
 - Google Workspace Detection skips repeat authorisations when the same user grants the same app unchanged or narrower access. New sensitive grants, wider access and grants after revocation still wake agents. The full history remains available on request.
 - Click an agent in **Assigned To** or **Alerts** on a tool’s page to open its profile. Only × removes the assignment.

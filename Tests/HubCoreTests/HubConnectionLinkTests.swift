@@ -127,6 +127,7 @@ import XCTest
         XCTAssertEqual(notion.endpoint, URL(string: "https://mcp.notion.com/mcp"))
         XCTAssertNil(notion.badge)
         let gmail = try XCTUnwrap(ToolCatalog.entries.first { $0.iconName == "gmail" })
-        XCTAssertEqual(offered.first { $0.id == gmail.id }?.badge, "Experimental")
+        let offeredGmail = try XCTUnwrap(offered.first { $0.id == gmail.id })
+        XCTAssertNil(offeredGmail.badge)
     }
 }

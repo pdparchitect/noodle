@@ -52,8 +52,8 @@ The pages they use:
 To gather evidence for an audit, give the agent **Google Drive** to find and
 read files. Add **Google Docs** to work with a document by link or ID.
 **Gmail** handles messages, labels and drafts. **Google Calendar** handles
-calendars, events and invitations. Each is an experimental tool with its own
-sign-in. Connect only the ones the agent needs.
+calendars, events and invitations. Each tool has its own sign-in. Connect
+only the ones the agent needs.
 
 Use a separate Google Cloud project for these tools. **Setup Steps** shows
 which APIs and permissions each tool needs and the bundle ID for your copy of

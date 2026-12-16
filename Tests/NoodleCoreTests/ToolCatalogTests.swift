@@ -108,16 +108,16 @@ final class ToolCatalogTests: XCTestCase {
     }
 
     func testExperimentalPresetsSortLastAndAreSearchable() throws {
-        let gmail = try XCTUnwrap(ToolCatalog.matching("experimental").first)
-        XCTAssertEqual(gmail.iconName, "gmail")
-        XCTAssertEqual(gmail.maturity, .experimental)
-        XCTAssertEqual(gmail.maturity.badge, "Experimental")
-        let experimental = ToolCatalog.matching("experimental")
-        XCTAssertEqual(experimental.map(\.iconName), ["gmail", "google-calendar", "google-docs", "google-drive"])
-        XCTAssertEqual(Array(ToolCatalog.matching("").suffix(experimental.count)), experimental)
-        XCTAssertEqual(ToolCatalog.matching("Gmail MCP experimental"), [gmail])
-        XCTAssertTrue(ToolCatalog.matching("").dropLast(experimental.count).allSatisfy { $0.maturity == .stable })
-        XCTAssertNil(ToolCatalog.matching("Notion").first?.maturity.badge)
+        let stable = try XCTUnwrap(ToolCatalog.matching("Notion").first)
+        let preview = ToolDefinition(id: UUID().uuidString, name: "Alpha", summary: "", defaultInstructions: "",
+                                     iconName: "alpha", configuration: stable.configuration, maturity: .experimental)
+        let original = ToolCatalog.entries
+        defer { ToolCatalog.use(original) }
+        ToolCatalog.use([preview, stable])
+        XCTAssertEqual(preview.maturity.badge, "Experimental")
+        XCTAssertEqual(ToolCatalog.matching(""), [stable, preview])
+        XCTAssertEqual(ToolCatalog.matching("Alpha MCP experimental"), [preview])
+        XCTAssertNil(stable.maturity.badge)
     }
 
     func testGoogleOAuthConfigurationsBelongToSeparateCatalogueEntries() throws {
@@ -130,6 +130,8 @@ final class ToolCatalogTests: XCTestCase {
         var sharedClients: [MCPOAuthClientConfiguration]?
         for (id, service, scopes) in services {
             let tool = try XCTUnwrap(ToolCatalog.entries.first { $0.iconName == id })
+            XCTAssertEqual(tool.maturity, .stable, id)
+            XCTAssertNil(tool.maturity.badge, id)
             guard case .connection(let configuration) = tool.configuration else { return XCTFail("Expected MCP") }
             XCTAssertEqual(configuration.endpoint.absoluteString, "https://\(service)mcp.googleapis.com/mcp/v1")
             let oauth = try XCTUnwrap(configuration.oauth)

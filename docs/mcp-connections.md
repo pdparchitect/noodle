@@ -64,7 +64,7 @@ and account before acting. For Pipedream, choose its entry in the list and
 complete any extra account steps in your browser. Zapier is not in the list and
 cannot be added.
 
-### Google Workspace (Experimental)
+### Google Workspace
 
 Each service is a separate connection, and you can connect several accounts:
 
