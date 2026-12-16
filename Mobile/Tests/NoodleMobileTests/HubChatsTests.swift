@@ -2596,6 +2596,33 @@ private actor RecordedSubscriptions: PushSubscriptions {
         #expect(sent.attachments.first?.mediaType == "audio/x-caf")
     }
 
+    /// A recording sent from this phone shows at once, from the queue, and moves to the downloaded files
+    /// once the Hub has it. Its bubble finds it there to play it, rather than where it was when it showed.
+    @Test func aVoiceMessageSentFromThisPhoneStillPlaysOnceTheHubHasIt() async throws {
+        let hub = FakeHub()
+        let (chats, server) = try await paired(to: hub)
+        defer { server.stop() }
+        try await chats.reload()
+        let scout = try #require(chats.agents.first)
+        let audio = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).caf")
+        try Data([1, 2, 3]).write(to: audio)
+        let voice = LinkVoice(transcript: "Book a table", duration: 2, waveform: [0.2, 0.8], localeIdentifier: "en_GB")
+        let file = OutgoingFile(url: audio, filename: "Voice message.caf", mediaType: "audio/x-caf", voice: voice)
+        let id = try chats.queue("", files: [file], to: scout)
+        let attachment = try #require(chats.messages(of: scout).first { $0.id == id }?.attachments.first)
+        let recording = VoiceRecordingFile { try await chats.file(for: attachment, in: scout) }
+        await recording.load()
+        let queued = try #require(recording.url)
+
+        await chats.deliver(id)
+
+        #expect(!FileManager.default.fileExists(atPath: queued.path), "The queue's copy moved to the downloaded files")
+        let played = try await recording.current()
+        #expect(played != queued)
+        #expect(try Data(contentsOf: played) == Data([1, 2, 3]))
+        #expect(await hub.downloads == 0)
+    }
+
     @Test func typingAtOffersBotsByNameAsOnTheMac() {
         let scout = LinkBot(id: UUID(), conversationID: UUID(), draft: LinkBotDraft(name: "Scout", provider: "codex"), createdAt: Date())
         let atlas = LinkBot(id: UUID(), conversationID: UUID(), draft: LinkBotDraft(name: "Atlas", provider: "codex"), createdAt: Date())

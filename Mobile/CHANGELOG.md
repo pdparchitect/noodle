@@ -5,6 +5,7 @@
 ### Fixed
 
 - When a Hub refuses a connection, the app now waits longer between tries instead of retrying every second.
+- A voice message you record on this device still plays after it reaches the Hub. Before, playing it showed “The operation couldn’t be completed” with an error code until you opened the conversation again.
 
 ## [0.65.0] - 2026-12-14
 
