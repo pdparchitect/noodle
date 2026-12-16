@@ -368,6 +368,7 @@ public enum GoogleWorkspace {
     /// page could not be read: the pages before it are kept.
     struct EventPage {
         var events: [Event]; var more: Bool; var failure: Error? = nil
+        let pages: Int, records: Int
 
         /// What a result says when a later page could not be read, so what was read is not taken for the whole.
         var stopped: String? {
@@ -442,6 +443,7 @@ public enum GoogleWorkspace {
         if let event { query["eventName"] = event }
         if application == "gmail" { query = try gmailWindow(query) }
         var items: [Item] = [], token: String?, failure: Error?
+        var pagesRead = 0
         for page in 0..<max(pages, 1) {
             query["maxResults"] = String(min(1000, limit - items.count))
             query["pageToken"] = token
@@ -454,6 +456,7 @@ public enum GoogleWorkspace {
                 failure = error
                 break
             }
+            pagesRead += 1
             items += answer.items ?? []
             token = answer.nextPageToken.flatMap { $0.isEmpty ? nil : $0 }
             if token == nil || items.count >= limit { break }
@@ -474,7 +477,7 @@ public enum GoogleWorkspace {
             }
         }
         // A page left to read, whether for the limit, the pages running out or one that failed, means there was more.
-        return EventPage(events: events, more: token != nil, failure: failure)
+        return EventPage(events: events, more: token != nil, failure: failure, pages: pagesRead, records: items.count)
     }
 
     /// Google takes Gmail events only with both ends, at most 30 days apart: the end is now when left out.
@@ -2089,7 +2092,7 @@ extension GoogleWorkspace {
         static let name = "oauth-apps"
         static let capped = true
         static let jobs: Set<ToolJob> = [.detection, .audit]
-        static let summary = "Every app people granted access to their accounts in a window, by client ID, with its scopes and who granted or revoked it, those that read mail or files or administer first; and every app an admin gave domain-wide delegation, which acts as anyone without their consent."
+        static let summary = "OAuth grants, revocations and changes to domain-wide delegation in a time window, by client ID, scopes and user. Use reports for each filtered read’s pages, records, elapsedMs and completeness. Check incomplete for every window. Grant history alone cannot establish current access or identify token refreshes."
         static let input = JSONSchema.object([
             "since": .string("The earliest time, in ISO 8601. The last 180 days when left out, as far back as Google keeps."),
             "until": .string("The latest time, in ISO 8601."),
@@ -2103,11 +2106,20 @@ extension GoogleWorkspace {
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
             var query: [String: String?] = ["startTime": try input.since.map(ServiceInput.time) ?? ServiceInput.daysAgo(180), "maxResults": "1000"]
             if let until = input.until { query["endTime"] = try ServiceInput.time(until) }
+            struct Report: Encodable {
+                let application: String, eventName: String
+                let pages: Int, records: Int, elapsedMs: Int, complete: Bool
+            }
+            var reports: [Report] = []
             // One after another, through the paced connection, not as child tasks: see gather.
             func read(_ application: String, _ event: String) async throws -> EventPage {
-                try await GoogleWorkspace.read(.reports) {
+                let start = ContinuousClock.now
+                let page = try await GoogleWorkspace.read(.reports) {
                     try await GoogleWorkspace.events(service, application: application, event: event, query: query, limit: ReadLimit.most(20000))
                 }
+                reports.append(Report(application: application, eventName: event, pages: page.pages, records: page.records,
+                                      elapsedMs: Int((ContinuousClock.now - start) / .milliseconds(1)), complete: !page.more))
+                return page
             }
             let grantPage = try await read("token", "authorize"), revokePage = try await read("token", "revoke")
             let delegationPage = try await read("admin", "AUTHORIZE_API_CLIENT_ACCESS"), undelegationPage = try await read("admin", "REMOVE_API_CLIENT_ACCESS")
@@ -2160,8 +2172,9 @@ extension GoogleWorkspace {
                 text = "This result is incomplete: not all the \(partly.formatted(.list(type: .and))) in this window were read; narrow the window.\n" + text
             }
             if let stopped = [grantPage, revokePage, delegationPage, undelegationPage].compactMap(\.stopped).first { text += "\n" + stopped }
-            struct Kept: Encodable { let apps: [App]; let delegated: [Delegated]; let incomplete: [String] }
-            return try ServiceResult(text: text, structured: Kept(apps: apps, delegated: delegated, incomplete: partly))
+            text += "\nRead \(reports.reduce(0) { $0 + $1.pages }) pages across four filtered reports. See reports for record counts, elapsed time and coverage. This is grant history. It does not establish current access or identify token refreshes."
+            struct Kept: Encodable { let apps: [App]; let delegated: [Delegated]; let incomplete: [String]; let reports: [Report] }
+            return try ServiceResult(text: text, structured: Kept(apps: apps, delegated: delegated, incomplete: partly, reports: reports))
         }
     }
 

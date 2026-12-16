@@ -1684,6 +1684,25 @@ final class GoogleTests: XCTestCase {
 
     // MARK: Second review
 
+    func testScriptedOAuthAppsShowsTheActualFilteredReadsIncludingEmptyPages() async throws {
+        let service = FakeService()
+        let path = "/admin/reports/v1/activity/users/all/applications/"
+        let item = #"{"events":[{"name":"authorize","parameters":[{"name":"client_id","value":"example"}]}]}"#
+        service.sequences[path + "token"] = [(200, #"{"nextPageToken":"next"}"#), (200, #"{"items":[\#(item),\#(item)]}"#), (200, "{}")]
+        service.answers[path + "admin"] = (200, "{}")
+        let result = try await callTool(GoogleWorkspace.auditAdapter, "oauth-apps", "{}", on: service, in: workspace, scripted: true)
+        let reports = try XCTUnwrap(result.structured?["reports"] as? [[String: Any]])
+        XCTAssertEqual(reports.compactMap { $0["eventName"] as? String },
+                       ["authorize", "revoke", "AUTHORIZE_API_CLIENT_ACCESS", "REMOVE_API_CLIENT_ACCESS"])
+        XCTAssertEqual(reports.compactMap { $0["pages"] as? Int }, [2, 1, 1, 1])
+        XCTAssertEqual(reports.compactMap { $0["records"] as? Int }, [2, 0, 0, 0])
+        XCTAssertEqual(reports.compactMap { $0["complete"] as? Bool }, [true, true, true, true])
+        XCTAssertTrue(reports.allSatisfy { ($0["elapsedMs"] as? Int ?? -1) >= 0 })
+        XCTAssertEqual((result.structured?["apps"] as? [[String: Any]])?.count, 1)
+        XCTAssertEqual(service.requests.count, 5)
+        XCTAssertTrue(result.text.contains("5 pages"), result.text)
+    }
+
     /// oauth-apps says it is incomplete before anything else when a list was not read in full, never says a delegation
     /// was not removed when removals were read only in part, and names as revoking an app only those who revoked it
     /// after they last granted it.
@@ -1703,6 +1722,9 @@ final class GoogleTests: XCTestCase {
         XCTAssertFalse(apps.isError, apps.text)
         XCTAssertTrue(apps.text.hasPrefix("This result is incomplete: not all the revocations and delegation removals in this window were read"), apps.text)
         XCTAssertEqual(apps.structured?["incomplete"] as? [String], ["revocations", "delegation removals"])
+        let reports = try XCTUnwrap(apps.structured?["reports"] as? [[String: Any]])
+        XCTAssertEqual(reports.compactMap { $0["complete"] as? Bool }, [true, false, true, false])
+        XCTAssertEqual(reports.compactMap { $0["pages"] as? Int }, [1, 1, 1, 1])
         XCTAssertTrue(apps.text.contains("revoked by b@kestrel.example since they last granted it; revocations read only in part"), apps.text)
         XCTAssertFalse(apps.text.contains("revoked by a@kestrel.example") || apps.text.contains("b@kestrel.example, a@kestrel.example;"), apps.text)
         XCTAssertEqual((apps.structured?["apps"] as? [[String: Any]])?.first?["revokedBy"] as? [String], ["b@kestrel.example"])

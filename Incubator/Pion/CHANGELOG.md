@@ -4,6 +4,7 @@
 
 ### Added
 
+- Agents can report how long a tool connection took, including request counts, rate limits and retry waits where available. Google Workspace Audit and Detection also report pages, records, time and completeness for each part of an OAuth grant search.
 - Google Workspace Audit and Detection can check managed Chrome profiles, browser versions, pending updates, installed extensions and ChromeOS devices. Detection also watches for Chrome password breaches and reuse, suspicious launches, unsafe site visits and malware transfers.
 - Google Workspace Audit reads policies visible to delegated admins. Both tools check which account signed in, distinguish failed requests from an expired sign-in and show gaps in report access. Reconnect for account identification and Chrome inventory.
 - Connect **Google Drive**, **Google Docs**, **Gmail** and **Google Calendar** with your own Google Client ID. These experimental tools let agents work with files, mail and events in the account you choose.

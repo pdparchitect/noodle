@@ -13,9 +13,16 @@ public enum ToolUntrustedContent {
     }
 
     public static func result(_ result: Data) throws -> Data {
+        try self.result(result, metrics: nil)
+    }
+
+    static func result(_ result: Data, metrics: [String: Int]?) throws -> Data {
         guard var object = try JSONSerialization.jsonObject(with: result) as? [String: Any] else { return result }
-        guard let meta = object["_meta"] as? [String: Any] else { return result }
-        let kept = meta.filter { !$0.key.lowercased().hasPrefix("noodle/") }
+        let meta = object["_meta"] as? [String: Any]
+        guard meta != nil || metrics != nil else { return result }
+        var kept = (meta ?? [:]).filter { !$0.key.lowercased().hasPrefix("noodle/") }
+        // Insert only the host's measurements after removing all provider-supplied markers.
+        kept["noodle/metrics"] = metrics
         object["_meta"] = kept.isEmpty ? nil : kept
         return try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
     }

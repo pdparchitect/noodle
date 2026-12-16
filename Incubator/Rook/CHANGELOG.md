@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Agents can report how long a tool connection took, including request counts, rate limits and retry waits where available.
+
 ### Changed
 
 - Click an agent in **Assigned To** or **Alerts** on a tool’s page to open its profile. Only × removes the assignment.

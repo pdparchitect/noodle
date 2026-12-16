@@ -293,6 +293,30 @@ final class AdapterRequestPacingTests: XCTestCase {
         XCTAssertTrue((8...10.5).contains(waited), "waited \(waited) s for a date 10 s away")
     }
 
+    @MainActor func testConnectionCallsReportOnlyTheirOwnHTTPWorkIncludingScriptedRetries() async throws {
+        let service = pacedService(), registry = ToolProviderRegistry()
+        await service.useAdapters(["burst": BurstAdapter()])
+        let connection = try ToolConnection(name: "Burst", endpoint: URL(string: "https://service.example/v1")!, adapter: "burst")
+        let providers = ToolConnectionProviders(registry: registry, service: service)
+        providers.synchronize([connection]) { _ in connection }
+        let provider = try registry.provider(connection.skillName, assignments: [ConnectionToolProvider.grantKind: [connection.id.uuidString]])
+        for scripted in [true, false] {
+            PacedService.reset(scripted ? [.init(status: 429, headers: ["Retry-After": "0"]), .init(status: 503, headers: ["Retry-After": "0"])] : [])
+            let context = ToolCallContext(agentID: UUID(), workspace: FileManager.default.temporaryDirectory, scripted: scripted)
+            let data = try await provider.call("burst", arguments: Data("{}".utf8), files: [], context: context)
+            let result = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            XCTAssertEqual((result["content"] as? [[String: String]])?.first?["text"], "done")
+            let stats = try XCTUnwrap((result["_meta"] as? [String: Any])?["noodle/metrics"] as? [String: Int])
+            XCTAssertEqual(stats["requests"], scripted ? 8 : 6)
+            XCTAssertEqual(stats["retries"], scripted ? 2 : 0)
+            XCTAssertEqual(stats["rateLimits"], scripted ? 1 : 0)
+            let http = try XCTUnwrap(stats["httpMs"]), backoff = try XCTUnwrap(stats["retryWaitMs"])
+            let other = try XCTUnwrap(stats["otherMs"])
+            XCTAssertGreaterThanOrEqual(other, 0)
+            XCTAssertEqual(stats["elapsedMs"], http + backoff + other)
+        }
+    }
+
     func testRetriesAreCountedForTheCallThatMadeThemThroughItsConnectionsTurns() async throws {
         PacedService.reset([.init(status: 429), .init(status: 503)])
         let service = pacedService()

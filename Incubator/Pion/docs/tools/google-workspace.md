@@ -139,6 +139,19 @@ wrong. So the setup steps have you sign in with an admin account kept for Pion,
 whose role allows only what the tool needs. Different requests can succeed or
 fail on the same account. Ask the agent to run **check-access** on each tool.
 
+## Checking an OAuth grant search
+
+With Audit or Detection, ask the agent to show the dates it checked and
+whether it finished each of the four reports covering grants, revocations,
+domain-wide delegation and its removal. If the agent searched a month at a
+time, check all four reports for every month. Retry only the windows with gaps.
+
+For a slow search, ask how many pages and records each report returned, how
+long it took and whether Google limited any requests. The time spent waiting
+for replies includes network time. A large number of authorisations alone
+cannot tell you which app caused a delay or whether it refreshed tokens.
+Even a complete history for the dates you chose can miss access granted earlier.
+
 ## Managed Chrome and ChromeOS
 
 Audit and Detection can both read Chrome inventory. Enable the

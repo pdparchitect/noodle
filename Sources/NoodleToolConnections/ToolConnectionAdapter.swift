@@ -233,6 +233,10 @@ public struct ToolConnectionAccess: Sendable {
                 ToolAdapterDiagnostics.failure(error)
                 throw error
             }
+            let status = response.statusCode
+            let throttled = status == 429 || Self.isQuotaRefusal(status, data)
+                || (authorization?.signsForAWS == true && Self.isAWSThrottle(status, data))
+            if throttled { ConnectionCallMetrics.current?.rateLimited() }
             // Renew at most once for this page. A refusal of a write must never replay it.
             if response.statusCode == 401, let rejected = googleToken, Self.isRead(request.httpMethod),
                case .google(_, _, let current) = authorization, Self.canRenewGoogleAccess(data) {
@@ -242,18 +246,15 @@ public struct ToolConnectionAccess: Sendable {
                 if renewed != rejected {
                     googleToken = nil
                     authorization?.apply(to: &request, googleToken: renewed)
-                    Retries.counting?.add()
+                    Retries.record()
                     continue
                 }
             }
-            guard attempt < Self.attempts, let pause = Self.pause(after: response, data, method: request.httpMethod, attempt: attempt,
-                                                                  signedForAWS: authorization?.signsForAWS == true),
+            guard attempt < Self.attempts,
+                  let pause = Self.pause(after: response, throttled: throttled, method: request.httpMethod, attempt: attempt),
                   waited + pause <= Self.patience else {
-                let status = response.statusCode
                 // A resource lookup can use a 404 to confirm absence. A failed operation logs it separately.
                 if !(200..<300).contains(status), status != 404 {
-                    let throttled = status == 429 || Self.isQuotaRefusal(status, data)
-                        || (authorization?.signsForAWS == true && Self.isAWSThrottle(status, data))
                     let kind: ToolAdapterDiagnostics.Failure = switch status {
                     case _ where throttled: .rateLimit
                     case 401: .authentication
@@ -269,8 +270,10 @@ public struct ToolConnectionAccess: Sendable {
             }
             attempt += 1
             waited += pause
+            ConnectionCallMetrics.current?.waitingToRetry(true)
+            defer { ConnectionCallMetrics.current?.waitingToRetry(false) }
             try await self.pause(pause)
-            Retries.counting?.add()
+            Retries.record()
         }
     }
 
@@ -301,10 +304,8 @@ public struct ToolConnectionAccess: Sendable {
     /// A request signed for AWS is also tried again when AWS throttled it, which it says with a 400 or 503 naming a
     /// throttling error rather than a 429; AWS did nothing with such a request, so even a write goes again, as AWS's own
     /// SDKs send it. Only AWS's requests are read that way, so no other service's 400 is ever sent twice.
-    static func pause(after response: HTTPURLResponse, _ data: Data, method: String?, attempt: Int, signedForAWS: Bool = false) -> Double? {
-        let read = isRead(method)
-        guard response.statusCode == 429 || (response.statusCode == 503 && read) || isQuotaRefusal(response.statusCode, data)
-                || (signedForAWS && isAWSThrottle(response.statusCode, data)) else { return nil }
+    private static func pause(after response: HTTPURLResponse, throttled: Bool, method: String?, attempt: Int) -> Double? {
+        guard throttled || (response.statusCode == 503 && isRead(method)) else { return nil }
         if let asked = response.value(forHTTPHeaderField: "Retry-After").flatMap(retryAfter) { return asked }
         return Double(1 << (attempt - 1)) * Double.random(in: 0.5...1)
     }
@@ -376,6 +377,8 @@ public struct ToolConnectionAccess: Sendable {
         configuration.protocolClasses = configuration.protocolClasses?.filter { $0 != MCPGuardedHTTP.self }
         let session = URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
+        ConnectionCallMetrics.current?.startRequest()
+        defer { ConnectionCallMetrics.current?.endRequest() }
         let (data, response) = try await session.data(for: request, limit: Self.limit, tooLarge: ToolConnectionServiceError.responseTooLarge)
         guard let http = response as? HTTPURLResponse else { throw ToolConnectionServiceError.network(0) }
         return (data, http)
@@ -427,6 +430,10 @@ public final class Retries: @unchecked Sendable {
 
     public init() {}
     public var total: Int { lock.withLock { count } }
+    static func record() {
+        counting?.add()
+        ConnectionCallMetrics.current?.retried()
+    }
     func add() { lock.withLock { count += 1 } }
 
     /// What a line of activity adds for them: nothing when there were none.

@@ -3,6 +3,22 @@ import NoodleCore
 @testable import NoodleToolScripting
 
 final class ToolScriptTests: XCTestCase {
+    func testScriptCanKeepHostTimingAndCoverageWithoutPrintingTheRecords() async throws {
+        let provider = ConnectionToolProvider(id: "fixture", title: "Fixture", connection: UUID()) { _, _, _, _, _, _ in
+            Data(#"{"content":[],"structuredContent":{"apps":[{"name":"private"}],"reports":[{"complete":false}]}}"#.utf8)
+        }
+        let context = ToolCallContext(agentID: UUID(), workspace: FileManager.default.temporaryDirectory, scripted: true)
+        let result = try await provider.call("read", arguments: Data("{}".utf8), files: [], context: context)
+        var output = ""
+        try ToolScript.run("""
+        const result = mcp.call("read");
+        print([result._meta["noodle/metrics"].elapsedMs >= 0, result.structuredContent.reports[0].complete]);
+        """, perform: { _, _, _, _, _ in result }, output: { data, _ in
+            output += String(decoding: data, as: UTF8.self)
+        })
+        XCTAssertEqual(output, "[true,false]\n")
+    }
+
     func testChainsCallsAndPrintsOnlySelectedJSON() throws {
         var values: [Int] = []
         var output: [String] = []
