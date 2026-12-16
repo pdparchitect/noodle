@@ -423,10 +423,16 @@ struct VoiceRecordingBar: View {
                         .accessibilityLabel("Stop Recording")
                     }
                 }
+                let cannotSend = recorder.isSending || !(recorder.phase == .recording || recorder.phase == .ready)
                 Button { Task { await sendRecording() } } label: {
+                    // A white arrow on the accent, as the message send button has.
                     Image(systemName: "arrow.up.circle.fill").font(.system(size: 30))
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(.white, Color.accentColor)
                 }
-                .disabled(recorder.isSending || !(recorder.phase == .recording || recorder.phase == .ready))
+                // Explicit colours are not dimmed when disabled, so it is dimmed here.
+                .opacity(cannotSend ? 0.5 : 1)
+                .disabled(cannotSend)
                 .accessibilityLabel("Send Voice Message")
             }
             if let error = sendError ?? recorder.error {
@@ -536,6 +542,32 @@ struct VoiceWaveform: View {
     }
 }
 
+/// Where a voice message's recording is on this phone. It is looked for again when it is played,
+/// as a recording sent from this phone moves from the queue to the downloaded files once the Hub
+/// has it, and a downloaded file can go to make room.
+@MainActor @Observable final class VoiceRecordingFile {
+    /// Nil until the recording is on the phone.
+    private(set) var url: URL?
+    @ObservationIgnored private let locate: @MainActor () async throws -> URL
+
+    init(locate: @escaping @MainActor () async throws -> URL) {
+        self.locate = locate
+    }
+
+    /// Brings the recording down the first time, so it is ready to play.
+    func load() async {
+        if let found = try? await locate() { url = found }
+    }
+
+    /// The recording where it is now.
+    func current() async throws -> URL {
+        if let url, FileManager.default.fileExists(atPath: url.path) { return url }
+        let found = try await locate()
+        url = found
+        return found
+    }
+}
+
 /// Plays one recording at a time, as on the Mac.
 @MainActor @Observable final class VoicePlayback {
     private static weak var active: VoicePlayback?
@@ -557,7 +589,7 @@ struct VoiceWaveform: View {
                 try session.setCategory(.playback, mode: .spokenAudio)
                 try session.setActive(true)
             }
-            if player == nil { player = try AVAudioPlayer(contentsOf: url); loadedURL = url }
+            if player == nil { player = try Self.open(url); loadedURL = url }
             Self.active?.stop()
             Self.active = self
             guard let player else { return }
@@ -589,12 +621,30 @@ struct VoiceWaveform: View {
     func seek(_ fraction: Double, in url: URL) {
         if loadedURL != url { reset() }
         if player == nil {
-            do { player = try AVAudioPlayer(contentsOf: url); loadedURL = url; error = nil } catch {
+            do { player = try Self.open(url); loadedURL = url; error = nil } catch {
                 self.error = error.localizedDescription
                 return
             }
         }
         seek(fraction)
+    }
+
+    /// Plays or pauses a voice message's recording. One already open plays on even if its file has
+    /// moved since; otherwise it is looked for where it is now.
+    func toggle(_ recording: VoiceRecordingFile) async {
+        if player != nil, let loadedURL { return toggle(url: loadedURL) }
+        do { toggle(url: try await recording.current()) } catch { self.error = error.localizedDescription }
+    }
+
+    /// Seeks a voice message's recording, looking for it where it is now if it isn't open yet.
+    func seek(_ fraction: Double, in recording: VoiceRecordingFile) async {
+        if player != nil { return seek(fraction) }
+        do { seek(fraction, in: try await recording.current()) } catch { self.error = error.localizedDescription }
+    }
+
+    /// AVAudioPlayer's own error names only a code, as "OSStatus error 2003334207".
+    private static func open(_ url: URL) throws -> AVAudioPlayer {
+        do { return try AVAudioPlayer(contentsOf: url) } catch { throw VoiceFailure("The recording couldn’t be opened.") }
     }
 
     func stop(rewind: Bool = false) {
@@ -616,23 +666,30 @@ struct VoiceWaveform: View {
 /// A voice message in the conversation: play, the waveform and the time. Tapping it, anywhere but
 /// play, opens its transcript.
 struct VoiceMessagePlayer: View {
-    let url: URL?
     let voice: LinkVoice
+    @State private var recording: VoiceRecordingFile
     @State private var playback = VoicePlayback()
     @State private var showingTranscript = false
+
+    /// `locate` finds the recording on the phone, downloading it the first time.
+    init(voice: LinkVoice, locate: @escaping @MainActor () async throws -> URL) {
+        self.voice = voice
+        _recording = State(initialValue: VoiceRecordingFile(locate: locate))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 2) {
-                VoicePlayButton(playback: playback, url: url)
+                VoicePlayButton(playback: playback, recording: recording)
                 VoiceWaveform(samples: voice.waveform, progress: playback.position / max(voice.duration, 1))
                     .frame(height: 28)
                     .accessibilityElement()
                     .accessibilityLabel("Playback position")
                     .accessibilityValue(voiceTime(playback.position))
                     .accessibilityAdjustableAction { direction in
-                        guard let url else { return }
-                        playback.seek((playback.position + (direction == .increment ? 5 : -5)) / max(voice.duration, 1), in: url)
+                        guard recording.url != nil else { return }
+                        let fraction = (playback.position + (direction == .increment ? 5 : -5)) / max(voice.duration, 1)
+                        Task { await playback.seek(fraction, in: recording) }
                     }
                     .accessibilityAction(named: "Show Transcript") { showingTranscript = true }
                 Text(voiceTime(playback.playing ? playback.position : voice.duration))
@@ -651,9 +708,10 @@ struct VoiceMessagePlayer: View {
             Button("Show Transcript", systemImage: "text.quote") { showingTranscript = true }
         }
         .sheet(isPresented: $showingTranscript) {
-            VoiceTranscriptSheet(url: url, voice: voice, playback: playback)
+            VoiceTranscriptSheet(recording: recording, voice: voice, playback: playback)
                 .presentationDetents([.medium, .large])
         }
+        .task { await recording.load() }
         .onDisappear { playback.stop() }
     }
 }
@@ -661,16 +719,16 @@ struct VoiceMessagePlayer: View {
 /// Plays and pauses a recording, once it is on the phone.
 struct VoicePlayButton: View {
     let playback: VoicePlayback
-    let url: URL?
+    let recording: VoiceRecordingFile
 
     var body: some View {
-        Button { if let url { playback.toggle(url: url) } } label: {
+        Button { Task { await playback.toggle(recording) } } label: {
             Image(systemName: playback.playing ? "pause.fill" : "play.fill")
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(url == nil)
+        .disabled(recording.url == nil)
         .accessibilityLabel(playback.playing ? "Pause voice message" : "Play voice message")
     }
 }
@@ -783,7 +841,7 @@ struct VoiceSeekingWaveform: View {
 /// the recording has downloaded, since the transcript comes with the message; play and seeking
 /// wait for the recording.
 struct VoiceTranscriptSheet: View {
-    let url: URL?
+    let recording: VoiceRecordingFile
     let voice: LinkVoice
     let playback: VoicePlayback
     @Environment(\.dismiss) private var dismiss
@@ -800,18 +858,19 @@ struct VoiceTranscriptSheet: View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 2) {
-                    VoicePlayButton(playback: playback, url: url)
+                    VoicePlayButton(playback: playback, recording: recording)
                     VoiceSeekingWaveform(samples: voice.waveform, progress: fraction) { value in
-                        if let url { playback.seek(value, in: url) }
+                        Task { await playback.seek(value, in: recording) }
                     }
                     .frame(height: 36)
-                    .disabled(url == nil)
+                    .disabled(recording.url == nil)
                     .accessibilityElement()
                     .accessibilityLabel("Playback position")
                     .accessibilityValue(voiceTime(playback.position))
                     .accessibilityAdjustableAction { direction in
-                        guard let url else { return }
-                        playback.seek((playback.position + (direction == .increment ? 5 : -5)) / max(voice.duration, 1), in: url)
+                        guard recording.url != nil else { return }
+                        let fraction = (playback.position + (direction == .increment ? 5 : -5)) / max(voice.duration, 1)
+                        Task { await playback.seek(fraction, in: recording) }
                     }
                     Text("\(voiceTime(playback.position)) / \(voiceTime(voice.duration))")
                         .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
@@ -830,7 +889,7 @@ struct VoiceTranscriptSheet: View {
                     .onScrollGeometryChange(for: CGRect.self) { $0.visibleRect } action: { _, rect in visible = rect }
                     .environment(\.openURL, OpenURLAction { link in
                         guard let index = VoiceTranscriptBody.sentence(in: link) else { return .systemAction }
-                        if let url { playback.seek(transcript.fraction(of: index), in: url) }
+                        if recording.url != nil { Task { await playback.seek(transcript.fraction(of: index), in: recording) } }
                         return .handled
                     })
                     .onChange(of: highlighted) { _, index in reveal(index, in: transcript) }
