@@ -48,6 +48,50 @@ import HubLink
         _ = toggle.sendAction(toggle.action, to: toggle.target)
     }
 
+    func testToolAssignmentsPopoverKeepsTheCountAndOtherToolsInSync() async throws {
+        let f = try fixture(), controller = f.store.connectionsController
+        let endpoint = try XCTUnwrap(URL(string: "https://example.com/mcp"))
+        let tool = try ToolConnection(name: "Reports", endpoint: endpoint)
+        let other = try ToolConnection(name: "Other", endpoint: endpoint)
+        controller.start(agents: [f.a, f.b])
+        try controller.save(tool)
+        try controller.save(other)
+        try controller.setAssigned(true, other, to: f.a)
+        let settings = host(ToolConnectionsSettingsView(store: f.store).environment(f.store))
+        let window = try XCTUnwrap(settings.window)
+        window.orderFront(nil)
+        _ = try await control("Reports", in: settings)
+        let link = try XCTUnwrap(elements(settings).first { matches("Assignments", node: $0) }, describe(settings))
+        press(link)
+        var content: NSView?
+        try await wait {
+            content = NSApp.windows.filter { $0.isVisible && $0 !== window }.compactMap(\.contentView)
+                .first { self.hasControl("Assign Reports to Ada", in: $0) }
+            return content != nil
+        }
+        let picker = try XCTUnwrap(content)
+        flip(try await toggle("Assign Reports to Ada", in: picker))
+        try await wait { controller.selectedIDs(for: f.a) == [tool.id, other.id] }
+        flip(try await toggle("Assign Reports to Grace", in: picker))
+        _ = try await control("Assignments (2)", in: settings)
+        let search = try await textField("Search", in: picker)
+        edit(search, text: "Ada")
+        try await wait { !self.hasControl("Assign Reports to Grace", in: picker) }
+        flip(try await toggle("Assign Reports to Ada", in: picker))
+        try await wait { !self.hasControl("Assignments (2)", in: settings) }
+        XCTAssertEqual(controller.selectedIDs(for: f.a), [other.id])
+        XCTAssertEqual(controller.holders(of: tool).map(\.id), [f.b.id])
+        let saved = try ToolConnectionRegistry.load(root: f.repository.rootURL)
+        XCTAssertEqual(saved.assigned(to: f.b.id).map(\.id), [tool.id])
+        edit(search, text: "Grace")
+        let grace = try await toggle("Assign Reports to Grace", in: picker)
+        XCTAssertTrue(checked(grace))
+        try controller.setAssigned(false, tool, to: f.b)
+        _ = try await control("Assignments", in: settings)
+        try await wait { !self.checked(grace) }
+        XCTAssertTrue(picker.window?.isVisible == true)
+    }
+
     func testBotNameStylePersistsAndReopensWithTheSelectedChoice() async throws {
         let f = try fixture()
         let settings = host(GeneralSettingsView().environment(f.store).defaultAppStorage(f.runtime.defaults))

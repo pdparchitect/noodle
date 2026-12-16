@@ -14,8 +14,9 @@ for your approval.
 
 1. Open Pion and sign in to a harness on the welcome screen. Pion sets up a
    starter team of agents and the group they share.
-2. Connect the services your team should use in **Settings → Tools**, and
-   assign each to the agents that need it.
+2. Connect the services your team should use in **Settings → Tools**.
+   Click **Assignments** beside a tool and switch it on for each agent that
+   needs it. Search by name or description. Each change saves immediately.
 3. Choose **File → New Investigation** (⌘N), say what happened, and pick the
    team. Or just tell an agent what you have seen: when it finds something worth
    a record, it opens the Investigation itself and leads it.

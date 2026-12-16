@@ -92,6 +92,7 @@ public struct ToolConnectionsSettingsView: View {
                                     case nil:
                                         EmptyView()
                                     }
+                                    ToolAssignmentsButton(store: store, connection: connection)
                                     Button("Edit…") { editing = connection }
                                         .buttonStyle(.accentLink)
                                     Button("Remove") { removing = connection }
@@ -162,6 +163,66 @@ public struct ToolConnectionsSettingsView: View {
     public init(store: any BotSettingsHost, @ViewBuilder builtIn: () -> some View) {
         self.store = store
         self.builtIn = AnyView(builtIn())
+    }
+}
+
+/// Keep the link anchored to its connection while the count changes. Each switch edits just this tool.
+private struct ToolAssignmentsButton: View {
+    let store: any BotSettingsHost
+    let connection: ToolConnection
+    @State private var showing = false
+    @State private var search = ""
+
+    private var controller: ToolConnectionsController { store.connectionsController }
+
+    var body: some View {
+        let count = controller.holders(of: connection).count
+        Button(count == 0 ? "Assignments" : "Assignments (\(count))") {
+            search = ""
+            showing = true
+        }
+        .buttonStyle(.accentLink)
+        .help("Manage assignments for \(connection.name)")
+        .popover(isPresented: $showing, arrowEdge: .bottom) {
+            let matches = controller.agents.filter { SearchQuery.matches(search, [$0.displayName, $0.publicDescription]) }
+            VStack(alignment: .leading, spacing: 12) {
+                Text(connection.name).font(.headline).lineLimit(1)
+                TextField("Search", text: $search).textFieldStyle(.roundedBorder)
+                if matches.isEmpty {
+                    Text(controller.agents.isEmpty ? "No one to assign" : "No matches")
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                } else {
+                    SettingsRowList(matches) { agent in
+                        HStack(spacing: 10) {
+                            store.botProfileButton(agent)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(agent.displayName).lineLimit(1)
+                                if let detail = agent.publicDescription, !detail.isEmpty {
+                                    Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                                }
+                            }
+                            Spacer(minLength: 0)
+                            Toggle("Assign \(connection.name) to \(agent.displayName)", isOn: assignment(for: agent))
+                                .labelsHidden()
+                                .controlSize(.small)
+                        }
+                    }
+                }
+            }
+            .padding(16)
+            .frame(width: 320)
+        }
+    }
+
+    private func assignment(for agent: AgentRecord) -> Binding<Bool> {
+        Binding(get: { controller.selectedIDs(for: agent).contains(connection.id) }, set: { assigned in
+            do { try controller.setAssigned(assigned, connection, to: agent) }
+            catch {
+                showing = false
+                controller.errorMessage = error.localizedDescription
+            }
+        })
     }
 }
 

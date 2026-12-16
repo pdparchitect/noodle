@@ -13,6 +13,7 @@ All notable changes to Noodle are documented here, following
 
 ### Added
 
+- On Mac, **Settings → Tools → Assignments** shows how many bots use each connection. Search by name or description and switch access on or off for each bot.
 - Bots can report how long a tool connection took. Where available, they can also tell you how many requests it sent, how often it retried and how much time it spent waiting for replies or retries.
 - On Mac, Gmail, Google Calendar, Google Docs and Google Drive can use Noodle’s built-in Google client or your own Client ID for each connection.
 - Noodle for Windows can add tools and sign in to them for the bots on this PC, from **More → Tools**, and a bot's profile card chooses which of them it uses.

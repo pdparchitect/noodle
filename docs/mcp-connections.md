@@ -9,7 +9,12 @@
    `x-apikey`. For a service that gives you a client ID and secret, choose
    **Client ID & Secret** and enter its token URL, any scope it needs, and both
    values. Change them later with **Change Token…** or **Change Credentials…**.
-4. Add the connection under **Tools** when creating or editing a bot, then save.
+4. In **Settings → Tools**, click **Assignments** beside the connection.
+   Search by name or description and switch access on or off for each bot.
+   Each change saves immediately.
+
+You can also add the connection under **Tools** when creating or editing a
+bot, then save.
 
 **New** in the bot's tool picker opens the same flow. Connections are saved
 separately; cancelling the bot editor leaves the connection unassigned.
