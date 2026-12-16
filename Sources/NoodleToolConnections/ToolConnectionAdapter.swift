@@ -212,9 +212,8 @@ public struct ToolConnectionAccess: Sendable {
     public func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         // An organisation's sign-in signs nothing itself: each request goes as one account's role.
         if case .awsOrganisation? = authorization { throw ToolConnectionError.message("Name the AWS account the request is for.") }
-        // Only the connection's host; an AWS connection, any AWS service below it, since each request is signed for one.
         let host = url(request)?.host?.lowercased() ?? "", home = endpoint.host?.lowercased() ?? ""
-        let reachable = host == home || (authorization?.coversSubdomains == true && host.hasSuffix("." + home))
+        let reachable = host == home || authorization?.reaches(host, from: home) == true
         guard let url = request.url, url.scheme?.lowercased() == endpoint.scheme?.lowercased(), reachable, url.port == endpoint.port, url.user == nil else {
             throw ToolConnectionError.message("A tool adapter may only reach its own service.")
         }
@@ -433,7 +432,7 @@ enum ConnectionAuthorization: Sendable {
     /// An organisation's Identity Center sign-in, which signs as one of its accounts once the adapter names it.
     case awsOrganisation(AWSOrganisation)
     /// A Google access token, good for every googleapis.com service its scopes allow.
-    case google(String)
+    case google(String, scopes: Set<String>)
     /// A Duo Admin API application's integration key and secret key, which sign each request rather than going with it.
     case duo(integrationKey: String, secretKey: String)
 
@@ -444,11 +443,21 @@ enum ConnectionAuthorization: Sendable {
         return false
     }
 
-    /// Whether it reaches every service below its connection's host, as an AWS key or a Google token does.
-    var coversSubdomains: Bool {
+    /// Workspace connections are saved at the Admin SDK host. Only the specific sibling APIs named
+    /// by their preset's scopes can receive the same Google sign-in.
+    func reaches(_ host: String, from home: String) -> Bool {
         switch self {
-        case .aws, .awsOrganisation, .google: true
-        case .header, .parameter, .duo: false
+        case .google(_, let scopes) where home == "admin.googleapis.com":
+            switch host {
+            case "cloudidentity.googleapis.com": return scopes.contains("https://www.googleapis.com/auth/cloud-identity.policies.readonly")
+            case "openidconnect.googleapis.com": return scopes.contains("https://www.googleapis.com/auth/userinfo.email")
+            case "chromemanagement.googleapis.com":
+                return scopes.contains("https://www.googleapis.com/auth/chrome.management.reports.readonly")
+                    || scopes.contains("https://www.googleapis.com/auth/chrome.management.profiles.readonly")
+            default: return false
+            }
+        case .aws, .awsOrganisation, .google: return host.hasSuffix("." + home)
+        case .header, .parameter, .duo: return false
         }
     }
 
@@ -456,7 +465,7 @@ enum ConnectionAuthorization: Sendable {
         switch self {
         case .header(let name, let value):
             request.setValue(value, forHTTPHeaderField: name)
-        case .google(let token):
+        case .google(let token, _):
             request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
         case .parameter(let name, let value):
             guard let url = request.url, var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return }

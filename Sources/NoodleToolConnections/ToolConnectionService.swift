@@ -749,7 +749,9 @@ public actor ToolConnectionService {
         try checkActive(connection.id, epoch: epoch, deadline: deadline)
         guard let token = stored.accessToken else { throw ToolConnectionServiceError.signInRequired }
         // A Google sign-in is good for every googleapis.com service its scopes allow.
-        if oauthConfiguration?.issuer.host == "accounts.google.com" { return .google(token) }
+        if let oauthConfiguration, oauthConfiguration.issuer.host == "accounts.google.com" {
+            return .google(token, scopes: Set(oauthConfiguration.scopes + oauthConfiguration.unlistedScopes))
+        }
         return .header("Authorization", "Bearer " + token)
     }
 

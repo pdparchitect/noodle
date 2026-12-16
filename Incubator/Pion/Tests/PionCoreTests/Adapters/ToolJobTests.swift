@@ -37,13 +37,13 @@ final class ToolJobTests: XCTestCase {
 
     private static let services = [
         Service(name: "GoogleWorkspace", operations: GoogleWorkspace.operations, detection: GoogleWorkspace.adapter, containment: GoogleWorkspace.containmentAdapter,
-                detectionTools: ["activity", "security-events", "admin-roles", "users", "user-groups", "user-devices",
+                detectionTools: ["activity", "security-events", "admin-roles", "users", "user-groups", "user-devices", "chrome",
                                  "group-members", "oauth-apps", "app-activity", "user-timeline", "ip-activity", "link-clicks", "check-access", "drive-exposure",
                                  "mail-trace", "client-activity"],
                 containmentTools: ["user", "tokens", "apps", "app-passwords", "devices", "check-access", "sign-out", "reset-password", "remove-recovery",
                                    "revoke-token", "delete-app-password", "invalidate-backup-codes", "device-block", "suspend", "unsuspend"],
                 detectionRequests: 8, containmentRequests: 8, audit: PionAdapters.all["google-workspace-audit"] as? OperationAdapter,
-                auditTools: ["policy-settings", "domains", "all-devices", "users", "admin-roles", "user-groups", "user-devices", "group-members", "oauth-apps",
+                auditTools: ["policy-settings", "org-units", "domains", "all-devices", "users", "admin-roles", "user-groups", "user-devices", "group-members", "oauth-apps", "chrome",
                              "activity", "drive-exposure", "check-access"]),
         Service(name: "AWS", operations: AWS.operations, detection: AWS.adapter, containment: AWS.containmentAdapter,
                 detectionTools: ["accounts", "regions", "cloudtrail-events", "guardduty-findings", "securityhub-findings", "access-key", "credential-report",
@@ -271,7 +271,7 @@ final class ToolJobTests: XCTestCase {
                 XCTAssertFalse(service.requests.isEmpty, "\(preset.name) \(name) sent nothing to check")
                 for request in service.requests {
                     let allowing = Self.workspaceScopes(allowing: request)
-                    XCTAssertFalse(allowing.isDisjoint(with: oauth.scopes),
+                    XCTAssertFalse(allowing.isDisjoint(with: oauth.scopes + oauth.unlistedScopes),
                                    "\(preset.name) \(name) reads \(request.url?.path ?? "?"), which takes one of \(allowing.sorted())")
                 }
             }
@@ -310,6 +310,13 @@ final class ToolJobTests: XCTestCase {
         let parts = (request.url?.path ?? "").split(separator: "/").map(String.init)
         func either(_ scope: String) -> Set<String> { [auth + scope, auth + scope + ".readonly"] }
         guard request.httpMethod == "GET" else { return [] }
+        if request.url?.host == "openidconnect.googleapis.com", parts == ["v1", "userinfo"] { return [auth + "userinfo.email"] }
+        if request.url?.host == "chromemanagement.googleapis.com" {
+            if parts.last == "profiles" { return [auth + "chrome.management.profiles.readonly"] }
+            if parts.last?.hasPrefix("reports:") == true { return [auth + "chrome.management.reports.readonly"] }
+            return []
+        }
+        if parts.contains("chromeos") { return [auth + "admin.directory.device.chromeos.readonly"] }
         if request.url?.host == "cloudidentity.googleapis.com" {
             if parts == ["v1", "policies"] { return either("cloud-identity.policies") }
             return []

@@ -17,6 +17,10 @@ List the populations and sources examined, sampling choices, missing access, ret
 | --- | --- | --- | --- | --- |
 | | | | | |
 
+## Managed Chrome coverage
+
+Where applicable, record browser versions, managed profiles and ChromeOS devices separately. Identify reporting gaps, overdue updates, extension exceptions and the evidence for each conclusion.
+
 ## Review observations
 
 | Area / affected identity | Policy or expected state | Observed evidence | Exception / owner | Recommended action |

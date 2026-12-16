@@ -42,14 +42,15 @@ enum ToolOAuthConfigurations {
 
 public extension MCPOAuthConfiguration {
     /// Signing in with Google through an app's own clients, one for each of its builds.
-    static func google(scopes: [String], clients: [MCPOAuthClientConfiguration]) -> MCPOAuthConfiguration {
+    static func google(scopes: [String], clients: [MCPOAuthClientConfiguration], optionalScopes: [String] = []) -> MCPOAuthConfiguration {
         MCPOAuthConfiguration(
             issuer: URL(string: "https://accounts.google.com")!,
             authorizationEndpoint: URL(string: "https://accounts.google.com/o/oauth2/v2/auth")!,
             tokenEndpoint: URL(string: "https://oauth2.googleapis.com/token")!,
             clients: clients, scopes: scopes,
             authorizationParameters: ["access_type": "offline", "prompt": "consent select_account"],
-            usesResourceIndicator: false, revocationEndpoint: URL(string: "https://oauth2.googleapis.com/revoke")!)
+            usesResourceIndicator: false, revocationEndpoint: URL(string: "https://oauth2.googleapis.com/revoke")!,
+            unlistedScopes: optionalScopes)
     }
 }
 

@@ -618,8 +618,11 @@ public struct ServiceClient: Sendable {
             // Google and Microsoft put it one level down, in error.message.
             said = ["detail", "message", "Message", "error_description", "error"].lazy.compactMap { object[$0] as? String }.first
                 ?? (object["error"] as? [String: Any])?["message"] as? String
+            // Google can put the actionable reason only in ErrorInfo, even for a generic or localised message.
+            let details = (object["error"] as? [String: Any])?["details"] as? [[String: Any]]
+            let reason = details?.first { $0["domain"] as? String == "googleapis.com" }?["reason"] as? String
             // AWS's JSON APIs name the error in __type, sometimes after its namespace and a #.
-            code = (object["__type"] as? String ?? object["Code"] as? String).map { String($0.split(separator: "#").last ?? "") }
+            code = (object["__type"] as? String ?? object["Code"] as? String ?? reason).map { String($0.split(separator: "#").last ?? "") }
         } else if let node = XMLNode.parse(data), let error = node.name == "Error" ? node : node.child("Error") ?? node.child("Errors")?.child("Error") {
             said = error.value("Message")
             code = error.value("Code")

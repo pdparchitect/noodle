@@ -11,6 +11,8 @@ Agree data classifications and permitted external sharing. Treat business except
 ## Investigation
 
 - [ ] Establish directory and audit coverage, including suspended accounts, privileged users, delegated roles and retention limits.
+- [ ] Record which account supplied each source and which organisational units and policies it could see. Request evidence for missing settings. A missing policy does not establish its value.
+- [ ] Where Chrome is in scope, compare managed profiles, browser version counts and ChromeOS devices with the expected fleet. Check update gaps, policy sync and extensions with sensitive permissions. Trace exceptions to the reporting machines and review related Chrome security events and their outcomes.
 - [ ] Review administrator protections, account recovery and available evidence of multi-factor enforcement and enrolment.
 - [ ] Examine external and broad sharing, group membership and access to sensitive information within the agreed scope.
 - [ ] Review application access, OAuth grants and domain-wide delegation where records are available; establish owner and purpose for privileged access.

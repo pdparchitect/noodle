@@ -326,7 +326,7 @@ final class GoogleTests: XCTestCase {
         service.answers[reports + "login"] = (200, #"{"items":[{"id":{"time":"2026-11-19T09:20:00.000Z","uniqueQualifier":"101","applicationName":"login"},"actor":{"email":"m.okafor@kestrel.example"},"ipAddress":"203.0.113.77","events":[{"type":"account_warning","name":"suspicious_login","parameters":[{"name":"affected_email_address","value":"m.okafor@kestrel.example"}]}]},{"id":{"time":"2026-11-19T09:19:00.000Z","uniqueQualifier":"102","applicationName":"login"},"actor":{"email":"j.lee@kestrel.example"},"events":[{"type":"login","name":"login_success"}]}]}"#)
         service.answers[reports + "admin"] = (200, #"{"items":[{"id":{"time":"2026-11-19T09:18:00.000Z","uniqueQualifier":"201","applicationName":"admin"},"actor":{"email":"it@kestrel.example"},"events":[{"type":"USER_SETTINGS","name":"GRANT_ADMIN_PRIVILEGE","parameters":[{"name":"USER_EMAIL","value":"intern@kestrel.example"}]}]},{"id":{"time":"2026-11-19T09:17:00.000Z","uniqueQualifier":"202","applicationName":"admin"},"events":[{"type":"USER_SETTINGS","name":"CHANGE_LAST_NAME"}]}]}"#)
         service.answers[reports + "mobile"] = (200, #"{"items":[{"id":{"time":"2026-11-19T09:16:00.000Z","uniqueQualifier":"301","applicationName":"mobile"},"events":[{"type":"suspicious_activity","name":"DEVICE_COMPROMISED_EVENT","parameters":[{"name":"DEVICE_COMPROMISED_STATE","value":"COMPROMISED"}]}]},{"id":{"time":"2026-11-19T09:15:00.000Z","uniqueQualifier":"302","applicationName":"mobile"},"events":[{"type":"suspicious_activity","name":"DEVICE_COMPROMISED_EVENT","parameters":[{"name":"DEVICE_COMPROMISED_STATE","value":"NOT_COMPROMISED"}]}]}]}"#)
-        for report in ["user_accounts", "takeout", "vault", "token", "drive"] { service.answers[reports + report] = (200, "{}") }
+        for report in ["user_accounts", "takeout", "vault", "token", "drive", "chrome"] { service.answers[reports + report] = (200, "{}") }
         service.answers[reports + "rules"] = (200, #"{"items":[{"id":{"time":"2026-11-19T09:14:00.000Z","uniqueQualifier":"401","applicationName":"rules"},"events":[{"type":"rule_trigger_type","name":"rule_trigger","parameters":[{"name":"rule_name","value":"Mass download"},{"name":"severity","value":"HIGH"}]}]},{"id":{"time":"2026-11-19T09:13:00.000Z","uniqueQualifier":"402","applicationName":"rules"},"events":[{"type":"rule_trigger_type","name":"rule_trigger","parameters":[{"name":"rule_name","value":"External share"},{"name":"severity","value":"LOW"}]}]}]}"#)
         let since = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-11-19T09:00:00Z"))
         let found = try await GoogleWorkspace.adapter.alerts(since: since, connection: workspace, access: service)
@@ -626,6 +626,8 @@ final class GoogleTests: XCTestCase {
         XCTAssertFalse(all.isError, all.text)
         let pages = service.requests.filter { $0.url?.host == "cloudidentity.googleapis.com" }
         XCTAssertEqual(pages.count, 2, "the second page was not read")
+        XCTAssertTrue(pages.allSatisfy { queryItems($0)["returnAccessibleResources"] == "true" })
+        XCTAssertEqual(all.structured?["accessibleOnly"] as? Bool, true)
         XCTAssertEqual(service.requests.filter { $0.url?.host == "admin.googleapis.com" }.map { $0.url?.path }, [units])
         XCTAssertEqual(queryItems(service.requests.last)["type"], "allIncludingParent", "the top unit is left out otherwise")
         XCTAssertEqual(queryItems(pages.first)["pageSize"], "100")
@@ -645,7 +647,7 @@ final class GoogleTests: XCTestCase {
         ], all.text)
         XCTAssertEqual(lines[7], "Other settings:")
         XCTAssertEqual(lines[8], "gmail.mail_delegation, the whole organisation: {enableMailDelegation=false}")
-        XCTAssertTrue(lines.last?.hasPrefix("Not listed, so at Google's default or not in this edition: 2-step verification enrollment,") == true
+        XCTAssertTrue(lines.last?.hasPrefix("Not returned for this account: 2-step verification enrollment,") == true
                       && lines.last?.contains("Web session length") == true && lines.last?.contains("Less secure apps") == false, all.text)
         XCTAssertEqual(all.structured?["matched"] as? Int, 6)
         XCTAssertEqual(all.structured?["incomplete"] as? Bool, false)
@@ -691,13 +693,13 @@ final class GoogleTests: XCTestCase {
         XCTAssertTrue(wrong.isError && wrong.text.contains("letters, digits"), wrong.text)
     }
 
-    /// Google lets only a super admin read the settings, so a refusal says that rather than a privilege to add; a plan
+    /// A delegated administrator can read a subset of settings. A plan
     /// without the Policy API says it may not be in the edition.
     func testPolicySettingsSayWhyTheyCouldNotBeRead() async throws {
         let service = FakeService()
         service.answers["/v1/policies"] = (403, Self.notAuthorized)
         let refused = try await callTool(auditor, "policy-settings", "{}", on: service, in: auditing)
-        XCTAssertTrue(refused.isError && refused.text.contains("only a super admin") && refused.text.contains("sign this tool in as one") && refused.text.contains("Admin console pages"), refused.text)
+        XCTAssertTrue(refused.isError && refused.text.contains("delegated") && refused.text.contains("Admin console pages"), refused.text)
         service.answers["/v1/policies"] = (403, Self.scopeMissing)
         let scope = try await callTool(auditor, "policy-settings", "{}", on: service, in: auditing)
         XCTAssertTrue(scope.isError && scope.text.contains("cloud-identity.policies.readonly"), scope.text)
@@ -838,7 +840,8 @@ final class GoogleTests: XCTestCase {
         XCTAssertTrue(lines.contains { $0.hasPrefix("✗ Groups") && $0.contains("Groups › Read") && $0.contains("role") }, check.text)
         XCTAssertTrue(lines.contains { $0.hasPrefix("✗ Mobile devices") && $0.contains("is turned off")
             && $0.contains("https://console.developers.google.com/apis/api/cloudidentity.googleapis.com/overview?project=123456") }, check.text)
-        XCTAssertTrue(lines.contains { $0.hasPrefix("✗ Organisation settings") && $0.contains("only a super admin") && !$0.contains("add super admin") }, check.text)
+        XCTAssertTrue(lines.contains { $0.hasPrefix("✗ Organisation settings") && $0.contains("delegated") && !$0.contains("add super admin") }, check.text)
+        XCTAssertEqual(queryItems(service.requests.last { $0.url?.path == "/v1/policies" })["returnAccessibleResources"], "true")
         XCTAssertEqual(Set(service.requests.filter { $0.url?.host == "cloudidentity.googleapis.com" }.map { $0.url?.path ?? "" }), ["/v1/policies"])
     }
 
@@ -858,7 +861,7 @@ final class GoogleTests: XCTestCase {
         // Cloud Identity's settings take a scope and an API of their own, which the setup names. Its device scope is not
         // on Google's list of scopes a sign-in may request, so the sign-in does not ask for it.
         let setup = try tool("Google Workspace Audit").setup.joined()
-        XCTAssertTrue(setup.contains("cloud-identity.policies.readonly") && setup.contains("only a super admin") && !setup.contains("cloud-identity.devices"))
+        XCTAssertTrue(setup.contains("cloud-identity.policies.readonly") && setup.contains("delegated") && !setup.contains("cloud-identity.devices"))
         service.answers["/v1/policies"] = (403, Self.apiDisabled)
         let disabled = try await callTool(auditor, "policy-settings", "{}", on: service, in: auditing)
         XCTAssertTrue(disabled.isError && disabled.text.contains("Cloud Identity API is turned off"), disabled.text)
@@ -1092,6 +1095,103 @@ final class GoogleTests: XCTestCase {
         XCTAssertNotNil(queryItems(gmail)["endTime"])
     }
 
+    func testWorkspaceChecksIdentityAndDoesNotMistakePartialAccessForAnExpiredSignIn() async throws {
+        let service = FakeService()
+        service.answers["/v1/userinfo"] = (200, #"{"email":"j@kestrel.example","email_verified":true}"#)
+        service.answers["/admin/directory/v1/users/j@kestrel.example"] = (200, #"{"isAdmin":false,"isDelegatedAdmin":true,"customerId":"C123"}"#)
+        service.answers["/admin/directory/v1/users"] = (200, "{}")
+        service.answers["/admin/directory/v1/customer/my_customer/orgunits"] = (401, Self.notAuthorized)
+        service.answers["/admin/directory/v1/customer/my_customer/domains"] = (403, Self.notAuthorized)
+        service.answers["/admin/directory/v1/customer/my_customer/roles"] = (200, "{}")
+        service.answers["/admin/directory/v1/customer/my_customer/roleassignments"] = (403, Self.notAuthorized)
+        service.answers["/v1/policies"] = (200, "{}")
+        service.answers["/admin/reports/v1/activity/users/all/applications/chrome"] = (200, "{}")
+        let result = try await callTool(auditor, "check-access", "{}", on: service, in: auditing)
+        XCTAssertTrue(result.text.contains("j@kestrel.example") && result.text.contains("delegated admin"), result.text)
+        XCTAssertTrue(result.text.contains("✓ Chrome report") && result.text.contains("✗ Role assignments"), result.text)
+        XCTAssertTrue(result.text.contains("Organizational Units › Read") && result.text.contains("401"), result.text)
+        XCTAssertFalse(result.text.contains("expired or was revoked") || result.text.contains("add read access to domains"), result.text)
+        XCTAssertTrue(result.text.contains("✓ Organisation settings") && result.text.contains("may be incomplete"), result.text)
+        service.answers["/v1/userinfo"] = (200, #"{"email":"other@kestrel.example","email_verified":false}"#)
+        let unknown = try await callTool(GoogleWorkspace.adapter, "check-access", "{}", on: service, in: workspace)
+        XCTAssertFalse(unknown.text.contains("other@kestrel.example"))
+        XCTAssertTrue(unknown.text.contains("✓ Users"))
+    }
+
+    func testWorkspaceAccessUsesGoogleReasonsWhenTheMessageIsGeneric() async throws {
+        let service = FakeService()
+        let base = "/admin/directory/v1/customer/my_customer/"
+        service.answers[base + "orgunits"] = (401, #"{"error":{"message":"Denied","details":[{"reason":"ACCESS_TOKEN_SCOPE_INSUFFICIENT","domain":"googleapis.com"}]}}"#)
+        service.answers[base + "roleassignments"] = (403, Self.notAuthorized)
+        service.answers[base + "roles"] = (200, "{}")
+        service.answers["/admin/directory/v1/users"] = (200, "{}")
+        service.answers["/v1/policies"] = (403, #"{"error":{"message":"Denied","details":[{"reason":"SERVICE_DISABLED","domain":"googleapis.com"}]}}"#)
+        let result = try await callTool(auditor, "check-access", "{}", on: service, in: auditing)
+        XCTAssertTrue(result.text.contains("lacks the scope https://www.googleapis.com/auth/admin.directory.orgunit.readonly"), result.text)
+        XCTAssertTrue(result.text.contains("Cloud Identity API is turned off"), result.text)
+        let roles = try await callTool(auditor, "admin-roles", "{}", on: service, in: auditing)
+        XCTAssertTrue(roles.isError && roles.text.contains("role assignments"), roles.text)
+    }
+
+    func testWorkspaceAuditListsUnitPathsWhenPolicyAccessIsUnavailable() async throws {
+        let service = FakeService()
+        service.answers["/admin/directory/v1/customer/my_customer/orgunits"] = (200, #"{"organizationUnits":[{"orgUnitId":"id:eng","orgUnitPath":"/Engineering"},{"orgUnitId":"id:root","orgUnitPath":"/"}]}"#)
+        let result = try await callTool(auditor, "org-units", "{}", on: service, in: auditing)
+        XCTAssertTrue(result.text.contains("/Engineering") && result.text.contains("eng"), result.text)
+        XCTAssertEqual(service.requests.count, 1)
+        XCTAssertEqual(queryItems(service.requests.first)["type"], "allIncludingParent")
+    }
+
+    func testWorkspaceChromeInventoriesAndScopeRequirements() async throws {
+        let service = FakeService()
+        let base = "/v1/customers/my_customer/reports:"
+        service.sequences[base + "countChromeVersions"] = [
+            (200, #"{"browserVersions":[{"version":"140.1","count":"7","system":"MAC"}],"nextPageToken":"after"}"#),
+            (200, #"{"browserVersions":[{"version":"141.1","count":"9","system":"WINDOWS"}]}"#)]
+        let versions = try await callTool(auditor, "chrome", #"{"report":"versions"}"#, on: service, in: auditing)
+        XCTAssertTrue(!versions.isError && versions.text.contains("140.1") && versions.text.contains("141.1"), versions.text)
+        XCTAssertEqual(service.requests.last?.url?.host, "chromemanagement.googleapis.com")
+        XCTAssertEqual(queryItems(service.requests.last)["pageToken"], "after")
+        service.answers[base + "countInstalledApps"] = (200, #"{"installedApps":[{"appId":"abc","displayName":"Notes","permissions":["tabs"],"browserDeviceCount":"3","appInstallType":"NORMAL"}],"nextPageToken":"more"}"#)
+        let apps = try await callTool(GoogleWorkspace.adapter, "chrome", #"{"report":"extensions","limit":1}"#, on: service, in: workspace)
+        XCTAssertTrue(apps.text.contains("Notes") && apps.text.contains("tabs") && apps.text.contains("abc"), apps.text)
+        XCTAssertEqual(apps.structured?["incomplete"] as? Bool, true)
+        service.answers[base + "findInstalledAppDevices"] = (200, #"{"devices":[{"machine":"mac-01","deviceId":"device1"}]}"#)
+        let devices = try await callTool(auditor, "chrome", #"{"report":"extension-devices","appId":"abc"}"#, on: service, in: auditing)
+        XCTAssertTrue(devices.text.contains("mac-01"), devices.text)
+        XCTAssertEqual(queryItems(service.requests.last)["appId"], "abc")
+        service.answers[base + "countChromeBrowsersNeedingAttention"] = (200, #"{"pendingBrowserUpdateCount":"51"}"#)
+        let attention = try await callTool(auditor, "chrome", #"{"report":"attention"}"#, on: service, in: auditing)
+        XCTAssertTrue(attention.text.contains("51") && !attention.text.contains("0 inactive"), attention.text)
+        service.answers["/admin/directory/v1/customer/my_customer/devices/chromeos"] = (200, #"{"chromeosdevices":[{"serialNumber":"x001","status":"ACTIVE","osVersion":"140","orgUnitPath":"/Staff"}]}"#)
+        let chromeOS = try await callTool(auditor, "chrome", #"{"report":"chromeos"}"#, on: service, in: auditing)
+        XCTAssertTrue(chromeOS.text.contains("x001") && chromeOS.text.contains("/Staff"), chromeOS.text)
+        service.answers["/v1/userinfo"] = (200, #"{"email":"j@kestrel.example","email_verified":true}"#)
+        service.answers["/admin/directory/v1/users/j@kestrel.example"] = (200, #"{"customerId":"C123"}"#)
+        service.answers["/v1/customers/C123/profiles"] = (200, #"{"chromeBrowserProfiles":[{"userEmail":"a@kestrel.example","deviceInfo":{"machine":"mac-02"},"browserVersion":"142.3","lastPolicySyncTime":"2026-01-01T00:00:00Z"}]}"#)
+        let profiles = try await callTool(auditor, "chrome", #"{"report":"profiles"}"#, on: service, in: auditing)
+        XCTAssertTrue(profiles.text.contains("mac-02") && profiles.text.contains("a@kestrel.example") && profiles.text.contains("142.3"), profiles.text)
+        XCTAssertTrue(service.requests.allSatisfy { $0.httpMethod == "GET" })
+        for tool in [GoogleWorkspace.preset, try tool("Google Workspace Audit")] {
+            XCTAssertTrue(tool.setup.first?.contains("chromemanagement.googleapis.com") == true, "Enable the API before choosing its scopes")
+            let auth = try oauth(tool)
+            for suffix in ["chrome.management.reports.readonly", "chrome.management.profiles.readonly", "admin.directory.device.chromeos.readonly", "userinfo.email"] {
+                XCTAssertTrue(auth.unlistedScopes.contains("https://www.googleapis.com/auth/" + suffix), "New scopes must allow existing sign-ins to keep working")
+                XCTAssertTrue(tool.setup.joined().contains(suffix))
+            }
+        }
+    }
+
+    func testChromeSecurityWatchIncludesHighSignalEventsAndSkipsRoutineInstalls() async throws {
+        let service = FakeService()
+        let path = "/admin/reports/v1/activity/users/all/applications/"
+        for report in Set(GoogleWorkspace.watched.map(\.application)) { service.answers[path + report] = (200, "{}") }
+        service.answers[path + "chrome"] = (200, #"{"items":[{"id":{"time":"2026-11-19T09:20:00.000Z","uniqueQualifier":"1"},"events":[{"name":"SUSPICIOUS_BROWSER_LAUNCH"},{"name":"PASSWORD_REUSE"},{"name":"PASSWORD_BREACH"},{"name":"MALWARE_TRANSFER"},{"name":"BROWSER_EXTENSION_INSTALL"}]}]}"#)
+        let alerts = try await GoogleWorkspace.adapter.alerts(since: Date(timeIntervalSince1970: 0), connection: workspace, access: service)
+        XCTAssertEqual(alerts.count, 4, "\(alerts.map(\.id))")
+        XCTAssertFalse(alerts.contains { $0.id.contains("BROWSER_EXTENSION_INSTALL") })
+    }
+
     // MARK: Scope guard
 
     /// Every Google scope Pion asks for, with where it was checked. A scope can be accepted by an API's method and still
@@ -1105,7 +1205,10 @@ final class GoogleTests: XCTestCase {
         "https://www.googleapis.com/auth/admin.directory.group.readonly": "on Google's scope list; live on the champion's tenant",
         "https://www.googleapis.com/auth/admin.directory.device.mobile.readonly": "on Google's scope list; live on the champion's tenant",
         "https://www.googleapis.com/auth/admin.directory.domain.readonly": "on Google's scope list; Directory API, which takes an admin's own sign-in; domains.list accepts it",
-        "https://www.googleapis.com/auth/cloud-identity.policies.readonly": "on Google's scope list; policies.list accepts it; Google lets only a super admin use the Policy API",
+        "https://www.googleapis.com/auth/cloud-identity.policies.readonly": "on Google's scope list; policies.list accepts it for delegated and super admins",
+        "https://www.googleapis.com/auth/chrome.management.reports.readonly": "on Google's scope list; Chrome Management Reports API allows delegated admins",
+        "https://www.googleapis.com/auth/chrome.management.profiles.readonly": "on Google's scope list; Chrome Management Profiles API allows delegated admins",
+        "https://www.googleapis.com/auth/admin.directory.device.chromeos.readonly": "on Google's scope list; Directory chromeosdevices.list accepts it",
         "https://www.googleapis.com/auth/admin.directory.orgunit.readonly": "on Google's scope list; Directory API, which takes an admin's own sign-in; orgunits.list accepts it",
         "https://www.googleapis.com/auth/admin.directory.user": "on Google's scope list",
         "https://www.googleapis.com/auth/admin.directory.user.security": "on Google's scope list",
@@ -1123,7 +1226,7 @@ final class GoogleTests: XCTestCase {
         for preset in PionCatalogue.entries where preset.adapter?.hasPrefix("google-") == true {
             guard case .connection(let configuration) = preset.configuration, let oauth = configuration.oauth else { continue }
             tools += 1
-            for scope in oauth.scopes {
+            for scope in oauth.scopes + oauth.unlistedScopes {
                 XCTAssertNotNil(Self.checkedScopes[scope], "\(preset.name) asks for \(scope), which nobody has checked a sign-in can request")
             }
         }

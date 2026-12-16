@@ -14,8 +14,8 @@ public struct MCPOAuthConfiguration: Equatable, Sendable {
     /// Where a device sign-in starts, for a service that signs native apps in that way: the person approves a code
     /// on the service's page instead of being sent back to the app, which needs no client secret.
     public let deviceAuthorizationEndpoint: URL?
-    /// Scopes asked for besides `scopes` that the service never lists among those it granted, as Microsoft never lists
-    /// offline_access: a sign-in is not refused for their absence, as it is for any of `scopes`.
+    /// Additional scopes requested at sign-in whose absence does not invalidate the grant. Some providers
+    /// omit them from responses. Optional features may also be unavailable on an older or partial grant.
     public let unlistedScopes: [String]
 
     public init(issuer: URL, authorizationEndpoint: URL, tokenEndpoint: URL,

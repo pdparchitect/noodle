@@ -24,9 +24,8 @@ Pion has three Google Workspace admin tools, each with its own sign-in:
   exactly what it will do and the agent's reason, and runs only once approved.
   The Investigation's Audit Log records each request and how it was decided.
 
-They are separate so that each sign-in holds only what its work needs. Google
-lets only a super admin read the organisation's settings, which an audit needs
-and a tool that stays signed in to watch for attacks should not have. The access
+Audit reads the policies its administrator can see. Detection can watch
+for attacks without access to those policies. The access
 to change accounts is given on purpose, to the agents you choose: an agent
 without the containment tool cannot request its actions, and the sign-ins of
 the other two never carry access that could change an account.
@@ -77,7 +76,7 @@ domain-wide delegation, so make none for it.
 
 | Project | Tools | APIs to enable |
 | --- | --- | --- |
-| For reading, such as `sec-read` | Google Workspace Detection and Audit, Google Cloud Detection and Audit | Admin SDK, Cloud Identity, Cloud Logging, Cloud Asset, Security Command Center, Cloud Resource Manager, Policy Analyzer, Recommender |
+| For reading, such as `sec-read` | Google Workspace Detection and Audit, Google Cloud Detection and Audit | Admin SDK, Cloud Identity, Chrome Management for Chrome inventory, Cloud Logging, Cloud Asset, Security Command Center, Cloud Resource Manager, Policy Analyzer, Recommender |
 | For acting, such as `sec-respond` | Google Workspace Containment, Google Cloud Containment | Admin SDK, IAM, Cloud Resource Manager, Compute Engine, Cloud Storage |
 
 The projects hold only the APIs and clients, and no resources. Google asks for a
@@ -89,12 +88,12 @@ people as possible change either project, the second above all.
 | Account | Signs in to | Access |
 | --- | --- | --- |
 | Detection | Google Workspace Detection and Google Cloud Detection | An admin role that only reads, and viewer roles in IAM |
-| Workspace Audit | Google Workspace Audit | Super admin, for the organisation's settings, or an admin role that only reads without them |
+| Workspace Audit | Google Workspace Audit | A delegated admin with read access to the settings under review |
 | Cloud Audit | Google Cloud Audit | Viewer roles in IAM |
 | Workspace Containment | Google Workspace Containment | The Pion Containment admin role |
 | Cloud Containment | Google Cloud Containment | The Pion Containment custom role in IAM |
 
-Keep the super admin out of every other tool. A super admin can make itself an
+Keep super admins out of Detection and Containment. A super admin can make itself an
 administrator of Google Cloud, and Google Cloud Audit's sign-in can do whatever
 its account can, so the two must not be one account. Protect all five with
 security keys.
@@ -136,19 +135,45 @@ passwords, change recovery details or make someone an admin, and Google offers
 nothing narrower. Pion only ever asks Google for the actions listed in this
 guide, but the admin role is what really limits a sign-in, should anything go
 wrong. So the setup steps have you sign in with an admin account kept for Pion,
-whose role allows only what the tool needs. The one place for a super admin is
-Google Workspace Audit, where every access Pion asks for is read-only, so the
-sign-in can change nothing whoever signs in.
+whose role allows only what the tool needs. Different requests can succeed or
+fail on the same account. Ask the agent to run **check-access** on each tool.
 
-Anyone in your organisation can complete the sign-in, admin or not. Without the
-right admin role every request is refused, and the agents are told what the
-role is missing.
+## Managed Chrome and ChromeOS
+
+Audit and Detection can both read Chrome inventory. Enable the
+[Chrome Management API](https://console.cloud.google.com/apis/library/chromemanagement.googleapis.com)
+in the reading project before adding the scopes in **Setup Steps**. Reconnect
+each tool to grant the new scopes. Existing sign-ins can keep reading the
+reports they already have access to.
+
+| What to ask the agent for | What to check in the admin role |
+| --- | --- |
+| Browser versions by platform and channel | View Chrome Versions Report |
+| Recent enrolments, inactive browsers and pending updates | View Chrome Insights Report |
+| Installed apps and extensions, their permissions and the machines reporting an app ID | View Extensions List Report |
+| Managed profiles, user, device, browser version and last policy sync | Settings › Managed Browsers and access to the signed-in user's Directory entry |
+| ChromeOS serial numbers, status, OS version, organisational unit and last sync | Access to view ChromeOS devices |
+
+Google lists the [report privileges](https://developers.google.com/chrome/management/guides/reports_api)
+under **Services › Chrome Management** or **Services › ChromeOS › Settings**.
+Review the [managed profile privilege](https://developers.google.com/chrome/management/guides/profiles_api)
+before granting it. If it gives more control than intended, ask the admin
+for an export instead.
+
+Keep browser, profile and device counts separate. One machine can have several
+profiles. A profile alone does not prove that the browser is enrolled. Each
+report depends on what the organisation collects and the admin can see.
+
+Detection watches reported Chrome password breaches and reuse, suspicious
+browser launches, unsafe site visits and malware transfers. Review the event
+outcome to see whether Google blocked the action. Ask for the Chrome activity
+report to review routine extension installations.
 
 ## Google Workspace Detection
 
-Pion asks only for read-only access: to audit reports, and to users, admin
-roles, groups, mobile devices and domains. With it agents can investigate an
-account:
+Detection reads audit reports, users, admin roles, groups, mobile devices,
+domains and [Chrome inventory](#managed-chrome-and-chromeos). Agents can
+investigate an account in several ways.
 
 - **Its activity**, and what admins did to it, in one timeline across every
   report it appears in: sign-ins, password, recovery and 2-step verification
@@ -242,24 +267,26 @@ The access apps hold *now*, rather than what the audit log recorded, can only be
 read with the access that also signs people out, so it is in Google Workspace
 Containment.
 
-**Least access:** an admin account kept for Pion, with a custom role holding only
-**Reports**, **Users › Read**, **Groups › Read**, and read access to admin roles,
-mobile devices and domains, never a super admin, as this tool stays signed in.
+**Least access** starts with a dedicated delegated admin and a custom role
+holding **Reports**, **Users › Read** and **Groups › Read**. Add read access
+to admin roles, mobile devices and domains where available. Keep super admins
+out of Detection because it stays signed in.
 Its Google Cloud project needs the
 [Admin SDK API](https://console.cloud.google.com/apis/library/admin.googleapis.com)
 enabled.
 
-Google does not say which Admin console privileges let a role read admin roles,
-mobile devices and domains. If agents are told something cannot be read, add the
-privilege for it to the role and try again; audit reports keep working
-meanwhile.
+If a read fails, ask a super admin to review the account under
+**Directory › Users › Admin roles and privileges**. Check the inherited roles
+and organisational units under **Privileges**. Mobile Device Management and
+Domain Management allow changes. Leave them off when the review needs only
+evidence and ask the admin for any missing records.
 
 ## Google Workspace Audit
 
-Pion asks for the same read-only access as Detection, and for two more that only
-an audit needs: the organisation's current settings, through Cloud Identity,
-and its organisational units, to name the ones each setting applies to. With it
-agents gather:
+Audit adds read access to current settings through Cloud Identity and to
+organisational units through the Directory. Ask for the visible unit paths
+and IDs to check which groups of users are covered, even if the account
+cannot read the policies themselves.
 
 - **The organisation's current settings:** whether 2-step verification is
   enforced and with which methods, less secure apps, how long web sessions
@@ -294,26 +321,21 @@ agents gather:
 - **Evidence of change:** who changed a setting or a role, and when, from the
   admin events.
 
-**Who signs in.** Google lets
-[only a super admin](https://docs.cloud.google.com/identity/docs/concepts/overview-policies)
-read the organisation's current settings, so a full audit needs one:
-
-- **A super admin kept for this tool**, with a security key. Every access Pion
-  asks for here is read-only, so a lost sign-in could read the organisation's
-  setup but change nothing.
-- **Or an admin with a custom role** holding only **Reports**, **Users › Read**,
-  **Groups › Read**, **Organizational Units › Read** and read access to admin
-  roles, mobile devices and domains. Everything works but the settings, and
-  agents ask you for those Admin console pages instead.
+**Who signs in.** Start with a delegated admin who has **Reports**, **Users › Read**,
+**Groups › Read**, **Organizational Units › Read** and read access to the
+policies being reviewed. Google [limits delegated administrators to policies
+they can see](https://docs.cloud.google.com/identity/docs/how-to/list-get-policies#list_policies_as_a_delegated_administrator).
+A missing setting may be outside the account's access, unset or unavailable
+in the edition. Ask a super admin for the relevant Admin console pages before
+drawing a conclusion about a missing setting.
 
 Its Google Cloud project needs the
 [Admin SDK API](https://console.cloud.google.com/apis/library/admin.googleapis.com)
 and the [Cloud Identity API](https://console.cloud.google.com/apis/library/cloudidentity.googleapis.com)
 enabled.
 
-Laptops, desktops and company-owned devices are not listed: the
-access Google's device list takes is not among those Google lists for a
-sign-in like Pion's. The mobile audit report's events still cover laptops and desktops
+Chrome and ChromeOS reports do not cover every laptop or desktop.
+The mobile audit report's events also cover laptops and desktops
 enrolled through endpoint verification, as device types `DESKTOP_CHROME`,
 `MAC`, `WINDOWS` and `LINUX`. The apps that hold access to accounts now and
 users' app passwords are read with Google Workspace Containment, as Google gives
@@ -417,14 +439,14 @@ Pion switch for this handoff, and it does not create a command-line login profil
 
 ## When something does not work
 
-Each tool can check its own setup. Ask an agent to run **check-access**: it
-tries each thing the tool reads once, including the Gmail and Takeout reports,
-which a working sign-in report does not prove, and lists what works and, for
-what does not, exactly what to change: a scope missing from the sign-in (add it under
-Data Access and sign the tool in again), an API turned off in the Google Cloud
-project (with the link to turn it on), or a privilege missing from the admin's
-role. Any refused call says the same, so an agent can tell you the fix without
-running the check. Google Workspace Containment tries reading users, one
+Ask an agent to run **check-access**. Audit and Detection check the verified
+email and admin status when available, then try individual reads. A successful
+request can still return only part of the organisation. If Google reports a
+missing scope, add it under **Data Access** and reconnect. If an API is disabled,
+enable it in the reading project. If only one request returns HTTP 401, check
+the scope and role for that request before assuming the sign-in expired.
+
+Google Workspace Containment tries reading users, one
 non-admin's sessions and the mobile devices; it does not try suspending,
 resetting a password, removing recovery details or acting on a phone, as those
 change an account, and says instead what each needs.
@@ -449,14 +471,14 @@ change an account, and says instead what each needs.
   happen and keeps most for 180 days. Gmail events can be read only for windows
   of 30 days at most, so a longer timeline reads Gmail for its last 30 days.
 - **What these tools cannot see:** current mail forwarding addresses, filters
-  and delegates, a list of laptops and desktops, and Google's own Alert Center.
+  and delegates, a complete laptop and desktop inventory, and Google's own Alert Center.
   Google shows mail settings and the Alert Center only to a service account
   with domain-wide delegation, which Pion does not use. The mobile report's
   events do include laptops and desktops enrolled through endpoint
   verification. Connect Proofpoint or Microsoft Defender for mail, and
   CrowdStrike or Defender for endpoints.
-- **Settings as they are now are in Google Workspace Audit**, signed in as a
-  super admin. Detection sees a setting only when someone changes it, in the
+- **Google Workspace Audit shows the current settings its account can read.**
+  Detection sees a setting only when someone changes it, in the
   admin events. Without Audit, agents ask you for the Admin console page when
   a setting matters.
 - **Containment cannot act on admins.** User Security Management never covers

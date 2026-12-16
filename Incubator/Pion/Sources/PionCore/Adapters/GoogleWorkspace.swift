@@ -81,6 +81,11 @@ public enum GoogleWorkspace {
         sharing to remove, and each phishing mail's Message-ID with who received it, for the Admin console's security \
         investigation tool.
 
+        Use chrome to check managed profiles, browser versions, pending updates, installed extensions and their devices, \
+        and ChromeOS devices. Reporting and admin access limit these lists. A profile is not proof of browser enrolment. \
+        Check activity with application chrome for extension installs. The watch includes suspicious launches, password \
+        reuse and breaches, unsafe site visits and malware transfers. Check the event outcome before reporting harm.
+
         ## Caveats
 
         - Silence is not proof: Google lists events minutes to hours late, keeps most for 180 days, and Gmail events only in \
@@ -90,7 +95,7 @@ public enum GoogleWorkspace {
         - How the organisation is set up now, such as 2-step verification enforcement and Drive sharing, its domains and \
         the whole list of phones are in Google Workspace Audit. Here a setting shows only when someone changes it, in the \
         admin events: without Audit, ask the champion for the Admin console page and say what you could not check.
-        - This tool cannot see current mail forwarding addresses, filters or delegates, a list of laptops and desktops, or \
+        - This tool cannot see current mail forwarding addresses, filters or delegates, a full inventory of laptops and desktops, or \
         Google's Alert Center. The mobile report's events do cover laptops and desktops enrolled through endpoint \
         verification, as device types DESKTOP_CHROME, MAC, WINDOWS and LINUX.
         - These investigation operations only read: recommend suspending a user, signing them out, resetting their \
@@ -100,17 +105,26 @@ public enum GoogleWorkspace {
         iconName: "google-workspace",
         configuration: .connection(.init(endpointTemplate: "https://admin.googleapis.com",
             fields: [ToolField(key: "clientID", title: "Client ID", placeholder: "1234-abc.apps.googleusercontent.com", kind: .identifier)],
-            oauth: .google(scopes: readScopes, clients: []),
+            oauth: .google(scopes: readScopes, clients: [], optionalScopes: extraReadScopes),
             oauthClientField: "clientID", adapter: "google-workspace")),
         setup: setup)
 
     static let setup = [
-        GoogleProject.read("the [Admin SDK API](https://console.cloud.google.com/apis/library/admin.googleapis.com)"),
-        GoogleProject.consent(readScopes),
+        GoogleProject.read("the [Admin SDK API](https://console.cloud.google.com/apis/library/admin.googleapis.com) and, for Chrome inventory, the \(chromeAPI)"),
+        GoogleProject.consent(readScopes + extraReadScopes),
         GoogleProject.client,
-        "In the Admin console's [Admin roles](https://admin.google.com/ac/roles), create a role such as **Pion Detection** with only **Reports**, **Users › Read**, **Groups › Read** and read access to admin roles, devices and domains, and assign it to an admin account kept for Pion, never a super admin, as this tool stays signed in. Google Workspace Audit reads the settings only a super admin may.",
-        "Choose **Add & Connect** and sign in as that admin.",
+        "In the Admin console's [Admin roles](https://admin.google.com/ac/roles), assign a dedicated delegated admin **Reports**, **Users › Read** and **Groups › Read**. Keep super admin accounts out of Detection.",
+        readAccessStep,
+        chromeStep,
+        "Choose **Add & Connect** and sign in as that admin. Ask an agent to run check-access.",
     ]
+
+    static let readAccessStep = "For gaps, ask a super admin to open **Directory › Users › your account › Admin roles and privileges**. Check inherited roles and which organisational units they cover. For roles, mobile devices and domains, use read privileges where available. Leave management rights off and request separate evidence for any gaps."
+    static let chromeAPI = "[Chrome Management API](https://console.cloud.google.com/apis/library/chromemanagement.googleapis.com)"
+    static let chromeStep = "For Chrome inventory, check **View Chrome Versions Report**, **View Extensions List Report** and **View Chrome Insights Report** in **Services › Chrome Management**. Profiles need **Settings › Managed Browsers**. Skip privileges that would give unwanted control. Check that your organisation reports Chrome activity. Reconnect after adding scopes."
+
+    // Missing optional scopes leave existing sign-ins and the alert watch working.
+    static let extraReadScopes = [GoogleCloud.emailScope, Need.chromeVersions.scope, Need.chromeProfiles.scope, Need.chromeOS.scope]
 
     /// What Detection and Audit both ask for, read-only: audit reports, users, their admin roles, groups, mobile devices
     /// and domains. Laptops and desktops are in Cloud Identity's device API, whose read-only scope is not on Google's
@@ -126,7 +140,7 @@ public enum GoogleWorkspace {
     static let operations: [any ServiceOperation] = [
         IssueAccessToken(),
         Activity(), SecurityEvents(), AdminRoles(), Users(), UserGroups(), UserDevices(), AllDevices(), PolicySettings(), GroupMembers(), OAuthApps(), AppActivity(), UserTimeline(),
-        IPActivity(), LinkClicks(), Domains(), CheckAccess(), AuditCheckAccess(), DriveExposure(), MailTrace(), ClientActivity(),
+        IPActivity(), LinkClicks(), Domains(), OrgUnits(), CheckAccess(), AuditCheckAccess(), Chrome(), DriveExposure(), MailTrace(), ClientActivity(),
         UserState(), Tokens(), Apps(), AppPasswords(), ContainmentDevices(), ContainmentCheckAccess(), SignOut(), ResetPassword(), RemoveRecovery(),
         RevokeToken(), DeleteAppPassword(), InvalidateBackupCodes(), DeviceBlock(), Suspend(), Unsuspend(),
     ]
@@ -256,6 +270,8 @@ public enum GoogleWorkspace {
         ("token", "authorize", nil),
         // A harmful app found on a phone, read with the filter below.
         ("mobile", "APPLICATION_EVENT", nil),
+        ("chrome", "SUSPICIOUS_BROWSER_LAUNCH", nil), ("chrome", "PASSWORD_REUSE", nil), ("chrome", "PASSWORD_BREACH", nil),
+        ("chrome", "MALWARE_TRANSFER", nil), ("chrome", "UNSAFE_SITE_VISIT", nil),
         // A file a user made public on the web or open to anyone with the link, kept by its new link sharing below.
         // A share with one outside person is not watched: telling it from an inside one takes the organisation's
         // domains, and it is far more common; drive-exposure lists them.
@@ -275,7 +291,7 @@ public enum GoogleWorkspace {
     /// rather than asked for event by event: Google allows only 250 filtered requests a minute, a request naming an event
     /// among them, and these reports are quiet enough to read whole. One with more than `mostRead` events in a window is then read event by
     /// event too, so a busy domain's watched events are never cut off.
-    static let readWhole: Set<String> = ["admin", "user_accounts", "takeout", "vault"]
+    static let readWhole: Set<String> = ["admin", "user_accounts", "takeout", "vault", "chrome"]
 
     /// The most events read of a report read whole, or of a watched event mostly left out here, such as the apps granted
     /// access, before it is said to be cut short.
@@ -581,6 +597,7 @@ public enum GoogleWorkspace {
     /// organisations do every day; then exports, apps granted access and files made public; then devices; then rules, which fire far more
     /// often.
     static let watchedTiers: [String: Int] = [
+        "chrome": 3, "chrome/PASSWORD_BREACH": 0, "chrome/PASSWORD_REUSE": 0,
         "login": 0, "user_accounts": 0, "admin": 1, "takeout": 2, "vault": 2, "token": 2, "drive": 2, "mobile": 3, "rules": 4,
         "admin/TURN_OFF_2_STEP_VERIFICATION": 0, "admin/CHANGE_RECOVERY_EMAIL": 0, "admin/ADD_RECOVERY_EMAIL": 0, "admin/CHANGE_RECOVERY_PHONE": 0,
         "admin/ADD_RECOVERY_PHONE": 0, "admin/SECURITY_KEY_REGISTERED_FOR_USER": 0, "admin/REVOKE_SECURITY_KEY": 0,
@@ -680,7 +697,8 @@ public enum GoogleWorkspace {
     /// One page of a Directory list, whichever list it is.
     struct DirectoryPage<Item: Decodable>: Decodable {
         let users: [Item]?, groups: [Item]?, members: [Item]?, items: [Item]?, mobiledevices: [Item]?, nextPageToken: String?
-        var listed: [Item] { users ?? groups ?? members ?? items ?? mobiledevices ?? [] }
+        let chromeosdevices: [Item]?
+        var listed: [Item] { users ?? groups ?? members ?? items ?? mobiledevices ?? chromeosdevices ?? [] }
     }
 
     /// A Directory list read page after page up to `limit`, and whether there was more, so a large org's admins,
@@ -743,6 +761,94 @@ public enum GoogleWorkspace {
 }
 
 extension GoogleWorkspace {
+    /// Chrome reports count reporting browsers. A managed profile, an enrolled ChromeOS device and
+    /// the machines reporting a particular extension are different populations.
+    struct Chrome: ServiceOperation {
+        enum Report: String, Decodable, CaseIterable, Sendable {
+            case versions, attention, profiles, extensions, devices = "extension-devices", chromeos
+
+            var need: Need {
+                switch self {
+                case .versions: .chromeVersions
+                case .attention: .chromeInsights
+                case .profiles: .chromeProfiles
+                case .extensions, .devices: .chromeApps
+                case .chromeos: .chromeOS
+                }
+            }
+        }
+
+        struct Input: Decodable, Sendable { let report: Report, appId: String?, limit: Int? }
+        static let name = "chrome"
+        static let capped = true
+        static let jobs: Set<ToolJob> = [.detection, .audit]
+        static let summary = "Managed Chrome browser version counts, pending updates, managed profiles and policy sync, apps and extensions with permissions, machines reporting an app, or ChromeOS devices. Only what this account can see and devices report."
+        static let input = JSONSchema.object([
+            "report": .string("Use extensions to find an appId, then extension-devices for the machines reporting it. Profiles may include several on one machine.", oneOf: Report.allCases.map(\.rawValue)),
+            "appId": .string("The app or extension ID from extensions. Required for extension-devices only."),
+            "limit": .integer("Maximum rows to return.", minimum: 1, maximum: 5000),
+        ], required: ["report"])
+
+        typealias Row = [String: GoogleCloud.JSON]
+        static func rows(_ report: Report, on service: ServiceClient, customer: String?, appID: String?, limit: Int) async throws
+            -> (items: [Row], more: Bool) {
+            let client = try service.at(host: report.need.apiID)
+            let base = ["v1", "customers", "my_customer"]
+            var query: [String: String?] = [:]
+            let path: [String]
+            switch report {
+            case .chromeos:
+                query["fields"] = "nextPageToken,chromeosdevices(deviceId,serialNumber,model,status,orgUnitPath,osVersion,lastSync,bootMode,autoUpdateExpiration)"
+                return try await listAll(client, ["admin", "directory", "v1", "customer", "my_customer", "devices", "chromeos"],
+                                         query: query, pageSize: 300, limit: limit)
+            case .attention:
+                let counts: Row = try await client.get(base + ["reports:countChromeBrowsersNeedingAttention"])
+                return (counts.isEmpty ? [] : [counts], false)
+            case .profiles:
+                guard let customer, !customer.isEmpty, customer.allSatisfy({ $0.isLetter || $0.isNumber }) else {
+                    throw ServiceError.input("Google did not identify this account's customer. Run check-access.")
+                }
+                path = ["v1", "customers", customer, "profiles"]
+                query["fields"] = "nextPageToken,chromeBrowserProfiles(profilePermanentId,userEmail,deviceInfo(machine,deviceType,affiliatedDeviceId),browserVersion,browserChannel,osPlatformType,osVersion,lastActivityTime,lastPolicySyncTime,lastStatusReportTime,extensionCount,affiliationState)"
+            case .versions:
+                path = base + ["reports:countChromeVersions"]
+            case .extensions:
+                path = base + ["reports:countInstalledApps"]
+                query["fields"] = "nextPageToken,installedApps(appId,displayName,appType,appSource,appInstallType,disabled,permissions,browserDeviceCount,profileCount,riskAssessment)"
+            case .devices:
+                guard let id = appID?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty, id.count <= 255 else {
+                    throw ServiceError.input("Give the appId from the extensions report.")
+                }
+                path = base + ["reports:findInstalledAppDevices"]
+                query["appId"] = id
+            }
+            return try await identityList(client, path, query: query, pageSize: 100, limit: limit)
+        }
+
+        func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
+            let limit = try ReadLimit.listed(input.limit, 500, maximum: 5000, "Ask for between 1 and 5000 rows.")
+            guard input.report == .devices || input.appId == nil else { throw ServiceError.input("Use appId only with extension-devices.") }
+            var customer: String?
+            if input.report == .profiles {
+                let signer = await GoogleCloud.signedIn(service)
+                guard let email = signer.email else { throw ServiceError.input("Google did not confirm the account. Run check-access to check the email scope.") }
+                customer = try await directoryAccount(email, on: service).customerId
+            }
+            let page = try await read(input.report.need) {
+                try await Self.rows(input.report, on: service, customer: customer, appID: input.appId, limit: limit)
+            }
+            let rows = Array(page.items.prefix(limit))
+            let incomplete = page.more || page.items.count > rows.count
+            var lines = ["Chrome \(input.report.rawValue) — \(rows.count) rows. Coverage depends on reporting and account access."]
+            for row in rows {
+                lines.append(row.keys.sorted().map { "\($0)=\(row[$0]!.compact(300))" }.joined(separator: ", "))
+            }
+            if incomplete { lines.append(GoogleWorkspace.incomplete("Chrome results")) }
+            struct Result: Encodable { let report: String, rows: [Row], incomplete: Bool }
+            return try ServiceResult(text: lines.joined(separator: "\n"), structured: Result(report: input.report.rawValue, rows: rows, incomplete: incomplete))
+        }
+    }
+
     struct Activity: ServiceOperation {
         struct Input: Decodable, Sendable {
             let application: String, user: String?, eventName: String?, ip: String?, filters: String?, since: String?, until: String?, limit: Int?
@@ -1357,15 +1463,15 @@ extension GoogleWorkspace {
                 incomplete = incomplete || listed.more
                 return listed.items
             }
-            let (roles, assignments) = try await GoogleWorkspace.read(.adminRoles) { () async throws -> ([Role], [Assignment]) in
-                let roles: (items: [Role], more: Bool) = try await GoogleWorkspace.listAll(directory, base + ["customer", "my_customer", "roles"],
-                                                                                           query: [:], pageSize: 100)
-                let assignments: (items: [Assignment], more: Bool) = try await GoogleWorkspace.listAll(
+            let (roles, moreRoles): ([Role], Bool) = try await GoogleWorkspace.read(.adminRoles) {
+                try await GoogleWorkspace.listAll(directory, base + ["customer", "my_customer", "roles"], query: [:], pageSize: 100)
+            }
+            let (assignments, moreAssignments): ([Assignment], Bool) = try await GoogleWorkspace.read(.assignments) {
+                try await GoogleWorkspace.listAll(
                     directory, base + ["customer", "my_customer", "roleassignments"],
                     query: user.map { ["userKey": $0, "includeIndirectRoleAssignments": "true"] } ?? [:], pageSize: 200)
-                incomplete = incomplete || roles.more || assignments.more
-                return (roles.items, assignments.items)
             }
+            incomplete = incomplete || moreRoles || moreAssignments
             var names = Dictionary(superAdmins.map { ($0.id, $0.primaryEmail ?? $0.id) }, uniquingKeysWith: { first, _ in first })
             for id in Set(assignments.filter { !$0.group }.map(\.assignedTo)).subtracting(names.keys).sorted().prefix(ReadLimit.most(500)) {
                 // A holder the users do not know is not a person's account: a service account given a role shows only
@@ -1678,15 +1784,26 @@ extension GoogleWorkspace {
                                 scope: "https://www.googleapis.com/auth/admin.directory.user.readonly", privilege: "Users › Read")
         static let adminRoles = Need(title: "Admin roles", api: "Admin SDK API", apiID: "admin.googleapis.com",
                                      scope: "https://www.googleapis.com/auth/admin.directory.rolemanagement.readonly", privilege: "read access to admin roles")
+        static let assignments = Need(title: "Role assignments", api: adminRoles.api, apiID: adminRoles.apiID,
+                                      scope: adminRoles.scope, privilege: "visibility of admin role assignments")
         static let groups = Need(title: "Groups", api: "Admin SDK API", apiID: "admin.googleapis.com",
                                  scope: "https://www.googleapis.com/auth/admin.directory.group.readonly", privilege: "Groups › Read")
         static let mobileDevices = Need(title: "Mobile devices", api: "Admin SDK API", apiID: "admin.googleapis.com",
                                         scope: "https://www.googleapis.com/auth/admin.directory.device.mobile.readonly", privilege: "read access to devices")
-        /// Google's Policy API overview says only a super admin can use it.
         static let policies = Need(title: "Organisation settings", api: "Cloud Identity API", apiID: "cloudidentity.googleapis.com",
-                                   scope: "https://www.googleapis.com/auth/cloud-identity.policies.readonly", privilege: "super admin",
-                                   forbidden: "Google lets only a super admin read the organisation's current settings: sign this tool in as one, which its read-only scopes "
-                                       + "let change nothing, or ask the champion for the Admin console pages for the settings that matter, and say what you could not check.")
+                                   scope: "https://www.googleapis.com/auth/cloud-identity.policies.readonly", privilege: "access to the policies being reviewed",
+                                   forbidden: "Google refused the policies visible to this account. Check the delegated admin's privileges and request the relevant Admin console pages for any gaps.")
+        static let chromeOS = Need(title: "ChromeOS devices", api: users.api, apiID: users.apiID,
+                                   scope: "https://www.googleapis.com/auth/admin.directory.device.chromeos.readonly", privilege: "viewing ChromeOS devices")
+        static let chromeProfiles = Need(title: "Managed Chrome profiles", api: "Chrome Management API", apiID: "chromemanagement.googleapis.com",
+                                         scope: "https://www.googleapis.com/auth/chrome.management.profiles.readonly", privilege: "Chrome Management › Settings › Managed Browsers")
+        static func chromeReport(_ title: String, _ privilege: String) -> Need {
+            Need(title: title, api: chromeProfiles.api, apiID: chromeProfiles.apiID,
+                 scope: "https://www.googleapis.com/auth/chrome.management.reports.readonly", privilege: privilege)
+        }
+        static let chromeVersions = chromeReport("Chrome versions", "View Chrome Versions Report")
+        static let chromeApps = chromeReport("Chrome apps and extensions", "View Extensions List Report")
+        static let chromeInsights = chromeReport("Browsers needing attention", "View Chrome Insights Report")
         static let orgUnits = Need(title: "Organisational units", api: "Admin SDK API", apiID: "admin.googleapis.com",
                                    scope: "https://www.googleapis.com/auth/admin.directory.orgunit.readonly", privilege: "Organizational Units › Read")
         static let domains = Need(title: "Domains", api: "Admin SDK API", apiID: "admin.googleapis.com",
@@ -1695,7 +1812,8 @@ extension GoogleWorkspace {
                                            scope: "https://www.googleapis.com/auth/admin.directory.user", privilege: "Users › Read")
         static let security = Need(title: "Sessions, apps and app passwords", api: "Admin SDK API", apiID: "admin.googleapis.com",
                                    scope: "https://www.googleapis.com/auth/admin.directory.user.security",
-                                   privilege: "Security › User Security Management, which never covers admins,")
+                                   privilege: "Security › User Security Management",
+                                   forbidden: "User Security Management never covers admins, or the role lacks it")
         static let suspending = Need(title: "Suspending", api: "Admin SDK API", apiID: "admin.googleapis.com",
                                      scope: "https://www.googleapis.com/auth/admin.directory.user", privilege: "Users › Update › Suspend users")
         /// Google's privilege definitions say only a super admin can change another admin's settings.
@@ -1716,7 +1834,7 @@ extension GoogleWorkspace {
     static func fix(for error: Error, _ need: Need) -> String? {
         let said: String
         switch error {
-        case ServiceError.rejected: return "the sign-in expired or was revoked: sign the tool in again in Settings › Tools."
+        case ServiceError.rejected(let reason): said = reason ?? ""
         case ServiceError.forbidden(let reason): said = reason ?? ""
         case ServiceError.refused(let reason): said = reason
         case ServiceError.status(_, let reason): said = reason ?? ""
@@ -1731,9 +1849,12 @@ extension GoogleWorkspace {
             let link = said.range(of: #"https://\S+"#, options: .regularExpression).map { String(said[$0]).trimmingCharacters(in: CharacterSet(charactersIn: ".,)")) }
             return "the \(need.api) is turned off in the tool's Google Cloud project: enable it at \(link ?? "https://console.cloud.google.com/apis/library/" + need.apiID), then try again."
         }
+        if case ServiceError.rejected = error {
+            return "Google rejected this request (HTTP 401). If other reads work, check \(need.privilege) and the scope \(need.scope). If the sign-in fails across requests, sign the tool in again in Settings › Tools."
+        }
         if case ServiceError.forbidden = error {
             if let forbidden = need.forbidden { return forbidden }
-            return "the admin this tool signs in as may not do this: add \(need.privilege) to its role in the Admin console, or check the role is assigned to them."
+            return "Google refused this request (HTTP 403). Check the signed-in account's role for \(need.privilege), its organisational units and any access restrictions."
         }
         return nil
     }
@@ -1762,13 +1883,61 @@ extension GoogleWorkspace {
         struct Input: Decodable, Sendable {}
         static let name = "check-access"
         static let jobs: Set<ToolJob> = [.detection]
-        static let summary = "Tries each thing this tool reads once and says what works and, for what does not, exactly what to change: a scope, an API or the admin's role. Run it when a tool is refused."
+        static let summary = "Checks the signed-in account, its admin status where visible and access to reports and inventories. Each successful check proves only that request. Use it to investigate missing access."
         static let input = JSONSchema.object([:])
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            let lines = await GoogleWorkspace.check(try GoogleWorkspace.readProbes(service))
-            return try ServiceResult(text: lines.joined(separator: "\n"), structured: ["checks": lines])
+            try await GoogleWorkspace.checkReads(service, audit: false)
         }
+    }
+
+    struct DirectoryAccount: Decodable {
+        let isAdmin: Bool?, isDelegatedAdmin: Bool?, customerId: String?
+        var role: String {
+            if isAdmin == true { return "super admin" }
+            if isDelegatedAdmin == true { return "delegated admin" }
+            if isAdmin == false && isDelegatedAdmin == false { return "no admin role reported" }
+            return "admin status unknown"
+        }
+    }
+
+    static func directoryAccount(_ email: String, on service: ServiceClient) async throws -> DirectoryAccount {
+        try await read(.users) {
+            try await service.get(["admin", "directory", "v1", "users", email], query: ["fields": "isAdmin,isDelegatedAdmin,customerId"])
+        }
+    }
+
+    static func checkReads(_ service: ServiceClient, audit: Bool) async throws -> ServiceResult {
+        let signer = await GoogleCloud.signedIn(service)
+        var lines: [String] = []
+        var account: DirectoryAccount?
+        if let email = signer.email {
+            do {
+                let found = try await directoryAccount(email, on: service)
+                account = found
+                lines.append("Signed in as \(email) (\(found.role)).")
+            } catch { lines.append("Signed in as \(email). Admin status unknown. \(error.localizedDescription)") }
+        } else {
+            lines.append("· Account unconfirmed. \(signer.why ?? "No verified email"). Check \(GoogleCloud.emailScope) and reconnect to identify the account.")
+        }
+        var probes = try readProbes(service)
+        if audit {
+            probes.append((.orgUnits, { _ = try await unitPaths(service) }))
+            probes.append((.policies, { _ = try await service.at(host: Need.policies.apiID)
+                .data(["v1", "policies"], query: ["pageSize": "1", "returnAccessibleResources": "true"]) }))
+        }
+        let customer = account?.customerId
+        for report in Chrome.Report.allCases where report != .devices {
+            if report == .profiles && customer == nil {
+                lines.append("· Managed Chrome profiles not checked. The signed-in account's customer ID is unavailable.")
+                continue
+            }
+            probes.append((report.need, { _ = try await Chrome.rows(report, on: service, customer: customer, appID: nil, limit: 1) }))
+        }
+        lines += await check(probes)
+        if audit { lines.append("Organisation settings may be incomplete. Google returns only policies visible to this account.") }
+        lines.append("Checks cover individual requests. A super admin can verify role and unit limits under Directory › Users › Admin roles and privileges. Avoid granting management privileges just to read reports.")
+        return try ServiceResult(text: lines.joined(separator: "\n"), structured: ["checks": lines])
     }
 
     /// The smallest request for each thing Detection and Audit both read.
@@ -1780,16 +1949,18 @@ extension GoogleWorkspace {
                                                   query: ["startTime": ServiceInput.daysAgo(1), "maxResults": "1"]) }),
             (.users, { _ = try await admin.data(directory + ["users"], query: ["customer": "my_customer", "maxResults": "1"]) }),
             (.adminRoles, { _ = try await admin.data(directory + ["customer", "my_customer", "roles"], query: ["maxResults": "1"]) }),
+            (.assignments, { _ = try await admin.data(directory + ["customer", "my_customer", "roleassignments"], query: ["maxResults": "1"]) }),
             (.groups, { _ = try await admin.data(directory + ["groups"], query: ["customer": "my_customer", "maxResults": "1"]) }),
             (.mobileDevices, { _ = try await admin.data(directory + ["customer", "my_customer", "devices", "mobile"], query: ["maxResults": "1"]) }),
             (.domains, { _ = try await admin.data(directory + ["customer", "my_customer", "domains"]) }),
             // A working sign-in report does not prove the others: Gmail's needs a window, and some editions lack it.
-            (Need.report("Takeout report"), { _ = try await admin.data(["admin", "reports", "v1", "activity", "users", "all", "applications", "takeout"],
-                                                                   query: ["startTime": ServiceInput.daysAgo(1), "maxResults": "1"]) }),
-            (Need.report("Gmail report"), { _ = try await admin.data(["admin", "reports", "v1", "activity", "users", "all", "applications", "gmail"],
-                                                                 query: ["startTime": ServiceInput.daysAgo(1), "endTime": ServiceInput.daysAgo(0),
-                                                                         "maxResults": "1"]) }),
-        ]
+        ] + ["admin", "token", "drive", "user_accounts", "rules", "mobile", "takeout", "vault", "gmail", "chrome"].map { report in
+            let title = ["user_accounts": "User accounts", "token": "OAuth grants"][report] ?? report.capitalized
+            return (Need.report(title + " report"), {
+                _ = try await admin.data(["admin", "reports", "v1", "activity", "users", "all", "applications", report],
+                                         query: ["startTime": ServiceInput.daysAgo(1), "endTime": ServiceInput.daysAgo(0), "maxResults": "1"])
+            })
+        }
     }
 
     /// Tries what Google Workspace Containment can safely: reading users, one user's tokens and the mobile devices.
@@ -2157,9 +2328,6 @@ extension GoogleWorkspace {
         static func why(_ error: Error) -> String {
             if GoogleWorkspace.isPassing(error) { return "Google was busy, rate limited or could not be reached for now; try again" }
             let fix = GoogleWorkspace.fix(for: error, .security)
-            if case ServiceError.forbidden = error, fix?.hasPrefix("the admin this tool signs in as") != false {
-                return "User Security Management never covers admins, or the role lacks it"
-            }
             if case ServiceError.notFound = error { return "the account was not found" }
             return fix ?? error.localizedDescription
         }

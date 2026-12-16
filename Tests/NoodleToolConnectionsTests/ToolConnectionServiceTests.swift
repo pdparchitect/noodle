@@ -1476,6 +1476,49 @@ final class ToolConnectionServiceTests: XCTestCase {
         }
     }
 
+    func testWorkspaceSignInReachesOnlyTheAdditionalGoogleServicesItsScopesName() async throws {
+        defer { ToolCatalog.use(ToolCatalog.noodle) }
+        for audit in [false, true] {
+            let scopes = ["admin.reports.audit.readonly"] + (audit ? ["cloud-identity.policies.readonly"] : [])
+            let extra = ["userinfo.email"] + (audit ? ["chrome.management.reports.readonly"] : [])
+            let oauth = MCPOAuthConfiguration.google(scopes: scopes.map { "https://www.googleapis.com/auth/" + $0 }, clients: [],
+                optionalScopes: extra.map { "https://www.googleapis.com/auth/" + $0 })
+            let tool = ToolDefinition(id: "workspace", name: "Workspace", summary: "", defaultInstructions: "", iconName: "workspace",
+                configuration: .connection(.init(endpointTemplate: "https://admin.googleapis.com",
+                    fields: [ToolField(key: "clientID", title: "Client ID", placeholder: "client", kind: .identifier)],
+                    oauth: oauth,
+                    oauthClientField: "clientID", adapter: "workspace")))
+            ToolCatalog.use([tool])
+            let record = try tool.makeConnection(name: "Workspace", values: ["clientID": "test"])
+            let vault = TestVault()
+            let client = service(vault: vault)
+            let redirect = try XCTUnwrap(ToolConnectionService.configuredRedirectURI(for: record))
+            try await client.signIn(record, redirectURI: redirect) { url in
+                let requested = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "scope" }?.value
+                XCTAssertEqual(requested, (oauth.scopes + oauth.unlistedScopes).joined(separator: " "))
+                let state = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "state" }?.value ?? ""
+                return URL(string: redirect.absoluteString + "?state=\(state)&code=granted")!
+            }
+            let stored = try XCTUnwrap(vault.load(record.id))
+            var previous = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(stored)) as? [String: Any])
+            previous["scope"] = oauth.scopes.joined(separator: " ")
+            try vault.save(JSONDecoder().decode(MCPCredentials.self, from: JSONSerialization.data(withJSONObject: previous)), id: record.id)
+            let stillValid = await client.hasCredentials(record)
+            XCTAssertTrue(stillValid)
+            let access = try await client.access(for: record)
+            let auditHosts = ["cloudidentity.googleapis.com", "chromemanagement.googleapis.com"]
+            for host in ["admin.googleapis.com", "openidconnect.googleapis.com"] + (audit ? auditHosts : []) {
+                _ = try await access.data(for: URLRequest(url: URL(string: "https://\(host)/google")!))
+            }
+            for host in ["storage.googleapis.com", "cloudidentity.googleapis.com.example.com", "other.cloudidentity.googleapis.com"] + (audit ? [] : auditHosts) {
+                do {
+                    _ = try await access.data(for: URLRequest(url: URL(string: "https://\(host)/google")!))
+                    XCTFail("Unexpected access to \(host)")
+                } catch { XCTAssertTrue(error.localizedDescription.contains("own service")) }
+            }
+        }
+    }
+
     func testAGoogleSignInForAllOfGooglesAPIsReachesEachOfThemAndNothingElse() async throws {
         let cloud = ToolDefinition(id: "cloud", name: "Cloud", summary: "Audit logs.", defaultInstructions: "Read.", iconName: "cloud",
             configuration: .connection(.init(endpointTemplate: "https://googleapis.com",

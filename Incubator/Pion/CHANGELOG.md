@@ -4,6 +4,8 @@
 
 ### Added
 
+- Google Workspace Audit and Detection can check managed Chrome profiles, browser versions, pending updates, installed extensions and ChromeOS devices. Detection also watches for Chrome password breaches and reuse, suspicious launches, unsafe site visits and malware transfers.
+- Google Workspace Audit reads policies visible to delegated admins. Both tools check which account signed in, distinguish failed requests from an expired sign-in and show gaps in report access. Reconnect for account identification and Chrome inventory.
 - Connect **Google Drive**, **Google Docs**, **Gmail** and **Google Calendar** with your own Google Client ID. These experimental tools let agents work with files, mail and events in the account you choose.
 - **GitHub Audit** lists deployment environments, protection rules and reviewers. See Actions secret and variable names, dates and repository access across the organisation, individual repositories and environments. The inventory omits values. Existing Audit Apps need additional read permissions for these inventories.
 - **Kandji Detection** finds what should not be on your Macs: startup items, apps, system extensions, app permissions and local accounts across the fleet, with what is odd, new or on few Macs first, plus what Iru EDR and Vulnerability Management found.
@@ -15,7 +17,7 @@
 - Assets starts with **Key Assets**: those more than one investigation recorded, or that Threats uses. Choose **All Assets** for the rest. A search looks through them all.
 - Leave an investigation out of Assets, Threats or both with **Include In** in its context menu. Its case keeps everything, and the windows say how many are left out.
 - **Google Cloud Audit** reads how Google Cloud is set up: every role granted and to whom, roles nobody uses, when each service account key was last used, what is public and which policies are set. It signs in with an account of its own, as this takes wider access than Google Cloud Detection has.
-- **Google Workspace Audit** reads how Google Workspace is set up: its settings, admins, users, phones and domains. Sign in as a super admin to read the settings; every access it asks for is read-only. Settings now name the organisational unit each applies to, instead of its ID.
+- **Google Workspace Audit** reads settings, admins, users, phones and domains with read-only permissions. Settings show the organisational unit name where available.
 - **Jamf Pro Containment** locks, restarts or shuts down a Mac, iPhone or iPad, turns Lost Mode on or off for an iPhone or iPad, and turns a Mac’s Remote Management off or on. Each waits for your approval.
 - The Kandji tools tell agents what Kandji cannot do, including how to ask you to isolate a Mac in Iru.
 - **Microsoft Sentinel** lists the open high-severity incidents its agents are woken for.

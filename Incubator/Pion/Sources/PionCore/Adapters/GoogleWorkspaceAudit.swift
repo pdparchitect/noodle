@@ -2,9 +2,7 @@ import Foundation
 import NoodleCore
 import NoodleToolConnections
 
-/// Google Workspace Audit: how the organisation is set up, as evidence for a review, with a sign-in of its own. Google
-/// gives the organisation's current settings only to a super admin, so a super admin may sign in to it: it asks only for
-/// read-only scopes, so whoever signs in, it can change nothing.
+/// Google Workspace Audit reads the organisation's configuration visible to its own signed-in administrator.
 extension GoogleWorkspace {
     public static let audit = ToolDefinition(
         id: "9c13b055-7c9a-49b6-acc5-41425f407eda", name: "Google Workspace Audit",
@@ -13,7 +11,8 @@ extension GoogleWorkspace {
         Use Google Workspace Audit for evidence of how the organisation is set up. policy-settings reads its current \
         settings, such as 2-step verification enforcement and methods, passwords, session length, less secure apps, account \
         recovery, Drive sharing outside and default link sharing, mail forwarding and app access, with the organisational \
-        unit or group each applies to. admin-roles lists the super admins and every admin role with what it allows and who \
+        unit or group each applies to. Use org-units to match unit IDs to paths and establish the visible population. \
+        admin-roles lists the super admins and every admin role with what it allows and who \
         holds it. users finds accounts by search, such as isEnrolledIn2Sv=false for who lacks 2-step verification, \
         isAdmin=true for super admins or isSuspended=true for leavers, with their last sign-in. user-groups, user-devices \
         and group-members show what one sampled user reaches and who is in a group, flagging outsiders. all-devices lists \
@@ -28,15 +27,16 @@ extension GoogleWorkspace {
 
         ## Caveats
 
-        - Google gives the organisation's current settings to only a super admin. When policy-settings is refused, ask the \
-        champion to sign this tool in as one or for the Admin console pages that matter, and say what you could not check.
-        - policy-settings lists only settings with a value set, by an admin or by Google for the edition: one not listed is \
-        at Google's default or not part of the edition, so never report it as off.
+        - policy-settings shows only policies this admin may read. Missing settings may be hidden, unset or unavailable \
+        in the edition. Never infer a default or report them as off. Request the relevant Admin console pages for gaps.
+        - Use chrome for managed profiles and their last policy sync, version counts, pending updates, apps and \
+        extensions, devices reporting an app and ChromeOS inventory. Profiles and reporting browsers are distinct. \
+        Record gaps in reporting and access. A missing row does not establish absence.
         - Where a setting applies to one organisational unit or group, others may differ: say whom it covers.
         - The apps that hold access to accounts now, and users' app passwords, are in Google Workspace Containment's apps, \
         tokens and app-passwords, as Google gives them only to a sign-in that could also end them. oauth-apps shows what \
         was granted in its window, not what is still held.
-        - This tool cannot list laptops and desktops, mail forwarding addresses, filters or delegates, shared drives' members, \
+        - This tool cannot give a full inventory of laptops and desktops, mail forwarding addresses, filters or delegates, shared drives' members, \
         or Google's Alert Center.
         - Drive sharing is read from events, which Google keeps for 180 days: a file shared before then does not show.
         - A result cut short says it is incomplete: give everything or narrow it, and do not cite it as the whole population.
@@ -46,7 +46,7 @@ extension GoogleWorkspace {
         iconName: "google-workspace",
         configuration: .connection(.init(endpointTemplate: "https://admin.googleapis.com",
             fields: [ToolField(key: "clientID", title: "Client ID", placeholder: "1234-abc.apps.googleusercontent.com", kind: .identifier)],
-            oauth: .google(scopes: auditScopes, clients: []),
+            oauth: .google(scopes: auditScopes, clients: [], optionalScopes: extraReadScopes),
             oauthClientField: "clientID", adapter: "google-workspace-audit")),
         setup: auditSetup)
 
@@ -56,11 +56,12 @@ extension GoogleWorkspace {
                                            "https://www.googleapis.com/auth/cloud-identity.policies.readonly"]
 
     static let auditSetup = [
-        GoogleProject.read("the [Admin SDK API](https://console.cloud.google.com/apis/library/admin.googleapis.com) and the [Cloud Identity API](https://console.cloud.google.com/apis/library/cloudidentity.googleapis.com)"),
-        GoogleProject.consent(auditScopes),
+        GoogleProject.read("the [Admin SDK API](https://console.cloud.google.com/apis/library/admin.googleapis.com), the [Cloud Identity API](https://console.cloud.google.com/apis/library/cloudidentity.googleapis.com) and, for Chrome inventory, the \(chromeAPI)"),
+        GoogleProject.consent(auditScopes + extraReadScopes),
         GoogleProject.client,
-        "Choose who signs in. Google lets only a super admin read the organisation's current settings, so for a full audit sign in as a super admin kept for this, with a security key: every scope this tool asks for is read-only, so it can change nothing as them. Use that account for no other tool.",
-        "To do without a super admin, create a role such as **Pion Audit** in the Admin console's [Admin roles](https://admin.google.com/ac/roles) with only **Reports**, **Users › Read**, **Groups › Read**, **Organizational Units › Read** and read access to admin roles, devices and domains, and assign it to an admin account kept for this. Agents then ask you for the Admin console pages of the settings that matter.",
+        "In the Admin console's [Admin roles](https://admin.google.com/ac/roles), assign a dedicated delegated admin **Reports**, **Users › Read**, **Groups › Read** and **Organizational Units › Read**. Google shows the policies this account can read. A super admin can supply evidence for missing policies.",
+        readAccessStep,
+        chromeStep,
         "Choose **Add & Connect**, sign in as that account, and ask an agent to run check-access.",
     ]
 
@@ -75,12 +76,7 @@ extension GoogleWorkspace {
         static let input = JSONSchema.object([:])
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            let identity = try service.at(host: "cloudidentity.googleapis.com")
-            let lines = await GoogleWorkspace.check(try GoogleWorkspace.readProbes(service) + [
-                (.orgUnits, { _ = try await GoogleWorkspace.unitPaths(service) }),
-                (.policies, { _ = try await identity.data(["v1", "policies"], query: ["pageSize": "1"]) }),
-            ])
-            return try ServiceResult(text: lines.joined(separator: "\n"), structured: ["checks": lines])
+            try await GoogleWorkspace.checkReads(service, audit: true)
         }
     }
 
@@ -97,10 +93,26 @@ extension GoogleWorkspace {
         }, uniquingKeysWith: { first, _ in first })
     }
 
-    /// One page of a Cloud Identity list, whichever list it is.
+    struct OrgUnits: ServiceOperation {
+        struct Input: Decodable, Sendable {}
+        static let name = "org-units"
+        static let jobs: Set<ToolJob> = [.audit]
+        static let summary = "Visible organisational units by path and ID, including the root where visible. Check the scope of a role or policy even when settings cannot be read."
+        static let input = JSONSchema.object([:])
+
+        func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
+            let units = try await read(.orgUnits) { try await unitPaths(service) }
+            let lines = units.sorted { $0.value < $1.value }.map { "\($0.value) (\($0.key))" }
+            return try ServiceResult(text: (["\(units.count) organisational units visible to this account."] + lines).joined(separator: "\n"),
+                                     structured: ["pathsByID": units])
+        }
+    }
+
+    /// Cloud Identity and Chrome Management use the same page tokens and page sizes.
     struct IdentityPage<Item: Decodable>: Decodable {
         let policies: [Item]?, nextPageToken: String?
-        var listed: [Item] { policies ?? [] }
+        let chromeBrowserProfiles: [Item]?, browserVersions: [Item]?, installedApps: [Item]?, devices: [Item]?
+        var listed: [Item] { policies ?? chromeBrowserProfiles ?? browserVersions ?? installedApps ?? devices ?? [] }
     }
 
     /// A Cloud Identity list read page after page up to `limit`, and whether there was more. Google keeps every other
@@ -108,8 +120,8 @@ extension GoogleWorkspace {
     static func identityList<Item: Decodable>(_ client: ServiceClient, _ path: [String], query: [String: String?], pageSize: Int,
                                               limit: Int) async throws -> (items: [Item], more: Bool) {
         var query = query, items: [Item] = []
-        query["pageSize"] = String(pageSize)
         for _ in 0..<(limit / pageSize + 10) {
+            query["pageSize"] = String(min(limit, pageSize))
             let page = try await client.get(path, query: query, as: IdentityPage<Item>.self)
             items += page.listed
             guard let next = page.nextPageToken, !next.isEmpty else { return (items, false) }
@@ -122,13 +134,13 @@ extension GoogleWorkspace {
     /// The organisation's current settings from Cloud Identity's Policy API, by setting and the organisational unit or
     /// group each applies to: those an audit asks about first, said plainly, such as whether 2-step verification
     /// is enforced and who files can be shared with, then every other as Google gives it. Google lists only settings
-    /// with a value set, by an admin or by Google for the edition, and lets only a super admin read them.
+    /// with a value set, by an admin or by Google for the edition, visible to the signed-in account.
     struct PolicySettings: ServiceOperation {
         struct Input: Decodable, Sendable { let settingType: String?, orgUnit: String?, limit: Int? }
         static let name = "policy-settings"
         static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
-        static let summary = "The organisation's current settings, by setting and the organisational unit or group each applies to: 2-step verification enforcement and methods, less secure apps, session length, passwords, account recovery, Drive external sharing and default link sharing, mail forwarding, outside Chat and Meet, and app access first, said plainly, then every other setting as Google gives it; optionally only settings whose type starts with some text, or one organisational unit's. Google lets only a super admin read them."
+        static let summary = "Current settings visible to this admin, including 2-step verification, sessions, passwords, account recovery, Drive sharing, mail forwarding, external Chat and Meet and app access. Filter by setting type or organisational unit. Delegated admins may see only part of the organisation."
         static let input = JSONSchema.object([
             "settingType": .string("Only settings whose type starts with this, such as security.two_step_verification or drive_and_docs."),
             "orgUnit": .string("Only settings set on this organisational unit, by its path, such as /Engineering, or / for the whole organisation, or by its ID."),
@@ -162,7 +174,7 @@ extension GoogleWorkspace {
             if let unit, path == nil, unit.count > 100 || unit.contains(where: { "/?#\\ ".contains($0) }) {
                 throw ServiceError.input("Give an organisational unit by its path, such as /Engineering, or its ID, such as 03ph8a2z1enx4lx.")
             }
-            var query: [String: String?] = [:]
+            var query: [String: String?] = ["returnAccessibleResources": "true"]
             // Google's filter is a CEL expression; a dot in the type is escaped in its regular expression.
             if let prefix { query["filter"] = "setting.type.matches('^settings/\(prefix.replacingOccurrences(of: ".", with: "\\\\."))')" }
             let identity = try service.at(host: "cloudidentity.googleapis.com")
@@ -229,8 +241,7 @@ extension GoogleWorkspace {
             var lines: [String] = []
             if pool.isEmpty {
                 lines.append("Google's Policy API gave no settings" + (filters.isEmpty ? "" : " for \(filters.joined(separator: " and "))") + ".")
-                lines.append("It lists only settings with a value set, by an admin or by Google for the edition; one not listed is at Google's default "
-                             + "or not part of this edition. Ask the champion for the Admin console pages for the settings that matter.")
+                lines.append("Ask the champion for the Admin console pages for the settings that matter.")
             } else {
                 lines.append("\(plural(pool.count, "setting", "settings")) of \(plural(types.count, "kind", "kinds"))"
                              + (filters.isEmpty ? "." : " for \(filters.joined(separator: " and ")).")
@@ -246,12 +257,11 @@ extension GoogleWorkspace {
             if ordered.count > listed.count {
                 lines.append("\(ordered.count - listed.count) more matched than are listed; narrow by settingType or orgUnit, raise limit or ask for everything.")
             }
-            if !pool.isEmpty, !missing.isEmpty {
-                lines.append("Not listed, so at Google's default or not in this edition: \(missing.joined(separator: ", ")).")
-            }
+            lines.append("Only settings visible to this account are shown. Other settings may be hidden, unset or unavailable in this edition.")
+            if !pool.isEmpty, !missing.isEmpty { lines.append("Not returned for this account: \(missing.joined(separator: ", ")).") }
             if let unnamed { lines.append("Organisational units are shown by ID, as Google did not give their names: \(unnamed)") }
             if more { lines.append(GoogleWorkspace.incomplete("settings") + " The counts cover only those read.") }
-            struct Kept: Encodable { let settings: [Listed]; let matched: Int, kinds: Int; let notListed: [String]; let incomplete: Bool }
+            struct Kept: Encodable { let settings: [Listed]; let matched: Int, kinds: Int; let notListed: [String]; let incomplete: Bool; let accessibleOnly = true }
             return try ServiceResult(text: lines.joined(separator: "\n"),
                                      structured: Kept(settings: listed, matched: pool.count, kinds: types.count, notListed: pool.isEmpty ? [] : missing, incomplete: more))
         }
