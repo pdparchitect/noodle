@@ -4125,9 +4125,14 @@ struct ChatView: View {
                 .accessibilityLabel("Record Voice Message")
             } else {
                 Button(action: send) {
+                    // A white arrow on the accent, as on the Mac, rather than one cut out of it that shows the glass.
                     Image(systemName: "arrow.up.circle.fill").font(.system(size: 30))
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(.white, Color.accentColor)
                         .frame(width: 30, height: Self.controlHeight)
                 }
+                // Explicit colours are not dimmed when the composer is disabled, so it is dimmed here.
+                .opacity(unavailableReason == nil ? 1 : 0.5)
                 .hoverEffect(.lift)
                 .accessibilityLabel("Send")
                 .contextMenu {

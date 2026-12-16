@@ -423,10 +423,16 @@ struct VoiceRecordingBar: View {
                         .accessibilityLabel("Stop Recording")
                     }
                 }
+                let cannotSend = recorder.isSending || !(recorder.phase == .recording || recorder.phase == .ready)
                 Button { Task { await sendRecording() } } label: {
+                    // A white arrow on the accent, as the message send button has.
                     Image(systemName: "arrow.up.circle.fill").font(.system(size: 30))
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(.white, Color.accentColor)
                 }
-                .disabled(recorder.isSending || !(recorder.phase == .recording || recorder.phase == .ready))
+                // Explicit colours are not dimmed when disabled, so it is dimmed here.
+                .opacity(cannotSend ? 0.5 : 1)
+                .disabled(cannotSend)
                 .accessibilityLabel("Send Voice Message")
             }
             if let error = sendError ?? recorder.error {
