@@ -98,6 +98,58 @@ public enum NoodleExport {
     }
 
     static func folder(_ id: UUID) -> String { id.uuidString.lowercased() }
+
+    /// The longest name a bundle takes, in bytes of UTF-8, before " 2" and the extension: well inside the 255 that
+    /// the Mac, Linux and Windows each allow in a file name, with room left for the folder in Windows' paths.
+    static let fileNameLimit = 120
+
+    /// `name` as a bundle's file name, without the extension, the same everywhere so an export made on one machine
+    /// can be saved and moved to any other: what Windows does not allow in a file name (`\ / : * ? " < > |` and
+    /// control characters) becomes a hyphen between two words, as in "A-B", and a space anywhere else, as in
+    /// "Research Q4"; dots and spaces at either end go; a name Windows keeps for a device, such as CON or com1, even
+    /// with an extension after it, takes an underscore; a long one is cut short; and one with nothing left is "Export".
+    public static func safeFileName(_ name: String) -> String {
+        let forbidden: Set<Unicode.Scalar> = ["\\", "/", ":", "*", "?", "\"", "<", ">", "|"]
+        var cleaned = ""
+        var skipped = false
+        for character in name {
+            let scalars = character.unicodeScalars
+            if scalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) {
+                cleaned.append(" ")
+                skipped = false
+            } else if scalars.contains(where: { forbidden.contains($0) }) {
+                skipped = true
+            } else {
+                if skipped {
+                    let joinsWords = !(cleaned.last?.isWhitespace ?? true) && !character.isWhitespace
+                    cleaned.append(joinsWords ? "-" : " ")
+                    skipped = false
+                }
+                cleaned.append(character)
+            }
+        }
+        var text = Substring(cleaned.split(whereSeparator: \.isWhitespace).joined(separator: " "))
+        func trim() {
+            while let first = text.first, first == "." || first == " " { text = text.dropFirst() }
+            while let last = text.last, last == "." || last == " " { text = text.dropLast() }
+        }
+        trim()
+        var bytes = 0
+        var end = text.startIndex
+        while end < text.endIndex, bytes + text[end].utf8.count <= fileNameLimit {
+            bytes += text[end].utf8.count
+            end = text.index(after: end)
+        }
+        text = text[..<end]
+        trim()
+        guard !text.isEmpty else { return "Export" }
+        // Windows takes "con.backup" for the device CON too, so the part before the first dot is what counts.
+        var device = text.prefix { $0 != "." }
+        while device.last == " " { device = device.dropLast() }
+        let numbered = ["COM", "LPT"].flatMap { prefix in "0123456789\u{B9}\u{B2}\u{B3}".map { prefix + String($0) } }
+        guard (["CON", "PRN", "AUX", "NUL"] + numbered).contains(device.uppercased()) else { return String(text) }
+        return String(text[..<device.endIndex]) + "_" + String(text[device.endIndex...])
+    }
 }
 
 public struct NoodleExportError: LocalizedError, Equatable {
@@ -108,7 +160,8 @@ public struct NoodleExportError: LocalizedError, Equatable {
 
 extension WorkspaceRepository {
     /// Packs `bots` and `groups`, with every bot in those groups, into `folder` as one bundle, and returns where. It is
-    /// named after the one group or bot it holds, or after the app when it holds more. Everything stays here.
+    /// named after the one group or bot it holds, or after the app when it holds more, made safe as a file name on
+    /// every platform by `NoodleExport.safeFileName`. Everything stays here.
     public func export(bots: [UUID], groups: [UUID], into folder: URL, now: Date = Date()) throws -> URL {
         let agents = try loadAgents(), conversations = try loadConversations()
         let chosenGroups = try groups.map { id in
@@ -125,8 +178,8 @@ extension WorkspaceRepository {
 
         let files = FileManager.default
         try files.createDirectory(at: folder, withIntermediateDirectories: true)
-        let name = chosenGroups.count == 1 ? chosenGroups[0].displayName
-            : chosenGroups.isEmpty && chosenBots.count == 1 ? chosenBots[0].displayName : "\(ProductIdentity.current.name) Export"
+        let name = NoodleExport.safeFileName(chosenGroups.count == 1 ? chosenGroups[0].displayName
+            : chosenGroups.isEmpty && chosenBots.count == 1 ? chosenBots[0].displayName : "\(ProductIdentity.current.name) Export")
         var bundle = folder.appendingPathComponent("\(name).\(NoodleExport.fileExtension)")
         var copy = 2
         while files.fileExists(atPath: bundle.path) {

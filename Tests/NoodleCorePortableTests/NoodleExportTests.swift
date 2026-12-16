@@ -116,6 +116,54 @@ final class NoodleExportTests: XCTestCase {
         XCTAssertNotNil(try mac.loadConversations().first { $0.id == group.id }?.archivedAt)
     }
 
+    /// A bundle's name is safe as a file name on the Mac, Linux and Windows alike, so an export made anywhere can be
+    /// saved and moved anywhere: Windows refuses a colon, a trailing dot and a device's name such as CON.
+    func testAnExportIsNamedSafelyForEveryPlatform() throws {
+        XCTAssertEqual(NoodleExport.safeFileName("Diego"), "Diego")
+        XCTAssertEqual(NoodleExport.safeFileName("CBK Dev"), "CBK Dev")
+        XCTAssertEqual(NoodleExport.safeFileName("Zo\u{EB}'s caf\u{E9} #2 (beta) \u{1F680}"), "Zo\u{EB}'s caf\u{E9} #2 (beta) \u{1F680}")
+        XCTAssertEqual(NoodleExport.safeFileName("v1.2"), "v1.2")
+
+        XCTAssertEqual(NoodleExport.safeFileName("Research: Q4"), "Research Q4")
+        XCTAssertEqual(NoodleExport.safeFileName("A/B Team"), "A-B Team")
+        XCTAssertEqual(NoodleExport.safeFileName("Front\\Back"), "Front-Back")
+        XCTAssertEqual(NoodleExport.safeFileName("What? <draft> \"final\" *|*"), "What draft final")
+        XCTAssertEqual(NoodleExport.safeFileName("Line\nbreak\ttab\u{7F}end"), "Line break tab end")
+        for scalar: Unicode.Scalar in ["\\", "/", ":", "*", "?", "\"", "<", ">", "|", "\u{0}", "\u{1F}"] {
+            XCTAssertFalse(NoodleExport.safeFileName("a\(scalar)b").unicodeScalars.contains(scalar), "U+\(scalar.value)")
+        }
+
+        XCTAssertEqual(NoodleExport.safeFileName("Theo."), "Theo")
+        XCTAssertEqual(NoodleExport.safeFileName("Theo "), "Theo")
+        XCTAssertEqual(NoodleExport.safeFileName("Theo . . "), "Theo")
+        XCTAssertEqual(NoodleExport.safeFileName(" .hidden"), "hidden")
+
+        XCTAssertEqual(NoodleExport.safeFileName("CON"), "CON_")
+        XCTAssertEqual(NoodleExport.safeFileName("com1"), "com1_")
+        XCTAssertEqual(NoodleExport.safeFileName("Lpt9"), "Lpt9_")
+        XCTAssertEqual(NoodleExport.safeFileName("nul.backup"), "nul_.backup")
+        XCTAssertEqual(NoodleExport.safeFileName("aux:"), "aux_")
+        XCTAssertEqual(NoodleExport.safeFileName("CONSOLE"), "CONSOLE")
+        XCTAssertEqual(NoodleExport.safeFileName("COM10"), "COM10")
+
+        XCTAssertEqual(NoodleExport.safeFileName(""), "Export")
+        XCTAssertEqual(NoodleExport.safeFileName("???"), "Export")
+        XCTAssertEqual(NoodleExport.safeFileName(" . "), "Export")
+
+        XCTAssertEqual(NoodleExport.safeFileName(String(repeating: "a", count: 300)), String(repeating: "a", count: 120))
+        let accented = NoodleExport.safeFileName(String(repeating: "\u{E9}", count: 300))
+        XCTAssertEqual(accented, String(repeating: "\u{E9}", count: 60), "Cut by bytes, never inside a character")
+        XCTAssertEqual(NoodleExport.safeFileName(String(repeating: "a", count: 119) + " b"), String(repeating: "a", count: 119),
+                       "No space is left where it was cut")
+
+        let mac = try repository("mac")
+        let research = try mac.createAgent(named: "Research: Q4.", harnessIdentifier: "codex").agent
+        let bundle = try mac.export(bots: [research.id], groups: [], into: folder())
+        XCTAssertEqual(bundle.lastPathComponent, "Research Q4.\(NoodleExport.fileExtension)")
+        let server = try repository("server")
+        XCTAssertEqual(try server.importExport(from: bundle).bots.map(\.displayName), ["Research: Q4."], "Its name inside is unchanged")
+    }
+
     /// The groups an export can take: every member among the bots that can go, and none kept for another device.
     func testOnlyGroupsWhoseBotsCanAllGoCanBeExported() throws {
         let mac = try repository("mac")
