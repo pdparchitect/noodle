@@ -34,6 +34,7 @@
 
 ### Changed
 
+- Reopening a tool page within a minute reuses its list of tools. The list stays visible during the next refresh.
 - Google Workspace Detection skips repeat authorisations when the same user grants the same app unchanged or narrower access. New sensitive grants, wider access and grants after revocation still wake agents. The full history remains available on request.
 - Click an agent in **Assigned To** or **Alerts** on a tool’s page to open its profile. Only × removes the assignment.
 - GitHub Detection and Audit ask GitHub to omit leaked values from secret scanning alerts, including background and access checks.

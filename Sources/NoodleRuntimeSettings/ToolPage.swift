@@ -65,7 +65,6 @@ public struct ToolPage: View {
     @State private var choosing = false
     @State private var search = ""
     @State private var assignmentError: String?
-    @State private var tools: ToolList = .loading
 
     public init(controller: ToolConnectionsController, connectionID: UUID, profileButton: @escaping ProfileButton,
                 picture: @escaping (AgentRecord, CGFloat) -> AnyView = { AnyView(BotAvatar(agent: $0, size: $1, showsShadow: false)) },
@@ -77,12 +76,9 @@ public struct ToolPage: View {
         self.chooser = chooser
     }
 
-    fileprivate struct OfferedTool: Equatable {
-        let name: String, summary: String, readOnly: Bool
-    }
-
-    fileprivate enum ToolList: Equatable {
-        case loading, loaded([OfferedTool]), failed(String)
+    private var tools: ToolConnectionsController.ToolList {
+        guard let connection else { return .loading }
+        return controller.tools(for: connection)
     }
 
     private var connection: ToolConnection? { controller.registry.connections.first { $0.id == connectionID } }
@@ -98,7 +94,7 @@ public struct ToolPage: View {
                     .conversationTopFade()
                     .ignoresSafeArea(edges: .top)
             }
-                .task(id: connection.id) { await listTools(connection) }
+                .task(id: controller.listingKey(for: connection)) { await controller.listTools(connection) }
                 .sheet(item: $editing) { ToolConnectionEditor(controller: controller, existing: $0).noodleSheetSizing() }
         }
     }
@@ -409,23 +405,6 @@ public struct ToolPage: View {
             }
         }
     }
-
-    /// Lists the tools the connection offers, as bots are offered them, once the page opens.
-    private func listTools(_ connection: ToolConnection) async {
-        struct Annotations: Decodable { let readOnlyHint: Bool? }
-        struct Tool: Decodable { let name: String; let description: String?; let annotations: Annotations? }
-        struct Listed: Decodable { let tools: [Tool] }
-        do {
-            let data = try await controller.service.perform(MCPBridgeRequest(session: "", connectionID: connection.id, action: .tools,
-                                                                             tool: nil, arguments: nil), connection: connection)
-            tools = .loaded(try JSONDecoder().decode(Listed.self, from: data).tools.map {
-                OfferedTool(name: $0.name, summary: $0.description?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "",
-                            readOnly: $0.annotations?.readOnlyHint == true)
-            })
-        } catch {
-            tools = .failed("Its tools could not be listed: \(error.localizedDescription)")
-        }
-    }
 }
 
 // MARK: - Parts
@@ -594,7 +573,7 @@ private struct TimelineRow<Detail: View>: View {
 
 /// A tool the connection offers: its name, whether it only reads, and what it does, in full once clicked.
 private struct OfferedToolRow: View {
-    let tool: ToolPage.OfferedTool
+    let tool: ToolConnectionsController.OfferedTool
     @State private var expanded = false
     /// The summary's height on one line and in full, so opening it can grow between them.
     @State private var lineHeight: CGFloat = 0

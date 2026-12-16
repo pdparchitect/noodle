@@ -18,6 +18,71 @@ import XCTest
         return f
     }
 
+    func testToolPageReusesSuccessfulListingsForOneMinutePerAccount() async throws {
+        let f = try fixture(), adapter = FlakyAdapter(), start = ContinuousClock.now
+        await f.service.useAdapters(["flaky": adapter])
+        var first = try f.account(), second = try f.account(name: "Second")
+        first.adapter = "flaky"
+        second.adapter = "flaky"
+        try f.controller.save(first)
+        try f.controller.save(second)
+        await f.controller.readSignIns()
+        await f.controller.listTools(first, at: start)
+        XCTAssertEqual(f.controller.tools(for: first), .loaded([.init(name: "lookup", summary: "", readOnly: false)]))
+        XCTAssertEqual(f.controller.tools(for: second), .loading)
+        await f.controller.listTools(second, at: start)
+        await f.controller.listTools(first, at: start + .seconds(59))
+        XCTAssertEqual(adapter.listings.count, 2, "Returning to a page should reuse its own list")
+
+        adapter.failing = true
+        await f.controller.listTools(first, at: start + .seconds(60))
+        XCTAssertEqual(adapter.listings.count, 3)
+        adapter.failing = false
+        await f.controller.listTools(first, at: start + .seconds(61))
+        XCTAssertEqual(adapter.listings.count, 4, "A failed refresh must be retried on the next visit")
+        first.settings = ["region": "other"]
+        try f.controller.save(first)
+        XCTAssertEqual(f.controller.tools(for: first), .loading)
+        await f.controller.listTools(first, at: start + .seconds(62))
+        XCTAssertEqual(adapter.listings.count, 5, "Editing the connection invalidates the listing")
+        f.controller.remove(first)
+        XCTAssertEqual(f.controller.tools(for: first), .loading)
+    }
+
+    func testToolPageSharesOverlappingLoadsWithoutCachingAgentRequests() async throws {
+        let f = try fixture(), adapter = FlakyAdapter()
+        await f.service.useAdapters(["flaky": adapter])
+        var account = try f.account()
+        account.adapter = "flaky"
+        try f.controller.save(account)
+        await f.controller.readSignIns()
+        let connection = account
+        let first = Task { await f.controller.listTools(connection) }
+        await f.controller.listTools(connection)
+        await first.value
+        XCTAssertEqual(adapter.listings.count, 1)
+        let request = MCPBridgeRequest(session: "", connectionID: account.id, action: .tools, tool: nil, arguments: nil)
+        _ = try await f.service.perform(request, connection: account)
+        XCTAssertEqual(adapter.listings.count, 2, "Only the page reuses listings")
+    }
+
+    func testToolPageUsesTheFreshListFromReconnect() async throws {
+        let f = try fixture(), adapter = FlakyAdapter()
+        await f.service.useAdapters(["flaky": adapter])
+        var account = try f.account()
+        account.adapter = "flaky"
+        try f.controller.save(account)
+        await f.controller.readSignIns()
+        await f.controller.listTools(account)
+        f.controller.connect(account)
+        while f.controller.isSigningIn { await Task.yield() }
+        XCTAssertEqual(f.controller.status(of: account), .connected)
+        XCTAssertEqual(adapter.listings.count, 2, "Reconnect always checks the service")
+        XCTAssertEqual(f.controller.tools(for: account), .loaded([.init(name: "lookup", summary: "", readOnly: false)]))
+        await f.controller.listTools(account)
+        XCTAssertEqual(adapter.listings.count, 2, "The page can reuse the list from that check")
+    }
+
     func testSaveRenameAndReloadKeepAccountIdentityAndAssignments() throws {
         let f = try fixture()
         var account = try f.account()
@@ -869,10 +934,12 @@ private final class RetryingAdapter: ToolConnectionAdapter, @unchecked Sendable 
 
 /// An app's adapter whose service fails while the test says so, and answers otherwise.
 private final class FlakyAdapter: ToolConnectionAdapter, @unchecked Sendable {
+    let listings = ToolConnectionServiceReach()
     private let lock = NSLock()
     private var down = false
     var failing: Bool { get { lock.withLock { down } } set { lock.withLock { down = newValue } } }
     func tools(for connection: ToolConnection) async throws -> Data {
+        listings.increment()
         if failing { throw URLError(.cannotConnectToHost) }
         return Data(#"{"tools":[{"name":"lookup","inputSchema":{"type":"object"}}]}"#.utf8)
     }

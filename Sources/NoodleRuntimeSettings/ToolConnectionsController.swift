@@ -148,6 +148,78 @@ public final class ToolConnectionsController {
         isConnected(connection) && !ToolConnectionService.needsNoSignIn(connection)
     }
 
+    // MARK: Tool pages
+
+    struct OfferedTool: Equatable {
+        let name: String, summary: String, readOnly: Bool
+    }
+
+    enum ToolList: Equatable {
+        case loading, loaded([OfferedTool]), failed(String)
+
+        static func decode(_ data: Data) throws -> Self {
+            struct Annotations: Decodable { let readOnlyHint: Bool? }
+            struct Tool: Decodable { let name: String; let description: String?; let annotations: Annotations? }
+            struct Listed: Decodable { let tools: [Tool] }
+            return .loaded(try JSONDecoder().decode(Listed.self, from: data).tools.map {
+                OfferedTool(name: $0.name, summary: $0.description?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "",
+                            readOnly: $0.annotations?.readOnlyHint == true)
+            })
+        }
+    }
+
+    struct ListingKey: Equatable {
+        let connection: ToolConnection
+        let status: ToolConnectionStatus
+    }
+
+    private struct Listing {
+        let key: ListingKey
+        let fetched: ContinuousClock.Instant
+        let tools: ToolList
+        var pending: Task<ToolList, Never>?
+    }
+    private var listings: [UUID: Listing] = [:]
+
+    func listingKey(for connection: ToolConnection) -> ListingKey {
+        ListingKey(connection: connection, status: status(of: connection))
+    }
+
+    func tools(for connection: ToolConnection) -> ToolList {
+        guard let entry = listings[connection.id], entry.key == listingKey(for: connection) else { return .loading }
+        return entry.tools
+    }
+
+    /// Only pages share this list. A server check or bot request always goes through the service.
+    func listTools(_ connection: ToolConnection, at now: ContinuousClock.Instant? = nil) async {
+        let key = listingKey(for: connection)
+        if case .signingIn = key.status { return }
+        let id = connection.id
+        var display = ToolList.loading
+        if let entry = listings[id], entry.key == key {
+            if let pending = entry.pending { _ = await pending.value; return }
+            if case .loaded = entry.tools {
+                guard (now ?? .now) - entry.fetched >= .seconds(60) else { return }
+                display = entry.tools
+            }
+        }
+        // Keep a single request alive if the person switches away and comes right back.
+        let task = Task<ToolList, Never> { [service] in
+            do {
+                let request = MCPBridgeRequest(session: "", connectionID: id, action: .tools, tool: nil, arguments: nil)
+                let data = try await service.perform(request, connection: connection)
+                return try ToolList.decode(data)
+            } catch {
+                return .failed("Its tools could not be listed: \(error.localizedDescription)")
+            }
+        }
+        listings[id] = Listing(key: key, fetched: now ?? .now, tools: display, pending: task)
+        let result = await task.value
+        // An edit, removal or reconnect may have superseded this request.
+        guard listings[id]?.pending == task else { return }
+        listings[id] = Listing(key: key, fetched: now ?? .now, tools: result)
+    }
+
     /// The adapters this app serves its own connections with, by the name catalogue entries give them, and the boards
     /// it watches on MCP servers, by the catalogue entry their connections are made from. An adapter with a feed is
     /// watched too.
@@ -209,6 +281,7 @@ public final class ToolConnectionsController {
                     reportError("\(record.name) was removed, but the service could not revoke its sign-in: \(reason) Revoke it in the service's account settings.")
                 }
             }
+            listings[record.id] = nil
             activity.retain(Set(registry.connections.map(\.id)))
             pages.synchronize(names: Dictionary(uniqueKeysWithValues: registry.connections.map { ($0.id, $0.name) }))
             try synchronize()
@@ -221,6 +294,7 @@ public final class ToolConnectionsController {
         if signingIn == record.id { loginTask?.cancel() }
         Task {
             let revocation = await store.signOut(record)
+            listings[record.id] = nil
             let app = ProductIdentity.current.name
             switch revocation {
             case .revoked: break
@@ -241,6 +315,7 @@ public final class ToolConnectionsController {
         let withCode = ToolConnectionService.signsInWithCode(record)
         if signsIn && !withCode { browser.captureReturnWindow() }
         signingIn = record.id
+        listings[record.id] = nil
         store.beginSignIn(record.id)
         loginTask = Task {
             defer { signingIn = nil; loginTask = nil; signInStage = "" }
@@ -277,8 +352,14 @@ public final class ToolConnectionsController {
                 try Task.checkCancellation()
                 signInStage = "Checking available tools…"
                 let request = MCPBridgeRequest(session: "", connectionID: record.id, action: .tools, tool: nil, arguments: nil)
-                _ = try await service.perform(request, connection: record)
-                try store.signedIn(record, icon: await service.icon(for: record))
+                let data = try await service.perform(request, connection: record)
+                let icon = await service.icon(for: record)
+                try store.signedIn(record, icon: icon)
+                if let icon { record.iconData = icon }
+                if registry.connections.contains(record),
+                   let tools = try? ToolList.decode(data) {
+                    listings[record.id] = Listing(key: ListingKey(connection: record, status: .connected), fetched: .now, tools: tools)
+                }
                 try synchronize()
             } catch {
                 store.signInFailed(record, error)
