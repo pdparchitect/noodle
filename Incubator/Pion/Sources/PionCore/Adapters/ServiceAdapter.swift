@@ -619,8 +619,20 @@ public struct ServiceClient: Sendable {
             said = ["detail", "message", "Message", "error_description", "error"].lazy.compactMap { object[$0] as? String }.first
                 ?? (object["error"] as? [String: Any])?["message"] as? String
             // Google can put the actionable reason only in ErrorInfo, even for a generic or localised message.
-            let details = (object["error"] as? [String: Any])?["details"] as? [[String: Any]]
+            let error = object["error"] as? [String: Any]
+            let details = error?["details"] as? [[String: Any]]
             let reason = details?.first { $0["domain"] as? String == "googleapis.com" }?["reason"] as? String
+            // Google uses 400 for both invalid parameters and unmet preconditions. Keep the
+            // canonical status and first violation, without including the request or raw metadata.
+            if error?["code"] as? Int == 400, let status = error?["status"] as? String {
+                let violation = details?.lazy.compactMap { detail in
+                    (detail["fieldViolations"] as? [[String: Any]] ?? detail["violations"] as? [[String: Any]])?.first
+                }.first
+                let detail = violation?["description"] as? String
+                let parts = [status, reason, violation?["field"] as? String, detail, said == detail ? nil : said]
+                let line = parts.compactMap { $0 }.joined(separator: " — ").split(whereSeparator: \.isNewline).joined(separator: " ")
+                return String(line.prefix(300))
+            }
             // AWS's JSON APIs name the error in __type, sometimes after its namespace and a #.
             code = (object["__type"] as? String ?? object["Code"] as? String ?? reason).map { String($0.split(separator: "#").last ?? "") }
         } else if let node = XMLNode.parse(data), let error = node.name == "Error" ? node : node.child("Error") ?? node.child("Errors")?.child("Error") {
@@ -701,6 +713,7 @@ public struct ServiceClient: Sendable {
         case 403: throw ServiceError.forbidden(Self.reason(data))
         case 404: throw ServiceError.notFound
         case 429: throw ServiceError.rateLimited(Self.reason(data))
+        case 400 where url.host?.hasSuffix(".googleapis.com") == true: throw ServiceError.status(400, Self.reason(data))
         // A request turned down for what it asked, or for the service's own state, with the service's reason.
         case 400, 409, 412, 422: throw Self.reason(data).map(ServiceError.refused) ?? ServiceError.status(response.statusCode)
         default: throw ServiceError.status(response.statusCode, Self.reason(data))

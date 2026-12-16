@@ -693,8 +693,7 @@ final class GoogleTests: XCTestCase {
         XCTAssertTrue(wrong.isError && wrong.text.contains("letters, digits"), wrong.text)
     }
 
-    /// A delegated administrator can read a subset of settings. A plan
-    /// without the Policy API says it may not be in the edition.
+    /// A delegated administrator can read a subset of settings.
     func testPolicySettingsSayWhyTheyCouldNotBeRead() async throws {
         let service = FakeService()
         service.answers["/v1/policies"] = (403, Self.notAuthorized)
@@ -705,7 +704,59 @@ final class GoogleTests: XCTestCase {
         XCTAssertTrue(scope.isError && scope.text.contains("cloud-identity.policies.readonly"), scope.text)
         service.answers["/v1/policies"] = (400, #"{"error":{"code":400,"message":"Request contains an invalid argument.","status":"FAILED_PRECONDITION"}}"#)
         let unavailable = try await callTool(auditor, "policy-settings", "{}", on: service, in: auditing)
-        XCTAssertTrue(unavailable.isError && unavailable.text.contains("edition") && unavailable.text.contains("invalid argument"), unavailable.text)
+        XCTAssertTrue(unavailable.isError && unavailable.text.contains("FAILED_PRECONDITION") && unavailable.text.contains("invalid argument"), unavailable.text)
+        XCTAssertFalse(unavailable.text.contains("edition"), unavailable.text)
+    }
+
+    func testPolicyCheckAndReadPreserveGooglesBadRequestDetails() async throws {
+        let service = FakeService()
+        service.answers["/v1/policies"] = (400, #"{"error":{"code":400,"status":"INVALID_ARGUMENT","message":"Request contains an invalid argument.","details":[{"@type":"type.googleapis.com/google.rpc.BadRequest","fieldViolations":[{"field":"filter","description":"Invalid filter expression."}]}]}}"#)
+        for tool in ["check-access", "policy-settings"] {
+            let result = try await callTool(auditor, tool, "{}", on: service, in: auditing)
+            let line = try XCTUnwrap(result.text.split(separator: "\n").first { $0.contains("invalid argument") })
+            XCTAssertTrue(line.contains("Cloud Identity") && line.contains("HTTP 400") && line.contains("INVALID_ARGUMENT"), String(line))
+            XCTAssertTrue(line.contains("filter") && line.contains("Invalid filter expression."), String(line))
+            XCTAssertFalse(line.contains("edition"), String(line))
+        }
+        XCTAssertEqual(service.requests.filter { $0.url?.path == "/v1/policies" }.count, 2, "Do not retry unrelated bad requests")
+    }
+
+    private static let unknownPolicyOption = #"{"error":{"code":400,"status":"INVALID_ARGUMENT","message":"Invalid JSON payload received. Unknown name \"return_accessible_resources\": Cannot bind 'true'. Field 'return_accessible_resources' could not be found in request message."}}"#
+
+    func testPolicyCheckAndReadWorkWhenGoogleDoesNotRecogniseTheDelegatedOption() async throws {
+        let service = FakeService()
+        let path = "/v1/policies"
+        service.sequences[path] = [(400, Self.unknownPolicyOption), (200, "{}")]
+        let check = try await callTool(auditor, "check-access", "{}", on: service, in: auditing)
+        XCTAssertTrue(check.text.contains("✓ Organisation settings"), check.text)
+        let probes = service.requests.filter { $0.url?.path == path }
+        XCTAssertEqual(probes.map { queryItems($0)["returnAccessibleResources"] }, ["true", nil])
+        XCTAssertTrue(probes.allSatisfy { queryItems($0)["pageSize"] == "1" })
+
+        service.requests = []
+        let first = #"{"policies":[{"setting":{"type":"settings/security.one"}}],"nextPageToken":"p2"}"#
+        let second = #"{"policies":[{"setting":{"type":"settings/security.two"}}]}"#
+        service.sequences[path] = [(400, Self.unknownPolicyOption), (200, first), (200, second)]
+        let result = try await callTool(auditor, "policy-settings", #"{"settingType":"security."}"#, on: service, in: auditing)
+        XCTAssertFalse(result.isError, result.text)
+        XCTAssertEqual(result.structured?["matched"] as? Int, 2)
+        let pages = service.requests.filter { $0.url?.path == path }
+        XCTAssertEqual(pages.map { queryItems($0)["returnAccessibleResources"] }, ["true", nil, nil])
+        XCTAssertTrue(pages.allSatisfy { queryItems($0)["filter"] == #"setting.type.matches('^settings/security\\.')"# })
+        XCTAssertEqual(queryItems(pages.last)["pageToken"], "p2")
+    }
+
+    func testPolicyFallbackReportsTheActualRefusalAndDoesNotRetryAgain() async throws {
+        for tool in ["check-access", "policy-settings"] {
+            let service = FakeService()
+            service.sequences["/v1/policies"] = [(400, Self.unknownPolicyOption), (403, Self.notAuthorized)]
+            let result = try await callTool(auditor, tool, "{}", on: service, in: auditing)
+            XCTAssertEqual(result.isError, tool == "policy-settings")
+            let line = try XCTUnwrap(result.text.split(separator: "\n").first { $0.contains("Cloud Identity API") })
+            XCTAssertTrue(line.contains("HTTP 403") && line.contains("delegated"), String(line))
+            XCTAssertTrue(line.contains("Not Authorized to access this resource/api"), String(line))
+            XCTAssertEqual(service.requests.filter { $0.url?.path == "/v1/policies" }.count, 2)
+        }
     }
 
     // MARK: Investigation

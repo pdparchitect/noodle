@@ -1792,7 +1792,7 @@ extension GoogleWorkspace {
                                         scope: "https://www.googleapis.com/auth/admin.directory.device.mobile.readonly", privilege: "read access to devices")
         static let policies = Need(title: "Organisation settings", api: "Cloud Identity API", apiID: "cloudidentity.googleapis.com",
                                    scope: "https://www.googleapis.com/auth/cloud-identity.policies.readonly", privilege: "access to the policies being reviewed",
-                                   forbidden: "Google refused the policies visible to this account. Check the delegated admin's privileges and request the relevant Admin console pages for any gaps.")
+                                   forbidden: "Check the delegated admin's privileges and request the relevant Admin console pages for any gaps.")
         static let chromeOS = Need(title: "ChromeOS devices", api: users.api, apiID: users.apiID,
                                    scope: "https://www.googleapis.com/auth/admin.directory.device.chromeos.readonly", privilege: "viewing ChromeOS devices")
         static let chromeProfiles = Need(title: "Managed Chrome profiles", api: "Chrome Management API", apiID: "chromemanagement.googleapis.com",
@@ -1847,6 +1847,15 @@ extension GoogleWorkspace {
             // Google names the page that turns it on, with the project.
             let link = said.range(of: #"https://\S+"#, options: .regularExpression).map { String(said[$0]).trimmingCharacters(in: CharacterSet(charactersIn: ".,)")) }
             return "the \(need.api) is turned off in the tool's Google Cloud project: enable it at \(link ?? "https://console.cloud.google.com/apis/library/" + need.apiID), then try again."
+        }
+        if need.apiID == Need.policies.apiID {
+            let detail = said.isEmpty ? "Google gave no further details." : said
+            if case ServiceError.status(400, _) = error {
+                return "Cloud Identity API rejected the policy request (HTTP 400). \(detail) Report the exact error and leave the settings unverified."
+            }
+            if case ServiceError.forbidden = error, let forbidden = need.forbidden {
+                return "Cloud Identity API refused the policy request (HTTP 403). \(detail) \(forbidden)"
+            }
         }
         if case ServiceError.rejected = error {
             return "Google rejected this request (HTTP 401). If other reads work, check \(need.privilege) and the scope \(need.scope). If the sign-in fails across requests, sign the tool in again in Settings › Tools."
@@ -1922,8 +1931,7 @@ extension GoogleWorkspace {
         var probes = try readProbes(service)
         if audit {
             probes.append((.orgUnits, { _ = try await unitPaths(service) }))
-            probes.append((.policies, { _ = try await service.at(host: Need.policies.apiID)
-                .data(["v1", "policies"], query: ["pageSize": "1", "returnAccessibleResources": "true"]) }))
+            probes.append((.policies, { _ = try await PolicySettings.list(on: service, limit: 1) }))
         }
         let customer = account?.customerId
         for report in Chrome.Report.allCases where report != .devices {

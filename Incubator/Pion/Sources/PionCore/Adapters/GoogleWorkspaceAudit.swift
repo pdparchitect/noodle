@@ -23,7 +23,8 @@ extension GoogleWorkspace {
         open to anyone with the link in a window. activity reads the audit events, such as the admin report's, for who \
         changed a setting or a role and when. Record each population and exception as evidence, citing the date read, the \
         setting and the organisational unit. When a tool is refused, run check-access and tell the champion exactly what it \
-        says to change.
+        says to change. For a policy request rejected with HTTP 400, quote Google's exact error. Do not infer a \
+        missing role, an unsupported edition or a fault in the tool from the status alone.
 
         ## Caveats
 
@@ -122,7 +123,17 @@ extension GoogleWorkspace {
         var query = query, items: [Item] = []
         for _ in 0..<(limit / pageSize + 10) {
             query["pageSize"] = String(min(limit, pageSize))
-            let page = try await client.get(path, query: query, as: IdentityPage<Item>.self)
+            let page: IdentityPage<Item>
+            do {
+                page = try await client.get(path, query: query)
+            } catch ServiceError.status(400, let reason?) where query["returnAccessibleResources"] != nil
+                && query["pageToken"] == nil && (reason.contains("Unknown name \"return_accessible_resources\"")
+                    || reason.contains("Unknown name \"returnAccessibleResources\"")) {
+                // Some Cloud Identity endpoints reject the documented optional field. Google still
+                // checks the caller's privileges. Keep the supported query unchanged on later pages.
+                query.removeValue(forKey: "returnAccessibleResources")
+                page = try await client.get(path, query: query)
+            }
             items += page.listed
             guard let next = page.nextPageToken, !next.isEmpty else { return (items, false) }
             if items.count >= limit { return (items, true) }
@@ -153,6 +164,14 @@ extension GoogleWorkspace {
             let name: String?, customer: String?, policyQuery: Query?, setting: Setting?, type: String?
         }
 
+        static func list(on service: ServiceClient, prefix: String? = nil, limit: Int) async throws -> ([Policy], Bool) {
+            var query: [String: String?] = ["returnAccessibleResources": "true"]
+            // Google's filter is a CEL expression; a dot in the type is escaped in its regular expression.
+            if let prefix { query["filter"] = "setting.type.matches('^settings/\(prefix.replacingOccurrences(of: ".", with: "\\\\."))')" }
+            let identity = try service.at(host: Need.policies.apiID)
+            return try await GoogleWorkspace.identityList(identity, ["v1", "policies"], query: query, pageSize: 100, limit: limit)
+        }
+
         /// A setting as listed: where it applies, its value as Google gives it, and what it means where that is known.
         struct Listed: Encodable {
             let settingType: String, title: String?, appliesTo: String, orgUnit: String?, orgUnitPath: String?, group: String?, sortOrder: Double?, policyType: String?
@@ -174,22 +193,8 @@ extension GoogleWorkspace {
             if let unit, path == nil, unit.count > 100 || unit.contains(where: { "/?#\\ ".contains($0) }) {
                 throw ServiceError.input("Give an organisational unit by its path, such as /Engineering, or its ID, such as 03ph8a2z1enx4lx.")
             }
-            var query: [String: String?] = ["returnAccessibleResources": "true"]
-            // Google's filter is a CEL expression; a dot in the type is escaped in its regular expression.
-            if let prefix { query["filter"] = "setting.type.matches('^settings/\(prefix.replacingOccurrences(of: ".", with: "\\\\."))')" }
-            let identity = try service.at(host: "cloudidentity.googleapis.com")
-            let read: [Policy], more: Bool
-            do {
-                (read, more) = try await GoogleWorkspace.read(.policies) {
-                    try await GoogleWorkspace.identityList(identity, ["v1", "policies"], query: query, pageSize: 100, limit: ReadLimit.most(5000))
-                }
-            } catch let error as ServiceError {
-                switch error {
-                case .notFound, .refused, .status:
-                    throw ServiceError.input("Google's Policy API did not give the organisation's settings (\(error.localizedDescription)). It may not be "
-                                             + "available for this edition; ask the champion for the Admin console pages for the settings that matter, and say what you could not check.")
-                default: throw error
-                }
+            let (read, more) = try await GoogleWorkspace.read(.policies) {
+                try await Self.list(on: service, prefix: prefix, limit: ReadLimit.most(5000))
             }
             // Cloud Identity names units only by ID; the Directory says which each is. Without it the IDs are shown.
             var units: [String: String] = [:], unnamed: String?
