@@ -298,6 +298,11 @@ import XCTest
 
     func testInterruptedTurnRunsOnceOnTheNextClaudeCredential() async throws {
         let program = try harness(#"""
+        # The fallback login is checked before the bot moves to it; a signed-in login can still be refused on a turn.
+        if [ "$1" = auth ] && [ "$2" = status ]; then
+          echo '{"loggedIn":true}'
+          exit 0
+        fi
         while IFS= read -r request; do
           login=$(cat "$CLAUDE_CONFIG_DIR/.credentials.json")
           case "$login" in
