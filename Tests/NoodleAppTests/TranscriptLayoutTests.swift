@@ -340,6 +340,14 @@ import NoodleCore
             let reading = store.messages(for: conversation)[20].id
             store.saveTranscriptViewport(TranscriptViewport(offset: 1, isAtBottom: false, messageID: reading), for: conversation.id)
         }) { store, _, bot, window in
+            // Opening pages the older rows in and scrolls to the reading position on a later turn of the main thread, as a
+            // reveal does, so the first settle can find the rows in place but the scroll still to come. Wait for the
+            // scroll itself, then make sure it stays.
+            try await waitUntil {
+                let scroll = try XCTUnwrap(findScroll(window.contentView!))
+                return (firstRowIndex(store, bot.conversation) ?? .max) <= 20 && !atBottom(scroll)
+            }
+            try await settle()
             let first = try XCTUnwrap(firstRowIndex(store, bot.conversation))
             XCTAssertLessThanOrEqual(first, 20, "The transcript starts at message \(first), after the one being read")
             XCTAssertFalse(atBottom(try XCTUnwrap(findScroll(window.contentView!))), "It opened at the end, not where the reading was")
@@ -605,9 +613,17 @@ import NoodleCore
             let model = GrowingTranscriptModel(count: 160, grownHeight: grown)
             let window = window(GrowingTranscriptFixture(model: model))
             defer { window.close(); window.contentView = nil }
-            try await Task.sleep(for: .milliseconds(800))
-            let scroll = try XCTUnwrap(findScroll(window.contentView!))
             let last = try XCTUnwrap(model.ids.last)
+            // The newest message grows on a later turn of the main thread after it shows, and the transcript follows it
+            // after that. A busy machine can outlast a fixed wait there, so wait for the growth and the end (up to 5 s,
+            // so both sizes of a transcript that never gets there stay inside the watchdog), then settle and make sure
+            // it stays.
+            try await waitUntil(within: .seconds(5)) {
+                guard let scroll = findScroll(window.contentView!) else { return false }
+                return model.grown.contains(last) && model.visible.contains(last) && atBottom(scroll)
+            }
+            try await settle()
+            let scroll = try XCTUnwrap(findScroll(window.contentView!))
             print("[transcript] grown to \(grown): newest shown=\(model.visible.contains(last)) rows shown=\(model.visible.count)"
                 + " atBottom=\(atBottom(scroll)) offset=\(scroll.contentView.bounds.minY) viewport=\(scroll.contentView.bounds.height)"
                 + " content=\(scroll.documentView!.frame.height)")
@@ -713,6 +729,8 @@ private struct FullTranscriptLayoutFixture: View {
     let ids: [UUID]
     let grownHeight: CGFloat
     var visible: Set<UUID> = []
+    /// Rows that have taken their grown height.
+    var grown: Set<UUID> = []
     init(count: Int, grownHeight: CGFloat) {
         ids = (0..<count).map { _ in UUID() }
         self.grownHeight = grownHeight
@@ -751,6 +769,7 @@ private struct GrowingTranscriptRow: View {
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(150))
                 loaded = true
+                model.grown.insert(id)
             }
         }
     }
