@@ -1684,6 +1684,30 @@ final class GoogleTests: XCTestCase {
 
     // MARK: Second review
 
+    func testLiveOAuthStatusCountsEmptyPagesAndRecordsAcrossReports() async throws {
+        let service = FakeService(), registry = ToolProviderRegistry(), connection = try auditing
+        let path = "/admin/reports/v1/activity/users/all/applications/"
+        service.sequences[path + "token"] = [(200, #"{"nextPageToken":"next"}"#), (200, #"{"items":[{},{}]}"#), (200, "{}")]
+        service.answers[path + "admin"] = (200, "{}")
+        let grants: ToolAssignments = ["mcp": [connection.id.uuidString]]
+        try registry.register(ConnectionToolProvider(id: "mcp-audit", title: "Audit", connection: connection.id) {
+            [weak registry] context, action, _, _, _, _ in
+            if action == .tools { return Data(#"{"tools":[{"name":"oauth-apps","inputSchema":{"type":"object"}}]}"#.utf8) }
+            let data = try await GoogleWorkspace.auditAdapter.run("oauth-apps", arguments: Data("{}".utf8),
+                connection: connection, access: service, scripted: context.scripted)
+            let snapshot = try await ToolBroker.perform(.init(session: "", action: .status), registry: XCTUnwrap(registry),
+                assignments: { grants }, context: context)
+            let result = try JSONSerialization.jsonObject(with: snapshot) as? [String: Any]
+            let call = try XCTUnwrap((result?["calls"] as? [[String: Any]])?.first)
+            let counts = try XCTUnwrap(call["metrics"] as? [String: Int])
+            XCTAssertEqual(counts["pages"], 5)
+            XCTAssertEqual(counts["records"], 2)
+            return data
+        })
+        _ = try await ToolBroker.perform(.init(session: "", action: .call, provider: "mcp-audit", tool: "oauth-apps", scripted: true),
+            registry: registry, assignments: { grants }, context: ToolCallContext(agentID: UUID(), workspace: FileManager.default.temporaryDirectory))
+    }
+
     func testScriptedOAuthAppsShowsTheActualFilteredReadsIncludingEmptyPages() async throws {
         let service = FakeService()
         let path = "/admin/reports/v1/activity/users/all/applications/"

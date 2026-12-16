@@ -104,6 +104,8 @@ final class ToolConnectionTests: XCTestCase {
         try FileManager.default.createDirectory(at: workspace, withIntermediateDirectories: true)
         let skill = generatedSkill(record)
         XCTAssertTrue(skill.contains("Only use the work account."))
+        XCTAssertTrue(skill.contains("messenger tool --status"))
+        XCTAssertTrue(MessengerCommandKind.tool.guidance.contains("messenger tool --status"))
         XCTAssertTrue(skill.contains("messenger tool \(record.skillName) TOOL"))
         XCTAssertTrue(skill.contains("messenger tool \(record.skillName) --run FILE"))
         XCTAssertFalse(skill.contains("mcpshim"))

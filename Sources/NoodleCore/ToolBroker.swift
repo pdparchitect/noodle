@@ -8,7 +8,7 @@ import WindowsPOSIX
 import Foundation
 import ProductIdentity
 
-public enum ToolBridgeAction: String, Codable, Sendable { case providers, tools, inspect, call }
+public enum ToolBridgeAction: String, Codable, Sendable { case providers, status, tools, inspect, call }
 
 /// One agent request for any tool provider. The app authenticates `session`,
 /// resolves the agent's assignments and answers through `ToolBroker`.
@@ -71,8 +71,9 @@ public enum ToolBroker {
                                context base: ToolCallContext, host: ToolHostServices = .none, approved: Bool = false) async throws -> Data {
         let assignments = current()
         let context = ToolCallContext(agentID: base.agentID, workspace: base.workspace, assignments: assignments, scripted: request.scripted == true)
-        if request.action == .providers {
+        if request.action == .providers || request.action == .status {
             guard request.provider == nil, request.tool == nil, request.arguments == nil else { throw ToolProviderError("Invalid tool request.") }
+            if request.action == .status { return try registry.status(for: context.agentID) }
             let kinds = registry.kinds()
             let providers = registry.manifests(assignments: assignments).map {
                 ["id": $0.id, "title": $0.title, "summary": $0.summary, "kind": kinds[$0.id]?.rawValue ?? ""]
@@ -136,8 +137,10 @@ public enum ToolBroker {
         })
         let outcome: Result<Data, Error>
         do {
-            outcome = .success(try await withTimeout(timeout(descriptor, of: provider.kind), tool: descriptor.name) {
-                try await provider.call(descriptor.name, arguments: arguments, files: files, context: checked)
+            outcome = .success(try await registry.trackCall(provider: id, tool: descriptor.name, context: checked) {
+                try await withTimeout(timeout(descriptor, of: provider.kind), tool: descriptor.name) {
+                    try await provider.call(descriptor.name, arguments: arguments, files: files, context: checked)
+                }
             })
         } catch { outcome = .failure(error) }
         // A resource unassigned while the call ran must not deliver its result or its files.

@@ -4,10 +4,11 @@ import Foundation
 /// the Messenger binary and identity resolution, but never the messaging bridge.
 public enum ToolCLI {
     enum Command: Equatable {
-        case providers, tools(String), inspect(String, String), call(String, String, [String])
+        case providers, status, tools(String), inspect(String, String), call(String, String, [String])
     }
 
     static func parse(_ arguments: [String]) throws -> Command {
+        if arguments == ["--status"] { return .status }
         let names = arguments.prefix(2)
         guard names.allSatisfy({ !$0.isEmpty && !$0.hasPrefix("-") }) else {
             throw ToolProviderError("Name the provider and tool before any options: messenger tool PROVIDER TOOL [--OPTION VALUE ...].")
@@ -83,6 +84,7 @@ public enum ToolCLI {
             let output: Data
             switch try parse(arguments) {
             case .providers: output = try request(.providers)
+            case .status: output = try request(.status)
             case .tools(let provider): output = try request(.tools, provider)
             case .inspect(let provider, let tool): output = try request(.inspect, provider, tool)
             case .call(let provider, let tool, let flags):

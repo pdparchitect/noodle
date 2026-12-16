@@ -141,6 +141,12 @@ fail on the same account. Ask the agent to run **check-access** on each tool.
 
 ## Checking an OAuth grant search
 
+While a search runs in the background, ask the agent how many pages and
+records it has read so far and when Google last replied. The counts cover
+the current call and start again when the next call begins. Google can
+return empty pages, so the page count may rise while the record count stays
+the same.
+
 With Audit or Detection, ask the agent to show the dates it checked and
 whether it finished each of the four reports covering grants, revocations,
 domain-wide delegation and its removal. If the agent searched a month at a

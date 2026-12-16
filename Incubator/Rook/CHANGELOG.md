@@ -4,6 +4,7 @@
 
 ### Added
 
+- Agents can check the progress of their active tool calls, including calls from background scripts.
 - Agents can report how long a tool connection took, including request counts, rate limits and retry waits where available.
 
 ### Changed

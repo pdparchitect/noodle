@@ -457,6 +457,7 @@ public enum GoogleWorkspace {
                 break
             }
             pagesRead += 1
+            ToolAdapterDiagnostics.recordPage(records: answer.items?.count ?? 0)
             items += answer.items ?? []
             token = answer.nextPageToken.flatMap { $0.isEmpty ? nil : $0 }
             if token == nil || items.count >= limit { break }

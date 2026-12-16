@@ -4,6 +4,7 @@
 
 ### Added
 
+- Ask an agent how a background tool call is progressing. For Google Workspace audit reports, it can tell you how many pages and records it has read so far.
 - In **Settings → Tools**, click **Assignments** to see which agents have a tool and switch access on or off. The link shows the count when anyone is assigned.
 - Agents can report how long a tool connection took, including request counts, rate limits and retry waits where available. Google Workspace Audit and Detection also report pages, records, time and completeness for each part of an OAuth grant search.
 - Google Workspace Audit and Detection can check managed Chrome profiles, browser versions, pending updates, installed extensions and ChromeOS devices. Detection also watches for Chrome password breaches and reuse, suspicious launches, unsafe site visits and malware transfers.

@@ -60,6 +60,9 @@ final class ToolCLITests: XCTestCase {
 
     func testParsingSeparatesProviderToolAndFlags() throws {
         XCTAssertEqual(try ToolCLI.parse([]), .providers)
+        XCTAssertEqual(try ToolCLI.parse(["--status"]), .status)
+        XCTAssertThrowsError(try ToolCLI.parse(["--status", "vision"]))
+        XCTAssertEqual(try ToolCLI.parse(["vision", "ocr", "--status"]), .call("vision", "ocr", ["--status"]))
         XCTAssertEqual(try ToolCLI.parse(["vision"]), .tools("vision"))
         XCTAssertEqual(try ToolCLI.parse(["vision", "ocr", "--help"]), .inspect("vision", "ocr"))
         XCTAssertEqual(try ToolCLI.parse(["vision", "ocr"]), .call("vision", "ocr", []))
@@ -70,6 +73,7 @@ final class ToolCLITests: XCTestCase {
     }
 
     func testMessengerToolListsInspectsAndCallsThroughTheBridge() throws {
+        XCTAssertEqual(try json(messenger("tool", "--status")), ["calls": []])
         let providers = messenger("tool")
         XCTAssertEqual(providers.exitCode, 0, providers.standardError)
         XCTAssertEqual((try json(providers)["providers"] as? [NSDictionary])?.compactMap { $0["id"] as? String }, ["camera", "mcp-pictures", "shout"])

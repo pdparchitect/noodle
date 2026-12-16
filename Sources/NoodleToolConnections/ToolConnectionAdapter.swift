@@ -42,8 +42,13 @@ public extension ToolConnectionAdapter {
     func alerts(since: Date, connection: ToolConnection, access: ToolConnectionAccess) async throws -> [ServiceAlert] { [] }
 }
 
-/// Metadata for the product's system log. Bearer tokens, URLs, arguments, response bodies and raw errors are excluded.
+/// Diagnostics for tool calls. Bearer tokens, URLs, arguments, response bodies and raw errors are excluded.
 public enum ToolAdapterDiagnostics {
+    /// Count each decoded page once, including empty pages. Available only while the call is running.
+    public static func recordPage(records: Int) {
+        ConnectionCallMetrics.current?.recordPage(records: records)
+    }
+
     struct Context: Sendable {
         let connection: UUID
         let adapter: String
@@ -378,9 +383,11 @@ public struct ToolConnectionAccess: Sendable {
         let session = URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
         ConnectionCallMetrics.current?.startRequest()
-        defer { ConnectionCallMetrics.current?.endRequest() }
+        var receivedResponse = false
+        defer { ConnectionCallMetrics.current?.endRequest(receivedResponse: receivedResponse) }
         let (data, response) = try await session.data(for: request, limit: Self.limit, tooLarge: ToolConnectionServiceError.responseTooLarge)
         guard let http = response as? HTTPURLResponse else { throw ToolConnectionServiceError.network(0) }
+        receivedResponse = true
         return (data, http)
     }
 }

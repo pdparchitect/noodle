@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Bots on the Hub can check the progress of their active tool calls, including calls from background scripts.
+
 ### Fixed
 
 - Exporting a bot or group whose name has a slash now works, and the export is named without characters Windows doesn't allow in file names, such as a colon, so it can be moved to a Windows PC.

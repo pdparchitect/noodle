@@ -60,6 +60,32 @@ final class ToolBrokerTests: XCTestCase {
         await XCTAssertThrowsErrorAsync(try await self.bridge(.call, provider: "vision"))
     }
 
+    func testStatusDistinguishesOverlappingCallsToTheSameTool() async throws {
+        let context = ToolCallContext(agentID: UUID(), workspace: workspace)
+        func ids() async throws -> Set<String> {
+            let data = try await ToolBroker.perform(.init(session: "", action: .status), registry: registry,
+                                                    assignments: { .none }, context: context)
+            let result = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+            let calls = try XCTUnwrap(result?["calls"] as? [[String: Any]])
+            return Set(calls.compactMap { $0["id"] as? String })
+        }
+        _ = try await registry.trackCall(provider: "vision", tool: "ocr", context: context) {
+            let first = try await ids()
+            XCTAssertEqual(first.count, 1)
+            _ = try await registry.trackCall(provider: "vision", tool: "ocr", context: context) {
+                let both = try await ids()
+                XCTAssertEqual(both.count, 2)
+                XCTAssertTrue(first.isSubset(of: both))
+                return Data()
+            }
+            let remaining = try await ids()
+            XCTAssertEqual(remaining, first)
+            return Data()
+        }
+        await XCTAssertThrowsErrorAsync(try await self.bridge(.status, provider: "vision"))
+        await XCTAssertThrowsErrorAsync(try await self.bridge(.status, arguments: "{}"))
+    }
+
     /// A connection's service keeps its own time, shorter or, for a long read, longer, so the broker only backs it up.
     func testTheBrokerLeavesAConnectionsTimeLimitToItsService() throws {
         let plain = try ToolDescriptor.list(mcp: Data(#"{"tools":[{"name":"a","inputSchema":{"type":"object"}}]}"#.utf8))[0]

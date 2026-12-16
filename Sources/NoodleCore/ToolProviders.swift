@@ -309,8 +309,26 @@ public protocol ToolProvider: Sendable {
 public final class ToolProviderRegistry: @unchecked Sendable {
     private let lock = NSLock()
     private var providers: [String: any ToolProvider] = [:]
+    private var calls: [UUID: (agent: UUID, provider: String, tool: String, scripted: Bool, metrics: ConnectionCallMetrics)] = [:]
     private var observer: (@Sendable () -> Void)?
     public init() {}
+
+    /// Track only authorized work. Scope the entry to the broker's deadline even if a provider ignores cancellation.
+    func trackCall(provider: String, tool: String, context: ToolCallContext, _ work: () async throws -> Data) async rethrows -> Data {
+        let id = UUID(), metrics = ConnectionCallMetrics()
+        lock.withLock { calls[id] = (context.agentID, provider, tool, context.scripted, metrics) }
+        defer { lock.withLock { calls[id] = nil } }
+        return try await ConnectionCallMetrics.$current.withValue(metrics) { try await work() }
+    }
+
+    func status(for agent: UUID) throws -> Data {
+        let active = lock.withLock { calls.filter { $0.value.agent == agent } }
+        let snapshots: [[String: Any]] = active.map { id, call in
+            ["id": id.uuidString, "provider": call.provider, "tool": call.tool, "scripted": call.scripted,
+             "metrics": call.metrics.snapshot(live: true)]
+        }
+        return try JSONSerialization.data(withJSONObject: ["calls": snapshots], options: [.sortedKeys])
+    }
 
     /// Called after every registration or removal, outside the registry's lock.
     public func onChange(_ observer: (@Sendable () -> Void)?) { lock.withLock { self.observer = observer } }

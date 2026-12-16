@@ -19,6 +19,7 @@ final class ToolBridgeTests: XCTestCase {
     private var caller: ToolBridgeAgent!
     private var other: ToolBridgeAgent!
     private var broker: ToolBridgeBroker!
+    private let registry = ToolProviderRegistry()
     private let assignments = Assignments()
     private final class Assignments: @unchecked Sendable {
         private let lock = NSLock(); private var values: [UUID: ToolAssignments] = [:]
@@ -30,7 +31,6 @@ final class ToolBridgeTests: XCTestCase {
         caller = ToolBridgeAgent(id: UUID(), workspace: root.appendingPathComponent("caller"))
         other = ToolBridgeAgent(id: UUID(), workspace: root.appendingPathComponent("other"))
         for agent in [caller!, other!] { try FileManager.default.createDirectory(at: agent.workspace.appendingPathComponent("sub"), withIntermediateDirectories: true) }
-        let registry = ToolProviderRegistry()
         try registry.register(Echo(manifest: .init(id: "echo", title: "Echo", summary: "")))
         try registry.register(Echo(manifest: .init(id: "browser", title: "Browser", summary: "", activation: .whenAssigned("browser"))))
         broker = ToolBridgeBroker(registry: registry) { [assignments] in assignments[$0] }
@@ -50,6 +50,69 @@ final class ToolBridgeTests: XCTestCase {
         let result = try request(.call, provider: "echo", tool: "echo", arguments: #"{"text":"hi"}"#)
         XCTAssertEqual(result["agent"] as? String, caller.id.uuidString)
         XCTAssertEqual(((result["content"] as? [NSDictionary])?.first)?["text"] as? String, "hi")
+    }
+
+    func testStatusDuringAScriptShowsOnlyTheCallersWorkAndLeavesResultsAlone() throws {
+        let connection = UUID(), workspace = caller.workspace, unrelated = other.workspace
+        let grant: ToolAssignments = ["mcp": [connection.uuidString]]
+        assignments[caller.id] = grant
+        assignments[other.id] = grant
+        @Sendable func status(_ directory: URL) -> String {
+            let result = ToolCLI.run(["--status"], workspace: directory, currentDirectory: directory)
+            XCTAssertEqual(result.exitCode, 0, result.standardError)
+            XCTAssertEqual(result.standardError, "")
+            return result.standardOutput
+        }
+        try registry.register(ConnectionToolProvider(id: "mcp-report", title: "Report", connection: connection) {
+            context, action, _, _, _, _ in
+            if action == .tools {
+                return Data(#"{"tools":[{"name":"read","inputSchema":{"type":"object","properties":{"query":{"type":"string"}}}}]}"#.utf8)
+            }
+            guard context.scripted else { throw ToolProviderError("read failed") }
+            let metrics = try XCTUnwrap(ConnectionCallMetrics.current)
+            metrics.startRequest()
+            metrics.endRequest(receivedResponse: true)
+            metrics.rateLimited()
+            metrics.retried()
+            metrics.startRequest()
+            let snapshot: String = await withCheckedContinuation { ready in
+                DispatchQueue.global().async {
+                    XCTAssertEqual(status(unrelated), "{\"calls\":[]}\n")
+                    ready.resume(returning: status(workspace))
+                }
+            }
+            metrics.endRequest(receivedResponse: false)
+            XCTAssertFalse(snapshot.contains("private query"))
+            let result = try JSONSerialization.jsonObject(with: Data(snapshot.utf8)) as? [String: Any]
+            let calls = try XCTUnwrap(result?["calls"] as? [[String: Any]])
+            XCTAssertEqual(calls.count, 1)
+            let call = try XCTUnwrap(calls.first)
+            XCTAssertEqual(call["provider"] as? String, "mcp-report")
+            XCTAssertEqual(call["tool"] as? String, "read")
+            XCTAssertEqual(call["scripted"] as? Bool, true)
+            let live = try XCTUnwrap(call["metrics"] as? [String: Int])
+            XCTAssertNotNil(live["elapsedMs"])
+            XCTAssertNotNil(live["lastResponseAgoMs"])
+            XCTAssertEqual(live["requests"], 2)
+            XCTAssertEqual(live["inFlight"], 1)
+            XCTAssertEqual(live["rateLimits"], 1)
+            XCTAssertEqual(live["retries"], 1)
+            return Data(#"{"content":[{"type":"text","text":"done"}]}"#.utf8)
+        })
+        let data = try ToolCLI.operation(.call, provider: "mcp-report", tool: "read",
+            arguments: Data(#"{"query":"private query"}"#.utf8), uri: nil, raw: true, expandsFiles: true,
+            workspace: workspace, currentDirectory: workspace)
+        let result = try JSONSerialization.jsonObject(with: data) as? NSDictionary
+        XCTAssertEqual((result?["content"] as? [NSDictionary])?.first?["text"] as? String, "done")
+        let final = (result?["_meta"] as? NSDictionary)?["noodle/metrics"] as? [String: Int]
+        XCTAssertEqual(final?["requests"], 2)
+        XCTAssertNil(final?["inFlight"])
+        XCTAssertEqual(status(workspace), "{\"calls\":[]}\n")
+        let failed = ToolCLI.run(["mcp-report", "read"], workspace: workspace, currentDirectory: workspace)
+        XCTAssertEqual(failed.exitCode, 2)
+        XCTAssertEqual(failed.standardOutput, "")
+        XCTAssertTrue(failed.standardError.contains("read failed"))
+        XCTAssertEqual(status(workspace), "{\"calls\":[]}\n")
     }
 
     func testFileArgumentsResolveAgainstTheCallersDirectory() throws {
