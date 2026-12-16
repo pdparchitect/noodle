@@ -144,6 +144,41 @@ final class ToolCatalogTests: XCTestCase {
         XCTAssertNil(ToolConnectionConfiguration(endpoint: URL(string: "https://custom.example/mcp")!).oauth)
     }
 
+    func testGoogleToolsOfferOneClientIDAndKeepTheBuiltInDefault() throws {
+        for icon in ["gmail", "google-calendar", "google-docs", "google-drive"] {
+            let tool = try XCTUnwrap(ToolCatalog.entries.first { $0.iconName == icon })
+            guard case .connection(let configuration) = tool.configuration else { return XCTFail("Expected MCP") }
+            XCTAssertTrue(tool.needsSetUp)
+            XCTAssertFalse(tool.staysOnThisMac, "The built-in client remains available on Hub")
+            XCTAssertEqual(configuration.fields.map(\.key), ["clientID"])
+            XCTAssertEqual(configuration.oauthClientField, "clientID")
+            XCTAssertEqual(configuration.optionalClientField, "clientID")
+            XCTAssertFalse(tool.setup.isEmpty)
+            let existing = try tool.makeConnection(name: tool.name)
+            XCTAssertNil(existing.settings)
+            XCTAssertEqual(ToolCatalog.definition(for: existing), tool)
+            XCTAssertNil(try tool.makeConnection(name: tool.name, values: ["clientID": "   "]).settings)
+            let id = "1234-work.apps.googleusercontent.com"
+            let custom = try tool.makeConnection(name: tool.name, values: ["clientID": " \(id) "])
+            XCTAssertEqual(custom.settings, ["clientID": id])
+            XCTAssertEqual(custom.endpoint, existing.endpoint)
+            XCTAssertEqual(ToolCatalog.definition(for: custom), tool)
+            XCTAssertThrowsError(try tool.makeConnection(name: tool.name, values: ["clientID": "https://invalid.example"]))
+        }
+    }
+
+    func testGoogleToolRequiresAClientInAnAppWithoutARegistration() throws {
+        let tool = ToolOAuthConfigurations.google(id: "drive", name: "Google Drive", summary: "", defaultInstructions: "",
+            iconName: "google-drive", service: "Drive", scopes: ["drive.readonly", "drive.file"], bundleIdentifier: "com.example.other")
+        guard case .connection(let configuration) = tool.configuration else { return XCTFail("Expected MCP") }
+        XCTAssertNil(configuration.optionalClientField)
+        XCTAssertTrue(tool.setup.contains { $0.contains("com.example.other") })
+        XCTAssertTrue(tool.setup.contains { $0.contains("Google Drive API") && $0.contains("Drive MCP API") })
+        XCTAssertThrowsError(try tool.makeConnection(name: "Work"))
+        let id = "1234-work.apps.googleusercontent.com"
+        XCTAssertEqual(try tool.makeConnection(name: "Work", values: ["clientID": id]).settings, ["clientID": id])
+    }
+
     func testOnlyAServerThePersonAddedLetsThemChooseHowItSignsIn() throws {
         let atlassian = try XCTUnwrap(ToolCatalog.definition(forMCPEndpoint: URL(string: "https://mcp.atlassian.com/v1/mcp")!))
         XCTAssertFalse(try atlassian.makeConnection(name: "Atlassian").choosesSignIn)

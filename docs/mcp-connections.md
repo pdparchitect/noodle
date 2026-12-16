@@ -70,10 +70,18 @@ Each service is a separate connection, and you can connect several accounts:
 | Google Drive | Find, read, download, create and copy files. |
 | Google Calendar | Find availability and manage events and invitations. |
 
-The preview works only for accounts that have been added as testers. Sign-ins
-expire after seven days, and you must reconnect after permissions change.
-Revoking Noodle's Google access may affect that account's other Google
-connections in Noodle. Drive can change only files made available to Noodle, and Google's
+On Mac, leave **Client ID** blank to use Noodle's built-in client. Its preview
+is open to invited testers and sign-ins expire after seven days.
+
+To use your own Google Cloud project, open **Setup Steps** for the service.
+Enable both APIs it lists, create an **iOS** client with the bundle ID shown,
+and select **Use this client for an AI-powered agent**. Paste the **Client ID**
+and choose **Add & Connect**. You can reuse the client for the other services
+in the same app. To switch clients, edit the connection and sign in again.
+
+Reconnect after permissions change. Revoking Google access can affect other
+connections that use the same account and Google Cloud project.
+Drive can change only files made available to the app, and Google's
 [file eligibility rules](https://developers.google.com/workspace/drive/api/guides/drive-mcp-server-file-eligibility)
 may restrict access further.
 

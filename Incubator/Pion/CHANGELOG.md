@@ -4,6 +4,7 @@
 
 ### Added
 
+- Connect **Google Drive**, **Google Docs**, **Gmail** and **Google Calendar** with your own Google Client ID. These experimental tools let agents work with files, mail and events in the account you choose.
 - **GitHub Audit** lists deployment environments, protection rules and reviewers. See Actions secret and variable names, dates and repository access across the organisation, individual repositories and environments. The inventory omits values. Existing Audit Apps need additional read permissions for these inventories.
 - **Kandji Detection** finds what should not be on your Macs: startup items, apps, system extensions, app permissions and local accounts across the fleet, with what is odd, new or on few Macs first, plus what Iru EDR and Vulnerability Management found.
 - Kandji Detection wakes its agents for malware not quarantined, malicious behavior not blocked and odd startup items no Mac had before. Malware and malicious behavior wake them within minutes, and again when they reach another Mac; startup items come once for the whole fleet, at most once an hour.

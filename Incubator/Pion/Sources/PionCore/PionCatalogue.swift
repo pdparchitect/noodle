@@ -4,7 +4,7 @@ import NoodleToolConnections
 /// The services Pion offers in Settings › Tools › Add Tools: its own security services, which its adapters answer,
 /// the open security MCP servers that need no account, and the few of Noodle's presets that help an investigation.
 public enum PionCatalogue {
-    /// Noodle's presets kept: tickets and notes, incidents, observability, code security and search, and web research. Grafana's and
+    /// Noodle's presets kept: tickets and notes, Google Workspace, incidents, observability, code security and search, and web research. Grafana's and
     /// Sentry's MCP servers sit beside Pion's own read-only Grafana and Sentry, which also reach self-hosted ones.
     static let keptFromNoodle: Set<String> = [
         "e1cce3a2-3e55-4949-ad25-950a70fe3599", // atlassian
@@ -24,6 +24,10 @@ public enum PionCatalogue {
         "e2957e02-d584-4703-90f2-3d8528604a2c", // perplexity
         "05a1388d-8b94-493d-9bdb-21c0dbdee9dd", // tavily
         "13c81353-d291-448c-83a4-0cc71bd67b05", // parallelai-search
+        "53ca3d88-e89b-4e77-8996-26506a836c03", // gmail
+        "c3559334-2a72-496e-8821-e3dc02110264", // google-calendar
+        "46de8e99-1594-4ae6-acf0-46b00a903ed6", // google-docs
+        "f2969f64-d693-4010-bfce-a9bbeb3017ef", // google-drive
     ]
 
     /// The boards Pion watches on MCP servers, by the catalogue entry their connections are made from.

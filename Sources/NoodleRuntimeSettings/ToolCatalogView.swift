@@ -208,7 +208,9 @@ private struct PresetSetUpForm: View {
 
     private var complete: Bool {
         !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && configuration.fields.allSatisfy { !(values[$0.key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            && configuration.fields.allSatisfy {
+                $0.key == configuration.optionalClientField || !(values[$0.key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }
             && (!configuration.usesToken || configuration.composedToken != nil || !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             && (configuration.composedToken == nil || ![clientID, clientSecret].contains { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
             && (configuration.clientCredentials == nil

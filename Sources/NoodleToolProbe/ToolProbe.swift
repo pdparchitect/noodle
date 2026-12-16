@@ -64,7 +64,9 @@ public enum ToolProbe {
             values[field.key] = field.placeholder
             FileHandle.standardError.write(Data("No --value \(field.key)=…; using \(field.placeholder).\n".utf8))
         }
-        if let clientField, values[clientField] == nil { values[clientField] = configuration.fields.first { $0.key == clientField }?.placeholder }
+        if let clientField, configuration.optionalClientField == nil, values[clientField] == nil {
+            values[clientField] = configuration.fields.first { $0.key == clientField }?.placeholder
+        }
         let probe = ToolConnectionProbe(namespace: namespace)
         await probe.useAdapters(adapters)
         let draft = try entry.makeConnection(name: "Probe", values: values)
@@ -77,7 +79,11 @@ public enum ToolProbe {
                           + "Connect \(entry.name) in the app first, or check the --value fields.")
         }
         FileHandle.standardError.write(Data("Using the saved item for connection \(saved.id.uuidString.lowercased()).\n".utf8))
-        if let clientField, let clientID = saved.clientID { values[clientField] = clientID }
+        if let clientField, let clientID = saved.clientID {
+            // A built-in client uses its registered callback, so leave the override empty as the app does.
+            let builtIn = configuration.oauth?.clients.contains { $0.id == clientID && $0.bundleIdentifier == namespace } == true
+            values[clientField] = builtIn ? nil : clientID
+        }
         let connection = try entry.makeConnection(id: saved.id, name: "Probe", values: values)
         try await call(probe, connection, positional: positional, listTools: listTools, json: json)
     }

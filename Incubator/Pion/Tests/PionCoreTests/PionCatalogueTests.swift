@@ -21,7 +21,11 @@ final class PionCatalogueTests: XCTestCase {
         for kept in ["atlassian", "linear", "notion", "axiom", "datadog", "grafana", "sentry", "semgrep", "perplexity", "incident-io"] {
             XCTAssertTrue(fromNoodle.contains(kept), kept)
         }
-        for dropped in ["canva", "stripe", "calendly", "gmail", "klaviyo", "otter"] {
+        for icon in ["gmail", "google-calendar", "google-docs", "google-drive"] {
+            let preset = ToolCatalog.noodle.first { $0.iconName == icon }
+            XCTAssertTrue(PionCatalogue.entries.contains { $0 == preset }, icon)
+        }
+        for dropped in ["canva", "stripe", "calendly", "klaviyo", "otter"] {
             XCTAssertFalse(fromNoodle.contains(dropped), dropped)
         }
         let noodle = Set(ToolCatalog.noodle.map(\.id))

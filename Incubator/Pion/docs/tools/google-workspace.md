@@ -4,7 +4,9 @@ guides: [setup]
 
 # Google Workspace
 
-Pion has three Google Workspace tools, each with its own sign-in:
+For files, email and events, see [Google Drive, Docs, Gmail and Calendar](#google-drive-docs-gmail-and-calendar).
+
+Pion has three Google Workspace admin tools, each with its own sign-in:
 
 - **Google Workspace Detection** reads your audit reports: sign-ins, admin actions,
   apps granted access, Drive activity and more, and who holds which admin role.
@@ -46,10 +48,27 @@ The pages they use:
   roles, and [API controls](https://admin.google.com/ac/owl) to mark Pion's client
   Trusted.
 
+## Google Drive, Docs, Gmail and Calendar
+
+To gather evidence for an audit, give the agent **Google Drive** to find and
+read files. Add **Google Docs** to work with a document by link or ID.
+**Gmail** handles messages, labels and drafts. **Google Calendar** handles
+calendars, events and invitations. Each is an experimental tool with its own
+sign-in. Connect only the ones the agent needs.
+
+Use a separate Google Cloud project for these tools. **Setup Steps** shows
+which APIs and permissions each tool needs and the bundle ID for your copy of
+Pion. You can use the same iOS Client ID for all four tools in that copy.
+
+These tools can make changes. For a review, sign in with an account that has
+only **Viewer** access to the evidence and ask the agent to cite the files it
+reads. Google's [file eligibility rules](https://developers.google.com/workspace/drive/api/guides/drive-mcp-server-file-eligibility)
+can also limit which files the agent can open.
+
 ## Projects and accounts
 
-This is the layout for all six Google tools, Google Workspace's and
-[Google Cloud's](google-cloud.md). Pion signs in to each as a person, through a
+This layout covers Detection, Audit and Containment for Google Workspace and
+[Google Cloud](google-cloud.md). Pion signs in to each as a person, through a
 client your organisation makes. It uses no service account, key file or
 domain-wide delegation, so make none for it.
 

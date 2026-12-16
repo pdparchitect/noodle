@@ -12,6 +12,7 @@ All notable changes to Noodle are documented here, following
 
 ### Added
 
+- On Mac, Gmail, Google Calendar, Google Docs and Google Drive can use Noodle’s built-in Google client or your own Client ID for each connection.
 - Noodle for Windows can add tools and sign in to them for the bots on this PC, from **More → Tools**, and a bot's profile card chooses which of them it uses.
 - On Windows, the bots and groups on this PC can be pinned and archived from the sidebar, as on the Mac, and an archived one's profile card offers only **Unarchive** and **Delete**.
 - On Windows, **More → Export…** and **Import…**, and **Export…** on a profile card, move bots and groups between this PC and another machine as a `.noodleexport`, as the Mac's File menu does. What is exported is archived here.

@@ -364,8 +364,7 @@ public struct ToolConnectionEditor: View {
                 }
                 if onBack != nil { Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction) }
                 if let error { Text(error).foregroundStyle(.red).font(.caption) }
-                // Only where a key or token can be replaced; one that signs in through the browser asks for nothing here.
-                if onSecret != nil, signIn != .browser, let preset, !preset.setup.isEmpty {
+                if onSecret != nil, let preset, !preset.setup.isEmpty, signIn != .browser || preset.kind == .mcp {
                     ToolSetupSteps(title: preset.name, steps: preset.setup)
                 }
             }.textFieldStyle(.roundedBorder).padding(20)
@@ -385,7 +384,8 @@ public struct ToolConnectionEditor: View {
     /// The catalogue entry the account was made from, when it is one; its details are then edited as its fields.
     private var preset: ToolDefinition? { existing.flatMap(ToolCatalog.definition(for:)) }
     private var presetFields: [ToolField] {
-        guard case .connection(let configuration)? = preset?.configuration else { return [] }
+        // A paired Hub's editor saves metadata only.
+        guard saveNow != nil, case .connection(let configuration)? = preset?.configuration else { return [] }
         return configuration.fields
     }
     /// Whether a new key, token or secret was entered in place of the saved one.

@@ -31,6 +31,8 @@ private final class GoogleFixture: @unchecked Sendable {
     var requests: [URLRequest] = []
     var challenges: [String: String] = [:]
     var endpoint = GmailPreset.endpoint
+    var clientID = GmailPreset.production.id
+    var redirect = GmailPreset.production.redirectURI
     var requestedScope = GmailPreset.scope
     var grantedScope = GmailPreset.scope
     var invalidGrant = false
@@ -45,7 +47,7 @@ private final class GoogleFixture: @unchecked Sendable {
                 let values = Dictionary(uniqueKeysWithValues: query.map { ($0.name, $0.value ?? "") })
                 XCTAssertNil(values["resource"])
                 XCTAssertNil(values["client_secret"])
-                XCTAssertEqual(values["client_id"], GmailPreset.production.id)
+                XCTAssertEqual(values["client_id"], clientID)
                 if invalidGrant { return (400, ["error": "invalid_grant"]) }
                 if badRefreshToken { return (200, ["error": "bad_refresh_token"]) }
                 if let code = values["code"] {
@@ -53,7 +55,7 @@ private final class GoogleFixture: @unchecked Sendable {
                         .base64EncodedString().replacingOccurrences(of: "+", with: "-")
                         .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
                     XCTAssertEqual(challenge, challenges[code])
-                    XCTAssertEqual(values["redirect_uri"], GmailPreset.production.redirectURI.absoluteString)
+                    XCTAssertEqual(values["redirect_uri"], redirect.absoluteString)
                     return (200, ["access_token": "access-" + code, "refresh_token": "refresh-" + code,
                                   "token_type": "Bearer", "expires_in": 3600, "scope": grantedScope])
                 }
@@ -139,14 +141,14 @@ final class MCPGoogleOAuthTests: XCTestCase {
     }
 
     override func setUp() { GoogleProtocol.fixture = GoogleFixture() }
-    private func service(_ vault: GoogleTestVault) -> ToolConnectionService {
+    private func service(_ vault: GoogleTestVault, bundleIdentifier: String? = Bundle.main.bundleIdentifier) -> ToolConnectionService {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [GoogleProtocol.self]
         return ToolConnectionService(credentials: vault, oauth: MCPOAuth(session: URLSession(configuration: config)), httpConfiguration: {
             let config = URLSessionConfiguration.ephemeral
             config.protocolClasses = [GoogleProtocol.self]
             return config
-        })
+        }, bundleIdentifier: bundleIdentifier)
     }
     private static let browser: @Sendable (URL) async throws -> URL = { url in
         XCTAssertEqual(url.host, "accounts.google.com")
@@ -164,6 +166,33 @@ final class MCPGoogleOAuthTests: XCTestCase {
         var callback = URLComponents(string: values["redirect_uri"]!)!
         callback.queryItems = [.init(name: "code", value: code), .init(name: "state", value: values["state"])]
         return callback.url!
+    }
+
+    func testAccountClientOverridesDefaultForSignInAndRefresh() async throws {
+        let tool = try XCTUnwrap(ToolCatalog.definition(forMCPEndpoint: GmailPreset.endpoint))
+        let id = "123-work.apps.googleusercontent.com"
+        let account = try tool.makeConnection(name: "Work", values: ["clientID": id])
+        let standard = try tool.makeConnection(id: account.id, name: "Work")
+        for bundle in [GmailPreset.production.bundleIdentifier, "com.example.other"] {
+            let vault = GoogleTestVault()
+            let redirect = try XCTUnwrap(URL(string: bundle + ":/oauth2callback"))
+            XCTAssertEqual(ToolConnectionService.configuredRedirectURI(for: account, bundleIdentifier: bundle), redirect)
+            XCTAssertEqual(ToolConnectionService.configuredRedirectURI(for: standard, bundleIdentifier: bundle),
+                           GmailPreset.oauth.clients.first { $0.bundleIdentifier == bundle }?.redirectURI)
+            GoogleProtocol.fixture.clientID = id
+            GoogleProtocol.fixture.redirect = redirect
+            try await service(vault, bundleIdentifier: bundle).signIn(account, redirectURI: redirect, browser: Self.browser)
+            var saved = try XCTUnwrap(vault.load(account.id))
+            XCTAssertEqual(saved.clientID, id)
+            saved.expiresAt = .distantPast
+            vault.save(saved, id: account.id)
+            let restarted = service(vault, bundleIdentifier: bundle)
+            let stillSignedIn = await restarted.hasCredentials(standard)
+            XCTAssertFalse(stillSignedIn)
+            _ = try await restarted.perform(MCPBridgeRequest(session: "", connectionID: account.id,
+                action: .tools, tool: nil, arguments: nil), connection: account)
+            XCTAssertNotEqual(vault.load(account.id)?.accessToken, saved.accessToken)
+        }
     }
 
     func testTwoAccountsUseBundledClientWithoutDiscoveryAndSurviveRefreshRestartAndRemoval() async throws {

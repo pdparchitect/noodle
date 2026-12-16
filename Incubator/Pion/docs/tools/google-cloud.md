@@ -28,10 +28,8 @@ for Pion, and acts with that person's own access. None signs in as a service
 account.
 
 The quick steps are under **Setup Steps** in **Settings → Tools**. This guide
-explains them. Which projects, clients and accounts to make for all of Pion's
-Google tools is in
-[Projects and accounts](google-workspace.md#projects-and-accounts): make those
-first.
+explains them. Start with [Projects and accounts](google-workspace.md#projects-and-accounts)
+to set up Detection, Audit and Containment for Google Cloud and Google Workspace.
 
 The pages Google Cloud Detection uses:
 

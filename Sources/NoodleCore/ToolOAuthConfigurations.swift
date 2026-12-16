@@ -1,8 +1,31 @@
 import Foundation
+import ProductIdentity
 
 enum ToolOAuthConfigurations {
-    static func google(scopes: [String]) -> MCPOAuthConfiguration {
-        .google(scopes: scopes, clients: googleClients)
+    static func google(id: String, name: String, summary: String, defaultInstructions: String, iconName: String,
+                       service: String, scopes: [String],
+                       bundleIdentifier: String = Bundle.main.object(forInfoDictionaryKey: "NoodleApplicationIdentifier") as? String
+                           ?? ProductIdentity.current.identifier) -> ToolDefinition {
+        let clients = googleClients.contains { $0.bundleIdentifier == bundleIdentifier } ? googleClients : []
+        let field = ToolField(key: "clientID", title: "Client ID",
+                              placeholder: clients.isEmpty ? "1234-abc.apps.googleusercontent.com" : "Use \(ProductIdentity.current.name)’s client",
+                              kind: .identifier)
+        let scopes = scopes.map { "https://www.googleapis.com/auth/" + $0 }
+        let endpoint = "https://\(service.lowercased())mcp.googleapis.com/mcp/v1"
+        let configuration = ToolConnectionConfiguration(endpointTemplate: endpoint, fields: [field],
+            oauth: .google(scopes: scopes, clients: clients), oauthClientField: field.key)
+        var setup: [String] = []
+        if !clients.isEmpty {
+            setup.append("Leave **Client ID** blank to use \(ProductIdentity.current.name)’s client, or follow these steps to use your own.")
+        }
+        setup += [
+            "In your [Google Cloud project](https://console.cloud.google.com/apis/library), enable **\(name) API** and **\(service) MCP API**.",
+            "Set up [Google Auth Platform](https://console.cloud.google.com/auth/overview) for the people who will sign in. Under [Data Access](https://console.cloud.google.com/auth/scopes), add \(scopes.map { "`\($0)`" }.joined(separator: " and ")).",
+            "Under [Clients](https://console.cloud.google.com/auth/clients), create an **iOS** client with bundle ID `\(bundleIdentifier)`. Select **Use this client for an AI-powered agent**.",
+            "Paste its **Client ID** here and sign in with Google."
+        ]
+        return ToolDefinition(id: id, name: name, summary: summary, defaultInstructions: defaultInstructions, iconName: iconName,
+                              configuration: .connection(configuration), maturity: .experimental, setup: setup)
     }
 
     private static let googleClients = [

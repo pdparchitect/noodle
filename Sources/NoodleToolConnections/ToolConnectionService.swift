@@ -432,11 +432,14 @@ public actor ToolConnectionService {
     /// such as an Okta org's domain, is found too.
     public nonisolated static func configuredRedirectURI(for connection: ToolConnection,
                                                          bundleIdentifier: String? = Bundle.main.bundleIdentifier) -> URL? {
-        configuredRedirectURI(connectionConfiguration(for: connection), bundleIdentifier: bundleIdentifier)
+        configuredRedirectURI(connectionConfiguration(for: connection), settings: connection.settings, bundleIdentifier: bundleIdentifier)
     }
-    private nonisolated static func configuredRedirectURI(_ configuration: ToolConnectionConfiguration?, bundleIdentifier: String?) -> URL? {
+    private nonisolated static func configuredRedirectURI(_ configuration: ToolConnectionConfiguration?, settings: [String: String]? = nil,
+                                                          bundleIdentifier: String?) -> URL? {
         guard let configuration, let oauth = configuration.oauth else { return nil }
-        if configuration.oauthClientField != nil { return bundleIdentifier.flatMap(accountClientRedirect) }
+        if let key = configuration.oauthClientField, oauth.clients.isEmpty || settings?[key] != nil {
+            return bundleIdentifier.flatMap(accountClientRedirect)
+        }
         return oauth.clients.first { $0.bundleIdentifier == bundleIdentifier }?.redirectURI
     }
     /// Where an organisation's own client returns: the app's bundle ID as a URL scheme.
@@ -467,22 +470,14 @@ public actor ToolConnectionService {
         guard case .connection(let configuration)? = ToolCatalog.definition(for: connection)?.configuration else { return nil }
         return configuration
     }
-    /// How a connection signs in. For an entry whose accounts bring their organisation's own client, it is that client,
-    /// `clientID`, returning to this app's bundle ID; for one whose sign-in server is each account's own, at the host
-    /// `settings` name.
-    private nonisolated static func oauthConfiguration(_ configuration: ToolConnectionConfiguration?, settings: [String: String]?, clientID: String?,
-                                                       bundleIdentifier: String?) -> MCPOAuthConfiguration? {
-        guard let configuration, let oauth = configuration.oauth(for: settings) else { return nil }
-        guard configuration.oauthClientField != nil else { return oauth }
-        guard let clientID, let bundleIdentifier, let redirect = accountClientRedirect(bundleIdentifier) else { return oauth.with(clients: []) }
-        return oauth.with(clients: [MCPOAuthClientConfiguration(id: clientID, bundleIdentifier: bundleIdentifier, redirectURI: redirect)])
-    }
+    /// A client supplied by the account replaces the app's clients for both sign-in and refresh.
     private nonisolated static func oauthConfiguration(for connection: ToolConnection,
                                                        bundleIdentifier: String? = Bundle.main.bundleIdentifier) -> MCPOAuthConfiguration? {
-        let configuration = connectionConfiguration(for: connection)
-        return oauthConfiguration(configuration, settings: connection.settings,
-                                  clientID: configuration?.oauthClientField.flatMap { connection.settings?[$0] },
-                                  bundleIdentifier: bundleIdentifier)
+        guard let configuration = connectionConfiguration(for: connection),
+              let oauth = configuration.oauth(for: connection.settings) else { return nil }
+        guard let key = configuration.oauthClientField, let clientID = connection.settings?[key] else { return oauth }
+        guard let bundleIdentifier, let redirect = accountClientRedirect(bundleIdentifier) else { return oauth.with(clients: []) }
+        return oauth.with(clients: [MCPOAuthClientConfiguration(id: clientID, bundleIdentifier: bundleIdentifier, redirectURI: redirect)])
     }
     /// Refuses a connection whose catalogue entry signs in at each account's own server when its details no longer
     /// resolve that server, such as a tenant changed under it to one that names no one account: it is then neither
@@ -560,7 +555,7 @@ public actor ToolConnectionService {
             try checkActive(connection.id, epoch: epoch)
             await progress("Checking saved sign-in…")
             try checkActive(connection.id, epoch: epoch)
-            let configuration = Self.oauthConfiguration(for: connection)
+            let configuration = Self.oauthConfiguration(for: connection, bundleIdentifier: bundleIdentifier)
             var stored = try MCPOAuth.preconfiguredCredentials(endpoint: connection.endpoint, redirect: redirectURI, configuration: configuration)
                 ?? credentials.load(connection.id)
             // A loopback address is registered afresh with a new port each time, so no other app can be waiting on it.
