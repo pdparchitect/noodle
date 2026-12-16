@@ -106,11 +106,16 @@ import NoodleRuntime
         try f.repository.updateAgentHarnessProfile(f.a, profile: spare.id)
         f.store.runtime.harnesses.setFallbackTargets([.init(provider: .claudeCode, profile: work.id)])
         f.store.runtime.harnesses.setFallback(on: true)
-        try f.runtime.start(f.a).transition(.failed, failure: .usageLimit)
-        let fallback = try XCTUnwrap(f.runtime.factory.processes.last)
+        // Signed in when checked before the move, then refused on a turn once it was ready.
+        f.store.runtime.checkSignIn = { $0 == HarnessFallbackTarget(provider: .claudeCode, profile: work.id) }
+        let original = try f.runtime.start(f.a)
+        original.transition(.failed, failure: .usageLimit)
+        try await f.runtime.clock.waitUntil { f.runtime.factory.processes.last { $0.configuration.id == f.a.id } !== original }
+        let fallback = try XCTUnwrap(f.runtime.factory.processes.last { $0.configuration.id == f.a.id })
         XCTAssertEqual(fallback.launch.profileOverride, work.id)
+        XCTAssertEqual(fallback.snapshot.phase, .ready)
         fallback.transition(.failed, failure: .authenticationRequired)
-        XCTAssertEqual(f.store.runtime.snapshot(for: f.a.id).failure, .authenticationRequired)
+        try await f.runtime.clock.waitUntil { f.store.runtime.snapshot(for: f.a.id).failure == .authenticationRequired }
 
         let claude = host(HarnessProfilesView(store: f.store, installation: HarnessInstallation(provider: .claudeCode, executablePath: nil))
             .environment(f.store))
