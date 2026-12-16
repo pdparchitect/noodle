@@ -87,7 +87,7 @@ final class CloudflareContainmentTests: XCTestCase {
         XCTAssertTrue(PionCatalogue.entries.contains { $0.id == Cloudflare.containment.id })
         let setup = Cloudflare.containmentSetup.joined(separator: "\n")
         for scope in Cloudflare.containmentScopes { XCTAssertTrue(setup.contains("`\(scope)`"), scope) }
-        XCTAssertTrue(setup.contains("com.pdparchitect.pion:/oauth2callback") && setup.contains("**Client ID**"), setup)
+        XCTAssertTrue(setup.contains("`\(MCPOAuthConfiguration.applicationBundleIdentifier):/oauth2callback`") && setup.contains("**Client ID**"), setup)
         XCTAssertTrue(setup.contains("Pion Containment") && setup.contains("apart from Pion Detection's"), setup)
     }
 

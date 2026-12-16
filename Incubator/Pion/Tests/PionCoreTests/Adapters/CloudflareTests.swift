@@ -58,7 +58,7 @@ final class CloudflareTests: XCTestCase {
         XCTAssertEqual(oauth.unlistedScopes, ["offline_access"])
         XCTAssertFalse(oauth.scopes.contains { $0.contains("token") }, "no scope reads API tokens, so no operation lists them")
         XCTAssertFalse(Cloudflare.operations.contains { type(of: $0).name == "api-tokens" })
-        XCTAssertTrue(Cloudflare.setup.contains { $0.contains("com.pdparchitect.pion:/oauth2callback") }, "the setup names the redirect URI Pion uses")
+        XCTAssertTrue(Cloudflare.setup.contains { $0.contains("`\(MCPOAuthConfiguration.applicationBundleIdentifier):/oauth2callback`") }, "the setup names the redirect URI Pion uses")
         defer { ToolCatalog.use(ToolCatalog.noodle) }
         ToolCatalog.use(PionCatalogue.entries)
         XCTAssertTrue(ToolConnectionService.signsInThroughBrowser(cloudflare))

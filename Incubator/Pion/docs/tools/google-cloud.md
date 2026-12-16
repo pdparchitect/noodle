@@ -108,8 +108,9 @@ sections.
 2. **Set up Google Auth Platform** there with the audience **Internal**, so only
    your organisation's accounts can sign in, and add the three scopes under
    Data Access.
-3. **Make an iOS client** there with the bundle ID `com.pdparchitect.pion`, or use
-   the one the other reading tools use, and paste its Client ID into the tool.
+3. **Make an iOS client** with the bundle ID shown in Pion’s **Setup Steps**,
+   or use the client you made for the other reading tools. Paste its **Client ID**
+   into the tool.
 4. **Give the account kept for Pion its roles**, in IAM on the organisation,
    folder or project to investigate:
 

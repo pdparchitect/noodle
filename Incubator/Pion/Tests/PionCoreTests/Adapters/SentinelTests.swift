@@ -27,7 +27,7 @@ final class SentinelTests: XCTestCase {
         XCTAssertEqual(oauth.unlistedScopes, ["offline_access"])
         XCTAssertEqual(oauth.scopes, ["https://api.loganalytics.io/Data.Read"], "the Log Analytics API's one delegated permission, with its resource in front")
         XCTAssertNil(configuration.oauth(for: ["tenant": "common", "clientID": EntraTests.client, "workspace": "8a7f3c2e-0000-4000-8000-000000000002"]))
-        XCTAssertTrue(Sentinel.setup.contains { $0.contains("com.pdparchitect.pion:/oauth2callback") && $0.contains("Public client") })
+        XCTAssertTrue(Sentinel.setup.contains { $0.contains("`\(MCPOAuthConfiguration.applicationBundleIdentifier):/oauth2callback`") && $0.contains("Public client") })
         XCTAssertTrue(Sentinel.setup.contains { $0.contains("**Log Analytics API**") && $0.contains("`Data.Read`") && $0.contains("Grant admin consent") })
         XCTAssertTrue(Sentinel.setup.contains { $0.contains("**Log Analytics Reader**") && $0.contains("that admin") })
         XCTAssertFalse(Sentinel.setup.contains { $0.contains("Certificates & secrets") }, "no secret to keep")

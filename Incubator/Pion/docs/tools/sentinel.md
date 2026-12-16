@@ -59,9 +59,8 @@ adapter. The token's expiry is set by Microsoft.
 1. **Register an app**, such as Pion Sentinel, single tenant, in the
    [Microsoft Entra admin center](https://entra.microsoft.com)'s **App
    registrations**. Under **Redirect URI**, choose **Public client/native
-   (mobile & desktop)** and give `com.pdparchitect.pion:/oauth2callback` (and
-   `com.pdparchitect.pion.local:/oauth2callback` for Pion Dev). Add no client
-   secret or certificate.
+   (mobile & desktop)** and paste the redirect URI from Pion’s **Setup Steps**.
+   Add no client secret or certificate.
 2. **Add its one permission.** Under **API permissions › Add a permission ›
    APIs my organization uses**, search for **Log Analytics API**, choose
    **Delegated permissions** and add `Data.Read`. Remove Microsoft Graph's

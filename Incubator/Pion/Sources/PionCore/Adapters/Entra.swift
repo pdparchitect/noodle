@@ -82,12 +82,9 @@ public enum Entra {
     static let auditScopes = ["Directory.Read.All", "AuditLog.Read.All", "UserAuthenticationMethod.Read.All", "IdentityRiskyUser.Read.All",
                               "IdentityRiskEvent.Read.All", "RoleManagement.Read.Directory", "Policy.Read.All"]
 
-    /// Where Microsoft sends each sign-in back to: Pion's bundle ID as a URL scheme.
-    static let redirects = "`com.pdparchitect.pion:/oauth2callback` (`com.pdparchitect.pion.local:/oauth2callback` for Pion Dev)"
-
     static func appSteps(_ name: String, scopes: [String]) -> [String] {
         [
-            "In the [Microsoft Entra admin center](https://entra.microsoft.com), open **App registrations** and choose **New registration**. Name it \(name), kept for this tool alone, and keep **Single tenant**. Under **Redirect URI**, choose **Public client/native (mobile & desktop)** and give \(redirects). Add no client secret or certificate: Pion keeps none and signs in with PKCE.",
+            "In the [Microsoft Entra admin center](https://entra.microsoft.com), open **App registrations** and choose **New registration**. Name it \(name), kept for this tool alone, and keep **Single tenant**. Under **Redirect URI**, choose **Public client/native (mobile & desktop)** and give \(PionCatalogue.redirectURI). Add no client secret or certificate: Pion keeps none and signs in with PKCE.",
             "Under **API permissions**, choose **Add a permission › Microsoft Graph › Delegated permissions** and add exactly \(scopes.map { "`\($0)`" }.joined(separator: ", ")); remove `User.Read`, which a new app is given. Choose **Grant admin consent**. Pion asks for these and `offline_access`, and refuses a sign-in that lacks any.",
             "Under **Enterprise applications**, open the app: in **Properties**, set **Assignment required?** to **Yes**, and under **Users and groups** assign only the admin who will sign in.",
         ]

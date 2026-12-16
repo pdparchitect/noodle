@@ -89,9 +89,9 @@ request to keep the investigation within the adapter.
    Integration**, then **OIDC - OpenID Connect** and **Native Application**.
    Name it **Pion Detection**.
 2. **Set its sign-in.** Keep the grant type **Authorization Code** and tick
-   **Refresh Token**. Give `com.pdparchitect.pion:/oauth2callback` as the
-   **Sign-in redirect URI** (`com.pdparchitect.pion.local:/oauth2callback` for
-   Pion Dev). Under **Assignments**, allow only the admin who will sign in.
+   **Refresh Token**. Copy the redirect URI from Pion’s **Setup Steps** into
+   **Sign-in redirect URI**. Under **Assignments**, allow only the admin who
+   will sign in.
    Keep client authentication as PKCE, a native app's default.
 3. **Grant its scopes.** On the app's **Okta API Scopes** tab, grant exactly
    Okta Detection's scopes from the table above. Only a super administrator can

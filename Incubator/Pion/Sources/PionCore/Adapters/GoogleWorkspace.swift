@@ -20,7 +20,7 @@ enum GoogleProject {
         "In that project, set up [Google Auth Platform](https://console.cloud.google.com/auth/overview) with the audience **Internal**, and under [Data Access](https://console.cloud.google.com/auth/scopes) add the scopes \(GoogleCloud.listed(scopes.map { "`\($0)`" })). Data Access takes a scope only once its API is enabled."
     }
 
-    static let client = "Under [Clients](https://console.cloud.google.com/auth/clients) in that project, choose **Create client** of the type **iOS** with the bundle ID `com.pdparchitect.pion` (`com.pdparchitect.pion.local` for Pion Dev), or open the one already there, and copy its **Client ID** here."
+    static let client = "Under [Clients](https://console.cloud.google.com/auth/clients), create or open an **iOS** client with the bundle ID `\(MCPOAuthConfiguration.applicationBundleIdentifier)`. Copy its **Client ID** here."
 }
 
 /// Google Workspace's audit reports: sign-ins, admin actions, OAuth grants to apps, Drive and more, read as the admin

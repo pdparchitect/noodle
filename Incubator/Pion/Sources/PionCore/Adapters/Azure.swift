@@ -75,7 +75,7 @@ public enum Azure {
     /// Microsoft Graph: `api` says where the app's API permissions list it, and `resource` is what its tokens name.
     static func appSteps(_ name: String, api: String, permission: String, resource: String) -> [String] {
         [
-            "In the [Microsoft Entra admin center](https://entra.microsoft.com), open **App registrations** and choose **New registration**. Name it \(name), kept for this tool alone, and keep **Single tenant**. Under **Redirect URI**, choose **Public client/native (mobile & desktop)** and give \(Entra.redirects). Add no client secret or certificate: Pion keeps none and signs in with PKCE.",
+            "In the [Microsoft Entra admin center](https://entra.microsoft.com), open **App registrations** and choose **New registration**. Name it \(name), kept for this tool alone, and keep **Single tenant**. Under **Redirect URI**, choose **Public client/native (mobile & desktop)** and give \(PionCatalogue.redirectURI). Add no client secret or certificate: Pion keeps none and signs in with PKCE.",
             "Under **API permissions**, choose **Add a permission**, then \(api), choose **Delegated permissions** and add exactly `\(permission)`; remove Microsoft Graph's `User.Read`, which a new app is given. Choose **Grant admin consent**. Pion asks for it, as `\(resource)/\(permission)`, and `offline_access`, and refuses a sign-in that lacks either.",
             "Under **Enterprise applications**, open the app: in **Properties**, set **Assignment required?** to **Yes**, and under **Users and groups** assign only the admin who will sign in.",
         ]

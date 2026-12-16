@@ -76,7 +76,7 @@ final class EntraContainmentTests: XCTestCase {
         XCTAssertEqual(oauth.unlistedScopes, ["offline_access"])
         XCTAssertTrue(Set(oauth.scopes).isDisjoint(with: Set(audit.oauth!.scopes)), "a grant of its own, apart from Detection's read-only one")
         XCTAssertFalse(oauth.scopes.contains { ["Directory.ReadWrite.All", "User.ReadWrite.All", "Directory.AccessAsUser.All"].contains($0) }, "nothing broader than its operations take")
-        XCTAssertTrue(Entra.containmentSetup.contains { $0.contains("com.pdparchitect.pion:/oauth2callback") })
+        XCTAssertTrue(Entra.containmentSetup.contains { $0.contains("`\(MCPOAuthConfiguration.applicationBundleIdentifier):/oauth2callback`") })
         XCTAssertTrue(Entra.containmentScopes.allSatisfy { scope in Entra.containmentSetup.contains { $0.contains("`\(scope)`") } })
         for role in Set(Entra.containmentRoles.map { $0.any[0] }) {
             XCTAssertTrue(Entra.containmentSetup.contains { $0.contains("**\(role)**") }, "the setup gives \(role)")

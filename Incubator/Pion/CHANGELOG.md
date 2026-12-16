@@ -39,6 +39,7 @@
 
 ### Fixed
 
+- Setup Steps for Google, Microsoft, Okta and Cloudflare show only the bundle ID or redirect URI for your copy of Pion.
 - Google Workspace and Google Cloud now renew access during long reads. If a token expires between pages, the tool retries that page once.
 - Kandji Detection now offers only its five Prism categories and directs other requests to Kandji Audit. Setup Steps separate optional add-ons, and access checks name the token to edit.
 - Proofpoint TAP no longer misses threats raised while your Mac slept or Pion was closed for more than an hour, up to the seven days Proofpoint keeps, and wakes agents once for mail found to be a threat long after it was delivered.

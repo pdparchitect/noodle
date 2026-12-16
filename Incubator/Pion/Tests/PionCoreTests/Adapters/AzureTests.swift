@@ -54,7 +54,7 @@ final class AzureTests: XCTestCase {
             XCTAssertThrowsError(try tool.makeConnection(name: "Any", values: ["tenant": "organizations", "clientID": EntraTests.client, "subscription": subscription]))
         }
         for setup in [Azure.setup, Azure.containmentSetup] {
-            XCTAssertTrue(setup.contains { $0.contains("com.pdparchitect.pion:/oauth2callback") && $0.contains("Public client") })
+            XCTAssertTrue(setup.contains { $0.contains("`\(MCPOAuthConfiguration.applicationBundleIdentifier):/oauth2callback`") && $0.contains("Public client") })
             XCTAssertTrue(setup.contains { $0.contains("**Azure Service Management**") && $0.contains("`user_impersonation`") && $0.contains("Grant admin consent") })
             XCTAssertFalse(setup.contains { $0.contains("Certificates & secrets") }, "no secret to keep")
         }

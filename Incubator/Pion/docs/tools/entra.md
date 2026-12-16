@@ -122,10 +122,8 @@ create a new admin identity or automatically sign a command-line tool in.
 
 1. **Register the app.** In **App registrations**, choose **New registration**.
    Name it **Pion Detection** and keep **Single tenant**. Under **Redirect URI**,
-   choose **Public client/native (mobile & desktop)** and give
-   `com.pdparchitect.pion:/oauth2callback`
-   (`com.pdparchitect.pion.local:/oauth2callback` for Pion Dev). Add no client
-   secret or certificate.
+   choose **Public client/native (mobile & desktop)** and paste the redirect
+   URI from Pion’s **Setup Steps**. Add no client secret or certificate.
 2. **Add its permissions.** Under **API permissions**, choose **Add a
    permission › Microsoft Graph › Delegated permissions** and add exactly
    Detection's permissions from the table above. Remove `User.Read`, which a new

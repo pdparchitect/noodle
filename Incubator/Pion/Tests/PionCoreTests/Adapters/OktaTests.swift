@@ -49,7 +49,7 @@ final class OktaTests: XCTestCase {
         XCTAssertEqual(Set(oauth.scopes), ["okta.users.read", "okta.users.read.self", "okta.groups.read", "okta.apps.read", "okta.logs.read",
                                            "okta.roles.read", "okta.apiTokens.read", "okta.policies.read", "okta.authenticators.read",
                                            "okta.networkZones.read", "offline_access"])
-        XCTAssertTrue(Okta.setup.contains { $0.contains("com.pdparchitect.pion:/oauth2callback") }, "the setup names the redirect URI Pion uses")
+        XCTAssertTrue(Okta.setup.contains { $0.contains("`\(MCPOAuthConfiguration.applicationBundleIdentifier):/oauth2callback`") }, "the setup names the redirect URI Pion uses")
         XCTAssertTrue(Okta.auditScopes.allSatisfy { scope in Okta.setup.contains { $0.contains("`\(scope)`") } }, "the setup grants every scope asked for")
         defer { ToolCatalog.use(ToolCatalog.noodle) }
         ToolCatalog.use(PionCatalogue.entries)

@@ -108,7 +108,7 @@ public enum Cloudflare {
     static func clientSteps(_ name: String, scopes: [String]) -> [String] {
         [
             "In the Cloudflare dashboard, open **Manage Account › OAuth clients** and choose **Create client**. Name it \(name), kept for this tool alone. Making one takes the Super Administrator, Administrator or OAuth Client Write role. Keep it private, the default, so only members of this account can sign in through it.",
-            "Choose the response type **code**, the grant types **Authorization Code** and **Refresh Token**, and the token authentication method **None**: Pion signs in with PKCE and keeps no client secret. Give exactly \(Okta.redirects) as the **Redirect URL**.",
+            "Choose the response type **code**, the grant types **Authorization Code** and **Refresh Token**, and the token authentication method **None**: Pion signs in with PKCE and keeps no client secret. Give exactly \(PionCatalogue.redirectURI) as the **Redirect URL**.",
             "Choose **Continue** and add exactly these scopes, marking them required if the dashboard offers it: \(scopes.map { "`\($0)`" }.joined(separator: ", ")). Pion asks for these and `offline_access`, and refuses a sign-in that lacks any of these. Then choose **Create client**.",
         ]
     }

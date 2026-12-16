@@ -34,7 +34,7 @@ final class EntraTests: XCTestCase {
         XCTAssertEqual(oauth.unlistedScopes, ["offline_access"], "asked for, but Microsoft never lists it as granted")
         XCTAssertEqual(Set(oauth.scopes), Set(Entra.auditScopes))
         XCTAssertTrue(oauth.scopes.allSatisfy { $0.contains(".Read.") }, "Detection only reads: \(oauth.scopes)")
-        XCTAssertTrue(Entra.setup.contains { $0.contains("com.pdparchitect.pion:/oauth2callback") && $0.contains("Public client") })
+        XCTAssertTrue(Entra.setup.contains { $0.contains("`\(MCPOAuthConfiguration.applicationBundleIdentifier):/oauth2callback`") && $0.contains("Public client") })
         XCTAssertTrue(Entra.auditScopes.allSatisfy { scope in Entra.setup.contains { $0.contains("`\(scope)`") } }, "the setup grants every permission asked for")
         XCTAssertTrue(Entra.setup.contains { $0.contains("Global Reader") })
         XCTAssertThrowsError(try Entra.preset.makeConnection(name: "Bad", values: ["tenant": "contoso/../x", "clientID": Self.client]))

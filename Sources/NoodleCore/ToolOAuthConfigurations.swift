@@ -4,8 +4,7 @@ import ProductIdentity
 enum ToolOAuthConfigurations {
     static func google(id: String, name: String, summary: String, defaultInstructions: String, iconName: String,
                        service: String, scopes: [String],
-                       bundleIdentifier: String = Bundle.main.object(forInfoDictionaryKey: "NoodleApplicationIdentifier") as? String
-                           ?? ProductIdentity.current.identifier) -> ToolDefinition {
+                       bundleIdentifier: String = MCPOAuthConfiguration.applicationBundleIdentifier) -> ToolDefinition {
         let clients = googleClients.contains { $0.bundleIdentifier == bundleIdentifier } ? googleClients : []
         let field = ToolField(key: "clientID", title: "Client ID",
                               placeholder: clients.isEmpty ? "1234-abc.apps.googleusercontent.com" : "Use \(ProductIdentity.current.name)’s client",
@@ -41,6 +40,16 @@ enum ToolOAuthConfigurations {
 }
 
 public extension MCPOAuthConfiguration {
+    /// The app that receives the sign-in. Its helper carries the same application identifier.
+    static let applicationBundleIdentifier = Bundle.main.object(forInfoDictionaryKey: "NoodleApplicationIdentifier") as? String
+        ?? (Bundle.main.bundleURL.pathExtension == "app" ? Bundle.main.bundleIdentifier : nil)
+        ?? ProductIdentity.current.identifier
+
+    /// An organisation's own client returns to the app's bundle ID as a URL scheme.
+    static func accountRedirectURI(for bundleIdentifier: String = applicationBundleIdentifier) -> String {
+        bundleIdentifier + ":/oauth2callback"
+    }
+
     /// Signing in with Google through an app's own clients, one for each of its builds.
     static func google(scopes: [String], clients: [MCPOAuthClientConfiguration], optionalScopes: [String] = []) -> MCPOAuthConfiguration {
         MCPOAuthConfiguration(

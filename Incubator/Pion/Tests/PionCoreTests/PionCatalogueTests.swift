@@ -55,6 +55,19 @@ final class PionCatalogueTests: XCTestCase {
         }
     }
 
+    func testSetupShowsOnlyOneBundleIDOrRedirectForTheRunningApp() {
+        let id = MCPOAuthConfiguration.applicationBundleIdentifier
+        for tool in PionCatalogue.entries {
+            let steps = tool.setup.joined(separator: "\n")
+            XCTAssertFalse(steps.contains("Pion Dev"), tool.name)
+            for step in tool.setup where step.contains("bundle ID") || step.contains(":/oauth2callback") {
+                let expected = step.contains("bundle ID") ? id : id + ":/oauth2callback"
+                let values = step.components(separatedBy: "`").enumerated().filter { $0.offset % 2 == 1 }.map(\.element)
+                XCTAssertEqual(values, [expected], tool.name)
+            }
+        }
+    }
+
     /// Each of Pion's own services that asks for a key or account says how to get one, as Markdown the form can show;
     /// one that asks for nothing, as NVD, has nothing to say.
     func testEveryPionServiceSaysHowToSetItUp() {

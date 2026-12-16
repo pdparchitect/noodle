@@ -57,7 +57,7 @@ final class OktaContainmentTests: XCTestCase {
                                            "okta.apiTokens.manage", "offline_access"])
         XCTAssertTrue(Set(oauth.scopes).isDisjoint(with: Set(audit.oauth!.scopes).subtracting(["okta.users.read.self", "offline_access"])),
                       "a grant of its own, apart from Okta Detection's read-only one")
-        XCTAssertTrue(Okta.containmentSetup.contains { $0.contains("com.pdparchitect.pion:/oauth2callback") })
+        XCTAssertTrue(Okta.containmentSetup.contains { $0.contains("`\(MCPOAuthConfiguration.applicationBundleIdentifier):/oauth2callback`") })
         XCTAssertTrue(Okta.containmentScopes.allSatisfy { scope in Okta.containmentSetup.contains { $0.contains("`\(scope)`") } })
         XCTAssertTrue(Okta.containmentSetup.contains { $0.contains("okta.users.lifecycle.suspend") && $0.contains("okta.users.apitokens.clear") })
         for need in Okta.containmentNeeds {

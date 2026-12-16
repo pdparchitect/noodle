@@ -71,8 +71,9 @@ This layout covers Detection, Audit and Containment for Google Workspace and
 client your organisation makes. It uses no service account, key file or
 domain-wide delegation, so make none for it.
 
-**Two Google Cloud projects**, each with Google Auth Platform set to
-**Internal** and one iOS client with the bundle ID `com.pdparchitect.pion`:
+Use **two Google Cloud projects**. In each project, set the Google Auth Platform
+audience to **Internal** and create one iOS client with the bundle ID shown in
+Pion’s **Setup Steps**.
 
 | Project | Tools | APIs to enable |
 | --- | --- | --- |

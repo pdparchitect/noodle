@@ -4,6 +4,8 @@ import NoodleToolConnections
 /// The services Pion offers in Settings › Tools › Add Tools: its own security services, which its adapters answer,
 /// the open security MCP servers that need no account, and the few of Noodle's presets that help an investigation.
 public enum PionCatalogue {
+    static let redirectURI = "`\(MCPOAuthConfiguration.accountRedirectURI())`"
+
     /// Noodle's presets kept: tickets and notes, Google Workspace, incidents, observability, code security and search, and web research. Grafana's and
     /// Sentry's MCP servers sit beside Pion's own read-only Grafana and Sentry, which also reach self-hosted ones.
     static let keptFromNoodle: Set<String> = [

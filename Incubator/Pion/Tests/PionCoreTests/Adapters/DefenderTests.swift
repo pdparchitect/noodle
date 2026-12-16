@@ -38,7 +38,7 @@ final class DefenderTests: XCTestCase {
         XCTAssertTrue(oauth.scopes.allSatisfy { $0.contains(".Read") }, "Detection only reads: \(oauth.scopes)")
         XCTAssertFalse(oauth.scopes.contains { $0.contains("securitycenter") }, "Graph alone: one sign-in gets tokens for one API")
         XCTAssertTrue(Defender.auditScopes.allSatisfy { scope in Defender.setup.contains { $0.contains("`\(scope)`") } }, "the setup grants every permission asked for")
-        XCTAssertTrue(Defender.setup.contains { $0.contains("com.pdparchitect.pion:/oauth2callback") && $0.contains("Public client") })
+        XCTAssertTrue(Defender.setup.contains { $0.contains("`\(MCPOAuthConfiguration.applicationBundleIdentifier):/oauth2callback`") && $0.contains("Public client") })
         XCTAssertTrue(Defender.setup.contains { $0.contains("**Security Reader**") })
         XCTAssertFalse(Defender.setup.contains { $0.lowercased().contains("client secret and copy") }, "no secret to keep")
         defer { ToolCatalog.use(ToolCatalog.noodle) }

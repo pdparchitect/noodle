@@ -92,10 +92,8 @@ request if you want access to stay through the adapter. See [Microsoft's delegat
 
 1. **Register an app** for Microsoft Azure Detection, such as Pion Azure
    Detection, single tenant. Under **Redirect URI**, choose **Public
-   client/native (mobile & desktop)** and give
-   `com.pdparchitect.pion:/oauth2callback` (and
-   `com.pdparchitect.pion.local:/oauth2callback` for Pion Dev). Add no client
-   secret or certificate.
+   client/native (mobile & desktop)** and paste the redirect URI from
+   Pion’s **Setup Steps**. Add no client secret or certificate.
 2. **Add its one permission.** Under **API permissions › Add a permission ›
    Microsoft APIs**, choose **Azure Service Management**, then **Delegated
    permissions**, and add `user_impersonation`. Remove Microsoft Graph's

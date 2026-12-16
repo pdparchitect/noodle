@@ -46,7 +46,7 @@ final class GoogleTests: XCTestCase {
             for tool in tools {
                 // Every scope asked for is named in the tool's own steps, as a project made for it starts with none.
                 for scope in try oauth(tool).scopes { XCTAssertTrue(tool.setup.joined().contains("`\(scope)`"), "\(tool.name): \(scope)") }
-                XCTAssertTrue(tool.setup.joined().contains("com.pdparchitect.pion"), "\(tool.name) does not say how to make its client")
+                XCTAssertTrue(tool.setup.joined().contains("`\(MCPOAuthConfiguration.applicationBundleIdentifier)`"), "\(tool.name) does not say how to make its client")
             }
         }
         let settings = "https://www.googleapis.com/auth/cloud-identity.policies.readonly"

@@ -144,9 +144,8 @@ switch; decline the request to keep access through the adapter. Cloudflare Radar
    client needs no domain verification.
 2. **Set its sign-in.** Choose the response type **code**, the grant types
    **Authorization Code** and **Refresh Token**, and the token authentication
-   method **None**: Pion signs in with PKCE. Give exactly
-   `com.pdparchitect.pion:/oauth2callback` as the **Redirect URL**
-   (`com.pdparchitect.pion.local:/oauth2callback` for Pion Dev).
+   method **None**. Pion signs in with PKCE. Copy the redirect URL from
+   Pion’s **Setup Steps** into **Redirect URL**.
 3. **Add its scopes.** Choose **Continue** and add exactly Cloudflare
    Detection's scopes from the table above, each left **Required**, then choose
    **Create client**.
@@ -489,9 +488,8 @@ stand-ins:
   Gateway rules, devices and tunnels, which the watch recognises by their words;
 - that Access logins honour `since`, `until`, `direction` and `limit` (Pion
   asks for 500), as they come without paging details;
-- that a private OAuth client takes the custom-scheme redirect URL
-  `com.pdparchitect.pion:/oauth2callback`; if Cloudflare refuses it, Noodle
-  needs a loopback listener on 127.0.0.1 first;
+- that a private OAuth client accepts the redirect URL shown in Pion’s
+  **Setup Steps**. If Cloudflare refuses it, sign-in cannot complete.
 - the scope IDs, from `GET /client/v4/oauth/scopes`: those above come from a
   copy of Cloudflare's list, not its documentation;
 - that the token answer lists the scopes granted, and in what form

@@ -76,13 +76,10 @@ public enum Okta {
     static let auditScopes = ["okta.users.read", "okta.users.read.self", "okta.groups.read", "okta.apps.read", "okta.logs.read",
                               "okta.roles.read", "okta.apiTokens.read", "okta.policies.read", "okta.authenticators.read", "okta.networkZones.read"]
 
-    /// Where Okta sends each sign-in back to: Pion's bundle ID as a URL scheme.
-    static let redirects = "`com.pdparchitect.pion:/oauth2callback` (`com.pdparchitect.pion.local:/oauth2callback` for Pion Dev)"
-
     static func appSteps(_ name: String, scopes: [String]) -> [String] {
         [
             "In the Okta Admin Console, open **Applications › Applications**, choose **Create App Integration**, then **OIDC - OpenID Connect** and **Native Application**, and name it \(name), kept for this tool alone.",
-            "Keep the grant type **Authorization Code** and tick **Refresh Token**. Give \(redirects) as the **Sign-in redirect URI**. Under **Assignments**, allow only the admin who will sign in, and save. Keep client authentication as PKCE, a native app's default: Pion keeps no client secret.",
+            "Keep the grant type **Authorization Code** and tick **Refresh Token**. Give \(PionCatalogue.redirectURI) as the **Sign-in redirect URI**. Under **Assignments**, allow only the admin who will sign in, and save. Keep client authentication as PKCE, a native app's default: Pion keeps no client secret.",
             "On the app's **Okta API Scopes** tab, grant exactly \(scopes.map { "`\($0)`" }.joined(separator: ", ")); only a super administrator can grant them. Pion asks for these and `offline_access`, and refuses a sign-in that lacks any.",
         ]
     }

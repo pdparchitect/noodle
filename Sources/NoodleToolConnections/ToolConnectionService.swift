@@ -451,9 +451,8 @@ public actor ToolConnectionService {
         }
         return oauth.clients.first { $0.bundleIdentifier == bundleIdentifier }?.redirectURI
     }
-    /// Where an organisation's own client returns: the app's bundle ID as a URL scheme.
     private nonisolated static func accountClientRedirect(_ bundleIdentifier: String) -> URL? {
-        URL(string: bundleIdentifier + ":/oauth2callback")
+        URL(string: MCPOAuthConfiguration.accountRedirectURI(for: bundleIdentifier))
     }
     /// Whether the connection signs in through the browser: an MCP server's that keeps no key and is not open, or one
     /// the app's adapter answers whose catalogue entry names how to sign in, as Google's do.
