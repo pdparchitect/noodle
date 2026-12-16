@@ -68,11 +68,15 @@ final class AlertWatchTests: XCTestCase {
         service.answers["/v2/projects/kestrel-prod/sources/-/findings"] = (400, #"{"error":{"code":400,"message":"Security Command Center is not activated for this resource.","status":"FAILED_PRECONDITION"}}"#)
         service.answers["/v2/entries:list"] = (200, #"{"entries":[{"insertId":"key","timestamp":"2026-11-21T08:00:00Z","logName":"projects/kestrel-prod/logs/cloudaudit.googleapis.com%2Factivity","protoPayload":{"serviceName":"iam.googleapis.com","methodName":"google.iam.admin.v1.CreateServiceAccountKey","resourceName":"projects/-/serviceAccounts/1","authenticationInfo":{"principalEmail":"mallory@kestrel.example"},"status":{}}}]}"#)
         let asked = SinceLog()
-        let watcher = AlertWatcher(file: file, alerts: { connection, since in
-            asked.add(since)
-            return try await GoogleCloud.adapter.alerts(since: since, connection: connection, access: service)
-        })
-        watcher.adapters = PionAdapters.all
+        func launch() -> AlertWatcher {
+            let watcher = AlertWatcher(file: file, alerts: { connection, since in
+                asked.add(since)
+                return try await GoogleCloud.adapter.alerts(since: since, connection: connection, access: service)
+            })
+            watcher.adapters = PionAdapters.all
+            return watcher
+        }
+        let watcher = launch()
         var woken: [String] = []
         var checked = await watcher.check([(cloud, [UUID()])], keeping: [], at: start) { woken.append($1) }
         XCTAssertEqual(checked, [cloud.id: .started])
@@ -82,7 +86,10 @@ final class AlertWatchTests: XCTestCase {
         XCTAssertTrue(note.contains(#"tool="security-events" new="1" coverageGaps="scc""#), note)
         XCTAssertTrue(note.contains(#"since="2026-11-21T08:00:00Z" until="2026-11-21T08:00:00Z""#), note)
         XCTAssertTrue(watcher.skillText(for: cloud)?.contains("Read them with `security-events`") == true)
-        checked = await watcher.check([(cloud, [UUID()])], keeping: [], at: start.addingTimeInterval(20 * 3_600 + 300)) { woken.append($1) }
+        // Simulate a fresh adapter with no in-memory state. Only the watch file survives.
+        _ = try GoogleCloud.NewSecurityEvents.unread.take([], since: start, account: cloud.id)
+        let relaunched = launch()
+        checked = await relaunched.check([(cloud, [UUID()])], keeping: [], at: start.addingTimeInterval(20 * 3_600 + 300)) { woken.append($1) }
         XCTAssertEqual(checked, [cloud.id: .nothingNew], "told again, or the check failed")
         XCTAssertEqual(asked.values.last, start.addingTimeInterval(2 * 3_600), "read from six hours before the newest event, not from now")
     }
@@ -107,8 +114,8 @@ final class AlertWatchTests: XCTestCase {
         var checked = await watcher.check([(workspace, [lead])], keeping: [], at: now) { woken.append($1) }
         XCTAssertEqual(checked, [workspace.id: .started])
         checked = await watcher.check([(workspace, [lead])], keeping: [], at: now.addingTimeInterval(300)) { woken.append($1) }
-        XCTAssertEqual(checked, [workspace.id: .found("1 new alert")])
-        XCTAssertTrue(woken.first?.contains(#"tool="security-events""#) == true, "\(woken)")
+        XCTAssertEqual(checked, [workspace.id: .found("1 coverage gap")])
+        XCTAssertTrue(woken.first?.contains(#"tool="security-events" new="0" coverageGaps="rules""#) == true, "\(woken)")
         checked = await watcher.check([(workspace, [lead])], keeping: [], at: now.addingTimeInterval(600)) { woken.append($1) }
         XCTAssertEqual(checked, [workspace.id: .nothingNew], "told again, or the check failed")
         XCTAssertEqual(woken.count, 1)
@@ -135,8 +142,9 @@ final class AlertWatchTests: XCTestCase {
         var woken: [String] = []
         _ = await watcher.check([(workspace, [UUID()])], keeping: [], at: start) { woken.append($1) }
         let overnight = await watcher.check([(workspace, [UUID()])], keeping: [], at: start.addingTimeInterval(20 * 3_600)) { woken.append($1) }
-        XCTAssertEqual(overnight, [workspace.id: .found("2 new alerts")], "the sign-in and the report that cannot be read")
-        XCTAssertTrue(woken.first?.contains(#"since="2026-11-14T00:00:00Z""#) == true, "\(woken)")
+        XCTAssertEqual(overnight, [workspace.id: .found("1 new alert, 1 coverage gap")])
+        XCTAssertTrue(woken.first?.contains(#"since="2026-11-14T08:00:00Z" until="2026-11-14T08:00:00Z""#) == true, "\(woken)")
+        XCTAssertTrue(woken.first?.contains(#"checkedAt="2026-11-14T20:00:00Z""#) == true, "\(woken)")
         _ = await watcher.check([(workspace, [UUID()])], keeping: [], at: start.addingTimeInterval(20 * 3_600 + 300)) { woken.append($1) }
         XCTAssertEqual(asked.values.last, start.addingTimeInterval(2 * 3_600), "read from six hours before the newest event, not from now")
     }
@@ -161,7 +169,8 @@ final class AlertWatchTests: XCTestCase {
         let time = ISO8601DateFormatter().string(from: now.addingTimeInterval(60))
         service.answers[reports + "token"] = (200, #"{"items":[{"id":{"time":"\#(time)","uniqueQualifier":"1"},"actor":{"email":"nick@kestrel.example"},"events":[{"name":"authorize","parameters":[{"name":"app_name","value":"Mail Helper"},{"name":"scope","multiValue":["https://mail.google.com/"]}]}]}]}"#)
         var checked = await watcher.check([(workspace, [UUID()])], keeping: [], at: now.addingTimeInterval(300)) { woken.append($1) }
-        XCTAssertEqual(checked, [workspace.id: .found("2 new alerts")], "the grant and the report that cannot be read")
+        XCTAssertEqual(checked, [workspace.id: .found("1 new alert, 1 coverage gap")])
+        XCTAssertTrue(woken.first?.contains(#"new="1" coverageGaps="vault""#) == true, "\(woken)")
         checked = await watcher.check([(workspace, [UUID()])], keeping: [], at: now.addingTimeInterval(600)) { woken.append($1) }
         XCTAssertEqual(checked, [workspace.id: .nothingNew], "told again, or the check failed")
         let other = try GoogleWorkspace.preset.makeConnection(name: "Workspace — other", values: ["clientID": "1234-abc.apps.googleusercontent.com"])
@@ -196,7 +205,7 @@ final class AlertWatchTests: XCTestCase {
             let checked = await watcher.check([(workspace, [UUID()])], keeping: [], at: now.addingTimeInterval(Double(minute) * 60)) { _, _ in }
             results.append(checked[workspace.id])
         }
-        XCTAssertEqual(results, [.started, .found("1 new alert"), .nothingNew, .nothingNew, .found("1 new alert"), .nothingNew])
+        XCTAssertEqual(results, [.started, .found("1 coverage gap"), .nothingNew, .nothingNew, .found("1 coverage gap"), .nothingNew])
     }
 
     /// cve.now's board is read through its MCP server once an hour, and wakes the agents for CVEs newly on it.

@@ -91,8 +91,8 @@ public enum GoogleWorkspace {
 
         - Silence is not proof: Google lists events minutes to hours late, keeps most for 180 days, and Gmail events only in \
         windows of 30 days; results say what was cut short or could not be read.
-        - A wake whose window holds no events but a report that could not be read means the alert watch cannot read that \
-        report: run check-access and tell the champion what it says.
+        - For a report in coverageGaps, check security-events for incomplete results. If access was refused, run \
+        check-access and tell the champion what it says.
         - How the organisation is set up now, such as 2-step verification enforcement and Drive sharing, its domains and \
         the whole list of phones are in Google Workspace Audit. Here a setting shows only when someone changes it, in the \
         admin events: without Audit, ask the champion for the Admin console page and say what you could not check.
@@ -934,9 +934,8 @@ extension GoogleWorkspace {
     /// Each watched event from `since` on. Google lists some audit events minutes to hours after their time. What one
     /// report found is kept when another is refused; only when none can be read is the check a failure.
     ///
-    /// A report that cannot be read is never dropped unsaid: it is told as an alert of its own, which wakes the agents to
-    /// read security-events, whose result names it and why. It is told once for each time the report stops answering,
-    /// and again after a relaunch, and it is dated at the start of the window read, so it never moves the watch past
+    /// An unreadable report is named as a coverage gap once per outage. Its notice is dated at
+    /// the start of the window read, so it never moves the watch past
     /// events not yet read. A watched event kept only in part, such as the apps granted access, that had more than the
     /// watch could read even reading on is told the same way, as what it left unchecked may hold the one that counts.
     struct NewSecurityEvents: ServiceTrigger {

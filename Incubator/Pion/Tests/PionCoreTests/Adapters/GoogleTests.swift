@@ -2447,6 +2447,7 @@ final class GoogleTests: XCTestCase {
         var found = try await GoogleWorkspace.adapter.alerts(since: since, connection: connection, access: service)
         XCTAssertEqual(found.count, 1, "\(found.map(\.id))")
         XCTAssertTrue(found.first?.id.hasPrefix("unchecked/token/authorize/") == true, "\(found.map(\.id))")
+        XCTAssertEqual(found.first?.coverageGap, "more/token/authorize")
         XCTAssertEqual(found.first?.time, since, "dated at the window's start, so it moves nothing on")
         let grants = service.requests.filter { $0.url?.lastPathComponent == "token" && queryItems($0)["eventName"] == "authorize" }
         XCTAssertTrue(grants.contains { queryItems($0)["endTime"] == "2026-11-14T09:30:00.000Z" }, "read on from the oldest grant read")

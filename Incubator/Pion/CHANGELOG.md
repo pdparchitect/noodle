@@ -44,6 +44,7 @@
 
 ### Fixed
 
+- Kandji, GitHub and Google Workspace Detection count unreadable or incomplete feeds separately from new alerts. Agents receive the feed names and check time. These tools and Google Cloud Detection remember reported gaps across restarts until the feeds recover.
 - When Google Cloud Logging repeatedly returns HTTP 500, Audit, Detection and the alert watch retry smaller groups of projects. They keep results from readable projects and report any gaps.
 - You can delete the browser you’re viewing without switching away first.
 - Agents skip fallback profiles that cannot confirm sign-in and announce a switch only once the new harness is ready. If no fallback is available, they wait for usage to reset.

@@ -197,6 +197,7 @@ final class GitHubTests: XCTestCase {
         let refused = try await check(), still = try await check()
         XCTAssertEqual([refused.found, still.found], [1, 1])
         XCTAssertEqual(refused.told.count, 1)
+        XCTAssertEqual(refused.told.first?.coverageGap, "Secret scanning")
         XCTAssertEqual(refused.told.first?.time, since, "dated at the start of what was read, so it moves the watch past nothing")
         XCTAssertEqual(still.told.count, 0, "told once while it lasts")
         service.answers[secrets] = (200, "[]")

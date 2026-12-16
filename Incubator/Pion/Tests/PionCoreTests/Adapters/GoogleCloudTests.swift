@@ -1504,7 +1504,7 @@ final class GoogleCloudTests: XCTestCase {
         let service = watched([Self.activity("key", "google.iam.admin.v1.CreateServiceAccountKey", service: "iam.googleapis.com")])
         service.sequences[findings] = nil
         service.answers[findings] = (503, #"{"error":{"code":503,"message":"Backend Error"}}"#)
-        for check in 1...GoogleCloud.NewSecurityEvents.holdChecks {
+        for check in 1...UnreadFeeds.holdChecks {
             do {
                 _ = try await alerts(service, in: account)
                 XCTFail("check \(check) moved past findings failing for now")
@@ -1603,7 +1603,7 @@ final class GoogleCloudTests: XCTestCase {
         XCTAssertTrue(cached.isEmpty, "\(cached.map(\.id))")
         XCTAssertEqual(listings(), 2, "listed again within half an hour")
         XCTAssertNotNil(kept()?.rotation.incomplete)
-        XCTAssertEqual(kept()?.told["listing"], first.first?.id, "the episode was forgotten while the listing reused was still incomplete")
+        XCTAssertEqual(first.first?.coverageGap, "listing")
         // security-events says so too.
         service.sequences[assets] = partial
         let read = try await callTool(GoogleCloud.adapter, "security-events", #"{"since":"2026-11-21T04:00:00Z"}"#, on: service, in: organisation)
@@ -1614,7 +1614,6 @@ final class GoogleCloudTests: XCTestCase {
         let back = try await check(after: 31)
         XCTAssertTrue(back.isEmpty, "\(back.map(\.id))")
         XCTAssertNil(kept()?.rotation.incomplete)
-        XCTAssertNil(kept()?.told["listing"])
         service.sequences[assets] = partial
         let again = try await check(after: 62)
         XCTAssertEqual(kind(again), ["unreadable/listing"])

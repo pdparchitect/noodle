@@ -749,7 +749,7 @@ extension GoogleCloud {
     ///
     /// A feed that cannot be read is never dropped unsaid: Security Command Center not activated, refused, its API off
     /// or the sign-in expired is reported as a coverage gap, which wakes the agents to read security-events, whose
-    /// result names it and why. It is told once for each time the feed stops answering, and again after a relaunch, and
+    /// result names it and why. It is told once for each time the feed stops answering, and
     /// it is dated at the start of the window read, so it never moves the watch past what was not yet read. A feed
     /// failing for a passing reason holds the watch back instead, a few checks at most, and is then told the same way;
     /// one cut short, with more than a check reads even reading on, is told once until it is read in full again; so is a
@@ -762,17 +762,11 @@ extension GoogleCloud {
     struct NewSecurityEvents: ServiceTrigger {
         var tool: String { SecurityEvents.name }
         var lookBack: TimeInterval { 6 * 3_600 }
-        /// How many checks in a row a feed failing for a passing reason holds the watch back, half an hour at the watch's
-        /// pace, before it is told as unreadable: each check still reads six hours back, so one that answers again
-        /// within hours is read from before it failed.
-        static let holdChecks = 6
+        static let unread = UnreadFeeds()
 
-        /// What the checks of one account keep between them while Pion runs: how many checks in a row each feed has
-        /// failed for a passing reason, the notices told, by feed, with the ID they were told with, forgotten once the
-        /// feed is read in full again, and where the watch is in reading the scope's folders and projects. It is not
-        /// saved, so after a relaunch a feed still unreadable is told once more.
+        /// Where the watch is in reading the scope and what it found while Pion runs.
         struct Kept: Sendable {
-            var inARow: [String: Int] = [:], told: [String: String] = [:], rotation = Rotation()
+            var rotation = Rotation()
             /// What the checks found, by ID, the newest `recorded`, for security-events to read first.
             var found: [String: WatchedEvent] = [:]
         }
@@ -796,16 +790,9 @@ extension GoogleCloud {
             let passing = Set(read.unreadable.filter(\.passing).map(\.label))
             // What to tell, by what it is kept under: each feed that cannot be read, and each cut short.
             let notices = read.unreadable.map { ($0.label, "unreadable/\($0.label)") } + read.cut.map { ("more/\($0)", "unchecked/\($0)") }
-            let current = Set(notices.map(\.0))
-            // Kept up to date before any hold, so a feed that answered on a held check has its outage forgotten and a
-            // later one is told afresh.
-            var inARow: [String: Int] = [:]
             if let account {
-                inARow = Self.kept.withLock { kept in
+                Self.kept.withLock { kept in
                     var watched = kept[account] ?? Kept()
-                    watched.inARow = watched.inARow.filter { passing.contains($0.key) }
-                    for label in passing { watched.inARow[label, default: 0] += 1 }
-                    watched.told = watched.told.filter { current.contains($0.key) }
                     if let rotation { watched.rotation = rotation }
                     // What was found is kept for security-events, the newest first, whatever this check goes on to do.
                     for event in read.events { watched.found[event.id] = event }
@@ -814,33 +801,13 @@ extension GoogleCloud {
                         watched.found = Dictionary(newest.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
                     }
                     kept[account] = watched
-                    return watched.inARow
                 }
             }
-            // A feed that could not be read for now fails the whole check, so the watch stays where it is and the next
-            // check reads the same window again, rather than moving past what it would have found.
-            let held = passing.filter { (inARow[$0] ?? 1) <= Self.holdChecks }.sorted()
-            if !held.isEmpty {
-                throw ServiceError.input("Could not read \(GoogleCloud.listed(held.map(GoogleCloud.feed))) for now; the next check reads the same window again.")
-            }
-            // The rest is told once per outage, marked told only on the check that returns it: a new ID each time, so a
-            // second outage is told even while the first is still among those seen.
-            var tell = notices
-            if let account {
-                tell = Self.kept.withLock { kept in
-                    var watched = kept[account] ?? Kept()
-                    let new = notices.filter { watched.told[$0.0] == nil }.map { ($0.0, "\($0.1)/\(UUID().uuidString)") }
-                    for (label, id) in new { watched.told[label] = id }
-                    kept[account] = watched
-                    return new
-                }
-            } else {
-                tell = notices.map { ($0.0, "\($0.1)/\(UUID().uuidString)") }
+            let told = try Self.unread.take(notices, passing: passing, holds: true, since: since, account: account) {
+                GoogleCloud.listed($0.map(GoogleCloud.feed))
             }
             // Nothing read at all, and nothing new to tell: the check fails, so Settings says why.
-            if read.nothingRead, tell.isEmpty, let first = read.unreadable.first { throw ServiceError.input(first.reason) }
-            // Dated at the window's start, which is never after the newest seen, so it moves nothing on.
-            let told = tell.map { ServiceAlert(id: $0.1, time: since, coverageGap: $0.0) }
+            if read.nothingRead, told.isEmpty, let first = read.unreadable.first { throw ServiceError.input(first.reason) }
             return told + GoogleCloud.inTurn(read.events, most: ServiceAlert.most - told.count).compactMap { event in
                 ServiceAlert.time(event.time).map { ServiceAlert(id: event.id, time: $0) }
             }

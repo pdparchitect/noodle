@@ -1,6 +1,19 @@
 import Foundation
 import NoodleCore
 import ProductIdentity
+import Synchronization
+
+/// The feed labels already reported for this account, carried through one fetch. A partial check can
+/// clear a recovered feed even if another feed fails and the event window must be retried.
+public final class AlertCoverage: Sendable {
+    @TaskLocal public static var current: AlertCoverage?
+    private let labels: Mutex<Set<String>>
+    fileprivate init(_ labels: Set<String>) { self.labels = Mutex(labels) }
+    public var reported: Set<String> {
+        get { labels.withLock { $0 } }
+        set { labels.withLock { $0 = newValue } }
+    }
+}
 
 /// Something new and serious a service raised, with only what tells it from the rest: its own ID and when.
 public struct ServiceAlert: Sendable, Equatable {
@@ -32,6 +45,8 @@ public struct AlertWatch: Codable, Equatable, Sendable {
         var start: Date
         /// The alerts seen within the overlap, by ID, with their times.
         var seen: [String: Date] = [:]
+        /// Active coverage gaps outlive the event overlap. Older watch files have none recorded.
+        var reportedGaps: Set<String>?
         /// When the last check that found nothing new ran, so a quiet account does not read back to when watching started.
         var read: Date?
         /// When the check under way runs, made `read` if it finds nothing new; a check that fails moves nothing.
@@ -39,7 +54,7 @@ public struct AlertWatch: Codable, Equatable, Sendable {
         /// What the next check reads back from: the newest alert seen or the last check that found nothing new.
         var latest: Date { max(seen.values.max() ?? start, read ?? start) }
     }
-    private var accounts: [UUID: Account] = [:]
+    fileprivate var accounts: [UUID: Account] = [:]
 
     public init() {}
 
@@ -51,6 +66,7 @@ public struct AlertWatch: Codable, Equatable, Sendable {
         public let since: Date
         public let until: Date
         public internal(set) var coverageGaps: [String] = []
+        public internal(set) var checkedAt: Date?
 
         var summary: String {
             var parts: [String] = []
@@ -65,7 +81,13 @@ public struct AlertWatch: Codable, Equatable, Sendable {
     public mutating func check(_ account: UUID, at now: Date, lookBack: TimeInterval = overlap,
                                fetch: (Date) async throws -> [ServiceAlert]) async throws -> News? {
         guard let since = since(account, at: now, lookBack: lookBack) else { return nil }
-        return take(try await fetch(since), for: account, lookBack: lookBack)
+        let coverage = AlertCoverage(accounts[account]?.reportedGaps ?? [])
+        defer {
+            let reported = coverage.reported
+            accounts[account]?.reportedGaps = reported.isEmpty ? nil : reported
+        }
+        let found = try await AlertCoverage.$current.withValue(coverage) { try await fetch(since) }
+        return take(found, for: account, lookBack: lookBack)
     }
 
     /// When the check of `account` at `now` reads from, `lookBack` before the newest alert seen or the last check that
@@ -97,9 +119,10 @@ public struct AlertWatch: Codable, Equatable, Sendable {
         // A notice carries the start of the check, not the time of an event. For notices alone,
         // give the agent the whole checked window. Otherwise keep the event window precise.
         let times = new.filter { $0.coverageGap == nil }.map(\.time)
+        let gaps = new.compactMap(\.coverageGap)
         return News(count: times.count, capped: !times.isEmpty && found.count >= ServiceAlert.most,
                     since: times.min() ?? first, until: times.max() ?? checked ?? first,
-                    coverageGaps: new.compactMap(\.coverageGap))
+                    coverageGaps: gaps, checkedAt: gaps.isEmpty ? nil : checked)
     }
 
     /// Takes in the IDs on a board `account` keeps, such as a ranking, as read at `now`. Returns those newly on it, or
@@ -129,7 +152,8 @@ public struct AlertWatch: Codable, Equatable, Sendable {
         let since = format.string(from: Date(timeIntervalSince1970: news.since.timeIntervalSince1970.rounded(.down)))
         let until = format.string(from: Date(timeIntervalSince1970: news.until.timeIntervalSince1970.rounded(.up)))
         let gaps = news.coverageGaps.isEmpty ? "" : #" coverageGaps="\#(escaped(news.coverageGaps.joined(separator: ",")))""#
-        return #"<tool-alerts account="\#(escaped(account))" skill=".agents/skills/\#(skill)/SKILL.md" tool="\#(tool)" new="\#(news.count)\#(news.capped ? "+" : "")"\#(gaps) since="\#(since)" until="\#(until)" />"#
+        let checked = news.checkedAt.map { #" checkedAt="\#(format.string(from: $0))""# } ?? ""
+        return #"<tool-alerts account="\#(escaped(account))" skill=".agents/skills/\#(skill)/SKILL.md" tool="\#(tool)" new="\#(news.count)\#(news.capped ? "+" : "")"\#(gaps) since="\#(since)" until="\#(until)"\#(checked) />"#
     }
 
     /// What wakes an agent for what is newly on a board: where to look, and the IDs of what is new, which on a board
@@ -260,6 +284,10 @@ public struct MCPTrigger: Sendable {
         it is assigned to with a note such as `<tool-alerts account="…" skill="…" tool="\(tool)" new="3" since="…" \
         until="…" />`. The note says where to look and when, not what was found: `new` is how many, with a `+` when there \
         may be more, and `since` and `until` are the times of the oldest and the newest. Read them with `\(tool)`.
+
+        `coverageGaps` names feeds the watch could not read in full at `checkedAt`, even if they have since recovered. \
+        A `more/` prefix means the check stopped before the end. With `new="0"` only coverage changed. Report the \
+        named gaps. The window is what the watch tried to read and gives no evidence of an event at either end.
         """
     }
 
@@ -298,9 +326,11 @@ public struct MCPTrigger: Sendable {
                 }
                 guard let tool = watchedTool(for: connection) else { continue }
                 let lookBack = connection.adapter.flatMap { adapters[$0] }?.alertLookBack ?? AlertWatch.overlap
-                guard let since = watch.since(connection.id, at: now, lookBack: lookBack) else { checked[connection.id] = .started; continue }
-                let found = try await Retries.$counting.withValue(retries) { try await alerts(connection, since) }
-                guard let news = watch.take(found, for: connection.id, lookBack: lookBack) else { checked[connection.id] = .nothingNew; continue }
+                let first = watch.accounts[connection.id] == nil
+                let news = try await watch.check(connection.id, at: now, lookBack: lookBack) { [alerts] since in
+                    try await Retries.$counting.withValue(retries) { try await alerts(connection, since) }
+                }
+                guard let news else { checked[connection.id] = first ? .started : .nothingNew; continue }
                 checked[connection.id] = .found(news.summary)
                 let note = AlertWatch.note(news, account: connection.name, skill: connection.skillName, tool: tool)
                 for agent in agents { wake(agent, note) }

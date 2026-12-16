@@ -1147,6 +1147,44 @@ final class KandjiTests: XCTestCase {
         do { _ = try await detection.alerts(since: since, connection: kandji, access: service); XCTFail("nothing could be read") } catch {}
     }
 
+    @MainActor func testTheWatchNamesEDRGapsOnceAcrossRelaunchAndAgainAfterRecovery() async throws {
+        let service = FakeService(), adapter = try detection
+        try answer(service, "/prism/launch_agents_and_daemons", page([]))
+        noEDR(service)
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        func launch() -> AlertWatcher {
+            let watcher = AlertWatcher(file: file, alerts: { connection, since in
+                try await adapter.alerts(since: since, connection: connection, access: service)
+            })
+            watcher.adapters = PionAdapters.all
+            return watcher
+        }
+        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-16T18:38:00Z"))
+        let accounts = [(kandji, [UUID()])]
+        var watcher = launch(), notes: [String] = []
+        _ = await watcher.check(accounts, keeping: [], at: now.addingTimeInterval(-86_400)) { notes.append($1) }
+        let first = await watcher.check(accounts, keeping: [], at: now) { notes.append($1) }
+        XCTAssertEqual(first[kandji.id], .found("2 coverage gaps"))
+        let note = try XCTUnwrap(notes.first)
+        XCTAssertTrue(note.contains(#"new="0" coverageGaps="Malware,Malicious behavior""#), note)
+        XCTAssertTrue(note.contains(#"checkedAt="2026-12-16T18:38:00Z""#), note)
+        XCTAssertTrue(watcher.skillText(for: kandji)?.contains("coverageGaps") == true)
+
+        // Lose the adapter's in-memory state as a relaunch would, keeping only the watch file.
+        _ = try Kandji.NewSecurityAlerts.unread.take([], since: now, account: kandji.id)
+        watcher = launch()
+        let still = await watcher.check(accounts, keeping: [], at: now.addingTimeInterval(300)) { notes.append($1) }
+        XCTAssertEqual(still[kandji.id], .nothingNew)
+        try answer(service, "/threat-details", threats([]))
+        try answer(service, "/behavioral-detections", behaviors([]))
+        _ = await watcher.check(accounts, keeping: [], at: now.addingTimeInterval(600)) { notes.append($1) }
+        noEDR(service)
+        let again = await watcher.check(accounts, keeping: [], at: now.addingTimeInterval(900)) { notes.append($1) }
+        XCTAssertEqual(again[kandji.id], .found("2 coverage gaps"))
+        XCTAssertEqual(notes.count, 2)
+    }
+
     /// Iru EDR going quiet must not look like a clean fleet: refused, its agents are woken once to read why. A feed failing
     /// for now never holds back malware another found.
     func testTheWatchSaysOnceWhatItCannotReadAndHoldsNothingBack() async throws {
