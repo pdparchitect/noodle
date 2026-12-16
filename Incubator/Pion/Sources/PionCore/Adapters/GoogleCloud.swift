@@ -145,15 +145,28 @@ public enum GoogleCloud {
     /// The most resources Logging searches in one request, which Google does not raise.
     static let namesPerSearch = 100
 
-    /// The resource limit and the number of log buckets a query expands to are independent.
-    /// Split only a rejected first page that names the latter limit, never a bad filter or a denial.
-    static func splitLogSearch(_ names: [String], after error: Error) -> (first: [String], second: [String])? {
-        guard names.count > 1, case ServiceError.status(400, let message?) = error else { return nil }
-        let reason = message.lowercased()
-        guard ["views", "buckets", "view limit", "bucket limit", "fanout", "fan-out"].contains(where: reason.contains),
-              ["limit", "too many", "exceed", "maximum", "more than"].contains(where: reason.contains) else { return nil }
-        let middle = names.count / 2
-        return (Array(names.prefix(middle)), Array(names.dropFirst(middle)))
+    /// Only split a failed first page. A continuation belongs to the exact resources originally queried.
+    struct LogSearchRecovery {
+        // Even an uncapped read must not turn a service outage into a retry for every project.
+        // Seven halvings isolate one project among 100. Each split costs two extra requests.
+        private var serverSplitsLeft = 10
+
+        mutating func split(_ names: [String], after error: Error, spare: Int) -> (first: [String], second: [String], serverError: Bool)? {
+            guard names.count > 1, case ServiceError.status(let status, let message) = error else { return nil }
+            switch status {
+            case 400:
+                let reason = message?.lowercased() ?? ""
+                guard ["views", "buckets", "view limit", "bucket limit", "fanout", "fan-out"].contains(where: reason.contains),
+                      ["limit", "too many", "exceed", "maximum", "more than"].contains(where: reason.contains) else { return nil }
+            case 500:
+                // Reserve a request for every waiting group before retrying both halves.
+                guard spare >= 2, serverSplitsLeft > 0 else { return nil }
+                serverSplitsLeft -= 1
+            default: return nil
+            }
+            let middle = names.count / 2
+            return (Array(names.prefix(middle)), Array(names.dropFirst(middle)), status == 500)
+        }
     }
 
     /// The most Logging requests one audit log search sends, across all its resources: Logging defaults to 60 searches a
@@ -692,8 +705,8 @@ extension GoogleCloud {
                     }, own: own)
                 }
             }
-            func chunked(_ names: [String], _ kind: Kind) -> [(names: [String], kind: Kind)] {
-                stride(from: 0, to: names.count, by: namesPerSearch).map { (Array(names[$0..<min($0 + namesPerSearch, names.count)]), kind) }
+            func chunked(_ names: [String], _ kind: Kind) -> [(names: [String], kind: Kind, recovering: Bool)] {
+                stride(from: 0, to: names.count, by: namesPerSearch).map { (Array(names[$0..<min($0 + namesPerSearch, names.count)]), kind, false) }
             }
             // Log views were asked for by name, so they are searched right after the scope's own first search.
             var chunks = chunked(live, .live)
@@ -706,7 +719,7 @@ extension GoogleCloud {
             // read in pages of five; failing even those, the search keeps what it found, saying where Logging stopped. A
             // later page refused or rate limited keeps what was found too.
             let smallPage = 5
-            func search(_ names: [String], kind: Kind, allowed: Int) async -> Searched {
+            func search(_ names: [String], kind: Kind, allowed: Int, recovering: Bool) async -> Searched {
                 var found = Searched(names: names, kind: kind), page: String?, pages = 0, retried = false, pageSize: Int?, failure: Error?
                 // A log view is read with its own role, so a refusal says to grant that.
                 let need = kind == .view ? Need.logViews : Need.logs, on = kind == .view ? GoogleCloud.listed(names) : own
@@ -720,6 +733,8 @@ extension GoogleCloud {
                         failure = nil
                     } catch {
                         failure = error
+                        // The parent already retried this 500. Spend the remaining calls on narrower groups.
+                        if recovering, pages == 0, case ServiceError.status(500, _) = error { break }
                         if case ServiceError.status(let status, _) = error, status >= 500 {
                             if !retried {
                                 retried = true
@@ -746,7 +761,7 @@ extension GoogleCloud {
             }
 
             // Every search gets one request at least while the budget lasts; the first ones may read further.
-            var searches: [Searched] = [], remaining = searchRequests
+            var searches: [Searched] = [], remaining = searchRequests, recovery = LogSearchRecovery()
             chunks.reverse()
             while let chunk = chunks.popLast() {
                 guard remaining > 0 else {
@@ -757,11 +772,11 @@ extension GoogleCloud {
                     continue
                 }
                 let allowed = remaining - min(chunks.count, remaining - 1)
-                let found = await search(chunk.names, kind: chunk.kind, allowed: allowed)
+                let found = await search(chunk.names, kind: chunk.kind, allowed: allowed, recovering: chunk.recovering)
                 remaining -= found.calls
-                if remaining > 0, let error = found.error, let halves = GoogleCloud.splitLogSearch(chunk.names, after: error) {
-                    chunks.append((halves.second, chunk.kind))
-                    chunks.append((halves.first, chunk.kind))
+                if remaining > 0, let error = found.error, let halves = recovery.split(chunk.names, after: error, spare: remaining - chunks.count) {
+                    chunks.append((halves.second, chunk.kind, halves.serverError))
+                    chunks.append((halves.first, chunk.kind, halves.serverError))
                     continue
                 }
                 searches.append(found)

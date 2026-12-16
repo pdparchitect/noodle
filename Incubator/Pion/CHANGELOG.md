@@ -44,6 +44,7 @@
 
 ### Fixed
 
+- When Google Cloud Logging repeatedly returns HTTP 500, Audit, Detection and the alert watch retry smaller groups of projects. They keep results from readable projects and report any gaps.
 - You can delete the browser you’re viewing without switching away first.
 - Agents skip fallback profiles that cannot confirm sign-in and announce a switch only once the new harness is ready. If no fallback is available, they wait for usage to reset.
 - Google Cloud Detection reports incomplete checks separately from new alerts. The watch, `security-events` and `audit-logs` retry smaller groups of resources when Google says a search spans too many log buckets or views.

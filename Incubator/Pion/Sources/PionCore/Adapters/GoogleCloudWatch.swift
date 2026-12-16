@@ -471,8 +471,9 @@ extension GoogleCloud {
                                        as: WatchedPage.self)
             }
         }
-        var pending = planned.reversed().map { chunks[$0] }
-        while let group = pending.popLast() {
+        var recovery = LogSearchRecovery()
+        var pending = planned.reversed().map { (chunks[$0], false) }
+        while let (group, recovering) = pending.popLast() {
             guard read.requests < budget else { read.notSearched += group; continue }
             do {
                 let page = try await search(group, nil)
@@ -480,11 +481,18 @@ extension GoogleCloud {
                 read.searched += group
                 if let token = page.nextPageToken, !token.isEmpty { tokens.append((group, token)) }
             } catch {
-                if let halves = splitLogSearch(group, after: error) {
-                    if group.count == rotation?.batchSize { rotation?.batchSize = halves.first.count }
+                let spare = budget - read.requests - pending.count
+                if !recovering, group.count > 1, spare > 0, case ServiceError.status(500, _) = error {
+                    try? await Task.sleep(for: .seconds(1))
+                    pending.append((group, true))
+                    continue
+                }
+                if let halves = recovery.split(group, after: error, spare: spare) {
+                    // Only a bucket limit is evidence for reducing the size of future checks.
+                    if !halves.serverError, group.count == rotation?.batchSize { rotation?.batchSize = halves.first.count }
                     if read.requests < budget {
-                        pending.append(halves.second)
-                        pending.append(halves.first)
+                        pending.append((halves.second, halves.serverError))
+                        pending.append((halves.first, halves.serverError))
                         continue
                     }
                 }
@@ -627,8 +635,12 @@ extension GoogleCloud {
         if let error = read.findings.error { read.unreadable.append(("scc", error.localizedDescription, GoogleWorkspace.isPassing(error))) }
         if !read.audit.failed.isEmpty {
             let failed = read.audit.failed.flatMap(\.names)
-            read.unreadable.append(("audit-logs", "\(GoogleCloud.described(failed)): " + Array(Set(read.audit.failed.map { $0.error.localizedDescription })).sorted().joined(separator: "; "),
-                                    read.audit.failed.allSatisfy { GoogleWorkspace.isPassing($0.error) }))
+            // A persistent 500 on part of the scope must not hold back alerts from readable projects.
+            let passing = read.audit.failed.allSatisfy { failure in
+                if !read.audit.searched.isEmpty, case ServiceError.status(500, _) = failure.error { return false }
+                return GoogleWorkspace.isPassing(failure.error)
+            }
+            read.unreadable.append(("audit-logs", "\(GoogleCloud.described(failed)): " + Array(Set(read.audit.failed.map { $0.error.localizedDescription })).sorted().joined(separator: "; "), passing))
         }
         if let error = read.audit.listingError { read.unreadable.append(("listing", error.localizedDescription, GoogleWorkspace.isPassing(error))) }
         // A listing cut short is told as one that failed: what it left out is not watched.
@@ -722,11 +734,12 @@ extension GoogleCloud {
             }
             lines.append(GoogleCloud.unwatched)
             struct Kept: Encodable {
-                let events: [WatchedEvent]; let scopeFindings: [WatchedEvent]; let couldNotRead: [String: String]; let cutShort: [String]; let searched: [String]; let notSearched: [String]
+                let events: [WatchedEvent]; let scopeFindings: [WatchedEvent]; let couldNotRead: [String: String]; let cutShort: [String]
+                let searched: [String]; let failedResources: [String]; let notSearched: [String]
             }
             return try ServiceResult(text: lines.joined(separator: "\n"), structured: Kept(
                 events: read.events, scopeFindings: scopeFindings, couldNotRead: Dictionary(read.unreadable.map { ($0.label, $0.reason) }, uniquingKeysWith: { "\($0); \($1)" }),
-                cutShort: read.cut, searched: read.audit.searched, notSearched: read.audit.notSearched))
+                cutShort: read.cut, searched: read.audit.searched, failedResources: read.audit.failed.flatMap(\.names), notSearched: read.audit.notSearched))
         }
     }
 

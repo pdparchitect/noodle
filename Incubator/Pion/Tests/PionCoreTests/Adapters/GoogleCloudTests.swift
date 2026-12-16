@@ -155,6 +155,94 @@ final class GoogleCloudTests: XCTestCase {
     // MARK: Coverage
 
     private static let tooManyViews = (400, #"{"error":{"code":400,"status":"INVALID_ARGUMENT","message":"The query would search more than the maximum of 200 log views."}}"#)
+    private static let logging500 = (500, #"{"error":{"code":500,"status":"INTERNAL","message":"Internal error encountered."}}"#)
+
+    func testLoggingServerErrorIsolatesOneProjectAndKeepsTheOtherResults() async throws {
+        for tool in ["audit-logs", "security-events"] {
+            let service = FakeService()
+            service.answers[assets] = (200, Self.listing((1...3).map { Self.project("sys-\($0)", number: $0) }))
+            service.answers["/v2/organizations/123456789/sources/-/findings"] = (200, "{}")
+            let entry = Self.activity("key", "google.iam.admin.v1.CreateServiceAccountKey", in: "projects/sys-1")
+            // The whole group fails even on retry. The left half succeeds and only sys-3 fails on the right.
+            let attempts = tool == "audit-logs" ? 3 : 2
+            service.sequences[entries] = Array(repeating: Self.logging500, count: attempts)
+                + [(200, Self.page([entry])), Self.logging500, (200, "{}"), Self.logging500]
+            let result = try await callTool(tool == "audit-logs" ? auditor : GoogleCloud.adapter, tool, "{}",
+                                            on: service, in: tool == "audit-logs" ? auditing : cloud)
+            XCTAssertFalse(result.isError, result.text)
+            XCTAssertTrue(result.text.contains("CreateServiceAccountKey"), result.text)
+            let sent = try searches(service).map { try json($0) }
+            XCTAssertEqual(Set(sent.compactMap { $0["filter"] as? String }).count, 1)
+            XCTAssertEqual(sent.compactMap { ($0["resourceNames"] as? [String])?.count }, Array(repeating: 4, count: attempts) + [2, 2, 1, 1])
+            let coverage = result.structured?["coverage"] as? [String: Any] ?? result.structured
+            XCTAssertEqual(coverage?["searched"] as? [String], ["organizations/123456789", "projects/sys-1", "projects/sys-2"])
+            if tool == "audit-logs" {
+                let failed = coverage?["failed"] as? [[String: Any]]
+                XCTAssertEqual(failed?.flatMap { $0["resources"] as? [String] ?? [] }, ["projects/sys-3"])
+            } else {
+                XCTAssertEqual(coverage?["failedResources"] as? [String], ["projects/sys-3"])
+            }
+            XCTAssertTrue(result.text.contains("HTTP 500"), result.text)
+        }
+    }
+
+    func testLoggingServerErrorAfterViewLimitRecoversWithoutShrinkingFutureChecks() async throws {
+        let service = FakeService()
+        service.answers[assets] = (200, Self.listing((1...99).map { Self.project("sys-\($0)", number: $0) }))
+        service.answers["/v2/organizations/123456789/sources/-/findings"] = (200, "{}")
+        let entry = Self.activity("key", "google.iam.admin.v1.CreateServiceAccountKey", in: "projects/sys-1")
+        service.sequences[entries] = [Self.tooManyViews, Self.logging500, Self.logging500, (200, Self.page([entry]))]
+        service.answers[entries] = (200, "{}")
+        let found = try await alerts(service, in: cloud)
+        XCTAssertEqual(woke(found), ["key"])
+        XCTAssertFalse(found.contains { $0.coverageGap != nil })
+        func sizes() throws -> [Int] { try searches(service).map { try XCTUnwrap(json($0)["resourceNames"] as? [String]).count } }
+        XCTAssertEqual(try sizes(), [100, 50, 50, 25, 25, 50])
+        service.requests = []
+        _ = try await alerts(service, in: cloud)
+        XCTAssertEqual(try sizes(), [50, 50])
+    }
+
+    func testLoggingServerErrorReservesLaterBatchesAndDeliversTheirAlerts() async throws {
+        let service = FakeService()
+        service.answers[assets] = (200, Self.listing((1...100).map { Self.project("sys-\($0)", number: $0) }))
+        service.answers["/v2/organizations/123456789/sources/-/findings"] = (200, "{}")
+        let entry = Self.activity("key", "google.iam.admin.v1.CreateServiceAccountKey", in: "projects/sys-100")
+        service.sequences[entries] = Array(repeating: Self.logging500, count: GoogleCloud.watchRequests - 2)
+        service.answers[entries] = (200, Self.page([entry]))
+        let found = try await alerts(service, in: cloud)
+        XCTAssertLessThanOrEqual(searches(service).count, GoogleCloud.watchRequests)
+        XCTAssertEqual(try json(searches(service).last)["resourceNames"] as? [String], ["projects/sys-100"])
+        XCTAssertEqual(woke(found), ["key"])
+        XCTAssertEqual(found.compactMap(\.coverageGap), ["audit-logs"])
+    }
+
+    func testLoggingServerErrorDuringAnOutageBoundsScriptedRecovery() async throws {
+        let service = FakeService()
+        service.answers[assets] = (200, Self.listing((1...99).map { Self.project("sys-\($0)", number: $0) }))
+        service.answers["/v2/organizations/123456789/sources/-/findings"] = (200, "{}")
+        service.answers[entries] = Self.logging500
+        let result = try await callTool(GoogleCloud.adapter, "security-events", "{}", on: service, in: cloud, scripted: true)
+        let failed = try XCTUnwrap(result.structured?["failedResources"] as? [String])
+        XCTAssertEqual(failed.count, 100)
+        XCTAssertEqual(Set(failed), Set(try XCTUnwrap(json(searches(service).first)["resourceNames"] as? [String])))
+        XCTAssertLessThanOrEqual(searches(service).count, 2 + 10 * 2, "initial request, retry and at most ten splits")
+    }
+
+    func testLoggingServerErrorDoesNotSplitAPageTokenOrDropTheFirstPage() async throws {
+        let service = FakeService()
+        service.answers[assets] = (200, Self.listing([Self.project("sys-1", number: 1)]))
+        service.answers["/v2/organizations/123456789/sources/-/findings"] = (200, "{}")
+        let entry = Self.activity("key", "google.iam.admin.v1.CreateServiceAccountKey", in: "projects/sys-1")
+        service.sequences[entries] = [Self.logging500, (200, Self.page([entry], next: "more")), Self.logging500]
+        let result = try await callTool(GoogleCloud.adapter, "security-events", "{}", on: service, in: cloud)
+        let sent = try searches(service).map { try json($0) }
+        XCTAssertEqual(sent.count, 3)
+        XCTAssertTrue(sent.allSatisfy { ($0["resourceNames"] as? [String]) == ["organizations/123456789", "projects/sys-1"] })
+        XCTAssertEqual(sent.last?["pageToken"] as? String, "more")
+        XCTAssertTrue(result.text.contains("CreateServiceAccountKey"), result.text)
+        XCTAssertEqual(result.structured?["cutShort"] as? [String], ["audit-logs"])
+    }
 
     func testLoggingSplitsOversizedSearchesAndPaginatesEachPart() async throws {
         for tool in ["audit-logs", "security-events"] {
