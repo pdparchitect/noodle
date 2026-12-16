@@ -445,10 +445,10 @@ private final class HostSession: NSObject, AgentHostService {
                                                            secret: HostPaths.loginSecret(profile), writeSecret: HostPaths.loginWriter(profile))
                 }
                 // Refused before the child starts, so the bot never shows as ready on a login that cannot work.
-                if restricted, RestrictedHarnessStorage.refusedAgain(provider: provider, workspace: workspace, loginHome: loginHome,
+                if restricted, let issue = RestrictedHarnessStorage.launchIssue(provider: provider, workspace: workspace, loginHome: loginHome,
                                                                      secret: HostPaths.loginSecret(profile)) {
                     HarnessLoginLog.logger.notice("start-refused bot=\(agentID, privacy: .public) harness=\(provider.rawValue, privacy: .public)")
-                    throw RestrictedHarnessStorage.refused(provider)
+                    throw issue
                 }
                 let egress = try HostPaths.silo && restricted ? Self.siloProxy(provider: provider, model: modelIdentifier,
                                                                     appsEnabled: appsEnabled, bot: agentID) : nil

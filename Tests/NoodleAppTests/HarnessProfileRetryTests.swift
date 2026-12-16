@@ -50,7 +50,7 @@ import XCTest
         let result = ["type": "result", "is_error": true, "result": "API Error: 401 OAuth access token has expired."] as [String: Any]
         wires[0].emit(result)
         try await f.clock.waitUntil { launches.count > 1 || f.clock.waits.contains { $0.0 == .seconds(1) } }
-        XCTAssertFalse(RestrictedHarnessStorage.refusedAgain(provider: .claudeCode, workspace: workspace, loginHome: home,
+        XCTAssertNil(RestrictedHarnessStorage.launchIssue(provider: .claudeCode, workspace: workspace, loginHome: home,
                                                            secret: { _, _ in fresh }))
         XCTAssertTrue(turn.hasUnfinishedTurn)
         XCTAssertEqual(launches, [.claudeCode])
@@ -71,7 +71,7 @@ import XCTest
         wires[1].emit(result)
         try await f.clock.waitUntil { launches.count == 3 }
         XCTAssertEqual(launches.last, .codex)
-        XCTAssertTrue(RestrictedHarnessStorage.refusedAgain(provider: .claudeCode, workspace: workspace, loginHome: home,
+        XCTAssertNotNil(RestrictedHarnessStorage.launchIssue(provider: .claudeCode, workspace: workspace, loginHome: home,
                                                           secret: { _, _ in fresh }))
     }
 

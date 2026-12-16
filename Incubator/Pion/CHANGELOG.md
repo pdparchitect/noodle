@@ -43,6 +43,7 @@
 
 ### Fixed
 
+- Agents skip fallback profiles that cannot confirm sign-in and announce a switch only once the new harness is ready. If no fallback is available, they wait for usage to reset.
 - Google Cloud Detection reports incomplete checks separately from new alerts. The watch, `security-events` and `audit-logs` retry smaller groups of resources when Google says a search spans too many log buckets or views.
 - Google Workspace Audit retries organisation settings requests when Cloud Identity rejects an optional parameter. If the request still fails, the tool reports Google’s error status and any field problem.
 - Setup Steps for Google, Microsoft, Okta and Cloudflare show only the bundle ID or redirect URI for your copy of Pion.

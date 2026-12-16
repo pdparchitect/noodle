@@ -11,6 +11,10 @@
 
 - Click an agent in **Assigned To** or **Alerts** on a tool’s page to open its profile. Only × removes the assignment.
 
+### Fixed
+
+- Agents skip fallback profiles that cannot confirm sign-in and announce a switch only once the new harness is ready. If no fallback is available, they wait for usage to reset.
+
 ## [0.14.2] - 2026-12-14
 
 ### Changed

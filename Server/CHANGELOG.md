@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Bots skip fallback profiles that cannot confirm sign-in and announce a switch only once the new harness is ready. If no fallback is available, they wait for usage to reset.
 - Exporting a bot or group whose name has a slash now works, and the export is named without characters Windows doesn't allow in file names, such as a colon, so it can be moved to a Windows PC.
 
 ## [0.12.0] - 2026-12-14

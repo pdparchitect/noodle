@@ -9,7 +9,7 @@ public enum ClaudeAccountStatus {
         if let directory = environment["CLAUDE_CONFIG_DIR"],
            let files = try? WorkspaceMailbox(workspace: URL(fileURLWithPath: directory), path: ""),
            let login = try? files.read(".credentials.json", limit: 1_048_576),
-           let remaining = ClaudeLoginRefresh.expiresIn(login), remaining <= 0 {
+           ClaudeLoginRefresh.isExpired(login) {
             return (false, nil)
         }
         let process = Process(), output = Pipe()

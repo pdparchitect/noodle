@@ -98,9 +98,8 @@ import WinSDK
             self.findHarnessesAgain()
             return self.installations
         }
-        harnessSetup.onSignedIn = { [weak self] provider in
-            guard let self, let agents = try? repository.loadAgents() else { return }
-            self.coordinator.retryAfterSignIn(provider: provider, profile: nil, agents: agents, repository: repository)
+        runtime.connectSignIns(setup: harnessSetup, repository: repository) {
+            (try? repository.loadAgents()) ?? []
         }
         // The shared sign-in says which person's sign-in ended, not which connection's: the flow says that, just before.
         let flow = connections.signInFlow

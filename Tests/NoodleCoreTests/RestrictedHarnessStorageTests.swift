@@ -3,11 +3,32 @@ import XCTest
 @testable import NoodleCore
 
 final class RestrictedHarnessStorageTests: XCTestCase {
+    func testExpiredClaudeLoginCannotStartAfterFailedRenewal() throws {
+        let (home, workspace, _) = try fixture()
+        let expired = Data(#"{"claudeAiOauth":{"accessToken":"fixture","expiresAt":990000}}"#.utf8)
+        let now = Date(timeIntervalSince1970: 1_000)
+        func launchIssue() -> HarnessSetupError? {
+            RestrictedHarnessStorage.launchIssue(provider: .claudeCode, workspace: workspace, loginHome: home,
+                                                  now: now, secret: { _, _ in expired })
+        }
+        XCTAssertTrue(RestrictedHarnessStorage.isMissingLogin(try XCTUnwrap(launchIssue()).localizedDescription))
+        XCTAssertThrowsError(try RestrictedHarnessStorage.prepare(provider: .claudeCode, workspace: workspace, loginHome: home,
+            now: now, secret: { _, _ in expired })) { error in
+            XCTAssertTrue(RestrictedHarnessStorage.isMissingLogin(error.localizedDescription))
+        }
+        let renewed = Data(#"{"claudeAiOauth":{"accessToken":"replacement","refreshToken":"next","expiresAt":1120000}}"#.utf8)
+        XCTAssertTrue(try RestrictedHarnessStorage.refreshLogin(provider: .claudeCode, workspace: workspace, loginHome: home,
+                                                               secret: { _, _ in expired }, refresh: { _ in renewed }))
+        XCTAssertNil(launchIssue(), "The host's renewal supersedes the expired source")
+        try RestrictedHarnessStorage.prepare(provider: .claudeCode, workspace: workspace, loginHome: home,
+                                             now: now, secret: { _, _ in expired })
+    }
+
     func testClaudePreparationLogsTheSelectedProfileAndPreparedFileOnEveryStart() throws {
         let (home, workspace, _) = try fixture()
         let profile = UUID(), bot = HarnessLoginLog.bot(workspace)
         let now = Date(timeIntervalSince1970: 1_000)
-        let source = Data(#"{"claudeAiOauth":{"accessToken":"private-access","expiresAt":990000,"refreshToken":"private-refresh"}}"#.utf8)
+        let source = Data(#"{"claudeAiOauth":{"accessToken":"private-access","expiresAt":1010000,"refreshToken":"private-refresh"}}"#.utf8)
         let lock = NSLock()
         nonisolated(unsafe) var lines: [String] = []
         let previous = ProductLog.sink
@@ -27,7 +48,7 @@ final class RestrictedHarnessStorageTests: XCTestCase {
             return "login-prepared bot=\(bot) harness=claude-code profile=\(profile.uuidString) expected=\(fingerprint) file=\(fingerprint) expected-expires-in=\(seconds)s file-expires-in=\(seconds)s"
         }
         try prepare()
-        let initial = try expectedLine(seconds: -10)
+        let initial = try expectedLine(seconds: 10)
         try prepare() // A restart with exactly the same login still needs its own record.
         let fresh = Data(#"{"claudeAiOauth":{"accessToken":"renewed-private","expiresAt":1120000,"refreshToken":"renewed-refresh"}}"#.utf8)
         XCTAssertTrue(try RestrictedHarnessStorage.refreshLogin(provider: .claudeCode, workspace: workspace, loginHome: home,
@@ -58,8 +79,8 @@ final class RestrictedHarnessStorageTests: XCTestCase {
                 recorded.fulfill()
             }
         }
-        try RestrictedHarnessStorage.prepare(provider: .claudeCode, workspace: workspace, loginHome: home,
-                                             now: Date(timeIntervalSince1970: 1_000), secret: { _, _ in expected })
+        XCTAssertThrowsError(try RestrictedHarnessStorage.prepare(provider: .claudeCode, workspace: workspace, loginHome: home,
+            now: Date(timeIntervalSince1970: 1_000), secret: { _, _ in expected }))
         wait(for: [recorded], timeout: 1)
     }
 
@@ -394,7 +415,7 @@ final class RestrictedHarnessStorageTests: XCTestCase {
         let (home, first, second) = try fixture()
         var login = Data(#"{"claudeAiOauth":{"accessToken":"first","refreshToken":"one"}}"#.utf8)
         func prepare(_ workspace: URL) throws {
-            try RestrictedHarnessStorage.prepare(provider: .claudeCode, workspace: workspace, loginHome: home) { _, _ in login }
+            try RestrictedHarnessStorage.prepare(provider: .claudeCode, workspace: workspace, loginHome: home) { _, _ in login } != nil
         }
         try prepare(first); try prepare(second)
         let a = try WorkspaceMailbox(workspace: first, path: ".noodle/home/.claude")
@@ -418,7 +439,7 @@ final class RestrictedHarnessStorageTests: XCTestCase {
         }
         // Asked before the start, without changing any copy.
         func refused() -> Bool {
-            RestrictedHarnessStorage.refusedAgain(provider: .claudeCode, workspace: first, loginHome: home) { _, _ in login }
+            RestrictedHarnessStorage.launchIssue(provider: .claudeCode, workspace: first, loginHome: home) { _, _ in login } != nil
         }
         try prepare(first); try prepare(second)
         XCTAssertFalse(refused())
@@ -452,7 +473,7 @@ final class RestrictedHarnessStorageTests: XCTestCase {
         let failure = Date(timeIntervalSince1970: 1_800_000_000)
         func at(_ minutes: Double) -> Date { failure.addingTimeInterval(minutes * 60) }
         func refused(_ minutes: Double) -> Bool {
-            RestrictedHarnessStorage.refusedAgain(provider: .claudeCode, workspace: first, loginHome: home, now: at(minutes)) { _, _ in login }
+            RestrictedHarnessStorage.launchIssue(provider: .claudeCode, workspace: first, loginHome: home, now: at(minutes)) { _, _ in login } != nil
         }
         func prepare(_ minutes: Double) throws {
             try RestrictedHarnessStorage.prepare(provider: .claudeCode, workspace: first, loginHome: home, now: at(minutes)) { _, _ in login }
@@ -483,20 +504,20 @@ final class RestrictedHarnessStorageTests: XCTestCase {
         XCTAssertFalse(refused(21))
     }
 
-    /// Claude Code refreshes a login whose access token expired, so that is a good time to try it again.
-    func testARefusedLoginIsStartedAgainOnceItsAccessTokenExpires() throws {
+    /// The refusal lapses at expiry, but a failed renewal must still stop the launch.
+    func testARefusedLoginNeedsRenewalOnceItsAccessTokenExpires() throws {
         let (home, first, _) = try fixture()
         let failure = Date(timeIntervalSince1970: 1_800_000_000)
         let expiry = Int64(failure.addingTimeInterval(2 * 60).timeIntervalSince1970 * 1000)
         let login = Data(#"{"claudeAiOauth":{"accessToken":"first","refreshToken":"spent","expiresAt":\#(expiry)}}"#.utf8)
-        func refused(_ minutes: Double) -> Bool {
-            RestrictedHarnessStorage.refusedAgain(provider: .claudeCode, workspace: first, loginHome: home,
+        func issue(_ minutes: Double) -> HarnessSetupError? {
+            RestrictedHarnessStorage.launchIssue(provider: .claudeCode, workspace: first, loginHome: home,
                                                   now: failure.addingTimeInterval(minutes * 60)) { _, _ in login }
         }
         try RestrictedHarnessStorage.prepare(provider: .claudeCode, workspace: first, loginHome: home, now: failure) { _, _ in login }
         try RestrictedHarnessStorage.loginFailed(provider: .claudeCode, workspace: first, now: failure)
-        XCTAssertTrue(refused(1.9))
-        XCTAssertFalse(refused(2))
+        XCTAssertTrue(RestrictedHarnessStorage.isRefusal(try XCTUnwrap(issue(1.9)).localizedDescription))
+        XCTAssertTrue(RestrictedHarnessStorage.isMissingLogin(try XCTUnwrap(issue(2)).localizedDescription))
     }
 
     /// The host checks a bot on a profile against the profile's own login item, never the person's.
@@ -518,7 +539,7 @@ final class RestrictedHarnessStorageTests: XCTestCase {
         XCTAssertTrue(String(decoding: copy, as: UTF8.self).contains("work"))
         try RestrictedHarnessStorage.loginFailed(provider: .claudeCode, workspace: first)
         func refused() -> Bool {
-            RestrictedHarnessStorage.refusedAgain(provider: .claudeCode, workspace: first, loginHome: loginHome, secret: secret)
+            RestrictedHarnessStorage.launchIssue(provider: .claudeCode, workspace: first, loginHome: loginHome, secret: secret) != nil
         }
         XCTAssertTrue(refused())
         person = Data(#"{"claudeAiOauth":{"accessToken":"person-again","refreshToken":"two"}}"#.utf8)
@@ -664,7 +685,7 @@ final class RestrictedHarnessStorageTests: XCTestCase {
         let root = home.deletingLastPathComponent()
         let item = root.appendingPathComponent("fixture-item")
         let executable = root.appendingPathComponent("claude")
-        let original = #"{"claudeAiOauth":{"accessToken":"original","refreshToken":"one","expiresAt":1}}"#
+        let original = #"{"claudeAiOauth":{"accessToken":"original","refreshToken":"one","expiresAt":1120000}}"#
         let newSignIn = #"{"claudeAiOauth":{"accessToken":"signed-in","refreshToken":"two","expiresAt":4102444800000}}"#
         let lateRenewal = #"{"claudeAiOauth":{"accessToken":"late","refreshToken":"three","expiresAt":4102444800000}}"#
         try Data(original.utf8).write(to: item)
@@ -680,7 +701,8 @@ final class RestrictedHarnessStorageTests: XCTestCase {
         var writes = 0
         let write: (String, String, Data) throws -> Void = { _, _, data in writes += 1; try data.write(to: item) }
         let bots = try [first, second].map { workspace in
-            try RestrictedHarnessStorage.prepare(provider: .claudeCode, workspace: workspace, loginHome: home, secret: read)
+            try RestrictedHarnessStorage.prepare(provider: .claudeCode, workspace: workspace, loginHome: home,
+                                                  now: Date(timeIntervalSince1970: 1_000), secret: read)
             return SharedLogins.Bot(provider: .claudeCode, workspace: workspace, loginHome: home, secret: read,
                                     writeSecret: write, restricted: true, executable: executable, environment: [:])
         }

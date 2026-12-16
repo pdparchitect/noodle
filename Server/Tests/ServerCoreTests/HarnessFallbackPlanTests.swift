@@ -182,6 +182,11 @@ import XCTest
         let program = root.appendingPathComponent("claude")
         let script = #"""
         #!/bin/sh
+        # A locally signed-in account can still be refused when it attempts a turn.
+        if [ "$1" = auth ] && [ "$2" = status ]; then
+          echo '{"loggedIn":true}'
+          exit 0
+        fi
         while IFS= read -r line; do
           case "$line" in
             *'"user"'*)

@@ -33,6 +33,30 @@ import XCTest
         return (controller, try controller.create(provider: .claudeCode, named: "Work"))
     }
 
+    func testFallbackAsksAboutTheNamedProfileBeforeStoppingTheOriginalRuntime() async throws {
+        let f = try RuntimeCoordinatorFixture(), reply = ProfileAccountReply()
+        defer { f.cleanUp() }
+        let profiles = HarnessProfilesController(store: f.repository.harnessProfiles, signOut: { _ in }) { _ in reply }
+        let spare = try profiles.create(provider: .claudeCode, named: "Spare")
+        let setup = HarnessSetupController(providers: [:], defaults: f.defaults)
+        let agent = try f.agent(harness: .claudeCode)
+        f.runtime.connectSignIns(setup: setup, profiles: profiles, repository: f.repository) { [agent] }
+        f.runtime.harnesses.setUsageRetries(.init(provider: .claudeCode, profile: spare.id), on: true)
+        let original = try f.start(agent)
+        var notices: [String] = []
+        f.runtime.onHarnessSwitch = { notices.append($1) }
+        original.transition(.failed, failure: .usageLimit)
+        await fulfillment(of: [reply.answer.entered], timeout: 3)
+        f.runtime.reconcile(agents: [agent], repository: f.repository)
+        XCTAssertEqual(original.stops, 0)
+        XCTAssertTrue(notices.isEmpty)
+        reply.answer.resolve(.success(.unauthenticated))
+        try await f.clock.waitUntil { f.runtime.snapshot(for: agent.id).failure == .usageLimit }
+        XCTAssertEqual(profiles.authentication[spare.id], .unauthenticated)
+        XCTAssertEqual(f.factory.processes.count, 1)
+        XCTAssertTrue(notices.isEmpty)
+    }
+
     func testStatusStartedBeforeSignOutCannotRestoreLoginOrTellBotToRetry() async throws {
         let old = ProfileAccountReply(), fresh = ProfileAccountReply()
         let (controller, profile) = try fixture([old, fresh])

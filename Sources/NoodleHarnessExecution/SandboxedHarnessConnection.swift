@@ -107,8 +107,8 @@ import NoodleRuntime
         var command = command
         do {
             // A login the harness refused is not tried again until someone signs in, or a while has passed.
-            if RestrictedHarnessStorage.refusedAgain(provider: provider, workspace: workspace, loginHome: loginHome, secret: { _, _ in nil }) {
-                throw RestrictedHarnessStorage.refused(provider)
+            if let issue = RestrictedHarnessStorage.launchIssue(provider: provider, workspace: workspace, loginHome: loginHome, secret: { _, _ in nil }) {
+                throw issue
             }
             try prepareLogin(provider, login, workspace)
             command.environment.merge(try isolation.environment(provider: provider, workspace: workspace)) { _, isolation in isolation }

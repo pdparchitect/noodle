@@ -29,6 +29,7 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- Bots skip fallback profiles that cannot confirm sign-in and announce a switch only once the new harness is ready. If no fallback is available, they wait for usage to reset.
 - Google tools can renew access during a long read and resume at the page where the token expired.
 - After you approve a call or close its popover, pressing Return no longer reaches that popover. It could stop a message being sent and say “This approval was already decided.”, or approve a call you had closed without deciding.
 - When a Noodle Hub refuses this Mac's connection, Noodle now waits longer between tries instead of retrying every second.

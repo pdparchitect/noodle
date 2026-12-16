@@ -138,6 +138,8 @@ public enum RestrictedHarnessStorage {
         if let preparedClaude {
             let file = try? destination.read(".credentials.json", limit: 1_048_576)
             HarnessLoginLog.preparedClaude(bot: shared.bot, profile: profileID, expected: preparedClaude, file: file, now: now)
+            guard let file, file == preparedClaude else { throw missing(provider) }
+            if let issue = claudeExpiryIssue(file, now: now) { throw issue }
         }
     }
 
@@ -248,22 +250,28 @@ public enum RestrictedHarnessStorage {
         return true
     }
 
-    /// Whether the next start would hand the bot the login it was refused with, while
-    /// that refusal holds; asked before the start so the bot never shows as ready on it.
-    /// Only Claude Code notes refused logins.
-    public static func refusedAgain(provider: HarnessProvider, workspace: URL, loginHome: URL, now: Date = Date(),
-                                    secret: (String, String) throws -> Data? = readSecret) -> Bool {
-        guard provider == .claudeCode, let accountPath = accountPath(provider),
-              let runtime = try? WorkspaceMailbox(workspace: AgentStorageLayout(workspace: workspace).package, path: "runtime"),
-              let note = RefusedLogin(runtime, provider, ".credentials.json"), now < note.until,
+    /// Check the login the child would receive after the host attempted renewal, before reporting a successful start.
+    public static func launchIssue(provider: HarnessProvider, workspace: URL, loginHome: URL, now: Date = Date(),
+                                   secret: (String, String) throws -> Data? = readSecret) -> HarnessSetupError? {
+        guard provider == .claudeCode, let accountPath = accountPath(provider) else { return nil }
+        guard let runtime = try? WorkspaceMailbox(workspace: AgentStorageLayout(workspace: workspace).package, path: "runtime"),
               let shared = try? SharedLogin(provider: provider, workspace: workspace, loginHome: loginHome, accountPath: accountPath)
-        else { return false }
+        else { return missing(provider) }
         let source = try? WorkspaceMailbox(workspace: loginHome, path: accountPath)
         let file = source.flatMap { $0.contains(".credentials.json") ? try? $0.read(".credentials.json", limit: 1_048_576) : nil }
         guard let data = (try? secret("Claude Code-credentials", NSUserName())) ?? file,
-              let login = try? claudeLogin(data) else { return false }
+              let login = try? claudeLogin(data) else { return missing(provider) }
         let destination = try? WorkspaceMailbox(workspace: workspace, path: ".noodle/home/" + accountPath)
-        return shared.tag(shared.nextItem(".credentials.json", from: login, destination: destination, runtime: runtime)) == note.login
+        let next = shared.nextItem(".credentials.json", from: login, destination: destination, runtime: runtime)
+        if let note = RefusedLogin(runtime, provider, ".credentials.json"), now < note.until, shared.tag(next) == note.login {
+            return refused(provider)
+        }
+        return claudeExpiryIssue(next, now: now)
+    }
+
+    private static func claudeExpiryIssue(_ login: Data, now: Date) -> HarnessSetupError? {
+        guard ClaudeLoginRefresh.isExpired(login, now: now) else { return nil }
+        return missingLogin("The Claude Code login has expired. Sign in again to continue.")
     }
 
     /// When a start on the login the harness refused is allowed again, past once that
@@ -821,6 +829,11 @@ public enum HarnessLoginLog {
 /// login it keeps, and the bots take the renewal.
 public enum ClaudeLoginRefresh {
     public static let margin: TimeInterval = 30 * 60
+
+    public static func isExpired(_ login: Data, now: Date = Date()) -> Bool {
+        guard let remaining = expiresIn(login, now: now) else { return false }
+        return remaining <= 0
+    }
 
     /// Seconds until `login`'s access token expires.
     public static func expiresIn(_ login: Data, now: Date = Date()) -> Int? {

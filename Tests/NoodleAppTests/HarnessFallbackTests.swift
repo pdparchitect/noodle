@@ -21,6 +21,127 @@ import XCTest
         return agent
     }
 
+    func testSignedOutFallbackWaitsForTheOriginalUsageReset() async throws {
+        let f = try fixture(fallbacks: []), agent = try f.agent(harness: .claudeCode)
+        let spare = try f.repository.harnessProfiles.create(provider: .claudeCode, named: "Spare")
+        f.runtime.harnesses.setUsageRetries(.init(provider: .claudeCode, profile: spare.id), on: true)
+        var lines: [String] = [], paused: [UUID] = [], checks = 0
+        f.runtime.onHarnessSwitch = { lines.append($1) }
+        f.runtime.onPaused = { paused.append($0) }
+        f.runtime.checkSignIn = { _ in checks += 1; return false }
+        let original = try f.start(agent)
+        original.hasInterruptedWork = true
+        let reset = f.clock.date + 180
+        original.transition(.failed, failure: .usageLimit, usageResetsAt: reset)
+        try await f.clock.waitUntil { !paused.isEmpty || f.factory.processes.count > 1 }
+        XCTAssertEqual(checks, 1)
+        XCTAssertEqual(paused, [agent.id])
+        XCTAssertTrue(lines.isEmpty)
+        XCTAssertNil(f.runtime.runningHarness(for: agent.id))
+        XCTAssertEqual(f.runtime.snapshot(for: agent.id).failure, .usageLimit)
+        XCTAssertEqual(f.factory.processes.count, 1)
+        f.clock.date = reset + 1
+        f.runtime.reconcile(agents: [agent], repository: f.repository)
+        XCTAssertEqual(f.factory.processes.count, 2)
+        XCTAssertNil(f.factory.processes.last?.launch.profileOverride)
+        XCTAssertTrue(f.factory.processes.last?.launch.recoverInterruptedWork == true)
+    }
+
+    func testFallbackIsAnnouncedOnlyWhenTheNewRuntimeIsReady() throws {
+        let f = try fixture(), agent = try codexBot(f)
+        let original = try f.start(agent)
+        original.automaticallyStops = false
+        var lines: [String] = []
+        f.runtime.onHarnessSwitch = { lines.append($1) }
+        original.transition(.failed, failure: .usageLimit)
+        XCTAssertTrue(lines.isEmpty)
+        XCTAssertNil(f.runtime.activity.log(for: agent.id).fallbackLogin)
+        original.finishStop(true)
+        XCTAssertEqual(lines, ["Codex is out of usage, continuing on Claude Code"])
+        XCTAssertEqual(f.runtime.activity.log(for: agent.id).fallbackLogin, "Claude Code")
+    }
+
+    func testRefusedFallbackStartDoesNotAnnounceASwitch() throws {
+        let f = try fixture(), agent = try codexBot(f)
+        let original = try f.start(agent)
+        original.hasInterruptedWork = true
+        var lines: [String] = []
+        f.runtime.onHarnessSwitch = { lines.append($1) }
+        f.factory.startRefusedUntil = f.clock.date + 300
+        let reset = f.clock.date + 180
+        original.transition(.failed, failure: .usageLimit, usageResetsAt: reset)
+        XCTAssertTrue(lines.isEmpty)
+        XCTAssertNil(f.runtime.activity.log(for: agent.id).fallbackLogin)
+        XCTAssertNil(f.runtime.runningHarness(for: agent.id))
+        XCTAssertEqual(f.runtime.snapshot(for: agent.id).failure, .usageLimit)
+        f.factory.startRefusedUntil = nil
+        f.runtime.refresh(agents: [agent], repository: f.repository)
+        XCTAssertEqual(f.factory.processes.count, 2)
+        XCTAssertEqual(f.runtime.snapshot(for: agent.id).failure, .usageLimit)
+        f.clock.date = reset + 1
+        f.runtime.reconcile(agents: [agent], repository: f.repository)
+        XCTAssertEqual(f.factory.processes.last?.launch.provider, .codex)
+        XCTAssertEqual(f.factory.processes.last?.launch.recoverInterruptedWork, true)
+        XCTAssertEqual(f.runtime.snapshot(for: agent.id).phase, .ready)
+        XCTAssertTrue(lines.isEmpty)
+    }
+
+    func testChecksEachFallbackLoginAndSkipsAnUnknownOrSignedOutProfile() async throws {
+        let f = try fixture(fallbacks: []), agent = try f.agent(harness: .claudeCode)
+        let targets = try ["Signed out", "Unknown", "Ready"].map { name in
+            let profile = try f.repository.harnessProfiles.create(provider: .claudeCode, named: name)
+            return HarnessFallbackTarget(provider: .claudeCode, profile: profile.id)
+        }
+        f.runtime.harnesses.setFallbackTargets(targets)
+        var checks: [HarnessFallbackTarget] = [], lines: [String] = []
+        f.runtime.onHarnessSwitch = { lines.append($1) }
+        f.runtime.checkSignIn = { target in
+            checks.append(target)
+            if target == targets[1] { return nil }
+            return target == targets[2]
+        }
+        try f.start(agent).transition(.failed, failure: .usageLimit)
+        try await f.clock.waitUntil { f.factory.processes.count == 2 }
+        XCTAssertEqual(checks, targets)
+        XCTAssertEqual(f.factory.processes.last?.launch.profileOverride, targets[2].profile)
+        XCTAssertEqual(lines, ["Claude Code is out of usage, continuing on Claude Code · Ready"])
+    }
+
+    func testPlanChangeDuringSignInCheckCannotStartRemovedFallback() async throws {
+        let f = try fixture(), agent = try codexBot(f)
+        var paused: [UUID] = []
+        f.runtime.onPaused = { paused.append($0) }
+        f.runtime.checkSignIn = { [weak runtime = f.runtime] target in
+            XCTAssertEqual(target, HarnessFallbackTarget(provider: .claudeCode))
+            runtime?.harnesses.setFallback(on: false)
+            return true
+        }
+        try f.start(agent).transition(.failed, failure: .usageLimit)
+        try await f.clock.waitUntil { !paused.isEmpty }
+        XCTAssertEqual(f.factory.processes.count, 1)
+        XCTAssertNil(f.runtime.runningHarness(for: agent.id))
+    }
+
+    func testSignedOutProfileIsSkippedAtIdleUntilSignInOrTheNextCheck() async throws {
+        let f = try fixture(fallbacks: [.codex]), agent = try f.agent(harness: .claudeCode)
+        let profile = try f.repository.harnessProfiles.create(provider: .claudeCode, named: "Spare")
+        let spare = HarnessFallbackTarget(provider: .claudeCode, profile: profile.id)
+        f.runtime.harnesses.setUsageRetries(spare, on: true)
+        var signedIn = false
+        f.runtime.checkSignIn = { $0 != spare || signedIn }
+        try f.start(agent).transition(.failed, failure: .usageLimit, usageResetsAt: f.clock.date + 3600)
+        try await f.clock.waitUntil { f.factory.processes.count == 2 }
+        let fallback = try XCTUnwrap(f.runtime.harnessFallbacks[agent.id])
+        XCTAssertEqual(fallback.current, .codex)
+        XCTAssertGreaterThan(fallback.refusedUntil[spare] ?? .distantPast, f.clock.date)
+        signedIn = true
+        f.runtime.retryAfterSignIn(provider: .claudeCode, profile: profile.id, agents: [agent], repository: f.repository)
+        f.factory.processes.last?.canReceiveHeartbeat = true
+        f.runtime.reconcile(agents: [agent], repository: f.repository)
+        try await f.clock.waitUntil { f.factory.processes.count == 3 }
+        XCTAssertEqual(f.factory.processes.last?.launch.profileOverride, profile.id)
+    }
+
     func testAnExhaustedNamedProfileContinuesOnTheSameHarnessDefaultLogin() throws {
         let f = try fixture(fallbacks: [.codex])
         let agent = try codexBot(f)
@@ -449,12 +570,14 @@ import XCTest
         XCTAssertFalse(exists(restricted.appendingPathExtension("unfinished")))
     }
 
-    func testTheSwitchPostsASystemLineInTheBotsConversation() throws {
+    func testTheSwitchPostsASystemLineInTheBotsConversation() async throws {
         let f = try StoreFixture()
         addTeardownBlock { @MainActor in f.cleanUp() }
         f.store.runtime.harnesses.setFallbacks([.codex, .claudeCode])
         f.store.runtime.harnesses.setFallback(on: true)
+        f.store.runtime.checkSignIn = { $0 == HarnessFallbackTarget(provider: .claudeCode) }
         try f.runtime.start(f.a).transition(.failed, failure: .usageLimit)
+        try await f.runtime.clock.waitUntil { !f.store.messages(for: f.directA).isEmpty }
 
         let line = try XCTUnwrap(f.store.messages(for: f.directA).last)
         XCTAssertEqual(line.author, .system)

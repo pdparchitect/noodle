@@ -19,13 +19,13 @@ import XCTest
         let login = try logins.login(.codex, profile: nil)
         try Data(#"{"tokens":{"access_token":"default"}}"#.utf8).write(to: logins.profiles.accountHome(login).appendingPathComponent("auth.json"))
         let check = try XCTUnwrap(hub.runtime.checkSignIn)
-        let defaultStatus = await check(bot)
+        let defaultStatus = try await check(XCTUnwrap(hub.runtime.runningLogin(for: bot, repository: hub.repository)))
         XCTAssertNil(defaultStatus, "The default account has a file, but its harness could not verify it")
 
         let work = try logins.login(.codex, profile: "Work")
         try repository.updateAgentHarnessProfile(bot, profile: work.id)
         try repository.harnessProfiles.delete(work)
-        let missingStatus = await check(bot)
+        let missingStatus = try await check(XCTUnwrap(hub.runtime.runningLogin(for: bot, repository: hub.repository)))
         XCTAssertEqual(missingStatus, false)
     }
 
@@ -38,12 +38,12 @@ import XCTest
         let bot = try repository.createAgent(named: "Alfred", harnessIdentifier: HarnessProvider.codex.rawValue).agent
         let check = try XCTUnwrap(hub.runtime.checkSignIn, "The runtime can ask")
 
-        let before = await check(bot)
+        let before = try await check(XCTUnwrap(hub.runtime.runningLogin(for: bot, repository: hub.repository)))
         XCTAssertEqual(before, false)
         let logins = ServerLogins(configuration: configuration, profiles: repository.harnessProfiles)
         let home = logins.profiles.accountHome(try logins.login(.codex, profile: nil))
         try Data("{}".utf8).write(to: home.appendingPathComponent("auth.json"))
-        let after = await check(bot)
+        let after = try await check(XCTUnwrap(hub.runtime.runningLogin(for: bot, repository: hub.repository)))
         XCTAssertNil(after, "An unreadable account response cannot confirm a sign-in")
     }
 }
