@@ -34,8 +34,9 @@ extension Kandji {
         - What a Mac has not reported counts as not reported, never as on, and everything is as of its last check-in.
         - An XProtect version shows that it is there and how current it is, not that it is on: Kandji does not say whether \
         it is, nor when its definitions were last updated. The fleet's newest may be behind Apple's latest: check that.
-        - fleet-records can lack a permission the rest has: say what to tick, and never report a category it could not read as \
-        empty. It gives no recovery keys, PINs or passwords.
+        - Before a full fleet-records sweep, run check-access on Kandji Audit. An existing token may lack newer categories. \
+        Ask for missing categories only on the Kandji Audit token. Never ask to add them to Detection. Report any category \
+        you could not read as unknown. This tool gives no recovery keys, PINs or passwords.
         - A device Kandji does not list is unmanaged as far as it knows: compare the count with the asset inventory.
         - As a rule devices reads at most 3,000 devices; compliance at most 20 Blueprints, 50 Library Items and 1,200 \
         devices for each; the rest 30,000 records. A result cut short says so: give everything or narrow it, and do not \
@@ -61,7 +62,7 @@ extension Kandji {
         static let jobs: Set<ToolJob> = [.audit]
         static let summary = Kandji.checkSummary
         static let input = JSONSchema.object([:])
-        func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult { try await Kandji.checkAccess(auditPermissions, on: service) }
+        func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult { try await Kandji.checkAccess(auditPermissions, tool: Kandji.audit.name, on: service) }
     }
 
     /// The protections macOS comes with, as each Mac last reported them.

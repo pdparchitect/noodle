@@ -60,7 +60,8 @@ whichever section of the list they appear:
 Iru lists the permissions for what is on the Macs twice, from **Launch Agents
 and Daemons** to **Device information** in this table: under **Prism**, and
 under **v2 APIs (Preview) › Prism Categories**. Tick either; Pion uses
-whichever the token has.
+whichever the token has. The **FileVault** category reports encryption and
+key escrow status. Leave access to the recovery keys themselves off.
 
 Leave every other permission clear: above all erasing a device, device secrets
 such as FileVault recovery keys and unlock PINs, and anything that creates,
@@ -100,6 +101,19 @@ untick every permission instead.
 Repeat for each tool you want, each with a new token, then ask an agent to run
 **check-access** on each.
 
+### If you already use Kandji with Pion
+
+Before a full fleet audit, ask an agent to run **check-access** on **Kandji
+Audit**. If it reports missing categories, open the existing Audit token in
+**Access › API tokens**, choose **Edit**, tick the categories you want it to
+read and choose **Save**. Run **check-access** again on Audit. You can keep
+the token already saved in Pion.
+
+Check **Kandji Detection** separately. Its five Prism categories are **Launch
+Agents and Daemons**, **Applications**, **System Extensions**, **Transparency
+database** and **Local users**. Audit also uses those five. A refusal on one
+token tells you nothing about the other token's permissions.
+
 ## What agents can do
 
 With **Kandji Detection** and **Kandji Audit**:
@@ -124,7 +138,8 @@ With **Kandji Detection** and **Kandji Audit**:
   Kandji Audit it covers screen saver and hot corners, FileVault, certificates,
   installed profiles, activation lock, hardware, and each local account's
   password date, besides everything the other reads summarize. With Kandji
-  Detection it covers what that token may read.
+  Detection it covers only the five Prism categories listed above, even if
+  the token has wider access.
 - `app-permissions` lists which apps and programs may read every file, record
   the screen, control the Mac, watch the keyboard, or use the camera or
   microphone, and whether a person or your MDM allowed it.
@@ -233,7 +248,8 @@ counts with your asset register.
 
 ## When something does not work
 
-Ask an agent to run **check-access**. It tries each permission once, on the
+Ask an agent to run **check-access** on the tool that failed. It names the
+token to review and tries each permission once, on the
 first device, Blueprint and Library Item it finds, and says whether each
 works and, if not, what to change. Kandji Containment's commands are tried on a
 device that does not exist, so nothing is sent to yours.
@@ -242,10 +258,10 @@ device that does not exist, so nothing is sent to yours.
   who made it was deleted. Make a new one and enter it again. Kandji may
   answer this way for a single missing permission too: when only some reads
   fail, tick the permission named for them.
-- **"tick … for it"**: the token lacks that permission. Open it under
+- **"tick … on the … token"**: the token lacks that permission. Open it under
   **Access › API tokens**, choose **Edit** and tick it. The token's
   **Activity** shows what each save turned on.
-- **"the tenant does not have Iru's …"**: threats and behavioral detections need
+- **"Only with Iru …"**: threats and behavioral detections need
   Iru's Endpoint Detection and Response, and vulnerabilities its Vulnerability
   Management, each bought separately. Without them, leave those permissions
   out; everything else works.

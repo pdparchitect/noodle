@@ -101,6 +101,55 @@ final class KandjiTests: XCTestCase {
         XCTAssertFalse(try permissions("Kandji Containment").contains("Transparency"))
     }
 
+    func testFleetRecordsMatchesEachToolsSetupAndAccessCheck() async throws {
+        for (adapter, tool, permissions) in [(try detection, Kandji.preset, Kandji.detectionPermissions), (try audit, Kandji.audit, Kandji.auditPermissions)] {
+            let data = try await adapter.tools(for: kandji)
+            let tools = try XCTUnwrap((JSONSerialization.jsonObject(with: data) as? [String: Any])?["tools"] as? [[String: Any]])
+            let records = try XCTUnwrap(tools.first { $0["name"] as? String == "fleet-records" })
+            let schema = try XCTUnwrap(records["inputSchema"] as? [String: Any])
+            let properties = try XCTUnwrap(schema["properties"] as? [String: [String: Any]])
+            let offered = try XCTUnwrap(properties["category"]?["enum"] as? [String])
+            let expected = permissions.compactMap(\.category)
+            XCTAssertEqual(offered, expected.map { $0.replacingOccurrences(of: "_", with: "-") }.sorted(), tool.name)
+            let service = FakeService()
+            try answer(service, "/devices", [[String: Any]]())
+            for category in expected {
+                refuse(service, category)
+                service.answers["/api/v2/prism/" + category.replacingOccurrences(of: "_", with: "-")] = (403, "{}")
+            }
+            let access = try await callTool(adapter, "check-access", "{}", on: service, in: kandji)
+            XCTAssertTrue(access.text.contains(tool.name + " token"), tool.name)
+            let setup = tool.setup.joined(separator: "\n")
+            XCTAssertTrue(setup.contains("**Edit**"), tool.name)
+            XCTAssertTrue(setup.contains("Vulnerability Management"), tool.name)
+            XCTAssertEqual(setup.contains("Endpoint Detection and Response"), tool.name == "Kandji Detection")
+            for permission in Kandji.Permission.allCases where permission.category != nil {
+                let included = permissions.contains(permission)
+                XCTAssertEqual(setup.contains("**\(permission.rawValue)**"), included, permission.rawValue)
+                XCTAssertEqual(access.text.contains("✗ \(permission.rawValue):"), included, permission.rawValue)
+            }
+        }
+    }
+
+    func testDetectionRedirectsAuditCategoriesBeforeReadingTheFleet() async throws {
+        let service = FakeService()
+        for category in ["certificates", "installed-profiles", "kernel-extensions", "activation-lock", "desktop-and-screensaver", "filevault"] {
+            let result = try await callTool(detection, "fleet-records", #"{"category":"\#(category)"}"#, on: service, in: kandji)
+            XCTAssertTrue(result.isError)
+            XCTAssertTrue(result.text.contains("Kandji Audit"), result.text)
+            XCTAssertFalse(result.text.contains("tick"), result.text)
+        }
+        XCTAssertTrue(service.requests.isEmpty)
+        for (adapter, name) in [(try detection, "Kandji Detection"), (try audit, "Kandji Audit")] {
+            refuse(service, "launch_agents_and_daemons")
+            service.answers["/api/v2/prism/launch-agents-and-daemons"] = (403, "{}")
+            let result = try await callTool(adapter, "fleet-records", #"{"category":"launch-agents-and-daemons","serialNumber":"C02XK1ABJG5H"}"#, on: service, in: kandji)
+            XCTAssertTrue(result.isError)
+            XCTAssertTrue(result.text.contains(name + " token"), result.text)
+            XCTAssertTrue(result.text.contains("Launch Agents and Daemons"), result.text)
+        }
+    }
+
     func testDevicesCountsEveryDevicePageByPageWithFileVaultAndListsThoseNeedingAttentionFirst() async throws {
         let service = FakeService()
         let healthy = (1...300).map { device("mac-\($0)", name: "MAC-\($0)", serial: "C02HEALTHY\($0)") }
@@ -348,7 +397,7 @@ final class KandjiTests: XCTestCase {
         try answer(service, "/vulnerability-management/vulnerabilities/CVE-2026-1111/devices", ["total": 0, "page": 1, "size": 1, "results": [[String: Any]]()])
         let access = try await callTool(audit, "check-access", "{}", on: service, in: kandji)
         XCTAssertFalse(access.isError, access.text)
-        for line in ["· Kandji at kestrel.api.kandji.io.", "✓ Devices (Device list): devices can be listed", "✓ Device details (Device details): read for one device",
+        for line in ["· Kandji Audit token at kestrel.api.kandji.io.", "✓ Devices (Device list): devices can be listed", "✓ Device details (Device details): read for one device",
                      "✓ Device Library Items (Device Library Items): read for one device", "✓ Device Parameters (Device Parameters): read for one device",
                      "✓ Blueprints (List Blueprints): 2 Blueprints", "✓ A Blueprint's Library Items (List Library Items): 2 Library Items on one Blueprint",
                      "✓ Library Item status (Get Library Item Statuses): statuses on 3 devices for one item", "✓ Audit log (List audit events): events can be read",
@@ -370,9 +419,22 @@ final class KandjiTests: XCTestCase {
         service.answers["/api/v1/threat-details"] = (403, #"{"detail":"You do not have permission to perform this action."}"#)
         let access = try await callTool(detection, "check-access", "{}", on: service, in: kandji)
         XCTAssertTrue(access.text.contains("✓ Launch Agents and Daemons: can be read"), access.text)
-        XCTAssertTrue(access.text.contains("✗ Get Threat Details: the token may not read this: tick Get Threat Details for it under Account Menu › Access › API tokens. If it is ticked, the tenant does not have Iru's Endpoint Detection and Response"), access.text)
+        XCTAssertTrue(access.text.contains("✗ Get Threat Details: Only with Iru Endpoint Detection and Response"), access.text)
+        XCTAssertTrue(access.text.contains("tick Get Threat Details on the Kandji Detection token"), access.text)
+        XCTAssertFalse(access.text.contains("the tenant does not have"), access.text)
         XCTAssertFalse(access.text.contains("Blueprint"), "Detection reads no Blueprints")
         checkRequests(service)
+    }
+
+    func testVulnerabilityPermissionsAreOptionalForEachTool() async throws {
+        for (adapter, name) in [(try detection, "Kandji Detection"), (try audit, "Kandji Audit")] {
+            let service = FakeService()
+            try answer(service, "/devices", [[String: Any]]())
+            service.answers["/api/v1/vulnerability-management/vulnerabilities"] = (403, "{}")
+            let access = try await callTool(adapter, "check-access", "{}", on: service, in: kandji)
+            XCTAssertTrue(access.text.contains("✗ List Vulnerabilities: Only with Iru Vulnerability Management"), name)
+            XCTAssertTrue(access.text.contains("tick List Vulnerabilities on the \(name) token"), name)
+        }
     }
 
     func testCheckAccessSaysWhatToChangeForARefusedTokenOrAMissingPermission() async throws {
@@ -701,7 +763,7 @@ final class KandjiTests: XCTestCase {
         service.answers["/api/v2/prism/system-extensions"] = (503, "{}")
         let access = try await callTool(detection, "check-access", "{}", on: service, in: kandji)
         XCTAssertTrue(access.text.contains("✓ Launch Agents and Daemons: can be read"), access.text)
-        XCTAssertTrue(access.text.contains("✗ Applications: the token may not read this: tick Applications for it under Account Menu › Access › API tokens, either under Prism or under v2 APIs (Preview) › Prism Categories."), access.text)
+        XCTAssertTrue(access.text.contains("✗ Applications: Open the Kandji Detection token under Account Menu › Access › API tokens. Choose Edit and tick Applications either under Prism or under v2 APIs (Preview) › Prism Categories."), access.text)
         XCTAssertFalse(access.text.contains("did not accept the token"), access.text)
         XCTAssertTrue(access.text.contains("✗ System Extensions: The service could not answer (HTTP 503)"), "v2 failing for now is no missing permission: \(access.text)")
         for name in ["Kandji Detection", "Kandji Audit"] {
@@ -892,7 +954,7 @@ final class KandjiTests: XCTestCase {
             refuse(service, "filevault", status); service.answers["/api/v2/prism/filevault"] = (status, "{}")
             let refused = try await callTool(audit, "fleet-records", #"{"category":"filevault"}"#, on: service, in: kandji)
             XCTAssertTrue(refused.isError)
-            XCTAssertTrue(refused.text.contains("tick FileVault for it under Account Menu › Access › API tokens, either under Prism or under v2 APIs (Preview) › Prism Categories"), refused.text)
+            XCTAssertTrue(refused.text.contains("Open the Kandji Audit token under Account Menu › Access › API tokens. Choose Edit and tick FileVault either under Prism or under v2 APIs (Preview) › Prism Categories"), refused.text)
         }
         let unknown = try await callTool(audit, "fleet-records", #"{"category":"secrets"}"#, on: service, in: kandji)
         XCTAssertTrue(unknown.isError)

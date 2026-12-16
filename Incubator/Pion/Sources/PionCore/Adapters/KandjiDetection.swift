@@ -285,24 +285,46 @@ extension Kandji {
 
     // MARK: Whole categories
 
+    struct DetectionFleetRecords: ServiceOperation {
+        static let name = FleetRecords.name
+        static let capped = true
+        static let jobs: Set<ToolJob> = [.detection]
+        static let summary = "Every field for each device's startup items, apps, system extensions, app permissions or local users. Use Kandji Audit for other categories."
+        static let categories = FleetRecords.categories(for: detectionPermissions)
+        static let input = FleetRecords.schema(categories)
+
+        func run(_ input: FleetRecords.Input, on service: ServiceClient) async throws -> ServiceResult {
+            if Self.categories[input.category] == nil, FleetRecords.categories[input.category] != nil {
+                throw ServiceError.input("Use Kandji Audit for this category. Leave the Kandji Detection token unchanged.")
+            }
+            return try await FleetRecords.read(input, categories: Self.categories, tool: Kandji.preset.name, on: service)
+        }
+    }
+
     /// A category as Kandji has it. The other reads group and judge, so leave things out; this one does neither.
     struct FleetRecords: ServiceOperation {
         struct Input: Decodable, Sendable { let category: String, serialNumber: String?, platform: String?, limit: Int? }
         static let name = "fleet-records"
         static let capped = true
-        static let jobs: Set<ToolJob> = [.detection, .audit]
+        static let jobs: Set<ToolJob> = [.audit]
         static let summary = "Everything Kandji holds in one category, device by device, every field as Kandji gives it, and which devices gave nothing: screen saver and hot corners, FileVault and key escrow, certificates, installed profiles, activation lock, hardware and OS, local accounts with password dates, FileVault and secure token, Gatekeeper and XProtect versions, the firewall's options, apps with bundle IDs, startup items with whether they are loaded, and more."
         /// The permission that reads each category, by the name asked for.
-        static let categories = Dictionary(uniqueKeysWithValues: Permission.allCases.compactMap { permission in
-            permission.category.map { ($0.replacingOccurrences(of: "_", with: "-"), permission) }
-        })
+        static func categories(for permissions: [Permission]) -> [String: Permission] {
+            Dictionary(uniqueKeysWithValues: permissions.compactMap { permission in
+                permission.category.map { ($0.replacingOccurrences(of: "_", with: "-"), permission) }
+            })
+        }
+        static let categories = categories(for: auditPermissions)
         static let platforms = ["Mac", "iPhone", "iPad"]
-        static let input = JSONSchema.object([
-            "category": .string("What to read.", oneOf: categories.keys.sorted()),
-            "serialNumber": .string("Only the device with this serial number. Every device when left out."),
-            "platform": .string("Which devices to read. Mac when left out; most categories are only for Macs.", oneOf: platforms),
-            "limit": .integer("How many records to list, at most. 50 when left out.", minimum: 1, maximum: 200),
-        ], required: ["category"])
+        static let input = schema(categories)
+        static func schema(_ categories: [String: Permission]) -> JSONSchema {
+            .object([
+                "category": .string("What to read.", oneOf: categories.keys.sorted()),
+                "serialNumber": .string("Only the device with this serial number. Every device when left out."),
+                "platform": .string("Which devices to read. Mac when left out; most categories are only for Macs.", oneOf: platforms),
+                "limit": .integer("How many records to list, at most. 50 when left out.", minimum: 1, maximum: 200),
+            ], required: ["category"])
+        }
         /// What every record says of its device, which is named once.
         static let ofTheDevice: Set<String> = [
             "device_id", "device__name", "device__family", "device__user_id", "device__user_name", "device__user_email", "device_name", "device_family", "device_user_id",
@@ -312,7 +334,11 @@ extension Kandji {
         static func own(_ fields: [String: CellValue]) -> [String: CellValue] { fields.filter { !ofTheDevice.contains($0.key) } }
 
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
-            let category = try ServiceInput.oneOf(input.category, Self.categories.keys.sorted(), "category"), permission = Self.categories[category]!
+            try await Self.read(input, categories: Self.categories, tool: Kandji.audit.name, on: service)
+        }
+
+        static func read(_ input: Input, categories: [String: Permission], tool: String, on service: ServiceClient) async throws -> ServiceResult {
+            let category = try ServiceInput.oneOf(input.category, categories.keys.sorted(), "category"), permission = categories[category]!
             let platform = try ServiceInput.oneOf(input.platform ?? "Mac", Self.platforms, "platform")
             let limit = try ReadLimit.listed(input.limit, 50, maximum: 200, "List between 1 and 200 records.")
             let filter: [String: Any] = try input.serialNumber.map { ["serial_number": ["in": [try DeviceCommand.serial($0).uppercased()]]] } ?? [:]
@@ -320,7 +346,7 @@ extension Kandji {
             let fleet = input.serialNumber == nil ? try await Kandji.devices(service, ["platform": platform]) : nil
             let read: (records: [Prism<[String: CellValue]>], complete: Bool)
             do { read = try await Kandji.prism(service, permission.category ?? "", filter: filter, family: platform) }
-            catch ServiceError.forbidden, ServiceError.rejected { throw ServiceError.input("Kandji would not give this: " + Kandji.untickedPrism(permission)) }
+            catch ServiceError.forbidden, ServiceError.rejected { throw ServiceError.input(Kandji.untickedPrism(permission, tool: tool)) }
             let gave = Set(read.records.map(\.device.key)), kind = platform == "Mac" ? ("Mac", "Macs") : ("\(platform)", "\(platform)s")
             let without = read.complete ? (fleet?.devices ?? []).filter { !gave.contains($0.device_id ?? "") }.map { "\($0.device_name ?? "?") (\($0.serial_number ?? "no serial number"))" }.sorted() : []
             var text = "\(AccessCheck.count(read.records.count, "record", "records")) of \(permission.rawValue) from \(AccessCheck.count(gave.count, "device", "devices"))."

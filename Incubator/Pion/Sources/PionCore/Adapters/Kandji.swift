@@ -22,9 +22,10 @@ public enum Kandji {
         found and whether it was stopped, and vulnerabilities what is out of date. devices and device give a Mac's owner, \
         versions, protections and last check-in. activity reads the tenant's audit log, such as who read FileVault keys \
         or changed a Blueprint. fleet-records gives every field of a category for each Mac, where the others group and leave \
-        out, such as whether a startup item is loaded and as whom; this tool's token reads launch-agents-and-daemons, apps, \
-        system-extensions, transparency-database and local-users, and Kandji Audit's the rest. Record each finding as evidence, citing the \
-        device's serial number and when Kandji first recorded it. When a tool is refused, run check-access and tell the champion exactly what it says to change.
+        out, such as whether a startup item is loaded and as whom. For categories outside this tool's list, use Kandji Audit. \
+        If it is unavailable, ask for that tool. Never ask to extend Detection to cover Audit. Record each finding as evidence, citing the \
+        device's serial number and when Kandji first recorded it. If a read is refused, run check-access on the tool that failed \
+        and name only that tool's token and the missing permissions.
 
         When woken for alerts, look into all that security-alerts gives since the time in the note as one piece of work, \
         and read it once more before finishing. Malware and malicious behavior wake you within minutes, and again when \
@@ -84,6 +85,14 @@ public enum Kandji {
         case deviceCommands = "Get Device Commands", lock = "Lock Device", shutdown = "Shutdown"
         case enableLostMode = "Enable Lost Mode", disableLostMode = "Disable Lost Mode", remoteDesktop = "Remote Desktop"
 
+        var addOn: String? {
+            switch self {
+            case .threatDetails, .behavioralDetections: Kandji.edr
+            case .vulnerabilities, .affectedDevices: Kandji.vulnerabilityManagement
+            default: nil
+            }
+        }
+
         /// The Prism category it reads, for one that reads one.
         var category: String? {
             switch self {
@@ -128,18 +137,26 @@ public enum Kandji {
     static let eitherPrism = "under Prism or under v2 APIs (Preview) › Prism Categories"
 
     /// What a refusal of a Prism category means.
-    static func untickedPrism(_ permission: Permission) -> String {
-        "the token may not read this: tick \(permission.rawValue) for it under Account Menu › Access › API tokens, either \(eitherPrism)."
+    static func untickedPrism(_ permission: Permission, tool: String) -> String {
+        "Open the \(tool) token under Account Menu › Access › API tokens. Choose Edit and tick \(permission.rawValue) either \(eitherPrism). Save and run check-access on \(tool)."
     }
 
     /// The steps that make a tool's token, `named` after it and holding only `permissions`, which are `only`.
     static func setup(named name: String, permissions: [Permission], only: String) -> [String] {
-        let titles = permissions.map { "**\($0.rawValue)**" }, prism = permissions.filter { $0.category != nil }.map(\.rawValue)
-        let twice = prism.isEmpty ? "" : " Iru lists \(prism.dropLast().joined(separator: ", ")) and \(prism.last ?? "") twice, \(eitherPrism): tick either."
+        func titles(_ items: [Permission]) -> String { items.map { "**\($0.rawValue)**" }.joined(separator: ", ") }
+        let prism = permissions.filter { $0.category != nil }
+        let standard = permissions.filter { $0.category == nil && $0.addOn == nil }
+        var groups = ["For **\(name)**, tick only these permissions (\(only)).\n\(titles(standard))"]
+        if !prism.isEmpty { groups.append("Tick each category once, either \(eitherPrism).\n\(titles(prism))") }
+        for product in [edr, vulnerabilityManagement] {
+            let optional = permissions.filter { $0.addOn == product }
+            if !optional.isEmpty { groups.append("Only with Iru \(product)\n\(titles(optional))") }
+        }
+        groups.append("Leave all other boxes clear, including device erasure and secrets such as FileVault recovery keys. Choose **Save**.")
         return [
             "Kandji is now Iru Endpoint. Sign in to your tenant ([Iru's sign-in page](https://www.iru.com/login/)) as an admin who may open Access. Select the **Account Menu Button** at the bottom of the sidebar, then **Access**, and the **API tokens** tab ([Iru's guide](https://docs.iru.com/en/endpoint/api/iru-api-overview#generate-an-api-token)). Note **Your organization's API URL**, such as `kestrel.api.kandji.io`.",
-            "Choose **Add Token**, name it \(name), leave **Enable MCP** off, and choose **Create**. Copy the token here: Iru shows it only once. Each Kandji tool takes a token of its own. Choose **Next**, then **Configure**.",
-            "Tick only these permissions, \(only), wherever their sections put them: \(titles.dropLast().joined(separator: ", ")) and \(titles.last ?? "").\(twice) Leave every other box clear, above all erasing, secrets such as FileVault keys, and anything that creates, updates or deletes. Save.",
+            "Each tool needs its own token. If you already have one for this tool, open it and choose **Edit**. Otherwise choose **Add Token**, name it \(name), leave **Enable MCP** off and choose **Create**. Copy the token here before choosing **Next**, then **Configure**. Iru shows the token only once.",
+            groups.joined(separator: "\n\n"),
             "For the subdomain, give the part of the API URL before `.api.`: `kestrel` in `kestrel.api.kandji.io`. Choose the API address it ends with. The token belongs to the admin who made it and stops working if that admin is deleted. Then ask an agent to run check-access.",
         ]
     }
@@ -147,7 +164,7 @@ public enum Kandji {
     /// Every operation, each naming the jobs it serves.
     static let operations: [any ServiceOperation] = [
         SecurityAlerts(), Devices(), Device(), StartupItems(), Apps(), SystemExtensions(), AppPermissions(), LocalUsers(), Threats(), BehavioralDetections(), Vulnerabilities(), FleetRecords(),
-        Compliance(), SecuritySettings(), Admins(), Activity(), CheckAccess(), AuditCheckAccess(),
+        DetectionFleetRecords(), Compliance(), SecuritySettings(), Admins(), Activity(), CheckAccess(), AuditCheckAccess(),
         LockDevice(), ShutDownDevice(), EnableLostMode(), DisableLostMode(), DisableRemoteDesktop(), EnableRemoteDesktop(), ActionStatus(), ContainmentCheckAccess(),
     ]
 
@@ -820,7 +837,7 @@ extension Kandji {
         static let jobs: Set<ToolJob> = [.detection]
         static let summary = Kandji.checkSummary
         static let input = JSONSchema.object([:])
-        func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult { try await Kandji.checkAccess(detectionPermissions, on: service) }
+        func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult { try await Kandji.checkAccess(detectionPermissions, tool: Kandji.preset.name, on: service) }
     }
 
     /// A device no tenant has: a command to it is refused for the permission, or finds no device, and changes nothing.
@@ -828,14 +845,17 @@ extension Kandji {
 
     /// Tries each of `permissions` once, on the first device, Blueprint and Library Item the ones before it find, and its
     /// commands on `nobody`. The API does not say which permissions a token holds, so none beyond these can be named.
-    static func checkAccess(_ permissions: [Permission], on service: ServiceClient) async throws -> ServiceResult {
+    static func checkAccess(_ permissions: [Permission], tool: String, on service: ServiceClient) async throws -> ServiceResult {
         var check = AccessCheck(fixes)
         // Only what each probe reads is decoded: a status's own ID, for one, is a number.
         struct Anything: Decodable {}
         struct Results: Decodable { let results: [Anything]? }
-        check.note("Kandji at \(service.base.host ?? "?").")
-        func refused(_ permission: Permission) -> String { "the token may not read this: tick \(permission.rawValue) for it under Account Menu › Access › API tokens." }
-        func addOn(_ permission: Permission, _ product: String) -> String { refused(permission) + " If it is ticked, the tenant does not have Iru's \(product), which is bought separately." }
+        check.note("\(tool) token at \(service.base.host ?? "?").")
+        func refused(_ permission: Permission) -> String {
+            let advice = "tick \(permission.rawValue) on the \(tool) token under Account Menu › Access › API tokens."
+            if let product = permission.addOn { return "Only with Iru \(product), \(advice) Otherwise leave it off." }
+            return "the token may not read this: " + advice
+        }
         var device: String?, mac: String?, blueprint: String?, item: String?, cve: String?
         for permission in permissions {
             let title = permission.rawValue
@@ -891,12 +911,12 @@ extension Kandji {
                     return "admins can be listed"
                 }
             case .threatDetails, .behavioralDetections:
-                await check.probe(title, forbidden: addOn(permission, edr)) {
+                await check.probe(title, forbidden: refused(permission)) {
                     _ = try await service.get([permission == .threatDetails ? "threat-details" : "behavioral-detections"], query: ["limit": "1"], as: Results.self)
                     return "detections can be read"
                 }
             case .vulnerabilities:
-                await check.probe(title, forbidden: addOn(permission, vulnerabilityManagement)) {
+                await check.probe(title, forbidden: refused(permission)) {
                     struct Found: Decodable { struct One: Decodable { let cve_id: String? }; let results: [One]? }
                     cve = try await service.get(["vulnerability-management", "vulnerabilities"], query: ["size": "1"], as: Found.self).results?.first?.cve_id
                     return "vulnerabilities can be read"
@@ -909,7 +929,7 @@ extension Kandji {
                 }
             case .launchAgents, .applications, .systemExtensions, .transparencyDatabase, .localUsers, .startupSettings, .gatekeeper, .firewall, .fileVault, .activationLock,
                  .deviceInformation, .desktop, .certificates, .installedProfiles, .kernelExtensions:
-                await check.probe(title, forbidden: Kandji.untickedPrism(permission)) {
+                await check.probe(title, forbidden: Kandji.untickedPrism(permission, tool: tool)) {
                     let category = permission.category ?? ""
                     do {
                         try await eitherVersion({ _ = try await service.get(["prism", category], query: ["device_families": "Mac", "limit": "1"], as: Anything.self) },

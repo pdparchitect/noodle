@@ -65,7 +65,7 @@ extension Kandji {
         static let jobs: Set<ToolJob> = [.containment]
         static let summary = "Tries the token once for each permission this tool uses and says which to tick. The commands are tried on a device that does not exist, which changes nothing."
         static let input = JSONSchema.object([:])
-        func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult { try await Kandji.checkAccess(containmentPermissions, on: service) }
+        func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult { try await Kandji.checkAccess(containmentPermissions, tool: Kandji.containment.name, on: service) }
     }
 
     // MARK: Sending a command
