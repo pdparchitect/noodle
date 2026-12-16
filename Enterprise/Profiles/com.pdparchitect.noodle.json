@@ -194,6 +194,10 @@
           "ee727f5e-ed97-41fa-aa26-74376d758b1a",
           "cbba5ea0-6d59-42a0-a6c1-346fd59c9a9e",
           "1957c105-2d0b-49c4-a559-a58dcae6fc1d",
+          "53ca3d88-e89b-4e77-8996-26506a836c03",
+          "c3559334-2a72-496e-8821-e3dc02110264",
+          "46de8e99-1594-4ae6-acf0-46b00a903ed6",
+          "f2969f64-d693-4010-bfce-a9bbeb3017ef",
           "bc9a1647-6988-4051-b29c-035ba2bcdd5e",
           "2f2c5e15-ce90-4346-a7d1-a082cad934b6",
           "930f6423-1113-49bf-8207-0f892b47eb47",
@@ -253,11 +257,7 @@
           "0b8a3cb0-bae8-4697-adf4-84aa4c24240e",
           "1b3122f6-97a5-478e-8561-bac2e7f89b0e",
           "fd556360-62f1-4315-84ac-70f9f711858d",
-          "cc750fdc-5af6-453c-9e15-d402639af1ef",
-          "53ca3d88-e89b-4e77-8996-26506a836c03",
-          "c3559334-2a72-496e-8821-e3dc02110264",
-          "46de8e99-1594-4ae6-acf0-46b00a903ed6",
-          "f2969f64-d693-4010-bfce-a9bbeb3017ef"
+          "cc750fdc-5af6-453c-9e15-d402639af1ef"
         ],
         "options" : {
           "enum_titles" : [
@@ -297,6 +297,10 @@
             "Fathom",
             "Fireflies",
             "Gamma",
+            "Gmail",
+            "Google Calendar",
+            "Google Docs",
+            "Google Drive",
             "Grafana",
             "Granola",
             "Guru",
@@ -356,11 +360,7 @@
             "Webflow",
             "Whimsical",
             "Wix",
-            "WordPress.com",
-            "Gmail",
-            "Google Calendar",
-            "Google Docs",
-            "Google Drive"
+            "WordPress.com"
           ]
         },
         "type" : "string"
@@ -409,6 +409,10 @@
           "ee727f5e-ed97-41fa-aa26-74376d758b1a",
           "cbba5ea0-6d59-42a0-a6c1-346fd59c9a9e",
           "1957c105-2d0b-49c4-a559-a58dcae6fc1d",
+          "53ca3d88-e89b-4e77-8996-26506a836c03",
+          "c3559334-2a72-496e-8821-e3dc02110264",
+          "46de8e99-1594-4ae6-acf0-46b00a903ed6",
+          "f2969f64-d693-4010-bfce-a9bbeb3017ef",
           "bc9a1647-6988-4051-b29c-035ba2bcdd5e",
           "2f2c5e15-ce90-4346-a7d1-a082cad934b6",
           "930f6423-1113-49bf-8207-0f892b47eb47",
@@ -468,11 +472,7 @@
           "0b8a3cb0-bae8-4697-adf4-84aa4c24240e",
           "1b3122f6-97a5-478e-8561-bac2e7f89b0e",
           "fd556360-62f1-4315-84ac-70f9f711858d",
-          "cc750fdc-5af6-453c-9e15-d402639af1ef",
-          "53ca3d88-e89b-4e77-8996-26506a836c03",
-          "c3559334-2a72-496e-8821-e3dc02110264",
-          "46de8e99-1594-4ae6-acf0-46b00a903ed6",
-          "f2969f64-d693-4010-bfce-a9bbeb3017ef"
+          "cc750fdc-5af6-453c-9e15-d402639af1ef"
         ],
         "options" : {
           "enum_titles" : [
@@ -512,6 +512,10 @@
             "Fathom",
             "Fireflies",
             "Gamma",
+            "Gmail",
+            "Google Calendar",
+            "Google Docs",
+            "Google Drive",
             "Grafana",
             "Granola",
             "Guru",
@@ -571,11 +575,7 @@
             "Webflow",
             "Whimsical",
             "Wix",
-            "WordPress.com",
-            "Gmail",
-            "Google Calendar",
-            "Google Docs",
-            "Google Drive"
+            "WordPress.com"
           ]
         },
         "type" : "string"
