@@ -62,6 +62,12 @@ private struct SidebarEmptyState: View {
 
 private struct SidebarList: View {
     @Environment(NoodleStore.self) private var store
+    private func showTool(_ connection: ToolConnection) {
+        store.connectionsController.showPage(connection) { [store] agent, label in
+            AnyView(AgentProfileButton(agent: agent, label: label).environment(store))
+        }
+    }
+
     @AppStorage(ConversationOrder.key) private var conversationOrder = ConversationOrder.standard.rawValue
     @AppStorage(ConversationRowDetail.key) private var rowDetail = ConversationRowDetail.standard.rawValue
     @AppStorage(ConversationListStyle.key) private var style = ConversationListStyle.standard.rawValue
@@ -90,7 +96,7 @@ private struct SidebarList: View {
                         grid("Unread", sections.unread)
                         grid("Bots", sections.bots)
                         grid("Groups", sections.groups)
-                        if showsTools { SidebarTools(controller: store.connectionsController, inList: false) }
+                        if showsTools { SidebarTools(controller: store.connectionsController, inList: false, open: showTool) }
                     }
                     .padding(.horizontal, 10)
                     .padding(.bottom, 10)
@@ -103,7 +109,7 @@ private struct SidebarList: View {
                     section("Unread", sections.unread)
                     section("Bots", sections.bots)
                     section("Groups", sections.groups)
-                    if showsTools { SidebarTools(controller: store.connectionsController, inList: true) }
+                    if showsTools { SidebarTools(controller: store.connectionsController, inList: true, open: showTool) }
                 }
                 .listStyle(.sidebar)
             }

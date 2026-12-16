@@ -347,7 +347,9 @@ public final class ToolConnectionsController {
 
     /// Shows the connection's page in its own window: where it stands, which bots have it, what its watch found, the
     /// tools it offers and what it has done since the app started.
-    public func showPage(_ connection: ToolConnection) { pages.show(connection, controller: self) }
+    public func showPage(_ connection: ToolConnection, profileButton: @escaping ToolPage.ProfileButton) {
+        pages.show(connection, controller: self, profileButton: profileButton)
+    }
 
     /// Adds a line to the connection's activity, with any detail under it.
     public func recordActivity(_ connection: UUID, _ title: String, detail: String = "") {

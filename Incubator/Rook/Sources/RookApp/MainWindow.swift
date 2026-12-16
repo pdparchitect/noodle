@@ -109,6 +109,7 @@ struct MainWindow: View {
 struct Sidebar: View {
     let model: RookModel
     @Bindable var window: WindowState
+    @Environment(RookCalls.self) private var calls
     @AppStorage(SidebarOptions.showsClosedKey) private var showsClosed = false
     @AppStorage(ConversationListStyle.key) private var style = ConversationListStyle.standard.rawValue
     @AppStorage(SidebarTools.key) private var showsTools = false
@@ -227,7 +228,12 @@ struct Sidebar: View {
             ComputersSidebarSection(computers: computers, model: model, icons: icons) { select($0) }
         }
         if showsTools {
-            SidebarTools(controller: model.connectionsController, inList: !icons)
+            SidebarTools(controller: model.connectionsController, inList: !icons) { connection in
+                model.connectionsController.showPage(connection) { [model, window, calls] agent, label in
+                    AnyView(AgentProfileButton(model: model, agent: agent, opensMessageInWindow: true, label: label,
+                                               edit: { window.sheet = .editAgent(agent) }).environment(calls))
+                }
+            }
         }
     }
 

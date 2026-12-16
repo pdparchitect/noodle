@@ -237,8 +237,7 @@ struct SidebarTools: View {
     let inList: Bool
     /// The tool whose page is shown, marked as a selected row is.
     var selected: UUID?
-    /// Shows a tool's page where the app shows it; without it, the page opens in a window of its own.
-    var open: ((ToolConnection) -> Void)?
+    let open: (ToolConnection) -> Void
 
     var body: some View {
         if !controller.registry.connections.isEmpty {
@@ -265,9 +264,7 @@ struct SidebarTools: View {
     }
 
     private func button(_ connection: ToolConnection) -> some View {
-        Button {
-            if let open { open(connection) } else { controller.showPage(connection) }
-        } label: {
+        Button { open(connection) } label: {
             SidebarToolItem(controller: controller, connection: connection, icons: !inList, selected: selected == connection.id)
         }
         .buttonStyle(.plain)

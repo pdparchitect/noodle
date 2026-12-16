@@ -10,7 +10,7 @@ import SwiftUI
 final class ToolWindows: NSObject, NSWindowDelegate {
     private var windows: [UUID: NSWindow] = [:]
 
-    func show(_ connection: ToolConnection, controller: ToolConnectionsController) {
+    func show(_ connection: ToolConnection, controller: ToolConnectionsController, profileButton: @escaping ToolPage.ProfileButton) {
         if let window = windows[connection.id] {
             window.makeKeyAndOrderFront(nil)
             return
@@ -22,7 +22,7 @@ final class ToolWindows: NSObject, NSWindowDelegate {
         window.title = connection.name
         window.titlebarAppearsTransparent = true
         window.minSize = NSSize(width: 520, height: 420)
-        let page = NSHostingController(rootView: ToolPage(controller: controller, connectionID: connection.id)
+        let page = NSHostingController(rootView: ToolPage(controller: controller, connectionID: connection.id, profileButton: profileButton)
             .background(.windowBackground))
         // The window keeps the size it is given and the person's resizing, not the page's.
         page.sizingOptions = []
@@ -51,6 +51,9 @@ final class ToolWindows: NSObject, NSWindowDelegate {
 /// assigned to, what its watch for new alerts found, the tools it offers, and its activity since the app started.
 /// It draws no background of its own, so it sits on the window's as a conversation does.
 public struct ToolPage: View {
+    /// The host's usual profile popover, anchored to the whole label supplied by this page.
+    public typealias ProfileButton = @MainActor (AgentRecord, AnyView) -> AnyView
+    let profileButton: ProfileButton
     let controller: ToolConnectionsController
     let connectionID: UUID
     /// A bot's picture in the app's own style.
@@ -64,11 +67,12 @@ public struct ToolPage: View {
     @State private var assignmentError: String?
     @State private var tools: ToolList = .loading
 
-    public init(controller: ToolConnectionsController, connectionID: UUID,
+    public init(controller: ToolConnectionsController, connectionID: UUID, profileButton: @escaping ProfileButton,
                 picture: @escaping (AgentRecord, CGFloat) -> AnyView = { AnyView(BotAvatar(agent: $0, size: $1, showsShadow: false)) },
                 chooser: ((_ agents: [AgentRecord], _ chosen: Binding<Set<UUID>>, _ search: Binding<String>) -> AnyView)? = nil) {
         self.controller = controller
         self.connectionID = connectionID
+        self.profileButton = profileButton
         self.picture = picture
         self.chooser = chooser
     }
@@ -242,7 +246,9 @@ public struct ToolPage: View {
             PageHeading(title: "Assigned To", count: holders.isEmpty ? nil : holders.count)
             ToolFlow(spacing: 8) {
                 ForEach(holders, id: \.id) { agent in
-                    AgentChip(name: agent.displayName, picture: picture(agent, 20)) { setAssigned(false, connection, agent) }
+                    AgentChip(agent: agent, picture: picture(agent, 20), profileButton: profileButton) {
+                        setAssigned(false, connection, agent)
+                    }
                 }
                 if !others.isEmpty {
                     addControl(connection, holders: holders, others: others)
@@ -329,15 +335,18 @@ public struct ToolPage: View {
                                         last: index == shown.count - 1) {
                                 if !wake.woke.isEmpty {
                                     HStack(spacing: 6) {
-                                        ForEach(wake.woke, id: \.self) { name in
-                                            let agent = controller.agents.first { $0.displayName == name }
-                                            HStack(spacing: 4) {
-                                                if let agent { picture(agent, 14) }
-                                                Text(name).font(.caption)
+                                        ForEach(wake.woke) { recipient in
+                                            if let agent = controller.agents.first(where: { $0.id == recipient.id }) {
+                                                profileButton(agent, AnyView(HStack(spacing: 4) {
+                                                    picture(agent, 14)
+                                                    Text(agent.displayName).font(.caption)
+                                                }.contentShape(Rectangle())))
+                                            } else {
+                                                Text(recipient.name).font(.caption)
                                             }
-                                            .foregroundStyle(.secondary)
                                         }
                                     }
+                                    .foregroundStyle(.secondary)
                                 }
                             }
                         }
@@ -484,34 +493,41 @@ private struct StatusTag: View {
     }
 }
 
-/// A bot the connection is assigned to, as a chip with its picture; the mark that appears on hover takes it away.
+/// The profile fills the chip. Only the separate close button removes the assignment.
 private struct AgentChip: View {
-    let name: String
+    let agent: AgentRecord
     let picture: AnyView
+    let profileButton: ToolPage.ProfileButton
     let remove: () -> Void
     @State private var hovering = false
 
     var body: some View {
-        HStack(spacing: 6) {
+        let label = HStack(spacing: 6) {
             picture
-            Text(name).font(.callout).lineLimit(1)
+            Text(agent.displayName).font(.callout).lineLimit(1)
+        }
+        .padding(.leading, 5)
+        .padding(.trailing, 28)
+        .frame(height: 30)
+        .contentShape(Capsule())
+
+        profileButton(agent, AnyView(label))
+        .overlay(alignment: .trailing) {
             Button(action: remove) {
                 Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
                     .frame(width: 16, height: 16)
                     .background(Color.primary.opacity(hovering ? 0.12 : 0), in: Circle())
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
-            .opacity(hovering ? 1 : 0)
+            .opacity(hovering ? 1 : 0.65)
             .help("Remove")
-            .accessibilityLabel("Remove \(name)")
+            .accessibilityLabel("Remove \(agent.displayName)")
+            .padding(.trailing, 6)
         }
-        .padding(.leading, 5)
-        .padding(.trailing, 6)
-        .frame(height: 30)
         .background(Color.primary.opacity(hovering ? 0.09 : 0.06), in: .capsule)
         .onHover { hovering = $0 }
-        .contextMenu { Button("Remove", role: .destructive, action: remove) }
         .animation(.easeOut(duration: 0.12), value: hovering)
     }
 }

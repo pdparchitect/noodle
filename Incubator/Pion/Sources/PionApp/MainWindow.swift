@@ -87,6 +87,9 @@ struct MainWindow: View {
                     .disabled(model.isScripted)
             } else if let tool = window.selectedTool.flatMap({ id in model.connectionsController.registry.connections.first { $0.id == id } }) {
                 ToolPage(controller: model.connectionsController, connectionID: tool.id,
+                         profileButton: { agent, label in
+                             AnyView(AgentProfileButton(model: model, agent: agent, label: label, edit: { window.sheet = .editAgent(agent) }))
+                         },
                          picture: { agent, size in AnyView(AgentMark(agent: agent, size: size)) },
                          chooser: { agents, chosen, search in
                              AnyView(GroupMemberChooser(agents: agents, selectedIDs: chosen, search: search,

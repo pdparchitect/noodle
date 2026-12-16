@@ -370,7 +370,7 @@ import Observation
         let names = bots()
         for (connection, holders) in accounts {
             if let result = checked[connection.id] {
-                let woke = holders.compactMap { names[$0] }
+                let woke = holders.compactMap { id in names[id].map { WatchStatus.Recipient(id: id, name: $0) } }
                 watchStatus[connection.id] = WatchStatus(previous: watchStatus[connection.id], checked: now, result: result, woke: woke,
                                                          interval: watcher.trigger(for: connection)?.interval ?? AlertWatcher.interval.seconds)
             }
@@ -460,10 +460,16 @@ import Observation
 /// What a watched connection's checks found since the app started: how many, the last one and what it found, when the
 /// next is due, and the latest wakes, each with what was found and whom it woke.
 public struct WatchStatus: Equatable, Sendable {
+    /// Keep the name for history if the agent is deleted. Only the ID identifies a profile.
+    public struct Recipient: Identifiable, Equatable, Sendable {
+        public let id: UUID
+        public let name: String
+    }
+
     public struct Wake: Equatable, Sendable {
         public let date: Date
         public let found: String
-        public let woke: [String]
+        public let woke: [Recipient]
     }
 
     /// The most wakes kept.
@@ -476,7 +482,7 @@ public struct WatchStatus: Equatable, Sendable {
     /// Oldest first.
     public let wakes: [Wake]
 
-    init(previous: WatchStatus?, checked: Date, result: AlertWatcher.Checked, woke: [String], interval: TimeInterval) {
+    init(previous: WatchStatus?, checked: Date, result: AlertWatcher.Checked, woke: [Recipient], interval: TimeInterval) {
         checks = (previous?.checks ?? 0) + 1
         lastChecked = checked
         last = result

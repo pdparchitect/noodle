@@ -8,6 +8,7 @@ All notable changes to Noodle are documented here, following
 
 ### Changed
 
+- On Mac, click a bot in **Assigned To** or **Alerts** on a tool’s page to open its profile. Only × removes the assignment.
 - A tool that needs signing in again now says to reconnect it in Tools, without naming Settings, which only the Mac has as its path.
 
 ### Added

@@ -16,6 +16,7 @@ struct AgentProfileButton: View {
     var opensMessageInWindow = false
     /// Shows the name beside the mark, clickable with it.
     var showsName = false
+    var label: AnyView?
     var edit: (() -> Void)?
     /// In a group, as in Noodle: Reply addresses the agent in the message field.
     var reply: (() -> Void)?
@@ -23,7 +24,9 @@ struct AgentProfileButton: View {
 
     var body: some View {
         Button { showsProfile = true } label: {
-            if showsName {
+            if let label {
+                label
+            } else if showsName {
                 HStack(spacing: 4) {
                     AgentMark(agent: agent, size: size, phase: phase)
                     Text(agent.displayName).font(.caption)

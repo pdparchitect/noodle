@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Click an agent in **Assigned To** or **Alerts** on a tool’s page to open its profile. Only × removes the assignment.
+
 ## [0.14.2] - 2026-12-14
 
 ### Changed

@@ -639,7 +639,8 @@ import XCTest
         XCTAssertEqual(status.last, .found("1 new alert"))
         XCTAssertEqual(status.nextCheck, now.addingTimeInterval(600))
         XCTAssertEqual(status.wakes.map(\.found), ["1 new alert"])
-        XCTAssertEqual(status.wakes.first?.woke, ["MCP A"])
+        XCTAssertEqual(status.wakes.first?.woke.map(\.id), [f.a.id])
+        XCTAssertEqual(status.wakes.first?.woke.map(\.name), ["MCP A"])
         XCTAssertNil(f.controller.store.watchStatus[lookup.id])
     }
 
@@ -882,7 +883,7 @@ private final class FlakyAdapter: ToolConnectionAdapter, @unchecked Sendable {
 }
 
 /// An app's adapter whose service has a feed: it answers with what the test puts there, and counts the checks.
-private final class FeedAdapter: ToolConnectionAdapter, @unchecked Sendable {
+final class FeedAdapter: ToolConnectionAdapter, @unchecked Sendable {
     private let lock = NSLock()
     private var alerts: [ServiceAlert] = [], count = 0
     var found: [ServiceAlert] { get { lock.withLock { alerts } } set { lock.withLock { alerts = newValue } } }

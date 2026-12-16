@@ -10,6 +10,7 @@ struct AgentProfileButton: View {
     var size: CGFloat = 32
     var showsShadow = false
     var opensMessageInSeparateWindow = false
+    var label: AnyView?
     @State private var showsProfile = false
     @State private var pendingAction: ProfileAction?
     @State private var editingAgent: AgentRecord?
@@ -24,8 +25,10 @@ struct AgentProfileButton: View {
 
     var body: some View {
         Button { showsProfile = true } label: {
-            BotAvatar(agent: agent, size: size, showsShadow: showsShadow)
-                .contentShape(Circle())
+            if let label { label } else {
+                BotAvatar(agent: agent, size: size, showsShadow: showsShadow)
+                    .contentShape(Circle())
+            }
         }
         .buttonStyle(.plain)
         .help("Show \(agent.displayName)’s profile")

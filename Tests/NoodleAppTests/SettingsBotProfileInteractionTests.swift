@@ -2,10 +2,57 @@ import AppKit
 import SwiftUI
 import XCTest
 import NoodleCore
+import NoodleToolConnections
 @testable import Noodle
 @testable import NoodleRuntimeSettings
 
 @MainActor final class SettingsBotProfileInteractionTests: HiddenViewTests {
+    func testToolPageOpensProfilesFromAssignmentsAndAlertsAndOnlyRemoveUnassigns() async throws {
+        let f = try fixture(), feed = FeedAdapter()
+        let controller = f.store.connectionsController
+        var account = try ToolConnection(name: "Alerts", endpoint: XCTUnwrap(URL(string: "https://example.com/mcp")))
+        account.adapter = "feed"
+        controller.serve(["feed": feed])
+        await controller.service.useAdapters(["feed": feed])
+        try controller.save(account)
+        try controller.assign([account.id], to: f.a)
+        controller.start(agents: [f.a, f.b])
+        await controller.readSignIns()
+        let now = Date()
+        await controller.checkWatched(at: now) { _, _ in }
+        feed.found = [ServiceAlert(id: "alert", time: now.addingTimeInterval(60))]
+        await controller.checkWatched(at: now.addingTimeInterval(300)) { _, _ in }
+
+        let page = host(ToolPage(controller: controller, connectionID: account.id, profileButton: { agent, label in
+            AnyView(AgentProfileButton(agent: agent, label: label).environment(f.store))
+        }))
+        let window = try XCTUnwrap(page.window)
+        window.orderFront(nil)
+        _ = try await control("Found 1 new alert", in: page)
+        let profiles = elements(page).filter { matches("Show profile for Ada", node: $0) }
+        XCTAssertEqual(profiles.count, 2)
+        for button in profiles {
+            let profile = try await openProfile(button, in: page)
+            let message = try await control("Direct Message", in: profile)
+            XCTAssertTrue(enabled(message))
+            press(try await control("Close bot profile", in: profile))
+            try await wait { profile.window?.isVisible != true }
+        }
+        XCTAssertEqual(controller.holders(of: account).map(\.id), [f.a.id])
+        press(try await control("Remove Ada", in: page))
+        XCTAssertTrue(controller.holders(of: account).isEmpty)
+
+        // The original recipient changed names and someone else took the old name.
+        var renamed = f.a, replacement = f.b
+        renamed.displayName = "New name"
+        replacement.displayName = f.a.displayName
+        controller.start(agents: [replacement, renamed])
+        let previous = try await openProfile("New name", in: page)
+        _ = try await control("New name", in: previous)
+        previous.window?.close()
+        window.close()
+    }
+
     func testProfilesInBotsSettingsOpenTheCorrectEditorAndRefreshAfterSave() async throws {
         let f = try fixture()
         let description = "Researches technical questions and turns findings into practical next steps."
@@ -176,6 +223,10 @@ import NoodleCore
 
     private func openProfile(_ name: String, in settings: NSView) async throws -> NSView {
         let button = try await control("Show profile for \(name)", in: settings)
+        return try await openProfile(button, in: settings)
+    }
+
+    private func openProfile(_ button: NSObject, in settings: NSView) async throws -> NSView {
         XCTAssertTrue(enabled(button))
         press(button)
         var content: NSView?
