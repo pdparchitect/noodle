@@ -34,6 +34,10 @@ enum BrowserDetailMode: String, CaseIterable, Identifiable {
         let restore = defaults?.object(forKey: "BrowserRestoreSelection") as? Bool ?? true
         let saved = restore ? defaults?.string(forKey: "SelectedBrowser").flatMap(UUID.init(uuidString:)) : nil
         selection = library.profiles.first(where: { $0.id == saved })?.id ?? library.profiles.first?.id
+        // The displayed page holds its WebKit data store open, including in an embedded browser.
+        runtime.willRemoveBrowser = { [weak self] id in
+            if self?.selection == id { self?.selection = nil }
+        }
     }
     var profile: BrowserProfile? { library.profiles.first { $0.id == selection } }
     var currentTab: BrowserTab? { profile?.selectedTabID.flatMap { runtime.tabs[$0] } }

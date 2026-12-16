@@ -130,10 +130,6 @@ struct NoodleBrowserApp: App {
         NSLog("noodle.development-hooks.enabled")
         #endif
         CompanionAppVisibility.shared.start(permitsDock: !BrowserLaunchCheck.smoke && !BrowserLaunchCheck.ui)
-        runtime.willRemoveBrowser = { [weak self] id in
-            guard let self else { return }
-            if self.presentation.selection == id { self.presentation.selection = nil }
-        }
         if BrowserLaunchCheck.smoke {
             Task { await BrowserSmokeTest.runAndExit() }; return
         }

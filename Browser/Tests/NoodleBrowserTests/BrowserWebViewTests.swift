@@ -7,6 +7,40 @@ import SwiftUI
 import XCTest
 
 final class BrowserWebViewTests: XCTestCase {
+    /// An embedded library presents only the selected browser, without the companion's app delegate.
+    @MainActor func testDeletingTheDisplayedBrowserReleasesItsWebsiteDataStore() async throws {
+        struct Detail: View {
+            @ObservedObject var presentation: BrowserPresentation
+            var body: some View {
+                if let profile = presentation.profile {
+                    BrowserDetailView(presentation: presentation, profile: profile, sidebarCollapsed: false)
+                }
+            }
+        }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = BrowserLibrary(root: root), runtime = BrowserRuntime(library: library)
+        defer { runtime.shutdown() }
+        let selected = try library.create(name: "Selected").id
+        let other = try library.create(name: "Other").id
+        let presentation = BrowserPresentation(library: library, runtime: runtime, defaults: nil)
+        presentation.selection = selected
+        try runtime.makeTab(browserID: selected).info.url = "https://example.invalid/"
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        defer { panel.contentView = nil; panel.close() }
+        let host = NSHostingView(rootView: Detail(presentation: presentation))
+        panel.contentView = host
+        host.layoutSubtreeIfNeeded()
+        XCTAssertTrue(presentation.currentTab?.web.window === panel)
+        try await runtime.removeBrowser(other)
+        XCTAssertEqual(presentation.selection, selected)
+        do { try await runtime.removeBrowser(selected) }
+        catch { XCTFail("Deleting the displayed browser failed: \(error.localizedDescription)") }
+        XCTAssertNil(presentation.selection)
+        XCTAssertTrue(library.profiles.isEmpty)
+    }
+
     /// Switching browsers and back can tear down the view left behind after the returning one took the page.
     @MainActor func testTearingDownAViewLeftBehindKeepsThePageWhereItWent() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
