@@ -378,6 +378,8 @@ extension GoogleCloud {
     /// when, and the search of up to 100 the next check starts from when they do not all fit in one check.
     struct Rotation: Sendable {
         var names: [String]? = nil, listed: Date? = nil, next = 0
+        /// Remember a smaller batch across checks so failed searches cannot starve later projects.
+        var batchSize = namesPerSearch
         /// Why the folders and projects listed are not all there are, such as a later page that failed, kept with them
         /// so a check that reuses them still says so; nil once a listing comes back whole.
         var incomplete: String? = nil
@@ -443,7 +445,8 @@ extension GoogleCloud {
         // Those asked for first, then the rest.
         var seenNames = Set<String>()
         names = (first + names).filter { seenNames.insert($0).inserted }
-        let chunks = stride(from: 0, to: names.count, by: namesPerSearch).map { Array(names[$0..<min($0 + namesPerSearch, names.count)]) }
+        let batchSize = rotation?.batchSize ?? namesPerSearch
+        let chunks = stride(from: 0, to: names.count, by: batchSize).map { Array(names[$0..<min($0 + batchSize, names.count)]) }
         // Which searches this read sends a first request for.
         var planned = Array(chunks.indices)
         if rotation != nil, chunks.count > budget - readOnReserve {
@@ -454,29 +457,38 @@ extension GoogleCloud {
             rotation?.next = (start + turn.count) % max(rest.count, 1)
         }
         let filter = watchFilter(since: since, until: until)
-        var found: [Watched] = [], tokens: [(index: Int, token: String)] = []
+        var found: [Watched] = [], tokens: [(names: [String], token: String)] = []
         let logging: ServiceClient
         do { logging = try service.at(host: "logging.googleapis.com") } catch {
             read.failed = [(names, error)]
             return read
         }
         struct Body: Encodable { let resourceNames: [String], filter: String, orderBy: String, pageSize: Int, pageToken: String? }
-        func search(_ index: Int, _ token: String?) async throws -> WatchedPage {
+        func search(_ group: [String], _ token: String?) async throws -> WatchedPage {
             read.requests += 1
             return try await GoogleCloud.read(.logs, own) {
-                try await logging.post(["v2", "entries:list"], body: Body(resourceNames: chunks[index], filter: filter, orderBy: "timestamp desc", pageSize: 1000, pageToken: token),
+                try await logging.post(["v2", "entries:list"], body: Body(resourceNames: group, filter: filter, orderBy: "timestamp desc", pageSize: 1000, pageToken: token),
                                        as: WatchedPage.self)
             }
         }
-        for index in planned {
-            guard read.requests < budget else { read.notSearched += chunks[index]; continue }
+        var pending = planned.reversed().map { chunks[$0] }
+        while let group = pending.popLast() {
+            guard read.requests < budget else { read.notSearched += group; continue }
             do {
-                let page = try await search(index, nil)
+                let page = try await search(group, nil)
                 found += page.entries ?? []
-                read.searched += chunks[index]
-                if let token = page.nextPageToken, !token.isEmpty { tokens.append((index, token)) }
+                read.searched += group
+                if let token = page.nextPageToken, !token.isEmpty { tokens.append((group, token)) }
             } catch {
-                read.failed.append((chunks[index], error))
+                if let halves = splitLogSearch(group, after: error) {
+                    if group.count == rotation?.batchSize { rotation?.batchSize = halves.first.count }
+                    if read.requests < budget {
+                        pending.append(halves.second)
+                        pending.append(halves.first)
+                        continue
+                    }
+                }
+                read.failed.append((group, error))
             }
         }
         // Reading on, the first searches first, while requests are left; Logging may hand back empty pages that still
@@ -484,14 +496,14 @@ extension GoogleCloud {
         while let next = tokens.first, read.requests < budget {
             tokens.removeFirst()
             do {
-                let page = try await search(next.index, next.token)
+                let page = try await search(next.names, next.token)
                 found += page.entries ?? []
-                if let token = page.nextPageToken, !token.isEmpty { tokens.insert((next.index, token), at: 0) }
+                if let token = page.nextPageToken, !token.isEmpty { tokens.insert((next.names, token), at: 0) }
             } catch {
-                read.cut += chunks[next.index]
+                read.cut += next.names
             }
         }
-        read.cut += tokens.flatMap { chunks[$0.index] }
+        read.cut += tokens.flatMap(\.names)
         // Taken once, however many searches returned it, then judged with every service account made in the window.
         var seen = Set<String>(), unique: [Watched] = []
         for watched in found {
@@ -723,7 +735,7 @@ extension GoogleCloud {
     /// back. What one feed found is kept when the other cannot be read.
     ///
     /// A feed that cannot be read is never dropped unsaid: Security Command Center not activated, refused, its API off
-    /// or the sign-in expired is told as an alert of its own, which wakes the agents to read security-events, whose
+    /// or the sign-in expired is reported as a coverage gap, which wakes the agents to read security-events, whose
     /// result names it and why. It is told once for each time the feed stops answering, and again after a relaunch, and
     /// it is dated at the start of the window read, so it never moves the watch past what was not yet read. A feed
     /// failing for a passing reason holds the watch back instead, a few checks at most, and is then told the same way;
@@ -815,7 +827,7 @@ extension GoogleCloud {
             // Nothing read at all, and nothing new to tell: the check fails, so Settings says why.
             if read.nothingRead, tell.isEmpty, let first = read.unreadable.first { throw ServiceError.input(first.reason) }
             // Dated at the window's start, which is never after the newest seen, so it moves nothing on.
-            let told = tell.map { ServiceAlert(id: $0.1, time: since) }
+            let told = tell.map { ServiceAlert(id: $0.1, time: since, coverageGap: $0.0) }
             return told + GoogleCloud.inTurn(read.events, most: ServiceAlert.most - told.count).compactMap { event in
                 ServiceAlert.time(event.time).map { ServiceAlert(id: event.id, time: $0) }
             }

@@ -185,13 +185,17 @@ What Google records, and for how long, decides what any tool can find.
   ([Google's quotas](https://docs.cloud.google.com/asset-inventory/docs/quota)).
   `iam-policies`, `who-can-impersonate` and **check-access** each use one, so
   agents ask them narrowly.
-- **Logging answers 60 searches a minute** for the project Pion's requests
-  count against, and Google does not raise it. One audit log search sends at
-  most 20 requests, each covering up to 100 folders and projects, so it
-  reaches up to 2,000; past that it says what it did not search. The alert
-  watch sends at most 10 a check, leaving the rest for investigations, and in
-  a large organisation reads its projects in turn across checks, the scope's
-  own logs every time.
+- **Cloud Logging limits a query to 100 resource names and 200 log buckets.**
+  A project can use several buckets. If Google says a search spans too many
+  buckets or views, Pion retries with smaller groups. Each retry counts
+  towards the usual 20 requests per search or 10 per watch check.
+  [Google's default quota](https://docs.cloud.google.com/logging/quotas)
+  is 60 requests a minute per project and per user.
+  In large organisations the watch checks projects in turn and includes the
+  scope's own logs every time. For gaps in a search, ask the agent to check
+  the remaining projects separately. If a single project still exceeds the
+  limit, you can give the agent an existing log view to search with
+  `audit-logs` and `logViews`.
 
 ## What agents can do
 
@@ -260,6 +264,11 @@ Security Command Center's active, unmuted, critical and high findings, and the
 Admin Activity audit logs of the scope and every folder and project under it.
 It needs no Security Command Center Premium. It wakes the agents with a note
 naming `security-events`, which reads the same for the note's window.
+
+The note counts events and reports coverage gaps separately. If a check
+finds only a gap, the times in the note show the window Pion tried to check.
+If it finds events too, the times refer to the events alone. Anything the
+watch could not read remains unverified.
 
 When a check finds more than it keeps, 500, each kind takes its turn, the first
 group first, so a burst of service accounts made or misconfiguration findings

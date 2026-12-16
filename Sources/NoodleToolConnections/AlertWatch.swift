@@ -6,7 +6,11 @@ import ProductIdentity
 public struct ServiceAlert: Sendable, Equatable {
     public let id: String
     public let time: Date
-    public init(id: String, time: Date) { self.id = id; self.time = time }
+    /// For a notice about an incomplete check, the adapter's feed label. Never a provider response or customer value.
+    public let coverageGap: String?
+    public init(id: String, time: Date, coverageGap: String? = nil) {
+        self.id = id; self.time = time; self.coverageGap = coverageGap
+    }
 
     /// The most one check reads; a burst that fills it is said to be more.
     public static let most = 500
@@ -46,6 +50,14 @@ public struct AlertWatch: Codable, Equatable, Sendable {
         public let capped: Bool
         public let since: Date
         public let until: Date
+        public internal(set) var coverageGaps: [String] = []
+
+        var summary: String {
+            var parts: [String] = []
+            if count > 0 { parts.append("\(count)\(capped ? "+" : "") new alert\(count == 1 && !capped ? "" : "s")") }
+            if !coverageGaps.isEmpty { parts.append("\(coverageGaps.count) coverage gap\(coverageGaps.count == 1 ? "" : "s")") }
+            return parts.joined(separator: ", ")
+        }
     }
 
     /// Checks `account` at `now` with `fetch`, which reads what its service raised from a time on. Returns what is new, or
@@ -72,6 +84,7 @@ public struct AlertWatch: Codable, Equatable, Sendable {
     /// what of it is new.
     public mutating func take(_ found: [ServiceAlert], for account: UUID, lookBack: TimeInterval = overlap) -> News? {
         guard var watched = accounts[account] else { return nil }
+        let checked = watched.reading
         let new = found.filter { $0.time >= watched.start && watched.seen[$0.id] == nil }
         for alert in found where alert.time >= watched.start { watched.seen[alert.id] = alert.time }
         if new.isEmpty, let reading = watched.reading { watched.read = max(watched.read ?? reading, reading) }
@@ -80,8 +93,13 @@ public struct AlertWatch: Codable, Equatable, Sendable {
         let latest = watched.latest
         watched.seen = watched.seen.filter { $0.value >= latest.addingTimeInterval(-lookBack) }
         accounts[account] = watched
-        guard let first = new.map(\.time).min(), let last = new.map(\.time).max() else { return nil }
-        return News(count: new.count, capped: found.count >= ServiceAlert.most, since: first, until: last)
+        guard let first = new.map(\.time).min() else { return nil }
+        // A notice carries the start of the check, not the time of an event. For notices alone,
+        // give the agent the whole checked window. Otherwise keep the event window precise.
+        let times = new.filter { $0.coverageGap == nil }.map(\.time)
+        return News(count: times.count, capped: !times.isEmpty && found.count >= ServiceAlert.most,
+                    since: times.min() ?? first, until: times.max() ?? checked ?? first,
+                    coverageGaps: new.compactMap(\.coverageGap))
     }
 
     /// Takes in the IDs on a board `account` keeps, such as a ranking, as read at `now`. Returns those newly on it, or
@@ -110,7 +128,8 @@ public struct AlertWatch: Codable, Equatable, Sendable {
         let format = ISO8601DateFormatter()
         let since = format.string(from: Date(timeIntervalSince1970: news.since.timeIntervalSince1970.rounded(.down)))
         let until = format.string(from: Date(timeIntervalSince1970: news.until.timeIntervalSince1970.rounded(.up)))
-        return #"<tool-alerts account="\#(escaped(account))" skill=".agents/skills/\#(skill)/SKILL.md" tool="\#(tool)" new="\#(news.count)\#(news.capped ? "+" : "")" since="\#(since)" until="\#(until)" />"#
+        let gaps = news.coverageGaps.isEmpty ? "" : #" coverageGaps="\#(escaped(news.coverageGaps.joined(separator: ",")))""#
+        return #"<tool-alerts account="\#(escaped(account))" skill=".agents/skills/\#(skill)/SKILL.md" tool="\#(tool)" new="\#(news.count)\#(news.capped ? "+" : "")"\#(gaps) since="\#(since)" until="\#(until)" />"#
     }
 
     /// What wakes an agent for what is newly on a board: where to look, and the IDs of what is new, which on a board
@@ -282,7 +301,7 @@ public struct MCPTrigger: Sendable {
                 guard let since = watch.since(connection.id, at: now, lookBack: lookBack) else { checked[connection.id] = .started; continue }
                 let found = try await Retries.$counting.withValue(retries) { try await alerts(connection, since) }
                 guard let news = watch.take(found, for: connection.id, lookBack: lookBack) else { checked[connection.id] = .nothingNew; continue }
-                checked[connection.id] = .found("\(news.count)\(news.capped ? "+" : "") new alert\(news.count == 1 && !news.capped ? "" : "s")")
+                checked[connection.id] = .found(news.summary)
                 let note = AlertWatch.note(news, account: connection.name, skill: connection.skillName, tool: tool)
                 for agent in agents { wake(agent, note) }
             } catch {

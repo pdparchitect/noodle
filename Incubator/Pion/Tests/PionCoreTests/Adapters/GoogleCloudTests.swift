@@ -154,6 +154,101 @@ final class GoogleCloudTests: XCTestCase {
 
     // MARK: Coverage
 
+    private static let tooManyViews = (400, #"{"error":{"code":400,"status":"INVALID_ARGUMENT","message":"The query would search more than the maximum of 200 log views."}}"#)
+
+    func testLoggingSplitsOversizedSearchesAndPaginatesEachPart() async throws {
+        for tool in ["audit-logs", "security-events"] {
+            let service = FakeService()
+            service.answers[assets] = (200, Self.listing((1...3).map { Self.project("sys-\($0)", number: $0) }))
+            service.answers["/v2/organizations/123456789/sources/-/findings"] = (200, "{}")
+            let entry = Self.activity("key", "google.iam.admin.v1.CreateServiceAccountKey", in: "projects/sys-1")
+            service.sequences[entries] = [Self.tooManyViews, (200, Self.page([entry], next: "more")), (200, "{}"), (200, "{}")]
+            let result = try await callTool(GoogleCloud.adapter, tool, "{}", on: service, in: cloud)
+            XCTAssertFalse(result.isError, result.text)
+            let sent = try searches(service).map { try json($0) }
+            XCTAssertEqual(sent.count, 4, tool)
+            let groups = try sent.map { try XCTUnwrap($0["resourceNames"] as? [String]) }
+            let complete = ["organizations/123456789", "projects/sys-1", "projects/sys-2", "projects/sys-3"]
+            XCTAssertEqual(groups.first, complete)
+            let continued = try XCTUnwrap(sent.first { $0["pageToken"] as? String == "more" })
+            XCTAssertEqual(continued["resourceNames"] as? [String], Array(complete.prefix(2)))
+            XCTAssertEqual(Set(sent.compactMap { $0["filter"] as? String }).count, 1)
+            let coverage = result.structured?["coverage"] as? [String: Any] ?? result.structured
+            XCTAssertEqual(coverage?["searched"] as? [String], complete)
+            XCTAssertFalse(result.text.contains("Could not read"), result.text)
+        }
+    }
+
+    func testLoggingKeepsResultsWhenOneResourceStillExceedsTheBucketLimit() async throws {
+        let service = FakeService()
+        service.answers[assets] = (200, Self.listing([Self.project("sys-1", number: 1)]))
+        let tooManyBuckets = (400, #"{"error":{"code":400,"message":"Query fanout exceeds the limit of 200 buckets."}}"#)
+        service.sequences[entries] = [tooManyBuckets, (200, "{}"), tooManyBuckets]
+        let result = try await callTool(GoogleCloud.adapter, "audit-logs", "{}", on: service, in: cloud)
+        XCTAssertFalse(result.isError, result.text)
+        let coverage = try XCTUnwrap(result.structured?["coverage"] as? [String: Any])
+        XCTAssertEqual(coverage["searched"] as? [String], ["organizations/123456789"])
+        let failed = try XCTUnwrap(coverage["failed"] as? [[String: Any]])
+        XCTAssertEqual(failed.first?["resources"] as? [String], ["projects/sys-1"])
+        XCTAssertEqual(searches(service).count, 3)
+    }
+
+    func testLoggingDoesNotSplitAnInvalidFilter() async throws {
+        let service = FakeService()
+        service.answers[assets] = (200, Self.listing([Self.project("sys-1", number: 1)]))
+        service.answers[entries] = (400, #"{"error":{"code":400,"message":"Invalid filter at line 1, column 200: unexpected token bucket."}}"#)
+        let result = try await callTool(GoogleCloud.adapter, "audit-logs", "{}", on: service, in: cloud)
+        XCTAssertTrue(result.isError, result.text)
+        XCTAssertEqual(searches(service).count, 1)
+    }
+
+    func testWatchResizesLargeLoggingBatchesAndFindsRealEventsWithinBudget() async throws {
+        let service = FakeService()
+        let org = try GoogleCloud.preset.makeConnection(name: "Org", values: ["level": "organizations", "id": "123456789", "clientID": "test"])
+        service.answers[assets] = (200, Self.listing((0..<201).map { Self.project("sys-\($0)", number: 1000 + $0) }))
+        service.answers["/v2/organizations/123456789/sources/-/findings"] = (200, "{}")
+        let entry = Self.activity("key", "google.iam.admin.v1.CreateServiceAccountKey", in: "projects/sys-1")
+        service.sequences[entries] = [Self.tooManyViews, (200, Self.page([entry])), (200, "{}"), Self.tooManyViews]
+        service.answers[entries] = (200, "{}")
+        let found = try await alerts(service, in: org)
+        XCTAssertEqual(woke(found), ["key"])
+        XCTAssertFalse(found.contains { $0.id.hasPrefix("unreadable/") || $0.id.hasPrefix("unchecked/") })
+        let sent = try searches(service).map { try XCTUnwrap(json($0)["resourceNames"] as? [String]) }
+        XCTAssertLessThanOrEqual(sent.count, GoogleCloud.watchRequests)
+        XCTAssertEqual(sent.map(\.count), [100, 50, 50, 100, 50, 50, 2])
+        XCTAssertEqual(Set(sent.filter { $0.count <= 50 }.joined()).count, 202)
+        service.requests = []
+        _ = try await alerts(service, in: org)
+        let next = try searches(service).map { try XCTUnwrap(json($0)["resourceNames"] as? [String]) }
+        XCTAssertEqual(next.map(\.count), [50, 50, 50, 50, 2])
+    }
+
+    @MainActor func testLoggingCoverageGapsAreNotCountedAsSecurityEvents() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        for mixed in [false, true] {
+            let account = try GoogleCloud.preset.makeConnection(name: "Project", values: ["level": "projects", "id": "kestrel-prod", "clientID": "test"])
+            let service = watched([], high: mixed ? [Self.finding("f", event: "2026-11-21T04:03:00Z")] : [])
+            service.answers[entries] = Self.tooManyViews
+            let watcher = AlertWatcher(file: file, alerts: { connection, since in
+                try await GoogleCloud.adapter.alerts(since: since, connection: connection, access: service)
+            })
+            watcher.adapters = PionAdapters.all
+            let accounts = [(account, [UUID()])]
+            var notes: [String] = []
+            _ = await watcher.check(accounts, keeping: [], at: watchSince) { notes.append($1) }
+            let checked = await watcher.check(accounts, keeping: [], at: watchSince.addingTimeInterval(300)) { notes.append($1) }
+            XCTAssertEqual(checked[account.id], .found(mixed ? "1 new alert, 1 coverage gap" : "1 coverage gap"))
+            let note = try XCTUnwrap(notes.first)
+            XCTAssertTrue(note.contains(#"coverageGaps="audit-logs""#), note)
+            XCTAssertTrue(note.contains(mixed ? #"new="1""# : #"new="0""#), note)
+            XCTAssertTrue(note.contains(mixed ? #"since="2026-11-21T04:03:00Z""# : #"until="2026-11-21T04:05:00Z""#), note)
+            XCTAssertEqual(searches(service).count, 1, "A single project cannot be split")
+            _ = await watcher.check(accounts, keeping: [], at: watchSince.addingTimeInterval(600)) { notes.append($1) }
+            XCTAssertEqual(notes.count, 1, "The same gap should be reported once")
+        }
+    }
+
     func testEveryProjectIsListedPageByPageAndSearchedInSearchesOfAHundred() async throws {
         let service = FakeService()
         let firstPage = (0..<600).map { Self.project("p\($0)", number: 10_000 + $0) }

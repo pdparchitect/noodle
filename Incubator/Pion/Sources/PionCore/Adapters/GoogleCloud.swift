@@ -35,10 +35,10 @@ public enum GoogleCloud {
         identity pools and providers made or changed, security organisation policies loosened or reset, firewall rules \
         opening to 0.0.0.0/0 or ::/0, project-wide metadata or a VM's SSH keys or OS Login changed, projects deleted, \
         buckets and datasets made public, a service account made and then granted a role, VMs made with GPUs or twenty \
-        by one account, and encryption key versions destroyed or disabled. A note may name a feed the watch could not \
-        read, such as Security Command Center not \
-        activated or a sign-in expired, or read only in part; security-events says which and why, so tell the champion \
-        what to change and treat that feed's silence as unknown. \
+        by one account, and encryption key versions destroyed or disabled. In a wake note, coverageGaps names feeds \
+        the watch could not read or read only in part. With new="0" the window is the check that found a gap. \
+        Report the gap, never an event at the window's start. Read security-events for the reason and treat that \
+        feed's silence as unknown. \
         When a tool is refused or something you need seems missing, run check-access and tell the champion exactly \
         what it says to change. Recipes: a key made and used: audit-logs method CreateServiceAccountKey \
         shows the key's name in its response, then audit-logs principal set to the service account shows each entry \
@@ -144,7 +144,19 @@ public enum GoogleCloud {
     static var listingPages: Int { ReadLimit.most(10) }
     /// The most resources Logging searches in one request, which Google does not raise.
     static let namesPerSearch = 100
-    /// The most Logging requests one audit log search sends, across all its resources: Logging allows 60 searches a
+
+    /// The resource limit and the number of log buckets a query expands to are independent.
+    /// Split only a rejected first page that names the latter limit, never a bad filter or a denial.
+    static func splitLogSearch(_ names: [String], after error: Error) -> (first: [String], second: [String])? {
+        guard names.count > 1, case ServiceError.status(400, let message?) = error else { return nil }
+        let reason = message.lowercased()
+        guard ["views", "buckets", "view limit", "bucket limit", "fanout", "fan-out"].contains(where: reason.contains),
+              ["limit", "too many", "exceed", "maximum", "more than"].contains(where: reason.contains) else { return nil }
+        let middle = names.count / 2
+        return (Array(names.prefix(middle)), Array(names.dropFirst(middle)))
+    }
+
+    /// The most Logging requests one audit log search sends, across all its resources: Logging defaults to 60 searches a
     /// minute for the project Pion's requests count against, and an investigation runs several.
     static var searchRequests: Int { ReadLimit.most(20) }
     /// The most pages one search of up to 100 resources reads, as Logging may hand back empty pages that still lead on.
@@ -735,7 +747,8 @@ extension GoogleCloud {
 
             // Every search gets one request at least while the budget lasts; the first ones may read further.
             var searches: [Searched] = [], remaining = searchRequests
-            for (index, chunk) in chunks.enumerated() {
+            chunks.reverse()
+            while let chunk = chunks.popLast() {
                 guard remaining > 0 else {
                     // Said once for all of them, once for those pending deletion and once for log views.
                     let reason = (chunk.kind == .retired ? "pending deletion and " : chunk.kind == .view ? "log views, " : "") + "over the \(searchRequests) Logging requests one search sends"
@@ -743,9 +756,14 @@ extension GoogleCloud {
                     else { coverage.notSearched.append(Gap(resources: chunk.names, reason: reason)) }
                     continue
                 }
-                let allowed = remaining - min(chunks.count - index - 1, remaining - 1)
+                let allowed = remaining - min(chunks.count, remaining - 1)
                 let found = await search(chunk.names, kind: chunk.kind, allowed: allowed)
                 remaining -= found.calls
+                if remaining > 0, let error = found.error, let halves = GoogleCloud.splitLogSearch(chunk.names, after: error) {
+                    chunks.append((halves.second, chunk.kind))
+                    chunks.append((halves.first, chunk.kind))
+                    continue
+                }
                 searches.append(found)
             }
             let read = searches.filter { $0.error == nil }

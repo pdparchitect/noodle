@@ -77,8 +77,10 @@ final class AlertWatchTests: XCTestCase {
         var checked = await watcher.check([(cloud, [UUID()])], keeping: [], at: start) { woken.append($1) }
         XCTAssertEqual(checked, [cloud.id: .started])
         checked = await watcher.check([(cloud, [UUID()])], keeping: [], at: start.addingTimeInterval(20 * 3_600)) { woken.append($1) }
-        XCTAssertEqual(checked, [cloud.id: .found("2 new alerts")], "the key made and Security Command Center that cannot be read")
-        XCTAssertTrue(woken.first?.contains(#"tool="security-events""#) == true && woken.first?.contains(#"since="2026-11-21T00:00:00Z""#) == true, "\(woken)")
+        XCTAssertEqual(checked, [cloud.id: .found("1 new alert, 1 coverage gap")])
+        let note = try XCTUnwrap(woken.first)
+        XCTAssertTrue(note.contains(#"tool="security-events" new="1" coverageGaps="scc""#), note)
+        XCTAssertTrue(note.contains(#"since="2026-11-21T08:00:00Z" until="2026-11-21T08:00:00Z""#), note)
         XCTAssertTrue(watcher.skillText(for: cloud)?.contains("Read them with `security-events`") == true)
         checked = await watcher.check([(cloud, [UUID()])], keeping: [], at: start.addingTimeInterval(20 * 3_600 + 300)) { woken.append($1) }
         XCTAssertEqual(checked, [cloud.id: .nothingNew], "told again, or the check failed")
