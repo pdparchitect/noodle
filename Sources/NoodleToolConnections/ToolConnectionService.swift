@@ -24,6 +24,14 @@ public actor ToolConnectionService {
     private var adapters: [String: any ToolConnectionAdapter] = [:]
     /// Each adapted connection's share of a service that takes only so many requests at once, kept across its calls.
     var gates: [UUID: RequestGate] = [:]
+    /// Long reads and alert checks can overlap. Share the current Google access token and serialize
+    /// renewal per connection, so each page need not consult the Keychain.
+    private struct GoogleAccess {
+        let gate = RequestGate(limit: 1)
+        var token: String?
+        var expiresAt = Date.distantPast
+    }
+    private var googleAccess: [UUID: GoogleAccess] = [:]
     /// The accounts each Identity Center sign-in covers, as last listed, and when.
     private var awsAccountLists: [UUID: (accounts: [AWSAccount], listed: Date)] = [:]
     /// Each Identity Center connection's role keys, by account, while they last.
@@ -206,6 +214,7 @@ public actor ToolConnectionService {
         queues[id] = nil
         queueTickets[id] = nil
         gates[id] = nil
+        googleAccess[id] = nil
         serverIcons[id] = nil
         try credentials.remove(id)
         try tokens.remove(id)
@@ -591,6 +600,11 @@ public actor ToolConnectionService {
             }
             try checkActive(connection.id, epoch: epoch)
             try credentials.save(authorized, id: connection.id)
+            if configuration?.issuer.host == "accounts.google.com" {
+                // A replacement sign-in may be for another account. Never join pages across sign-ins.
+                epochs[connection.id, default: 0] += 1
+                googleAccess[connection.id] = nil
+            }
             return .signedIn
         } catch {
             // Preserve cancellation/revocation even when URLSession reports its own error.
@@ -682,7 +696,8 @@ public actor ToolConnectionService {
 
     /// The header that proves who the connection is: its token as saved, or an OAuth access token,
     /// renewed first when it expires within `lasting` seconds.
-    private func authorization(for connection: ToolConnection, epoch: Int, deadline: Date, fresh: Bool = false, lasting: TimeInterval = 60) async throws -> ConnectionAuthorization {
+    private func authorization(for connection: ToolConnection, epoch: Int, deadline: Date, fresh: Bool = false,
+                               lasting: TimeInterval = 60, rejected: String? = nil) async throws -> ConnectionAuthorization {
         if let center = connection.awsIdentityCenter {
             // Signed out shows at once, before an adapter names an account.
             _ = try await awsSession(connection, epoch: epoch, deadline: deadline)
@@ -728,12 +743,18 @@ public actor ToolConnectionService {
             guard let token = secret.accessToken else { throw ToolConnectionServiceError.signInRequired }
             return .header("Authorization", "Bearer " + token)
         }
-        guard var stored = try credentials.load(connection.id), stored.endpoint == connection.endpoint,
-              stored.accessToken != nil else { throw ToolConnectionServiceError.signInRequired }
         try Self.requireOwnServer(connection)
         let oauthConfiguration = Self.oauthConfiguration(for: connection, bundleIdentifier: bundleIdentifier)
+        let google = oauthConfiguration?.issuer.host == "accounts.google.com"
+        if google && googleAccess[connection.id] == nil { googleAccess[connection.id] = GoogleAccess() }
+        let gate = google ? googleAccess[connection.id]?.gate : nil
+        try await gate?.enter()
+        defer { if let gate { Task { await gate.leave() } } }
+        try checkActive(connection.id, epoch: epoch, deadline: deadline)
+        guard var stored = try credentials.load(connection.id), stored.endpoint == connection.endpoint,
+              let current = stored.accessToken else { throw ToolConnectionServiceError.signInRequired }
         try oauth.validateConfiguration(stored, configuration: oauthConfiguration)
-        if fresh || (stored.expiresAt ?? .distantPast) < Date().addingTimeInterval(lasting) {
+        if fresh || rejected == current || (stored.expiresAt ?? .distantPast) < Date().addingTimeInterval(lasting) {
             do {
                 stored = try await oauth.refresh(stored, configuration: oauthConfiguration)
                 try checkActive(connection.id, epoch: epoch, deadline: deadline)
@@ -741,6 +762,7 @@ public actor ToolConnectionService {
                 try credentials.save(stored, id: connection.id)
             } catch ToolConnectionServiceError.signInRequired {
                 try checkActive(connection.id, epoch: epoch, deadline: deadline)
+                googleAccess[connection.id]?.token = nil
                 stored.accessToken = nil; stored.refreshToken = nil; stored.expiresAt = nil
                 try credentials.save(stored, id: connection.id)
                 throw ToolConnectionServiceError.signInRequired
@@ -749,10 +771,25 @@ public actor ToolConnectionService {
         try checkActive(connection.id, epoch: epoch, deadline: deadline)
         guard let token = stored.accessToken else { throw ToolConnectionServiceError.signInRequired }
         // A Google sign-in is good for every googleapis.com service its scopes allow.
-        if let oauthConfiguration, oauthConfiguration.issuer.host == "accounts.google.com" {
-            return .google(token, scopes: Set(oauthConfiguration.scopes + oauthConfiguration.unlistedScopes))
+        if google, let oauthConfiguration {
+            googleAccess[connection.id]?.token = token
+            googleAccess[connection.id]?.expiresAt = stored.expiresAt ?? .distantPast
+            let renewable = stored.refreshToken != nil
+            return .google(token, scopes: Set(oauthConfiguration.scopes + oauthConfiguration.unlistedScopes)) { rejected in
+                try await self.googleToken(for: connection, epoch: epoch, rejected: rejected, renewable: renewable)
+            }
         }
         return .header("Authorization", "Bearer " + token)
+    }
+
+    /// A page that lost a race with another reader's renewal can use its result directly.
+    private func googleToken(for connection: ToolConnection, epoch: Int, rejected: String?, renewable: Bool) async throws -> String {
+        try checkActive(connection.id, epoch: epoch)
+        guard let access = googleAccess[connection.id], let token = access.token else { throw ToolConnectionServiceError.signInRequired }
+        if !renewable || (token != rejected && access.expiresAt.timeIntervalSinceNow > 60) { return token }
+        let renewed = try await authorization(for: connection, epoch: epoch, deadline: Date().addingTimeInterval(30), rejected: rejected)
+        guard case .google(let value, _, _) = renewed else { throw ToolConnectionServiceError.signInRequired }
+        return value
     }
 
     /// Authentication primitive for native adapter operations. It returns only a fresh expiring access token;

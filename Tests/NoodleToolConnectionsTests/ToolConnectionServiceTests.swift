@@ -106,6 +106,10 @@ private final class FixtureState: @unchecked Sendable {
     /// The forms posted to Google's token endpoint, and every request to a googleapis.com stand-in.
     var googleExchanges: [String] = []
     var googleRequests: [(host: String, headers: [String: String])] = []
+    var googleStatuses: [Int] = []
+    var googleRefusal: String?
+    var googlePages: [String] = []
+    var googleLifetime = 3599
     /// Every request to an org's own sign-in server or API, as an Okta org's are: its host, path, headers and body.
     var orgRequests: [(host: String, path: String, headers: [String: String], body: String)] = []
     /// The scopes a sign-in server that names its tenant in its path grants, as Microsoft lists them: never offline_access.
@@ -231,9 +235,13 @@ private final class FixtureState: @unchecked Sendable {
                 return (200, ["access_token": "device-token", "token_type": "bearer", "scope": deviceScope])
             case "/token" where request.url!.host == "oauth2.googleapis.com":
                 googleExchanges.append(String(data: Self.body(request), encoding: .utf8) ?? "")
-                return (200, ["access_token": "google-access-\(googleExchanges.count)", "token_type": "Bearer", "expires_in": 3599])
+                if invalidGrant { return (400, ["error": "invalid_grant"]) }
+                return (200, ["access_token": "google-access-\(googleExchanges.count)", "token_type": "Bearer", "expires_in": googleLifetime])
             case "/google":
                 googleRequests.append((request.url!.host!, request.allHTTPHeaderFields ?? [:]))
+                googlePages.append(request.url!.query ?? "")
+                if let googleRefusal { return (401, ["error": ["details": [["reason": googleRefusal]]]]) }
+                if !googleStatuses.isEmpty { return (googleStatuses.removeFirst(), [:]) }
                 return (200, [:])
             case "/aws":
                 awsRequests.append((request.url!.host!, request.allHTTPHeaderFields ?? [:]))
@@ -1474,6 +1482,131 @@ final class ToolConnectionServiceTests: XCTestCase {
             let kept = await client.hasCredentials(connection)
             XCTAssertFalse(kept, "\(connection.name) was not forgotten")
         }
+    }
+
+    private func googleReport() async throws -> (ToolConnectionService, ToolConnection, TestVault) {
+        let tool = ToolDefinition(id: "reports", name: "Reports", summary: "", defaultInstructions: "", iconName: "reports",
+            configuration: .connection(.init(endpointTemplate: "https://admin.googleapis.com",
+                fields: [ToolField(key: "clientID", title: "Client ID", placeholder: "client", kind: .identifier)],
+                oauth: .google(scopes: ["https://www.googleapis.com/auth/admin.reports.audit.readonly"], clients: []),
+                oauthClientField: "clientID", adapter: "reports")))
+        ToolCatalog.use([tool])
+        let record = try tool.makeConnection(name: "Reports", values: ["clientID": "test"])
+        let vault = TestVault(), client = service(vault: vault)
+        let redirect = try XCTUnwrap(ToolConnectionService.configuredRedirectURI(for: record))
+        try await client.signIn(record, redirectURI: redirect) { url in
+            let state = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "state" }?.value ?? ""
+            return URL(string: redirect.absoluteString + "?state=\(state)&code=granted")!
+        }
+        var grant = try XCTUnwrap(vault.load(record.id))
+        grant.refreshToken = "test-refresh"
+        vault.save(grant, id: record.id)
+        return (client, record, vault)
+    }
+
+    func testGoogleLongReadRenewsAndContinuesFromTheRejectedPage() async throws {
+        defer { ToolCatalog.use(ToolCatalog.noodle) }
+        struct Report: ToolConnectionAdapter {
+            func tools(for connection: ToolConnection) async throws -> Data { Data() }
+            func timeLimit(_ tool: String, arguments: Data, scripted: Bool) -> TimeInterval? { 3600 }
+            func call(_ tool: String, arguments: Data, connection: ToolConnection, access: ToolConnectionAccess) async throws -> Data {
+                for page in 1...3 {
+                    let url = URL(string: "https://admin.googleapis.com/google?page=\(page)")!
+                    let (_, response) = try await access.data(for: URLRequest(url: url))
+                    XCTAssertEqual(response.statusCode, 200)
+                }
+                return Data()
+            }
+        }
+        let (client, record, vault) = try await googleReport()
+        await client.useAdapters(["reports": Report()])
+        let state = FixtureProtocol.state
+        state.googleStatuses = [200, 401, 200, 200]
+        let call = MCPBridgeRequest(session: "", connectionID: record.id, action: .call, tool: "report", arguments: nil)
+        _ = try await client.perform(call, connection: record)
+        XCTAssertEqual(state.googlePages, ["page=1", "page=2", "page=2", "page=3"])
+        XCTAssertEqual(state.googleRequests.map { $0.headers["Authorization"] },
+                       ["Bearer google-access-1", "Bearer google-access-1", "Bearer google-access-2", "Bearer google-access-2"])
+        XCTAssertEqual(state.googleExchanges.count, 2)
+        XCTAssertEqual(vault.load(record.id)?.accessToken, "google-access-2")
+    }
+
+    func testGoogleReadRetriesOnlyOnceAndNeverReplaysWritesOrForbiddenRequests() async throws {
+        defer { ToolCatalog.use(ToolCatalog.noodle) }
+        let (client, record, _) = try await googleReport()
+        let access = try await client.access(for: record)
+        let state = FixtureProtocol.state
+        state.googleStatuses = [403, 401, 401, 401]
+        for (method, status) in [("GET", 403), ("POST", 401), ("GET", 401)] {
+            var request = URLRequest(url: record.endpoint.appendingPathComponent("google"))
+            request.httpMethod = method
+            let (_, response) = try await access.data(for: request)
+            XCTAssertEqual(response.statusCode, status)
+            if state.googleRequests.count <= 2 { XCTAssertEqual(state.googleExchanges.count, 1) }
+        }
+        XCTAssertEqual(state.googleRequests.count, 4)
+        XCTAssertEqual(state.googleExchanges.count, 2)
+    }
+
+    func testGoogleReadPreservesExplicitScopeAndServiceRefusalsWithoutRefreshing() async throws {
+        defer { ToolCatalog.use(ToolCatalog.noodle) }
+        let (client, record, _) = try await googleReport()
+        let access = try await client.access(for: record)
+        let state = FixtureProtocol.state
+        for reason in ["ACCESS_TOKEN_SCOPE_INSUFFICIENT", "SERVICE_DISABLED"] {
+            state.googleRefusal = reason
+            let (data, response) = try await access.data(for: URLRequest(url: record.endpoint.appendingPathComponent("google")))
+            XCTAssertEqual(response.statusCode, 401)
+            XCTAssertTrue(String(decoding: data, as: UTF8.self).contains(reason))
+        }
+        XCTAssertEqual(state.googleExchanges.count, 1)
+        XCTAssertEqual(state.googleRequests.count, 2)
+    }
+
+    func testGoogleReadChecksExpiryBeforeSendingAndSharesRenewalAcrossReaders() async throws {
+        defer { ToolCatalog.use(ToolCatalog.noodle) }
+        let state = FixtureProtocol.state
+        state.googleLifetime = 10
+        let (client, record, _) = try await googleReport()
+        let access = try await client.access(for: record)
+        state.googleLifetime = 3599
+        let url = record.endpoint.appendingPathComponent("google")
+        async let first = access.data(for: URLRequest(url: url))
+        async let second = access.data(for: URLRequest(url: url))
+        _ = try await (first, second)
+        XCTAssertEqual(state.googleExchanges.count, 3)
+        XCTAssertEqual(state.googleRequests.map { $0.headers["Authorization"] }, ["Bearer google-access-3", "Bearer google-access-3"])
+    }
+
+    func testGoogleReadCannotContinueAcrossANewSignIn() async throws {
+        defer { ToolCatalog.use(ToolCatalog.noodle) }
+        let (client, record, _) = try await googleReport()
+        let access = try await client.access(for: record)
+        let redirect = try XCTUnwrap(ToolConnectionService.configuredRedirectURI(for: record))
+        try await client.signIn(record, redirectURI: redirect) { url in
+            let state = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "state" }?.value ?? ""
+            return URL(string: redirect.absoluteString + "?state=\(state)&code=granted")!
+        }
+        do {
+            _ = try await access.data(for: URLRequest(url: record.endpoint.appendingPathComponent("google")))
+            XCTFail("The previous read must stop when the account changes")
+        } catch ToolConnectionServiceError.revoked {}
+        XCTAssertTrue(FixtureProtocol.state.googleRequests.isEmpty)
+    }
+
+    func testGoogleReadStopsWhenRefreshIsRevoked() async throws {
+        defer { ToolCatalog.use(ToolCatalog.noodle) }
+        let (client, record, vault) = try await googleReport()
+        let access = try await client.access(for: record)
+        let state = FixtureProtocol.state
+        state.googleStatuses = [401]
+        state.invalidGrant = true
+        do {
+            _ = try await access.data(for: URLRequest(url: record.endpoint.appendingPathComponent("google")))
+            XCTFail("A revoked sign-in must stop the read")
+        } catch ToolConnectionServiceError.signInRequired {}
+        XCTAssertNil(vault.load(record.id)?.refreshToken)
+        XCTAssertEqual(state.googleRequests.count, 1)
     }
 
     func testWorkspaceSignInReachesOnlyTheAdditionalGoogleServicesItsScopesName() async throws {

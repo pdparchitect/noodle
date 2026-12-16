@@ -218,7 +218,12 @@ public struct ToolConnectionAccess: Sendable {
             throw ToolConnectionError.message("A tool adapter may only reach its own service.")
         }
         var request = request
-        authorization?.apply(to: &request)
+        var googleToken: String?
+        if case .google(_, _, let current) = authorization {
+            guard await authorize() else { throw ToolConnectionServiceError.revoked }
+            googleToken = try await current(nil)
+        }
+        authorization?.apply(to: &request, googleToken: googleToken)
         // A service that turned the request away for now gets it again after a pause, as long as a bot would wait.
         var attempt = 1, waited = 0.0
         while true {
@@ -227,6 +232,19 @@ public struct ToolConnectionAccess: Sendable {
             catch {
                 ToolAdapterDiagnostics.failure(error)
                 throw error
+            }
+            // Renew at most once for this page. A refusal of a write must never replay it.
+            if response.statusCode == 401, let rejected = googleToken, Self.isRead(request.httpMethod),
+               case .google(_, _, let current) = authorization, Self.canRenewGoogleAccess(data) {
+                guard await authorize() else { throw ToolConnectionServiceError.revoked }
+                let renewed = try await current(rejected)
+                guard await authorize() else { throw ToolConnectionServiceError.revoked }
+                if renewed != rejected {
+                    googleToken = nil
+                    authorization?.apply(to: &request, googleToken: renewed)
+                    Retries.counting?.add()
+                    continue
+                }
             }
             guard attempt < Self.attempts, let pause = Self.pause(after: response, data, method: request.httpMethod, attempt: attempt,
                                                                   signedForAWS: authorization?.signsForAWS == true),
@@ -258,13 +276,33 @@ public struct ToolConnectionAccess: Sendable {
 
     static let attempts = 4, patience = 30.0
 
+    private static func isRead(_ method: String?) -> Bool {
+        ["GET", "HEAD"].contains(method?.uppercased() ?? "GET")
+    }
+
+    // Google can report configuration problems as 401. Preserve the original refusal for the adapter.
+    private static func canRenewGoogleAccess(_ data: Data) -> Bool {
+        let reason = String(decoding: data, as: UTF8.self)
+        return !googleScopeMissing(reason) && !googleAPIDisabled(reason)
+    }
+
+    public static func googleScopeMissing(_ reason: String) -> Bool {
+        let lower = reason.lowercased()
+        return lower.contains("insufficient authentication scopes") || lower.contains("access_token_scope_insufficient")
+    }
+
+    public static func googleAPIDisabled(_ reason: String) -> Bool {
+        let lower = reason.lowercased()
+        return lower.contains("has not been used in project") || lower.contains("service_disabled") || lower.contains("it is disabled")
+    }
+
     /// How long to wait before sending a request again, or nil when it should not be: only when the service was rate
     /// limiting, or could not answer a read. A write it could not answer may still have been done, so it never goes twice.
     /// A request signed for AWS is also tried again when AWS throttled it, which it says with a 400 or 503 naming a
     /// throttling error rather than a 429; AWS did nothing with such a request, so even a write goes again, as AWS's own
     /// SDKs send it. Only AWS's requests are read that way, so no other service's 400 is ever sent twice.
     static func pause(after response: HTTPURLResponse, _ data: Data, method: String?, attempt: Int, signedForAWS: Bool = false) -> Double? {
-        let read = ["GET", "HEAD"].contains(method?.uppercased() ?? "GET")
+        let read = isRead(method)
         guard response.statusCode == 429 || (response.statusCode == 503 && read) || isQuotaRefusal(response.statusCode, data)
                 || (signedForAWS && isAWSThrottle(response.statusCode, data)) else { return nil }
         if let asked = response.value(forHTTPHeaderField: "Retry-After").flatMap(retryAfter) { return asked }
@@ -432,7 +470,7 @@ enum ConnectionAuthorization: Sendable {
     /// An organisation's Identity Center sign-in, which signs as one of its accounts once the adapter names it.
     case awsOrganisation(AWSOrganisation)
     /// A Google access token, good for every googleapis.com service its scopes allow.
-    case google(String, scopes: Set<String>)
+    case google(String, scopes: Set<String>, current: @Sendable (_ rejected: String?) async throws -> String)
     /// A Duo Admin API application's integration key and secret key, which sign each request rather than going with it.
     case duo(integrationKey: String, secretKey: String)
 
@@ -447,7 +485,7 @@ enum ConnectionAuthorization: Sendable {
     /// by their preset's scopes can receive the same Google sign-in.
     func reaches(_ host: String, from home: String) -> Bool {
         switch self {
-        case .google(_, let scopes) where home == "admin.googleapis.com":
+        case .google(_, let scopes, _) where home == "admin.googleapis.com":
             switch host {
             case "cloudidentity.googleapis.com": return scopes.contains("https://www.googleapis.com/auth/cloud-identity.policies.readonly")
             case "openidconnect.googleapis.com": return scopes.contains("https://www.googleapis.com/auth/userinfo.email")
@@ -461,12 +499,12 @@ enum ConnectionAuthorization: Sendable {
         }
     }
 
-    func apply(to request: inout URLRequest) {
+    func apply(to request: inout URLRequest, googleToken: String? = nil) {
         switch self {
         case .header(let name, let value):
             request.setValue(value, forHTTPHeaderField: name)
-        case .google(let token, _):
-            request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        case .google(let token, _, _):
+            request.setValue("Bearer " + (googleToken ?? token), forHTTPHeaderField: "Authorization")
         case .parameter(let name, let value):
             guard let url = request.url, var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return }
             components.queryItems = (components.queryItems ?? []).filter { $0.name != name } + [URLQueryItem(name: name, value: value)]

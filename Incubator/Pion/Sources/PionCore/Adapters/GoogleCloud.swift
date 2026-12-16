@@ -321,15 +321,15 @@ public enum GoogleCloud {
         case ServiceError.status(let code, let reason): said = reason ?? ""; status = code
         default: return nil
         }
-        let lower = said.lowercased()
-        if lower.contains("insufficient authentication scopes") || lower.contains("access_token_scope_insufficient") {
+        if ToolConnectionAccess.googleScopeMissing(said) {
             return "the sign-in lacks the scope \(need.scope)\(need.scope == platformScope ? "" : ", or \(platformScope) for Google Cloud Audit"): add it under Google Auth Platform › Data Access if it is missing, then sign the tool in again in Settings › Tools."
         }
-        if lower.contains("has not been used in project") || lower.contains("service_disabled") || lower.contains("it is disabled") {
+        if ToolConnectionAccess.googleAPIDisabled(said) {
             // Google names the page that turns it on, with the project.
             let link = said.range(of: #"https://\S+"#, options: .regularExpression).map { String(said[$0]).trimmingCharacters(in: CharacterSet(charactersIn: ".,)")) }
             return "the \(need.api) is turned off in the tool's Google Cloud project: enable it at \(link ?? "https://console.cloud.google.com/apis/library/" + need.apiID), then try again."
         }
+        let lower = said.lowercased()
         if let inactive = need.inactive, lower.contains("activat") || lower.contains("onboard") || lower.contains("not enabled for") {
             return inactive
         }
