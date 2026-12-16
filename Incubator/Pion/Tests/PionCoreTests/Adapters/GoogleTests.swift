@@ -1979,6 +1979,53 @@ final class GoogleTests: XCTestCase {
         XCTAssertEqual(quiet, [])
     }
 
+    private func grant(_ n: Int, _ scopes: String, user: String = "alice", client: String = "one", event: String = "authorize") -> String {
+        let parameters = #"{"name":"client_id","value":"\#(client)"},{"name":"scope","value":"\#(scopes)"}"#
+        return Self.item(n, event, parameters: parameters).replacingOccurrences(of: "u\(n)@", with: "\(user)@")
+    }
+
+    func testWorkspaceGrantChangesOnlyWakeForNewOrExpandedAccess() async throws {
+        let mail = "https://mail.google.com/", files = "https://www.googleapis.com/auth/drive.readonly"
+        let grants = [grant(1, mail + " " + files), grant(2, files + ", " + mail), grant(3, mail), grant(4, mail + " " + files),
+                      grant(5, mail, user: "bob"), grant(6, mail, client: "two"), grant(8, mail), grant(9, mail),
+                      grant(10, "openid"), grant(11, mail), grant(12, mail, client: ""), grant(13, mail, client: "")]
+        let service = FakeService()
+        let revoke = grant(7, "", event: "revoke")
+        service.answers["/admin/reports/v1/activity/users/all/applications/token?eventName=revoke&maxResults=1000&startTime=2026-11-14T00:00:00Z"] =
+            (200, #"{"items":[\#(revoke)]}"#)
+        let found = try await watch(["token": (200, #"{"items":[\#(grants.reversed().joined(separator: ","))]}"#)], service: service)
+        XCTAssertEqual(found.map { String($0.id.split(separator: "/")[2]) }, ["13", "12", "11", "8", "6", "5", "4", "1"])
+        let raw = try await callTool(GoogleWorkspace.adapter, "security-events", #"{"since":"2026-11-14T00:00:00Z"}"#, on: service, in: workspace)
+        XCTAssertEqual((raw.structured?["events"] as? [[String: Any]])?.count, grants.count - 1, "Manual reads keep every sensitive grant")
+    }
+
+    func testWorkspaceGrantChangesAreSelectedBeforeTheWatchLimit() async throws {
+        let mail = "https://mail.google.com/"
+        let grants = (1...510).map { grant($0, mail) } + [grant(511, mail, user: "bob")]
+        let found = try await watch(["token": (200, #"{"items":[\#(grants.joined(separator: ","))]}"#)])
+        XCTAssertEqual(found.count, 2)
+        XCTAssertTrue(found.contains { $0.id.contains("/511/authorize/") })
+    }
+
+    func testWorkspaceGrantChangesStayQuietAsTheWindowMoves() async throws {
+        let mail = "https://mail.google.com/"
+        let service = FakeService()
+        let token = "/admin/reports/v1/activity/users/all/applications/token"
+        let first = try await watch(["token": (200, #"{"items":[\#(grant(1, mail)),\#(grant(2, mail))]}"#)], service: service)
+        XCTAssertEqual(first.map(\.id), ["token/2026-11-14T09:01:00.000Z/1/authorize/0"])
+        let since = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-11-14T09:02:00Z"))
+        service.answers[token] = (200, #"{"items":[\#(grant(2, mail)),\#(grant(3, mail))]}"#)
+        let repeated = try await GoogleWorkspace.adapter.alerts(since: since, connection: workspace, access: service)
+        XCTAssertTrue(repeated.isEmpty, "\(repeated)")
+        let other = try GoogleWorkspace.preset.makeConnection(name: "Other", values: ["clientID": "1234-abc.apps.googleusercontent.com"])
+        let separate = try await GoogleWorkspace.adapter.alerts(since: since, connection: other, access: service)
+        XCTAssertEqual(separate.map(\.id), ["token/2026-11-14T09:02:00.000Z/2/authorize/0"])
+        service.answers[token + "?eventName=revoke&maxResults=1000&startTime=2026-11-14T09:02:00Z"] = (403, "{}")
+        let uncertain = try await GoogleWorkspace.adapter.alerts(since: since, connection: workspace, access: service)
+        XCTAssertEqual(uncertain.filter { $0.id.hasPrefix("token/") }.count, 2, "Missing revocations cannot establish unchanged access")
+        XCTAssertTrue(uncertain.contains { $0.id.hasPrefix("unreadable/token/") })
+    }
+
     /// A Takeout started or scheduled, a Vault export made or a retention rule changed or deleted, and an admin moving an
     /// account's data to someone else wake the agents; a Takeout completing or downloaded, and a Vault search, do not.
     /// The Takeout and Vault reports are read whole.

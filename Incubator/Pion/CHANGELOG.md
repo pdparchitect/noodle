@@ -34,6 +34,7 @@
 
 ### Changed
 
+- Google Workspace Detection skips repeat authorisations when the same user grants the same app unchanged or narrower access. New sensitive grants, wider access and grants after revocation still wake agents. The full history remains available on request.
 - Click an agent in **Assigned To** or **Alerts** on a tool’s page to open its profile. Only × removes the assignment.
 - GitHub Detection and Audit ask GitHub to omit leaked values from secret scanning alerts, including background and access checks.
 - Google Workspace’s settings, domains and list of every phone, and Google Cloud’s public resources, organisation policies and findings summary, are now in the new Audit tools. Add those to keep them. Google Workspace Detection no longer asks for the organisation’s settings.

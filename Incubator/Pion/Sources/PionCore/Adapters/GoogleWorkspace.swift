@@ -2,6 +2,7 @@ import Foundation
 import NoodleCore
 import NoodleToolConnections
 import Security
+import Synchronization
 
 /// The steps Google Workspace's and Google Cloud's tools share: a Google Cloud project for the four that read and another
 /// for the two that act, each with one iOS client. Signing out revokes what an account granted to a whole project, every
@@ -332,6 +333,17 @@ public enum GoogleWorkspace {
         /// or a domain-wide delegation, and whether it impersonated the user.
         var via: String? = nil, viaClient: String? = nil, impersonated: Bool? = nil
 
+        var grantScopes: Set<String> {
+            Set((parameters["scope"] ?? "").split { $0.isWhitespace || $0 == "," || $0 == "|" }.map(String.init))
+        }
+
+        /// Missing scopes cannot establish that a grant is harmless.
+        var lowRiskGrant: Bool {
+            guard let most = watchedRisk["\(application)/\(event)"] else { return false }
+            let scopes = grantScopes
+            return !scopes.isEmpty && (risk(Array(scopes))?.rank ?? Int.max) > most
+        }
+
         /// The details that matter for each kind of event, shown before the rest.
         static let keyDetails = [
             "doc_title", "target_user", "visibility", "old_visibility", "new_value", "old_value", "target_domain", "owner", "doc_id",
@@ -637,7 +649,7 @@ public enum GoogleWorkspace {
     /// The reports in `readWhole` are read once each, and the apps granted access are read further than `limit`, as
     /// most of what they hold is left out here; a report read whole that had more than `mostRead` is then read event by
     /// event as well, and only those reads can be cut short.
-    static func securityEvents(_ service: ServiceClient, since: String, until: String?, limit: Int) async -> Gathered {
+    static func securityEvents(_ service: ServiceClient, since: String, until: String?, limit: Int, forWatch: Bool = false) async -> Gathered {
         let window: [String: String?] = ["startTime": since, "endTime": until]
         let byName = { (watch: (application: String, event: String, unless: (parameter: String, value: String)?)) in
             let label = "\(watch.application)/\(watch.event)"
@@ -688,12 +700,8 @@ public enum GoogleWorkspace {
                 return pair.count == 2 && event.parameters[pair[0]] != pair[1]
             } ?? false
             let other = watchedOnly[label].map { only in !only.values.contains(event.parameters[only.parameter] ?? "") } ?? false
-            // A grant counts only for what its scopes let the app do; one whose scopes are not known counts.
-            let harmless = watchedRisk[label].map { most in
-                let scopes = (event.parameters["scope"] ?? "").components(separatedBy: ", ").filter { !$0.isEmpty }
-                return !scopes.isEmpty && (risk(scopes)?.rank ?? Int.max) > most
-            } ?? false
-            return filtered || other || harmless || ((unless[label] ?? nil).map { event.parameters[$0.parameter] == $0.value } ?? false)
+            // A reduction to low-risk access matters when comparing the next grant.
+            return filtered || other || (!forWatch && event.lowRiskGrant) || ((unless[label] ?? nil).map { event.parameters[$0.parameter] == $0.value } ?? false)
         }
         return gathered
     }
@@ -940,6 +948,48 @@ extension GoogleWorkspace {
         /// again within hours is read from before it failed.
         static let unread = UnreadFeeds()
 
+        private struct Grant: Hashable {
+            let user: String, client: String
+            init?(_ event: Event) {
+                guard let user = event.user, !user.isEmpty, let client = event.parameters["client_id"], !client.isEmpty else { return nil }
+                self.user = user.lowercased()
+                self.client = client
+            }
+        }
+
+        private struct Change {
+            let time: Date, scopes: Set<String>
+        }
+
+        /// Replay the overlapping window from the access just before it. A late revocation can then make an
+        /// apparently routine grant worth reporting. Keep only changes, in memory, separately for each connection.
+        private static let grants = Mutex<[UUID: [Grant: [Change]]]>([:])
+
+        private func changes(_ events: [Event], since: Date, account: UUID?, complete: Bool) -> [Event] {
+            let previous = account.flatMap { id in Self.grants.withLock { $0[id] } } ?? [:]
+            var history = previous.compactMapValues { changes -> [Change]? in
+                guard let prior = changes.last(where: { $0.time < since }), !prior.scopes.isEmpty else { return nil }
+                return [prior]
+            }
+            var quiet = Set<String>()
+            for event in events.reversed() where event.application == "token" {
+                guard let key = Grant(event) else {
+                    if event.event == "revoke" { history.removeAll() }
+                    continue
+                }
+                let scopes = event.event == "revoke" ? [] : event.grantScopes
+                let before = history[key]?.last?.scopes
+                if complete, !scopes.isEmpty, let before, scopes.isSubset(of: before), event.impersonated != true {
+                    quiet.insert(event.id)
+                }
+                if scopes != before, let time = ServiceAlert.time(event.time) {
+                    history[key, default: []].append(Change(time: time, scopes: scopes))
+                }
+            }
+            if let account { Self.grants.withLock { $0[account] = complete && !history.isEmpty ? history : nil } }
+            return events.filter { $0.application != "token" || ($0.event == "authorize" && !quiet.contains($0.id) && !$0.lowRiskGrant) }
+        }
+
         func check(since: Date, on service: ServiceClient) async throws -> [ServiceAlert] {
             try await alerts(since: since, on: service, account: nil)
         }
@@ -951,19 +1001,28 @@ extension GoogleWorkspace {
         /// A check of `account`, when known; without one, a report failing for a passing reason holds the watch back
         /// at every check, and one that cannot be read is told at every check.
         func alerts(since: Date, on service: ServiceClient, account: UUID?) async throws -> [ServiceAlert] {
-            let gathered = await GoogleWorkspace.securityEvents(service, since: ISO8601DateFormatter().string(from: since), until: nil, limit: ServiceAlert.most)
+            let start = ISO8601DateFormatter().string(from: since)
+            var gathered = await GoogleWorkspace.securityEvents(service, since: start, until: nil, limit: ServiceAlert.most, forWatch: true)
             if gathered.searched.isEmpty, let first = gathered.failed.first { throw ServiceError.input(first.1) }
+            // A revoke is context for the next grant, never a wake of its own.
+            if gathered.events.contains(where: { $0.application == "token" && Grant($0) != nil })
+                || account.map({ id in Self.grants.withLock { $0[id] != nil } }) == true {
+                gathered.add(await GoogleWorkspace.gather(service, [(label: "token/revoke", application: "token", user: "all",
+                    event: "revoke", query: ["startTime": start])], limit: GoogleWorkspace.mostRead, diagnosticFeed: true))
+            }
             let passing = Set(gathered.passing)
             var reports = Set<String>()
             let unreadable = (gathered.failed + gathered.partial).map { String($0.0.prefix { $0 != "/" }) }.filter { reports.insert($0).inserted }
             // What to tell, by what it is kept under: each report that cannot be read, and each watched event kept only
             // in part that was still cut short.
             let notices: [(key: String, id: String)] = unreadable.map { ($0, "unreadable/\($0)") }
-                + gathered.cut.filter(GoogleWorkspace.keptInPart).sorted().map { ("more/\($0)", "unchecked/\($0)") }
+                + gathered.cut.filter { $0 == "token/revoke" || GoogleWorkspace.keptInPart($0) }.sorted().map { ("more/\($0)", "unchecked/\($0)") }
             // A report that could not be read for now fails the whole check, so the watch stays where it is and the
             // next check reads the same window again, rather than moving past what that report would have found.
             let told = try Self.unread.take(notices, passing: passing, holds: true, since: since, account: account)
-            return told + GoogleWorkspace.inTurn(gathered.events, most: ServiceAlert.most - told.count).compactMap { event in
+            let complete = !unreadable.contains("token") && !gathered.cut.contains { $0.hasPrefix("token/") }
+            let events = changes(gathered.events, since: since, account: account, complete: complete)
+            return told + GoogleWorkspace.inTurn(events, most: ServiceAlert.most - told.count).compactMap { event in
                 ServiceAlert.time(event.time).map { ServiceAlert(id: event.id, time: $0) }
             }
         }
