@@ -126,11 +126,19 @@ public enum HarnessStorage {
     }
 
     public var installationGuide: HarnessInstallationGuide {
+        #if os(Windows)
+        HarnessInstallationGuide(
+            command: "irm https://chatgpt.com/codex/install.ps1 | iex",
+            instructions: "OpenAI’s official installer for Windows, run in PowerShell. It installs Codex outside \(ProductIdentity.current.name), available to other apps and your shell.",
+            documentationURL: URL(string: "https://learn.chatgpt.com/docs/codex/cli")!
+        )
+        #else
         HarnessInstallationGuide(
             command: "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
             instructions: "Run OpenAI’s official installer in Terminal, then return here and check the installation. It installs Codex outside \(ProductIdentity.current.name), available to other apps and your shell. Follow any prompts shown by the installer.",
             documentationURL: URL(string: "https://learn.chatgpt.com/docs/codex/cli")!
         )
+        #endif
     }
 
     private func session(for installation: HarnessInstallation, refresh: Bool = false,

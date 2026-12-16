@@ -958,6 +958,15 @@ public final class AgentRuntimeCoordinator {
         return installation
     }
 
+    /// Looks for every harness where `discovery` says from now on, as after an app that names where each is found one
+    /// installed.
+    public func replaceDiscovery(_ discovery: HarnessDiscovery) {
+        self.discovery = discovery
+        installationChanges += 1
+        let found = discovery.discover().map { offered(hostInstallations[$0.provider] ?? $0) }
+        if installations != found { installations = found }
+    }
+
     /// Looks for one harness again after Noodle changed its files or which copy it prefers,
     /// asking the Agent Host too where only it can see the person's own installation.
     @discardableResult

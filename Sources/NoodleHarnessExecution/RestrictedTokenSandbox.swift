@@ -71,6 +71,15 @@ public struct RestrictedTokenSandbox: Sendable {
         ]
     }
 
+    /// What a harness working on a login itself runs with, as to sign in to it or renew it: the login's folder in
+    /// place of a home, a temporary folder inside it, and what points the harness at the login.
+    public static func environment(login: HarnessProfile, profiles: HarnessProfileStore,
+                                   messenger: URL? = HarnessSandbox.messenger) -> [String: String] {
+        let home = profiles.loginHome(login), temporary = home.appendingPathComponent("tmp", isDirectory: true)
+        try? FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
+        return profiles.environment(login, over: environment(home: home, temporary: temporary, messenger: messenger))
+    }
+
     static var system: String { ProcessInfo.processInfo.environment["SystemRoot"] ?? #"C:\Windows"# }
 
     /// Windows's own programs, and Git's, which Claude Code runs its commands with. PowerShell is left out: it
