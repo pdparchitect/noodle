@@ -4,6 +4,7 @@
 
 ### Added
 
+- **GitHub Audit** lists deployment environments, protection rules and reviewers. See Actions secret and variable names, dates and repository access across the organisation, individual repositories and environments. The inventory omits values. Existing Audit Apps need additional read permissions for these inventories.
 - **Kandji Detection** finds what should not be on your Macs: startup items, apps, system extensions, app permissions and local accounts across the fleet, with what is odd, new or on few Macs first, plus what Iru EDR and Vulnerability Management found.
 - Kandji Detection wakes its agents for malware not quarantined, malicious behavior not blocked and odd startup items no Mac had before. Malware and malicious behavior wake them within minutes, and again when they reach another Mac; startup items come once for the whole fleet, at most once an hour.
 - The Kandji tools read what is on your Macs with either set of permissions Iru lists for it, **Prism** or **v2 APIs (Preview) › Prism Categories**, and check-access names both when a token has neither.
@@ -27,6 +28,7 @@
 
 ### Changed
 
+- GitHub Detection and Audit ask GitHub to omit leaked values from secret scanning alerts, including background and access checks.
 - Google Workspace’s settings, domains and list of every phone, and Google Cloud’s public resources, organisation policies and findings summary, are now in the new Audit tools. Add those to keep them. Google Workspace Detection no longer asks for the organisation’s settings.
 - The Google tools’ Setup Steps and guides now use two Google Cloud projects, one for the tools that read and one for the Containment tools, and say which accounts to make for all six. Accounts you already added keep working.
 - The Kandji tool is now three, Detection, Audit and Containment, each with an API token of its own. Blueprint compliance and the list of admins are in Kandji Audit.

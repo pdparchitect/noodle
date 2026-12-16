@@ -14,7 +14,8 @@ Pion has three GitHub tools, each for one organisation:
   repositories hold: its security settings, members without two-factor
   authentication, the other GitHub Apps installed, webhooks, each repository's
   secret scanning, push protection and branch rules, deploy keys, fine-grained
-  personal access tokens, GitHub Actions settings and runners, SAML credential
+  personal access tokens, GitHub Actions settings and runners, deployment
+  environments, secret and variable names, SAML credential
   authorizations, its repositories, their workflow runs and the checks on
   their commits, and its security alerts. With your approval it gives agents a
   token to clone the code and analyse it. It only reads.
@@ -134,21 +135,38 @@ every other at **No access**.
 
 | Section | Permission | What reads it |
 | --- | --- | --- |
-| Repository | Actions | workflow runs and their jobs |
+| Repository | Actions | workflow runs, jobs, deployment environments and protection rules |
 | Repository | Administration | deploy keys |
 | Repository | Checks | check runs on a commit, and what a failed job reported |
 | Repository | Code scanning alerts | security alerts |
 | Repository | Commit statuses | statuses on a commit |
 | Repository | Contents | cloning the code with the temporary token |
 | Repository | Dependabot alerts | security alerts |
+| Repository | Environments | environment secret and variable inventories |
 | Repository | Metadata | repositories and their branch rules (GitHub requires it) |
 | Repository | Secret scanning alerts | security alerts |
+| Repository | Secrets | repository secrets and organisation secrets available to the repository |
+| Repository | Variables | repository variables and organisation variables available to the repository |
 | Organization | Administration | App installations, code security configurations, Actions policy, SAML authorizations |
 | Organization | Members | members, owners, outside collaborators, teams, two-factor filters |
 | Organization | Personal access token requests | pending fine-grained token requests |
 | Organization | Personal access tokens | fine-grained tokens with access |
+| Organization | Secrets | organisation secret names, dates and repository access |
 | Organization | Self-hosted runners | self-hosted runners |
+| Organization | Variables | organisation variable names, dates and repository access |
 | Organization | Webhooks | webhooks |
+
+**Already using Pion Audit?** Open its **Permissions & events**. For a full
+Actions inventory, set **Environments**, **Secrets** and **Variables** under
+**Repository permissions** and **Secrets** and **Variables** under
+**Organization permissions** to **Read-only**. Save, have an owner approve
+the changes under **Settings › GitHub Apps › Configure**, then run
+**check-access** on GitHub Audit. Detection and Containment need no changes.
+
+Grant only the scopes you want reviewed. GitHub never returns stored Actions
+secret values. It does send variable values to Pion, which leaves them out of
+the inventory. Approved temporary credentials can read those values directly,
+including environment variables through **Environments**.
 
 Contents lets the token agents are given read the code of every repository
 the App is installed on, so install Pion Audit only on the repositories agents
@@ -202,7 +220,9 @@ reviewing the organisation's settings.
 
 | Read | Who can |
 | --- | --- |
-| `repositories`, `workflow-runs`, `workflow-run`, `commit-checks`, cloning code | anyone who can read the repository; a security manager reads every one |
+| `repositories`, `workflow-runs`, `workflow-run`, `commit-checks`, `environments`, cloning code | anyone who can read the repository; a security manager reads every one |
+| `actions-inventory` on a repository or environment | a collaborator with access to that repository's Actions secrets or variables |
+| `actions-inventory` on the organisation | someone with access to the organisation's Actions secrets or variables |
 | `security-alerts`, code security configurations in `org-settings` | an owner or security manager |
 | `repo-security` | an owner, a security manager or the repository's admin; any member sees branch rules |
 | `deploy-keys` | an owner or the repository's admin |
@@ -305,6 +325,16 @@ GitHub Audit, besides `people`, `teams` and `security-alerts`:
 - `actions-settings`: which repositories may run Actions and which actions,
   the `GITHUB_TOKEN`'s default permissions, whether workflows may approve pull
   requests, and self-hosted runners.
+- `environments` lists a repository's deployment environments, required
+  reviewers, wait times, self-review and administrator bypass settings. Name
+  one environment to include its branch and tag patterns and custom rules.
+  If GitHub refuses part of the review, the rest still appears.
+- `actions-inventory` lists either secrets or variables by name and creation
+  and update dates. Ask about the organisation, one repository or one of its
+  environments. For a repository, ask separately for inherited entries to
+  see what the organisation shares with it. For an organisation entry, give
+  its name to see the selected repositories or its all or private policy.
+  Matching dates alone cannot prove which key was stored or when it was used.
 - `credential-authorizations`: credentials authorized for SAML single sign-on,
   with who holds each and when it was last used.
 - `repositories`: every repository, most recently pushed first, with its
@@ -321,13 +351,17 @@ GitHub Audit, besides `people`, `teams` and `security-alerts`:
   first.
 - **check-access**: see [When something does not work](#when-something-does-not-work).
 
-**Listings are bounded and say so.** Each reads up to ten pages of a hundred,
-unless an agent asks for everything.
+**Listings are bounded and say so.** Each reads up to ten pages of a hundred
+(thirty for Actions variables), unless an agent asks for everything.
 Reads that go repository by repository, such as rules, deploy keys and the
 latest workflow runs, take
 the most recently pushed first and say when there were more.
 
 ## The alert watch
+
+Secret scanning concerns credentials exposed in code. Pion asks GitHub to
+omit leaked values from alerts, including when checking access. The Actions
+inventory covers entries configured for workflows separately.
 
 GitHub Detection checks the organisation's alerts and wakes the agents it is
 assigned to for every new leaked secret, and for new code scanning and
@@ -340,6 +374,10 @@ such as while GitHub limits requests, is told after half an hour. Each check
 reads a day back, so what a short outage hid is still found.
 
 ## When something does not work
+
+GitHub Audit checks repository access on one repository and environment
+access on its first environment, if available. An untested environment is
+unknown. Ask about the specific repository and environment to confirm access.
 
 Ask an agent to run **check-access**. It says who signed in and whether they
 are an owner, how the App is installed on the organisation, which of the

@@ -12,7 +12,7 @@ import NoodleToolConnections
 extension GitHub {
     public static let audit = ToolDefinition(
         id: "dfe72004-d3ea-4a5d-81e8-d834a4f02c8b", name: "GitHub Audit",
-        summary: "A GitHub organisation's settings, two-factor gaps, App installations, webhooks, repository security, deploy keys, fine-grained tokens, Actions settings and SAML authorizations, and its repositories, workflow runs, commit checks and security alerts, read-only, with a token to clone its code.",
+        summary: "A GitHub organisation's settings, two-factor gaps, App installations, webhooks, repository security, deploy keys, fine-grained tokens, Actions settings, environments, secret and variable names, SAML authorizations, repositories, workflow runs, commit checks and security alerts, read-only, with a token to clone its code.",
         defaultInstructions: """
         Use GitHub Audit to review how a GitHub organisation is set up and what its repositories hold. org-settings \
         reads the two-factor requirement, base repository permission, what members may create and fork, and the code \
@@ -22,6 +22,10 @@ extension GitHub {
         scanning and push protection and its default branch's rules; deploy-keys lists deploy keys, write keys first; \
         fine-grained-tokens lists fine-grained personal access tokens with access and pending requests; \
         actions-settings reads Actions policy, the default GITHUB_TOKEN permissions and self-hosted runners; \
+        environments lists deployment rules and reviewers. Give an environment for its branch and tag patterns and custom rules. \
+        actions-inventory lists Actions secret or variable names and dates. Check the organisation, the repository, its inherited \
+        entries and each relevant environment separately. Give an organisation entry's name for its selected repositories. \
+        Use these reads through Pion. Do not use a personal GitHub CLI login or request temporary credentials for this inventory. \
         credential-authorizations lists credentials authorized for SAML single sign-on (Enterprise Cloud); people and \
         teams say who holds what. repositories lists the repositories with their visibility, default branch and last \
         push, and the address to clone each; workflow-runs lists a repository's Actions runs, or the latest on each \
@@ -42,6 +46,8 @@ extension GitHub {
 
         ## Caveats
 
+        - Actions inventory omits values. A matching name or update date cannot identify a key or prove rotation or use. \
+        Treat an inaccessible scope as unknown. Run check-access on GitHub Audit if access is missing.
         - Classic personal access tokens cannot be listed, except those authorized for SAML single sign-on on \
         Enterprise Cloud, through credential-authorizations: say so in an audit of tokens, as they can reach every \
         repository their owner can.
@@ -56,13 +62,24 @@ extension GitHub {
         setup: auditSetup)
 
     static let auditSetup = appSteps("Pion Audit", permissions: auditPermissions, needs: auditNeeds)
-        + ["Contents lets the token Pion gives agents clone the code of the repositories the App is installed on; install it only on those agents should read.",
+        + ["For an existing Pion Audit App, review **Permissions & events** and approve changes under **Settings › GitHub Apps › Configure**. Run **check-access** on GitHub Audit.",
+           "Actions inventory shows names and dates only. GitHub sends variable values to Pion. An agent with approved temporary credentials can read variable values directly. Grant Variables and Environments only where you accept that access.",
+           "Contents lets the token Pion gives agents clone the code of the repositories the App is installed on; install it only on those agents should read.",
            "SAML credential authorizations need GitHub Enterprise Cloud; secret scanning and code scanning on private repositories need GitHub's paid Secret Protection and Code Security."]
+
+    static let environmentsNeed = Need(title: "Deployment environments and rules", permission: actionsRead, role: "someone who can read the repository")
+    static let repoSecretsNeed = Need(title: "Repository Actions secrets", permission: secretsRead, role: "a repository collaborator")
+    static let repoVariablesNeed = Need(title: "Repository Actions variables", permission: variablesRead, role: "a repository collaborator")
+    static let orgSecretsNeed = Need(title: "Organisation Actions secrets", permission: orgSecretsRead, role: "someone with access to the organisation's Actions secrets")
+    static let orgVariablesNeed = Need(title: "Organisation Actions variables", permission: orgVariablesRead, role: "someone with access to the organisation's Actions variables")
+    static let environmentSecretsNeed = Need(title: "Environment secrets", permission: environmentsRead, role: "a repository collaborator")
+    static let environmentVariablesNeed = Need(title: "Environment variables", permission: environmentsRead, role: "a repository collaborator")
 
     /// What Audit's check-access tries, in its order; see GitHub.roles(_:).
     static let auditNeeds: [Need] = [membersNeed, teamsNeed] + AlertKind.allCases.map(\.need) + [
         orgNeed, twoFactorNeed, codeSecurityNeed, installationsNeed, hooksNeed, reposNeed, deployKeysNeed, contentsNeed,
-        runsReadNeed, rulesNeed, checksNeed, statusesNeed, tokensNeed, tokenRequestsNeed, actionsNeed, runnersNeed, ssoNeed,
+        runsReadNeed, rulesNeed, checksNeed, statusesNeed, orgSecretsNeed, orgVariablesNeed, environmentsNeed, repoSecretsNeed, repoVariablesNeed,
+        environmentSecretsNeed, environmentVariablesNeed, tokensNeed, tokenRequestsNeed, actionsNeed, runnersNeed, ssoNeed,
     ]
 
     /// Paced, as the repository reads ask once for each repository and GitHub limits requests at once.
@@ -99,6 +116,7 @@ extension GitHub {
                         lines.append(await GitHub.probe(GitHub.statusesNeed) { _ = try await GitHub.get(service, try GitHub.repoPath(first.name, service, "commits", branch, "status"), as: [String: CellValue].self) })
                     }
                 }
+                lines += try await ActionsInventory.probes(service, repository: first?.name)
                 lines.append(await GitHub.probe(GitHub.tokensNeed) { _ = try await GitHub.get(service, try GitHub.orgPath(service, "personal-access-tokens"), query: one, as: [CellValue].self) })
                 lines.append(await GitHub.probe(GitHub.tokenRequestsNeed) { _ = try await GitHub.get(service, try GitHub.orgPath(service, "personal-access-token-requests"), query: one, as: [CellValue].self) })
                 lines.append(await GitHub.probe(GitHub.actionsNeed) { _ = try await GitHub.get(service, try GitHub.orgPath(service, "actions", "permissions"), as: [String: CellValue].self) })
@@ -106,6 +124,199 @@ extension GitHub {
                 lines.append(await GitHub.probe(GitHub.ssoNeed) { _ = try await GitHub.get(service, try GitHub.orgPath(service, "credential-authorizations"), query: one, as: [CellValue].self) })
                 return lines
             }
+        }
+    }
+
+    // MARK: Actions inventory
+
+    struct ActionsInventory: ServiceOperation {
+        struct Input: Decodable, Sendable { let kind: String, repository: String?, environment: String?, inherited: Bool?, name: String? }
+        static let name = "actions-inventory"
+        static let jobs: Set<ToolJob> = [.audit]
+        static let capped = true
+        static let summary = "GitHub Actions secrets or variables by name, creation and update dates, without values. Choose one scope per call. For an organisation entry, give its name to see which repositories it covers."
+        static let kinds = ["secrets", "variables"]
+        static let input = JSONSchema.object([
+            "kind": .string("Which inventory to read.", oneOf: kinds),
+            "repository": .string("Repository name. Omit for the organisation's own definitions."),
+            "environment": .string("With repository, only entries defined on this environment."),
+            "inherited": .boolean("With repository alone, list organisation entries available to that repository instead of local definitions."),
+            "name": .string("For the organisation only, read one entry and its selected repositories."),
+        ], required: ["kind"])
+
+        // A variable response includes its plaintext value. Keep only these fields in every result and probe.
+        struct Entry: Codable {
+            let name: String, created_at: String?, updated_at: String?, visibility: String?
+        }
+
+        static func target(_ service: ServiceClient, kind: String, repository: String?, environment: String?, inherited: Bool = false) throws -> (path: [String], need: Need) {
+            guard let repository else {
+                guard environment == nil, !inherited else { throw ServiceError.input("Give a repository for environment or inherited entries.") }
+                return (try GitHub.orgPath(service, "actions", kind), kind == "secrets" ? orgSecretsNeed : orgVariablesNeed)
+            }
+            if let environment {
+                guard !inherited else { throw ServiceError.input("Ask for inherited entries and environment entries separately.") }
+                return (try GitHub.repoPath(repository, service, "environments", environment, kind), kind == "secrets" ? environmentSecretsNeed : environmentVariablesNeed)
+            }
+            return (try GitHub.repoPath(repository, service, "actions", inherited ? "organization-" + kind : kind), kind == "secrets" ? repoSecretsNeed : repoVariablesNeed)
+        }
+
+        static func probes(_ service: ServiceClient, repository: String?) async throws -> [String] {
+            var lines = [String]()
+            func check(_ repo: String?, environment: String? = nil) async throws {
+                for kind in kinds {
+                    let target = try target(service, kind: kind, repository: repo, environment: environment)
+                    lines.append(await GitHub.probe(target.need) {
+                        _ = try await GitHub.list(service, target.path, key: kind, size: 1, pages: 1, as: Entry.self)
+                    })
+                }
+            }
+            try await check(nil)
+            guard let repository else { return lines + ["· No repository available to check deployment environments or repository and environment inventories."] }
+            var first: String?
+            lines.append(await GitHub.probe(environmentsNeed) {
+                first = try await GitHub.list(service, try GitHub.repoPath(repository, service, "environments"), key: "environments",
+                                              size: 1, pages: 1, as: Environments.Environment.self).items.first?.name
+            })
+            try await check(repository)
+            if let first { try await check(repository, environment: first) }
+            else { lines.append("· No environment available on \(repository) to check environment secrets or variables.") }
+            return lines
+        }
+
+        func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
+            let kind = try ServiceInput.oneOf(input.kind, Self.kinds, "kind")
+            let inherited = input.inherited == true
+            let target = try Self.target(service, kind: kind, repository: input.repository, environment: input.environment, inherited: inherited)
+            let org = try GitHub.org(service)
+            let scope = input.repository.map { repo in
+                input.environment.map { "\(repo) environment \($0)" } ?? (inherited ? "organisation entries available to \(repo)" : "repository \(repo)")
+            } ?? "organisation \(org)"
+            let entries: Listing<Entry>
+            var repositories: [String]?
+            if let name = input.name {
+                guard input.repository == nil, name.wholeMatch(of: /[A-Za-z_][A-Za-z0-9_]*/) != nil else {
+                    throw ServiceError.input("Give an organisation secret or variable name without a repository.")
+                }
+                let path = target.path + [name]
+                let entry = try await GitHub.read(target.need) { try await GitHub.get(service, path, as: Entry.self) }
+                var more = false
+                if entry.visibility == "selected" {
+                    let selected = try await GitHub.read(target.need) {
+                        try await GitHub.list(service, path + ["repositories"], key: "repositories", as: Repository.self)
+                    }
+                    repositories = selected.items.map(\.name)
+                    more = selected.more
+                }
+                entries = Listing(items: [entry], more: more)
+            } else {
+                entries = try await GitHub.read(target.need) {
+                    try await GitHub.list(service, target.path, key: kind, size: kind == "variables" ? 30 : 100, as: Entry.self)
+                }
+            }
+            var lines = ["Actions \(kind) for \(scope) (\(entries.items.count)). Values omitted."]
+            for entry in entries.items.prefix(100) {
+                lines.append("- \(entry.name), created \(entry.created_at ?? "unknown"), updated \(entry.updated_at ?? "unknown")"
+                             + (entry.visibility.map { ", repositories \($0)" } ?? ""))
+            }
+            if let repositories { lines.append("Selected repositories (\(repositories.count)) " + repositories.prefix(100).joined(separator: ", ")) }
+            if entries.items.count > 100 || (repositories?.count ?? 0) > 100 { lines.append("More entries in the structured result.") }
+            if entries.more { lines.append("Stopped before the end. Ask for everything to read the rest.") }
+            struct Result: Encodable { let kind: String, scope: String, entries: [Entry], repositories: [String]?, complete: Bool }
+            return try ServiceResult(text: lines.joined(separator: "\n"), structured: Result(kind: kind, scope: scope, entries: entries.items,
+                                                                                          repositories: repositories, complete: !entries.more))
+        }
+    }
+
+    struct Environments: ServiceOperation {
+        struct Input: Decodable, Sendable { let repository: String, environment: String? }
+        static let name = "environments"
+        static let jobs: Set<ToolJob> = [.audit]
+        static let capped = true
+        static let summary = "Deployment environments, required reviewers, self-review, wait times, admin bypass and branch policy. Give one environment for its branch and tag patterns and custom protection rules."
+        static let input = JSONSchema.object([
+            "repository": .string("Repository name."),
+            "environment": .string("One environment in detail. Omit to list all environments."),
+        ], required: ["repository"])
+
+        struct Environment: Codable {
+            struct Policy: Codable { let protected_branches: Bool?, custom_branch_policies: Bool? }
+            struct Rule: Codable {
+                struct Reviewer: Codable {
+                    struct Identity: Codable { let login: String?, slug: String?, name: String? }
+                    let type: String?, reviewer: Identity?
+                }
+                let type: String, wait_timer: Int?, prevent_self_review: Bool?, reviewers: [Reviewer]?
+            }
+            let name: String, created_at: String?, updated_at: String?, can_admins_bypass: Bool?
+            let protection_rules: [Rule]?, deployment_branch_policy: Policy?
+
+            var line: String {
+                var parts = [String]()
+                if let rules = protection_rules {
+                    if rules.isEmpty { parts.append("no standard rules listed") }
+                    for rule in rules {
+                        switch rule.type {
+                        case "wait_timer": parts.append("wait \(rule.wait_timer.map(String.init) ?? "unknown") minutes")
+                        case "required_reviewers":
+                            let names = rule.reviewers?.map { person in
+                                person.reviewer?.login ?? person.reviewer?.slug ?? person.reviewer?.name ?? "unknown"
+                            }
+                            parts.append("required reviewers " + (names?.joined(separator: ", ") ?? "unknown"))
+                            parts.append("self-review " + (rule.prevent_self_review.map { $0 ? "blocked" : "allowed" } ?? "unknown"))
+                        case "branch_policy": parts.append("branch policy")
+                        default: parts.append(rule.type)
+                        }
+                    }
+                } else { parts.append("protection rules unknown") }
+                if deployment_branch_policy?.protected_branches == true { parts.append("protected branches only") }
+                if deployment_branch_policy?.custom_branch_policies == true { parts.append("selected branches or tags") }
+                parts.append("admin bypass " + (can_admins_bypass.map { $0 ? "allowed" : "blocked" } ?? "unknown"))
+                return "- \(name) — " + parts.joined(separator: ", ")
+            }
+        }
+        struct Pattern: Codable { let name: String, type: String? }
+        struct Custom: Codable {
+            struct App: Codable { let slug: String? }
+            let id: Int?, app: App?, enabled: Bool?
+        }
+
+        func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
+            let path = try GitHub.repoPath(input.repository, service, "environments")
+            let environments: Listing<Environment>
+            var patterns: Listing<Pattern>?, custom: [Custom]?, failures = [String]()
+            if let name = input.environment {
+                let endpoint = path + [name]
+                let item = try await GitHub.read(environmentsNeed) { try await GitHub.get(service, endpoint, as: Environment.self) }
+                environments = Listing(items: [item])
+                if item.deployment_branch_policy?.custom_branch_policies == true {
+                    let branches = await GitHub.attempt(environmentsNeed) {
+                        try await GitHub.list(service, endpoint + ["deployment-branch-policies"], key: "branch_policies", as: Pattern.self)
+                    }
+                    patterns = branches.value
+                    if let failure = branches.failure { failures.append("Branch and tag patterns unknown. " + failure) }
+                }
+                struct Rules: Decodable { let custom_deployment_protection_rules: [Custom] }
+                let rules = await GitHub.attempt(environmentsNeed) {
+                    try await GitHub.get(service, endpoint + ["deployment_protection_rules"], as: Rules.self)
+                }
+                custom = rules.value?.custom_deployment_protection_rules
+                if let failure = rules.failure { failures.append("Custom protection rules unknown. " + failure) }
+            } else {
+                environments = try await GitHub.read(environmentsNeed) { try await GitHub.list(service, path, key: "environments") }
+            }
+            var lines = ["\(GitHub.plural(environments.items.count, "environment")) in \(input.repository)."]
+            lines += environments.items.prefix(100).map(\.line)
+            if let patterns { lines += patterns.items.prefix(100).map { "- \($0.type ?? "pattern") \($0.name)" } }
+            if let custom { lines += custom.map { "- Custom rule " + ($0.app?.slug ?? $0.id.map(String.init) ?? "unknown") } }
+            if environments.items.count > 100 || (patterns?.items.count ?? 0) > 100 { lines.append("More entries in the structured result.") }
+            let more = environments.more || patterns?.more == true
+            if more { lines.append("Stopped before the end. Ask for everything to read the rest.") }
+            struct Result: Encodable {
+                let repository: String, environments: [Environment], patterns: [Pattern]?, customRules: [Custom]?, failures: [String], complete: Bool
+            }
+            return try ServiceResult(text: (lines + failures).joined(separator: "\n"), structured: Result(repository: input.repository,
+                environments: environments.items, patterns: patterns?.items, customRules: custom, failures: failures, complete: failures.isEmpty && !more))
         }
     }
 

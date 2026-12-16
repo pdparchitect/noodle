@@ -30,7 +30,8 @@ public enum GitHub {
         wakes you for new leaked secrets and high or critical code and dependency alerts, naming security-alerts, and once \
         when it could not read one of the three: security-alerts says why, so tell the champion and treat that feed's \
         silence as unknown. How \
-        the organisation is set up, its repositories' code and their workflow runs are GitHub Audit's. The audit log \
+        the organisation is set up, its repositories' code, environments, Actions inventory and workflow runs are GitHub Audit's. \
+        Use the assigned Pion tools and never assume access to a personal GitHub CLI login. The audit log \
         needs the signed-in person to be an organisation owner. When a tool is refused or something seems \
         missing, run check-access and tell the champion exactly what it says to change; it names the least role \
         each part needs, so ask for that, never owner for what a security manager reaches. Silence is not proof: every \
@@ -87,7 +88,7 @@ public enum GitHub {
         IssueAccessToken(),
         AuditLog(), People(), Teams(), SecurityAlerts(), CheckAccess(),
         OrgSettings(), MembersWithout2FA(), AppInstallations(), Webhooks(), RepoSecurity(), DeployKeys(), FineGrainedTokens(),
-        ActionsSettings(), CredentialAuthorizations(), AuditCheckAccess(), Repositories(), WorkflowRuns(), WorkflowRun(), CommitChecks(),
+        ActionsSettings(), ActionsInventory(), Environments(), CredentialAuthorizations(), AuditCheckAccess(), Repositories(), WorkflowRuns(), WorkflowRun(), CommitChecks(),
         RemoveMember(), ReinstateMember(), RemoveOutsideCollaborator(), RestoreCollaborator(), CancelInvitation(), BlockUser(), UnblockUser(),
         DemoteOwner(), RestoreOwner(), RemoveFromTeam(), RestoreTeamMembership(), RevokeFineGrainedToken(), DeleteDeployKey(), RestoreDeployKey(),
         DisableWebhook(), EnableWebhook(), RevokeSSOCredential(), DisableActions(), EnableActions(), CancelWorkflowRun(), ReportLeakedToken(),
@@ -122,6 +123,11 @@ public enum GitHub {
     static let dependabotRead = Permission(section: "Repository", name: "Dependabot alerts", key: "vulnerability_alerts", write: false)
     static let contentsRead = Permission(section: "Repository", name: "Contents", key: "contents", write: false)
     static let actionsRead = Permission(section: "Repository", name: "Actions", key: "actions", write: false)
+    static let environmentsRead = Permission(section: "Repository", name: "Environments", key: "environments", write: false)
+    static let secretsRead = Permission(section: "Repository", name: "Secrets", key: "secrets", write: false)
+    static let variablesRead = Permission(section: "Repository", name: "Variables", key: "actions_variables", write: false)
+    static let orgSecretsRead = Permission(section: "Organization", name: "Secrets", key: "organization_secrets", write: false)
+    static let orgVariablesRead = Permission(section: "Organization", name: "Variables", key: "organization_actions_variables", write: false)
     static let checksRead = Permission(section: "Repository", name: "Checks", key: "checks", write: false)
     static let statusesRead = Permission(section: "Repository", name: "Commit statuses", key: "statuses", write: false)
 
@@ -133,8 +139,8 @@ public enum GitHub {
 
     /// What Audit's App holds: every permission its reads take, each only to read. Contents lets its token clone code.
     static let auditPermissions = [repoAdministrationRead, actionsRead, checksRead, statusesRead, codeScanningRead, contentsRead, dependabotRead,
-                                   metadataRead, secretScanningRead, orgAdministrationRead, membersRead, tokenRequestsRead, tokensRead,
-                                   runnersRead, orgWebhooksRead]
+                                   environmentsRead, metadataRead, secretsRead, secretScanningRead, variablesRead, orgAdministrationRead, membersRead,
+                                   tokenRequestsRead, tokensRead, orgSecretsRead, runnersRead, orgVariablesRead, orgWebhooksRead]
 
     // MARK: Requests
 
@@ -209,7 +215,12 @@ public enum GitHub {
     static func send(_ service: ServiceClient, _ path: [String], query: [String: String?] = [:], method: String = "GET", body: Data? = nil,
                      returning: Set<Int> = []) async throws -> (data: Data, response: HTTPURLResponse) {
         try api(service)
-        return try await service.exchange(path, query: query, method: method, body: body, headers: headers, returning: returning)
+        var query = query
+        // Ask GitHub to omit leaked values even on the alert watch and access probes.
+        if path.suffix(2).elementsEqual(["secret-scanning", "alerts"]) { query["hide_secret"] = "true" }
+        let environment = path.count >= 5 && path[0] == "repos" && path[3] == "environments"
+        return try await service.exchange(path, query: query, method: method, body: body, headers: headers, returning: returning,
+                                          encodingComponentAt: environment ? 4 : nil)
     }
 
     static func get<Answer: Decodable>(_ service: ServiceClient, _ path: [String], query: [String: String?] = [:], as answer: Answer.Type = Answer.self) async throws -> Answer {

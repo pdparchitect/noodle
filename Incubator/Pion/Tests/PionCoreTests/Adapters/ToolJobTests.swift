@@ -130,7 +130,7 @@ final class ToolJobTests: XCTestCase {
                 detectionRequests: 8, containmentRequests: 2, watched: "security-alerts", audit: GitHub.auditAdapter,
                 auditTools: ["people", "teams", "security-alerts", "check-access", "org-settings", "members-without-2fa", "app-installations", "webhooks",
                              "repo-security", "deploy-keys", "fine-grained-tokens", "actions-settings", "credential-authorizations", "repositories",
-                             "workflow-runs", "workflow-run", "commit-checks"]),
+                             "workflow-runs", "workflow-run", "commit-checks", "environments", "actions-inventory"]),
         Service(name: "Kandji", operations: Kandji.operations, detection: Kandji.adapter, containment: Kandji.containmentAdapter,
                 detectionTools: ["security-alerts", "devices", "device", "startup-items", "apps", "system-extensions", "app-permissions", "local-users", "threats",
                                  "behavioral-detections", "vulnerabilities", "fleet-records", "activity", "check-access"],

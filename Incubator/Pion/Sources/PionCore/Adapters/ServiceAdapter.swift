@@ -655,11 +655,16 @@ public struct ServiceClient: Sendable {
     /// condition not met, comes back for the operation to read rather than failing.
     public func exchange(_ path: [String], query: [String: String?] = [:], repeated: [String: [String]] = [:], method: String = "GET", body: Data? = nil,
                          contentType: String = "application/json; charset=utf-8", trailingSlash: Bool = false,
-                         headers: [String: String] = [:], returning: Set<Int> = []) async throws -> (data: Data, response: HTTPURLResponse) {
-        for part in path where part.isEmpty || part == "." || part == ".." || part.contains(where: { "/?#\\".contains($0) }) {
-            throw ServiceError.input("\"\(part)\" is not a valid value here.")
+                         headers: [String: String] = [:], returning: Set<Int> = [], encodingComponentAt index: Int? = nil) async throws -> (data: Data, response: HTTPURLResponse) {
+        var address = base
+        for (position, part) in path.enumerated() {
+            // A name such as a GitHub environment can contain a slash. Keep it within one URL component.
+            guard !part.isEmpty, part != ".", part != "..",
+                  position == index || !part.contains(where: { "/?#\\".contains($0) }) else {
+                throw ServiceError.input("\"\(part)\" is not a valid value here.")
+            }
+            address = position == index ? address.appending(component: part, directoryHint: .notDirectory) : address.appendingPathComponent(part)
         }
-        let address = path.reduce(base) { $0.appendingPathComponent($1) }
         var components = URLComponents(url: trailingSlash ? address.appendingPathComponent("", isDirectory: true) : address,
                                        resolvingAgainstBaseURL: false)
         let items = (query.compactMap { name, value in value.map { URLQueryItem(name: name, value: $0) } }

@@ -64,7 +64,8 @@ final class GitHubTests: XCTestCase {
         XCTAssertEqual(Set(GitHub.auditPermissions.map(\.key)),
                        ["administration", "security_events", "vulnerability_alerts", "metadata", "secret_scanning_alerts", "organization_administration",
                         "members", "organization_personal_access_token_requests", "organization_personal_access_tokens", "organization_self_hosted_runners",
-                        "organization_hooks", "contents", "actions", "checks", "statuses"])
+                        "organization_hooks", "contents", "actions", "checks", "statuses", "environments", "secrets", "actions_variables",
+                        "organization_secrets", "organization_actions_variables"])
         XCTAssertEqual(Set(GitHub.containmentPermissions.filter(\.write).map(\.key)),
                        ["actions", "administration", "organization_administration", "organization_user_blocking", "members",
                         "organization_personal_access_tokens", "organization_hooks"])
@@ -121,6 +122,8 @@ final class GitHubTests: XCTestCase {
         let recent = try await callTool(GitHub.adapter, "security-alerts", #"{"kind":"secret","since":"2026-11-19T09:12:00Z"}"#, on: service, in: github)
         XCTAssertEqual(recent.text.split(separator: "\n").count, 1, recent.text)
         XCTAssertEqual(service.requests.last?.url?.path, "/orgs/kestrel-labs/secret-scanning/alerts")
+        XCTAssertEqual(queryItems(service.requests.last)["hide_secret"], "true")
+        XCTAssertNil(queryItems(service.requests.first { $0.url?.path.contains("/code-scanning/") == true })["hide_secret"])
 
         // An organisation without code scanning still has its other alerts read, and says what code scanning needs.
         service.answers["/orgs/kestrel-labs/code-scanning/alerts"] = (403, #"{"message":"Resource not accessible by integration"}"#)
@@ -438,6 +441,103 @@ final class GitHubTests: XCTestCase {
         XCTAssertTrue(service.requests.isEmpty)
         XCTAssertNil(GitHub.auditAdapter.watchedTool, "Detection watches the alerts")
         XCTAssertEqual(GitHub.auditAdapter.simultaneousRequests, 8)
+    }
+
+    func testActionsInventoryReadsEachScopeWithoutReturningValues() async throws {
+        let service = FakeService()
+        let repo = "/repos/kestrel-labs/payroll"
+        for kind in ["secrets", "variables"] {
+            let body = #"{"\#(kind)":[{"name":"DEPLOY","created_at":"2026-04-24","updated_at":"2026-05-11","value":"PRIVATE-VALUE","secret":"PRIVATE-SECRET"}]}"#
+            for (arguments, path) in [
+                ("", "/orgs/kestrel-labs/actions/" + kind),
+                (#","repository":"kestrel-labs/payroll""#, repo + "/actions/" + kind),
+                (#","repository":"payroll","inherited":true"#, repo + "/actions/organization-" + kind),
+                (#","repository":"payroll","environment":"Production""#, repo + "/environments/Production/" + kind),
+            ] {
+                service.answers[path] = (200, body)
+                let data = try await GitHub.auditAdapter.run("actions-inventory", arguments: Data(#"{"kind":"\#(kind)"\#(arguments)}"#.utf8), connection: audit, access: service)
+                let result = String(decoding: data, as: UTF8.self)
+                XCTAssertEqual(service.requests.last?.url?.path, path)
+                XCTAssertEqual(queryItems(service.requests.last)["per_page"], kind == "variables" ? "30" : "100")
+                XCTAssertTrue(result.contains("DEPLOY") && result.contains("2026-04-24") && result.contains("2026-05-11"), result)
+                XCTAssertFalse(result.contains("PRIVATE-"))
+            }
+        }
+        XCTAssertTrue(service.requests.allSatisfy { $0.httpMethod == "GET" && $0.url?.host == "api.github.com" })
+        XCTAssertEqual(service.accessTokenRequests, 0)
+    }
+
+    func testOrganisationActionsSelectionAndPagination() async throws {
+        let service = FakeService()
+        for kind in ["secrets", "variables"] {
+            let path = "/orgs/kestrel-labs/actions/\(kind)/DEPLOY"
+            service.answers[path] = (200, #"{"name":"DEPLOY","visibility":"selected","selected_repositories_url":"https://elsewhere.invalid/","value":"PRIVATE"}"#)
+            service.answers[path + "/repositories"] = (200, #"{"repositories":[{"name":"payroll"},{"name":"api"}]}"#)
+            let result = try await callTool(GitHub.auditAdapter, "actions-inventory", #"{"kind":"\#(kind)","name":"DEPLOY"}"#, on: service, in: audit)
+            XCTAssertEqual(result.structured?["repositories"] as? [String], ["payroll", "api"], result.text)
+            XCTAssertTrue(result.text.contains("selected") && result.text.contains("payroll"), result.text)
+            XCTAssertFalse(result.text.contains("PRIVATE"))
+            service.answers[path] = (200, #"{"name":"DEPLOY","visibility":"private"}"#)
+            let all = try await callTool(GitHub.auditAdapter, "actions-inventory", #"{"kind":"\#(kind)","name":"DEPLOY"}"#, on: service, in: audit)
+            XCTAssertTrue(all.text.contains("private"), all.text)
+            XCTAssertEqual(service.requests.last?.url?.path, path)
+        }
+        XCTAssertTrue(service.requests.allSatisfy { $0.url?.host == "api.github.com" })
+        let page = (1...30).map { #"{"name":"VAR_\#($0)"}"# }.joined(separator: ",")
+        service.sequences["/orgs/kestrel-labs/actions/variables"] = [(200, #"{"variables":[\#(page)]}"#), (200, #"{"variables":[{"name":"LAST"}]}"#)]
+        let list = try await callTool(GitHub.auditAdapter, "actions-inventory", #"{"kind":"variables"}"#, on: service, in: audit)
+        XCTAssertTrue(list.text.contains("LAST"), list.text)
+        XCTAssertEqual(queryItems(service.requests.last)["page"], "2")
+    }
+
+    func testDeploymentEnvironmentsIncludeReviewersAndReportMissingRules() async throws {
+        let service = FakeService(), path = "/repos/kestrel-labs/payroll/environments"
+        let production = #"{"name":"Production","can_admins_bypass":false,"protection_rules":[{"type":"wait_timer","wait_timer":15},{"type":"required_reviewers","prevent_self_review":true,"reviewers":[{"type":"User","reviewer":{"login":"kim"}},{"type":"Team","reviewer":{"slug":"ops"}}]}],"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}"#
+        service.answers[path] = (200, #"{"environments":[\#(production),{"name":"Preview"}]}"#)
+        let list = try await callTool(GitHub.auditAdapter, "environments", #"{"repository":"payroll"}"#, on: service, in: audit)
+        for word in ["Production", "kim", "ops", "15", "Preview", "unknown"] { XCTAssertTrue(list.text.contains(word), list.text) }
+        XCTAssertEqual(service.requests.count, 1)
+        service.answers[path + "/Production"] = (200, production)
+        service.answers[path + "/Production/deployment-branch-policies"] = (200, #"{"branch_policies":[{"name":"release/*","type":"tag"}]}"#)
+        let custom = path + "/Production/deployment_protection_rules"
+        service.answers[custom] = (200, #"{"custom_deployment_protection_rules":[{"enabled":true,"app":{"slug":"review-app"}}]}"#)
+        let args = #"{"repository":"payroll","environment":"Production"}"#
+        let details = try await callTool(GitHub.auditAdapter, "environments", args, on: service, in: audit)
+        XCTAssertEqual(details.structured?["complete"] as? Bool, true, details.text)
+        for word in ["tag", "release/*", "review-app", "self-review", "bypass"] { XCTAssertTrue(details.text.contains(word), details.text) }
+        service.answers[custom] = (403, #"{"message":"Resource not accessible by integration"}"#)
+        let partial = try await callTool(GitHub.auditAdapter, "environments", args, on: service, in: audit)
+        XCTAssertEqual(partial.structured?["complete"] as? Bool, false, partial.text)
+        XCTAssertTrue(partial.text.contains("release/*") && partial.text.contains("Actions: Read-only"), partial.text)
+    }
+
+    func testActionsScopeAndAccessChecks() async throws {
+        let service = FakeService(), repo = "/repos/kestrel-labs/payroll"
+        for args in [#"{"kind":"secrets","environment":"Prod"}"#, #"{"kind":"variables","repository":"other/payroll"}"#,
+                     #"{"kind":"variables","repository":"payroll","environment":".."}"#, #"{"kind":"secrets","inherited":true}"#,
+                     #"{"kind":"secrets","environment":"Prod","repository":"payroll","inherited":true}"#, #"{"kind":"bad"}"#] {
+            let result = try await callTool(GitHub.auditAdapter, "actions-inventory", args, on: service, in: audit)
+            XCTAssertTrue(result.isError, args)
+        }
+        XCTAssertTrue(service.requests.isEmpty)
+        _ = try await callTool(GitHub.auditAdapter, "actions-inventory", #"{"kind":"secrets","repository":"payroll","environment":"QA/West"}"#, on: service, in: audit)
+        XCTAssertTrue(service.requests.last?.url?.absoluteString.contains("/environments/QA%2FWest/secrets") == true)
+        Self.signIn(service)
+        service.answers["/orgs/kestrel-labs/repos"] = (200, Self.repos)
+        service.answers[repo + "/environments"] = (200, #"{"environments":[{"name":"Production"}]}"#)
+        let paths = ["/orgs/kestrel-labs/actions", repo + "/actions", repo + "/environments/Production"]
+        for path in paths {
+            for kind in ["secrets", "variables"] { service.answers[path + "/" + kind] = (403, #"{"message":"Resource not accessible by integration"}"#) }
+        }
+        let check = try await callTool(GitHub.auditAdapter, "check-access", "{}", on: service, in: audit)
+        for path in paths {
+            for kind in ["secrets", "variables"] { XCTAssertTrue(service.requests.contains { $0.url?.path == path + "/" + kind }, path + "/" + kind) }
+        }
+        for permission in ["Repository permissions › Environments", "Repository permissions › Variables", "Repository permissions › Secrets",
+                           "Organization permissions › Secrets", "Organization permissions › Variables"] {
+            XCTAssertTrue(check.text.contains(permission + ": Read-only"), permission)
+        }
+        XCTAssertEqual(queryItems(service.requests.first { $0.url?.path.hasSuffix("/secret-scanning/alerts") == true })["hide_secret"], "true")
     }
 
     func testRepositoriesListEachWithWhereToCloneIt() async throws {
