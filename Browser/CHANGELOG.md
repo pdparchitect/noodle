@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.23.3] - 2026-12-16
+
+### Fixed
+
+- Deleting the browser you're viewing now closes its page in the engine Pion shares too, so Pion can delete it without switching away first. Noodle Browser works as before.
+
 ## [0.23.2] - 2026-12-14
 
 ### Changed

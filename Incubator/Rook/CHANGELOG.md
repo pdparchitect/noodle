@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-16
+
 ### Added
 
 - Agents can check the progress of their active tool calls, including calls from background scripts.
@@ -10,10 +12,13 @@
 ### Changed
 
 - Click an agent in **Assigned To** or **Alerts** on a tool’s page to open its profile. Only × removes the assignment.
+- Reopening a tool page within a minute reuses its list of tools. The list stays visible during the next refresh.
+- A tool connection that needs signing in again now says to reconnect it in Tools.
 
 ### Fixed
 
 - Agents skip fallback profiles that cannot confirm sign-in and announce a switch only once the new harness is ready. If no fallback is available, they wait for usage to reset.
+- Exporting an agent or group whose name has a slash now works, and the export is named without characters Windows doesn't allow in file names, such as a colon.
 
 ## [0.14.2] - 2026-12-14
 

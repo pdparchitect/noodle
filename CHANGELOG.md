@@ -6,12 +6,7 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
-### Changed
-
-- Gmail, Google Calendar, Google Docs and Google Drive now appear in alphabetical order without the **Experimental** badge.
-- On Mac, reopening a tool page within a minute reuses its list of tools. The list stays visible during the next refresh.
-- On Mac, click a bot in **Assigned To** or **Alerts** on a tool’s page to open its profile. Only × removes the assignment.
-- A tool that needs signing in again now says to reconnect it in Tools, without naming Settings, which only the Mac has as its path.
+## [0.109.0] - 2026-12-16
 
 ### Added
 
@@ -26,6 +21,10 @@ All notable changes to Noodle are documented here, following
 
 ### Changed
 
+- Gmail, Google Calendar, Google Docs and Google Drive now appear in alphabetical order without the **Experimental** badge.
+- On Mac, reopening a tool page within a minute reuses its list of tools. The list stays visible during the next refresh.
+- On Mac, click a bot in **Assigned To** or **Alerts** on a tool’s page to open its profile. Only × removes the assignment.
+- A tool that needs signing in again now says to reconnect it in Tools, without naming Settings, which only the Mac has as its path.
 - On Windows, a bot waiting for a harness sign-in says so in its conversation, with **Sign in…** and **Retry**, where before its messages stayed at Sent with no reply. A dialog that opens while another is showing now waits its turn instead of being lost.
 - On Windows, Signing In to a tool now stays open until the sign-in has finished and been checked, then says if it failed, and closes by itself for a tool that turns out to need no sign-in instead of waiting for the browser.
 

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-16
+
 ### Fixed
 
 - On a Mac, when a Hub refuses a connection, Noodle Terminal now waits longer between tries instead of retrying every second.

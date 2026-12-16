@@ -2,11 +2,18 @@
 
 ## [Unreleased]
 
+## [0.65.1] - 2026-12-16
+
 ### Fixed
 
 - When a Hub refuses a connection, the app now waits longer between tries instead of retrying every second.
 - A voice message you record on this device still plays after it reaches the Hub. Before, playing it showed “The operation couldn’t be completed” with an error code until you opened the conversation again.
 - The send button’s arrow is white on the accent, as on the Mac, in the message field and when sending a voice message. Before, it showed the glass behind it and looked grey.
+
+### What to Test
+
+- Open a Hub conversation and check that new messages arrive as they are sent. Quit the Hub, wait a minute and open it again: within about 30 seconds the app reconnects and shows what was said meanwhile.
+- In a Hub conversation, record and send a voice message, wait until it is delivered and, without leaving the conversation, play it from its bubble and from its Transcript: it plays with no error. Check that the send arrow is white in light and dark appearance.
 
 ## [0.65.0] - 2026-12-14
 

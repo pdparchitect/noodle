@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-16
+
+### Added
+
+- Bots can check the progress of their active tool calls, including calls from background scripts.
+- Bots can report how long a tool connection took. Where available, they can also tell you how many requests it sent, how often it retried and how much time it spent waiting for replies or retries.
+
+### Changed
+
+- A tool that needs signing in again now says to reconnect it in Tools, rather than in Settings → Tools.
+
 ### Fixed
 
 - Bots skip fallback profiles that cannot confirm sign-in and announce a switch only once the new harness is ready. If no fallback is available, they wait for usage to reset.

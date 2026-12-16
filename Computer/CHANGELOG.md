@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.38.1] - 2026-12-16
+
+### Changed
+
+- A Local Mac's terminal welcome uses the same script as the Linux images, which shows a product's own artwork when it comes with one, as Pion's images do. Noodle Computer's welcome looks as before.
+
 ## [0.38.0] - 2026-12-10
 
 ### Added
