@@ -15,6 +15,7 @@ All notable changes to Noodle are documented here, following
 - Noodle for Windows can add tools and sign in to them for the bots on this PC, from **More → Tools**, and a bot's profile card chooses which of them it uses.
 - On Windows, the bots and groups on this PC can be pinned and archived from the sidebar, as on the Mac, and an archived one's profile card offers only **Unarchive** and **Delete**.
 - On Windows, **More → Export…** and **Import…**, and **Export…** on a profile card, move bots and groups between this PC and another machine as a `.noodleexport`, as the Mac's File menu does. What is exported is archived here.
+- On Windows, a PC with no bots yet opens on a welcome page with its harnesses and **New Bot**, and **Settings** shows Claude Code and Codex: whether each is installed and signed in, with **Install** (the vendor's own installer, for you only, its command shown first), **Sign In** in the browser, **Sign Out** and **Check Again**, without a terminal. A sign-in retries the bots that waited for it.
 
 ### Changed
 

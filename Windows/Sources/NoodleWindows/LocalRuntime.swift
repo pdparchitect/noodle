@@ -29,7 +29,10 @@ import WinSDK
     private var signInWaits: [Foundation.UUID: SignInWait] = [:]
     /// Connections whose sign-in flow just returned, which `onSignInEnded`, coming right after, ends the waits of.
     private var signInsEnding: Set<Foundation.UUID> = []
-    private let installations: [HarnessProvider: String]
+    /// Where Claude Code and Codex are on this PC, as last looked for.
+    private var installations: [HarnessProvider: String]
+    /// Installing, signing in to and checking this PC's harnesses, as every app does it.
+    let harnessSetup: HarnessSetupController
 
     init(root: URL, messenger: URL) throws {
         let repository = WorkspaceRepository(rootURL: root, launcherExecutableURL: messenger)
@@ -41,11 +44,7 @@ import WinSDK
         func connection(_ workspace: URL, profile: Foundation.UUID?) -> SandboxedHarnessConnection {
             SandboxedHarnessConnection(workspace: workspace, profiles: profiles, profileOverride: profile,
                                        messenger: messenger, isolation: sandbox, loginEnvironment: { login in
-                let home = profiles.loginHome(login)
-                let temporary = home.appendingPathComponent("tmp", isDirectory: true)
-                try? FileManager.default.createDirectory(at: temporary, withIntermediateDirectories: true)
-                return profiles.environment(login, over: RestrictedTokenSandbox.environment(home: home, temporary: temporary,
-                                                                                             messenger: messenger))
+                RestrictedTokenSandbox.environment(login: login, profiles: profiles, messenger: messenger)
             }, prepareLogin: { provider, login, workspace in
                 try RestrictedHarnessStorage.prepare(provider: provider, workspace: workspace,
                                                      loginHome: profiles.loginHome(login), secret: { _, _ in nil })
@@ -87,6 +86,22 @@ import WinSDK
                        notifications: root.appendingPathComponent("notifications.json"))
         self.repository = repository
         self.owner = owner
+        var rescan: @MainActor () -> [HarnessProvider: String] = { [:] }
+        harnessSetup = HarnessSetupController(
+            providers: Dictionary(uniqueKeysWithValues: Self.offeredHarnesses.map { provider in
+                (provider, LocalHarnessLogin(provider, profiles: profiles) as any HarnessSetupProviding)
+            }),
+            installer: LocalHarnessInstaller(rescan: { rescan() }),
+            profiles: profiles, signOut: { login in try profiles.signOut(login, deleteSecret: { _, _ in }) })
+        rescan = { [weak self] in
+            guard let self else { return [:] }
+            self.findHarnessesAgain()
+            return self.installations
+        }
+        harnessSetup.onSignedIn = { [weak self] provider in
+            guard let self, let agents = try? repository.loadAgents() else { return }
+            self.coordinator.retryAfterSignIn(provider: provider, profile: nil, agents: agents, repository: repository)
+        }
         // The shared sign-in says which person's sign-in ended, not which connection's: the flow says that, just before.
         let flow = connections.signInFlow
         connections.signInFlow = { [weak self] record, redirect, browser in
@@ -113,43 +128,55 @@ import WinSDK
         signInsEnding = []
     }
 
-    /// Claude Code and Codex, each where its own installer puts it or on the PATH.
+    /// The harnesses this PC's bots run on.
+    static let offeredHarnesses: [HarnessProvider] = [.claudeCode, .codex]
+
+    /// Claude Code and Codex, each where its own installer puts it or on the PATH. The PATH is the one the app started
+    /// with, so a harness installed since is found where its installer puts it.
     private static func findHarnesses() -> [HarnessProvider: String] {
         let environment = ProcessInfo.processInfo.environment
-        let local = environment["USERPROFILE"].map { [URL(fileURLWithPath: $0, isDirectory: true).appendingPathComponent(".local/bin", isDirectory: true)] } ?? []
+        func folder(_ variable: String, _ path: String) -> [URL] {
+            environment[variable].map { [URL(fileURLWithPath: $0, isDirectory: true).appendingPathComponent(path, isDirectory: true)] } ?? []
+        }
         let path = (environment["PATH"] ?? environment["Path"] ?? "").split(separator: ";").map { URL(fileURLWithPath: String($0)) }
+        let installers: [HarnessProvider: [URL]] = [
+            .claudeCode: folder("USERPROFILE", ".local/bin"),
+            .codex: folder("LOCALAPPDATA", "Programs/OpenAI/Codex/bin"),
+        ]
         var found: [HarnessProvider: String] = [:]
         for (provider, program) in [(HarnessProvider.claudeCode, "claude.exe"), (.codex, "codex.exe")] {
-            found[provider] = (local + path).map { $0.appendingPathComponent(program) }
+            found[provider] = ((installers[provider] ?? []) + path).map { $0.appendingPathComponent(program) }
                 .first { FileManager.default.isExecutableFile(atPath: $0.path) }?.path
         }
         return found
     }
+
+    /// Looks for the harnesses again, as after one was installed, and has the bots use what is found.
+    private func findHarnessesAgain() {
+        let found = Self.findHarnesses()
+        guard found != installations else { return }
+        installations = found
+        coordinator.replaceDiscovery(HarnessDiscovery(fixed: found))
+    }
+
+    /// The harness as this PC has it, installed or not.
+    func installation(_ provider: HarnessProvider) -> HarnessInstallation {
+        HarnessInstallation(provider: provider, executablePath: installations[provider])
+    }
+
+    /// Looks for the harnesses again and checks their sign-ins, as Check Again does.
+    func checkHarnesses() async {
+        findHarnessesAgain()
+        await harnessSetup.refresh(Self.offeredHarnesses.map(installation))
+    }
+
+    func installHarness(_ provider: HarnessProvider) { harnessSetup.install(provider, runtime: coordinator) }
 
     func start() throws { try hub.start() }
     func stop() { hub.stop() }
 
     var installedHarnesses: [HarnessProvider] {
         [.claudeCode, .codex].filter { installations[$0] != nil }
-    }
-
-    func signIn(_ provider: HarnessProvider) throws {
-        guard let program = installations[provider] else { throw CocoaError(.fileNoSuchFile) }
-        let profiles = repository.harnessProfiles
-        let profile = try profiles.defaultProfile(provider)
-        let account = profiles.accountHome(profile)
-        let arguments = try HarnessProfileSignIn.arguments(for: provider, account: account)
-        func literal(_ value: String) -> String { "'" + value.replacingOccurrences(of: "'", with: "''") + "'" }
-        let variable = provider == .codex ? "CODEX_HOME" : "CLAUDE_CONFIG_DIR"
-        let invoke = ([program] + arguments).map(literal).joined(separator: " ")
-        let script = "$env:\(variable) = \(literal(account.path))\n& \(invoke)"
-        let encoded = Data(script.utf16.flatMap { [UInt8(truncatingIfNeeded: $0), UInt8(truncatingIfNeeded: $0 >> 8)] })
-            .base64EncodedString()
-        let parameters = "-NoLogo -NoProfile -NoExit -EncodedCommand " + encoded
-        let result = ShellExecuteW(nil, "open".wide, "powershell.exe".wide, parameters.wide, nil, SW_SHOWNORMAL)
-        guard Int(bitPattern: UnsafeRawPointer(result)) > 32 else {
-            throw HarnessSetupError("Noodle could not open PowerShell for \(provider.displayName) sign-in.")
-        }
     }
 
     /// Why the conversation's bot, or bots of the group, don't answer for now, as the Mac's bar over a conversation

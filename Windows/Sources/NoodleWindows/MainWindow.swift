@@ -43,6 +43,9 @@ import WinUI
     private let root: Grid
     /// A conversation to open once the Hub lists it, such as a bot just made.
     private var pending: String?
+    /// This PC's Settings, its harnesses, and the page it opens on while it has no bots.
+    private var harnessPage: LocalHarnessPage?
+    private var welcome: LocalHarnessPage?
 
     init(source: ChatSource, showHubs: (() -> Void)? = nil) {
         self.source = source
@@ -183,20 +186,16 @@ import WinUI
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     if args?.isSettingsInvoked == true {
-                        Task { @MainActor in await LocalHarnessSettings.show(for: runtime, over: root) }
+                        let page = self.harnessPage ?? LocalHarnessPage(runtime: runtime)
+                        self.harnessPage = page
+                        page.shown(runtime)
+                        self.showPage(page.root, selecting: true)
                         return
                     }
                     let item = args?.invokedItemContainer as? FrameworkElement
                     switch item?.name {
                     case "More": if let item { try? more.showAt(item) }
-                    case "NewBot":
-                        Task { @MainActor in
-                            if let bot = await BotEditor.run(nil, on: runtime, over: root, pickPicture: {
-                                await Self.pickPicture(for: self.window)
-                            }) {
-                                self.open(bot.conversationID.uuidString)
-                            }
-                        }
+                    case "NewBot": self.newLocalBot(runtime)
                     case "NewGroup":
                         Task { @MainActor in
                             if let group = await GroupEditor.run(nil, on: runtime, over: root) {
@@ -208,6 +207,7 @@ import WinUI
                 }
             }
             window.closed.addHandler { _, _ in MainActor.assumeIsolated { runtime.stop() } }
+            Task { @MainActor in await runtime.checkHarnesses() }
         }
         window.closed.addHandler { [weak self, notifier] _, _ in
             MainActor.assumeIsolated {
@@ -218,6 +218,31 @@ import WinUI
         Self.setIcon(of: window)
         if let hubs = source as? HubSource, !hubs.hasHubs { showJoinPage() }
         refresh()
+    }
+
+    private func newLocalBot(_ runtime: LocalRuntime) {
+        Task { @MainActor in
+            if let bot = await BotEditor.run(nil, on: runtime, over: root, pickPicture: { await Self.pickPicture(for: self.window) }) {
+                self.open(bot.conversationID.uuidString)
+            }
+        }
+    }
+
+    /// This PC's first page while it has no bots: its harnesses, then New Bot. Gone once it has one.
+    private func showWelcome(_ show: Bool) {
+        guard let runtime = (source as? StoreSource)?.runtime else { return }
+        if show {
+            guard page == nil else { return }
+            let shown = welcome ?? LocalHarnessPage(runtime: runtime) { [weak self] in self?.newLocalBot(runtime) }
+            welcome = shown
+            showPage(shown.root)
+        } else if let shown = welcome {
+            welcome = nil
+            if page === shown.root {
+                page = nil
+                navigation.content = conversation.root
+            }
+        }
     }
 
     /// The first page, before this PC joined a Hub, or after it left the last.
@@ -442,6 +467,7 @@ import WinUI
             let empty = source.emptyState
             conversation.showProblem(empty.title, detail: empty.detail)
         }
+        showWelcome(sections.isEmpty && archived.isEmpty && !isSearching)
     }
 
     // MARK: Search
