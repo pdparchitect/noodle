@@ -43,7 +43,7 @@ import WinUI
                                            avatarColorIndex: Int.random(in: 0..<BotAvatar.gradients.count))
         dialog = Dialog.load(Self.layout(title: bot == nil ? "New Bot" : "Edit Bot", save: bot == nil ? "Create" : "Save"), over: root)
         if let host = root as? FrameworkElement {
-            let form: ScrollViewer = Xaml.find(dialog, "Form")
+            let form: Grid = Xaml.find(dialog, "Form")
             form.width = min(604, max(260, host.actualWidth - 128))
             form.maxHeight = min(680, max(180, host.actualHeight - 224))
         }
@@ -110,12 +110,17 @@ import WinUI
         return nil
     }
 
-    private func updateSignInHint() {
+    private func updateSignInHint(announce: Bool = false) {
         guard bot == nil, let runtime = chats as? LocalRuntime else { return }
         let hint: TextBlock = Xaml.find(dialog, "SignInHint")
         let message = runtime.creationHint(for: draft.provider)
+        let changed = hint.text != (message ?? "")
+        try? AutomationProperties.setHelpText(harness, message ?? "")
         hint.text = message ?? ""
         hint.visibility = message == nil ? .collapsed : .visible
+        if announce, changed, let peer = try? FrameworkElementAutomationPeer.createPeerForElement(harness) {
+            try? peer.raiseNotificationEvent(.other, .mostRecent, message ?? "Sign-in warning cleared.", "NewBot.Harness")
+        }
     }
 
     private func textChanged() {
@@ -186,7 +191,7 @@ import WinUI
         guard !filling, harness.selectedIndex >= 0, Int(harness.selectedIndex) < harnesses.count else { return }
         let lent = harnesses[Int(harness.selectedIndex)]
         draft.provider = lent.provider
-        updateSignInHint()
+        updateSignInHint(announce: true)
         draft.profile = lent.profile
         draft.setModel(nil, on: lent)
         draft.reasoningEffort = nil
@@ -254,29 +259,34 @@ import WinUI
           <ContentDialog.Resources>
             <x:Double x:Key="ContentDialogMaxWidth">680</x:Double>
           </ContentDialog.Resources>
-          <ScrollViewer x:Name="Form" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
-                        HorizontalContentAlignment="Stretch">
-            <StackPanel Spacing="16" Padding="0,4,12,4">
-              <Grid ColumnSpacing="16" RowSpacing="12">
-                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                <Grid x:Name="Preview" Width="64" Height="64" VerticalAlignment="Center"/>
-                <TextBox x:Name="Name" Grid.Column="1" Header="Name" PlaceholderText="Bot name" VerticalAlignment="Center"/>
-                <StackPanel Grid.Row="1" Grid.ColumnSpan="2" Spacing="12" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                            Padding="14" CornerRadius="8">
-                  <Grid ColumnSpacing="12">
-                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
-                    <ComboBox x:Name="Symbol" Header="Symbol" HorizontalAlignment="Stretch"/>
-                    <ComboBox x:Name="Colour" Grid.Column="1" Header="Colour" HorizontalAlignment="Stretch"/>
-                  </Grid>
-                  <StackPanel x:Name="PictureButtons" Orientation="Horizontal" Spacing="8"/>
-                </StackPanel>
-              </Grid>
-              <TextBlock x:Name="SignInHint" TextWrapping="Wrap" Visibility="Collapsed"/>
-              <TextBox x:Name="About" Header="Description" PlaceholderText="What this bot does"/>
-              <TextBox x:Name="Backstory" Header="Backstory" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="120" MaxHeight="220"
-                       PlaceholderText="How this bot should work and what it should know"/>
+          <Grid x:Name="Form" RowSpacing="12">
+            <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <ScrollViewer HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
+                          HorizontalContentAlignment="Stretch">
+              <StackPanel Spacing="16" Padding="0,4,12,4">
+                <Grid ColumnSpacing="16" RowSpacing="12">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                  <Grid x:Name="Preview" Width="64" Height="64" VerticalAlignment="Center"/>
+                  <TextBox x:Name="Name" Grid.Column="1" Header="Name" PlaceholderText="Bot name" VerticalAlignment="Center"/>
+                  <StackPanel Grid.Row="1" Grid.ColumnSpan="2" Spacing="12" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                              Padding="14" CornerRadius="8">
+                    <Grid ColumnSpacing="12">
+                      <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                      <ComboBox x:Name="Symbol" Header="Symbol" HorizontalAlignment="Stretch"/>
+                      <ComboBox x:Name="Colour" Grid.Column="1" Header="Colour" HorizontalAlignment="Stretch"/>
+                    </Grid>
+                    <StackPanel x:Name="PictureButtons" Orientation="Horizontal" Spacing="8"/>
+                  </StackPanel>
+                </Grid>
+                <TextBox x:Name="About" Header="Description" PlaceholderText="What this bot does"/>
+                <TextBox x:Name="Backstory" Header="Backstory" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="120" MaxHeight="220"
+                         PlaceholderText="How this bot should work and what it should know"/>
+              </StackPanel>
+            </ScrollViewer>
+            <StackPanel Grid.Row="1" Spacing="8" Padding="0,0,12,0">
               <ComboBox x:Name="Harness" Header="Harness" HorizontalAlignment="Stretch"/>
+              <TextBlock x:Name="SignInHint" TextWrapping="Wrap" Visibility="Collapsed"/>
               <Grid ColumnSpacing="12">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="3*"/><ColumnDefinition Width="2*"/></Grid.ColumnDefinitions>
                 <ComboBox x:Name="Model" Header="Model" HorizontalAlignment="Stretch"/>
@@ -285,7 +295,7 @@ import WinUI
               <TextBlock x:Name="Problem" TextWrapping="Wrap" Visibility="Collapsed"
                          Foreground="{ThemeResource SystemFillColorCriticalBrush}"/>
             </StackPanel>
-          </ScrollViewer>
+          </Grid>
         </ContentDialog>
         """
     }
