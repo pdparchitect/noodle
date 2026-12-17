@@ -128,7 +128,9 @@ import WinUI
                     self.observedScroller = scroll
                     scroll.viewChanged.addHandler { [weak self] _, args in
                         MainActor.assumeIsolated {
-                            if args?.isIntermediate == false { self?.savePosition() }
+                            guard let self, args?.isIntermediate == false else { return }
+                            self.observedScroller?.verticalAnchorRatio = self.isAtEnd ? 1 : 0
+                            self.savePosition()
                         }
                     }
                 }
@@ -511,9 +513,18 @@ import WinUI
             return
         }
         try? messages.updateLayout()
-        try? messages.scrollIntoView(list.getAt(list.size - 1))
+        // The last item may still have an estimated height when the window first lays out.
+        // Let WinUI keep the bottom edge anchored as it realizes the final rows.
+        scroller?.verticalAnchorRatio = 1
+        try? messages.scrollIntoView(list.getAt(list.size - 1), .leading)
         try? messages.updateLayout()
-        if let scroller { _ = try? scroller.changeView(nil, scroller.scrollableHeight, nil, true) }
+        guard let scroll = scroller else { return }
+        for _ in 0..<3 {
+            let end = scroll.scrollableHeight
+            _ = try? scroll.changeView(nil, end, nil, true)
+            try? messages.updateLayout()
+            if abs(scroll.scrollableHeight - scroll.verticalOffset) < 1 { break }
+        }
     }
 
     private func earlierMessages(in id: String) -> UIElement {
