@@ -118,7 +118,7 @@ import NoodleRuntime
                                  lastActivity: match.createdAt, picture: store.picture(of: chat),
                                  isUnread: false, isWorking: false, isPinned: false, isArchived: false,
                                  isOwned: true, tip: chat.title(among: store.agents))
-            return MessageResult(chat: chat.id.uuidString, row: result)
+            return MessageResult(chat: chat.id.uuidString, row: result, messageID: match.messageID)
         }
     }
 

@@ -148,6 +148,13 @@ import WinUI
                         // ItemInvoked precedes SelectionChanged. Only an explicit invocation takes focus
                         // from the sidebar, never a refresh or a right-click on another row.
                         let id = item.conversationID
+                        // Invoke handles a repeated click on the same search result, too.
+                        if id.hasPrefix("match/") {
+                            if (self?.navigation.selectedItem as? ConversationItem)?.conversationID == id {
+                                self?.select(id)
+                            }
+                            return
+                        }
                         Task { @MainActor [weak self] in
                             guard let self, self.page == nil, let selected = self.selection,
                                   self.source.selectedChat(id, matches: self.foundMessages)?.id == selected else { return }
@@ -329,6 +336,7 @@ import WinUI
 
     /// A page instead of the conversation; choosing a conversation goes back to it.
     private func showPage(_ element: UIElement, selecting settingsItem: Bool = false) {
+        conversation.cancelReveal()
         if let selection { previousChat = selection }
         source.show(nil)
         selection = nil
@@ -547,7 +555,12 @@ import WinUI
             return
         }
         // Resolve the target before replacing Settings or Usage with a writable conversation.
-        guard let chat = source.selectedChat(id, matches: foundMessages), chat.id != selection else { return }
+        guard let chat = source.selectedChat(id, matches: foundMessages) else { return }
+        let hit = foundMessages.first { $0.row.id == id }
+        guard chat.id != selection || hit != nil else { return }
+        if chat.id != selection {
+            conversation.cancelReveal()
+        }
         selection = chat.id
         source.show(chat.id)
         conversation.show(chat)
@@ -555,6 +568,7 @@ import WinUI
             page = nil
             navigation.content = conversation.root
         }
+        if let hit { conversation.revealMessage(hit.messageID, in: chat.id) }
     }
 
     /// The sidebar again, keeping the conversation on screen selected, or the first when it is gone.

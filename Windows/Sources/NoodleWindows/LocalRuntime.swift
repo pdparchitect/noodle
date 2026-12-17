@@ -185,6 +185,17 @@ import WinSDK
         hub.stop()
     }
 
+    func creationHint(for rawValue: String) -> String? {
+        guard let provider = HarnessProvider(rawValue: rawValue) else {
+            return "Install a harness in Settings to create a bot on this PC."
+        }
+        switch harnessSetup.authentication[provider] {
+        case .authenticated: return nil
+        case .unauthenticated: return "This bot will start paused. Sign in to \(provider.displayName) in Settings to let it reply."
+        default: return "If you’re signed out of \(provider.displayName), this bot will start paused until you sign in."
+        }
+    }
+
     var installedHarnesses: [HarnessProvider] {
         [.claudeCode, .codex].filter { installations[$0] != nil }
     }

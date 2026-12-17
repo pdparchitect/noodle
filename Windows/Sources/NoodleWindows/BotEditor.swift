@@ -86,6 +86,7 @@ import WinUI
             }
         }
         textChanged()
+        updateSignInHint()
         showIcon()
     }
 
@@ -107,6 +108,14 @@ import WinUI
             }
         }
         return nil
+    }
+
+    private func updateSignInHint() {
+        guard bot == nil, let runtime = chats as? LocalRuntime else { return }
+        let hint: TextBlock = Xaml.find(dialog, "SignInHint")
+        let message = runtime.creationHint(for: draft.provider)
+        hint.text = message ?? ""
+        hint.visibility = message == nil ? .collapsed : .visible
     }
 
     private func textChanged() {
@@ -177,6 +186,7 @@ import WinUI
         guard !filling, harness.selectedIndex >= 0, Int(harness.selectedIndex) < harnesses.count else { return }
         let lent = harnesses[Int(harness.selectedIndex)]
         draft.provider = lent.provider
+        updateSignInHint()
         draft.profile = lent.profile
         draft.setModel(nil, on: lent)
         draft.reasoningEffort = nil
@@ -262,6 +272,7 @@ import WinUI
                   <StackPanel x:Name="PictureButtons" Orientation="Horizontal" Spacing="8"/>
                 </StackPanel>
               </Grid>
+              <TextBlock x:Name="SignInHint" TextWrapping="Wrap" Visibility="Collapsed"/>
               <TextBox x:Name="About" Header="Description" PlaceholderText="What this bot does"/>
               <TextBox x:Name="Backstory" Header="Backstory" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="120" MaxHeight="220"
                        PlaceholderText="How this bot should work and what it should know"/>
