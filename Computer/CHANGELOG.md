@@ -2,8 +2,13 @@
 
 ## [Unreleased]
 
+### Changed
+
+- A file `noodle-computer` downloads to this Mac, with `cp`, `download` or its agents' `download` tool, can be read only by you, as a private key needs to be.
+
 ### Fixed
 
+- On the Mac, `noodle-computer cp` and bots take paths in the computer's home, such as `"Build box:.ssh/key.pem"` or `"Build box:~/key"`, as the help says, where they were refused with “Enter an absolute guest path.”
 - On the Mac, the bots a Windows computer is assigned to are told when it finishes installing on its first start, once it is ready to use, or when it could not, as on Linux.
 - Windows computers now default to 1920 × 1080 on both Mac and Linux hosts with VirtIO graphics.
 

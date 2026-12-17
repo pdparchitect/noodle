@@ -213,10 +213,10 @@ extension ComputerRuntime {
 public enum ComputerFileTransfer: Sendable {
     case upload, download
 
-    /// The transfer at the normalised guest path, through a file service such as Files uses.
-    @MainActor func run(path: String, staging: URL, upload: (URL, String) async throws -> Void,
+    /// The transfer at the normalised guest path, a path in `home` included, through a file service such as Files uses.
+    @MainActor func run(path: String, staging: URL, home: () async throws -> String, upload: (URL, String) async throws -> Void,
                         download: (String, URL) async throws -> Int64) async throws -> (path: String, bytes: Int64) {
-        let path = try GuestFile.normalize(path)
+        let path = try GuestFile.normalize(try await GuestFile.resolve(path, home: home))
         switch self {
         case .download:
             return (path, try await download(path, staging))

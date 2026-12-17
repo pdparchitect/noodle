@@ -251,8 +251,8 @@ public enum ComputerExternalPeer {
            [.terminalOpen, .terminalWrite, .terminalResize, .fileUpload, .fileDownload].contains(request.operation) {
             throw ComputerBridgeError("A person is using this computer right now. Try again when they're done.")
         }
-        // A path in the computer's home, `~` or `~/…`, is resolved only by ncomputerd so far (its runs' `home()`);
-        // here it is refused as not a full path, until this provider resolves it too (#436).
+        // A path in the computer's home, `~` or `~/…`, is resolved by each kind's `transfer`, as ncomputerd's runs do
+        // with their `home()`.
         if request.operation.isFileTransfer {
             guard let id = request.transferID, let path = request.path else {
                 throw ComputerBridgeError("Missing broker file-transfer reference.")
