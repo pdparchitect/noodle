@@ -86,6 +86,11 @@ struct MainWindow: View {
             } else if let id = window.selectedBrowser, let browsers, OrganisationStatus.shared.allows(.browsers) {
                 PionSelectedBrowser(presentation: browsers, id: id, opensPages: !model.isScripted, report: { model.problem = $0 }) { window.selectedBrowser = nil }
                     .disabled(model.isScripted)
+            } else if let category = window.selectedAppletCategory, let applets {
+                AppletCategoryPage(library: applets.library, runtime: applets.runtime, category: category) {
+                    window.selectedAppletCategory = nil
+                }
+                .id(category)
             } else if let tool = window.selectedTool.flatMap({ id in model.connectionsController.registry.connections.first { $0.id == id } }) {
                 ToolPage(controller: model.connectionsController, connectionID: tool.id,
                          profileButton: { agent, label in
@@ -150,6 +155,7 @@ struct MainWindow: View {
             window.selectedTool = nil
             window.selectedComputer = nil
             window.selectedBrowser = nil
+            window.selectedAppletCategory = nil
             model.markRead(id)
             guard !window.selectedFromKeyboard else { window.selectedFromKeyboard = false; return }
             window.composerFocusRequest = UUID()
@@ -157,21 +163,23 @@ struct MainWindow: View {
     }
 }
 
-/// As in Applet, opening a saved dashboard or presentation brings its own window forward.
 private struct AppletSidebar: View {
     @ObservedObject var library: AppletLibrary
     @ObservedObject var runtime: AppletRuntime
     let icons: Bool
+    let selected: String?
+    let select: (String) -> Void
     let report: (String) -> Void
 
     var body: some View {
+        let categories = library.categoryGroups(in: .personal)
         Group {
-            if !library.entries.isEmpty {
+            if !categories.isEmpty {
                 if icons {
                     SidebarGridHeading(title: "Applets")
-                    ConversationIconGrid { items }.padding(.vertical, 4)
+                    ConversationIconGrid { items(categories) }.padding(.vertical, 4)
                 } else {
-                    Section("Applets") { items }
+                    Section("Applets") { items(categories) }
                 }
             }
         }
@@ -183,25 +191,80 @@ private struct AppletSidebar: View {
         }
     }
 
-    private var items: some View {
-        ForEach(library.entries) { entry in
-            let detail = entry.package.manifest.summary ?? ""
-            Button { runtime.open(entry.package) } label: {
-                if icons {
-                    SidebarItemTile(title: entry.title, detail: detail, tone: AnyShapeStyle(.secondary),
-                                    emphasized: false, selected: false) { size in icon(size) }
-                } else {
-                    SidebarItemRow(title: entry.title, detail: detail, timestamp: "") { size in icon(size) }
+    private func items(_ categories: [AppletLibrary.Category]) -> some View {
+        ForEach(categories) { category in
+            let title = category.id.capitalized
+            let count = category.entries.count
+            let detail = count == 1 ? "1 applet" : "\(count) applets"
+            if icons {
+                Button { select(category.id) } label: {
+                    SidebarItemTile(title: title, detail: detail, selected: selected == category.id) { size in
+                        icon(category.id, size: size)
+                    }
                 }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected == category.id ? .isSelected : [])
+                .help(title)
+            } else {
+                SidebarItemRow(title: title, detail: detail) { size in icon(category.id, size: size) }
+                    .sidebarItemInsets()
+                    .tag(WindowState.SidebarItem.appletCategory(category.id))
             }
-            .buttonStyle(.plain)
-            .help(entry.title)
         }
     }
 
-    private func icon(_ size: CGFloat) -> some View {
-        Image(systemName: "square.grid.2x2").font(.system(size: size * 0.62))
-            .frame(width: size, height: size)
+    private func icon(_ category: String, size: CGFloat) -> some View {
+        Image(systemName: AppletLibrary.symbol(forCategory: category))
+            .font(.system(size: size * 0.48, weight: .medium))
+            .foregroundStyle(Color.markInk)
+            .graphiteDisc(size: size)
+    }
+}
+
+/// Opening an applet brings its own window forward and leaves the list in place.
+private struct AppletCategoryPage: View {
+    @ObservedObject var library: AppletLibrary
+    let runtime: AppletRuntime
+    let category: String
+    let removed: () -> Void
+    @State private var search = ""
+
+    var body: some View {
+        let group = library.categoryGroups(in: .personal).first { $0.id == category }
+        let entries = group?.entries.filter { search.isEmpty || SearchQuery.matches(search, [$0.title, $0.package.manifest.summary]) } ?? []
+        VStack(spacing: 0) {
+            TextField("Search Applets", text: $search)
+                .textFieldStyle(.roundedBorder)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
+            List(entries) { entry in
+                Button { runtime.open(entry.package) } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: entry.package.manifest.symbol ?? AppletLibrary.symbol(forCategory: category))
+                            .font(.title3)
+                            .foregroundStyle(Color.markInk)
+                            .graphiteDisc(size: 36)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(entry.title).font(.headline)
+                            if let summary = entry.package.manifest.summary, !summary.isEmpty {
+                                Text(summary).foregroundStyle(.secondary).lineLimit(2)
+                            }
+                        }
+                        Spacer()
+                        Image(systemName: "arrow.up.forward.square").foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 6)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Open \(entry.title)")
+            }
+            .listStyle(.inset)
+            .scrollContentBackground(.hidden)
+            .overlay { if entries.isEmpty { ContentUnavailableView.search(text: search) } }
+        }
+        .navigationTitle(category.capitalized)
+        .onChange(of: group == nil, initial: true) { _, gone in if gone { removed() } }
     }
 }
 
@@ -334,7 +397,8 @@ struct Sidebar: View {
                                select: { select(.browser($0)) })
         }
         if let applets {
-            AppletSidebar(library: applets.library, runtime: applets.runtime, icons: icons) { model.problem = $0 }
+            AppletSidebar(library: applets.library, runtime: applets.runtime, icons: icons, selected: window.selectedAppletCategory,
+                          select: { select(.appletCategory($0)) }, report: { model.problem = $0 })
         }
         if showsTools, !model.connectionsController.registry.connections.isEmpty {
             if icons {

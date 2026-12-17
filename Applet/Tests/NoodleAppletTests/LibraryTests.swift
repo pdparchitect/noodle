@@ -383,11 +383,19 @@ final class LibraryTests: XCTestCase {
         library.scan()
         XCTAssertEqual(library.categories(in: .personal), ["games", "productivity", "writing"])
 
+        // A sidebar with only categories needs a way to reach every visible applet.
+        let groups = library.categoryGroups(in: .personal)
+        XCTAssertEqual(groups.map(\.id), ["games", "productivity", "writing", "other"])
+        XCTAssertEqual(groups.last?.entries.map(\.title), ["Plain"])
+
         library.hide(packages[1].key)
         XCTAssertEqual(library.categories(in: .personal), ["games", "productivity"], "A category holding only hidden noodlets is listed.")
 
         for package in [packages[0], packages[2]] { library.hide(package.key) }
         XCTAssertEqual(library.categories(in: .personal), [])
+        XCTAssertEqual(library.categoryGroups(in: .personal).map(\.id), ["other"])
+        library.hide(packages[3].key)
+        XCTAssertTrue(library.categoryGroups(in: .personal).isEmpty)
     }
 
     /// Each space lists the categories of its own noodlets: this Mac's, or those Noodle Hub's bots made.
@@ -412,6 +420,12 @@ final class LibraryTests: XCTestCase {
         XCTAssertTrue(library.hasHub)
         XCTAssertEqual(library.categories(in: .personal), ["games"])
         XCTAssertEqual(library.categories(in: .hub), ["writing"])
+        let puzzle = try botNoodlet(noodlet("Puzzle", "games"), named: "Puzzle", owner: "local", root: root)
+        let cards = try botNoodlet(noodlet("Cards", "games"), named: "Cards", owner: "alfred", root: root, hub: true)
+        for path in [puzzle, cards] { library.remember(try NoodletPackage(url: URL(fileURLWithPath: path))) }
+        XCTAssertEqual(library.categoryGroups(in: .personal).map { $0.entries.map(\.title) }, [["Chess", "Puzzle"]])
+        library.hide(try NoodletPackage(url: URL(fileURLWithPath: chess)).key)
+        XCTAssertEqual(library.categoryGroups(in: .personal).map { $0.entries.map(\.title) }, [["Puzzle"]])
     }
 
     @MainActor func testTrashingANoodletRemovesItAndEverythingItKept() async throws {

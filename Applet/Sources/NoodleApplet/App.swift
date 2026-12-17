@@ -285,12 +285,6 @@ private enum LibraryFilter: Hashable {
   case section(LibrarySection)
   case category(String)
   case hubPerson(UUID)
-  static let categorySymbols = [
-    "games": "gamecontroller", "productivity": "checklist", "utilities": "wrench.and.screwdriver",
-    "developer": "chevron.left.forwardslash.chevron.right", "data": "chart.bar",
-    "creativity": "paintbrush", "media": "play.rectangle", "writing": "text.alignleft",
-    "learning": "graduationcap", "lifestyle": "heart",
-  ]
 }
 
 private struct LibraryView: View {
@@ -359,7 +353,7 @@ private struct LibraryView: View {
         if !categories.isEmpty {
           Section("Categories", isExpanded: $categoriesExpanded) {
             ForEach(categories, id: \.self) { category in
-              Label(category.capitalized, systemImage: LibraryFilter.categorySymbols[category] ?? "tag")
+              Label(category.capitalized, systemImage: AppletLibrary.symbol(forCategory: category))
                 .tag(LibraryFilter.category(category))
             }
           }

@@ -4,7 +4,7 @@
 
 ### Added
 
-- Agents can share offline dashboards and presentations as applets. Open them from their message, the conversation’s Shared menu or the Applets sidebar.
+- Agents can share offline dashboards and presentations as applets. Open them from their message or the conversation’s Shared menu, or select a category under **Applets** in the sidebar to browse and search by title or description.
 - Applet links opened from other apps on this Mac open directly in Pion.
 - Usage lists computer and applet storage separately. Settings → Storage lets you review and remove saved applet data.
 - Google Cloud Audit can list policies set directly on the connected organisation, folder or project and check how a named constraint applies there after inheritance and defaults.

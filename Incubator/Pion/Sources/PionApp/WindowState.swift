@@ -59,46 +59,42 @@ import SwiftUI
     var creatingComputer: ComputerCreation?
     var selectedBrowser: UUID?
     var creatingBrowser = false
+    var selectedAppletCategory: String?
 
     enum SidebarItem: Hashable {
-        case conversation(UUID), tool(UUID), computer(UUID), browser(UUID)
+        case conversation(UUID), tool(UUID), computer(UUID), browser(UUID), appletCategory(String)
     }
 
     func sidebarItem(in model: PionModel) -> SidebarItem? {
-        selectedComputer.map(SidebarItem.computer) ?? selectedBrowser.map(SidebarItem.browser) ?? selectedTool.map(SidebarItem.tool) ?? model.selection.map(SidebarItem.conversation)
+        if let selectedComputer { return .computer(selectedComputer) }
+        if let selectedBrowser { return .browser(selectedBrowser) }
+        if let selectedAppletCategory { return .appletCategory(selectedAppletCategory) }
+        if let selectedTool { return .tool(selectedTool) }
+        return model.selection.map(SidebarItem.conversation)
     }
 
     func selectSidebarItem(_ item: SidebarItem?, in model: PionModel, fromKeyboard: Bool) {
         selectedComputer = nil
         selectedBrowser = nil
+        selectedAppletCategory = nil
+        selectedTool = nil
         switch item {
-        case .computer(let id):
-            selectedFromKeyboard = false
-            selectedTool = nil
-            selectedComputer = id
-            model.selection = nil
-        case .browser(let id):
-            selectedFromKeyboard = false
-            selectedTool = nil
-            selectedBrowser = id
-            model.selection = nil
+        case .computer(let id): selectedComputer = id
+        case .browser(let id): selectedBrowser = id
+        case .appletCategory(let category): selectedAppletCategory = category
+        case .tool(let id): selectedTool = id
         case .conversation(let id):
-            selectedTool = nil
             if model.selection != id {
                 selectedFromKeyboard = fromKeyboard
                 model.selection = id
             } else if !fromKeyboard {
                 composerFocusRequest = UUID()
             }
-        case .tool(let id):
-            selectedFromKeyboard = false
-            selectedTool = id
-            model.selection = nil
-        case nil:
-            selectedFromKeyboard = false
-            selectedTool = nil
-            model.selection = nil
+            return
+        case nil: break
         }
+        selectedFromKeyboard = false
+        model.selection = nil
     }
 
     var showsInspector = true

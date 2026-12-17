@@ -458,12 +458,36 @@ struct HubPerson: Hashable, Identifiable, Decodable {
       recent.filter { !pinned.contains($0) && !hidden.contains($0) && !hub.contains($0) }
         .compactMap { key in entries.first { $0.id == key } }.prefix(8))
   }
-  /// Categories holding at least one of the space's noodlets that is not hidden, in the fixed category order.
-  func categories(in space: CompanionSpace) -> [String] {
-    let used = Set(entries.filter { !hidden.contains($0.id) && hub.contains($0.id) == (space == .hub) }
-      .compactMap(\.package.manifest.category))
-    return NoodletManifest.knownCategories.filter(used.contains)
+  private static let categorySymbols = [
+    "games": "gamecontroller", "productivity": "checklist", "utilities": "wrench.and.screwdriver",
+    "developer": "chevron.left.forwardslash.chevron.right", "data": "chart.bar",
+    "creativity": "paintbrush", "media": "play.rectangle", "writing": "text.alignleft",
+    "learning": "graduationcap", "lifestyle": "heart",
+  ]
+  static func symbol(forCategory category: String) -> String {
+    categorySymbols[category] ?? "square.grid.2x2"
   }
+
+  struct Category: Identifiable {
+    let id: String
+    let entries: [LibraryEntry]
+  }
+
+  /// Libraries without an All section also need a row for applets with no manifest category.
+  func categoryGroups(in space: CompanionSpace, includeOther: Bool = true) -> [Category] {
+    let hiddenIDs = Set(hidden), hubIDs = Set(hub)
+    let visible = entries.filter { !hiddenIDs.contains($0.id) && hubIDs.contains($0.id) == (space == .hub) }
+    let groups = Dictionary(grouping: visible) { $0.package.manifest.category ?? "other" }
+    let order = NoodletManifest.knownCategories + (includeOther ? ["other"] : [])
+    return order.compactMap { category in
+      groups[category].map { Category(id: category, entries: $0) }
+    }
+  }
+
+  func categories(in space: CompanionSpace) -> [String] {
+    categoryGroups(in: space, includeOther: false).map(\.id)
+  }
+
   /// Whether Noodle Hub's bots made any of the noodlets, giving the library a Hub space.
   var hasHub: Bool { entries.contains { hub.contains($0.id) } }
   /// People with noodlets under Hub that are not hidden, by name.
