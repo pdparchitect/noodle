@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-16
+
 ### Added
 
 - Ask an agent how a background tool call is progressing. For Google Workspace audit reports, it can tell you how many pages and records it has read so far.
@@ -43,9 +45,11 @@
 - The Google tools’ Setup Steps and guides now use two Google Cloud projects, one for the tools that read and one for the Containment tools, and say which accounts to make for all six. Accounts you already added keep working.
 - The Kandji tool is now three, Detection, Audit and Containment, each with an API token of its own. Blueprint compliance and the list of admins are in Kandji Audit.
 - The Jamf Pro tools are now **Jamf Pro Audit** and **Self-Hosted Jamf Pro Audit**, and also list the local accounts across your Macs. Accounts you already added keep working. Add Jamf Pro Detection with an API client of its own.
+- A tool connection that needs signing in again now says to reconnect it in Tools.
 
 ### Fixed
 
+- Exporting an agent or group whose name has a slash now works, and the export is named without characters Windows doesn't allow in file names, such as a colon.
 - Kandji, GitHub and Google Workspace Detection count unreadable or incomplete feeds separately from new alerts. Agents receive the feed names and check time. These tools and Google Cloud Detection remember reported gaps across restarts until the feeds recover.
 - When Google Cloud Logging repeatedly returns HTTP 500, Audit, Detection and the alert watch retry smaller groups of projects. They keep results from readable projects and report any gaps.
 - You can delete the browser you’re viewing without switching away first.

@@ -2,9 +2,18 @@
 
 ## [Unreleased]
 
+## [0.69.0] - 2026-12-16
+
 ### Added
 
 - Bots on the Hub can check the progress of their active tool calls, including calls from background scripts.
+- **Settings → Tools → Assignments** shows how many bots use each connection. Search by name or description and switch access on or off for each bot.
+- Bots can report how long a tool connection took. Where available, they can also tell you how many requests it sent, how often it retried and how much time it spent waiting for replies or retries.
+
+### Changed
+
+- Gmail, Google Calendar, Google Docs and Google Drive now appear in alphabetical order without the **Experimental** badge.
+- A tool that needs signing in again now says to reconnect it in Tools, rather than in Settings → Tools.
 
 ### Fixed
 

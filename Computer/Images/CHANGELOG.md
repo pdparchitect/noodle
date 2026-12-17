@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-16
+
+### Changed
+
+- The terminal welcome in Shell and Desktop shows a product's own artwork when an image built on them comes with one, as Pion's images do. Noodle Computer's welcome looks as before.
+- Desktop built on Kali, as Rook's is, gets its packages from kali.download, Kali's own CDN, so installing works behind a Rook Mission's gateway. The Ubuntu Desktop is unchanged.
+
 ## [0.5.1] - 2026-11-25
 
 ### Fixed
