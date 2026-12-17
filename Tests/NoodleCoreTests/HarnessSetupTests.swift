@@ -68,13 +68,55 @@ final class HarnessSetupTests: XCTestCase {
         XCTAssertThrowsError(try ClaudeExecutableTrust.executable(at: "/bin/sh", home: root))
     }
 
+    func testClaudeNativeLayoutsStillRequireAnthropicsSignature() throws {
+        let home = root.resolvingSymlinksInPath()
+        let bin = home.appendingPathComponent(".local/bin/claude")
+        let versions = home.appendingPathComponent(".local/share/claude/versions")
+        let version = versions.appendingPathComponent("2.1.351")
+        let files = FileManager.default
+        try files.createDirectory(at: bin.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try files.createDirectory(at: versions, withIntermediateDirectories: true)
+        try files.createSymbolicLink(at: bin, withDestinationURL: version)
+        let unsigned = "Claude Code’s Anthropic signature could not be verified."
+        let unsupported = "The Claude Code installation layout is unsupported or redirected."
+        func expect(_ message: String, line: UInt = #line) {
+            XCTAssertThrowsError(try ClaudeExecutableTrust.executable(at: bin.path, home: home), line: line) {
+                XCTAssertEqual($0.localizedDescription, message, line: line)
+            }
+        }
+        try Data("unsigned".utf8).write(to: version)
+        expect(unsigned)
+        try files.removeItem(at: version)
+
+        let bundle = "bundles/2.1.351@f4f43b9b4fde.f52aa19f/claude.app/Contents/MacOS/claude"
+        for (target, error) in [
+            (bundle, unsigned),
+            (bundle.replacingOccurrences(of: "2.1.351", with: "2.1.350"), unsupported),
+            (bundle.replacingOccurrences(of: "claude.app", with: "other.app"), unsupported),
+            (bundle.replacingOccurrences(of: "bundles/", with: "elsewhere/"), unsupported),
+            (bundle.replacingOccurrences(of: "f4f43b9b4fde.f52aa19f", with: "invalid"), unsupported),
+        ] {
+            let executable = versions.appendingPathComponent(target)
+            try files.createDirectory(at: executable.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("unsigned".utf8).write(to: executable)
+            try files.createSymbolicLink(atPath: version.path, withDestinationPath: target)
+            expect(error)
+            try files.removeItem(at: version)
+        }
+    }
+
     func testOfficialClaudeCodeNativeInstallWhenFixtureProvided() throws {
         guard let path = ProcessInfo.processInfo.environment["NOODLE_TEST_CLAUDE_EXECUTABLE"] else {
             throw XCTSkip("Set NOODLE_TEST_CLAUDE_EXECUTABLE to the official native Claude Code link.")
         }
         let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
         let executable = try ClaudeExecutableTrust.executable(at: path, home: home)
-        XCTAssertEqual(executable.deletingLastPathComponent().lastPathComponent, "versions")
+        XCTAssertEqual(executable, URL(fileURLWithPath: path).resolvingSymlinksInPath())
+        let report = try HarnessVersionInspection.inspect(provider: .claudeCode, executable: executable,
+            environment: ["HOME": root.path, "PATH": "/usr/bin:/bin", "TMPDIR": root.path])
+        XCTAssertNotNil(report.installedVersion)
+        XCTAssertNil(report.checkError)
+        XCTAssertNil(report.compatibilityIssue)
     }
 
     @MainActor func testStatusUsesAccountRPCWithoutStartingATurn() async throws {

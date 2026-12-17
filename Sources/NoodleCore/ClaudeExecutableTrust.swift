@@ -13,13 +13,31 @@ public enum ClaudeExecutableTrust {
         let executable = requested.resolvingSymlinksInPath()
         let versions = home.appendingPathComponent(".local/share/claude/versions", isDirectory: true)
             .standardizedFileURL
-        guard executable.deletingLastPathComponent().standardizedFileURL == versions,
-              executable.lastPathComponent.range(
+        let unsupported = HarnessSetupError("The Claude Code installation layout is unsupported or redirected.")
+        let version: URL
+        if executable.deletingLastPathComponent().standardizedFileURL == versions {
+            version = executable
+        } else {
+            // Newer installs keep the version entry as a link into a matching claude.app.
+            // Check the launcher's version as well as the final path after all redirects.
+            guard let target = try? FileManager.default.destinationOfSymbolicLink(atPath: requested.path) else {
+                throw unsupported
+            }
+            version = URL(fileURLWithPath: target, relativeTo: requested.deletingLastPathComponent()).standardizedFileURL
+            let prefix = versions.path + "/bundles/" + version.lastPathComponent + "@"
+            guard executable.path.hasPrefix(prefix),
+                  executable.path.dropFirst(prefix.count).range(
+                    of: #"\A[0-9a-f]+\.[0-9a-f]+/claude\.app/Contents/MacOS/claude\z"#,
+                    options: .regularExpression
+                  ) != nil else { throw unsupported }
+        }
+        guard version.deletingLastPathComponent().standardizedFileURL == versions,
+              version.lastPathComponent.range(
                 of: #"^[0-9]+(?:\.[0-9]+){1,3}(?:[-+][A-Za-z0-9.-]+)?$"#,
                 options: .regularExpression
               ) != nil,
               executable.resolvingSymlinksInPath() == executable.standardizedFileURL else {
-            throw HarnessSetupError("The Claude Code installation layout is unsupported or redirected.")
+            throw unsupported
         }
 
         try verifySignature(executable)

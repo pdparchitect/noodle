@@ -8,6 +8,7 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- On Mac, Noodle recognises newer Claude Code installations again and can check their version and profile sign-in status.
 - On Mac, bots retrying at the same time no longer skip an available profile when another bot or Settings checks the same login.
 - On Mac, bots are told when a computer assigned to them finishes installing, or could not, as the computer tool says they will. Until now only bots on a Hub heard it.
 - On Mac, a bot is told when you take away a computer or browser that Noodle Computer or Noodle Browser no longer lists, as it is for one still listed.

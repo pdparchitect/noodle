@@ -16,6 +16,7 @@
 
 ### Fixed
 
+- Pion recognises newer Claude Code installations again and can check their version and profile sign-in status.
 - Agents retrying at the same time no longer skip an available profile when another agent or Settings checks the same login.
 - When a Google Workspace revocation names only the user or only the app, unchanged grants for unrelated users or apps stay quiet.
 
