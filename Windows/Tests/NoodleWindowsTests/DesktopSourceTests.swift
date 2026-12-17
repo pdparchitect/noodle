@@ -7,6 +7,18 @@ struct DesktopSourceTests {
     private let id = UUID().uuidString
     private var remoteID: String { "hub/" + id }
 
+    @Test func staleRowGeometryCannotScrollTheReaderToTheBottom() {
+        // The list has moved but the row still reports its position from the previous layout.
+        let stale = ConversationPane.restoredOffset(current: 4200, rowTop: 4200, rowHeight: 84,
+                                                    clipped: 12, maximum: 8000)
+        #expect(stale == nil)
+        let measured = ConversationPane.restoredOffset(current: 4200, rowTop: 0, rowHeight: 84,
+                                                       clipped: 12, maximum: 8000)
+        #expect(measured == 4212)
+        #expect(ConversationPane.restoredOffset(current: 4200, rowTop: 0, rowHeight: 10,
+                                                 clipped: 12, maximum: 8000) == nil)
+    }
+
     @Test func routesByIDWhenSelectionChanges() async throws {
         let pc = Source(), hub = Source()
         let desktop = DesktopSource(local: pc, remote: hub)

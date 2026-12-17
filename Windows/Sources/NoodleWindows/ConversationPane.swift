@@ -129,7 +129,8 @@ import WinUI
                     self.observedScroller = scroll
                     scroll.viewChanged.addHandler { [weak self] _, args in
                         MainActor.assumeIsolated {
-                            guard let self, args?.isIntermediate == false else { return }
+                            guard let self, args?.isIntermediate == false,
+                                  self.readingOnLoad == nil, !self.followOnLoad else { return }
                             self.followingLatest = self.isAtEnd
                             self.savePosition()
                         }
@@ -299,7 +300,7 @@ import WinUI
         }
         draftChanged()
         guard isNew || before?.messages != chat.messages || before?.hasEarlier != chat.hasEarlier else { return }
-        let follows = isNew || followsNext || isAtEnd
+        let follows = isNew || followsNext || (followingLatest && isAtEnd)
         followsNext = false
         if isNew {
             rows = []
@@ -495,6 +496,14 @@ import WinUI
         catch { showFailure(error.localizedDescription) }
     }
 
+    /// A virtualized container can still report its old coordinates after scrollIntoView.
+    /// Only adjust the inset once the requested row is actually at the leading edge.
+    static func restoredOffset(current: Double, rowTop: Double, rowHeight: Double, clipped: Double,
+                               maximum: Double) -> Double? {
+        guard abs(rowTop) <= 1, clipped > 0, clipped < rowHeight else { return nil }
+        return min(max(0, current + rowTop + clipped), maximum)
+    }
+
     private func restorePosition() {
         // A paired bot can appear before its history. Keep the saved row until the first page arrives.
         guard !rows.isEmpty else { return }
@@ -520,11 +529,12 @@ import WinUI
               let children = messages.itemsPanelRoot?.children else { return }
         for i in 0..<children.size {
             guard let child = children.getAt(i), (try? messages.indexFromContainer(child)) == Int32(index),
-                  clipped < Double(child.renderSize.height),
                   let transform = try? child.transformToVisual(messages),
-                  let origin = try? transform.transformPoint(.init(x: 0, y: 0)) else { continue }
-            let offset = scroll.verticalOffset + Double(origin.y) + clipped
-            _ = try? scroll.changeView(nil, min(max(0, offset), scroll.scrollableHeight), nil, true)
+                  let origin = try? transform.transformPoint(.init(x: 0, y: 0)),
+                  let offset = Self.restoredOffset(current: scroll.verticalOffset, rowTop: Double(origin.y),
+                                                   rowHeight: Double(child.renderSize.height), clipped: clipped,
+                                                   maximum: scroll.scrollableHeight) else { continue }
+            _ = try? scroll.changeView(nil, offset, nil, true)
             break
         }
     }
