@@ -27,6 +27,7 @@ import WinUI
         MainWindow.setIcon(of: window)
         window.closed.addHandler { [weak self] _, _ in MainActor.assumeIsolated {
             self?.pane.savePosition()
+            self?.pane.cancelReveal()
             self?.closed?()
         } }
         // Read while it is the window in front, as the main window's conversation is.

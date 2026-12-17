@@ -198,6 +198,7 @@ import WinUI
         window.closed.addHandler { [weak self, notifier] _, _ in
             MainActor.assumeIsolated {
                 self?.conversation.savePosition()
+                self?.conversation.cancelReveal()
                 notifier.remove()
                 self?.onClosed?()
             }
