@@ -26,7 +26,7 @@ import WinUI
     private let search: TextBox
     /// What the search box says, and the messages the Hubs found for it.
     private var searchText = ""
-    private var foundMessages: [HubSource.MessageResult] = []
+    private var foundMessages: [MessageResult] = []
     private var searching: Task<Void, Never>?
     private var card: ProfileCard?
     private var work: WorkViews?
@@ -405,6 +405,7 @@ import WinUI
     private func refresh() {
         // Windows does not always say when the window goes to the background, such as when it is minimized.
         source.isOnScreen = isInFront
+        source.pruneMatches(&foundMessages)
         let sections = shownSections, archived = isSearching ? [] : source.archived
         // A conversation deleted, here or elsewhere, gives way to the first.
         if let selection, source.chat(selection) == nil, pending == nil {
@@ -478,13 +479,6 @@ import WinUI
     private static func opensOnItsOwn(_ id: String) -> Bool { id.hasPrefix("approval/") || id.hasPrefix("task/") }
 
     private func select(_ id: String) {
-        // Back from Settings or Usage to the conversations.
-        if page != nil {
-            page = nil
-            navigation.content = conversation.root
-        }
-        // A message found opens its conversation.
-        if let found = foundMessages.first(where: { $0.row.id == id }) { return select(found.chat) }
         // A held call or a task opens on its own, and the conversation on screen stays.
         if let hubs, let work, Self.opensOnItsOwn(id) {
             let held = hubs.held(id), task = hubs.task(id)
@@ -495,10 +489,15 @@ import WinUI
             }
             return
         }
-        guard id != selection else { return }
-        selection = id
-        source.show(id)
-        if let chat = source.chat(id) { conversation.show(chat) }
+        // Resolve the target before replacing Settings or Usage with a writable conversation.
+        guard let chat = source.selectedChat(id, matches: foundMessages), chat.id != selection else { return }
+        selection = chat.id
+        source.show(chat.id)
+        conversation.show(chat)
+        if page != nil {
+            page = nil
+            navigation.content = conversation.root
+        }
     }
 
     /// The sidebar again, keeping the conversation on screen selected, or the first when it is gone.
@@ -508,11 +507,8 @@ import WinUI
         items.clear()
         var first: (String, NavigationViewItem)?, selected: NavigationViewItem?
         if let pending, (sections.flatMap(\.rows) + archived).contains(where: { $0.id == pending }) {
-            page = nil
-            navigation.content = conversation.root
-            selection = pending
             self.pending = nil
-            source.show(pending)
+            select(pending)
         }
         for section in sections {
             let heading = NavigationViewItemHeader()

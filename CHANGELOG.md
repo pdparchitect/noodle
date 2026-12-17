@@ -17,6 +17,8 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- On Windows, leaving a Hub removes its message search results. An empty sidebar now shows when a joined Hub is connecting or unreachable.
+
 - On Windows, cancelling a harness installation also stops the programs the installer started.
 
 - On Mac, bots are told when a computer assigned to them finishes installing, or could not, as the computer tool says they will. Until now only bots on a Hub heard it.

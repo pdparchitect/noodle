@@ -93,6 +93,9 @@ import NoodleRuntime
         }
     }
 
+    let hasHubs = false
+    var listedChatIDs: Set<String> { Set(store?.conversations.map { $0.id.uuidString } ?? []) }
+
     func sections(matching text: String) -> [ChatSection] {
         guard let store, let search = ConversationSearch(text) else { return [] }
         let candidates = store.conversations.map { chat in
@@ -106,7 +109,7 @@ import NoodleRuntime
         }
     }
 
-    func messages(matching text: String) async -> [HubSource.MessageResult] {
+    func messages(matching text: String) async -> [MessageResult] {
         guard let runtime, let store else { return [] }
         let matches = try? await runtime.hub.searchMessages(LinkMessageSearch(term: text), for: runtime.owner)
         return (matches ?? []).compactMap { match in
@@ -115,7 +118,7 @@ import NoodleRuntime
                                  lastActivity: match.createdAt, picture: store.picture(of: chat),
                                  isUnread: false, isWorking: false, isPinned: false, isArchived: false,
                                  isOwned: true, tip: chat.title(among: store.agents))
-            return HubSource.MessageResult(chat: chat.id.uuidString, row: result)
+            return MessageResult(chat: chat.id.uuidString, row: result)
         }
     }
 

@@ -22,6 +22,48 @@ struct DesktopSourceTests {
         #expect(hub.sent == [remoteID] && pc.sent == [id])
     }
 
+    @Test func leavingHubInvalidatesSearchEvenWhenResultsArriveLate() {
+        let pc = Source(), hub = Source()
+        let desktop = DesktopSource(local: pc, remote: hub)
+        pc.sections = [ChatSection(title: "Bots", rows: [row(id, 1)])]
+        hub.sections = [ChatSection(title: "Bots", rows: [row(remoteID, 2)])]
+        hub.hasHubs = true
+        desktop.show(id)
+        let local = MessageResult(chat: id, row: row("match/local/message", 1))
+        let remote = MessageResult(chat: remoteID, row: row("match/hub/message", 2))
+        var hits = [remote, local]
+        #expect(desktop.selectedChat(remote.row.id, matches: hits)?.id == remoteID)
+        desktop.show(nil) // Settings hides the previously open local composer.
+        hub.hasHubs = false
+        hub.sections = []
+        // A click can arrive before the change notification, or after the sidebar was rebuilt.
+        #expect(desktop.selectedChat(remote.row.id, matches: hits) == nil)
+        desktop.pruneMatches(&hits)
+        #expect(hits.map(\.chat) == [id])
+        #expect(desktop.selectedChat(remote.row.id, matches: hits) == nil)
+        #expect(desktop.selectedChat(remoteID, matches: hits) == nil)
+        hits.append(remote) // Same query, outstanding Hub request just returned.
+        desktop.pruneMatches(&hits)
+        #expect(hits.map(\.chat) == [id])
+        #expect(desktop.selectedChat(local.row.id, matches: hits)?.id == id)
+        #expect(pc.selected == nil && hub.selected == nil)
+    }
+
+    @Test func emptyDesktopFollowsJoinedHubConnectionState() {
+        let pc = Source(), hub = Source()
+        let desktop = DesktopSource(local: pc, remote: hub)
+        pc.emptyState = ("No Bots", "Local store")
+        hub.hasHubs = true
+        hub.emptyState = ("Connecting to Home…", "Waiting")
+        #expect(desktop.sections.isEmpty && desktop.archived.isEmpty)
+        #expect(desktop.emptyState.title == "Connecting to Home…")
+        hub.emptyState = ("Can't reach Home", "Connection timed out")
+        #expect(desktop.emptyState.title == "Can't reach Home")
+        #expect(desktop.emptyState.detail == "Connection timed out")
+        hub.hasHubs = false
+        #expect(desktop.emptyState.detail == "Local store")
+    }
+
     @Test func editorKeepsLineBreaksAndInputMethodKeystrokes() {
         func key(_ code: Int32, control: Bool = false, shift: Bool = false, alt: Bool = false,
                  composing: Bool = false, suggestion: String? = nil) -> ComposerAction? {
@@ -97,13 +139,19 @@ struct DesktopSourceTests {
     var isOnScreen = true
     var selected: String?
     var sent: [String] = []
-    let emptyState = (title: "", detail: "")
+    var hasHubs = false
+    var listedChatIDs: Set<String> { Set(sections.flatMap(\.rows).map(\.id)) }
+    var emptyState = (title: "", detail: "")
     let canOrganize = true
     let reactions: [String] = []
     let unreadCount = 1
     func show(_ id: String?) { selected = id }
     func send(_ text: String, files: [URL], to id: String, interrupt: Bool) async throws { sent.append(id) }
-    func chat(_ id: String) -> ShownChat? { nil }
+    func chat(_ id: String) -> ShownChat? {
+        guard listedChatIDs.contains(id) else { return nil }
+        return ShownChat(id: id, title: "Bot", detail: "", status: nil, unavailable: nil, messages: [],
+                         hasEarlier: false, isWorking: false, canStop: false)
+    }
     func loadEarlier(_ id: String) async throws {}
     func tryAgain(_ message: UUID, in id: String) async {}
     func discard(_ message: UUID, in id: String) {}

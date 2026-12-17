@@ -119,11 +119,7 @@ import ProductIdentity
             .map { ChatSection(title: $0.0, rows: $0.1.map(chatRow)) }
     }
 
-    /// A message search finds: where, and what it says around the words.
-    struct MessageResult {
-        let chat: String
-        let row: ChatRow
-    }
+    var listedChatIDs: Set<String> { Set(hubs.rows.map { Self.id($0.id) }) }
 
     /// The messages on every Hub that say what was typed, newest first, each as a row under its bot's or group's
     /// picture. The Hubs search, so they find what this PC has not fetched.

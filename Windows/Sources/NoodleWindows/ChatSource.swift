@@ -9,6 +9,9 @@ import HubLink
     var changed: (() -> Void)? { get set }
     /// The sidebar's sections, top to bottom.
     var sections: [ChatSection] { get }
+    /// Conversations eligible for search hits, without loading their transcripts.
+    var listedChatIDs: Set<String> { get }
+    var hasHubs: Bool { get }
     func chat(_ id: String) -> ShownChat?
     /// What the window says while there is no bot or group to show.
     var emptyState: (title: String, detail: String) { get }
@@ -46,6 +49,28 @@ import HubLink
     func mentions(in id: String) -> [MentionCandidate]
     /// Called with each reply that should notify the person, as it arrives.
     var onReply: ((Reply) -> Void)? { get set }
+}
+
+/// A matching message and the conversation it opens.
+struct MessageResult {
+    let chat: String
+    let row: ChatRow
+}
+
+extension ChatSource {
+    /// A search can finish after a bot was archived or its Hub was left.
+    func pruneMatches(_ matches: inout [MessageResult]) {
+        guard !matches.isEmpty else { return }
+        let listed = listedChatIDs
+        matches.removeAll { !listed.contains($0.chat) }
+    }
+
+    /// A selection event can outlive the row, even after the results have been pruned.
+    func selectedChat(_ row: String, matches: [MessageResult]) -> ShownChat? {
+        guard row.hasPrefix("match/") else { return chat(row) }
+        guard let hit = matches.first(where: { $0.row.id == row }), listedChatIDs.contains(hit.chat) else { return nil }
+        return chat(hit.chat)
+    }
 }
 
 /// Key actions owned by the composer. A nil action leaves the key with the Windows text editor.
@@ -273,7 +298,9 @@ struct ShownReaction: Equatable {
     }
     var archived: [ChatRow] { (local.archived + remote.archived).sorted { $0.lastActivity > $1.lastActivity } }
     var unreadCount: Int { local.unreadCount + remote.unreadCount }
-    var emptyState: (title: String, detail: String) { local.emptyState }
+    var listedChatIDs: Set<String> { local.listedChatIDs.union(remote.listedChatIDs) }
+    var hasHubs: Bool { remote.hasHubs }
+    var emptyState: (title: String, detail: String) { hasHubs ? remote.emptyState : local.emptyState }
     var reactions: [String] { local.reactions }
     var canOrganize: Bool { local.canOrganize && remote.canOrganize }
     var isOnScreen = true {
