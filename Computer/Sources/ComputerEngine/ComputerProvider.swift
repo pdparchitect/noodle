@@ -24,6 +24,10 @@ public enum ComputerExternalPeer {
     private var surfaces: [String: (computer: UUID, streamer: SurfaceStreamer)] = [:]
     private let transferRoot: URL
     private var idle = ComputerIdleWatch()
+    /// Computers seen before they finished installing, as Windows does on its first start.
+    private var installing: Set<UUID> = []
+    /// What every bot a computer is assigned to is told once, as that it finished installing, with the apps told so far.
+    private var installNotices: [(notice: ComputerIdleNotice, told: Set<String>, at: Date)] = []
     private var sweeper: Task<Void, Never>?
     var now: () -> Date = Date.init
 
@@ -37,6 +41,7 @@ public enum ComputerExternalPeer {
         }
         let endpoint = try socket ?? ComputerConnection.socketURL()
         transferRoot = endpoint.deletingLastPathComponent()
+        watchInstallations()
         guard listens else { return }
         sweeper = Task { [weak self] in
             while !Task.isCancelled {
@@ -63,12 +68,44 @@ public enum ComputerExternalPeer {
     func started(_ session: ComputerSession, peer: String, agentID: UUID?) {
         idle.started(session.id, caller: ComputerBuildIdentity.principal(for: peer), agentID: agentID, at: now())
     }
-    /// What the app at `peer` is told once: computers its agents started and then left unused.
+    /// What the app at `peer` is told once: computers its agents started and then left unused and, for Noodle's
+    /// apps, which assign computers to bots, computers that finished installing or could not.
     public func idleNotices(for peer: String) -> [ComputerIdleNotice] {
-        idle.due(for: ComputerBuildIdentity.principal(for: peer), at: now()) { id in
+        let caller = ComputerBuildIdentity.principal(for: peer)
+        watchInstallations()
+        var due: [ComputerIdleNotice] = []
+        if !ComputerExternalPeer.isPeer(peer) {
+            for index in installNotices.indices where !installNotices[index].told.contains(caller) {
+                installNotices[index].told.insert(caller)
+                due.append(installNotices[index].notice)
+            }
+        }
+        return due + idle.due(for: caller, at: now()) { id in
             guard let session = store?.sessions.first(where: { $0.id == id }), session.phase == .running else { return nil }
             return .init(name: session.computer.name, watched: isWatched(id))
         }
+    }
+    /// Notes computers that are not installed yet, and those that since finished installing, once their services
+    /// are there, or could not, for their bots, as ncomputerd tells them of its Windows. Asked whenever an app lists
+    /// or asks what it is told, which Noodle and the Hub do every few seconds while they run.
+    private func watchInstallations() {
+        guard let store else { return }
+        installNotices.removeAll { $0.at < now().addingTimeInterval(-24 * 60 * 60) }
+        for session in store.sessions where Self.served(session.computer.kind) {
+            let id = session.id, computer = session.computer
+            if case .failed(let reason) = session.phase {
+                guard installing.remove(id) != nil else { continue }
+                tellAssigned(id, "\(computer.name) could not finish installing \(computer.kind.title): \(reason)")
+            } else if !computer.installationComplete {
+                installing.insert(id)
+            } else if installing.contains(id), session.phase == .running, session.runtime?.servicesReady == true {
+                installing.remove(id)
+                tellAssigned(id, "\(computer.name) finished installing \(computer.kind.title) and is running. You can use it now.")
+            }
+        }
+    }
+    private func tellAssigned(_ computer: UUID, _ note: String) {
+        installNotices.append((notice: ComputerIdleNotice(computerID: computer, agentID: nil, note: note, assigned: true), told: [], at: now()))
     }
     /// `stagingRoot` is where file transfers wait, when not beside the companion socket.
     public func handle(_ request: ComputerRequest, peer: String, surface socket: SurfaceSocket? = nil, stagingRoot: URL? = nil) async throws -> ComputerResponse {
@@ -89,6 +126,7 @@ public enum ComputerExternalPeer {
                 response.capabilities = ComputerCapabilities()
                 return response
             }
+            watchInstallations()
             var response = ComputerResponse(computers: store.sessions.filter { Self.served($0.computer.kind) }.map(Self.remote))
             response.capabilities = ComputerCapabilities()
             return response

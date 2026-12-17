@@ -20,6 +20,16 @@ public struct ComputerAssignments: Codable, Sendable {
     public func save(root: URL) throws {
         try MCPBridgeFiles.write(self, to: root.appendingPathComponent("computers.json"))
     }
+    /// Each notice for the bot it names, and one for its bots, as that it finished installing, for each bot the
+    /// computer is assigned to.
+    public func addressed(_ notices: [ComputerIdleNotice]) -> [ComputerIdleNotice] {
+        notices.flatMap { notice -> [ComputerIdleNotice] in
+            guard notice.assigned == true else { return [notice] }
+            return agents.compactMap { key, ids in ids.contains(notice.computerID) ? UUID(uuidString: key) : nil }
+                .sorted { $0.uuidString < $1.uuidString }
+                .map { ComputerIdleNotice(computerID: notice.computerID, agentID: $0, note: notice.note) }
+        }
+    }
     /// What the tool broker enforces. A registry that could not be read grants nothing.
     public func toolAssignments(readable: Bool) -> [UUID: Set<String>] {
         guard readable else { return [:] }

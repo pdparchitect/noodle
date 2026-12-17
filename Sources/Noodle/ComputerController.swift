@@ -33,7 +33,8 @@ import SwiftUI
     /// Normal app construction always uses the authenticated signed-app socket.
     @ObservationIgnored private let connection: (@Sendable (ComputerRequest) async throws -> ComputerResponse)?
     var installed: Bool { applicationLookup() != nil }
-    /// Hands on computers bots started and then left running unused, so each bot is asked to stop its own.
+    /// Hands on computers bots started and then left running unused, so each bot is asked to stop its own, and
+    /// what is for every bot a computer is assigned to, as that it finished installing, once for each of them.
     @ObservationIgnored var onIdle: (([ComputerIdleNotice]) -> Void)?
 
     init(repository: WorkspaceRepository, embedded: Bool = false, socket: URL? = nil, team: String? = nil,
@@ -115,7 +116,7 @@ import SwiftUI
     /// Never launches Noodle Computer: a computer only runs while it is open.
     func checkIdle() async {
         guard let idle = try? await call(.init(.idle), launchIfNeeded: false).checked().idle, !idle.isEmpty else { return }
-        onIdle?(idle)
+        onIdle?(registry.addressed(idle))
     }
     func templates() async throws -> [ComputerTemplateSummary] {
         try await call(ComputerRequest(.templates)).checked().templates ?? []

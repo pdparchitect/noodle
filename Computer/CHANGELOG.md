@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- On the Mac, the bots a Windows computer is assigned to are told when it finishes installing on its first start, once it is ready to use, or when it could not, as on Linux.
 - Windows computers now default to 1920 × 1080 on both Mac and Linux hosts with VirtIO graphics.
 
 ## [0.38.1] - 2026-12-16

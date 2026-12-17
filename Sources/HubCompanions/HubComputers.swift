@@ -381,12 +381,7 @@ extension HubComputers: HubComputing {
 
     /// Each notice for the bot it names; one for a computer's bots for each bot it is assigned to.
     public func idleNotices() async -> [HubIdleNotice] {
-        await idle().flatMap { notice -> [HubIdleNotice] in
-            guard notice.assigned == true else { return [HubIdleNotice(agentID: notice.agentID, note: notice.note)] }
-            return registry.agents.compactMap { key, ids in ids.contains(notice.computerID) ? UUID(uuidString: key) : nil }
-                .sorted { $0.uuidString < $1.uuidString }
-                .map { HubIdleNotice(agentID: $0, note: notice.note) }
-        }
+        registry.addressed(await idle()).map { HubIdleNotice(agentID: $0.agentID, note: $0.note) }
     }
 
     public func liveView(computer: UUID, terminal: UUID?, bot: UUID, for user: HubUser) async throws -> any HubLiveView {
