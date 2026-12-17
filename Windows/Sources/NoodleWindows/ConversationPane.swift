@@ -474,17 +474,22 @@ import WinUI
         var position = TranscriptViewport()
         if !isAtEnd {
             guard let children = messages.itemsPanelRoot?.children else { return }
-            var first: (Int, UUID)?
+            var first: (index: Int, id: UUID, clipped: Double)?
             for index in 0..<children.size {
                 guard let child = children.getAt(index),
                       let item = try? messages.indexFromContainer(child), rows.indices.contains(Int(item)),
                       case .message(let message) = rows[Int(item)],
                       let transform = try? child.transformToVisual(messages),
                       let point = try? transform.transformPoint(.init(x: 0, y: 0)),
-                      point.y >= -1, Double(point.y) < scroll.viewportHeight else { continue }
-                if Int(item) < (first?.0 ?? Int.max) { first = (Int(item), message.id) }
+                      point.y + child.renderSize.height > 0, Double(point.y) < scroll.viewportHeight else { continue }
+                if Int(item) < (first?.index ?? Int.max) {
+                    first = (Int(item), message.id, max(0, -Double(point.y)))
+                }
             }
-            position = TranscriptViewport(offset: scroll.verticalOffset, isAtBottom: false, messageID: first?.1)
+            // The header may be clipped even though its message is still readable.
+            // With an anchor, keep only the distance into that row. Without one, use the list offset.
+            position = TranscriptViewport(offset: first?.clipped ?? scroll.verticalOffset,
+                                          isAtBottom: false, messageID: first?.id)
         }
         do { try store.save(position, for: id) }
         catch { showFailure(error.localizedDescription) }
@@ -511,6 +516,17 @@ import WinUI
         try? messages.updateLayout()
         try? messages.scrollIntoView(list.getAt(UInt32(index)), .leading)
         try? messages.updateLayout()
+        guard let clipped = readingOnLoad?.offset, clipped > 0, let scroll = scroller,
+              let children = messages.itemsPanelRoot?.children else { return }
+        for i in 0..<children.size {
+            guard let child = children.getAt(i), (try? messages.indexFromContainer(child)) == Int32(index),
+                  clipped < Double(child.renderSize.height),
+                  let transform = try? child.transformToVisual(messages),
+                  let origin = try? transform.transformPoint(.init(x: 0, y: 0)) else { continue }
+            let offset = scroll.verticalOffset + Double(origin.y) + clipped
+            _ = try? scroll.changeView(nil, min(max(0, offset), scroll.scrollableHeight), nil, true)
+            break
+        }
     }
 
     /// Scrolled to the newest message, or near enough.
