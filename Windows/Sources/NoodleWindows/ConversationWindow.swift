@@ -11,12 +11,19 @@ import WinUI
     /// After it closed, to forget it.
     var closed: (() -> Void)?
 
-    init(id: String, source: ChatSource) {
+    init(id: String, source: ChatSource, drafts: WindowDrafts) {
         self.id = id
         self.source = source
-        pane = ConversationPane(source: source)
+        pane = ConversationPane(source: source, drafts: drafts)
         window.systemBackdrop = MicaBackdrop()
         window.content = pane.root
+        let editor: TextBox = Xaml.find(pane.root, "Composer")
+        editor.loaded.addHandler { [weak self] sender, _ in
+            MainActor.assumeIsolated {
+                guard self?.isInFront == true else { return }
+                _ = try? (sender as? TextBox)?.focus(.programmatic)
+            }
+        }
         MainWindow.setIcon(of: window)
         window.closed.addHandler { [weak self] _, _ in MainActor.assumeIsolated {
             self?.pane.savePosition()

@@ -7,6 +7,37 @@ struct DesktopSourceTests {
     private let id = UUID().uuidString
     private var remoteID: String { "hub/" + id }
 
+    @Test func sharedDraftCanOnlyBeTakenOnceAndKeepsHubSeparate() throws {
+        let drafts = WindowDrafts()
+        let note = URL(fileURLWithPath: "C:/fixture/blue-lantern.txt")
+        var updates: [String] = []
+        drafts.changed = { chat, _ in updates.append(chat) }
+        drafts[id].draft.text = "First line\nSecond line"
+        drafts[id].draft.text = "First line\nSecond line"
+        drafts[id].files = [note]
+        drafts[remoteID].draft.text = "Hub draft"
+        let sent = try #require(drafts.take(id))
+        #expect(sent.draft.text == "First line\nSecond line")
+        #expect(sent.files == [note])
+        #expect(drafts.take(id) == nil)
+        #expect(!drafts[id].canSend)
+        #expect(drafts[remoteID].draft.text == "Hub draft")
+        #expect(updates == [id, id, remoteID, id])
+    }
+
+    @Test func refusedSendRestoresFilesAlongsideNewEdits() throws {
+        let drafts = WindowDrafts()
+        let a = URL(fileURLWithPath: "C:/fixture/one.txt")
+        let b = URL(fileURLWithPath: "C:/fixture/two.txt")
+        drafts[id].files = [a]
+        let sent = try #require(drafts.take(id))
+        drafts[id].draft.text = "New words"
+        drafts[id].files = [a, b]
+        drafts.restore(sent, in: id)
+        #expect(drafts[id].draft.text == "New words")
+        #expect(drafts[id].files == [a, b])
+    }
+
     @Test func staleRowGeometryCannotScrollTheReaderToTheBottom() {
         // The list has moved but the row still reports its position from the previous layout.
         let stale = ConversationPane.restoredOffset(current: 4200, rowTop: 4200, rowHeight: 84,

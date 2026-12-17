@@ -7,6 +7,47 @@ import WinAppSDK
 import WindowsFoundation
 import WinUI
 
+/// Full sidebar IDs keep drafts separate even when a local conversation and a Hub share a UUID.
+/// Windows keeps picked files as URLs until it sends them.
+@MainActor final class WindowDrafts {
+    struct Entry {
+        var draft = ConversationDrafts.Draft()
+        var files: [URL] = []
+        var canSend: Bool { draft.canSend || !files.isEmpty }
+    }
+
+    private var entries: [String: Entry] = [:]
+    var changed: ((String, Bool) -> Void)?
+
+    subscript(id: String) -> Entry {
+        get { entries[id] ?? Entry() }
+        set {
+            let old = self[id]
+            let filesChanged = old.files != newValue.files
+            guard filesChanged || old.draft.text != newValue.draft.text else { return }
+            entries[id] = newValue.draft.isEmpty && newValue.files.isEmpty ? nil : newValue
+            changed?(id, filesChanged)
+        }
+    }
+
+    func take(_ id: String) -> Entry? {
+        guard let entry = entries[id], entry.canSend else { return nil }
+        self[id] = Entry()
+        return entry
+    }
+
+    func restore(_ entry: Entry, in id: String) {
+        var restored = entry
+        let current = self[id]
+        if !current.draft.text.isEmpty {
+            if !restored.draft.text.isEmpty { restored.draft.text += "\n" }
+            restored.draft.text += current.draft.text
+        }
+        restored.files += current.files.filter { !entry.files.contains($0) }
+        self[id] = restored
+    }
+}
+
 /// A conversation: its name and what its bot is doing, its messages in a ListView with earlier ones a click away,
 /// and a composer that keeps each conversation's unsent words and files. Changes update only the rows they touch,
 /// and the list follows new messages only while it is scrolled to the end.
@@ -79,8 +120,7 @@ import WinUI
     private var highlighted: UUID?
     /// What the list shows, row for row.
     private var rows: [Row] = []
-    private var drafts: [String: ConversationDrafts.Draft] = [:]
-    private var files: [String: [URL]] = [:]
+    let drafts: WindowDrafts
     /// Why the last action failed, until the next conversation is shown.
     private var problem: String?
     /// Set when the person sent something, so the list goes to it whatever was on screen.
@@ -101,7 +141,8 @@ import WinUI
         }
     }
 
-    init(source: ChatSource) {
+    init(source: ChatSource, drafts: WindowDrafts) {
+        self.drafts = drafts
         self.source = source
         root = Xaml.load(Self.layout) as! Grid
         title = Xaml.find(root, "Title")
@@ -184,7 +225,8 @@ import WinUI
         }
         composer.textChanged.addHandler { [weak self] _, _ in
             MainActor.assumeIsolated {
-                self?.draftChanged()
+                guard let self, let id = self.shown?.id else { return }
+                self.drafts[id].draft.text = self.composer.text
                 self?.offerMentions()
             }
         }
@@ -292,13 +334,13 @@ import WinUI
         composer.isEnabled = chat.unavailable == nil
         attach.isEnabled = composer.isEnabled
         composer.placeholderText = chat.unavailable ?? "Message \(chat.title)"
-        let draft = drafts[chat.id]?.text ?? ""
+        let draft = drafts[chat.id].draft.text
         if isNew, composer.text != draft { composer.text = draft }
         if isNew {
             showFiles()
             offerMentions()
         }
-        draftChanged()
+        updateSendState()
         guard isNew || before?.messages != chat.messages || before?.hasEarlier != chat.hasEarlier else { return }
         let follows = isNew || followsNext || (followingLatest && isAtEnd)
         followsNext = false
@@ -579,10 +621,17 @@ import WinUI
 
     // MARK: Composing
 
-    private func draftChanged() {
+    func syncDraft(_ id: String, filesChanged: Bool) {
+        guard shown?.id == id else { return }
+        let text = drafts[id].draft.text
+        if composer.text != text { composer.text = text }
+        if filesChanged { showFiles() }
+        updateSendState()
+    }
+
+    private func updateSendState() {
         guard let chat = shown else { return }
-        drafts[chat.id, default: .init()].text = composer.text
-        let canSend = composer.isEnabled && (drafts[chat.id]?.canSend == true || files[chat.id]?.isEmpty == false)
+        let canSend = composer.isEnabled && drafts[chat.id].canSend
         send.isEnabled = canSend
         sendNow.visibility = chat.isWorking ? .visible : .collapsed
         sendNow.isEnabled = canSend
@@ -655,17 +704,14 @@ import WinUI
         guard let chat = source.chat(id), chat.unavailable == nil else { return }
         // Folders cannot be sent; only files.
         let picked = urls.filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) != true }
-        var existing = Set(files[id] ?? [])
-        files[id, default: []].append(contentsOf: picked.filter { existing.insert($0).inserted })
-        guard shown?.id == id else { return }
-        showFiles()
-        draftChanged()
+        var existing = Set(drafts[id].files)
+        drafts[id].files.append(contentsOf: picked.filter { existing.insert($0).inserted })
     }
 
     /// The files waiting to go with the next message, each with a button that takes it out.
     private func showFiles() {
         pendingFiles.children.clear()
-        let waiting = shown.flatMap { files[$0.id] } ?? []
+        let waiting = shown.map { drafts[$0.id].files } ?? []
         pendingFiles.visibility = waiting.isEmpty ? .collapsed : .visible
         for file in waiting {
             let name = MessageText.escaped(file.lastPathComponent)
@@ -682,9 +728,7 @@ import WinUI
             chip.click.addHandler { [weak self] _, _ in
                 MainActor.assumeIsolated {
                     guard let self, let chat = self.shown else { return }
-                    self.files[chat.id]?.removeAll { $0 == file }
-                    self.showFiles()
-                    self.draftChanged()
+                    self.drafts[chat.id].files.removeAll { $0 == file }
                 }
             }
             pendingFiles.children.append(chip)
@@ -695,34 +739,18 @@ import WinUI
     /// ends the bot's turn so it reads the message now.
     private func sendDraft(interrupt: Bool) {
         guard let chat = shown else { return }
-        let text = drafts[chat.id]?.text ?? "", attached = files[chat.id] ?? []
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attached.isEmpty else { return }
-        drafts[chat.id] = nil
-        files[chat.id] = nil
-        composer.text = ""
-        showFiles()
+        guard let entry = drafts.take(chat.id) else { return }
         readingOnLoad = nil
         followsNext = true
-        perform { [weak self, source] in
+        perform { [drafts, source] in
             do {
-                try await source.send(text, files: attached, to: chat.id, interrupt: interrupt)
+                try await source.send(entry.draft.text, files: entry.files, to: chat.id, interrupt: interrupt)
             } catch {
                 // Not taken, as when a file was moved away: the words and files come back to be sent again.
-                self?.restoreDraft(text, files: attached, in: chat.id)
+                drafts.restore(entry, in: chat.id)
                 throw error
             }
         }
-    }
-
-    /// The refused words go back before anything typed since, so neither is lost.
-    private func restoreDraft(_ text: String, files attached: [URL], in id: String) {
-        let typed = drafts[id]?.text ?? ""
-        drafts[id, default: .init()].text = typed.isEmpty ? text : text + "\n" + typed
-        files[id] = attached + (files[id] ?? []).filter { !attached.contains($0) }
-        guard shown?.id == id else { return }
-        composer.text = drafts[id]?.text ?? ""
-        showFiles()
-        draftChanged()
     }
 
     /// Stops the bot on screen, from Stop or its shortcut; nothing while it is not working.

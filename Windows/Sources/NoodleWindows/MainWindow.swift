@@ -56,9 +56,13 @@ import WinUI
         self.root = root
         navigation = Xaml.find(root, "Navigation")
         titleBar = Xaml.find(root, "TitleBar")
-        conversation = ConversationPane(source: source)
+        conversation = ConversationPane(source: source, drafts: WindowDrafts())
         navigation.content = conversation.root
         search = Xaml.find(root, "Search")
+        conversation.drafts.changed = { [weak self] id, filesChanged in
+            self?.conversation.syncDraft(id, filesChanged: filesChanged)
+            self?.windows[id]?.pane.syncDraft(id, filesChanged: filesChanged)
+        }
 
         window.title = "Noodle"
         window.systemBackdrop = MicaBackdrop()
@@ -666,7 +670,7 @@ import WinUI
     /// The conversation in a window of its own, or that window brought forward when it has one.
     private func openWindow(_ id: String, floating: Bool = false) {
         if let opened = windows[id] { return opened.activate(floating: floating) }
-        let opened = ConversationWindow(id: id, source: source)
+        let opened = ConversationWindow(id: id, source: source, drafts: conversation.drafts)
         opened.pane.pickFiles = { [window] in await Self.pickFiles(for: window) }
         opened.pane.saveTable = conversation.saveTable
         opened.pane.attachmentAction = conversation.attachmentAction

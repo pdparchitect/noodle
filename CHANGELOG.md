@@ -53,6 +53,7 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- On Windows, a chat shares unsent text and attachments across its windows. Sending clears both composers.
 - Windows Tasks shows who will receive a reply while you type. Open Conversation jumps to the message linked to the task.
 - Windows search results identify the conversation and open the matching message, including older messages. Reopening a conversation restores your reading position in the loaded history.
 - On Mac, **Settings → Tools → Assignments** only lists and counts bots that run on this Mac. Bots on a Hub still use the tools assigned in their own **Tools** tab.
