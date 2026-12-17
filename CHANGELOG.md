@@ -54,6 +54,7 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- Windows can return to a saved Hub message beyond the first page when reopening a conversation.
 - On Windows, a chat shares unsent text and attachments across its windows. Sending clears both composers.
 - Windows Tasks shows who will receive a reply while you type. Open Conversation jumps to the message linked to the task.
 - Windows search results identify the conversation and open the matching message, including older messages. Reopening a conversation restores your reading position in the loaded history.

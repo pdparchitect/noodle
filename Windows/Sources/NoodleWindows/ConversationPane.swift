@@ -116,6 +116,7 @@ import WinUI
     private var followingLatest = true
     private var observedScroller: ScrollViewer?
     private var readingOnLoad: TranscriptViewport?
+    private var restoringHistory: Task<Void, Never>?
     private var revealing: Task<Void, Never>?
     private var highlighted: UUID?
     /// What the list shows, row for row.
@@ -168,6 +169,14 @@ import WinUI
                 guard let self else { return }
                 if self.observedScroller == nil, let scroll = self.scroller {
                     self.observedScroller = scroll
+                    scroll.viewChanging.addHandler { [weak self, weak scroll] _, args in
+                        MainActor.assumeIsolated {
+                            guard let self, self.restoringHistory != nil, let scroll, let next = args?.nextView,
+                                  abs(next.verticalOffset - scroll.verticalOffset) > 0.5 else { return }
+                            self.cancelHistoryRestore()
+                            self.followingLatest = false
+                        }
+                    }
                     scroll.viewChanged.addHandler { [weak self] _, args in
                         MainActor.assumeIsolated {
                             guard let self, args?.isIntermediate == false,
@@ -301,9 +310,9 @@ import WinUI
         let isNew = before?.id != chat.id
         if isNew {
             savePosition()
+            cancelReveal()
             readingOnLoad = source.readingPosition(chat.id).map { $0.0.viewport(for: $0.1) }
             followOnLoad = false
-            cancelReveal()
             problem = nil
             dismissMentions()
         }
@@ -474,7 +483,15 @@ import WinUI
         }
     }
 
+    private func cancelHistoryRestore() {
+        guard let task = restoringHistory else { return }
+        task.cancel()
+        restoringHistory = nil
+        readingOnLoad = nil
+    }
+
     func cancelReveal() {
+        cancelHistoryRestore()
         revealing?.cancel()
         revealing = nil
         clearHighlight()
@@ -550,6 +567,28 @@ import WinUI
         // A paired bot can appear before its history. Keep the saved row until the first page arrives.
         guard !rows.isEmpty else { return }
         guard messages.isLoaded else { followOnLoad = true; return }
+        // Refreshes during paging can redraw the list. Only the task that requested the saved
+        // message should position it, and only while the reader has left the viewport alone.
+        guard restoringHistory == nil else { return }
+        if let chat = shown, let target = readingOnLoad?.messageID, readingOnLoad?.isAtBottom == false,
+           (chat.hasEarlier || chat.loadingHistory), !chat.messages.contains(where: { $0.id == target }) {
+            followingLatest = false
+            let id = chat.id
+            restoringHistory = Task { @MainActor [weak self, source] in
+                let loaded = try? await source.transcript(revealing: target, in: id)
+                guard !Task.isCancelled, let self, self.shown?.id == id else { return }
+                if let loaded { self.show(loaded) }
+                guard !Task.isCancelled else { return }
+                self.restoringHistory = nil
+                guard loaded != nil else {
+                    self.readingOnLoad = nil
+                    self.scrollToEnd()
+                    return
+                }
+                self.restorePosition()
+            }
+            return
+        }
         defer { readingOnLoad = nil }
         followingLatest = readingOnLoad?.isAtBottom ?? true
         if let position = readingOnLoad, !position.isAtBottom, position.messageID == nil {
@@ -740,6 +779,7 @@ import WinUI
     private func sendDraft(interrupt: Bool) {
         guard let chat = shown else { return }
         guard let entry = drafts.take(chat.id) else { return }
+        cancelHistoryRestore()
         readingOnLoad = nil
         followsNext = true
         perform { [drafts, source] in
