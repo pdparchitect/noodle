@@ -1,9 +1,11 @@
 import Foundation
 
 enum ComputerCoreResources {
+    /// SwiftPM names the bundle after the package and the target, both ComputerCore.
+    static let name = "ComputerCore_ComputerCore"
     /// SwiftPM's generated accessor checks beside the executable's main bundle.
     /// Signed macOS apps keep resource bundles inside Contents/Resources instead.
-    static let bundle = Bundle.main.url(forResource: "NoodleComputer_ComputerCore", withExtension: "bundle")
+    static let bundle = Bundle.main.url(forResource: name, withExtension: "bundle")
         .flatMap { Bundle(url: $0) } ?? Bundle.module
 }
 
