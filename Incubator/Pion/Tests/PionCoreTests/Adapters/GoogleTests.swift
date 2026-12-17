@@ -944,7 +944,7 @@ final class GoogleTests: XCTestCase {
             ("Google Workspace Detection", GoogleWorkspace.setup, client + ["console.cloud.google.com/apis/library/admin.googleapis.com", "admin.google.com/ac/roles"]),
             ("Google Workspace Audit", try tool("Google Workspace Audit").setup, client + ["console.cloud.google.com/apis/library/admin.googleapis.com",
                                                                               "console.cloud.google.com/apis/library/cloudidentity.googleapis.com", "admin.google.com/ac/roles"]),
-            ("Google Cloud Audit", try tool("Google Cloud Audit").setup, client + ["cloudasset", "logging", "securitycenter", "cloudresourcemanager", "policyanalyzer", "recommender"].map {
+            ("Google Cloud Audit", try tool("Google Cloud Audit").setup, client + ["cloudasset", "logging", "securitycenter", "cloudresourcemanager", "policyanalyzer", "recommender", "orgpolicy"].map {
                 "console.cloud.google.com/apis/library/\($0).googleapis.com" } + ["console.cloud.google.com/iam-admin/iam", "admin.google.com/ac/roles"]),
             ("Google Cloud Containment", GoogleCloud.containmentSetup, client + ["console.cloud.google.com/iam-admin/roles"]),
             ("Google Workspace Containment", GoogleWorkspace.containmentSetup, client + ["admin.google.com/ac/roles", "console.cloud.google.com/apis/library/admin.googleapis.com",

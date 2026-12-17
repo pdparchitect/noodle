@@ -440,10 +440,20 @@ data.
    | **IAM Recommender Viewer** | Roles nobody needs. |
    | **Groups Reader** (Admin console) | Access granted through Google groups. |
 
+   To check policies set directly on a resource and the rules that apply there,
+   enable the [Organization Policy API](https://console.cloud.google.com/apis/library/orgpolicy.googleapis.com)
+   in the tool's project and give the audit account **Organization Policy Viewer**
+   (`roles/orgpolicy.policyViewer`) on the scope you audit. This is optional.
+   The Cloud Asset inventory works without it.
+
 4. **Set Scope and its ID**, choose **Add & Connect**, sign in as that account,
    and ask an agent to run **check-access**. It tries each read once and warns
    when the account could change something, such as grant roles, make keys or
    delete projects.
+
+   Check which account the result names. Your own Cloud Console login can have
+   different permissions. For example, Pion can list service accounts through
+   Cloud Asset even when your login cannot open one in the console.
 
 ### What agents can do with it
 
@@ -458,9 +468,12 @@ data.
   used, never used first.
 - `public-resources`: what anyone on the internet (`allUsers`) or any Google
   account (`allAuthenticatedUsers`) can reach, by resource type and role.
-- `org-policies`: organisation policies across the scope, flagging security
-  constraints loosened, such as service account key creation or public
-  buckets allowed, or members of any domain allowed.
+- `org-policies` flags loosened security constraints across the scope. An empty
+  Cloud Asset inventory can miss managed and custom policies. Ask for **direct**
+  policies to see what is set on the connected organisation, folder or project,
+  including dry runs. Ask for the **effective** policy for a named constraint
+  to include inheritance and defaults. Both checks apply only to that resource.
+  A project inside the organisation can have different rules.
 - `scc-summary`: how many findings there are by category, severity, project or
   resource type.
 - From Detection too: `audit-logs`, for who changed what, `iam-policies`,
@@ -481,9 +494,10 @@ data.
 - **Access is read from allow policies.** Deny policies, access control lists on
   objects and signed URLs do not show, and a group counts as one member: read
   who is in it with Google Workspace Audit.
-- **The rest by hand.** Essential Contacts, Privileged Access Manager grants, VM
-  patch reports and budgets have no read of their own. Agents can ask for
-  temporary credentials to read them, or ask you for the console page.
+- **Try the inventory first.** Agents can look up Workload Identity providers
+  and Privileged Access Manager entitlements and grants with `find-resources`.
+  Cloud Asset can lag behind the service or omit details. Ask which fields
+  were available before granting extra access.
 
 ## Containing an incident
 

@@ -734,15 +734,59 @@ extension GoogleCloud {
     // MARK: Guardrails
 
     struct OrgPolicies: ServiceOperation {
-        struct Input: Decodable, Sendable { let constraint: String?, all: Bool? }
+        enum View: String, Codable, CaseIterable { case inventory, direct, effective }
+        struct Input: Decodable, Sendable { let view: View?, constraint: String?, all: Bool?, pageToken: String? }
         static let name = "org-policies"
         static let capped = true
         static let jobs: Set<ToolJob> = [.audit]
-        static let summary = "Organisation policies set across the scope, on the organisation, its folders and projects, flagging security constraints loosened, such as service account key creation allowed, public buckets allowed or members of any domain allowed, with when each was last set."
+        static let summary = "Review organisation policies across the scope with Cloud Asset, or use the Organization Policy API to list policies set directly on the connected resource or check one effective constraint there."
         static let input = JSONSchema.object([
-            "constraint": .string("Only this constraint, such as iam.disableServiceAccountKeyCreation."),
-            "all": .boolean("List every constraint set, not only the security ones."),
+            "view": .string("inventory (default) flags loosened security constraints across the scope. direct includes managed and custom policies and dry runs at the connected scope only. effective checks one constraint there with inheritance and defaults.", oneOf: View.allCases.map(\.rawValue)),
+            "constraint": .string("Such as iam.disableServiceAccountKeyCreation. Required for effective, optional for inventory. Omit for direct."),
+            "all": .boolean("In inventory, show every constraint set, including those outside the security review."),
+            "pageToken": .string("For direct, the previous nextPageToken."),
         ])
+
+        struct RuleSet: Codable { let name: String, spec: JSON?, dryRunSpec: JSON? }
+        struct Page: Decodable { let policies: [RuleSet]?, nextPageToken: String? }
+
+        static func page(_ service: ServiceClient, _ scope: (level: String, id: String), token: String? = nil, probe: Bool = false) async throws -> Page {
+            try await service.at(host: Need.orgPolicies.apiID).get(["v2", scope.level, scope.id, "policies"],
+                query: ["pageToken": token, "fields": probe ? "nextPageToken" : nil])
+        }
+
+        func policies(_ input: Input, _ view: View, on service: ServiceClient, scope: (level: String, id: String)) async throws -> ServiceResult {
+            let own = "\(scope.level)/\(scope.id)"
+            guard input.all != true else { throw ServiceError.input("Use all only with the inventory view.") }
+            let page: Page, coverage: String
+            if view == .effective {
+                guard let raw = input.constraint else { throw ServiceError.input("Give a constraint for the effective view.") }
+                let name = raw.hasPrefix("constraints/") ? String(raw.dropFirst("constraints/".count)) : raw
+                guard name.wholeMatch(of: /[A-Za-z][A-Za-z0-9_.-]*/) != nil else { throw ServiceError.input("Give one constraint name, such as iam.disableServiceAccountKeyCreation.") }
+                let policy: RuleSet = try await GoogleCloud.read(.orgPolicies, own) {
+                    try await service.at(host: Need.orgPolicies.apiID).get(["v2", scope.level, scope.id, "policies", "\(name):getEffectivePolicy"])
+                }
+                page = Page(policies: [policy], nextPageToken: nil)
+                coverage = "Effective policy for \(name) on \(own), including inheritance and defaults. Child resources may differ."
+            } else {
+                guard input.constraint == nil else { throw ServiceError.input("Omit constraint to list direct policies, or use effective to check one constraint.") }
+                page = try await GoogleCloud.read(.orgPolicies, own) { try await Self.page(service, scope, token: input.pageToken) }
+                coverage = "Policies set directly on \(own). This excludes inherited rules, defaults and policies set on child resources."
+            }
+            let policies = page.policies ?? []
+            var lines = [coverage]
+            if policies.isEmpty { lines.append("Google returned no policies on this page.") }
+            for policy in policies.prefix(shown) {
+                var line = policy.name
+                if let spec = policy.spec { line += " — \(spec.compact())" }
+                if let dry = policy.dryRunSpec { line += " — dry run \(dry.compact())" }
+                lines.append(line)
+            }
+            if policies.count > shown { lines.append("Showing \(shown) of \(policies.count). The structured result holds this whole page.") }
+            if let token = page.nextPageToken, !token.isEmpty { lines.append("More policies follow. Continue with pageToken \(token).") }
+            struct Result: Encodable { let view: View, scope: String, coverage: String, policies: [RuleSet], nextPageToken: String? }
+            return try ServiceResult(text: lines.joined(separator: "\n"), structured: Result(view: view, scope: own, coverage: coverage, policies: policies, nextPageToken: page.nextPageToken))
+        }
 
         /// Constraints that protect when enforced, and what they stop.
         static let protective = [
@@ -815,6 +859,9 @@ extension GoogleCloud {
         func run(_ input: Input, on service: ServiceClient) async throws -> ServiceResult {
             let scope = try GoogleCloud.scope(service)
             let own = "\(scope.level)/\(scope.id)"
+            let view = input.view ?? .inventory
+            guard view == .direct || input.pageToken == nil else { throw ServiceError.input("Use pageToken only with the direct view.") }
+            if view != .inventory { return try await policies(input, view, on: service, scope: scope) }
             let only = try input.constraint.map { try ServiceInput.quoted($0, "the constraint").replacingOccurrences(of: "constraints/", with: "") }
             let listing: Listing<Asset> = try await GoogleCloud.listAssets(service, scope, content: "ORG_POLICY", pages: policyPages)
             var judged: [Judged] = []
@@ -833,7 +880,7 @@ extension GoogleCloud {
             let listed = input.all == true || only != nil ? judged : judged.filter(\.security)
             let loosened = judged.filter(\.loosened)
             let reset = judged.filter { $0.verdict == "default" }.count, unknown = judged.filter { $0.verdict == "unknown" }.count
-            var lines = ["\(listing.read) resources in \(own) have organisation policies set\(only.map { "; \($0) is set on \(judged.count)" } ?? ""): \(judged.filter(\.security).count) set a security constraint, \(loosened.count) leave one loosened"
+            var lines = ["Cloud Asset returned \(listing.read) resources with organisation policies in \(own)\(only.map { "; \($0) is set on \(judged.count)" } ?? ""): \(judged.filter(\.security).count) set a security constraint, \(loosened.count) leave one loosened"
                          + (reset > 0 ? ", \(reset) reset one to Google's default" : "") + (unknown > 0 ? ", \(unknown) set one in a form not read here" : "") + "."]
             lines += listed.prefix(shown).map { item in
                 let why = Self.protective[item.constraint] ?? Self.restrictive[item.constraint]
@@ -850,9 +897,10 @@ extension GoogleCloud {
             let others = judged.count - judged.filter(\.security).count
             if input.all != true, only == nil, others > 0 { lines.append("\(others) other constraints are set; set all to list them.") }
             if let shortfall = GoogleCloud.shortfall(listing, "resources with policies") { lines.append(shortfall) }
-            lines.append("Each is the policy set on that resource, not the effective one: a resource without its own takes its parent's, and at the top Google's default, which for some security constraints depends on when the organisation was made. Cloud Asset shows policies in Org Policy's first form, so managed and custom constraints and dry runs may not show. audit-logs method SetOrgPolicy or OrgPolicy.UpdatePolicy shows who changed one and when.")
-            struct Kept: Encodable { let policies: [Judged]; let loosened: Int; let resetToDefault: Int; let unknown: Int; let read: Int; let more: Bool; let stopped: String? }
-            return try ServiceResult(text: lines.joined(separator: "\n"), structured: Kept(policies: judged, loosened: loosened.count, resetToDefault: reset, unknown: unknown,
+            let coverage = "Cloud Asset shows the policy set on each resource, not the effective one. It can omit managed and custom constraints and dry runs. An empty inventory does not establish that no policies apply. Use direct for policies set on \(own) and effective for one constraint there."
+            lines.append(coverage)
+            struct Kept: Encodable { let view: View, scope: String, coverage: String; let policies: [Judged]; let loosened: Int; let resetToDefault: Int; let unknown: Int; let read: Int; let more: Bool; let stopped: String? }
+            return try ServiceResult(text: lines.joined(separator: "\n"), structured: Kept(view: view, scope: own, coverage: coverage, policies: judged, loosened: loosened.count, resetToDefault: reset, unknown: unknown,
                                                                                     read: listing.read, more: listing.token != nil, stopped: listing.stopped))
         }
     }

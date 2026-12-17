@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Google Cloud Audit can list policies set directly on the connected organisation, folder or project and check how a named constraint applies there after inheritance and defaults.
+
 ### Changed
 
 - Kandji and Google Workspace alert notes give agents up to two identifiers to help them find what triggered the alert.

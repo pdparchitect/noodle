@@ -884,6 +884,7 @@ final class GoogleCloudTests: XCTestCase {
             service.answers["/v1/projects/kestrel-prod/locations/global/activityTypes/serviceAccountKeyLastAuthentication/activities:query"] = (403, Self.denied403)
             service.answers["/v1/userinfo"] = (200, #"{"email":"pion-audit@kestrel.example","email_verified":true}"#)
             service.answers["/v3/organizations/123456789:testIamPermissions"] = (200, held)
+            service.answers["/v2/organizations/123456789/policies"] = (403, Self.denied403)
             return service
         }
         let service = fake(#"{"permissions":["resourcemanager.projects.setIamPolicy"]}"#)
@@ -895,6 +896,7 @@ final class GoogleCloudTests: XCTestCase {
             XCTAssertTrue(check.text.contains(said), "\(said) missing from:\n\(check.text)")
         }
         XCTAssertFalse(check.text.contains("Data Access audit logs"), check.text)
+        XCTAssertTrue(check.text.contains("roles/orgpolicy.policyViewer"), check.text)
         for request in service.requests where request.httpMethod != "GET" {
             XCTAssertTrue(request.url?.path == entries || request.url?.path.hasSuffix(":testIamPermissions") == true, request.url?.path ?? "?")
         }
@@ -971,6 +973,50 @@ final class GoogleCloudTests: XCTestCase {
     }
 
     // MARK: Organisation policies
+
+    func testOrgPoliciesDistinguishInventoryFromDirectPoliciesAndDryRuns() async throws {
+        let service = FakeService()
+        service.answers[assets] = (200, "{}")
+        let inventory = try await callTool(auditor, "org-policies", "{}", on: service, in: auditing)
+        XCTAssertEqual(inventory.structured?["view"] as? String, "inventory")
+        XCTAssertTrue((inventory.structured?["coverage"] as? String)?.contains("managed and custom") == true)
+        XCTAssertEqual(service.requests.count, 1)
+
+        service.answers["/v2/organizations/123456789/policies"] = (200, #"{"policies":[{"name":"organizations/123456789/policies/custom.example","dryRunSpec":{"rules":[{"enforce":true}]}},{"name":"organizations/123456789/policies/iam.managed.disableServiceAccountKeyCreation","spec":{"rules":[{"enforce":false}]}}],"nextPageToken":"next"}"#)
+        let direct = try await callTool(auditor, "org-policies", #"{"view":"direct"}"#, on: service, in: auditing)
+        XCTAssertFalse(direct.isError, direct.text)
+        XCTAssertEqual(service.requests.last?.url?.host, "orgpolicy.googleapis.com")
+        XCTAssertEqual(direct.structured?["nextPageToken"] as? String, "next")
+        XCTAssertTrue(direct.text.contains("custom.example") && direct.text.contains("dry run"), direct.text)
+        let policies = try XCTUnwrap(direct.structured?["policies"] as? [[String: Any]])
+        XCTAssertNotNil(policies.first?["dryRunSpec"])
+        XCTAssertNil(policies.first?["spec"])
+        XCTAssertNotNil(policies.last?["spec"])
+        service.answers["/v2/organizations/123456789/policies"] = (200, "{}")
+        let last = try await callTool(auditor, "org-policies", #"{"view":"direct","pageToken":"next"}"#, on: service, in: auditing)
+        XCTAssertEqual(queryItems(service.requests.last)["pageToken"], "next")
+        XCTAssertTrue(last.text.contains("inherited"), last.text)
+    }
+
+    func testOrgPoliciesCheckOneEffectiveConstraintOnlyAtTheConnectedScope() async throws {
+        let service = FakeService()
+        for input in [#"{"view":"effective"}"#, #"{"view":"effective","constraint":"../other"}"#, #"{"view":"unknown"}"#] {
+            let invalid = try await callTool(auditor, "org-policies", input, on: service, in: auditingProject)
+            XCTAssertTrue(invalid.isError)
+        }
+        XCTAssertTrue(service.requests.isEmpty)
+        let path = "/v2/projects/kestrel-prod/policies/iam.disableServiceAccountKeyCreation:getEffectivePolicy"
+        service.answers[path] = (200, #"{"name":"projects/1001/policies/iam.disableServiceAccountKeyCreation","spec":{"rules":[{"enforce":true}]}}"#)
+        let input = #"{"view":"effective","constraint":"constraints/iam.disableServiceAccountKeyCreation"}"#
+        let effective = try await callTool(auditor, "org-policies", input, on: service, in: auditingProject)
+        XCTAssertFalse(effective.isError, effective.text)
+        XCTAssertEqual(service.requests.last?.httpMethod, "GET")
+        XCTAssertEqual(effective.structured?["view"] as? String, "effective")
+        XCTAssertTrue(effective.text.contains("projects/kestrel-prod") && effective.text.contains("enforce"), effective.text)
+        service.answers[path] = (403, #"{"error":{"code":403,"message":"Organization Policy API has not been used in project 604757830675 before or it is disabled.","status":"PERMISSION_DENIED"}}"#)
+        let off = try await callTool(auditor, "org-policies", input, on: service, in: auditingProject)
+        XCTAssertTrue(off.isError && off.text.contains("apis/library/orgpolicy.googleapis.com") && !off.text.contains("roles/"), off.text)
+    }
 
     func testOrgPoliciesFlagSecurityConstraintsLoosened() async throws {
         let service = FakeService()
