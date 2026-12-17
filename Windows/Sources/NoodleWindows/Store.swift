@@ -8,6 +8,8 @@ import NoodleRuntime
 /// A Noodle store folder read directly through NoodleCore, for development and scenarios: used only when NOODLE_DATA
 /// names one. The person's messages are saved to it; no bot runs here, so nothing is woken by them.
 @MainActor final class StoreSource: ChatSource {
+    static let positions = TranscriptPositionStore(
+        fileURL: (StoreSource.folder ?? LocalRuntime.defaultRoot).appendingPathComponent("scroll-positions.json"))
     let folder: URL
     let runtime: LocalRuntime?
     var changed: (() -> Void)?
@@ -139,7 +141,7 @@ import NoodleRuntime
     func chat(_ id: String) -> ShownChat? {
         guard let store, let conversation = UUID(uuidString: id).flatMap(store.conversation(withID:)) else { return nil }
         let all = store.messages(in: conversation)
-        let first = TranscriptPaging.firstShown(in: all, firstShownID: firstShown[conversation.id], reading: nil)
+        let first = TranscriptPaging.firstShown(in: all, firstShownID: firstShown[conversation.id], reading: Self.positions.viewport(for: conversation.id).messageID)
         let messages = all.dropFirst(first).map { message in
             ShownMessage(id: message.id, author: store.authorName(message.author), picture: store.picture(of: message.author),
                          createdAt: message.createdAt, body: message.body, isNotice: message.author == .system,
@@ -178,7 +180,7 @@ import NoodleRuntime
     func loadEarlier(_ id: String) async throws {
         guard let store, let conversation = UUID(uuidString: id).flatMap(store.conversation(withID:)) else { return }
         let all = store.messages(in: conversation)
-        let first = TranscriptPaging.firstShown(in: all, firstShownID: firstShown[conversation.id], reading: nil)
+        let first = TranscriptPaging.firstShown(in: all, firstShownID: firstShown[conversation.id], reading: Self.positions.viewport(for: conversation.id).messageID)
         firstShown[conversation.id] = TranscriptPaging.pageBefore(first, in: all)
         changed?()
     }

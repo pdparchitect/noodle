@@ -72,6 +72,8 @@ import WinUI
     private let send: Button
     private var shown: ShownChat?
     private var followOnLoad = false
+    private var observedScroller: ScrollViewer?
+    private var readingOnLoad: UUID?
     private var revealing: Task<Void, Never>?
     private var highlighted: UUID?
     /// What the list shows, row for row.
@@ -121,9 +123,18 @@ import WinUI
         // The first transcript can arrive before WinUI attaches the list and measures its rows.
         messages.loaded.addHandler { [weak self] _, _ in
             MainActor.assumeIsolated {
-                guard let self, self.followOnLoad else { return }
+                guard let self else { return }
+                if self.observedScroller == nil, let scroll = self.scroller {
+                    self.observedScroller = scroll
+                    scroll.viewChanged.addHandler { [weak self] _, args in
+                        MainActor.assumeIsolated {
+                            if args?.isIntermediate == false { self?.savePosition() }
+                        }
+                    }
+                }
+                guard self.followOnLoad else { return }
                 self.followOnLoad = false
-                self.scrollToEnd()
+                self.restorePosition()
             }
         }
         let tryAgain = Button()
@@ -234,6 +245,8 @@ import WinUI
         let before = shown
         let isNew = before?.id != chat.id
         if isNew {
+            savePosition()
+            readingOnLoad = UUID(uuidString: chat.id).flatMap { StoreSource.positions.viewport(for: $0).messageID }
             followOnLoad = false
             cancelReveal()
             problem = nil
@@ -281,7 +294,8 @@ import WinUI
             messages.items.clear()
         }
         update(to: Self.rows(of: chat))
-        if follows { scrollToEnd() }
+        if isNew { restorePosition() }
+        else if follows { scrollToEnd() }
     }
 
     /// The InfoBar over the composer: why the bot waits, and Sign in… and Retry while it waits for a sign-in.
@@ -298,6 +312,7 @@ import WinUI
     }
 
     func showProblem(_ problem: String, detail: String) {
+        savePosition()
         cancelReveal()
         shown = nil
         dismissMentions()
@@ -379,6 +394,7 @@ import WinUI
         cancelReveal()
         guard shown?.id == chatID else { return }
         followOnLoad = false
+        readingOnLoad = nil
         revealing = Task { @MainActor [weak self, source] in
             do {
                 let chat = try await source.transcript(revealing: messageID, in: chatID)
@@ -436,6 +452,43 @@ import WinUI
             if let child = try? VisualTreeHelper.getChild(element, index), let found = scroller(in: child) { return found }
         }
         return nil
+    }
+
+    /// Store the first visible message, independent of the list's estimated total height.
+    private func savePosition() {
+        guard messages.isLoaded, !followOnLoad, let chat = shown, let id = UUID(uuidString: chat.id),
+              let scroll = scroller, scroll.viewportHeight > 0, !rows.isEmpty else { return }
+        var position = TranscriptViewport()
+        if !isAtEnd {
+            guard let children = messages.itemsPanelRoot?.children else { return }
+            var first: (Int, UUID)?
+            for index in 0..<children.size {
+                guard let child = children.getAt(index) as? FrameworkElement,
+                      let item = try? messages.indexFromContainer(child), rows.indices.contains(Int(item)),
+                      case .message(let message) = rows[Int(item)],
+                      let transform = try? child.transformToVisual(messages),
+                      let point = try? transform.transformPoint(.init(x: 0, y: 0)),
+                      Double(point.y) + child.actualHeight > 0, Double(point.y) < scroll.viewportHeight else { continue }
+                if Int(item) < (first?.0 ?? Int.max) { first = (Int(item), message.id) }
+            }
+            guard let first else { return }
+            position = TranscriptViewport(isAtBottom: false, messageID: first.1)
+        }
+        do { try StoreSource.positions.save(position, for: id) }
+        catch { showFailure(error.localizedDescription) }
+    }
+
+    private func restorePosition() {
+        guard messages.isLoaded else { followOnLoad = true; return }
+        defer { readingOnLoad = nil }
+        guard let target = readingOnLoad, let list = messages.items,
+              let index = rows.firstIndex(where: { $0.key == "message-\(target)" }) else {
+            scrollToEnd()
+            return
+        }
+        try? messages.updateLayout()
+        try? messages.scrollIntoView(list.getAt(UInt32(index)), .leading)
+        try? messages.updateLayout()
     }
 
     /// Scrolled to the newest message, or near enough.
