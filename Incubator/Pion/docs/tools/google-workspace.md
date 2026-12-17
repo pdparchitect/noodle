@@ -279,6 +279,14 @@ everyone who holds it. It wakes them too for:
   anyone, as it is common and telling it apart takes more reading; agents find
   those with Drive's exposure search.
 
+The note can include up to two event IDs. Agents can use them to find specific
+events while checking the full time window.
+
+When the same user grants an app the same or less access, Pion skips the repeat
+if it can confirm the earlier grant and check for revocations. Wider access
+and sensitive grants after a revocation still wake agents. After Pion restarts,
+an earlier grant may be outside the six hours it checks, so a repeat can look new.
+
 A check that cannot read one of these for the moment
 fails and is tried again from the same point, and each check reads six hours
 back, as Google lists a few events late, so nothing is skipped.

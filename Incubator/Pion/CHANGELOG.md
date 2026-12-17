@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Kandji and Google Workspace alert notes give agents up to two identifiers to help them find what triggered the alert.
+- Agents get guidance on checking progress and finding the reason a long scripted read failed.
+
+### Fixed
+
+- When a Google Workspace revocation names only the user or only the app, unchanged grants for unrelated users or apps stay quiet.
+
 ## [0.23.0] - 2026-12-16
 
 ### Added

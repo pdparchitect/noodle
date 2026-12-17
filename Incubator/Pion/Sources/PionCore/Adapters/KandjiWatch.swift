@@ -23,6 +23,7 @@ extension Kandji {
         var time: Date
         let what: String, detail: String
         var times: Int, on: [String]
+        var reference: String? = nil
 
         var line: String {
             let title = switch kind { case .malware: "Malware not quarantined"; case .behavior: "Malicious behavior not blocked"; case .startup: "New startup item" }
@@ -51,7 +52,8 @@ extension Kandji {
                 return once((page.results ?? []).compactMap { threat in
                     guard threat.classification?.uppercased() == "MALWARE", threat.status?.uppercased() == "NOT_QUARANTINED", let time = time(threat.detection_date) else { return nil }
                     return Alert(kind: .malware, id: "malware:" + (threat.file_hash ?? threat.threat_name ?? "?"), time: time, what: FleetInventory.line(threat.threat_name ?? "?"),
-                                 detail: threat.found, times: 1, on: ["\(FleetInventory.line(threat.device_name ?? "?")) (\(threat.device_serial_number ?? "?"))"])
+                                 detail: threat.found, times: 1, on: ["\(FleetInventory.line(threat.device_name ?? "?")) (\(threat.device_serial_number ?? "?"))"],
+                                 reference: threat.file_hash.map { "malware:" + $0 })
                 })
             }),
             ("Malicious behavior", {
@@ -64,7 +66,8 @@ extension Kandji {
                     let target = detection.target_process
                     return Alert(kind: .behavior, id: "behavior:\(detection.threat_id ?? "?"):\(target?.sha256 ?? target?.image_path ?? target?.name ?? "?")", time: time,
                                  what: detection.rule, detail: detection.processes,
-                                 times: 1, on: ["\(FleetInventory.line(detection.device_info?.name ?? "?")) (\(detection.device_info?.serial_number ?? "?"))"])
+                                 times: 1, on: ["\(FleetInventory.line(detection.device_info?.name ?? "?")) (\(detection.device_info?.serial_number ?? "?"))"],
+                                 reference: detection.threat_id.map { "behavior:" + $0 })
                 })
             }),
             ("Startup items", { try await newStartupItems(since: since, on: service) }),
@@ -111,7 +114,8 @@ extension Kandji {
             }
             if let serial = first.device.serial_number, let since = enrolled[serial] ?? nil, time < since.addingTimeInterval(settling) { continue }
             let on = dated.map(\.0.device.named).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
-            alerts.append(Alert(kind: .startup, id: id, time: time, what: first.item.name, detail: first.item.does + " (\(first.item.concerns.joined(separator: "; ")))", times: 1, on: on))
+            alerts.append(Alert(kind: .startup, id: id, time: time, what: first.item.name, detail: first.item.does + " (\(first.item.concerns.joined(separator: "; ")))",
+                                times: 1, on: on, reference: first.item.label.map { "startup:" + $0 }))
         }
         return alerts
     }
@@ -157,7 +161,8 @@ extension Kandji {
         /// What is urgent counts on each Mac it is on, so it is news again where it spreads.
         private func raised(_ alerts: [Alert]) -> [ServiceAlert] {
             Array(alerts.flatMap { alert in
-                alert.kind.isUrgent ? alert.on.map { ServiceAlert(id: alert.id + ":" + $0, time: alert.time) } : [ServiceAlert(id: alert.id, time: alert.time)]
+                alert.kind.isUrgent ? alert.on.map { ServiceAlert(id: alert.id + ":" + $0, time: alert.time, reference: alert.reference) }
+                    : [ServiceAlert(id: alert.id, time: alert.time, reference: alert.reference)]
             }.prefix(ServiceAlert.most))
         }
     }

@@ -252,6 +252,7 @@ final class AlertWatchTests: XCTestCase {
         let skill = try XCTUnwrap(watcher.skillText(for: defender))
         XCTAssertTrue(skill.hasPrefix("## Alerts"), skill)
         XCTAssertTrue(skill.contains("<tool-alerts"), skill)
+        XCTAssertTrue(skill.contains("`refs`") && skill.contains("sample"), skill)
         XCTAssertTrue(skill.contains("`security-events`"), "It names the tool that reads them: \(skill)")
         let lookup = try VirusTotal.preset.makeConnection(name: "VirusTotal", values: [:])
         XCTAssertNil(watcher.skillText(for: lookup), "A lookup is never watched")

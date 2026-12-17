@@ -1058,6 +1058,7 @@ final class GoogleTests: XCTestCase {
     func testInstructionsSayWhatSilenceDoesNotMeanAndWhereTheBlindSpotsAre() {
         let audit = GoogleWorkspace.preset.defaultInstructions
         XCTAssertTrue(audit.contains("hours late") && audit.contains("180 days") && audit.contains("forwarding"), audit)
+        XCTAssertTrue(audit.contains("token refresh") && audit.contains("restart"))
         XCTAssertTrue(GoogleWorkspace.containment.defaultInstructions.contains("never covers admins"))
     }
 
@@ -1999,6 +2000,47 @@ final class GoogleTests: XCTestCase {
         XCTAssertEqual((raw.structured?["events"] as? [[String: Any]])?.count, grants.count - 1, "Manual reads keep every sensitive grant")
     }
 
+    func testPartialRevocationOnlyResetsGrantsItCouldMatch() async throws {
+        let mail = "https://mail.google.com/"
+        let grants = [grant(1, mail), grant(2, mail, user: "bob"), grant(3, mail, client: "two"),
+                      grant(5, mail), grant(6, mail, user: "bob"), grant(7, mail, client: "two")]
+        let path = "/admin/reports/v1/activity/users/all/applications/token?eventName=revoke&maxResults=1000&startTime=2026-11-14T00:00:00Z"
+        for (user, client, expected) in [("ALICE", "", ["7", "5"]), ("", "one", ["6", "5"]), ("", "", ["7", "6", "5"])] {
+            let service = FakeService()
+            let revoke = grant(4, "", user: user, client: client, event: "revoke")
+                .replacingOccurrences(of: #""email":"@kestrel.example""#, with: #""email":null"#)
+            service.answers[path] = (200, #"{"items":[\#(revoke)]}"#)
+            let found = try await watch(["token": (200, #"{"items":[\#(grants.joined(separator: ","))]}"#)], service: service)
+            XCTAssertEqual(found.map { String($0.id.split(separator: "/")[2]) }, expected + ["3", "2", "1"])
+        }
+    }
+
+    func testWorkspaceNoteSamplesOnlyNewEventsAndLeavesOutAccountDetails() async throws {
+        let mail = "https://mail.google.com/"
+        let grants = [grant(1, mail), grant(2, mail), grant(3, mail, user: "bob"), grant(4, mail, client: "two"), grant(5, mail, client: "three")]
+        let found = try await watch(["token": (200, #"{"items":[\#(grants.joined(separator: ","))]}"#)])
+        var alerts = AlertWatch()
+        _ = alerts.since(workspace.id, at: .distantPast)
+        _ = alerts.take([try XCTUnwrap(found.first)], for: workspace.id)
+        let news = try XCTUnwrap(alerts.take(found, for: workspace.id))
+        let note = AlertWatch.note(news, account: "Workspace", skill: "workspace", tool: "security-events")
+        XCTAssertEqual(news.count, 3)
+        XCTAssertTrue(note.contains(#"refs="token/2026-11-14T09:04:00.000Z/4/authorize/0,token/2026-11-14T09:03:00.000Z/3/authorize/0""#), note)
+        XCTAssertFalse(note.contains("kestrel.example"))
+    }
+
+    func testWorkspaceNoteOmitsUnsafeAndOversizedIdentifiers() async throws {
+        let items = [Self.item(1, "CHANGE_PASSWORD"), Self.item(2, "CHANGE_PASSWORD").replacingOccurrences(of: #""2""#, with: #""x\" new=\"10""#),
+                     Self.item(3, "CHANGE_PASSWORD").replacingOccurrences(of: #""3""#, with: "\"" + String(repeating: "a", count: 200) + "\"")]
+        let found = try await watch(["admin": (200, #"{"items":[\#(items.joined(separator: ","))]}"#)])
+        var alerts = AlertWatch()
+        _ = alerts.since(workspace.id, at: .distantPast)
+        let news = try XCTUnwrap(alerts.take(found, for: workspace.id))
+        let note = AlertWatch.note(news, account: "Workspace", skill: "workspace", tool: "security-events")
+        XCTAssertEqual(news.count, 3)
+        XCTAssertTrue(note.contains(#"refs="admin/2026-11-14T09:01:00.000Z/1/CHANGE_PASSWORD/0""#), note)
+    }
+
     func testWorkspaceGrantChangesAreSelectedBeforeTheWatchLimit() async throws {
         let mail = "https://mail.google.com/"
         let grants = (1...510).map { grant($0, mail) } + [grant(511, mail, user: "bob")]
@@ -2017,6 +2059,9 @@ final class GoogleTests: XCTestCase {
         service.answers[token] = (200, #"{"items":[\#(grant(2, mail)),\#(grant(3, mail))]}"#)
         let repeated = try await GoogleWorkspace.adapter.alerts(since: since, connection: workspace, access: service)
         XCTAssertTrue(repeated.isEmpty, "\(repeated)")
+        // Without the in-memory history, a restart can recover only the grants inside the overlap.
+        let fresh = try await GoogleWorkspace.NewSecurityEvents().check(since: since, on: ServiceClient(base: workspace.endpoint, access: service))
+        XCTAssertEqual(fresh.map(\.id), ["token/2026-11-14T09:02:00.000Z/2/authorize/0"])
         let other = try GoogleWorkspace.preset.makeConnection(name: "Other", values: ["clientID": "1234-abc.apps.googleusercontent.com"])
         let separate = try await GoogleWorkspace.adapter.alerts(since: since, connection: other, access: service)
         XCTAssertEqual(separate.map(\.id), ["token/2026-11-14T09:02:00.000Z/2/authorize/0"])

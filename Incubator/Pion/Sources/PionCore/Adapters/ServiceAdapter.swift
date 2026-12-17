@@ -880,6 +880,9 @@ public struct OperationAdapter: ToolConnectionAdapter {
         print(Object.keys(found))' --timeout 3600
         ```
 
+        For a long read, run the script in the background when possible and check `messenger tool --status` separately. \
+        If a tool call throws, inspect `error.result?.content` for the reason before deciding whether to retry.
+
         A script may make 100 calls. One result holds at most 8 MiB; narrow a read that is refused for its size. A read \
         stopped by the service's own limit fails and gives nothing: wait, then narrow it.
         """

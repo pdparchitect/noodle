@@ -93,6 +93,8 @@ public enum GoogleWorkspace {
         windows of 30 days; results say what was cut short or could not be read.
         - For a report in coverageGaps, check security-events for incomplete results. If access was refused, run \
         check-access and tell the champion what it says.
+        - After a restart the watch can miss earlier grants outside its six-hour window. Compare the user, client ID, \
+        scopes and revocations before calling a grant new. Grant history alone cannot identify a token refresh.
         - How the organisation is set up now, such as 2-step verification enforcement and Drive sharing, its domains and \
         the whole list of phones are in Google Workspace Audit. Here a setting shows only when someone changes it, in the \
         admin events: without Audit, ask the champion for the Admin console page and say what you could not check.
@@ -973,7 +975,13 @@ extension GoogleWorkspace {
             var quiet = Set<String>()
             for event in events.reversed() where event.application == "token" {
                 guard let key = Grant(event) else {
-                    if event.event == "revoke" { history.removeAll() }
+                    // Missing fields are wildcards. A revoke for a known user cannot affect another user's grants.
+                    if event.event == "revoke" {
+                        let user = event.user?.lowercased() ?? "", client = event.parameters["client_id"] ?? ""
+                        history = history.filter { key, _ in
+                            (!user.isEmpty && key.user != user) || (!client.isEmpty && key.client != client)
+                        }
+                    }
                     continue
                 }
                 let scopes = event.event == "revoke" ? [] : event.grantScopes
@@ -1022,7 +1030,7 @@ extension GoogleWorkspace {
             let complete = !unreadable.contains("token") && !gathered.cut.contains { $0.hasPrefix("token/") }
             let events = changes(gathered.events, since: since, account: account, complete: complete)
             return told + GoogleWorkspace.inTurn(events, most: ServiceAlert.most - told.count).compactMap { event in
-                ServiceAlert.time(event.time).map { ServiceAlert(id: event.id, time: $0) }
+                ServiceAlert.time(event.time).map { ServiceAlert(id: event.id, time: $0, reference: event.id) }
             }
         }
     }

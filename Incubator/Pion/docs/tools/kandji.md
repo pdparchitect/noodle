@@ -209,6 +209,10 @@ Kandji Detection is assigned to for:
   downloads something as it starts. This needs no EDR, and is as quick as your
   Macs report to Kandji.
 
+The alert note can include up to two file hashes, detection rule IDs or startup
+item labels to help agents find the items that triggered it. One item can
+account for alerts on several Macs.
+
 Malware and malicious behavior never wait: agents are woken at the next check,
 and again when either reaches another Mac. The same one found again on the same
 Mac does not wake them until a day has passed without it.

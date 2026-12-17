@@ -660,6 +660,7 @@ final class KandjiTests: XCTestCase {
     func testTheSkillSaysHowToReadEverythingAndToDoItInAScript() throws {
         for adapter in [try detection, try audit] {
             let skill = try XCTUnwrap(adapter.skillText(for: kandji))
+            XCTAssertTrue(skill.contains("error.result") && skill.contains("tool --status"))
             for words in ["## Large reads", "--everything", "--eval", "tools.call(", "everything: false", "--timeout 3600", "devices"] {
                 XCTAssertTrue(skill.contains(words), "\(words): \(skill)")
             }
@@ -1127,6 +1128,26 @@ final class KandjiTests: XCTestCase {
         checkRequests(service)
     }
 
+    func testKandjiNoteUsesShortDistinctReferencesWithoutDeviceNamesOrCommands() async throws {
+        let service = FakeService()
+        let hash = String(repeating: "a", count: 64)
+        try answer(service, "/threat-details", threats([
+            threat("stealer", hash: hash, on: "LT-0423", serial: "C02XK1ABJG5H", ago: 0.1),
+            threat("stealer", hash: hash, on: "LT-0500", serial: "C02FINE0500", ago: 0.1)]))
+        try answer(service, "/behavioral-detections", behaviors([behavior("KTI_BD_0163", "osascript", ago: 0.2)]))
+        try answer(service, "/prism/launch_agents_and_daemons", page([]))
+        let since = Date().addingTimeInterval(-86_400)
+        let found = try await detection.alerts(since: since, connection: kandji, access: service)
+        var watch = AlertWatch()
+        _ = watch.since(kandji.id, at: since)
+        let news = try XCTUnwrap(watch.take(found, for: kandji.id))
+        let note = AlertWatch.note(news, account: "Kandji", skill: "kandji", tool: "security-alerts")
+        XCTAssertEqual(news.count, 3)
+        XCTAssertTrue(note.contains(#"refs="malware:\#(hash),behavior:KTI_BD_0163""#), note)
+        XCTAssertFalse(note.contains("LT-"))
+        XCTAssertFalse(note.contains("osascript"))
+    }
+
     /// The watch raises the same things the operation its wake names reads, works without Iru EDR, and fails only when
     /// it could read nothing.
     func testTheWatchRaisesWhatSecurityAlertsReadsWithOrWithoutEDR() async throws {
@@ -1138,6 +1159,11 @@ final class KandjiTests: XCTestCase {
         try answer(service, "/devices", [device("id-1", name: "LT-0423", serial: "C02XK1ABJG5H")])
         let found = try await detection.alerts(since: since, connection: kandji, access: service)
         XCTAssertEqual(found.filter { !$0.id.hasPrefix("unreadable/") }.count, 1)
+        var watch = AlertWatch()
+        _ = watch.since(kandji.id, at: since)
+        let news = try XCTUnwrap(watch.take(found, for: kandji.id))
+        let note = AlertWatch.note(news, account: "Kandji", skill: "kandji", tool: "security-alerts")
+        XCTAssertTrue(note.contains(#"refs="startup:com.apple.fake""#), note)
         let read = try await callTool(detection, "security-alerts", "{}", on: service, in: kandji)
         XCTAssertTrue(read.text.hasPrefix("1 alert since "), read.text)
         XCTAssertTrue(read.text.contains("Endpoint Detection and Response"), "it says what it could not read: \(read.text)")
