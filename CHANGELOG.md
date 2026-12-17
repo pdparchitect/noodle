@@ -41,7 +41,7 @@ All notable changes to Noodle are documented here, following
 
 ### Added
 
-- On Windows, right-click a file in a conversation to copy it for pasting into Explorer or react to its message.
+- On Windows, right-click a file in a conversation to copy it for pasting into Explorer, react to its message or forward it to a bot or group on this PC or a joined Hub.
 - Windows can host a personal Hub. In **Settings → Hub**, turn on **Let my devices reach this PC** to pair and manage devices.
 - The Windows Tasks page brings together open and waiting work from local bots and joined Hubs.
 - Windows Settings now offers message delivery, automatic session renewal and group notification overrides. The @ menu can show public bot descriptions.

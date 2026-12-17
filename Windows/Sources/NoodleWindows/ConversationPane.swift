@@ -900,7 +900,7 @@ import WinUI
             menu.items.append(item)
         }
         add("Copy", .copy)
-        if !DesktopSource.isLocal(id) { add("Forward…", .forward) }
+        add("Forward…", .forward)
         add("Save As…", .saveAs)
         add("Show in Folder", .showInFolder)
         if attachment.isPicture && !DesktopSource.isLocal(id) {

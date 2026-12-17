@@ -424,7 +424,7 @@ import WinUI
                         throw error
                     }
                 case .forward:
-                    await work?.showForward(attachment, in: id)
+                    await work?.showForward(attachment, in: id, local: local, source: source)
                 case .saveAs:
                     let file = try await source.file(of: attachment, in: id)
                     await Self.save(file, as: attachment.filename, for: window)
