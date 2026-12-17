@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- On Linux hosts with QEMU’s VirtIO display adapter, Windows computers can show a 1280 × 800 desktop. Existing computers stage the graphics driver from their cached VirtIO disc and use it the next time Noodle stops and starts them.
+- Windows computers now default to 1920 × 1080 on both Mac and Linux hosts with VirtIO graphics.
 
 ## [0.38.1] - 2026-12-16
 

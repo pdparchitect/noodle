@@ -34,7 +34,7 @@ private let windowsLog = log
     var onAgentChange: ((Bool) -> Void)?
     private(set) var machine: VZVirtualMachine?
     private(set) var agent = WindowsAgent.logged()
-    private let gpu = WindowsGPU()
+    private let gpu: WindowsGPU
     private var setUp: Bool
     private var settingUp = false
     private let graphicsStartup = WindowsGraphicsStartup()
@@ -51,6 +51,7 @@ private let windowsLog = log
 
     init(computer: Computer, directory: URL) {
         self.computer = computer
+        gpu = WindowsGPU(mode: computer.windowsDisplayMode)
         self.directory = directory
         setUp = computer.installationComplete
         super.init()
@@ -343,7 +344,6 @@ enum WindowsPrivateVirtualization {
 /// The cursor queue is acknowledged and ignored: Windows then draws its pointer into the frames.
 @available(macOS 27, *)
 final class WindowsGPU: NSObject, VZCustomVirtioDeviceConfigurationDelegate, VZCustomVirtioDeviceDelegate, @unchecked Sendable {
-    static let screen = (width: 1920, height: 1080)
     private struct Resource {
         var width: Int, height: Int, format: UInt32
         var pixels: UnsafeMutableRawPointer
@@ -355,7 +355,7 @@ final class WindowsGPU: NSObject, VZCustomVirtioDeviceConfigurationDelegate, VZC
     private var scanout: UInt32 = 0
     private var detector = FirmwareSessionDetector()
     private var firmware = true
-    private var size = WindowsGPU.screen
+    private var size: (width: Int, height: Int)
     /// A size change waits in events_read until the driver asks for the display again.
     private var displayChanged = false
     var onFrame: (@Sendable (CGImage) -> Void)?
@@ -365,7 +365,11 @@ final class WindowsGPU: NSObject, VZCustomVirtioDeviceConfigurationDelegate, VZC
     private var neptune: WindowsNeptune?
     private let accelerated: Bool
     var onFailure: (() -> Void)?
-    init(accelerated: Bool = true) { self.accelerated = accelerated; super.init() }
+    init(mode: WindowsDisplayMode?, accelerated: Bool = true) {
+        size = WindowsDisplayMode.pixels(for: mode)
+        self.accelerated = accelerated
+        super.init()
+    }
 
     func configuration() throws -> VZCustomVirtioDeviceConfiguration {
         let configuration = VZCustomVirtioDeviceConfiguration()

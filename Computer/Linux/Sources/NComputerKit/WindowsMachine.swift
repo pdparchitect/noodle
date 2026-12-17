@@ -1,3 +1,4 @@
+import ComputerCore
 import Foundation
 
 /// The UEFI firmware an Arm virtual machine starts from: its code, read only, and the template of the variables each
@@ -91,9 +92,11 @@ public struct WindowsMachine: Equatable, Sendable {
     public var firmware: WindowsFirmware
     public var cpus: Int
     public var memoryGiB: Int
+    public var displayMode: WindowsDisplayMode?
 
-    public init(folder: URL, firmware: WindowsFirmware, cpus: Int, memoryGiB: Int) {
+    public init(folder: URL, firmware: WindowsFirmware, cpus: Int, memoryGiB: Int, displayMode: WindowsDisplayMode? = nil) {
         self.folder = folder; self.firmware = firmware; self.cpus = cpus; self.memoryGiB = memoryGiB
+        self.displayMode = displayMode
     }
 
     public enum Display: Equatable, Sendable {
@@ -147,6 +150,7 @@ public struct WindowsMachine: Equatable, Sendable {
     /// QEMU's arguments; with `installing`, the discs Windows installs from as well. `stopAtRestart` ends QEMU when
     /// Windows first restarts, as when the base is made: Windows is copied, and its first start is each computer's.
     public func arguments(installing: Installation? = nil, stopAtRestart: Bool = false, display: Display = .framebuffer) -> [String] {
+        let size = WindowsDisplayMode.pixels(for: displayMode)
         var arguments = [
             "-name", "noodle-windows,process=noodle-windows",
             "-machine", "virt,gic-version=3,highmem=on", "-accel", "kvm", "-cpu", "host,pmu=on",
@@ -155,7 +159,7 @@ public struct WindowsMachine: Equatable, Sendable {
             "-drive", "if=pflash,format=raw,file=\(variables.path)",
             "-drive", "if=none,id=disk,file=\(disk.path),format=qcow2,discard=unmap",
             "-device", "nvme,drive=disk,serial=noodle,bootindex=0",
-            "-device", display == .virtio ? "virtio-gpu-pci,xres=1280,yres=800" : "ramfb",
+            "-device", display == .virtio ? "virtio-gpu-pci,xres=\(size.width),yres=\(size.height)" : "ramfb",
             "-device", "qemu-xhci,id=xhci", "-device", "usb-kbd", "-device", "usb-tablet",
             "-object", "rng-random,filename=/dev/urandom,id=rng0", "-device", "virtio-rng-pci,rng=rng0",
             "-chardev", "socket,id=chrtpm,path=\(tpmSocket.path)", "-tpmdev", "emulator,id=tpm0,chardev=chrtpm",

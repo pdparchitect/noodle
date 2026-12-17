@@ -348,7 +348,21 @@ public enum DisplayEDID {
 
 /// Windows' screen size. The virtio-gpu driver offers a new size once the display reports it, but Windows keeps its
 /// mode until asked; the agent asks through the display settings API.
-public enum WindowsDisplayMode {
+public struct WindowsDisplayMode: Codable, Equatable, Sendable {
+    public let width: Int
+    public let height: Int
+    private static let fullHD = Self(width: 1920, height: 1080)
+
+    public init(width: Int, height: Int) {
+        self.width = width
+        self.height = height
+    }
+
+    public static func pixels(for mode: Self?) -> (width: Int, height: Int) {
+        let size = mode ?? fullHD
+        return fit(width: size.width, height: size.height)
+    }
+
     /// The sizes the driver takes.
     public static func fit(width: Int, height: Int) -> (width: Int, height: Int) {
         (min(max(width, 800), 4096), min(max(height, 600), 4096))

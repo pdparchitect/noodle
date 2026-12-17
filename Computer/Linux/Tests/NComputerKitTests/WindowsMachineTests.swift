@@ -1,3 +1,4 @@
+import ComputerCore
 import ComputerBridge
 import Foundation
 import XCTest
@@ -58,10 +59,25 @@ final class WindowsMachineTests: XCTestCase {
         try FileManager.default.removeItem(at: disc)
         XCTAssertEqual(display(true), .virtio)
         let ready = machine.arguments(display: display(true))
-        XCTAssertTrue(ready.contains("virtio-gpu-pci,xres=1280,yres=800"))
+        XCTAssertTrue(ready.contains("virtio-gpu-pci,xres=1920,yres=1080"))
         XCTAssertFalse(ready.contains("ramfb"))
         XCTAssertFalse(ready.contains("usb-storage,drive=virtio"))
         XCTAssertEqual(display(false), .framebuffer, "Keep booting if the host loses the module")
+    }
+
+    func testWindowsDisplayDefaultsToFullHDUnlessAnOverrideIsSaved() throws {
+        var computer = Computer(name: "Windows", kind: .windows)
+        func monitorAfterReload() throws -> String? {
+            let saved = try JSONEncoder().encode(computer)
+            let restored = try JSONDecoder().decode(Computer.self, from: saved)
+            let machine = WindowsMachine(folder: folder, firmware: firmware, cpus: 2, memoryGiB: 4,
+                                         displayMode: restored.windowsDisplayMode)
+            return machine.arguments(display: .virtio).first { $0.hasPrefix("virtio-gpu-pci,") }
+        }
+        XCTAssertNil(computer.windowsDisplayMode, "The default needs no per-computer override")
+        XCTAssertEqual(try monitorAfterReload(), "virtio-gpu-pci,xres=1920,yres=1080")
+        computer.windowsDisplayMode = .init(width: 2560, height: 1440)
+        XCTAssertEqual(try monitorAfterReload(), "virtio-gpu-pci,xres=2560,yres=1440")
     }
 
     func testInstallingAttachesTheWindowsDriversAndAnswersDiscs() {

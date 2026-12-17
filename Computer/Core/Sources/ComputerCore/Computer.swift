@@ -93,6 +93,8 @@ public struct Computer: Codable, Identifiable, Equatable, Sendable {
     /// A Linux desktop follows its window's size unless this is turned off; then it keeps its own resolution.
     public var resizesDesktopWithWindow: Bool?
     public var resizesDesktop: Bool { resizesDesktopWithWindow ?? true }
+    /// An explicit monitor size for this Windows computer.
+    public var windowsDisplayMode: WindowsDisplayMode?
     /// Where an SSH computer is and how it was last known to answer.
     public var ssh: SSHDestination?
 

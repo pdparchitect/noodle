@@ -50,7 +50,8 @@ import Glibc
         let (_, drivers) = try await media(progress: progress, windows: false)
 
         progress("Setting up Windows")
-        let machine = WindowsMachine(folder: folder, firmware: firmware, cpus: computer.cpuCount, memoryGiB: computer.memoryGiB)
+        let machine = WindowsMachine(folder: folder, firmware: firmware, cpus: computer.cpuCount, memoryGiB: computer.memoryGiB,
+                                     displayMode: computer.windowsDisplayMode)
         for directory in [machine.run, machine.tpm] { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
         // New files there, the disk among them, skip a copy-on-write file system's copying.
         _ = try? await Self.run("chattr", ["+C", folder.path])
@@ -67,6 +68,11 @@ import Glibc
         let agent = try await reach(machine, within: .seconds(60 * 60))
         try? FileManager.default.removeItem(at: answers)
         await machine.stageDisplayDriver { try await agent.run($0) }
+        // Setup boots on the firmware adapter. Finish setup on the new monitor before offering the desktop.
+        if await displayForStart(machine) == .virtio {
+            await stop(in: folder)
+            return try await start(computer, in: folder)
+        }
         return try await settle(agent, machine)
     }
 
@@ -159,16 +165,21 @@ import Glibc
     public func start(_ computer: Computer, in folder: URL) async throws -> WindowsAgent {
         guard let firmware = WindowsFirmware.find(data: data) else { throw ComputerError(unavailable() ?? "Windows cannot run here.") }
         let machine = try prepare(computer, in: folder, firmware: firmware)
-        // Some QEMU builds exit successfully even when help says the optional device is missing.
-        let help = try? await Self.output("qemu-system-aarch64", ["-device", "virtio-gpu-pci,help"])
-        let supportsGPU = help.map { String(decoding: $0, as: UTF8.self).contains("virtio-gpu-pci options:") } ?? false
-        let display = machine.display(supportsVirtioGPU: supportsGPU, driverDisc: driverDisc)
+        let display = await displayForStart(machine)
         try await launch(machine, installing: nil, display: display)
         let agent = try await reach(machine, within: Self.agentWait)
         if case .stageDriver = display {
             await machine.stageDisplayDriver { try await agent.run($0) }
         }
+        if display == .virtio { return agent }
         return try await settle(agent, machine)
+    }
+
+    private func displayForStart(_ machine: WindowsMachine) async -> WindowsMachine.Display {
+        // Some QEMU builds exit successfully even when help says the optional device is missing.
+        let help = try? await Self.output("qemu-system-aarch64", ["-device", "virtio-gpu-pci,help"])
+        let supportsGPU = help.map { String(decoding: $0, as: UTF8.self).contains("virtio-gpu-pci options:") } ?? false
+        return machine.display(supportsVirtioGPU: supportsGPU, driverDisc: driverDisc)
     }
 
     /// Windows on firmware it has not run on before keeps the display layout of the last, as a base installed at
@@ -278,7 +289,8 @@ import Glibc
 
     /// The computer's machine, with its folders and firmware variables ready.
     private func prepare(_ computer: Computer, in folder: URL, firmware: WindowsFirmware) throws -> WindowsMachine {
-        let machine = WindowsMachine(folder: folder, firmware: firmware, cpus: computer.cpuCount, memoryGiB: computer.memoryGiB)
+        let machine = WindowsMachine(folder: folder, firmware: firmware, cpus: computer.cpuCount, memoryGiB: computer.memoryGiB,
+                                     displayMode: computer.windowsDisplayMode)
         for directory in [machine.run, machine.tpm] { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
         if !FileManager.default.fileExists(atPath: machine.variables.path) {
             try FileManager.default.copyItem(at: firmware.variables, to: machine.variables)
