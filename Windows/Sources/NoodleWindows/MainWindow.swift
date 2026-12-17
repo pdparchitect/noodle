@@ -74,6 +74,7 @@ import WinUI
         window.activated.addHandler { [weak self] _, args in
             MainActor.assumeIsolated {
                 guard let self else { return }
+                if args?.windowActivationState == .deactivated { self.conversation.savePosition() }
                 self.source.isOnScreen = args?.windowActivationState != .deactivated
             }
         }
@@ -189,6 +190,7 @@ import WinUI
         }
         window.closed.addHandler { [weak self, notifier] _, _ in
             MainActor.assumeIsolated {
+                self?.conversation.savePosition()
                 notifier.remove()
                 self?.onClosed?()
             }

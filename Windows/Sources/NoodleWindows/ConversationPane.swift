@@ -73,7 +73,7 @@ import WinUI
     private var shown: ShownChat?
     private var followOnLoad = false
     private var observedScroller: ScrollViewer?
-    private var readingOnLoad: UUID?
+    private var readingOnLoad: TranscriptViewport?
     private var revealing: Task<Void, Never>?
     private var highlighted: UUID?
     /// What the list shows, row for row.
@@ -246,7 +246,7 @@ import WinUI
         let isNew = before?.id != chat.id
         if isNew {
             savePosition()
-            readingOnLoad = UUID(uuidString: chat.id).flatMap { StoreSource.positions.viewport(for: $0).messageID }
+            readingOnLoad = UUID(uuidString: chat.id).map { StoreSource.positions.viewport(for: $0) }
             followOnLoad = false
             cancelReveal()
             problem = nil
@@ -455,7 +455,7 @@ import WinUI
     }
 
     /// Store the first visible message, independent of the list's estimated total height.
-    private func savePosition() {
+    func savePosition() {
         guard messages.isLoaded, !followOnLoad, let chat = shown, let id = UUID(uuidString: chat.id),
               let scroll = scroller, scroll.viewportHeight > 0, !rows.isEmpty else { return }
         var position = TranscriptViewport()
@@ -463,16 +463,15 @@ import WinUI
             guard let children = messages.itemsPanelRoot?.children else { return }
             var first: (Int, UUID)?
             for index in 0..<children.size {
-                guard let child = children.getAt(index) as? FrameworkElement,
+                guard let child = children.getAt(index),
                       let item = try? messages.indexFromContainer(child), rows.indices.contains(Int(item)),
                       case .message(let message) = rows[Int(item)],
                       let transform = try? child.transformToVisual(messages),
                       let point = try? transform.transformPoint(.init(x: 0, y: 0)),
-                      Double(point.y) + child.actualHeight > 0, Double(point.y) < scroll.viewportHeight else { continue }
+                      point.y >= -1, Double(point.y) < scroll.viewportHeight else { continue }
                 if Int(item) < (first?.0 ?? Int.max) { first = (Int(item), message.id) }
             }
-            guard let first else { return }
-            position = TranscriptViewport(isAtBottom: false, messageID: first.1)
+            position = TranscriptViewport(offset: scroll.verticalOffset, isAtBottom: false, messageID: first?.1)
         }
         do { try StoreSource.positions.save(position, for: id) }
         catch { showFailure(error.localizedDescription) }
@@ -481,7 +480,14 @@ import WinUI
     private func restorePosition() {
         guard messages.isLoaded else { followOnLoad = true; return }
         defer { readingOnLoad = nil }
-        guard let target = readingOnLoad, let list = messages.items,
+        if let position = readingOnLoad, !position.isAtBottom, position.messageID == nil {
+            try? messages.updateLayout()
+            if let scroll = scroller {
+                _ = try? scroll.changeView(nil, min(position.offset, scroll.scrollableHeight), nil, true)
+                return
+            }
+        }
+        guard let target = readingOnLoad?.messageID, let list = messages.items,
               let index = rows.firstIndex(where: { $0.key == "message-\(target)" }) else {
             scrollToEnd()
             return

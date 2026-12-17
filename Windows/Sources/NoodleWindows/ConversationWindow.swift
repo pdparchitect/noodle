@@ -18,7 +18,10 @@ import WinUI
         window.systemBackdrop = MicaBackdrop()
         window.content = pane.root
         MainWindow.setIcon(of: window)
-        window.closed.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.closed?() } }
+        window.closed.addHandler { [weak self] _, _ in MainActor.assumeIsolated {
+            self?.pane.savePosition()
+            self?.closed?()
+        } }
         // Read while it is the window in front, as the main window's conversation is.
         window.activated.addHandler { [weak self, source] _, args in
             MainActor.assumeIsolated {
