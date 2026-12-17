@@ -797,7 +797,7 @@ import WinUI
             let list: StackPanel = Xaml.find(row, "Attachments")
             for attachment in message.attachments {
                 let element = AttachmentView.element(attachment) { [source] in try await source.file(of: attachment, in: id) }
-                if let menu = attachmentMenu(attachment, in: id) { element.contextFlyout = menu }
+                if let menu = attachmentMenu(attachment, on: message, in: id) { element.contextFlyout = menu }
                 list.children.append(element)
             }
             list.visibility = .visible
@@ -817,16 +817,7 @@ import WinUI
         copy.text = "Copy"
         copy.click.addHandler { _, _ in Clipboard.copy(message.body) }
         menu.items.append(copy)
-        if canReact {
-            menu.items.append(MenuFlyoutSeparator())
-            for emoji in source.reactions {
-                let item = MenuFlyoutItem()
-                let mine = message.reactions.contains { $0.emoji == emoji && $0.isMine }
-                item.text = mine ? "\(emoji)  Take Back" : "\(emoji)  React"
-                item.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.react(emoji, on: message.id, in: id) } }
-                menu.items.append(item)
-            }
-        }
+        appendReactions(to: menu, on: message, in: id)
         row.contextFlyout = menu
         if let delivery = message.delivery {
             let label: TextBlock = Xaml.find(row, "Delivery")
@@ -846,9 +837,21 @@ import WinUI
         return row
     }
 
-    /// A file's context menu: Forward…, Save As… and Show in Folder, and for a picture Use as Background, and Use as
-    /// Icon in the person's own bot's conversation. A link or a comment has none.
-    private func attachmentMenu(_ attachment: ShownAttachment, in id: String) -> MenuFlyout? {
+    private func appendReactions(to menu: MenuFlyout, on message: ShownMessage, in id: String) {
+        if message.canReact && !source.reactions.isEmpty {
+            menu.items.append(MenuFlyoutSeparator())
+            for emoji in source.reactions {
+                let item = MenuFlyoutItem()
+                let mine = message.reactions.contains { $0.emoji == emoji && $0.isMine }
+                item.text = mine ? "\(emoji)  Take Back" : "\(emoji)  React"
+                item.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.react(emoji, on: message.id, in: id) } }
+                menu.items.append(item)
+            }
+        }
+    }
+
+    /// Copy acts on the file, while a reaction belongs to the whole message.
+    private func attachmentMenu(_ attachment: ShownAttachment, on message: ShownMessage, in id: String) -> MenuFlyout? {
         guard attachment.isFile, let act = attachmentAction else { return nil }
         let menu = MenuFlyout()
         func add(_ title: String, _ action: AttachmentAction) {
@@ -857,6 +860,7 @@ import WinUI
             item.click.addHandler { _, _ in MainActor.assumeIsolated { act(action, attachment, id) } }
             menu.items.append(item)
         }
+        add("Copy", .copy)
         if !DesktopSource.isLocal(id) { add("Forward…", .forward) }
         add("Save As…", .saveAs)
         add("Show in Folder", .showInFolder)
@@ -865,6 +869,7 @@ import WinUI
             add("Use as Background", .useAsBackground)
             if shown?.isOwnBot == true { add("Use as Icon", .useAsIcon) }
         }
+        appendReactions(to: menu, on: message, in: id)
         return menu
     }
 
@@ -1008,5 +1013,5 @@ import WinUI
 
 /// What can be done with a file in a message.
 enum AttachmentAction {
-    case forward, saveAs, showInFolder, useAsBackground, useAsIcon
+    case copy, forward, saveAs, showInFolder, useAsBackground, useAsIcon
 }

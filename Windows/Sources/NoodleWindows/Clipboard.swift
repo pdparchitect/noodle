@@ -20,6 +20,27 @@ enum Clipboard {
         if SetClipboardData(UINT(CF_UNICODETEXT), memory) == nil { GlobalFree(memory) }
     }
 
+    /// Explorer expects a DROPFILES header and a double-null-terminated list of UTF-16 paths.
+    static func copy(file: URL, owner: HWND?) throws {
+        guard let owner, let path = file.withUnsafeFileSystemRepresentation({ $0.map { String(cString: $0) } }),
+              FileManager.default.fileExists(atPath: path) else { throw CocoaError(.fileNoSuchFile) }
+        var header = DROPFILES()
+        header.pFiles = DWORD(MemoryLayout<DROPFILES>.size)
+        header.fWide = true
+        var data = withUnsafeBytes(of: &header) { Data($0) }
+        (path.wide + [0]).withUnsafeBytes { data.append(contentsOf: $0) }
+        guard let memory = GlobalAlloc(UINT(GMEM_MOVEABLE), SIZE_T(data.count)) else { throw CocoaError(.fileWriteUnknown) }
+        var transferred = false
+        defer { if !transferred { GlobalFree(memory) } }
+        guard let pointer = GlobalLock(memory) else { throw CocoaError(.fileWriteUnknown) }
+        data.copyBytes(to: pointer.assumingMemoryBound(to: UInt8.self), count: data.count)
+        GlobalUnlock(memory)
+        guard OpenClipboard(owner) else { throw CocoaError(.fileWriteUnknown) }
+        defer { CloseClipboard() }
+        guard EmptyClipboard(), SetClipboardData(UINT(CF_HDROP), memory) != nil else { throw CocoaError(.fileWriteUnknown) }
+        transferred = true
+    }
+
     /// The files on the clipboard, as Explorer's Copy puts them there; nil when it holds none.
     static func files() -> [URL]? {
         guard IsClipboardFormatAvailable(UINT(CF_HDROP)), OpenClipboard(nil) else { return nil }

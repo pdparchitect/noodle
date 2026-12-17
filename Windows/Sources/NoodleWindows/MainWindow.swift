@@ -412,6 +412,9 @@ import WinUI
         Task { @MainActor in
             do {
                 switch action {
+                case .copy:
+                    let file = try await source.file(of: attachment, in: id)
+                    try Clipboard.copy(file: file, owner: handle)
                 case .forward:
                     await work?.showForward(attachment, in: id)
                 case .saveAs:
