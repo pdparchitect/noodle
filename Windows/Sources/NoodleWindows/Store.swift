@@ -1,5 +1,6 @@
 import Foundation
 import HubClient
+import HubCore
 import HubLink
 import NoodleCore
 import NoodleRuntime
@@ -89,6 +90,35 @@ import NoodleRuntime
         guard let store else { return [] }
         return [("Pinned", store.pinned), ("Bots", store.bots), ("Groups", store.groups)].filter { !$0.1.isEmpty }.map { title, list in
             ChatSection(title: title, rows: list.map { row($0, in: store) })
+        }
+    }
+
+    let hasHubs = false
+    var listedChatIDs: Set<String> { Set(store?.conversations.map { $0.id.uuidString } ?? []) }
+
+    func sections(matching text: String) -> [ChatSection] {
+        guard let store, let search = ConversationSearch(text) else { return [] }
+        let candidates = store.conversations.map { chat in
+            ConversationSearch.Candidate(id: chat.id, isGroup: chat.kind == .group,
+                                         name: chat.title(among: store.agents), about: store.about(chat) ?? "",
+                                         members: chat.shownParticipants(among: store.agents).map(\.displayName))
+        }
+        let found = search.sections(candidates)
+        return [("Bots", found.bots), ("Groups", found.groups)].filter { !$0.1.isEmpty }.map { title, ids in
+            ChatSection(title: title, rows: ids.compactMap(store.conversation(withID:)).map { row($0, in: store) })
+        }
+    }
+
+    func messages(matching text: String) async -> [MessageResult] {
+        guard let runtime, let store else { return [] }
+        let matches = try? await runtime.hub.searchMessages(LinkMessageSearch(term: text), for: runtime.owner)
+        return (matches ?? []).compactMap { match in
+            guard let chat = store.conversation(withID: match.conversationID) else { return nil }
+            let result = ChatRow(id: "match/local/\(match.messageID)", title: match.snippet,
+                                 lastActivity: match.createdAt, picture: store.picture(of: chat),
+                                 isUnread: false, isWorking: false, isPinned: false, isArchived: false,
+                                 isOwned: true, tip: chat.title(among: store.agents))
+            return MessageResult(chat: chat.id.uuidString, row: result)
         }
     }
 
@@ -192,7 +222,14 @@ import NoodleRuntime
     }
     var unreadCount: Int { unreadIDs.count }
     var onReply: ((Reply) -> Void)?
-    func mentionNames(in id: String) -> (preferred: [String], others: [String]) { ([], []) }
+    func mentions(in id: String) -> [MentionCandidate] {
+        guard let store else { return [] }
+        let chat = UUID(uuidString: id).flatMap(store.conversation(withID:))
+        return store.agents.filter { $0.archivedAt == nil }.map { agent in
+            MentionCandidate(name: agent.displayName, summary: agent.publicDescription,
+                             participant: chat?.participantIDs.contains(agent.id) == true)
+        }
+    }
     func retry(_ id: String) {}
     func markRead(_ id: String) {
         guard let runtime, let store, let conversation = UUID(uuidString: id).flatMap(store.conversation(withID:)),

@@ -7,9 +7,7 @@ import WindowsFoundation
 import WinSDK
 import WinUI
 
-/// The one window: WinUI's title bar drawn into the window over Mica, the bots and groups in a NavigationView's
-/// pane, and the selected conversation beside it; or, before this PC joined a Hub, the page that joins one. The theme
-/// follows Windows' light or dark mode.
+/// One NavigationView for this PC and every joined Hub.
 @MainActor final class MainWindow {
     private let window = Window()
     var onClosed: (() -> Void)?
@@ -17,7 +15,8 @@ import WinUI
     private let titleBar: TitleBar
     private let navigation: NavigationView
     private let conversation: ConversationPane
-    private var joinPage: JoinPage?
+    private let local: StoreSource
+    private let hubs: HubSource?
     private var sections: [ChatSection] = []
     private var archived: [ChatRow] = []
     private var selection: String?
@@ -27,13 +26,11 @@ import WinUI
     private let search: TextBox
     /// What the search box says, and the messages the Hubs found for it.
     private var searchText = ""
-    private var foundMessages: [HubSource.MessageResult] = []
+    private var foundMessages: [MessageResult] = []
     private var searching: Task<Void, Never>?
     private var card: ProfileCard?
     private var work: WorkViews?
-    /// The sidebar's More menu, filled again when being away changes, so it offers Set Away or I'm Back.
-    private var moreMenu: MenuFlyout?
-    private var menuAway: Bool?
+    private let fileMenu = MenuFlyout()
     /// Conversations open in windows of their own, by their sidebar ID.
     private var windows: [String: ConversationWindow] = [:]
     private var settings: SettingsPage?
@@ -43,11 +40,13 @@ import WinUI
     private let root: Grid
     /// A conversation to open once the Hub lists it, such as a bot just made.
     private var pending: String?
-    /// This PC's Settings, its harnesses, and the page it opens on while it has no bots.
-    private var harnessPage: LocalHarnessPage?
     private var welcome: LocalHarnessPage?
 
-    init(source: ChatSource, showHubs: (() -> Void)? = nil) {
+    init(source local: StoreSource, hubs: HubSource? = nil) {
+        self.local = local
+        self.hubs = hubs
+        let source: ChatSource
+        if let hubs { source = DesktopSource(local: local, remote: hubs) } else { source = local }
         self.source = source
         let root = Xaml.load(Self.shell) as! Grid
         self.root = root
@@ -78,33 +77,34 @@ import WinUI
         conversation.saveTable = { [window] table in Task { @MainActor in await Self.save(table, for: window) } }
         conversation.attachmentAction = { [weak self] action, attachment, id in self?.act(action, attachment, in: id) }
         source.onReply = { [weak self] reply in
-            guard let self, !(Keyboard.isAppInFront && reply.chat == self.selection) else { return }
+            guard let self else { return }
+            if self.isInFront && reply.chat == self.selection { return }
+            if self.windows[reply.chat]?.isInFront == true { return }
             self.notifier.post(reply)
             if SettingsPage.playsReplySound { Sound.reply() }
         }
         notifier.opened = { [weak self] chat in self?.open(chat) }
-        if let hubs = source as? HubSource {
-            // Making and changing bots and groups, and searching them, are a Hub's.
+        if let hubs, let runtime = local.runtime {
             let work = WorkViews(hubs: hubs, root: root)
             work.opened = { [weak self] chat in self?.open(chat) }
             self.work = work
             let card = ProfileCard(hubs: hubs, root: root, work: work) { [window] in await Self.pickPicture(for: window) }
             card.opened = { [weak self] chat in self?.open(chat) }
             self.card = card
-            (Xaml.find(root, "Tasks") as NavigationViewItem).visibility = .visible
+            let settings = SettingsPage(hubs: hubs, source: source, runtime: runtime, work: work, over: root) { [window] in
+                await Self.pickPicture(for: window)
+            }
+            settings.opened = { [weak self] in self?.open($0) }
+            settings.orderChanged = { [weak self] in self?.refresh() }
             navigation.isSettingsVisible = true
-            let settings = SettingsPage(hubs: hubs, over: root) { [window] in await Self.pickPicture(for: window) }
-            settings.leftEveryHub = { [weak self] in self?.showJoinPage() }
             self.settings = settings
             usage = UsagePage(hubs: hubs)
-            let menu = MenuFlyout()
-            fill(menu)
-            moreMenu = menu
-            (Xaml.find(root, "More") as NavigationViewItem).visibility = .visible
+            fillFileMenu()
+            (Xaml.find(root, "FileMenu") as NavigationViewItem).visibility = .visible
             // Shortcuts, seen before the focused control takes the key.
             root.previewKeyDown.addHandler { [weak self] _, args in
                 MainActor.assumeIsolated {
-                    guard let self, let args, self.joinPage == nil else { return }
+                    guard let self, let args else { return }
                     let key = Shortcuts.pressed(args.key.rawValue)
                     if key == Shortcuts.settings {
                         args.handled = true
@@ -115,12 +115,11 @@ import WinUI
                     self.perform(shortcut)
                 }
             }
-            conversation.showProfile = { [card] id, target in card.show(id, at: target) }
             (Xaml.find(root, "NewBot") as NavigationViewItem).visibility = .visible
             (Xaml.find(root, "NewGroup") as NavigationViewItem).visibility = .visible
             search.visibility = .visible
             search.textChanged.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.searchChanged() } }
-            navigation.itemInvoked.addHandler { [weak self, card] _, args in
+            navigation.itemInvoked.addHandler { [weak self] _, args in
                 MainActor.assumeIsolated {
                     if args?.isSettingsInvoked == true {
                         self?.showSettings()
@@ -129,29 +128,25 @@ import WinUI
                     // The footer's items, by their names in the markup.
                     guard let item = args?.invokedItemContainer as? FrameworkElement else { return }
                     switch item.name {
-                    case "NewBot": card.newBot()
-                    case "NewGroup": card.newGroup()
+                    case "NewBot": self?.perform(.newBot)
+                    case "NewGroup": self?.perform(.newGroup)
                     case "Tasks": Task { @MainActor in await work.showTasks() }
-                    case "More": try? self?.moreMenu?.showAt(item)
+                    case "FileMenu": try? self?.fileMenu.showAt(item)
+                    case "Usage": self?.showUsage()
+                    case "Away":
+                        Task { @MainActor in
+                            if hubs.ownerAway == nil { await work.setAway() } else { await work.back() }
+                        }
                     default: break
                     }
                 }
             }
-        }
-        if let runtime = (source as? StoreSource)?.runtime {
-            if let showHubs {
-                let hubs = Button()
-                hubs.content = "Hubs"
-                hubs.click.addHandler { _, _ in MainActor.assumeIsolated { showHubs() } }
-                titleBar.rightHeader = hubs
-            }
-            let work = WorkViews(hubs: nil, root: root)
-            self.work = work
-            let card = ProfileCard(runtime: runtime, root: root, work: work) { [window] in await Self.pickPicture(for: window) }
+            let localCard = ProfileCard(runtime: runtime, root: root, work: work) { [window] in await Self.pickPicture(for: window) }
             let pickFolder = { [window] in await Self.pickFolder(for: window) }
-            card.export = { id in Task { @MainActor in await work.showExport(on: runtime, choosing: [id], pickFolder: pickFolder) } }
-            self.card = card
-            conversation.showProfile = { [card] id, target in card.show(id, at: target) }
+            localCard.export = { id in Task { @MainActor in await work.showExport(on: runtime, choosing: [id], pickFolder: pickFolder) } }
+            conversation.showProfile = { [card, localCard] id, target in
+                (DesktopSource.isLocal(id) ? localCard : card).show(id, at: target)
+            }
             // A bot waiting for a sign-in says so over the composer, with Sign in… and Retry.
             conversation.signIn = { over in Task { @MainActor in await LocalHarnessSettings.show(for: runtime, over: over) } }
             conversation.retryAfterSignIn = { over in
@@ -159,54 +154,12 @@ import WinUI
                     Task { @MainActor in await Dialog.tell("That didn't work", error.localizedDescription, over: over) }
                 }
             }
-            (Xaml.find(root, "NewBot") as NavigationViewItem).visibility = .visible
-            (Xaml.find(root, "NewGroup") as NavigationViewItem).visibility = .visible
-            // This PC's More: its tools, which a bot is then given from its profile card.
-            let more = MenuFlyout()
-            let tools = MenuFlyoutItem()
-            tools.text = "Tools"
-            tools.click.addHandler { _, _ in
+            window.closed.addHandler { _, _ in
                 MainActor.assumeIsolated {
-                    Task { @MainActor in await work.showTools(on: runtime, problem: runtime.toolCredentialProblem) }
+                    hubs.stop()
+                    runtime.stop()
                 }
             }
-            more.items.append(tools)
-            more.items.append(MenuFlyoutSeparator())
-            // Moving bots and groups between machines, as the Mac's File menu offers it.
-            for (title, run) in [("Export…", { await work.showExport(on: runtime, pickFolder: pickFolder) }),
-                                 ("Import…", { await work.importExport(on: runtime, pickFolder: pickFolder) })] as [(String, @MainActor () async -> Void)] {
-                let item = MenuFlyoutItem()
-                item.text = title
-                item.click.addHandler { _, _ in MainActor.assumeIsolated { Task { @MainActor in await run() } } }
-                more.items.append(item)
-            }
-            (Xaml.find(root, "More") as NavigationViewItem).visibility = .visible
-            navigation.isSettingsVisible = true
-            navigation.itemInvoked.addHandler { [weak self] _, args in
-                MainActor.assumeIsolated {
-                    guard let self else { return }
-                    if args?.isSettingsInvoked == true {
-                        let page = self.harnessPage ?? LocalHarnessPage(runtime: runtime)
-                        self.harnessPage = page
-                        page.shown(runtime)
-                        self.showPage(page.root, selecting: true)
-                        return
-                    }
-                    let item = args?.invokedItemContainer as? FrameworkElement
-                    switch item?.name {
-                    case "More": if let item { try? more.showAt(item) }
-                    case "NewBot": self.newLocalBot(runtime)
-                    case "NewGroup":
-                        Task { @MainActor in
-                            if let group = await GroupEditor.run(nil, on: runtime, over: root) {
-                                self.open(group.id.uuidString)
-                            }
-                        }
-                    default: break
-                    }
-                }
-            }
-            window.closed.addHandler { _, _ in MainActor.assumeIsolated { runtime.stop() } }
             Task { @MainActor in await runtime.checkHarnesses() }
         }
         window.closed.addHandler { [weak self, notifier] _, _ in
@@ -216,7 +169,6 @@ import WinUI
             }
         }
         Self.setIcon(of: window)
-        if let hubs = source as? HubSource, !hubs.hasHubs { showJoinPage() }
         refresh()
     }
 
@@ -230,7 +182,7 @@ import WinUI
 
     /// This PC's first page while it has no bots: its harnesses, then New Bot. Gone once it has one.
     private func showWelcome(_ show: Bool) {
-        guard let runtime = (source as? StoreSource)?.runtime else { return }
+        guard let runtime = local.runtime else { return }
         if show {
             guard page == nil else { return }
             let shown = welcome ?? LocalHarnessPage(runtime: runtime) { [weak self] in self?.newLocalBot(runtime) }
@@ -245,37 +197,56 @@ import WinUI
         }
     }
 
-    /// The first page, before this PC joined a Hub, or after it left the last.
-    private func showJoinPage() {
-        guard let hubs = source as? HubSource, joinPage == nil else { return }
-        let page = JoinPage(hubs: hubs) { [weak self] in self?.joined() }
-        joinPage = page
-        let host: Grid = Xaml.find(root, "JoinHost")
-        host.children.clear()
-        host.children.append(page.root)
-        navigation.visibility = .collapsed
-        titleBar.isPaneToggleButtonVisible = false
-    }
-
     // MARK: Menu, shortcuts and pages
 
     private func perform(_ shortcut: NoodleShortcut) {
         switch shortcut {
-        case .newBot: card?.newBot()
-        case .newGroup: card?.newGroup()
+        case .newBot, .newGroup:
+            guard let runtime = local.runtime else { return }
+            Task { @MainActor in
+                if let hubs, hubs.hasHubs {
+                    let joined = hubs.hubs.chats
+                    let dialog = Dialog.load("""
+                    <ContentDialog xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                                   xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                                   Style="{StaticResource DefaultContentDialogStyle}" PrimaryButtonText="Next"
+                                   DefaultButton="Primary" CloseButtonText="Cancel">
+                      <ComboBox x:Name="Location" Header="Location" HorizontalAlignment="Stretch"/>
+                    </ContentDialog>
+                    """, over: root)
+                    dialog.title = shortcut.title
+                    let location: ComboBox = Xaml.find(dialog, "Location")
+                    location.items.append("This PC")
+                    for chats in joined { location.items.append(chats.hubName) }
+                    location.selectedIndex = 0
+                    guard await Dialog.show(dialog) == .primary else { return }
+                    let index = Int(location.selectedIndex) - 1
+                    if joined.indices.contains(index) {
+                        let chats = joined[index]
+                        guard hubs.hubs.chats.contains(where: { $0 === chats }) else { return }
+                        if shortcut == .newBot { card?.newBot(on: chats) } else { card?.newGroup(on: chats) }
+                        return
+                    }
+                    guard index == -1 else { return }
+                }
+                if shortcut == .newBot {
+                    newLocalBot(runtime)
+                } else if let group = await GroupEditor.run(nil, on: runtime, over: root) {
+                    open(group.id.uuidString)
+                }
+            }
         case .searchConversations:
             navigation.isPaneOpen = true
             _ = try? search.focus(.keyboard)
         case .showTasks: if let work { Task { @MainActor in await work.showTasks() } }
         case .showUsage: showUsage()
-        case .stopBot: conversation.stopBot()
+        case .stopBot: if page == nil { conversation.stopBot() }
         default: break
         }
     }
 
-    private func fill(_ menu: MenuFlyout) {
-        menuAway = (source as? HubSource)?.ownerAway != nil
-        menu.items.clear()
+    private func fillFileMenu() {
+        let menu = fileMenu
         func add(_ title: String, _ key: String? = nil, _ action: @escaping @MainActor () -> Void) {
             let item = MenuFlyoutItem()
             item.text = title
@@ -283,37 +254,34 @@ import WinUI
             item.click.addHandler { _, _ in MainActor.assumeIsolated { action() } }
             menu.items.append(item)
         }
-        for shortcut in Shortcuts.offered where shortcut != .stopBot {
+        for shortcut in [NoodleShortcut.newBot, .newGroup] {
             add(shortcut.title, Shortcuts.text(shortcut)) { [weak self] in self?.perform(shortcut) }
         }
         menu.items.append(MenuFlyoutSeparator())
-        if let work, let hubs = source as? HubSource {
-            if let chats = hubs.chatsForNew { add("Tools") { Task { @MainActor in await work.showTools(on: chats) } } }
-            if hubs.ownerAway != nil {
-                add("I’m Back") { Task { @MainActor in await work.back() } }
-            } else {
-                add("Set Away…") { Task { @MainActor in await work.setAway() } }
-            }
+        if let runtime = local.runtime, let work {
+            let pickFolder = { [window] in await Self.pickFolder(for: window) }
+            add("Export…") { Task { @MainActor in await work.showExport(on: runtime, pickFolder: pickFolder) } }
+            add("Import…") { Task { @MainActor in await work.importExport(on: runtime, pickFolder: pickFolder) } }
         }
-        menu.items.append(MenuFlyoutSeparator())
-        add("Settings", Shortcuts.text(Shortcuts.settings)) { [weak self] in self?.showSettings() }
     }
 
     /// A page instead of the conversation; choosing a conversation goes back to it.
     private func showPage(_ element: UIElement, selecting settingsItem: Bool = false) {
+        source.show(nil)
+        selection = nil
         page = element
         navigation.content = element
-        if !settingsItem { navigation.selectedItem = nil }
+        navigation.selectedItem = settingsItem ? navigation.settingsItem : nil
     }
 
     private func showSettings() {
         guard let settings else { return }
-        settings.show()
+        settings.overview()
         showPage(settings.root, selecting: true)
     }
 
     private func showUsage() {
-        guard let usage else { return }
+        guard hubs?.hasHubs == true, let usage else { return }
         usage.show()
         showPage(usage.root)
     }
@@ -323,6 +291,11 @@ import WinUI
     /// The window's own handle, for what only Win32 offers, such as the taskbar badge. Windows App SDK's window
     /// IDs are their handles.
     private var handle: HWND? { Self.handle(of: window) }
+
+    private var isInFront: Bool {
+        guard let handle, !IsIconic(handle) else { return false }
+        return GetForegroundWindow() == handle
+    }
 
     static func handle(of window: Window) -> HWND? { window.appWindow.flatMap { HWND(bitPattern: UInt($0.id.value)) } }
 
@@ -344,6 +317,7 @@ import WinUI
         }
         try? window.activate()
         guard let chat, chat != selection else { return }
+        if isSearching { search.text = "" }
         guard source.chat(chat) != nil else {
             pending = chat
             return
@@ -368,9 +342,9 @@ import WinUI
                     let path = file.withUnsafeFileSystemRepresentation { $0.map { String(cString: $0) } } ?? file.path
                     _ = ShellExecuteW(nil, "open".wide, "explorer.exe".wide, "/select,\"\(path)\"".wide, nil, SW_SHOWNORMAL)
                 case .useAsBackground:
-                    try await (source as? HubSource)?.useAsBackground(attachment, in: id)
+                    try await hubs?.useAsBackground(attachment, in: id)
                 case .useAsIcon:
-                    try await (source as? HubSource)?.useAsIcon(attachment, in: id)
+                    try await hubs?.useAsIcon(attachment, in: id)
                 }
             } catch {
                 await Dialog.tell("That didn't work", error.localizedDescription, over: root)
@@ -427,20 +401,11 @@ import WinUI
         return (0..<picked.size).compactMap { picked.getAt($0)?.path }.map { URL(fileURLWithPath: $0) }
     }
 
-    /// Off the join page, onto the Hub's bots and groups.
-    private func joined() {
-        joinPage?.root.visibility = .collapsed
-        joinPage = nil
-        navigation.visibility = .visible
-        titleBar.isPaneToggleButtonVisible = true
-        refresh()
-    }
-
     /// Draws what changed: the sidebar when its rows did, and the conversation on screen.
     private func refresh() {
-        guard joinPage == nil else { return }
         // Windows does not always say when the window goes to the background, such as when it is minimized.
-        source.isOnScreen = Keyboard.isAppInFront
+        source.isOnScreen = isInFront
+        source.pruneMatches(&foundMessages)
         let sections = shownSections, archived = isSearching ? [] : source.archived
         // A conversation deleted, here or elsewhere, gives way to the first.
         if let selection, source.chat(selection) == nil, pending == nil {
@@ -452,7 +417,12 @@ import WinUI
             self.archived = archived
             fillPane()
         }
-        if let moreMenu, menuAway != ((source as? HubSource)?.ownerAway != nil) { fill(moreMenu) }
+        if let hubs {
+            for name in ["Tasks", "Usage", "Away"] {
+                (Xaml.find(root, name) as NavigationViewItem).visibility = hubs.hasHubs ? .visible : .collapsed
+            }
+            (Xaml.find(root, "Away") as NavigationViewItem).content = hubs.ownerAway == nil ? "Set Away…" : "I’m Back"
+        }
         let unread = source.unreadCount
         if unread != badgeCount {
             badgeCount = unread
@@ -467,7 +437,9 @@ import WinUI
             let empty = source.emptyState
             conversation.showProblem(empty.title, detail: empty.detail)
         }
-        showWelcome(sections.isEmpty && archived.isEmpty && !isSearching)
+        let wasWelcome = welcome != nil && page === welcome?.root
+        showWelcome(sections.isEmpty && archived.isEmpty && !isSearching && hubs?.hasHubs != true)
+        if wasWelcome && welcome == nil { fillPane() }
     }
 
     // MARK: Search
@@ -476,9 +448,10 @@ import WinUI
 
     /// The sidebar: every bot and group, or while searching those found, then the messages found.
     private var shownSections: [ChatSection] {
-        guard isSearching, let hubs = source as? HubSource else { return source.sections }
-        let found = hubs.sections(matching: searchText)
-        return foundMessages.isEmpty ? found : found + [ChatSection(title: "Messages", rows: foundMessages.map(\.row))]
+        guard isSearching, let hubs else { return source.sections }
+        let found = local.sections(matching: searchText) + hubs.sections(matching: searchText)
+        let merged = DesktopSource.searchSections(found)
+        return foundMessages.isEmpty ? merged : merged + [ChatSection(title: "Messages", rows: foundMessages.map(\.row))]
     }
 
     /// Bots and groups filter as the words are typed; the Hubs are asked for messages once typing pauses.
@@ -487,14 +460,18 @@ import WinUI
         foundMessages = []
         searching?.cancel()
         refresh()
-        guard isSearching, let hubs = source as? HubSource else { return }
+        guard isSearching, let hubs else { return }
         let text = searchText
         searching = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(400))
             guard !Task.isCancelled else { return }
+            let localResults = await local.messages(matching: text)
+            guard !Task.isCancelled, text == searchText else { return }
+            foundMessages = localResults
+            refresh()
             let found = await hubs.messages(matching: text)
             guard !Task.isCancelled, text == searchText else { return }
-            foundMessages = found
+            foundMessages = (localResults + found).sorted { $0.row.lastActivity > $1.row.lastActivity }
             refresh()
         }
     }
@@ -502,15 +479,8 @@ import WinUI
     private static func opensOnItsOwn(_ id: String) -> Bool { id.hasPrefix("approval/") || id.hasPrefix("task/") }
 
     private func select(_ id: String) {
-        // Back from Settings or Usage to the conversations.
-        if page != nil {
-            page = nil
-            navigation.content = conversation.root
-        }
-        // A message found opens its conversation.
-        if let found = foundMessages.first(where: { $0.row.id == id }) { return select(found.chat) }
         // A held call or a task opens on its own, and the conversation on screen stays.
-        if let hubs = source as? HubSource, let work, Self.opensOnItsOwn(id) {
+        if let hubs, let work, Self.opensOnItsOwn(id) {
             let held = hubs.held(id), task = hubs.task(id)
             sections = []
             refresh()
@@ -519,10 +489,15 @@ import WinUI
             }
             return
         }
-        guard id != selection else { return }
-        selection = id
-        source.show(id)
-        if let chat = source.chat(id) { conversation.show(chat) }
+        // Resolve the target before replacing Settings or Usage with a writable conversation.
+        guard let chat = source.selectedChat(id, matches: foundMessages), chat.id != selection else { return }
+        selection = chat.id
+        source.show(chat.id)
+        conversation.show(chat)
+        if page != nil {
+            page = nil
+            navigation.content = conversation.root
+        }
     }
 
     /// The sidebar again, keeping the conversation on screen selected, or the first when it is gone.
@@ -532,9 +507,8 @@ import WinUI
         items.clear()
         var first: (String, NavigationViewItem)?, selected: NavigationViewItem?
         if let pending, (sections.flatMap(\.rows) + archived).contains(where: { $0.id == pending }) {
-            selection = pending
             self.pending = nil
-            source.show(pending)
+            select(pending)
         }
         for section in sections {
             let heading = NavigationViewItemHeader()
@@ -590,7 +564,9 @@ import WinUI
         (Xaml.find(row, "Picture") as Grid).children.append(BotAvatar.element(chat.picture, name: chat.title, size: 24))
         if chat.isUnread { item.infoBadge = InfoBadge() }
         (Xaml.find(row, "Working") as Grid).visibility = chat.isWorking ? .visible : .collapsed
-        if source.canOrganize { item.contextFlyout = menu(for: chat) }
+        if source.canOrganize && !Self.opensOnItsOwn(chat.id) && !chat.id.hasPrefix("match/") {
+            item.contextFlyout = menu(for: chat)
+        }
         if !chat.tip.isEmpty { try? ToolTipService.setToolTip(item, chat.tip) }
         return item
     }
@@ -682,12 +658,17 @@ import WinUI
           <NavigationViewItem x:Name="Tasks" Content="Tasks" SelectsOnInvoked="False" Visibility="Collapsed">
             <NavigationViewItem.Icon><FontIcon Glyph="&#xE9D5;"/></NavigationViewItem.Icon>
           </NavigationViewItem>
-          <NavigationViewItem x:Name="More" Content="More" SelectsOnInvoked="False" Visibility="Collapsed">
-            <NavigationViewItem.Icon><FontIcon Glyph="&#xE712;"/></NavigationViewItem.Icon>
+          <NavigationViewItem x:Name="Usage" Content="Usage" SelectsOnInvoked="False" Visibility="Collapsed">
+            <NavigationViewItem.Icon><FontIcon Glyph="&#xE9D2;"/></NavigationViewItem.Icon>
+          </NavigationViewItem>
+          <NavigationViewItem x:Name="Away" Content="Set Away…" SelectsOnInvoked="False" Visibility="Collapsed">
+            <NavigationViewItem.Icon><FontIcon Glyph="&#xE823;"/></NavigationViewItem.Icon>
+          </NavigationViewItem>
+          <NavigationViewItem x:Name="FileMenu" Content="File" SelectsOnInvoked="False" Visibility="Collapsed">
+            <NavigationViewItem.Icon><FontIcon Glyph="&#xE8A5;"/></NavigationViewItem.Icon>
           </NavigationViewItem>
         </NavigationView.FooterMenuItems>
       </NavigationView>
-      <Grid x:Name="JoinHost" Grid.Row="1"/>
     </Grid>
     """
 }
@@ -705,6 +686,25 @@ private final class ConversationItem: NavigationViewItem {
 /// Loads markup with XAML's own parser, so styles and theme resources resolve as in a XAML file.
 enum Xaml {
     static func load(_ markup: String) -> Any { try! XamlReader.load(markup)! }
+
+    /// Stretch the viewport, then cap just its first column. A MaxWidth on the content itself
+    /// centers narrow pages in a wide ScrollViewer and moves their left edge as the page changes.
+    static func page(_ contents: String = "", spacing: Int = 8) -> ScrollViewer {
+        load("""
+        <ScrollViewer xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                      HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
+                      HorizontalContentAlignment="Stretch" VerticalContentAlignment="Top">
+          <Grid Padding="24,16,24,24">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*" MaxWidth="880"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel x:Name="Content" Spacing="\(spacing)">\(contents)</StackPanel>
+          </Grid>
+        </ScrollViewer>
+        """) as! ScrollViewer
+    }
 
     static func find<Element>(_ root: FrameworkElement, _ name: String) -> Element {
         try! root.findName(name) as! Element

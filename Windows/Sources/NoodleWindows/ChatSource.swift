@@ -1,4 +1,5 @@
 import Foundation
+import HubLink
 
 /// Where the window's bots, groups and messages come from: a Hub this PC joined, or for development a store folder
 /// read directly. Each source maps its shared model onto the few values the window draws, so the views hold no
@@ -8,6 +9,9 @@ import Foundation
     var changed: (() -> Void)? { get set }
     /// The sidebar's sections, top to bottom.
     var sections: [ChatSection] { get }
+    /// Conversations eligible for search hits, without loading their transcripts.
+    var listedChatIDs: Set<String> { get }
+    var hasHubs: Bool { get }
     func chat(_ id: String) -> ShownChat?
     /// What the window says while there is no bot or group to show.
     var emptyState: (title: String, detail: String) { get }
@@ -41,10 +45,73 @@ import Foundation
     func markRead(_ id: String)
     /// Tries reaching the conversation's Hub again now.
     func retry(_ id: String)
-    /// The names an @ in a conversation offers: its own bots first, then the Hub's others.
-    func mentionNames(in id: String) -> (preferred: [String], others: [String])
+    /// Local or joined bots whose names the composer can complete.
+    func mentions(in id: String) -> [MentionCandidate]
     /// Called with each reply that should notify the person, as it arrives.
     var onReply: ((Reply) -> Void)? { get set }
+}
+
+/// A matching message and the conversation it opens.
+struct MessageResult {
+    let chat: String
+    let row: ChatRow
+}
+
+extension ChatSource {
+    /// A search can finish after a bot was archived or its Hub was left.
+    func pruneMatches(_ matches: inout [MessageResult]) {
+        guard !matches.isEmpty else { return }
+        let listed = listedChatIDs
+        matches.removeAll { !listed.contains($0.chat) }
+    }
+
+    /// A selection event can outlive the row, even after the results have been pruned.
+    func selectedChat(_ row: String, matches: [MessageResult]) -> ShownChat? {
+        guard row.hasPrefix("match/") else { return chat(row) }
+        guard let hit = matches.first(where: { $0.row.id == row }), listedChatIDs.contains(hit.chat) else { return nil }
+        return chat(hit.chat)
+    }
+}
+
+/// Key actions owned by the composer. A nil action leaves the key with the Windows text editor.
+enum ComposerAction: Equatable {
+    case complete(String), dismiss, send(interrupt: Bool)
+
+    static func key(_ code: Int32, control: Bool, shift: Bool, alt: Bool, composing: Bool,
+                    suggestion: String?) -> Self? {
+        guard !composing, !shift, !alt else { return nil }
+        if let suggestion, !control {
+            switch code {
+            case 9, 13: return .complete(suggestion)
+            case 27: return .dismiss
+            default: break
+            }
+        }
+        return code == 13 ? .send(interrupt: control) : nil
+    }
+}
+
+/// Only public profile fields are available to the name menu.
+struct MentionCandidate: Equatable {
+    let name: String
+    let summary: String?
+    let participant: Bool
+
+    private static let key = "Noodle.composer.showBotDescriptions"
+    static var showDescriptions: Bool {
+        get { UserDefaults.standard.object(forKey: key) as? Bool ?? true }
+        set {
+            UserDefaults.standard.set(newValue, forKey: key)
+            UserDefaults.standard.synchronize()
+        }
+    }
+
+    func label(descriptions: Bool) -> String {
+        let title = "@" + name
+        guard descriptions, let summary else { return title }
+        let text = summary.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return text.isEmpty ? title : title + "  " + text
+    }
 }
 
 /// A reply to tell the person about: where it is, who wrote it and what it says.
@@ -68,7 +135,7 @@ struct ChatSection: Equatable {
 }
 
 /// A bot or group in the sidebar.
-struct ChatRow: Equatable {
+struct ChatRow: Equatable, Identifiable {
     let id: String
     let title: String
     let lastActivity: Date
@@ -182,4 +249,98 @@ struct ShownReaction: Equatable {
     let count: Int
     let isMine: Bool
     let names: String
+}
+
+/// A local conversation has a bare UUID. HubSource prefixes its IDs with the Hub key and a slash.
+/// Always route by the operation's ID, even if the person switches conversations during an upload.
+@MainActor final class DesktopSource: ChatSource {
+    let local: ChatSource
+    let remote: ChatSource
+    var changed: (() -> Void)?
+    var onReply: ((Reply) -> Void)?
+
+    init(local: ChatSource, remote: ChatSource) {
+        self.local = local
+        self.remote = remote
+        for source in [local, remote] {
+            source.changed = { [weak self] in self?.changed?() }
+            source.onReply = { [weak self] in self?.onReply?($0) }
+        }
+    }
+
+    static func isLocal(_ id: String) -> Bool { UUID(uuidString: id) != nil }
+    private func owner(_ id: String) -> ChatSource { Self.isLocal(id) ? local : remote }
+
+    static func searchSections(_ sections: [ChatSection]) -> [ChatSection] {
+        let grouped = Dictionary(grouping: sections, by: \.title)
+        return ["Bots", "Groups"].compactMap { title in
+            guard let parts = grouped[title] else { return nil }
+            let rows = parts.flatMap(\.rows)
+            return ChatSection(title: title, rows: parts.count == 1 ? rows : rows.sorted { $0.lastActivity > $1.lastActivity })
+        }
+    }
+
+    static var order: ConversationOrder {
+        ConversationOrder(rawValue: UserDefaults.standard.string(forKey: ConversationOrder.key) ?? "") ?? .standard
+    }
+
+    var sections: [ChatSection] {
+        let all = local.sections + remote.sections
+        let chats = all.filter { ["Pinned", "Bots", "Groups"].contains($0.title) }.flatMap(\.rows)
+        let ordered = Self.order.sections(chats, pinned: chats.filter(\.isPinned).map(\.id),
+                                          lastActivity: { $0.lastActivity }, isUnread: { $0.isUnread })
+        let groups = Set(all.filter { $0.title == "Groups" }.flatMap(\.rows).map(\.id))
+        return all.filter { $0.title == "Approvals" || $0.title == "Waiting on You" }
+            + [ChatSection(title: "Pinned", rows: ordered.pinned),
+               ChatSection(title: "Unread", rows: ordered.unread),
+               ChatSection(title: "Bots", rows: ordered.rest.filter { !groups.contains($0.id) }),
+               ChatSection(title: "Groups", rows: ordered.rest.filter { groups.contains($0.id) })].filter { !$0.rows.isEmpty }
+    }
+    var archived: [ChatRow] { (local.archived + remote.archived).sorted { $0.lastActivity > $1.lastActivity } }
+    var unreadCount: Int { local.unreadCount + remote.unreadCount }
+    var listedChatIDs: Set<String> { local.listedChatIDs.union(remote.listedChatIDs) }
+    var hasHubs: Bool { remote.hasHubs }
+    var emptyState: (title: String, detail: String) { hasHubs ? remote.emptyState : local.emptyState }
+    var reactions: [String] { local.reactions }
+    var canOrganize: Bool { local.canOrganize && remote.canOrganize }
+    var isOnScreen = true {
+        didSet { local.isOnScreen = isOnScreen; remote.isOnScreen = isOnScreen }
+    }
+
+    func show(_ id: String?) {
+        // Clear the previous selection before marking the new one read.
+        if let id, Self.isLocal(id) {
+            remote.show(nil)
+            local.show(id)
+        } else {
+            local.show(nil)
+            remote.show(id)
+        }
+    }
+
+    func chat(_ id: String) -> ShownChat? { owner(id).chat(id) }
+    func markRead(_ id: String) { owner(id).markRead(id) }
+    func retry(_ id: String) { owner(id).retry(id) }
+    func mentions(in id: String) -> [MentionCandidate] {
+        // The owning source wins a name collision. @ completion inserts plain text.
+        let first = owner(id)
+        let second = Self.isLocal(id) ? remote : local
+        var seen = Set<String>()
+        return (first.mentions(in: id) + second.mentions(in: id)).filter { seen.insert($0.name).inserted }
+    }
+    func loadEarlier(_ id: String) async throws { try await owner(id).loadEarlier(id) }
+    func send(_ text: String, files: [URL], to id: String, interrupt: Bool) async throws {
+        try await owner(id).send(text, files: files, to: id, interrupt: interrupt)
+    }
+    func tryAgain(_ message: UUID, in id: String) async { await owner(id).tryAgain(message, in: id) }
+    func discard(_ message: UUID, in id: String) { owner(id).discard(message, in: id) }
+    func stop(_ id: String) async throws { try await owner(id).stop(id) }
+    func toggleReaction(_ emoji: String, on message: UUID, in id: String) async throws {
+        try await owner(id).toggleReaction(emoji, on: message, in: id)
+    }
+    func file(of attachment: ShownAttachment, in id: String) async throws -> URL {
+        try await owner(id).file(of: attachment, in: id)
+    }
+    func setPinned(_ pinned: Bool, _ id: String) async throws { try await owner(id).setPinned(pinned, id) }
+    func setArchived(_ archived: Bool, _ id: String) async throws { try await owner(id).setArchived(archived, id) }
 }

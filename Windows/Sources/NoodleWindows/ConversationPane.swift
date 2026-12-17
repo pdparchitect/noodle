@@ -65,6 +65,7 @@ import WinUI
     private let pendingFiles: StackPanel
     /// The bots an @ being typed could name, to choose one.
     private let mentions: StackPanel
+    private var composing = false
     private var mention: AgentNameCompletion?
     private let attach: Button
     private let sendNow: Button
@@ -143,18 +144,35 @@ import WinUI
         }
         pauseActions.children.append(signIn)
         pauseActions.children.append(retry)
+        composer.selectionChanged.addHandler { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.offerMentions() }
+        }
         composer.textChanged.addHandler { [weak self] _, _ in
             MainActor.assumeIsolated {
                 self?.draftChanged()
                 self?.offerMentions()
             }
         }
-        // Tab takes the first bot offered for an @ being typed.
+        // Respect the IME's composition step before interpreting Enter as a send.
+        composer.textCompositionStarted.addHandler { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.composing = true }
+        }
+        composer.textCompositionEnded.addHandler { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.composing = false }
+        }
         composer.previewKeyDown.addHandler { [weak self] _, args in
             MainActor.assumeIsolated {
-                guard let self, let args, args.key.rawValue == 9, let first = self.offered.first else { return }
+                guard let self, let args else { return }
+                let key = Shortcuts.pressed(args.key.rawValue)
+                guard let action = ComposerAction.key(key.code, control: key.control, shift: key.shift, alt: key.alt,
+                                                      composing: self.composing, suggestion: self.offered.first) else { return }
                 args.handled = true
-                self.complete(with: first)
+                switch action {
+                case .complete(let name): self.complete(with: name)
+                case .dismiss: self.dismissMentions()
+                case .send(let interrupt):
+                    if self.send.isEnabled { self.sendDraft(interrupt: interrupt) }
+                }
             }
         }
         send.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.sendDraft(interrupt: false) } }
@@ -170,9 +188,9 @@ import WinUI
         // Pasting files attaches them; text pastes as text.
         composer.paste.addHandler { [weak self] _, args in
             MainActor.assumeIsolated {
-                guard let self, self.shown != nil, let pasted = Clipboard.files(), !pasted.isEmpty else { return }
+                guard let self, let id = self.shown?.id, let pasted = Clipboard.files(), !pasted.isEmpty else { return }
                 args?.handled = true
-                self.attachFiles(pasted)
+                self.attachFiles(pasted, to: id)
             }
         }
         // Files dropped anywhere on the conversation are attached.
@@ -185,7 +203,7 @@ import WinUI
         }
         root.drop.addHandler { [weak self] _, args in
             MainActor.assumeIsolated {
-                guard let args, let view = args.dataView else { return }
+                guard let id = self?.shown?.id, let args, let view = args.dataView else { return }
                 let deferral = try? args.getDeferral()
                 Task { @MainActor in
                     defer { try? deferral?.complete() }
@@ -194,7 +212,7 @@ import WinUI
                     for index in 0..<items.size {
                         if let path = items.getAt(index)?.path, !path.isEmpty { dropped.append(URL(fileURLWithPath: path)) }
                     }
-                    self?.attachFiles(dropped)
+                    self?.attachFiles(dropped, to: id)
                 }
             }
         }
@@ -204,7 +222,10 @@ import WinUI
     func show(_ chat: ShownChat) {
         let before = shown
         let isNew = before?.id != chat.id
-        if isNew { problem = nil }
+        if isNew {
+            problem = nil
+            dismissMentions()
+        }
         shown = chat
         title.text = chat.title
         // A disabled button would grey the name; one without a profile to show only does not take clicks.
@@ -234,7 +255,10 @@ import WinUI
         composer.placeholderText = chat.unavailable ?? "Message \(chat.title)"
         let draft = drafts[chat.id]?.text ?? ""
         if isNew, composer.text != draft { composer.text = draft }
-        if isNew { showFiles() }
+        if isNew {
+            showFiles()
+            offerMentions()
+        }
         draftChanged()
         guard isNew || before?.messages != chat.messages || before?.hasEarlier != chat.hasEarlier else { return }
         let follows = isNew || followsNext || isAtEnd
@@ -262,10 +286,12 @@ import WinUI
 
     func showProblem(_ problem: String, detail: String) {
         shown = nil
+        dismissMentions()
         rows = []
         titleButton.isHitTestVisible = false
         title.text = problem
         self.detail.text = detail
+        showBackground(nil)
         status.visibility = .collapsed
         working.visibility = .collapsed
         stopButton.visibility = .collapsed
@@ -380,20 +406,26 @@ import WinUI
     private func offerMentions() {
         guard let chat = shown else { return }
         let text = composer.text
-        let caret = Int(composer.selectionStart)
-        mention = AgentNameCompletion.request(in: text, selection: NSRange(location: caret, length: 0))
-        let names: [String] = mention.map { request in
-            // The conversation's own bots first, then the Hub's others, each once.
-            let names = source.mentionNames(in: chat.id)
-            let first = request.matches(people: names.preferred), rest = request.matches(people: names.others)
-            return first + rest.filter { !first.contains($0) }
-        } ?? []
-        offered = Array(names.prefix(6))
+        let selection = NSRange(location: Int(composer.selectionStart), length: Int(composer.selectionLength))
+        mention = AgentNameCompletion.request(in: text, selection: selection)
+        guard let request = mention else { return dismissMentions() }
+        let candidates = source.mentions(in: chat.id)
+        let participants = request.matches(people: candidates.filter(\.participant).map(\.name))
+        let others = request.matches(people: candidates.filter { !$0.participant }.map(\.name))
+        offered = Array((participants + others.filter { !participants.contains($0) }).prefix(6))
         mentions.children.clear()
         mentions.visibility = offered.isEmpty ? .collapsed : .visible
+        let descriptions = MentionCandidate.showDescriptions
         for name in offered {
+            guard let bot = candidates.first(where: { $0.name == name }) else { continue }
             let button = Button()
-            button.content = "@" + name
+            button.horizontalAlignment = .stretch
+            button.horizontalContentAlignment = .stretch
+            let label = Xaml.load("""
+            <TextBlock xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" TextTrimming="CharacterEllipsis"/>
+            """) as! TextBlock
+            label.text = bot.label(descriptions: descriptions)
+            button.content = label
             button.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.complete(with: name) } }
             mentions.children.append(button)
         }
@@ -401,31 +433,41 @@ import WinUI
 
     /// Writes the chosen bot's plain name where the @ and what followed it were.
     private func complete(with name: String) {
-        guard let mention, let range = Range(mention.range, in: composer.text) else { return }
+        let selection = NSRange(location: Int(composer.selectionStart), length: Int(composer.selectionLength))
+        guard let mention, AgentNameCompletion.request(in: composer.text, selection: selection) == mention,
+              let range = Range(mention.range, in: composer.text) else { return dismissMentions() }
         var text = composer.text
         let replacement = mention.replacement(name: name, in: text)
         let caret = text[..<range.lowerBound].utf16.count + replacement.utf16.count
         text.replaceSubrange(range, with: replacement)
         composer.text = text
         composer.selectionStart = Int32(caret)
-        self.mention = nil
+        dismissMentions()
+        _ = try? composer.focus(.programmatic)
+    }
+
+    private func dismissMentions() {
+        mention = nil
         offered = []
         mentions.children.clear()
         mentions.visibility = .collapsed
     }
 
     private func chooseFiles() {
+        guard let id = shown?.id else { return }
         Task { @MainActor in
             guard let picked = await pickFiles?(), !picked.isEmpty else { return }
-            attachFiles(picked)
+            attachFiles(picked, to: id)
         }
     }
 
-    private func attachFiles(_ urls: [URL]) {
-        guard let chat = shown, composer.isEnabled else { return }
+    private func attachFiles(_ urls: [URL], to id: String) {
+        guard let chat = source.chat(id), chat.unavailable == nil else { return }
         // Folders cannot be sent; only files.
         let picked = urls.filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) != true }
-        files[chat.id, default: []].append(contentsOf: picked.filter { !(files[chat.id] ?? []).contains($0) })
+        var existing = Set(files[id] ?? [])
+        files[id, default: []].append(contentsOf: picked.filter { existing.insert($0).inserted })
+        guard shown?.id == id else { return }
         showFiles()
         draftChanged()
     }
@@ -506,11 +548,13 @@ import WinUI
 
     /// Runs what the person asked for, saying under the conversation's name why it failed, if it did.
     private func perform(_ work: @escaping @MainActor () async throws -> Void) {
+        let id = shown?.id
         Task { @MainActor in
             do {
                 try await work()
             } catch {
-                showFailure(error.localizedDescription)
+                if shown?.id == id { showFailure(error.localizedDescription) }
+                else { await Dialog.tell("That didn't work", error.localizedDescription, over: root) }
             }
         }
     }
@@ -594,10 +638,10 @@ import WinUI
             item.click.addHandler { _, _ in MainActor.assumeIsolated { act(action, attachment, id) } }
             menu.items.append(item)
         }
-        add("Forward…", .forward)
+        if !DesktopSource.isLocal(id) { add("Forward…", .forward) }
         add("Save As…", .saveAs)
         add("Show in Folder", .showInFolder)
-        if attachment.isPicture {
+        if attachment.isPicture && !DesktopSource.isLocal(id) {
             menu.items.append(MenuFlyoutSeparator())
             add("Use as Background", .useAsBackground)
             if shown?.isOwnBot == true { add("Use as Icon", .useAsIcon) }
@@ -681,7 +725,7 @@ import WinUI
           <InfoBar x:Name="Pause" IsOpen="False" IsClosable="False" Severity="Warning">
             <StackPanel x:Name="PauseActions" Orientation="Horizontal" Spacing="8" Margin="0,0,0,12" Visibility="Collapsed"/>
           </InfoBar>
-          <StackPanel x:Name="Mentions" Orientation="Horizontal" Spacing="6" Visibility="Collapsed"/>
+          <StackPanel x:Name="Mentions" Spacing="2" Visibility="Collapsed"/>
           <StackPanel x:Name="PendingFiles" Orientation="Horizontal" Spacing="6" Visibility="Collapsed"/>
         </StackPanel>
         <Button x:Name="Attach" Grid.Row="1" VerticalAlignment="Bottom" ToolTipService.ToolTip="Attach Files…"
@@ -695,7 +739,7 @@ import WinUI
           <FontIcon Glyph="&#xE945;" FontSize="16"/>
         </Button>
         <Button x:Name="Send" Grid.Row="1" Grid.Column="3" Style="{StaticResource AccentButtonStyle}" VerticalAlignment="Bottom"
-                IsEnabled="False" ToolTipService.ToolTip="Send" AutomationProperties.Name="Send">
+                IsEnabled="False" ToolTipService.ToolTip="Send (Enter)" AutomationProperties.Name="Send">
           <FontIcon Glyph="&#xE724;" FontSize="16"/>
         </Button>
       </Grid>

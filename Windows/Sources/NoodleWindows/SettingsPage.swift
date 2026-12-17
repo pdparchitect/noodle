@@ -1,5 +1,6 @@
 import Foundation
 import HubClient
+import HubCore
 import HubLink
 import NoodleCore
 import WindowsFoundation
@@ -12,8 +13,30 @@ import WinUI
         case general = "General"
         case conversation = "Conversation"
         case harness = "Harness"
+        case bots = "Bots"
+        case groups = "Groups"
+        case tools = "Tools"
         case keybindings = "Keybindings"
+        case permissions = "Permissions"
+        case companions = "Companions"
         case hub = "Hub"
+        case update = "Update"
+
+        var detail: (icon: String, summary: String) {
+            switch self {
+            case .general: ("E713", "Conversation order and group notifications")
+            case .conversation: ("E8BD", "Message delivery, sessions, sounds and @ names")
+            case .harness: ("E756", "Claude Code, Codex and harnesses on your Hubs")
+            case .bots: ("E99A", "Open a bot or change its archive status")
+            case .groups: ("E902", "Open a group or change its archive status")
+            case .tools: ("E90F", "Add tools and manage connections")
+            case .keybindings: ("E765", "Keyboard shortcuts")
+            case .permissions: ("E72E", "Windows notification permissions")
+            case .companions: ("E74C", "Availability of companion apps")
+            case .hub: ("E968", "Join and manage Noodle Hubs")
+            case .update: ("E895", "Get the latest version of Noodle")
+            }
+        }
     }
 
     private let content: StackPanel
@@ -21,8 +44,12 @@ import WinUI
     private let hubs: HubSource
     private let over: UIElement
     private let pickPicture: () async -> URL?
-    /// After this PC left its last Hub, to join another.
-    var leftEveryHub: (() -> Void)?
+    private let source: ChatSource
+    private let runtime: LocalRuntime
+    private let work: WorkViews
+    private var cards: HarnessCards?
+    var opened: ((String) -> Void)?
+    var orderChanged: (() -> Void)?
 
     /// Whether a new reply plays the Windows sound for an instant message.
     static var playsReplySound: Bool {
@@ -33,28 +60,46 @@ import WinUI
         }
     }
 
-    init(hubs: HubSource, over: UIElement, pickPicture: @escaping () async -> URL?) {
+    init(hubs: HubSource, source: ChatSource, runtime: LocalRuntime, work: WorkViews, over: UIElement, pickPicture: @escaping () async -> URL?) {
+        self.source = source
         self.hubs = hubs
+        self.runtime = runtime
+        self.work = work
         self.over = over
         self.pickPicture = pickPicture
-        root = Xaml.load("""
-        <ScrollViewer xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-                      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-          <StackPanel x:Name="Content" Padding="24,16,24,24" Spacing="8" MaxWidth="720" HorizontalAlignment="Left"/>
-        </ScrollViewer>
-        """) as! ScrollViewer
+        root = Xaml.page()
         content = Xaml.find(root, "Content")
     }
 
-    func show() {
+    func overview() { navigate(to: nil) }
+
+    private func show() {
+        cards = nil
         content.children.clear()
         guard let page else {
             heading("Settings", style: "TitleTextBlockStyle")
             for destination in Page.allCases {
                 let row = button(destination.rawValue) { [weak self] in self?.navigate(to: destination) }
+                let detail = destination.detail
+                row.content = Xaml.load("""
+                <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" ColumnSpacing="16" Padding="6,4">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                  </Grid.ColumnDefinitions>
+                  <FontIcon Glyph="&#x\(detail.icon);" FontSize="18"/>
+                  <StackPanel Grid.Column="1">
+                    <TextBlock Text="\(destination.rawValue)"/>
+                    <TextBlock Text="\(detail.summary)" TextWrapping="Wrap" Style="{StaticResource CaptionTextBlockStyle}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                  </StackPanel>
+                  <FontIcon Grid.Column="2" Glyph="&#xE76C;" FontSize="12"/>
+                </Grid>
+                """) as! Grid
+                try? AutomationProperties.setName(row, destination.rawValue)
                 row.horizontalAlignment = .stretch
-                row.horizontalContentAlignment = .left
-                row.minHeight = 48
+                row.horizontalContentAlignment = .stretch
                 content.children.append(row)
             }
             return
@@ -66,7 +111,24 @@ import WinUI
         case .general: general()
         case .conversation: chat()
         case .harness: harnessSettings()
+        case .bots, .groups: conversations(groups: page == .groups)
+        case .tools:
+            buttons([button("This PC") { [self] in await work.showTools(on: runtime, problem: runtime.toolCredentialProblem) }])
+            for chats in hubs.hubs.chats {
+                buttons([button(chats.hubName) { [work] in await work.showTools(on: chats) }])
+            }
         case .keybindings: shortcuts()
+        case .permissions:
+            heading("Notifications")
+            line("Choose how Windows shows alerts for new replies.")
+            buttons([button("Open notification settings") { Browser.openNotificationSettings() }])
+        case .companions:
+            line("Noodle Applet, Noodle Computer and Noodle Browser are currently available on Mac only.")
+        case .update:
+            line("To update Noodle for Windows, download the latest ZIP and replace the app folder. Your conversations stay on this PC.")
+            buttons([button("Latest release") {
+                Browser.open(URL(string: "https://github.com/pdparchitect/noodle/releases/latest")!)
+            }])
         case .hub: hubSections()
         }
     }
@@ -120,40 +182,184 @@ import WinUI
 
     // MARK: Sections
 
-    private func chat() {
-        let sound = ToggleSwitch()
-        sound.header = "Play a sound for new replies"
-        sound.isOn = Self.playsReplySound
-        // The switch from the event: a weak reference to its Swift wrapper is gone once this returns.
-        sound.toggled.addHandler { sender, _ in
-            if let sound = sender as? ToggleSwitch { Self.playsReplySound = sound.isOn }
+    private func toggle(_ label: String, value: Bool, save: @escaping @MainActor (Bool) -> Void) {
+        let control = ToggleSwitch()
+        control.header = label
+        control.isOn = value
+        control.toggled.addHandler { sender, _ in
+            MainActor.assumeIsolated {
+                if let control = sender as? ToggleSwitch { save(control.isOn) }
+            }
         }
-        content.children.append(sound)
+        content.children.append(control)
     }
 
-    /// How groups that keep the default notify, on every Hub that knows Mentions Only.
-    private func general() {
-        let joined = hubs.hubs.chats.filter(\.notifiesMentions)
-        guard !joined.isEmpty else {
-            line("Group notification defaults are unavailable on your connected Hubs.", secondary: true)
-            return
-        }
-        let box = ComboBox()
-        box.header = "Groups notify"
-        box.items.append("For All Messages")
-        box.items.append("For Mentions Only")
-        box.selectedIndex = joined.first?.pairing.status?.groupNotifications == .mentions ? 1 : 0
+    private func picker<Value: Equatable>(_ label: String, choices: [Value], current: Value,
+                                          name: (Value) -> String, box: ComboBox = ComboBox(),
+                                          save: @escaping @MainActor (Value) -> Void) {
+        box.header = label
+        box.minWidth = 200
+        try? AutomationProperties.setName(box, label)
+        for choice in choices { box.items.append(name(choice)) }
+        box.selectedIndex = Int32(choices.firstIndex(of: current) ?? -1)
         box.selectionChanged.addHandler { sender, _ in
             MainActor.assumeIsolated {
-                guard let box = sender as? ComboBox else { return }
-                let level: LinkNotifications = box.selectedIndex == 1 ? .mentions : .all
-                Task { @MainActor in await self.perform { for chats in joined { try await chats.setGroupNotifications(level) } } }
+                guard let box = sender as? ComboBox, choices.indices.contains(Int(box.selectedIndex)) else { return }
+                save(choices[Int(box.selectedIndex)])
             }
         }
         content.children.append(box)
     }
 
+    private func chat() {
+        let defaults = UserDefaults.standard
+        heading("Bots on this PC")
+        picker("Message delivery", choices: MessageDeliveryMode.allCases, current: MessageDeliveryMode.load(from: defaults),
+               name: { $0.displayName }) { mode in
+            defaults.set(mode.rawValue, forKey: MessageDeliveryMode.defaultsKey)
+            defaults.synchronize()
+        }
+        line("Automatic queues messages while a bot is busy on Windows. Choose Send immediately to deliver messages during its turn.",
+             secondary: true)
+
+        let policy = AgentSessionRollover.load(from: defaults)
+        let ages = Set(AgentSessionRollover.ageOptions + [policy.age]).sorted()
+        let delays = Set(AgentSessionRollover.idleOptions + [policy.idle]).sorted()
+        let idle = ComboBox()
+        picker("New session", choices: ages, current: policy.age, name: AgentSessionRollover.ageName) { value in
+            defaults.set(value, forKey: AgentSessionRollover.ageDefaultsKey)
+            defaults.synchronize()
+            idle.isEnabled = value > 0
+        }
+        picker("When idle for", choices: delays, current: policy.idle, name: AgentSessionRollover.idleName, box: idle) { value in
+            defaults.set(value, forKey: AgentSessionRollover.idleDefaultsKey)
+            defaults.synchronize()
+        }
+        idle.isEnabled = policy.isEnabled
+        line("An idle bot starts a fresh session once its current session reaches this age. Its workspace, memory and messages stay.",
+             secondary: true)
+        heading("All conversations")
+        toggle("Play a sound for new replies", value: Self.playsReplySound) { Self.playsReplySound = $0 }
+        toggle("Show descriptions in the @ name menu", value: MentionCandidate.showDescriptions) {
+            MentionCandidate.showDescriptions = $0
+        }
+        line("Only public descriptions appear beside bot names.", secondary: true)
+    }
+
+    private func general() {
+        picker("Conversation order", choices: ConversationOrder.allCases, current: DesktopSource.order, name: { $0.name }) {
+            [weak self] order in
+            UserDefaults.standard.set(order.rawValue, forKey: ConversationOrder.key)
+            UserDefaults.standard.synchronize()
+            self?.orderChanged?()
+        }
+        heading("Group notifications")
+        picker("In groups, notify me for", choices: [.all, .mentions], current: runtime.everyGroupNotifications,
+               name: { $0 == .mentions ? "Only when my name is mentioned" : "All messages" }) { [weak self] value in
+            guard let self else { return }
+            Task { @MainActor in
+                await self.perform {
+                    try self.runtime.hub.setGroupNotifications(value, for: self.runtime.owner)
+                    var failures: [String] = []
+                    for chats in self.hubs.hubs.chats where chats.notifiesMentions && chats.everyGroupNotifications != value {
+                        do { try await chats.setGroupNotifications(value) }
+                        catch { failures.append("\(chats.hubName): \(error.localizedDescription)") }
+                    }
+                    if !failures.isEmpty { throw LinkError(failures.joined(separator: "\n")) }
+                }
+            }
+        }
+        line("Changing this also updates joined Hubs that support mentions. Direct messages always notify you.", secondary: true)
+        groupOverrides()
+    }
+
+    /// Keep the owner beside each group. Two Hubs can have groups with the same name or ID.
+    private func groupOverrides() {
+        heading("Groups with their own notifications")
+        var overrides: [(owner: any ProfileActions, group: LinkGroup, place: String, level: LinkNotifications)] = []
+        func collect(_ owner: any ProfileActions, place: String) {
+            guard owner.mutesGroups else { return }
+            for group in owner.groups where group.archivedAt == nil {
+                if let level = group.notifications, level != .default {
+                    overrides.append((owner, group, place, level))
+                }
+            }
+        }
+        collect(runtime, place: "This PC")
+        for chats in hubs.hubs.chats { collect(chats, place: chats.hubName) }
+        guard !overrides.isEmpty else {
+            line("Every group uses the default.", secondary: true)
+            return
+        }
+        let sorted = overrides.sorted { $0.group.draft.name.localizedStandardCompare($1.group.draft.name) == .orderedAscending }
+        for item in sorted {
+            let choices: [LinkNotifications] = item.owner.notifiesMentions ? [.default, .all, .mentions, .muted] : [.default, .muted]
+            picker("\(item.group.draft.name) · \(item.place)", choices: choices, current: item.level, name: { level in
+                switch level {
+                case .default: item.owner.everyGroupNotifications == .mentions ? "Default (Mentions Only)" : "Default (All Messages)"
+                case .all: "All Messages"
+                case .mentions: "Mentions Only"
+                default: "Muted"
+                }
+            }) { [weak self] level in
+                Task { @MainActor in
+                    await self?.perform { try await item.owner.setNotifications(level, of: item.group) }
+                }
+            }
+        }
+        buttons([button("Reset All to Default") { [weak self] in
+            guard let self, await Dialog.ask("Reset all groups to default?",
+                "The groups listed here will use the default on this PC and their respective Hubs.",
+                confirm: "Reset", over: self.over) == .primary else { return }
+            await self.perform {
+                var failures: [String] = []
+                for item in sorted {
+                    do { try await item.owner.setNotifications(.default, of: item.group) }
+                    catch { failures.append("\(item.group.draft.name) (\(item.place)): \(error.localizedDescription)") }
+                }
+                if !failures.isEmpty { throw LinkError(failures.joined(separator: "\n")) }
+            }
+        }])
+    }
+
+    private func conversations(groups: Bool) {
+        let rows = source.sections.filter { ["Bots", "Groups", "Pinned", "Unread"].contains($0.title) }
+        let all = rows.flatMap(\.rows) + source.archived
+        let matching = all.filter { row in
+            if case .group = row.picture { return groups }
+            return !groups
+        }
+        if matching.isEmpty { line(groups ? "No groups yet." : "No bots yet.", secondary: true) }
+        for row in matching {
+            let location = DesktopSource.isLocal(row.id) ? "This PC" : (hubs.row(row.id)?.chats.hubName ?? "Hub")
+            let name = button(row.title + "  /  " + location) { [weak self] in self?.opened?(row.id) }
+            name.horizontalAlignment = .stretch
+            name.horizontalContentAlignment = .left
+            content.children.append(name)
+            guard row.isOwned else { continue }
+            let archived = ToggleSwitch()
+            archived.header = "Archived"
+            archived.isOn = row.isArchived
+            archived.toggled.addHandler { [weak self] sender, _ in
+                MainActor.assumeIsolated {
+                    guard let self, let toggle = sender as? ToggleSwitch else { return }
+                    let value = toggle.isOn
+                    Task { @MainActor in
+                        await self.perform {
+                            try await self.source.setArchived(value, row.id)
+                        }
+                    }
+                }
+            }
+            content.children.append(archived)
+        }
+    }
+
     private func shortcuts() {
+        line("Send: Enter")
+        line("New line: Shift+Enter")
+        line("Send immediately: Ctrl+Enter")
+        line("Complete an @ name: Tab or Enter")
         for shortcut in Shortcuts.offered {
             line("\(shortcut.title): \(Shortcuts.text(shortcut) ?? "None")")
         }
@@ -161,12 +367,19 @@ import WinUI
     }
 
     private func harnessSettings() {
+        heading("This PC")
+        let cards = HarnessCards(runtime: runtime)
+        self.cards = cards
+        content.children.append(cards.root)
+        Task { @MainActor [runtime] in await runtime.checkHarnesses() }
         for chats in hubs.hubs.chats { harnesses(chats) }
     }
 
     // MARK: Hubs
 
     private func hubSections() {
+        heading("This PC")
+        line("Bots here run while Noodle is open. Hosting other devices from this app is currently available on Mac only.", secondary: true)
         for chats in hubs.hubs.chats {
             heading(chats.hubName)
             let status = chats.pairing.status
@@ -183,7 +396,7 @@ import WinUI
             buttons(actions)
             if status?.isAdmin == true { people(chats) }
         }
-        heading("Join Another Hub")
+        heading(hubs.hasHubs ? "Join Another Hub" : "Noodle Hubs")
         buttons([button("Join Hub…") { [self] in await join() }])
     }
 
@@ -226,7 +439,7 @@ import WinUI
         guard await Dialog.ask("Leave \(chats.hubName)?", "This PC stops showing its bots and forgets its key; the Hub forgets this PC.",
                                confirm: "Leave", over: over) == .primary else { return }
         hubs.hubs.leave(chats)
-        if hubs.hubs.chats.isEmpty { leftEveryHub?() } else { show() }
+        show()
     }
 
     private func join() async {

@@ -24,6 +24,7 @@ let package = Package(
         .package(path: "../Shared/Wallpaper"),
     ],
     targets: [
+        .testTarget(name: "NoodleWindowsTests", dependencies: ["NoodleWindowsApp"]),
         .executableTarget(name: "NoodleWindowsMessenger", dependencies: [.product(name: "NoodleCore", package: "Noodle")]),
         .target(name: "CWinRT", path: "\(bindings)/CWinRT"),
         .target(name: "WindowsFoundation", dependencies: ["CWinRT"], path: "\(bindings)/WindowsFoundation",
@@ -33,8 +34,8 @@ let package = Package(
                 swiftSettings: generated),
         .target(name: "WinUI", dependencies: ["CWinRT", "WindowsFoundation", "UWP", "WinAppSDK"], path: "\(bindings)/WinUI",
                 swiftSettings: generated),
-        .executableTarget(
-            name: "NoodleWindows",
+        .target(
+            name: "NoodleWindowsApp",
             dependencies: [
                 "WinUI", "WinAppSDK", "UWP", "WindowsFoundation",
                 .product(name: "NoodleCore", package: "Noodle"),
@@ -47,14 +48,20 @@ let package = Package(
                 .product(name: "ProductIdentity", package: "Product"),
                 .product(name: "NoodleWallpaperCore", package: "Wallpaper"),
             ],
+            path: "Sources/NoodleWindows",
             swiftSettings: [.swiftLanguageMode(.v5)],
+            linkerSettings: [.linkedLibrary("ws2_32"), .linkedLibrary("winmm"), .linkedLibrary("crypt32")]
+        ),
+        // Keep the GUI entry point out of the test DLL.
+        .executableTarget(
+            name: "NoodleWindows",
+            dependencies: ["NoodleWindowsApp"],
+            path: "Sources/Launcher",
             // A window app, without a console, in release builds; debug builds keep the console for print. Its icon and
             // version, from generate-resources.ps1, once built.
             linkerSettings: [.unsafeFlags(["-Xlinker", "/SUBSYSTEM:WINDOWS", "-Xlinker", "/ENTRY:mainCRTStartup"],
                                           .when(configuration: .release))]
                 + (FileManager.default.fileExists(atPath: resources) ? [.unsafeFlags(["-Xlinker", resources])] : [])
-                // Windows sockets, for the loopback a tool connection's sign-in comes back to, and its sounds.
-                + [.linkedLibrary("ws2_32"), .linkedLibrary("winmm"), .linkedLibrary("crypt32")]
         ),
     ]
 )

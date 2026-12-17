@@ -53,16 +53,14 @@ import WinUI
 
     // MARK: Making
 
-    func newBot() {
-        guard let chats = hubs?.chatsForNew else { return }
+    func newBot(on chats: HubChats) {
         Task { @MainActor in
             guard let bot = await BotEditor.run(nil, on: chats, over: root, pickPicture: pickPicture) else { return }
             opened?(HubSource.id(HubList.Row(chats: chats, thread: .bot(bot)).id))
         }
     }
 
-    func newGroup() {
-        guard let chats = hubs?.chatsForNew else { return }
+    func newGroup(on chats: HubChats) {
         Task { @MainActor in
             guard let group = await GroupEditor.run(nil, on: chats, over: root) else { return }
             opened?(HubSource.id(HubList.Row(chats: chats, thread: .group(group)).id))

@@ -6,8 +6,19 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Added
+
+- Windows Settings now offers message delivery, automatic session renewal and group notification overrides. The @ menu can show public bot descriptions.
+- In the Windows composer, Enter sends, Shift+Enter inserts a line break and Ctrl+Enter sends immediately. Tab or Enter accepts an @ suggestion.
+
+### Changed
+
+- On Windows, bots and groups on this PC and joined Hubs share one sidebar. Join a Hub in **Settings → Hub**, manage connections in **Settings → Tools** and import or export from **File**.
+
 ### Fixed
 
+- On Windows, leaving a Hub removes its message search results. An empty sidebar now shows when a joined Hub is connecting or unreachable.
+- On Windows, cancelling a harness installation also stops the programs the installer started.
 - On Mac, Noodle recognises newer Claude Code installations again and can check their version and profile sign-in status.
 - On Mac, bots retrying at the same time no longer skip an available profile when another bot or Settings checks the same login.
 - On Mac, bots are told when a computer assigned to them finishes installing, or could not, as the computer tool says they will. Until now only bots on a Hub heard it.
