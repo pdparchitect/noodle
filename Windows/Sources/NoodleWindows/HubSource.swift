@@ -45,6 +45,11 @@ import ProductIdentity
         track()
     }
 
+    func stop() {
+        running?.cancel()
+        running = nil
+    }
+
     /// Joins the Hub an invitation names, over loopback when it runs on this PC, which works whatever network the PC
     /// is on. Why it failed, if it did.
     func join(_ invitation: String) async -> String? {
@@ -105,9 +110,6 @@ import ProductIdentity
         return nil
     }
 
-    /// The Hub new bots and groups go to: the one on screen's, else the first joined.
-    var chatsForNew: HubChats? { shown.flatMap(row)?.chats ?? hubs.chats.first }
-
     /// The bots and groups whose name, description or members say what was typed, bots first.
     func sections(matching text: String) -> [ChatSection] {
         guard let search = ConversationSearch(text) else { return sections }
@@ -117,11 +119,7 @@ import ProductIdentity
             .map { ChatSection(title: $0.0, rows: $0.1.map(chatRow)) }
     }
 
-    /// A message search finds: where, and what it says around the words.
-    struct MessageResult {
-        let chat: String
-        let row: ChatRow
-    }
+    var listedChatIDs: Set<String> { Set(hubs.rows.map { Self.id($0.id) }) }
 
     /// The messages on every Hub that say what was typed, newest first, each as a row under its bot's or group's
     /// picture. The Hubs search, so they find what this PC has not fetched.
@@ -130,7 +128,7 @@ import ProductIdentity
         return await hubs.messages(matching: search).map { found in
             let chat = Self.id(found.row.id)
             return MessageResult(chat: chat, row: ChatRow(
-                id: "match/\(found.match.messageID)", title: found.match.snippet, lastActivity: found.match.createdAt,
+                id: "match/\(chat)/\(found.match.messageID)", title: found.match.snippet, lastActivity: found.match.createdAt,
                 picture: picture(of: found.row.thread), isUnread: false, isWorking: false, isPinned: false, isArchived: false,
                 isOwned: true, tip: found.row.thread.name))
         }
@@ -193,7 +191,7 @@ import ProductIdentity
     }
 
     private func chatRow(_ row: HubList.Row) -> ChatRow {
-        let tip = [row.thread.about, row.thread.bot?.activity].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
+        let tip = [row.chats.hubName, row.thread.about, row.thread.bot?.activity].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
         return ChatRow(id: Self.id(row.id), title: row.thread.name, lastActivity: row.chats.recency(of: row.thread),
                        picture: picture(of: row.thread), isUnread: row.chats.countsAsUnread(row.thread),
                        isWorking: row.thread.bot?.isWorking == true, isPinned: row.thread.pinnedAt != nil,
@@ -304,6 +302,8 @@ import ProductIdentity
     // MARK: Acting
 
     func show(_ id: String?) {
+        guard id != shown else { return }
+        if let previous = shown.flatMap(row) { previous.chats.shownConversation = nil }
         shown = id
         if let row = id.flatMap(row) { row.chats.shownConversation = row.thread.conversationID }
         markShownRead()
@@ -410,14 +410,22 @@ import ProductIdentity
         try await row.chats.setBackground(preset: preset, for: row.thread)
     }
 
-    func mentionNames(in id: String) -> (preferred: [String], others: [String]) {
-        guard let row = row(id) else { return ([], []) }
-        let own: [LinkBot] = switch row.thread {
-        case .bot(let bot): [bot]
-        case .group(let group): row.chats.members(of: group)
+    func mentions(in id: String) -> [MentionCandidate] {
+        let selected = row(id)
+        var preferred = Set<UUID>()
+        if let selected {
+            switch selected.thread {
+            case .bot(let bot): preferred.insert(bot.id)
+            case .group(let group): preferred = Set(group.draft.botIDs)
+            }
         }
-        let others = row.chats.bots.filter { bot in bot.archivedAt == nil && !own.contains { $0.id == bot.id } }
-        return (own.map(\.draft.name), others.map(\.draft.name))
+        let ordered = (selected.map { [$0.chats] } ?? []) + hubs.chats.filter { $0 !== selected?.chats }
+        return ordered.flatMap { chats in
+            chats.bots.filter { $0.archivedAt == nil }.map { bot in
+                MentionCandidate(name: bot.draft.name, summary: bot.draft.publicDescription,
+                                 participant: chats === selected?.chats && preferred.contains(bot.id))
+            }
+        }
     }
 
     /// Each Hub reports the replies arriving live; those that should notify go on to `onReply`.

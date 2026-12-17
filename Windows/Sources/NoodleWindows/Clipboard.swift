@@ -35,16 +35,3 @@ enum Clipboard {
         }
     }
 }
-
-/// The keyboard's state, as Windows reports it while a key is handled.
-enum Keyboard {
-    static var isControlDown: Bool { GetKeyState(Int32(VK_CONTROL)) < 0 }
-
-    /// Whether the window the person is using is one of this app's, so what it shows is in front of them.
-    static var isAppInFront: Bool {
-        guard let window = GetForegroundWindow(), IsIconic(window) == false else { return false }
-        var process: DWORD = 0
-        GetWindowThreadProcessId(window, &process)
-        return process == GetCurrentProcessId()
-    }
-}

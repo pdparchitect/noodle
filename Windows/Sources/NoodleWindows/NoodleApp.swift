@@ -11,7 +11,6 @@ import WinAppSDK
 /// XAML compiler has to do itself: without it WinUI's styles fail to load, as do the names in our markup.
 public final class NoodleApp: Application, IXamlMetadataProvider {
     private var window: MainWindow?
-    private var hubsWindow: MainWindow?
     private lazy var controlsMetadata = XamlControlsXamlMetaDataProvider()
     private var metadataProvider: AnyObject?
     /// The app running in this process, for a later launch to hand over to.
@@ -19,7 +18,7 @@ public final class NoodleApp: Application, IXamlMetadataProvider {
 
     /// Starts XAML on this thread the way The Browser Company's SwiftApplication does, rather than through
     /// Application.Start, and then runs a message loop that also serves Foundation's RunLoop and the main queue.
-    static func main() {
+    package static func main() {
         // Held until the process ends, so this process alone writes the local workspace and runs its bots.
         let owner = MainActor.assumeIsolated { StoreSource.folder } == nil ? ownLocalWorkspace() : nil
         do {
@@ -79,10 +78,9 @@ public final class NoodleApp: Application, IXamlMetadataProvider {
             }
             let runtime = try LocalRuntime(root: root, messenger: messenger)
             try runtime.start()
-            let local = MainWindow(source: StoreSource(folder: root, runtime: runtime)) { [weak self] in
-                self?.showHubs()
-            }
-            // Closing it stops this PC's bots; Joined Hubs can stay open, and a launch opens it again.
+            let hubs = HubSource()
+            hubs.start()
+            let local = MainWindow(source: StoreSource(folder: root, runtime: runtime), hubs: hubs)
             local.onClosed = { [weak self] in self?.window = nil }
             window = local
             local.activate()
@@ -90,8 +88,7 @@ public final class NoodleApp: Application, IXamlMetadataProvider {
             Self.log.error("Local runtime failed: \(error.localizedDescription, privacy: .public)")
             let message = "Noodle could not open its local workspace. \(error.localizedDescription)"
             _ = MessageBoxW(nil, message.wide, "Noodle".wide, UINT(MB_OK | MB_ICONERROR))
-            // Joined Hubs, if open, keep running without it.
-            if hubsWindow == nil { Foundation.exit(1) }
+            Foundation.exit(1)
         }
     }
 
@@ -123,17 +120,6 @@ public final class NoodleApp: Application, IXamlMetadataProvider {
         var hash: UInt64 = 0xcbf2_9ce4_8422_2325
         for byte in text.utf8 { hash = (hash ^ UInt64(byte)) &* 0x100_0000_01b3 }
         return String(hash, radix: 16)
-    }
-
-    @MainActor private func showHubs() {
-        if hubsWindow == nil {
-            let hubs = HubSource()
-            hubs.start()
-            let remote = MainWindow(source: hubs)
-            remote.onClosed = { [weak self] in self?.hubsWindow = nil }
-            hubsWindow = remote
-        }
-        hubsWindow?.activate()
     }
 
     /// XAML should ask the application for this metadata through IXamlMetadataProvider, but on Windows App SDK 1.8

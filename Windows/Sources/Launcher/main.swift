@@ -1,0 +1,3 @@
+import NoodleWindowsApp
+
+NoodleApp.main()

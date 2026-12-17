@@ -29,7 +29,11 @@ import WinUI
     }
 
     func refresh(_ chat: ShownChat?) {
-        guard let chat else { return }
+        guard let chat else {
+            window.title = "Noodle"
+            pane.showProblem("Conversation unavailable", detail: "Check the conversation list for changes.")
+            return
+        }
         window.title = chat.title
         pane.show(chat)
         if isInFront { source.markRead(id) }
@@ -38,7 +42,7 @@ import WinUI
     func activate() { try? window.activate() }
 
     /// Whether this window is the one the person is using.
-    private var isInFront: Bool {
+    var isInFront: Bool {
         guard let handle = MainWindow.handle(of: window) else { return false }
         return GetForegroundWindow() == handle
     }

@@ -17,10 +17,7 @@ import WinUI
 
     init(hubs: HubSource) {
         self.hubs = hubs
-        root = Xaml.load("""
-        <ScrollViewer xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-                      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-          <StackPanel Padding="24,16,24,24" Spacing="12" MaxWidth="720" HorizontalAlignment="Left">
+        root = Xaml.page("""
             <TextBlock Text="Usage" Style="{StaticResource TitleTextBlockStyle}"/>
             <StackPanel Orientation="Horizontal" Spacing="8">
               <ComboBox x:Name="Hub" MinWidth="160"/>
@@ -30,9 +27,7 @@ import WinUI
             <TextBlock x:Name="Summary" TextWrapping="Wrap" Style="{StaticResource BodyStrongTextBlockStyle}"/>
             <StackPanel x:Name="Rows" Spacing="4"/>
             <StackPanel x:Name="Limits" Spacing="4"/>
-          </StackPanel>
-        </ScrollViewer>
-        """) as! ScrollViewer
+        """, spacing: 12)
         hub = Xaml.find(root, "Hub")
         period = Xaml.find(root, "Period")
         grouping = Xaml.find(root, "Grouping")
