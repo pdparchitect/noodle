@@ -130,7 +130,7 @@ import ProductIdentity
             return MessageResult(chat: chat, row: ChatRow(
                 id: "match/\(chat)/\(found.match.messageID)", title: found.match.snippet, lastActivity: found.match.createdAt,
                 picture: picture(of: found.row.thread), isUnread: false, isWorking: false, isPinned: false, isArchived: false,
-                isOwned: true, tip: found.row.thread.name))
+                isOwned: true, tip: found.row.thread.name), messageID: found.match.messageID)
         }
     }
 
@@ -240,7 +240,8 @@ import ProductIdentity
                          unavailable: chats.composerUnavailableReason(for: thread), messages: messages,
                          hasEarlier: chats.hasEarlier(thread), isWorking: working, canStop: thread.bot.map(chats.canStop) ?? false,
                          unreachable: unreachable(chats), background: thread.background?.preset,
-                         isOwnBot: thread.bot.map { $0.owner == nil } ?? false)
+                         isOwnBot: thread.bot.map { $0.owner == nil } ?? false,
+                         loadingHistory: !chats.isLoaded && chats.error == nil)
     }
 
     /// While a Hub that answered before does not, what HubTroubleshooting suggests, in words for a PC.

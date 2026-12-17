@@ -71,6 +71,8 @@ import WinUI
     private let sendNow: Button
     private let send: Button
     private var shown: ShownChat?
+    private var revealing: Task<Void, Never>?
+    private var highlighted: UUID?
     /// What the list shows, row for row.
     private var rows: [Row] = []
     private var drafts: [String: ConversationDrafts.Draft] = [:]
@@ -223,6 +225,7 @@ import WinUI
         let before = shown
         let isNew = before?.id != chat.id
         if isNew {
+            cancelReveal()
             problem = nil
             dismissMentions()
         }
@@ -285,6 +288,7 @@ import WinUI
     }
 
     func showProblem(_ problem: String, detail: String) {
+        cancelReveal()
         shown = nil
         dismissMentions()
         rows = []
@@ -343,10 +347,72 @@ import WinUI
 
     private func element(for row: Row, in id: String) -> UIElement {
         switch row {
-        case .earlier: earlierMessages(in: id)
-        case .caption(_, let text): notice(text)
-        case .message(let message): message.isNotice ? notice(message.body) : self.row(for: message, in: id)
+        case .earlier: return earlierMessages(in: id)
+        case .caption(_, let text): return notice(text)
+        case .message(let message):
+            let item = message.isNotice ? notice(message.body) : self.row(for: message, in: id)
+            guard message.id == highlighted else { return item }
+            let wrapper = Xaml.load("""
+            <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
+              <Grid Background="{ThemeResource AccentFillColorDefaultBrush}" Opacity="0.16" CornerRadius="6"/>
+              <Grid Background="{ThemeResource AccentFillColorDefaultBrush}" Width="3" HorizontalAlignment="Left" CornerRadius="2"/>
+            </Grid>
+            """) as! Grid
+            wrapper.children.append(item)
+            return wrapper
         }
+    }
+
+    /// Scroll even if this conversation was already selected. Cancel a pending jump when the
+    /// person picks another result or leaves the conversation.
+    func revealMessage(_ messageID: UUID, in chatID: String) {
+        cancelReveal()
+        guard shown?.id == chatID else { return }
+        revealing = Task { @MainActor [weak self, source] in
+            do {
+                let chat = try await source.transcript(revealing: messageID, in: chatID)
+                guard !Task.isCancelled, self?.shown?.id == chatID else { return }
+                guard source.listedChatIDs.contains(chatID) else { return }
+                guard let chat else {
+                    self?.showFailure("Couldn’t load this message.")
+                    return
+                }
+                self?.problem = nil
+                self?.show(chat)
+                self?.highlighted = messageID
+                self?.redrawMessage(messageID, scroll: true)
+                try await Task.sleep(for: .seconds(2))
+                guard !Task.isCancelled else { return }
+                self?.clearHighlight()
+            } catch {
+                guard !Task.isCancelled, self?.shown?.id == chatID else { return }
+                self?.showFailure(error.localizedDescription)
+            }
+        }
+    }
+
+    func cancelReveal() {
+        revealing?.cancel()
+        revealing = nil
+        clearHighlight()
+    }
+
+    private func clearHighlight() {
+        guard let highlighted else { return }
+        self.highlighted = nil
+        redrawMessage(highlighted, scroll: false)
+    }
+
+    private func redrawMessage(_ messageID: UUID, scroll: Bool) {
+        guard let chat = shown, let list = messages.items,
+              let index = rows.firstIndex(where: { $0.key == "message-\(messageID)" }) else { return }
+        let item = element(for: rows[index], in: chat.id)
+        list.setAt(UInt32(index), item)
+        guard scroll else { return }
+        try? messages.updateLayout()
+        try? messages.scrollIntoView(item)
+        try? messages.updateLayout()
+        if chat.messages.last?.id == messageID { scrollToEnd() }
     }
 
     /// The ListView's own scroller, from its template.

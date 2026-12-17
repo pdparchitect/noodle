@@ -55,6 +55,7 @@ import HubLink
 struct MessageResult {
     let chat: String
     let row: ChatRow
+    let messageID: UUID
 }
 
 extension ChatSource {
@@ -63,6 +64,27 @@ extension ChatSource {
         guard !matches.isEmpty else { return }
         let listed = listedChatIDs
         matches.removeAll { !listed.contains($0.chat) }
+    }
+
+    /// A Hub can return a match before its first transcript page arrives. Wait only for that
+    /// initial sync, then walk back until we have the message or the oldest ID stops advancing.
+    func transcript(revealing messageID: UUID, in id: String) async throws -> ShownChat? {
+        var visited = Set<UUID>()
+        let deadline = ContinuousClock.now + .seconds(15)
+        while true {
+            try Task.checkCancellation()
+            guard listedChatIDs.contains(id), let current = chat(id) else { return nil }
+            if current.messages.contains(where: { $0.id == messageID }) { return current }
+            if current.loadingHistory {
+                guard ContinuousClock.now < deadline else { return nil }
+                try await Task.sleep(for: .milliseconds(100))
+                continue
+            }
+            guard current.hasEarlier, let first = current.messages.first,
+                  visited.insert(first.id).inserted else { return nil }
+            try await loadEarlier(id)
+            await Task.yield()
+        }
     }
 
     /// A selection event can outlive the row, even after the results have been pruned.
@@ -178,6 +200,7 @@ struct ShownChat: Equatable {
     var isOwnBot: Bool = false
     /// Why its bot, or bots of the group, don't answer for now, while one does not.
     var pause: Pause? = nil
+    var loadingHistory = false
 
     struct Unreachable: Equatable {
         let title: String
