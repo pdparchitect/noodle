@@ -19,6 +19,7 @@ import WinSDK
 
     let repository: WorkspaceRepository
     let hub: HubBots
+    let desktopHub: DesktopHub
     /// This PC's tool connections, which its bots are given.
     private let toolConnections: HubConnections
     /// Why tool sign-ins cannot be kept on this PC, when the key for them cannot be unlocked.
@@ -85,6 +86,7 @@ import WinSDK
                        readMarks: root.appendingPathComponent("read.json"),
                        pins: root.appendingPathComponent("pins.json"),
                        notifications: root.appendingPathComponent("notifications.json"))
+        desktopHub = DesktopHub(repository: repository, access: access, bots: hub, connections: connections)
         self.repository = repository
         self.owner = owner
         var rescan: @MainActor () -> [HarnessProvider: String] = { [:] }
@@ -173,8 +175,15 @@ import WinSDK
 
     func installHarness(_ provider: HarnessProvider) { harnessSetup.install(provider, runtime: coordinator) }
 
-    func start() throws { try hub.start() }
-    func stop() { hub.stop() }
+    func start() throws {
+        try hub.start()
+        // Let StoreSource install its refresh callback before the link starts forwarding events.
+        desktopHub.restore()
+    }
+    func stop() {
+        desktopHub.close()
+        hub.stop()
+    }
 
     var installedHarnesses: [HarnessProvider] {
         [.claudeCode, .codex].filter { installations[$0] != nil }
