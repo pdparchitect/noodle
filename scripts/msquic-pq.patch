@@ -231,19 +231,23 @@
              EncodeTPTimestamp,
 --- a/src/inc/quic_platform_winuser.h
 +++ b/src/inc/quic_platform_winuser.h
-@@ -697,7 +697,6 @@
+@@ -697,7 +697,9 @@
  
          } else {
              __fastfail(FAST_FAIL_INVALID_REFERENCE_COUNT);
--            return FALSE;
++#if defined(_M_ARM64) && _MSC_VER == 1944
+             return FALSE;
++#endif
          }
      }
  }
-@@ -731,7 +730,6 @@
+@@ -731,7 +733,9 @@
      }
  
      __fastfail(FAST_FAIL_INVALID_REFERENCE_COUNT);
--    return FALSE;
++#if defined(_M_ARM64) && _MSC_VER == 1944
+     return FALSE;
++#endif
  }
  
  //
