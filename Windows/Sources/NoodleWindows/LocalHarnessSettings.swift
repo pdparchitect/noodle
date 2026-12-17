@@ -159,7 +159,7 @@ import WinUI
     private func status(_ provider: HarnessProvider, _ installation: HarnessInstallation, _ setup: HarnessSetupController) -> String {
         if let activity = setup.activity[provider] {
             // Claude Code signs in in the browser it opens, with no code to show here.
-            return activity == "Starting sign-in…" && provider == .claudeCode ? "Finish signing in in your browser" : activity
+            return runtime.harnessLogins[provider]?.browserSignIn != nil ? "Finish signing in with your browser" : activity
         }
         if setup.checking.contains(provider) { return "Checking…" }
         guard installation.isAvailable else { return "Not installed" }
@@ -193,26 +193,19 @@ import WinUI
     }
 }
 
-/// A page beside the sidebar: Settings, which on This PC is its harnesses, or the welcome page a PC with no bots yet
-/// opens on, with New Bot once a harness is signed in.
+/// The welcome page offers New Bot once a harness is signed in.
 @MainActor final class LocalHarnessPage {
     let root: ScrollViewer
     private let cards: HarnessCards
 
-    init(runtime: LocalRuntime, welcome newBot: (@MainActor () -> Void)? = nil) {
-        root = Xaml.load("""
-        <ScrollViewer xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-                      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-          <StackPanel x:Name="Content" Padding="24,16,24,24" Spacing="16" MaxWidth="720" HorizontalAlignment="Stretch">
+    init(runtime: LocalRuntime, welcome newBot: @escaping @MainActor () -> Void) {
+        root = Xaml.page("""
             <TextBlock x:Name="Title" Style="{StaticResource TitleTextBlockStyle}"/>
-          </StackPanel>
-        </ScrollViewer>
-        """) as! ScrollViewer
+        """, spacing: 16)
         let content: StackPanel = Xaml.find(root, "Content")
-        (Xaml.find(root, "Title") as TextBlock).text = newBot == nil ? "Harnesses" : "Welcome to Noodle"
+        (Xaml.find(root, "Title") as TextBlock).text = "Welcome to Noodle"
         cards = HarnessCards(runtime: runtime)
         content.children.append(cards.root)
-        guard let newBot else { return }
         let button = HarnessCards.button("New Bot", accent: true)
         try? ToolTipService.setToolTip(button, "Sign in to a harness first")
         button.click.addHandler { _, _ in MainActor.assumeIsolated { newBot() } }
@@ -221,18 +214,17 @@ import WinUI
         button.isEnabled = cards.isReady
     }
 
-    /// Looks again each time the page is shown, as a harness may have been installed or signed in meanwhile.
-    func shown(_ runtime: LocalRuntime) { Task { @MainActor in await runtime.checkHarnesses() } }
 }
 
 // MARK: Windows's side of the shared harness setup
 
 /// A harness's default login on this PC: the harness's own sign-in, run as the Agent Host runs it on a Mac, and the
 /// login read as every host reads it.
-@MainActor final class LocalHarnessLogin: HarnessSetupProviding, HarnessAccountNaming {
+@MainActor @Observable final class LocalHarnessLogin: HarnessSetupProviding, HarnessAccountNaming {
     private let provider: HarnessProvider
     private let profiles: HarnessProfileStore
-    var onAccount: (@MainActor (String) -> Void)?
+    private(set) var browserSignIn: Foundation.UUID?
+    @ObservationIgnored var onAccount: (@MainActor (String) -> Void)?
 
     init(_ provider: HarnessProvider, profiles: HarnessProfileStore) {
         self.provider = provider
@@ -272,6 +264,11 @@ import WinUI
                 .signIn(for: installation, onChallenge: onChallenge)
         }
         // Claude Code opens the browser and ends once the person has signed in there.
+        try Task.checkCancellation()
+        let attempt = Foundation.UUID()
+        browserSignIn = attempt
+        // A cancelled command can finish after the next attempt starts.
+        defer { if browserSignIn == attempt { browserSignIn = nil } }
         let ran = try await HarnessCommand.run(URL(fileURLWithPath: program), arguments, environment: login.environment)
         guard ran.status == 0 else { throw HarnessSetupError("\(provider.displayName) sign-in did not complete.") }
         return try await status(for: installation)
@@ -317,7 +314,8 @@ import WinUI
         // Codex's installer asks nothing then.
         environment["CODEX_NON_INTERACTIVE"] = "1"
         let ran = try await HarnessCommand.run(powerShell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-                                                            "-Command", command], environment: environment)
+                                                            "-Command"],
+                                               environment: environment, installerCommand: command)
         // Before returning, so the controller's own check once this ends finds the new harness and reads its sign-in:
         // the cards update by themselves, with no Check Again.
         let found = rescan()
@@ -360,19 +358,39 @@ import WinUI
 
 /// Runs a harness command, such as its sign-in or its installer, to its end; cancelling stops it.
 enum HarnessCommand {
-    static func run(_ program: URL, _ arguments: [String], environment: [String: String]) async throws -> (status: Int32, output: String) {
+    static func run(_ program: URL, _ arguments: [String], environment: [String: String], installerCommand: String? = nil) async throws -> (status: Int32, output: String) {
         let process = Process(), output = Pipe()
         process.executableURL = program
         process.arguments = arguments
         process.environment = environment
         process.currentDirectoryURL = FileManager.default.temporaryDirectory
-        process.standardInput = FileHandle.nullDevice
+        // PowerShell waits for this line before it can launch any children. A browser opened by
+        // a sign-in must stay independent of the installer job.
+        let gate = installerCommand.map { command in
+            process.arguments = arguments + ["if ([Console]::ReadLine() -ne 'run') { exit 1 }; " + command]
+            return Pipe()
+        }
+        if let gate { process.standardInput = gate } else { process.standardInput = FileHandle.nullDevice }
         process.standardOutput = output
         process.standardError = output
         let running = UncheckedProcess(process)
+        try Task.checkCancellation()
+        try process.run()
+        let job: InstallerJob?
+        do {
+            job = gate != nil ? try InstallerJob(process) : nil
+        } catch {
+            try? gate?.fileHandleForWriting.close()
+            if process.isRunning { process.terminate() }
+            throw error
+        }
         return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
-                do { try process.run() } catch { return continuation.resume(throwing: error) }
+            try Task.checkCancellation()
+            if let gate {
+                defer { try? gate.fileHandleForWriting.close() }
+                try gate.fileHandleForWriting.write(contentsOf: Data("run\r\n".utf8))
+            }
+            let result: (Int32, String) = await withCheckedContinuation { continuation in
                 // Read before waiting: an answer larger than the pipe holds would otherwise keep it from ending.
                 Thread {
                     let data = output.fileHandleForReading.readDataToEndOfFile()
@@ -380,9 +398,31 @@ enum HarnessCommand {
                     continuation.resume(returning: (running.process.terminationStatus, String(decoding: data, as: UTF8.self)))
                 }.start()
             }
+            try Task.checkCancellation()
+            return result
         } onCancel: {
-            if running.process.isRunning { running.process.terminate() }
+            if let job { job.stop() }
+            else if running.process.isRunning { running.process.terminate() }
         }
+    }
+
+    private final class InstallerJob: @unchecked Sendable {
+        let handle: HANDLE
+
+        init(_ process: Process) throws {
+            guard let job = CreateJobObjectW(nil, nil) else { throw HarnessSetupError("Could not create the installer job.") }
+            handle = job
+            var limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
+            limits.BasicLimitInformation.LimitFlags = DWORD(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)
+            guard SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, DWORD(MemoryLayout<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>.size)),
+                  let child = OpenProcess(DWORD(PROCESS_SET_QUOTA | PROCESS_TERMINATE), false, DWORD(bitPattern: process.processIdentifier))
+            else { throw HarnessSetupError("Could not prepare the installer job.") }
+            defer { CloseHandle(child) }
+            guard AssignProcessToJobObject(job, child) else { throw HarnessSetupError("Could not start the installer job.") }
+        }
+
+        func stop() { TerminateJobObject(handle, 1) }
+        deinit { CloseHandle(handle) }
     }
 
     private final class UncheckedProcess: @unchecked Sendable {

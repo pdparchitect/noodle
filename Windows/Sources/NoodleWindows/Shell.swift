@@ -5,6 +5,10 @@ import WinSDK
 
 /// The person's own browser.
 enum Browser {
+    static func openNotificationSettings() {
+        _ = ShellExecuteW(nil, "open".wide, "ms-settings:notifications".wide, nil, nil, SW_SHOWNORMAL)
+    }
+
     /// Opens a web page; any other kind of link is left alone.
     static func open(_ url: URL) {
         guard ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return }

@@ -33,6 +33,7 @@ import WinSDK
     private var installations: [HarnessProvider: String]
     /// Installing, signing in to and checking this PC's harnesses, as every app does it.
     let harnessSetup: HarnessSetupController
+    let harnessLogins: [HarnessProvider: LocalHarnessLogin]
 
     init(root: URL, messenger: URL) throws {
         let repository = WorkspaceRepository(rootURL: root, launcherExecutableURL: messenger)
@@ -87,10 +88,11 @@ import WinSDK
         self.repository = repository
         self.owner = owner
         var rescan: @MainActor () -> [HarnessProvider: String] = { [:] }
+        harnessLogins = Dictionary(uniqueKeysWithValues: Self.offeredHarnesses.map { provider in
+            (provider, LocalHarnessLogin(provider, profiles: profiles))
+        })
         harnessSetup = HarnessSetupController(
-            providers: Dictionary(uniqueKeysWithValues: Self.offeredHarnesses.map { provider in
-                (provider, LocalHarnessLogin(provider, profiles: profiles) as any HarnessSetupProviding)
-            }),
+            providers: harnessLogins,
             installer: LocalHarnessInstaller(rescan: { rescan() }),
             profiles: profiles, signOut: { login in try profiles.signOut(login, deleteSecret: { _, _ in }) })
         rescan = { [weak self] in
