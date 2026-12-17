@@ -227,7 +227,7 @@ import WinUI
             MainActor.assumeIsolated {
                 guard let self, let id = self.shown?.id else { return }
                 self.drafts[id].draft.text = self.composer.text
-                self?.offerMentions()
+                self.offerMentions()
             }
         }
         // Respect the IME's composition step before interpreting Enter as a send.
