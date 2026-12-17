@@ -8,7 +8,7 @@ import WinUI
 /// which can be a group rather than the bot's own conversation.
 @MainActor final class TasksPage {
     let root: ScrollViewer
-    var opened: ((String) -> Void)?
+    var opened: ((String, UUID?) -> Void)?
     var back: (() -> Void)?
     private let runtime: LocalRuntime
     private let hubs: HubSource
@@ -19,13 +19,31 @@ import WinUI
     private var sending: Set<String> = []
     private var selected: String?
 
-    private struct Entry: Equatable {
+    struct Entry: Equatable {
         let task: LinkTask
         let bot: String
         let place: String
         let chat: String
         let title: String
+        let isGroup: Bool
         let status: String
+
+        var destination: String {
+            isGroup ? "everyone in \(title) · \(place)" : "\(title) · \(place)"
+        }
+
+        func section(_ grouping: Int32) -> String {
+            switch grouping {
+            case 1: bot
+            case 2: place
+            case 3: status
+            default: title
+            }
+        }
+
+        func open(using action: ((String, UUID?) -> Void)?) {
+            action?(chat, task.messageID)
+        }
 
         var key: String { "\(chat)/\(task.id)" }
         var waiting: Bool { task.state == .waiting && task.waitingOn == .you }
@@ -72,7 +90,7 @@ import WinUI
                     }
                     let id = chats.map { HubSource.id(HubList.Row(chats: $0, thread: thread).id) } ?? task.conversationID.uuidString
                     result.append(Entry(task: task, bot: bot.draft.name, place: chats?.hubName ?? "This PC",
-                                        chat: id, title: thread.name, status: status))
+                                        chat: id, title: thread.name, isGroup: thread.bot == nil, status: status))
                 }
             }
         }
@@ -123,13 +141,7 @@ import WinUI
         }
         var titles: [String] = [], sections: [String: [Entry]] = [:]
         for entry in shown {
-            let name: String
-            switch grouping.selectedIndex {
-            case 1: name = entry.bot
-            case 2: name = entry.place
-            case 3: name = entry.status
-            default: name = entry.title
-            }
+            let name = entry.section(grouping.selectedIndex)
             if sections[name] == nil { titles.append(name) }
             sections[name, default: []].append(entry)
         }
@@ -146,7 +158,7 @@ import WinUI
         let key = entry.key
         let title = MarkdownPlainText.convert(entry.task.title)
         let button: Button = Xaml.find(card, "Task")
-        try? AutomationProperties.setName(button, title)
+        try? AutomationProperties.setName(button, "\(title), \(entry.destination)")
         (Xaml.find(card, "Title") as TextBlock).text = title
         (Xaml.find(card, "Info") as TextBlock).text = "\(entry.bot) · \(entry.place) · \(entry.status)"
         (Xaml.find(card, "Updated") as TextBlock).text = SidebarTimestamp.text(for: entry.task.updatedAt)
@@ -165,10 +177,14 @@ import WinUI
             label.visibility = .visible
         }
         let message: TextBox = Xaml.find(card, "Message")
-        message.placeholderText = "Write to \(entry.bot) about this task"
+        let label = "Reply to \(entry.destination)"
+        (Xaml.find(card, "Destination") as TextBlock).text = label
+        try? AutomationProperties.setName(message, label)
+        message.placeholderText = "Write a reply"
         message.text = drafts[key] ?? ""
         message.isEnabled = !sending.contains(key)
         let send: Button = Xaml.find(card, "Send")
+        try? AutomationProperties.setName(send, "Send to \(entry.destination)")
         send.isEnabled = message.isEnabled && !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         message.textChanged.addHandler { [weak self, send] sender, _ in
             MainActor.assumeIsolated {
@@ -179,7 +195,7 @@ import WinUI
         }
         send.click.addHandler { [weak self] _, _ in Task { @MainActor in await self?.reply(to: entry) } }
         (Xaml.find(card, "OpenChat") as Button).click.addHandler { [weak self] _, _ in
-            MainActor.assumeIsolated { self?.opened?(entry.chat) }
+            MainActor.assumeIsolated { entry.open(using: self?.opened) }
         }
         return card
     }
@@ -199,7 +215,7 @@ import WinUI
                 try await row.chats.send(text, to: row.thread, about: entry.task.id)
             }
             drafts[key] = nil
-            opened?(entry.chat)
+            opened?(entry.chat, nil)
         } catch {
             await Dialog.tell("Couldn’t send reply", error.localizedDescription, over: root)
         }
@@ -263,6 +279,7 @@ import WinUI
       </Button>
       <StackPanel x:Name="Detail" Grid.Row="1" Padding="14,10,14,14" Spacing="12">
         <TextBlock x:Name="Note" TextWrapping="Wrap" Visibility="Collapsed" IsTextSelectionEnabled="True"/>
+        <TextBlock x:Name="Destination" TextWrapping="Wrap" Style="{StaticResource BodyStrongTextBlockStyle}"/>
         <TextBox x:Name="Message" MinHeight="80" MaxHeight="200" AcceptsReturn="True" TextWrapping="Wrap" AutomationProperties.Name="Task reply"/>
         <Grid ColumnSpacing="8">
           <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>

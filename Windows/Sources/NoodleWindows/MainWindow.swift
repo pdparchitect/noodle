@@ -103,9 +103,12 @@ import WinUI
             self.settings = settings
             usage = UsagePage(hubs: hubs)
             let tasks = TasksPage(runtime: runtime, hubs: hubs)
-            tasks.opened = { [weak self] id in
+            tasks.opened = { [weak self] id, messageID in
                 guard let self, self.page === self.tasks?.root, self.source.chat(id) != nil else { return }
                 self.open(id)
+                if let messageID, self.selection == id {
+                    self.conversation.revealMessage(messageID, in: id)
+                }
             }
             tasks.back = { [weak self] in self?.returnToChat() }
             self.tasks = tasks

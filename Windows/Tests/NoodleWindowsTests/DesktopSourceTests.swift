@@ -19,6 +19,48 @@ struct DesktopSourceTests {
                                                  clipped: 12, maximum: 8000) == nil)
     }
 
+    @Test func taskRepliesNameTheActualAudienceInEveryGrouping() {
+        for (chat, place) in [(id, "This PC"), (remoteID, "Test Hub")] {
+            let direct = taskEntry(chat: chat, group: false)
+            let group = taskEntry(chat: chat, group: true)
+            for grouping in Int32(0)...3 {
+                #expect(direct.section(grouping) == ["Alder", "Alder", place, "In Progress"][Int(grouping)])
+                #expect(group.section(grouping) == ["Studio", "Alder", place, "In Progress"][Int(grouping)])
+                #expect(direct.destination == "Alder · \(place)")
+                #expect(group.destination == "everyone in Studio · \(place)")
+            }
+        }
+    }
+
+    private func taskEntry(chat: String, group: Bool, message: UUID? = nil) -> TasksPage.Entry {
+        TasksPage.Entry(task: .init(id: UUID(), title: "Review", state: .open,
+                                    conversationID: UUID(uuidString: id)!, updatedAt: Date(), messageID: message),
+                        bot: "Alder", place: chat == id ? "This PC" : "Test Hub", chat: chat,
+                        title: group ? "Studio" : "Alder", isGroup: group, status: "In Progress")
+    }
+
+    @Test func taskOpensTheLinkedMessageBeyondTheFirstLocalOrHubPage() async throws {
+        let pc = Source(), hub = Source()
+        let desktop = DesktopSource(local: pc, remote: hub)
+        for (source, chat) in [(pc, id), (hub, remoteID)] {
+            source.sections = [ChatSection(title: "Bots", rows: [row(chat, 1)])]
+            source.history = (0..<103).map { _ in UUID() }
+            let target = UUID()
+            source.pages = [[target]]
+            var opened: (String, UUID?)?
+            taskEntry(chat: chat, group: true, message: target).open { opened = ($0, $1) }
+            let destination = try #require(opened)
+            #expect(destination.0 == chat)
+            let linked = try #require(destination.1)
+            desktop.show(destination.0)
+            let transcript = try await desktop.transcript(revealing: linked, in: destination.0)
+            #expect(transcript?.messages.first?.id == target)
+            #expect(source.requests == 1)
+            taskEntry(chat: chat, group: false).open { opened = ($0, $1) }
+            #expect(opened?.0 == chat && opened?.1 == nil)
+        }
+    }
+
     @Test func routesByIDWhenSelectionChanges() async throws {
         let pc = Source(), hub = Source()
         let desktop = DesktopSource(local: pc, remote: hub)
