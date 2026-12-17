@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- A bot is told when it loses a computer or browser that is no longer listed, as it is for one still listed.
+
 ## [0.69.0] - 2026-12-16
 
 ### Added

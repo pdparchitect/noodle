@@ -174,8 +174,7 @@ import NoodleCore
             guard let bot = UUID(uuidString: key) else { continue }
             let had = before.assigned(to: bot), has = registry.assigned(to: bot)
             guard had != has else { continue }
-            let note = ToolAssignmentNote.computers(before: before.computers.filter { had.contains($0.id) },
-                                                    after: registry.computers.filter { has.contains($0.id) })
+            let note = ToolAssignmentNote.computers(had: had, has: has, listed: registry.computers + before.computers)
             if let note { onNote(bot, note) }
         }
     }
