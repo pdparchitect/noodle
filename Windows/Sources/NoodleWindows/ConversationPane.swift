@@ -71,6 +71,7 @@ import WinUI
     private let sendNow: Button
     private let send: Button
     private var shown: ShownChat?
+    private var followOnLoad = false
     private var revealing: Task<Void, Never>?
     private var highlighted: UUID?
     /// What the list shows, row for row.
@@ -117,6 +118,14 @@ import WinUI
         attach = Xaml.find(root, "Attach")
         sendNow = Xaml.find(root, "SendNow")
         send = Xaml.find(root, "Send")
+        // The first transcript can arrive before WinUI attaches the list and measures its rows.
+        messages.loaded.addHandler { [weak self] _, _ in
+            MainActor.assumeIsolated {
+                guard let self, self.followOnLoad else { return }
+                self.followOnLoad = false
+                self.scrollToEnd()
+            }
+        }
         let tryAgain = Button()
         tryAgain.content = "Try Again"
         tryAgain.click.addHandler { [weak self] _, _ in
@@ -225,6 +234,7 @@ import WinUI
         let before = shown
         let isNew = before?.id != chat.id
         if isNew {
+            followOnLoad = false
             cancelReveal()
             problem = nil
             dismissMentions()
@@ -368,6 +378,7 @@ import WinUI
     func revealMessage(_ messageID: UUID, in chatID: String) {
         cancelReveal()
         guard shown?.id == chatID else { return }
+        followOnLoad = false
         revealing = Task { @MainActor [weak self, source] in
             do {
                 let chat = try await source.transcript(revealing: messageID, in: chatID)
@@ -436,9 +447,14 @@ import WinUI
     /// To the very end, once the rows just changed are measured, so a row that grew is shown whole.
     private func scrollToEnd() {
         guard let list = messages.items, list.size > 0 else { return }
+        guard messages.isLoaded else {
+            followOnLoad = true
+            return
+        }
+        try? messages.updateLayout()
         try? messages.scrollIntoView(list.getAt(list.size - 1))
         try? messages.updateLayout()
-        if let scroller { _ = try? scroller.changeView(nil, scroller.scrollableHeight, nil) }
+        if let scroller { _ = try? scroller.changeView(nil, scroller.scrollableHeight, nil, true) }
     }
 
     private func earlierMessages(in id: String) -> UIElement {
