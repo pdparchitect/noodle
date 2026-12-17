@@ -5,6 +5,44 @@ import XCTest
 @testable import NoodleApplet
 
 @MainActor final class EnvironmentBoundaryTests: XCTestCase {
+    func testEmbeddedLibraryKeepsOwnershipPreviewsAndStorageLocal() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suite = "EmbeddedApplet." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { try? FileManager.default.removeItem(at: root); defaults.removePersistentDomain(forName: suite) }
+        let host = try EmbeddedAppletHost(root: root.appendingPathComponent("Applets"),
+                                          agents: root.appendingPathComponent("Bots"), defaults: defaults)
+        defer { host.shutdown() }
+        let path = try botNoodlet(htmlNoodlet("Board"), named: "Board", owner: "ada", root: root)
+        var request = AppletRequest(.validate)
+        request.path = path
+        request.owner = "ada"
+        let result = await host.call(request)
+        XCTAssertNil(result.error)
+        let id = try XCTUnwrap(result.noodletID)
+        let package = try host.library.package(for: id)
+        XCTAssertTrue((defaults.array(forKey: "libraryBookmarks") ?? []).isEmpty,
+                      "Resolving a link inside the host’s workspace needs no external folder bookmark.")
+        let data = try AppletSession.dataRoot(of: package, test: false, root: host.library.root)
+        try Data("saved".utf8).write(to: data.appendingPathComponent("value"))
+        XCTAssertEqual(AppletStorage.sizes(root: host.library.root)[package.key], 5)
+        let thumbs = host.library.root.appendingPathComponent("Thumbnails")
+        try FileManager.default.createDirectory(at: thumbs, withIntermediateDirectories: true)
+        let png = Data([1, 2, 3])
+        try png.write(to: thumbs.appendingPathComponent(package.key + ".png"))
+        var info = AppletRequest(.info)
+        info.noodletID = id
+        info.includePreview = true
+        let preview = await host.call(info)
+        XCTAssertEqual(preview.title, "Board")
+        XCTAssertEqual(preview.data, png)
+        info.owner = "kai"
+        let refused = await host.call(info)
+        XCTAssertEqual(refused.errorCode, "session-unavailable")
+        let foreign = await host.runtime.handle(request, identity: "unknown")
+        XCTAssertEqual(foreign.errorCode, "environment-mismatch")
+    }
+
     func testForeignCallerAndDocumentAreRejectedBeforeImport() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let suite = "AppletEnvironment." + UUID().uuidString

@@ -5,6 +5,12 @@ import Foundation
 public enum AppletGuidance {
     /// One line on what the applet tool does, for the list of a bot's tools.
     public static let summary = "Build, run, inspect, interact with, capture and share HTML noodlets in Noodle Applet: small utilities, games, interactive websites, prototypes, examples and demos."
+    public static let linkExamples = AppletFormat.embeddedScheme.map { "\($0)://UUID" }
+        ?? "noodlet://UUID (production) and noodlet-dev://UUID (development)"
+    public static let sharedLinkCommand = AppletFormat.embeddedScheme == nil
+        ? "Applet CLI with --id URL --conversation CONVERSATION_UUID"
+        : "applet tool with --link URL --conversation CONVERSATION_UUID"
+
     /// The commands a bot can run. Captures are written to --output, never read piece by piece.
     public static var toolOperations: [AppletOperation] {
         AppletOperation.allCases.filter { !$0.isAppOnly && ![.show, .artifact].contains($0) }
@@ -12,9 +18,14 @@ public enum AppletGuidance {
     public static func instructions(for build: AppletBuildIdentity) -> String { localized(instructions, for: build) }
     /// The text as one build names its documents, links and app.
     public static func localized(_ text: String, for build: AppletBuildIdentity) -> String {
-        text.replacingOccurrences(of: ".noodlet", with: "." + build.fileExtension)
+        let localized = text.replacingOccurrences(of: ".noodlet", with: "." + build.fileExtension)
             .replacingOccurrences(of: "noodlet://", with: build.urlScheme + "://")
             .replacingOccurrences(of: "Noodle Applet", with: build.appName)
+        guard AppletFormat.embeddedScheme != nil else { return localized }
+        return localized.replacingOccurrences(of: "noodlet.json", with: AppletFormat.manifest)
+            .replacingOccurrences(of: "a noodlet", with: "an applet")
+            .replacingOccurrences(of: "A noodlet", with: "An applet")
+            .replacingOccurrences(of: "noodlet", with: AppletFormat.noun)
     }
     /// How sessions, errors, modes and rendering diagnostics behave.
     static let sessions = """
@@ -81,6 +92,44 @@ public enum AppletGuidance {
         case .show, .artifact, .surfaceStream, .archive, .store, .idle: ""
         }
     }
+    /// The same package and delivery protocol when an app runs its own offline library.
+    public static func offlineInstructions(for build: AppletBuildIdentity) -> String {
+        localized("""
+        Build self-contained HTML applets for dashboards, interactive reports and presentations.
+        Create Name.noodlet in your workspace with noodlet.json and index.html. Pass the folder as --path.
+        A minimal noodlet.json is {"title":"Dashboard","runtime":"html","entry":"index.html"}.
+        Bundle all scripts, styles, images and data locally. Use only data intended for this conversation.
+        No external requests, secrets, device permissions or file pickers are available.
+        Use window.\(AppletFormat.scriptName).storage or window.\(AppletFormat.scriptName).data for saved state. Changes to the package keep its data.
+        Keep the package at the same path. Refresh a running applet with restart after editing it.
+
+        \(delivery)
+
+        \(sessions)
+        """, for: build)
+    }
+
+    private static let delivery = """
+        For delivery, open the noodlet and present it to the conversation once it shows
+        something worth seeing: present sets the noodlet's preview and attaches its
+        noodlet:// URL. Messenger refuses to attach a noodlet that has no preview yet,
+        so present it first; after that its link can also be attached again with
+        Messenger --attach "noodlet://UUID". HTML needs no build step. Validation
+        returns the persistent noodletID and url. Never invent IDs
+        or add them to noodlet.json. Use info --path PACKAGE or list to recover URLs.
+        Clicking the attachment opens the live creation, or brings its
+        existing window forward, with full interaction and saved data.
+        Use the returned noodlet URL when asked for an applet link.
+        Deleting the package makes its links unavailable. Links are local to this Mac.
+        A conversation member can use info/open/status/inspection/input/capture commands
+        with --link URL --conversation UUID for a noodlet linked in a sent message.
+        Add --session RETURNED_UUID alongside that shared link and conversation to inspect
+        or close the exact session from open, including headless sessions. A session UUID
+        alone does not grant shared access. list only shows the caller's own packages.
+        This does not grant direct workspace access or allow replacing the shared sources.
+        Closing the running noodlet window stops its session; the conversation keeps its link.
+        """
+
     /// What a bot reads before using the applet tool.
     public static var instructions: String {
         """
@@ -99,24 +148,7 @@ public enum AppletGuidance {
         and commit useful checkpoints. Hidden files and folders, such as `.git`, are not
         part of the noodlet.
 
-        For delivery, open the noodlet and present it to the conversation once it shows
-        something worth seeing: present sets the noodlet's preview and attaches its
-        noodlet:// URL. Messenger refuses to attach a noodlet that has no preview yet,
-        so present it first; after that its link can also be attached again with
-        Messenger --attach "noodlet://UUID". HTML needs no build step. Validation
-        returns the persistent noodletID and url. Never invent IDs
-        or add them to noodlet.json. Use info --path PACKAGE or list to recover URLs.
-        Clicking the attachment opens the live creation in Noodle Applet, or brings its
-        existing window forward, with full interaction and saved data.
-        Use the returned noodlet URL when asked for an applet link.
-        Deleting the package makes its links unavailable. Links are local to this Mac.
-        A conversation member can use info/open/status/inspection/input/capture commands
-        with --link URL --conversation UUID for a noodlet linked in a sent message.
-        Add --session RETURNED_UUID alongside that shared link and conversation to inspect
-        or close the exact session from open, including headless sessions. A session UUID
-        alone does not grant shared access. list only shows the caller's own packages.
-        This does not grant direct workspace access or allow replacing the shared sources.
-        Closing the running noodlet window stops its session; the conversation keeps its link.
+        \(delivery)
 
         Manifest:
         {"version":1,"title":"My creation","runtime":"html","entry":"index.html","summary":"What it does","symbol":"sparkles"}

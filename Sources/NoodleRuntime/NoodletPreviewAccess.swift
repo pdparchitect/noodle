@@ -11,16 +11,16 @@ public final class NoodletPreviewAccess {
     private let accessing: Bool
     public init(response: AppletResponse, expectedID: UUID) throws {
         guard response.noodletID == expectedID, let bookmark = response.previewBookmark,
-              bookmark.count <= 1_048_576 else { throw AppletError("Invalid noodlet preview response.") }
+              bookmark.count <= 1_048_576 else { throw AppletError("Invalid \(AppletFormat.noun) preview response.") }
         var stale = false
         url = try URL(resolvingBookmarkData: bookmark, options: [.withoutUI], bookmarkDataIsStale: &stale)
-        guard url.isFileURL, url.pathExtension == AppletBuildIdentity.current.fileExtension else { throw AppletError("Invalid noodlet package location.") }
+        guard url.isFileURL, AppletBuildIdentity.document(url) == .current else { throw AppletError("Invalid \(AppletFormat.noun) package location.") }
         title = response.title ?? url.deletingPathExtension().lastPathComponent
         imageData = response.mediaType == "image/png" && (response.data?.count ?? 0) <= 4 * 1_048_576 ? response.data : nil
         accessing = url.startAccessingSecurityScopedResource()
-        guard FileManager.default.isReadableFile(atPath: url.appendingPathComponent("noodlet.json").path) else {
+        guard FileManager.default.isReadableFile(atPath: url.appendingPathComponent(AppletFormat.manifestName(in: url)).path) else {
             if accessing { url.stopAccessingSecurityScopedResource() }
-            throw AppletError("The noodlet is unavailable or cannot be accessed for preview.")
+            throw AppletError("The \(AppletFormat.noun) is unavailable or cannot be accessed for preview.")
         }
     }
     deinit { if accessing { url.stopAccessingSecurityScopedResource() } }

@@ -146,7 +146,7 @@ public final class MessengerBroker: @unchecked Sendable {
                     queue.async {
                         guard missing.isEmpty else {
                             let refusal = missing.map {
-                                "messenger: \($0.absoluteString) has no preview, so nothing was sent. Share it with the applet tool's present command once it shows something worth seeing; it sets the preview and attaches the noodlet.\n"
+                                "messenger: \($0.absoluteString) has no preview, so nothing was sent. Share it with the applet tool's present command once it shows something worth seeing; it sets the preview and attaches the \(AppletFormat.noun).\n"
                             }.joined()
                             self.respond(.init(exitCode: 2, standardError: refusal), stem: stem, in: mailbox); return
                         }

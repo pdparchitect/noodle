@@ -14,7 +14,7 @@ public final class InstanceLock {
         guard fd >= 0 else { throw AppletError("Cannot create instance lock.") }
         guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
             Darwin.close(fd)
-            throw AppletError("This noodlet is already running in another Applet process.")
+            throw AppletError("This \(AppletFormat.noun) is already running in another Applet process.")
         }
     }
     deinit {

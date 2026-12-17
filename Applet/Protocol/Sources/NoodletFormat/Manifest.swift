@@ -1,6 +1,24 @@
 import Foundation
 import SurfaceWire
 
+/// An embedding app and its command-line helper declare the same <product>[-channel]-applet
+/// scheme. Only the product names files and the page API. Signing and IPC identities are separate.
+public enum AppletFormat {
+    public static let embeddedScheme = Bundle.main.object(forInfoDictionaryKey: "EmbeddedAppletScheme") as? String
+    private static let product = embeddedScheme?.split(separator: "-").first.map(String.init)
+    public static let title = product == nil ? "Noodlet" : "Applet"
+    public static let noun = title.lowercased()
+    public static let indefinite = product == nil ? "a noodlet" : "an applet"
+    public static let scriptName = product ?? "noodle"
+    public static let packageExtension = product.map { $0 + "applet" }
+    public static let manifest = product == nil ? "noodlet.json" : "applet.json"
+
+    // Packages created before the host had its own format keep their original paths and saved data.
+    public static func manifestName(in package: URL) -> String {
+        package.pathExtension == "noodlet" ? "noodlet.json" : manifest
+    }
+}
+
 public struct NoodletManifest: Codable, Sendable, Equatable {
   public var version: Int
   public var title: String
@@ -210,9 +228,9 @@ public struct NoodletManifest: Codable, Sendable, Equatable {
     if let category, !Self.knownCategories.contains(category) {
       throw AppletError("Unknown category \(category.prefix(40)). Use \(Self.knownCategories.joined(separator: ", ")).")
     }
-    guard version == 1 else { throw AppletError("Unsupported noodlet version \(version).") }
+    guard version == 1 else { throw AppletError("Unsupported \(AppletFormat.noun) version \(version).") }
     guard !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, title.count <= 200
-    else { throw AppletError("A noodlet needs a title of 1–200 characters.") }
+    else { throw AppletError("\(AppletFormat.embeddedScheme == nil ? "A noodlet" : "An applet") needs a title of 1–200 characters.") }
     guard runtime == "html" else { throw AppletError("Runtime must be html.") }
     try NoodletPath.validate(entry)
     guard entry.hasSuffix(".html") else { throw AppletError("The entry must be an .html file.") }

@@ -666,6 +666,14 @@ private struct LibraryView: View {
 }
 extension WebRunner: NoodletCastTarget {}
 
+extension AppletRuntime {
+  /// The running window a noodlet can play on another display, whichever runtime draws it.
+  func castTarget(for key: String) -> NoodletCastTarget? {
+    sessions.values.lazy.filter { $0.package.key == key }
+      .compactMap(\.web).first
+  }
+}
+
 /// Plays a noodlet full screen on a display. A TV becomes one through AirPlay, which macOS
 /// only lets people add themselves, so the menu ends with the way to do that.
 @MainActor struct NoodletCastMenu: View {

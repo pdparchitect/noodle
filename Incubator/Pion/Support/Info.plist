@@ -20,7 +20,9 @@
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
 	<string>$(MARKETING_VERSION)</string>
-	<!-- Tool connection sign-ins return here. -->
+	<key>EmbeddedAppletScheme</key>
+	<string>$(PION_URL_SCHEME)-applet</string>
+	<!-- Tool connection sign-ins and local applet links. -->
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -37,6 +39,14 @@
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>$(PRODUCT_BUNDLE_IDENTIFIER).applet</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>$(PION_URL_SCHEME)-applet</string>
 			</array>
 		</dict>
 	</array>

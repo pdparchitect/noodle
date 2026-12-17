@@ -21,6 +21,22 @@ for your approval.
    team. Or just tell an agent what you have seen: when it finds something worth
    a record, it opens the Investigation itself and leads it.
 
+## Dashboards and presentations
+
+Ask an agent to make an applet from the findings in an Investigation. For example,
+“Make a timeline of this incident for the morning briefing. Leave out personal details.”
+Click the preview to open it. The **Shared** stack in the conversation toolbar lists
+what the team has shared there. The **Applets** section of the sidebar shows applets
+across conversations.
+
+Applets run offline. Ask the agent for an update when the underlying figures change.
+Opening a shared link from another app on this Mac brings the current version up
+in Pion. Ask for a separate copy if you want to keep the original briefing.
+
+Open **Settings → Storage** to manage computer storage or see the data saved by
+each applet. To clear an applet’s saved data, close it, select **Applets** and click
+**Remove** beside its name. The applet stays available.
+
 ## Threat model
 
 **Window → Threats** shows how an entry point could reach a target. Each row

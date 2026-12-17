@@ -184,6 +184,18 @@ An assigned agent can open pages in its browsers, read them, fill in forms, take
 and download files into its workspace. When a page needs a sign-in, sign in yourself in that
 browser in Pion and the agent carries on. Pause a browser’s agents from its menu in the sidebar.
 
+## Applets
+
+Ask an agent to turn an Investigation into an interactive timeline or prepare a dashboard
+for a briefing. Click the preview in the conversation to open the applet in its own window.
+To find it again, click the **Shared** stack in the conversation toolbar or look under
+**Applets** in the sidebar. You can also open an applet link from another app on this
+Mac. It opens the current version in Pion.
+
+Applets run offline on this Mac. Ask the agent to refresh the figures when you need an
+update. In **Settings → Storage**, choose **Applets** to see what each one has saved.
+Close the applet before removing its saved data.
+
 ## Tools
 
 Connect your stack in **Settings → Tools**. Detection connections read your environment;

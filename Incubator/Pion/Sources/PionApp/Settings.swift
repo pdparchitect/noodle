@@ -60,6 +60,8 @@ import SwiftUI
 struct PionSettingsView: View {
     @Bindable var host: PionSettingsHost
     let computerStore: ComputerStore?
+    let applets: EmbeddedAppletHost?
+    @State private var showingApplets = false
     @ObservedObject private var appUpdater = AppUpdater.shared
     private let permissions = AppPermissionChecker.shared
     /// As Noodle's: wide enough for every tab in the toolbar, none left in its overflow menu.
@@ -95,11 +97,24 @@ struct PionSettingsView: View {
                 .settingsContentSize(width: Self.width)
                 .tabItem { Label("Tools", systemImage: "puzzlepiece.extension") }
                 .tag(PionSettingsHost.Tab.tools)
-            if let computerStore {
-                StorageView(model: computerStore)
-                    .settingsContentSize(width: Self.width)
-                    .tabItem { Label("Storage", systemImage: "internaldrive") }
-                    .tag(PionSettingsHost.Tab.storage)
+            if computerStore != nil || applets != nil {
+                VStack(spacing: 0) {
+                    if computerStore != nil && applets != nil {
+                        Picker("Storage", selection: $showingApplets) {
+                            Text("Computers").tag(false)
+                            Text("Applets").tag(true)
+                        }
+                        .labelsHidden().pickerStyle(.segmented).fixedSize().padding(.top)
+                    }
+                    if let applets, showingApplets || computerStore == nil {
+                        AppletStorageSettingsView(library: applets.library, runtime: applets.runtime)
+                    } else if let computerStore {
+                        StorageView(model: computerStore)
+                    }
+                }
+                .settingsContentSize(width: Self.width)
+                .tabItem { Label("Storage", systemImage: "internaldrive") }
+                .tag(PionSettingsHost.Tab.storage)
             }
             KeybindingsSettingsView(sections: [
                 KeybindingsSection(title: "Conversations", actions: [PionShortcuts.newInvestigation, PionShortcuts.newGroup, PionShortcuts.newAgent,

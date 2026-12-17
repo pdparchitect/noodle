@@ -1,22 +1,36 @@
+import AppletBridge
+import BrowserBridge
+import ComputerBridge
 import AppKit
 import NoodleCore
 import PionCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Noodle's attachment tiles show a noodlet link as a card; Pion has no noodlets, so such a link,
-/// which only an agent could have written, shows as a plain card naming it.
-struct NoodletAttachmentCard: View {
-    let url: URL
-    let shouldLoad: Bool
+typealias CompanionStore = PionModel
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Image(systemName: "square.grid.2x2").font(.system(size: 30)).foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            Text(url.lastPathComponent).font(.caption.weight(.semibold)).lineLimit(1)
+extension PionModel {
+    var errorMessage: String? {
+        get { problem }
+        set { problem = newValue }
+    }
+
+    func openCompanion(_ attachment: ConversationAttachment) async throws {
+        guard let url = attachment.url, let link = attachment.companion else { return }
+        switch link {
+        case .noodlet:
+            try openAppletLink(url)
+        case .computer(let id, _, _):
+            guard ComputerLink.build(in: url) == .current, let selectComputerFromProfile else {
+                throw ComputerBridgeError("This computer is unavailable.")
+            }
+            try selectComputerFromProfile(id)
+        case .browser(let id, let tab):
+            guard BrowserLink.build(in: url) == .current, let selectBrowser else {
+                throw BrowserError("This browser is unavailable.")
+            }
+            try selectBrowser(id, tab)
         }
-        .padding(12)
     }
 }
 

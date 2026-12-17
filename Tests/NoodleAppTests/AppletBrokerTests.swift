@@ -50,6 +50,25 @@ import XCTest
         XCTAssertNil(requests.first?.mode)
     }
 
+    /// A missing offline preview must not cause Quick Look to render a package in another app.
+    func testEmbeddedCardUsesOnlyThePresentedPicture() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let package = root.appendingPathComponent("Board.noodlet")
+        try FileManager.default.createDirectory(at: package, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data("{}".utf8).write(to: package.appendingPathComponent("noodlet.json"))
+        let id = UUID()
+        var response = AppletResponse()
+        response.noodletID = id
+        response.title = "Board"
+        response.previewBookmark = try package.bookmarkData()
+        let reply = response
+        let controller = AppletController(connection: { _ in reply })
+        let card = try await NoodletAttachmentCard.load(NoodletLink.url(for: id), from: controller, presentedOnly: true)
+        XCTAssertEqual(card.title, "Board")
+        XCTAssertNil(card.image)
+    }
+
     /// The Shared popover shows what the conversation's card already loaded, without asking Applet again.
     func testSharedPopoverReusesTheCardTheConversationLoaded() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

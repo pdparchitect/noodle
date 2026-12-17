@@ -5,7 +5,7 @@ import Observation
 public struct StorageSnapshot: Equatable, Sendable {
     public enum Kind: String, CaseIterable, Sendable {
         case bots = "Bots", conversations = "Conversations", harnesses = "Harnesses", logins = "Logins",
-             usage = "Usage Records", hubs = "Hubs", caches = "Caches", other = "Other"
+             computers = "Computers", applets = "Applets", usage = "Usage Records", hubs = "Hubs", caches = "Caches", other = "Other"
     }
 
     public let kinds: [Kind: Int64]
@@ -39,6 +39,8 @@ public struct StorageSnapshot: Equatable, Sendable {
             }
             let kind: Kind = switch name {
             case "Conversations": .conversations
+            case "Computers": .computers
+            case "Applets": .applets
             case "Harnesses": .harnesses
             // Each login's own home: its credentials and whatever its harness keeps beside them, such as plugins.
             case "HarnessProfiles", "HarnessLogins": .logins

@@ -4,7 +4,8 @@ import AppletBridge
 public enum AttachmentSource {
     public struct InvalidSource: LocalizedError {
         public var errorDescription: String? {
-            "Attach a local file path, file:/// URL, public HTTP/HTTPS URL, or noodlet:// / noodlet-dev:// UUID link."
+            let links = AppletFormat.embeddedScheme.map { $0 + "://" } ?? "noodlet:// / noodlet-dev://"
+            return "Attach a local file path, file:/// URL, public HTTP/HTTPS URL, or \(links) UUID link."
         }
     }
 
@@ -15,10 +16,8 @@ public enum AttachmentSource {
         if WindowsPath.isAbsolute(value) { return URL(fileURLWithPath: value).standardizedFileURL }
         #endif
         if let components = URLComponents(string: value), let scheme = components.scheme?.lowercased() {
+            if let url = components.url, let canonical = NoodletLink.canonical(url) { return canonical }
             switch scheme {
-            case "noodlet", "noodlet-dev", "noodlet-local":
-                guard let url = components.url, let canonical = NoodletLink.canonical(url) else { throw InvalidSource() }
-                return canonical
             case "http", "https":
                 guard let url = components.url, let safe = MessageLink.publicWebURL(from: url, preservingFragment: true) else {
                     throw InvalidSource()

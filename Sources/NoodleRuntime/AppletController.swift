@@ -32,14 +32,20 @@ import ProductIdentity
         self.surface = surface
         self.isInstalled = isInstalled
     }
-    public func start(agents: [AgentRecord]) {
+    public func start(agents: [AgentRecord]) { start(agents: agents, monitoring: true) }
+    public func start(agents: [AgentRecord], monitoring: Bool) {
         self.agents = agents.map(\.id)
         refreshSkills(force: true)
-        if monitor == nil, !agents.isEmpty {
+        guard monitoring, !agents.isEmpty else {
+            monitor?.cancel()
+            monitor = nil
+            return
+        }
+        if monitor == nil {
             monitor = Task { [weak self] in
                 var round = 0
                 while !Task.isCancelled {
-                    try? await Task.sleep(for: .seconds(5))
+                    do { try await Task.sleep(for: .seconds(5)) } catch { return }
                     self?.refreshSkills()
                     round += 1
                     if round.isMultiple(of: 12) { await self?.checkIdle() }

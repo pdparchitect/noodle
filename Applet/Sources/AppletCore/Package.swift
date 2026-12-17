@@ -16,14 +16,16 @@ public struct NoodletPackage: Sendable {
     else {
       throw AppletError("Open a .\(build.fileExtension) document package.")
     }
-    let manifestURL = try NoodletPath.child("noodlet.json", in: self.url)
+    // TODO: Migrate Noodle Applet to applet.json once all readers, including previews and
+    // remote clients, support it. Keep reading noodlet.json for existing packages.
+    let manifestURL = try NoodletPath.child(AppletFormat.manifestName(in: self.url), in: self.url)
     guard try manifestURL.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0 <= 65536 else {
       throw AppletError("Manifest exceeds 64 KiB.")
     }
     do {
       manifest = try JSONDecoder().decode(
         NoodletManifest.self, from: Data(contentsOf: manifestURL))
-    } catch { throw AppletError("noodlet.json: \(error.localizedDescription)") }
+    } catch { throw AppletError("\(manifestURL.lastPathComponent): \(error.localizedDescription)") }
     try manifest.validate()
     let entry = try NoodletPath.child(manifest.entry, in: self.url)
     guard try entry.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {

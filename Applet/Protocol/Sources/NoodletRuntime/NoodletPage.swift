@@ -49,6 +49,7 @@ public typealias NoodletColor = UIColor
     private let log: (String, String) -> Void
     private let network: WebNetwork
     private let localNetwork: Bool
+    private let offline: Bool
     private var loadContinuation: CheckedContinuation<Void, Error>?
     private var loadTimer: Task<Void, Never>?
     private var cancellations: [UUID: () -> Void] = [:]
@@ -69,17 +70,18 @@ public typealias NoodletColor = UIColor
     /// `configure` adds the app's own scripts ahead of the bridge. `localNetwork` is whether the
     /// person allowed the noodlet this device and the network it is on, as it declared.
     public init(root: URL, manifest: NoodletManifest, store: any NoodletStore, dataStore: WKWebsiteDataStore,
-                frame: CGRect = .zero, features: [String] = [], localNetwork: Bool = false,
+                frame: CGRect = .zero, features: [String] = [], localNetwork: Bool = false, offline: Bool = false,
                 log: @escaping (String, String) -> Void, configure: (WKWebViewConfiguration) -> Void = { _ in }) {
         self.root = root.standardizedFileURL
         served = root.standardizedFileURL.resolvingSymlinksInPath()
-        package = NoodletPackageScheme(root: served)
+        package = NoodletPackageScheme(root: served, offline: offline)
+        self.offline = offline
         self.manifest = manifest
         self.store = store
         network = WebNetwork(localNetwork: localNetwork)
         self.localNetwork = localNetwork
         self.log = log
-        self.features = Self.commonFeatures + (localNetwork ? ["local-network"] : []) + features
+        self.features = offline ? ["storage", "data"] + features : Self.commonFeatures + (localNetwork ? ["local-network"] : []) + features
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = dataStore
         configuration.setURLSchemeHandler(package, forURLScheme: NoodletPackageScheme.scheme)
@@ -129,9 +131,10 @@ public typealias NoodletColor = UIColor
             source: NoodletDrawnHandler.script, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient))
         configuration.userContentController.addUserScript(WKUserScript(
             source: NoodletDownloads.linkNames, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .defaultClient))
+        let scriptName = root.pathExtension == "noodlet" ? "noodle" : AppletFormat.scriptName
         let listed = (try? JSONSerialization.data(withJSONObject: self.features)).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
         configuration.userContentController.addUserScript(WKUserScript(
-            source: "(() => { const features = \(listed);\n\(Self.bridge)\n})();",
+            source: "(() => { const features = \(listed), scriptName = '\(scriptName)';\n\(Self.bridge)\n})();",
             injectionTime: .atDocumentStart, forMainFrameOnly: true))
     }
 
@@ -193,7 +196,20 @@ public typealias NoodletColor = UIColor
             responsiveness.began = .now
             watch()
         }
-        if !localNetwork {
+        if offline {
+            // Also block subresources in frames, including documents that have no package headers.
+            let rules = #"""
+            [
+              {"trigger":{"url-filter":"^https?://"},"action":{"type":"block"}},
+              {"trigger":{"url-filter":"^wss?://"},"action":{"type":"block"}},
+              {"trigger":{"url-filter":"^ftp://"},"action":{"type":"block"}}
+            ]
+            """#
+            guard let list = try await WKContentRuleListStore.default().compileContentRuleList(
+                forIdentifier: "noodlet-offline-v1", encodedContentRuleList: rules)
+            else { throw AppletError("Could not load the offline policy.") }
+            web.configuration.userContentController.add(list)
+        } else if !localNetwork {
             let list = try await WKContentRuleListStore.default().compileContentRuleList(
                 forIdentifier: "noodlet-local-network-v1", encodedContentRuleList: NoodletManifest.localNetworkRules)
             if let list { web.configuration.userContentController.add(list) }
@@ -220,7 +236,7 @@ public typealias NoodletColor = UIColor
         let pending = cancellations.values
         cancellations.removeAll()
         for cancel in pending { cancel() }
-        finishLoad(AppletError("Noodlet stopped."))
+        finishLoad(AppletError("\(AppletFormat.title) stopped."))
         watching?.cancel()
         watching = nil
         downloads.cancelAll()
@@ -313,7 +329,7 @@ public typealias NoodletColor = UIColor
     }
 
     public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        let message = "WebKit content process terminated. Restart the noodlet to recover."
+        let message = "WebKit content process terminated. Restart the \(AppletFormat.noun) to recover."
         log("crash", message)
         finishLoad(AppletError(message))
         failed?(message)
@@ -322,6 +338,9 @@ public typealias NoodletColor = UIColor
     public func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                         decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = navigationAction.request.url else { return decisionHandler(.cancel) }
+        if offline && !NoodletPackageScheme.contains(url) && !["about", "blob", "data"].contains(url.scheme ?? "") {
+            return decisionHandler(.cancel)
+        }
         // Keep the privileged page on its package origin. Remote content belongs in a browser, or
         // in a frame of the page when it is a site the manifest embeds.
         let target: WKFrameInfo? = navigationAction.targetFrame
@@ -380,8 +399,9 @@ public typealias NoodletColor = UIColor
     }
 
     private func openExternally(_ url: URL) {
+        guard !offline else { return }
         if !NoodletFiles.openExternally(url, over: web) {
-            log("navigation", "Web links open in the browser only while the noodlet is in the foreground.")
+            log("navigation", "Web links open in the browser only while the \(AppletFormat.noun) is in the foreground.")
         }
     }
 
@@ -401,8 +421,8 @@ public typealias NoodletColor = UIColor
     /// A page's `<input type=file>` opens the Mac's file picker. iOS shows its own.
     public func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
                         initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
-        guard NoodletFiles.seenWindow(of: webView) != nil else {
-            log("files", "File inputs need the noodlet in the foreground, on the device it runs on.")
+        guard !offline, NoodletFiles.seenWindow(of: webView) != nil else {
+            log("files", "File inputs need the \(AppletFormat.noun) in the foreground, on the device it runs on.")
             return completionHandler(nil)
         }
         Task { completionHandler(await NoodletFiles.chooseUploads(parameters, over: webView)) }
@@ -411,6 +431,7 @@ public typealias NoodletColor = UIColor
 
     public func webView(_ webView: WKWebView, decideMediaCapturePermissionsFor origin: WKSecurityOrigin,
                         initiatedBy frame: WKFrameInfo, type: WKMediaCaptureType) async -> WKPermissionDecision {
+        guard !offline else { return .deny }
         let needed: Set<String> =
             switch type {
             case .microphone: ["microphone"]
@@ -446,12 +467,12 @@ public typealias NoodletColor = UIColor
     public func webView(_ webView: WKWebView, requestDisplayCapturePermissionFor origin: WKSecurityOrigin,
                         initiatedBy frame: WKFrameInfo, withSystemAudio: Bool,
                         decisionHandler: @escaping @convention(block) (Int) -> Void) {
-        let declared = manifest.permissions?.contains("screen-capture") == true
-        let allowed = Self.mayCapture(["screen-capture"], permissions: manifest.permissions, origin: origin.protocol,
+        let declared = !offline && manifest.permissions?.contains("screen-capture") == true
+        let allowed = !offline && Self.mayCapture(["screen-capture"], permissions: manifest.permissions, origin: origin.protocol,
                                       frame: frame.securityOrigin.protocol)
         log("permissions", allowed ? "Screen capture offered to the user."
-            : declared ? "Screen capture denied to a site the noodlet embeds."
-            : "Screen capture denied; declare screen-capture in noodlet.json.")
+            : declared ? "Screen capture denied to a site the \(AppletFormat.noun) embeds."
+            : "Screen capture denied; declare screen-capture in \(AppletFormat.manifest).")
         decisionHandler(allowed ? 1 : 0)
     }
 
@@ -468,6 +489,9 @@ public typealias NoodletColor = UIColor
     /// WKScriptMessage, which has no public initializer. Returns the (value, error) pair the page receives.
     public func handleBridge(operation: String, body: [String: Any]) async -> (Any?, String?) {
         do {
+            if offline && (operation == "fetch" || operation == "secret") {
+                throw AppletError("Unavailable in offline applets.")
+            }
             switch operation {
             case "fetch":
                 // The body waits in a file, for the page to read from the package's own site.
@@ -501,7 +525,7 @@ public typealias NoodletColor = UIColor
                                       didReceive message: WKScriptMessage) async -> (Any?, String?) {
         guard Self.isTrustedBridgeSource(isMainFrame: message.frameInfo.isMainFrame, url: message.frameInfo.request.url),
               let body = message.body as? [String: Any], let operation = body["operation"] as? String
-        else { return (nil, "The bridge is available only to the noodlet's main page.") }
+        else { return (nil, "The bridge is available only to the \(AppletFormat.noun)'s main page.") }
         return await handleBridge(operation: operation, body: body)
     }
 
@@ -557,16 +581,16 @@ public typealias NoodletColor = UIColor
     private func bounded<T>(
         patience: Duration = .seconds(20), _ begin: (@escaping @MainActor @Sendable (Result<T, Error>) -> Void) -> Void
     ) async throws -> T {
-        guard !stopped else { throw AppletError("Noodlet stopped.") }
+        guard !stopped else { throw AppletError("\(AppletFormat.title) stopped.") }
         let id = UUID()
         return try await withCheckedThrowingContinuation { continuation in
             let result = OperationResult(continuation)
-            cancellations[id] = { result.finish(.failure(AppletError("Noodlet stopped."))) }
+            cancellations[id] = { result.finish(.failure(AppletError("\(AppletFormat.title) stopped."))) }
             let timer = Task { [weak self] in
                 try? await Task.sleep(for: patience)
                 guard !Task.isCancelled else { return }
                 self?.cancellations.removeValue(forKey: id)
-                result.finish(.failure(AppletError("Web operation timed out. Inspect logs, terminate, or restart the noodlet.")))
+                result.finish(.failure(AppletError("Web operation timed out. Inspect logs, terminate, or restart the \(AppletFormat.noun).")))
             }
             begin { [weak self] value in
                 timer.cancel()

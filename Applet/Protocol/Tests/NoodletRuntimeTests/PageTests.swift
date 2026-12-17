@@ -35,6 +35,20 @@ final class MemoryStore: NoodletStore, @unchecked Sendable {
 }
 
 @MainActor final class PageTests: XCTestCase {
+    func testOfflinePageKeepsLocalDataButDisablesNetworkAndSecrets() async throws {
+        let root = FileManager.default.temporaryDirectory
+        let store = MemoryStore()
+        let page = NoodletPage(root: root, manifest: NoodletManifest(title: "Board"), store: store,
+                               dataStore: .nonPersistent(), offline: true, log: { _, _ in })
+        defer { page.stop() }
+        XCTAssertEqual(page.features, ["storage", "data"])
+        for operation in ["fetch", "secret"] {
+            let (_, error) = await page.handleBridge(operation: operation, body: [:])
+            XCTAssertEqual(error, "Unavailable in offline applets.")
+        }
+        XCTAssertTrue(store.calls.isEmpty)
+    }
+
     private func page(localNetwork: Bool = false, theme: NoodletManifest.Theme? = nil, features: [String] = [],
                       files: [String: String] = [:], log: @escaping (String, String) -> Void = { _, _ in },
                       shape: (inout NoodletManifest) -> Void = { _ in }) throws -> (NoodletPage, MemoryStore, URL) {

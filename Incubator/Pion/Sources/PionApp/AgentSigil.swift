@@ -76,7 +76,7 @@ struct AgentProfilePopup: View {
                          openWindow(id: "main")
                      },
                      openBrowser: { id in
-                         try model.selectBrowserFromProfile?(id)
+                         try model.selectBrowser?(id, nil)
                          openWindow(id: "main")
                      },
                      close: close)
@@ -139,7 +139,7 @@ private struct AgentProfile: View {
                 avatar: pionComputerAvatar, reportError: { model.problem = $0 }, open: { try openComputer($0) })))
         }
         let browsers = model.browsers.assigned(to: agent)
-        if !browsers.isEmpty, model.selectBrowserFromProfile != nil, OrganisationStatus.shared.allows(.browsers) {
+        if !browsers.isEmpty, model.selectBrowser != nil, OrganisationStatus.shared.allows(.browsers) {
             actions.append(.custom("browser", CompanionOpenButton(title: "Browser", systemImage: "globe",
                 items: browsers.map { CompanionAssignmentItem(id: $0.id, name: $0.name, state: $0.paused ? "Paused" : "Ready",
                     symbol: $0.symbol, colour: $0.colour, icon: $0.icon) },

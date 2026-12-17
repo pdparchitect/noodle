@@ -1,3 +1,4 @@
+import AppletBridge
 import NoodleCore
 import XCTest
 
@@ -11,6 +12,50 @@ import XCTest
     }
 
     override func tearDownWithError() throws { try? FileManager.default.removeItem(at: root) }
+
+    func testAppletLinksUseTheRegisteredSchemeAndOnlyOpenBareIDs() throws {
+        let plist = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Support/Info.plist")
+        let source = try String(contentsOf: plist, encoding: .utf8)
+            .replacingOccurrences(of: "<PION_UPDATES_ENABLED/>", with: "<false/>")
+        let info = try XCTUnwrap(try PropertyListSerialization.propertyList(from: Data(source.utf8), format: nil) as? [String: Any])
+        let types = try XCTUnwrap(info["CFBundleURLTypes"] as? [[String: Any]])
+        let schemes = types.flatMap { $0["CFBundleURLSchemes"] as? [String] ?? [] }
+        let scheme = try XCTUnwrap(info["EmbeddedAppletScheme"] as? String)
+        XCTAssertEqual(schemes.first, "$(PION_URL_SCHEME)")
+        XCTAssertTrue(schemes.contains(scheme))
+        XCTAssertEqual(scheme.replacingOccurrences(of: "$(PION_URL_SCHEME)", with: "pion"), "pion-applet")
+
+        let model = PionModel(root: root, messenger: nil, isScripted: true)
+        let id = UUID(), link = NoodletLink.url(for: id)
+        XCTAssertThrowsError(try model.openAppletLink(link))
+        var opened: [UUID] = []
+        model.openApplet = { opened.append($0) }
+        try model.openAppletLink(link)
+        for invalid in [link.appendingPathComponent("path"), URL(string: link.absoluteString + "?x=1")!,
+                        NoodletLink.url(for: id, build: .development)] {
+            XCTAssertThrowsError(try model.openAppletLink(invalid))
+        }
+        XCTAssertEqual(opened, [id])
+    }
+
+    func testSharedStackKeepsLatestAppletInItsConversation() throws {
+        let model = PionModel(root: root, messenger: nil, isScripted: true)
+        model.start()
+        let agent = try model.createAgent(name: "Avery", description: nil, instructions: "", provider: nil, model: nil)
+        let chat = try XCTUnwrap(model.directConversation(of: agent))
+        let other = try model.createAgent(name: "Blake", description: nil, instructions: "", provider: nil, model: nil)
+        let elsewhere = try XCTUnwrap(model.directConversation(of: other))
+        let board = CompanionLink.noodlet(UUID()).url
+        let browser = CompanionLink.browser(UUID(), tab: UUID()).url
+        for url in [board, browser, board] {
+            let file = try model.repository.importLinkAttachment(url, into: chat.id)
+            model.remember([file], pending: file)
+            model.sendDraft(to: chat.id)
+        }
+        XCTAssertEqual(model.companions(in: chat).compactMap(\.url), [board, browser])
+        XCTAssertTrue(model.companions(in: elsewhere).isEmpty)
+    }
 
     func testAnUnsentAnnotationWaitsInTheDraftAcrossLaunches() throws {
         let model = PionModel(root: root, messenger: nil, isScripted: true)

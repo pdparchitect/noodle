@@ -15,9 +15,14 @@ public enum AppletBuildIdentity: String, CaseIterable, Sendable {
     public var hubID: String { "com.pdparchitect.noodle.hub" + suffix }
     public var clientIDs: [String] { [noodleID, hubID] }
     public var groupSuffix: String { "com.pdparchitect.noodle.applets" + suffix }
-    public var appName: String { "Noodle Applet" + (self == .development ? " Dev" : "") }
-    public var fileExtension: String { self == .development ? "noodlet-dev" : "noodlet" }
-    public var urlScheme: String { fileExtension }
+    public var appName: String {
+        if AppletFormat.embeddedScheme != nil {
+            return Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? AppletFormat.scriptName.capitalized
+        }
+        return "Noodle Applet" + (self == .development ? " Dev" : "")
+    }
+    public var fileExtension: String { self == .development ? "noodlet-dev" : AppletFormat.packageExtension ?? "noodlet" }
+    public var urlScheme: String { self == .development ? fileExtension : AppletFormat.embeddedScheme ?? fileExtension }
     public var contentType: String { "com.pdparchitect.noodle." + fileExtension }
     private var suffix: String { self == .development ? ".local" : "" }
 
@@ -26,6 +31,7 @@ public enum AppletBuildIdentity: String, CaseIterable, Sendable {
     }
     public static func document(_ url: URL) -> Self? {
         guard url.isFileURL else { return nil }
+        if url.pathExtension == "noodlet" { return .production }
         // Existing development packages remain readable; all new documents use Dev.
         if url.pathExtension == "noodlet-local" { return .development }
         return allCases.first { $0.fileExtension == url.pathExtension }

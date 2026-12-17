@@ -21,7 +21,7 @@
     if (!event.isTrusted || event.button !== 0 || !(event.target instanceof Element)) return;
     if (event.target.closest('button,a,input,textarea,select,label,[role="button"],[contenteditable="true"]')) return;
     for (let element = event.target; element; element = element.parentElement) {
-      const region = getComputedStyle(element).getPropertyValue('--noodle-app-region').trim();
+      const region = getComputedStyle(element).getPropertyValue('--' + scriptName + '-app-region').trim();
       if (region === 'no-drag') return;
       if (region === 'drag') {
         event.preventDefault();
@@ -75,7 +75,7 @@
   const readBytes = async path => { const value = await send({operation:'read', path}); return value === null ? null : decode(value); };
   const writeBytes = async (path, data) => send({operation:'write', path, data:await encode(data)});
   const list = prefix => send({operation:'list', path:prefix});
-  Object.defineProperty(window, 'noodle', {value:Object.freeze({
+  Object.defineProperty(window, scriptName, {value:Object.freeze({
     version:1,
     features:Object.freeze([...features]),
     fetch:nativeFetch,
@@ -94,10 +94,11 @@
     secrets:Object.freeze({get:name=>send({operation:'secret',action:'get',name}),set:(name,value)=>send({operation:'secret',action:'set',name,value}),delete:name=>send({operation:'secret',action:'delete',name}),names:()=>send({operation:'secret',action:'names'})}),
     window:Object.freeze(Object.fromEntries(['close','minimize','zoom','toggleFullScreen'].map(action=>[action,()=>send({operation:'window',action})])))
   }), writable:false});
+  const targetAttribute = 'data-' + location.hostname + '-id';
   window.__noodletControl = async r => {
     if(r.operation==='step') return await window.__noodletAnimation.step(r.frames ?? 1);
     const rect = e => {const b=e.getBoundingClientRect();return {x:b.x,y:b.y,width:b.width,height:b.height};};
-    if(r.operation==='inspect') return {title:document.title,url:location.href,rendering:window.__noodletAnimation.state(),viewport:{width:innerWidth,height:innerHeight},text:document.body?.innerText.slice(0,20000),elements:[...document.querySelectorAll('button,input,textarea,select,a,[role],[contenteditable],canvas')].slice(0,500).map((e,i)=>{e.dataset.noodletId=String(i);return {target:`[data-noodlet-id="${i}"]`,tag:e.tagName,role:e.getAttribute('role'),name:e.getAttribute('aria-label')||e.getAttribute('placeholder')||e.innerText?.slice(0,160),value:e.value,disabled:!!e.disabled,rect:rect(e)};})};
+    if(r.operation==='inspect') return {title:document.title,url:location.href,rendering:window.__noodletAnimation.state(),viewport:{width:innerWidth,height:innerHeight},text:document.body?.innerText.slice(0,20000),elements:[...document.querySelectorAll('button,input,textarea,select,a,[role],[contenteditable],canvas')].slice(0,500).map((e,i)=>{e.setAttribute(targetAttribute,String(i));return {target:`[${targetAttribute}="${i}"]`,tag:e.tagName,role:e.getAttribute('role'),name:e.getAttribute('aria-label')||e.getAttribute('placeholder')||e.innerText?.slice(0,160),value:e.value,disabled:!!e.disabled,rect:rect(e)};})};
     const e = r.target ? document.querySelector(r.target) : (r.x!==undefined && r.y!==undefined ? document.elementFromPoint(r.x,r.y) : document.activeElement);
     if(!e) throw Error('No element matches the target. Inspect the current page first.');
     const b=e.getBoundingClientRect(), x=r.x??b.x+b.width/2,y=r.y??b.y+b.height/2;

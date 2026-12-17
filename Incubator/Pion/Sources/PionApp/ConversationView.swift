@@ -163,6 +163,8 @@ struct ConversationView: View {
         .navigationTitle(investigation?.reference ?? conversation.displayName)
         .navigationSubtitle(investigation?.title ?? subtitle)
         .toolbar { toolbar }
+        .environment(model)
+        .environment(\.embeddedCompanions, true)
         .onChange(of: conversation.id) { _, _ in
             attachmentPreview.close()
             screenCapturePreview.close()
@@ -194,6 +196,15 @@ struct ConversationView: View {
 
     private func showPreview(_ attachment: ConversationAttachment, among group: [ConversationAttachment] = []) {
         selectedAttachmentID = attachment.id
+        if attachment.opensInCompanion {
+            attachmentPreview.close()
+            screenCapturePreview.close()
+            Task {
+                do { try await model.openCompanion(attachment) }
+                catch { model.problem = error.localizedDescription }
+            }
+            return
+        }
         opening.open(attachment, among: group, host: model)
     }
 
@@ -203,6 +214,7 @@ struct ConversationView: View {
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        ToolbarItem { ConversationCompanionsMenu(conversation: conversation).environment(model).environment(\.embeddedCompanions, true) }
         // Noodle's pause line: why an agent here doesn't answer, and Sign In, Unsuspend or Kick to bring it back.
         if let pause = model.pause(of: conversation) {
             ToolbarItem {

@@ -1412,7 +1412,7 @@ public struct WorkspaceRepository: Sendable {
         let data = try PropertyListSerialization.data(fromPropertyList: ["URL": url.absoluteString], format: .xml, options: 0)
         let name: String
         switch CompanionLink(url) {
-        case .noodlet: name = "Noodlet"
+        case .noodlet: name = AppletFormat.title
         case .browser, .computer: name = Self.linkFilename(card?.title) ?? (BrowserLink.target(in: url) != nil ? "Browser" : "Computer")
         case nil: name = url.host ?? "Link"
         }

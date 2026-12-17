@@ -15,6 +15,7 @@ struct MainWindow: View {
     let setup: HarnessSetupController
     let computers: ComputerStore?
     let browsers: BrowserPresentation?
+    let applets: EmbeddedAppletHost?
     @Environment(\.openWindow) private var openWindow
     /// The browsers there when New Browser opened, so the one it made is shown after.
     @State private var browsersBeforeCreating: Set<UUID> = []
@@ -76,7 +77,7 @@ struct MainWindow: View {
     @ViewBuilder private var content: some View {
         @Bindable var model = model
         NavigationSplitView {
-            Sidebar(model: model, window: window, computers: computers, browsers: browsers)
+            Sidebar(model: model, window: window, computers: computers, browsers: browsers, applets: applets)
                 .navigationSplitViewColumnWidth(min: 280, ideal: 326, max: 380)
         } detail: {
             if let id = window.selectedComputer, let computers, OrganisationStatus.shared.allows(.computers) {
@@ -156,6 +157,54 @@ struct MainWindow: View {
     }
 }
 
+/// As in Applet, opening a saved dashboard or presentation brings its own window forward.
+private struct AppletSidebar: View {
+    @ObservedObject var library: AppletLibrary
+    @ObservedObject var runtime: AppletRuntime
+    let icons: Bool
+    let report: (String) -> Void
+
+    var body: some View {
+        Group {
+            if !library.entries.isEmpty {
+                if icons {
+                    SidebarGridHeading(title: "Applets")
+                    ConversationIconGrid { items }.padding(.vertical, 4)
+                } else {
+                    Section("Applets") { items }
+                }
+            }
+        }
+        .onChange(of: runtime.error) { _, error in
+            if let error { runtime.error = nil; report(error) }
+        }
+        .onChange(of: library.error) { _, error in
+            if let error { library.error = nil; report(error) }
+        }
+    }
+
+    private var items: some View {
+        ForEach(library.entries) { entry in
+            let detail = entry.package.manifest.summary ?? ""
+            Button { runtime.open(entry.package) } label: {
+                if icons {
+                    SidebarItemTile(title: entry.title, detail: detail, tone: AnyShapeStyle(.secondary),
+                                    emphasized: false, selected: false) { size in icon(size) }
+                } else {
+                    SidebarItemRow(title: entry.title, detail: detail, timestamp: "") { size in icon(size) }
+                }
+            }
+            .buttonStyle(.plain)
+            .help(entry.title)
+        }
+    }
+
+    private func icon(_ size: CGFloat) -> some View {
+        Image(systemName: "square.grid.2x2").font(.system(size: size * 0.62))
+            .frame(width: size, height: size)
+    }
+}
+
 // MARK: - Sidebar
 
 struct Sidebar: View {
@@ -163,6 +212,7 @@ struct Sidebar: View {
     @Bindable var window: WindowState
     let computers: ComputerStore?
     let browsers: BrowserPresentation?
+    let applets: EmbeddedAppletHost?
     @AppStorage(SidebarOptions.showsClosedKey) private var showsClosed = false
     @AppStorage(SidebarTools.key) private var showsTools = false
     @AppStorage(ConversationListStyle.key) private var style = ConversationListStyle.standard.rawValue
@@ -282,6 +332,9 @@ struct Sidebar: View {
         if let browsers, OrganisationStatus.shared.allows(.browsers) {
             PionBrowserSidebar(presentation: browsers, icons: icons, selected: window.selectedBrowser, interactive: !model.isScripted,
                                select: { select(.browser($0)) })
+        }
+        if let applets {
+            AppletSidebar(library: applets.library, runtime: applets.runtime, icons: icons) { model.problem = $0 }
         }
         if showsTools, !model.connectionsController.registry.connections.isEmpty {
             if icons {

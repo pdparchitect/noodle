@@ -10,6 +10,8 @@ public enum NoodletLink {
     /// Recognition preserves both channels so a foreign link can be displayed with
     /// an unavailable message. Opening/access must additionally call requireID.
     public static func build(in url: URL) -> AppletBuildIdentity? {
+        // Existing conversation attachments still resolve against the host's own registry.
+        if url.scheme?.lowercased() == "noodlet" { return .production }
         if url.scheme?.lowercased() == "noodlet-local" { return .development }
         return AppletBuildIdentity.allCases.first { $0.urlScheme == url.scheme?.lowercased() }
     }
@@ -28,9 +30,9 @@ public enum NoodletLink {
         return self.url(for: id, build: build)
     }
     public static func requireID(in url: URL, build: AppletBuildIdentity = .current) throws -> UUID {
-        guard let id = id(in: url) else { throw AppletError("Invalid noodlet link.") }
+        guard let id = id(in: url) else { throw AppletError("Invalid \(AppletFormat.noun) link.") }
         guard self.build(in: url) == build else {
-            throw AppletError("This noodlet belongs to the other environment and is unavailable in \(build.appName).", code: "environment-mismatch")
+            throw AppletError("This \(AppletFormat.noun) belongs to the other environment and is unavailable in \(build.appName).", code: "environment-mismatch")
         }
         return id
     }

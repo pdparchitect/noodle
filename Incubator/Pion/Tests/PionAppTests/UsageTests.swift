@@ -4,6 +4,22 @@ import XCTest
 
 /// What Pion's agents use is kept, as Noodle keeps it, for the Usage window and a resumed session's totals.
 @MainActor final class UsageTests: XCTestCase {
+    func testStorageSeparatesComputerAndAppletDataWithoutCountingEitherTwice() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let support = root.appendingPathComponent("Library/Application Support")
+        let data = support.appendingPathComponent("Noodle")
+        for path in ["Computers/Disks", "Applets/Data/Board"] {
+            let folder = data.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data(repeating: 1, count: 16_384).write(to: folder.appendingPathComponent("saved"))
+        }
+        let snapshot = StorageSnapshot.measure(dataRoot: data, applicationSupport: support,
+                                               library: root.appendingPathComponent("Library"))
+        XCTAssertEqual(snapshot.kinds.keys.map(\.rawValue).sorted(), ["Applets", "Computers"])
+        XCTAssertNil(snapshot.kinds[.other])
+    }
+
     func testWhatAgentsUseIsRecordedAndKept() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("PionUsage-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }

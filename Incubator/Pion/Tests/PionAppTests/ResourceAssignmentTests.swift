@@ -36,6 +36,24 @@ import XCTest
         try AgentFolder.granted(workspace: model.repository.directory(for: agent), protecting: [model.repository.rootURL])
     }
 
+    func testAppletsAreAvailableToAgentsOnlyWithAnEmbeddedHost() throws {
+        let first = try agent()
+        XCTAssertFalse(model.toolManifests(for: first.id).contains { $0.id == "applet" })
+        let embedded = PionModel(root: model.repository.rootURL, messenger: nil, isScripted: true,
+                                 appletConnection: { _ in throw CaseError("Unexpected request.") })
+        embedded.start()
+        defer { embedded.stop() }
+        let second = try embedded.createAgent(name: "Brisk Otter", description: nil, instructions: "", provider: nil, model: nil)
+        for id in [first.id, second.id] {
+            let grants = embedded.toolManifests(for: id).filter { $0.id == "applet" }
+            XCTAssertEqual(grants.count, 1)
+            XCTAssertTrue(try XCTUnwrap(grants.first).summary.contains("offline"))
+        }
+        embedded.stop()
+        embedded.start()
+        XCTAssertTrue(embedded.toolManifests(for: first.id).contains { $0.id == "applet" })
+    }
+
     func testAgentAssignmentsAreSavedAndActuallyGrantedToTheBrokerAndSandbox() throws {
         let assigned = try agent(resources: .init(folders: [folder], connections: [connection.id]))
         let other = try agent("Brisk Otter")

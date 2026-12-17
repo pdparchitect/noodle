@@ -1,3 +1,5 @@
+import AppletBridge
+import NoodleAppletTools
 import ComputerBridge
 import AppKit
 import BrowserBridge
@@ -29,7 +31,7 @@ struct PionApp: App {
         // Noodle's main window scene: links that open Pion go to it, welcome or not, never to a new window.
         MainWindowScene {
             MainWindow(model: delegate.model, window: delegate.window, setup: delegate.settings.setup, computers: delegate.computerStore,
-                       browsers: delegate.browserPresentation)
+                       browsers: delegate.browserPresentation, applets: delegate.appletHost)
                 .fixedComputerPanelAppearance()
                 .environment(\.computerIconColours, (Color.markDisc, Color.markInk))
                 .environment(delegate.calls)
@@ -39,8 +41,12 @@ struct PionApp: App {
                 .background { Backdrop().ignoresSafeArea() }
                 .modifier(WindowSurfaceBackground())
         } onOpenURL: { [model = delegate.model] url in
-            // pion://shared is the delegate's, as in Noodle; the rest finish a sign-in.
-            if url.host != "shared" { _ = model.connectionsController.receiveAuthorizationCallback(url) }
+            if let scheme = AppletFormat.embeddedScheme, url.scheme?.lowercased() == scheme {
+                do { try model.openAppletLink(url) }
+                catch { model.problem = error.localizedDescription }
+            } else if url.host != "shared" {
+                _ = model.connectionsController.receiveAuthorizationCallback(url)
+            }
         }
         .defaultSize(width: 1320, height: 840)
         // As in Noodle: even when Pion last quit with it closed, so its windows and notifications have it to open into.
@@ -99,7 +105,7 @@ struct PionApp: App {
         .windowResizability(.contentMinSize)
         .commandsRemoved()
         Settings {
-            PionSettingsView(host: delegate.settings, computerStore: delegate.computerHost?.store)
+            PionSettingsView(host: delegate.settings, computerStore: delegate.computerHost?.store, applets: delegate.appletHost)
                 .environment(delegate.calls)
                 .environment(delegate.settings)
         }
@@ -117,6 +123,7 @@ struct PionApp: App {
         return computerHost?.store
     }
     let browserHost: EmbeddedBrowserHost?
+    let appletHost: EmbeddedAppletHost?
     /// What the browser views show and do, over Pion's own browsers.
     lazy var browserPresentation: BrowserPresentation? = {
         #if PION_DEV_HOOKS
@@ -153,6 +160,7 @@ struct PionApp: App {
             model = scenario.model
             computerHost = nil
             browserHost = nil
+            appletHost = nil
             super.init()
             scenario.window = window
             return
@@ -183,13 +191,27 @@ struct PionApp: App {
         computerHost = try? host.get()
         let browsers = Result { try EmbeddedBrowserHost(root: root.appendingPathComponent("Browsers", isDirectory: true)) }
         browserHost = try? browsers.get()
+        let applets = Result {
+            try EmbeddedAppletHost(root: root.appendingPathComponent("Applets", isDirectory: true),
+                                   agents: WorkspaceRepository(rootURL: root).agentsURL)
+        }
+        appletHost = try? applets.get()
+        let connection: AppletToolProvider.Transport?
+        if let appletHost { connection = { await appletHost.call($0) } }
+        else { connection = nil }
         model = PionModel(root: root, messenger: FileManager.default.isExecutableFile(atPath: messenger.path) ? messenger : nil,
                           hidesInstalledHarnesses: rehearsing, computerStagingRoot: computerHost?.stagingRoot,
                           computerConnection: { try await host.get().call($0) },
                           browserStagingRoot: browserHost?.stagingRoot,
-                          browserConnection: { try await browsers.get().call($0) })
+                          browserConnection: { try await browsers.get().call($0) }, appletConnection: connection)
         super.init()
+        if let appletHost {
+            model.openApplet = { id in
+                appletHost.runtime.open(try appletHost.library.package(for: id))
+            }
+        }
         if case .failure(let error) = host { model.problem = "Pion could not open its computers: \(error.localizedDescription)" }
+        if case .failure(let error) = applets { model.problem = "Pion could not open its applets: \(error.localizedDescription)" }
         if case .failure(let error) = browsers { model.problem = "Pion could not open its browsers: \(error.localizedDescription)" }
     }
 
@@ -211,11 +233,12 @@ struct PionApp: App {
             try ComputerController.requireAllowed()
             self.window.selectSidebarItem(.computer(id), in: self.model, fromKeyboard: false)
         }
-        model.selectBrowserFromProfile = { [weak self] id in
+        model.selectBrowser = { [weak self] id, tab in
             guard let self, self.browserPresentation?.library.profiles.contains(where: { $0.id == id }) == true else {
                 throw BrowserError("This browser is no longer available.")
             }
             try BrowserController.requireAllowed()
+            if let tab, !self.model.isScripted { try self.browserHost?.runtime.selectTab(browserID: id, tabID: tab) }
             self.window.selectSidebarItem(.browser(id), in: self.model, fromKeyboard: false)
         }
         if !model.isScripted {
@@ -277,7 +300,7 @@ struct PionApp: App {
     /// Send to Pion's wake-up, pion://shared, which carries nothing: what it sent waits in the app group. Handled here,
     /// as Noodle handles noodle://shared, so it arrives with no window open to take it.
     func application(_ application: NSApplication, open urls: [URL]) {
-        guard urls.contains(where: { $0.host == "shared" }) else { return }
+        guard urls.contains(where: { $0.host == "shared" && $0.scheme?.lowercased() != AppletFormat.embeddedScheme }) else { return }
         Task { await model.deliverShared() }
     }
 
@@ -302,6 +325,7 @@ struct PionApp: App {
 
     private func finishTermination(_ application: NSApplication) -> NSApplication.TerminateReply {
         PionWindows.conversations?.prepareForTermination()
+        appletHost?.shutdown()
         browserHost?.shutdown()
         guard let computerHost else { return .terminateNow }
         model.stop()

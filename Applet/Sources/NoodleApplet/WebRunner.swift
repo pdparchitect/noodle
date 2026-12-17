@@ -41,22 +41,23 @@ final class WebRunner: NSObject, NoodletPageHost, NSWindowDelegate {
   init(
     package: NoodletPackage, dataRoot: URL, log: AppletLog, size: CGSize, storeID: UUID,
     foreground: Bool = false, rememberFrame: Bool = true, testClock: Bool = false,
-    secrets: AppletSecrets = .shared
+    secrets: AppletSecrets = .shared, offline: Bool = false
   ) {
     self.package = package
     self.foreground = foreground
     self.dataRoot = dataRoot
     self.log = log
-    let resources = AppletResources.bundle.url(forResource: "Resources", withExtension: nil)!
+    let resources = AppletResources.bundle.url(forResource: "Resources", withExtension: nil)
+      ?? AppletResources.bundle.bundleURL.appendingPathComponent("Contents/Resources")
     let animation = (try? String(contentsOf: resources.appendingPathComponent("Animation.js"), encoding: .utf8)) ?? ""
     page = NoodletPage(
       root: package.url, manifest: package.manifest,
       store: AppletDataStore(
         dataRoot: dataRoot, account: AppletSecrets.account(package, dataRoot: dataRoot), secrets: secrets),
       dataStore: WKWebsiteDataStore(forIdentifier: storeID), frame: CGRect(origin: .zero, size: size),
-      features: ["files", "window"],
+      features: offline ? ["window"] : ["files", "window"],
       // The person agreed to what the manifest declares before this page loaded.
-      localNetwork: package.manifest.permissions?.contains("local-network") == true,
+      localNetwork: package.manifest.permissions?.contains("local-network") == true, offline: offline,
       log: { [log] in log.append($0, $1) }
     ) { configuration in
       configuration.preferences.inactiveSchedulingPolicy = .none
@@ -141,7 +142,7 @@ final class WebRunner: NSObject, NoodletPageHost, NSWindowDelegate {
   /// A page taking another's place comes up once it has loaded, over the one it replaces.
   func start(in place: WindowPlace? = nil) async throws {
     setMuted(!foreground)
-    if !foreground { log.append("audio", "Muted: a noodlet makes sound only while it is in the foreground.") }
+    if !foreground { log.append("audio", "Muted: \(AppletFormat.indefinite) makes sound only while it is in the foreground.") }
     if foreground, let place {
       // WebKit draws only a window on screen, so the page loads hidden behind the one it replaces.
       window.setFrame(place.frame, display: false)
@@ -229,7 +230,7 @@ final class WebRunner: NSObject, NoodletPageHost, NSWindowDelegate {
     let selector = NSSelectorFromString("_setAppNapEnabled:")
     typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
     guard let method = class_getInstanceMethod(WKPreferences.self, selector) else {
-      if !enabled { log.append("rendering", "This WebKit build may let a noodlet watched from another device nap, which makes its live view stutter.") }
+      if !enabled { log.append("rendering", "This WebKit build may let \(AppletFormat.indefinite) watched from another device nap, which makes its live view stutter.") }
       return
     }
     unsafeBitCast(method_getImplementation(method), to: Setter.self)(web.configuration.preferences, selector, enabled)
@@ -240,14 +241,14 @@ final class WebRunner: NSObject, NoodletPageHost, NSWindowDelegate {
     guard WKPreferences.responds(to: features), let method = class_getInstanceMethod(WKPreferences.self, selector),
       let speech = (WKPreferences.perform(features)?.takeUnretainedValue() as? [NSObject])?
         .first(where: { $0.value(forKey: "key") as? String == "SpeechSynthesisAPIEnabled" })
-    else { return log.append("audio", "This WebKit build lets a noodlet out of sight speak.") }
+    else { return log.append("audio", "This WebKit build lets \(AppletFormat.indefinite) out of sight speak.") }
     unsafeBitCast(method_getImplementation(method), to: Setter.self)(preferences, selector, false, speech)
   }
   private func setOcclusionDetection(_ enabled: Bool) {
     let selector = NSSelectorFromString("_setWindowOcclusionDetectionEnabled:")
     typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
     guard let method = class_getInstanceMethod(WKWebView.self, selector) else {
-      if !enabled { log.append("rendering", "This WebKit build reports a noodlet watched from another device as hidden to its page.") }
+      if !enabled { log.append("rendering", "This WebKit build reports \(AppletFormat.indefinite) watched from another device as hidden to its page.") }
       return
     }
     unsafeBitCast(method_getImplementation(method), to: Setter.self)(web, selector, enabled)
@@ -311,7 +312,7 @@ final class WebRunner: NSObject, NoodletPageHost, NSWindowDelegate {
     case "dragWindow":
       guard window.isVisible, let event = dragEvent, event.window === window,
         ProcessInfo.processInfo.systemUptime - event.timestamp < 1 else {
-        throw AppletError("Window dragging requires a current user mouse-down inside this noodlet.")
+        throw AppletError("Window dragging requires a current user mouse-down inside this \(AppletFormat.noun).")
       }
       dragEvent = nil
       window.performDrag(with: event)
@@ -350,7 +351,7 @@ final class WebRunner: NSObject, NoodletPageHost, NSWindowDelegate {
         return try await page.snapshot(width: width, afterScreenUpdates: true, patience: .seconds(2))
       } catch {
         drawsOnRequest = false
-        log.append("recording", "Recording what the noodlet last drew: \(error.localizedDescription)")
+        log.append("recording", "Recording what the \(AppletFormat.noun) last drew: \(error.localizedDescription)")
       }
     }
     return try await page.snapshot(width: width)
@@ -365,7 +366,7 @@ final class WebRunner: NSObject, NoodletPageHost, NSWindowDelegate {
   }
   func endFilm() async {
     do { _ = try await evaluate("return window.__noodletAnimation.film.end()") } catch {
-      log.append("recording", "The noodlet may not have its own clock back: \(error.localizedDescription)")
+      log.append("recording", "The \(AppletFormat.noun) may not have its own clock back: \(error.localizedDescription)")
     }
   }
 }

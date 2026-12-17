@@ -5,10 +5,11 @@ import QuickLookThumbnailing
 import SwiftUI
 
 struct NoodletAttachmentCard: View {
-    @Environment(NoodleStore.self) private var store
+    @Environment(CompanionStore.self) private var store
+    @Environment(\.embeddedCompanions) private var embedded
     let url: URL
     let shouldLoad: Bool
-    @State private var title = "Noodlet"
+    @State private var title = AppletFormat.title
     @State private var thumbnail: NSImage?
     @State private var unavailable = false
 
@@ -21,7 +22,7 @@ struct NoodletAttachmentCard: View {
             }
             .frame(maxWidth: .infinity).frame(height: 150)
             Text(title).font(.headline).lineLimit(1)
-            Text(unavailable ? "Noodlet unavailable" : "Noodlet · Click to open")
+            Text(unavailable ? "\(AppletFormat.title) unavailable" : "\(AppletFormat.title) · Click to open")
                 .font(.caption).foregroundStyle(.secondary)
         }
         .padding(12)
@@ -30,7 +31,7 @@ struct NoodletAttachmentCard: View {
         .task(id: shouldLoad) {
             guard shouldLoad else { return }
             do {
-                let preview = try await Self.load(url, from: store.applets)
+                let preview = try await Self.load(url, from: store.applets, presentedOnly: embedded)
                 guard !Task.isCancelled else { return }
                 title = preview.title
                 thumbnail = preview.image
@@ -47,11 +48,13 @@ struct NoodletAttachmentCard: View {
     @MainActor static func shown(_ url: URL) -> (title: String, image: NSImage?)? { loaded[url] }
 
     /// The live noodlet's title and thumbnail, kept for the conversation's Shared popover.
-    @MainActor static func load(_ url: URL, from applets: AppletController) async throws -> (title: String, image: NSImage?) {
+    @MainActor static func load(_ url: URL, from applets: AppletController, presentedOnly: Bool = false) async throws -> (title: String, image: NSImage?) {
         let access = try await oneOfFew { try await applets.resolvePreview(url) }
         defer { withExtendedLifetime(access) {} }
-        var image = access.imageData.flatMap(NSImage.init(data:)) ?? NSImage(contentsOf: access.url.appendingPathComponent("preview.png"))
-        if image == nil {
+        var image = access.imageData.flatMap(NSImage.init(data:))
+        // An embedded host keeps its previews private. Quick Look may start another app's renderer.
+        if image == nil, !presentedOnly { image = NSImage(contentsOf: access.url.appendingPathComponent("preview.png")) }
+        if image == nil, !presentedOnly {
             let request = QLThumbnailGenerator.Request(fileAt: access.url,
                 size: CGSize(width: 560, height: 300), scale: 1, representationTypes: .all)
             image = (try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request))?.nsImage

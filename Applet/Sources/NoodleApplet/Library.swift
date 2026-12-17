@@ -390,15 +390,18 @@ struct HubPerson: Hashable, Identifiable, Decodable {
   }
   func linkID(for package: NoodletPackage) throws -> UUID {
     guard let links else { throw NSError(domain: "NoodletRegistry", code: 1,
-        userInfo: [NSLocalizedDescriptionKey: "Noodlet link registry is unavailable."]) }
+        userInfo: [NSLocalizedDescriptionKey: "\(AppletFormat.title) link registry is unavailable."]) }
     return try links.id(for: package.url)
   }
   func package(for id: UUID) throws -> NoodletPackage {
     guard let url = links?.resolve(id) else { throw NSError(domain: "NoodletRegistry", code: 2,
-        userInfo: [NSLocalizedDescriptionKey: "This noodlet is no longer available."]) }
+        userInfo: [NSLocalizedDescriptionKey: "This \(AppletFormat.noun) is no longer available."]) }
     let package = try NoodletPackage(url: url)
-    // A bookmark can follow a moved file before the library's next scan.
-    if !entries.contains(where: { $0.package.url == package.url }) { try grant(url) }
+    // An external bookmark can follow a moved file before the library's next scan.
+    // A readable package in a bot's workspace already has access, even before it is listed.
+    if !entries.contains(where: { $0.package.url == package.url }), owner(of: package.url) == nil {
+      try grant(url)
+    }
     return package
   }
   /// Lists a noodlet opened with a window, and puts it first among the recent ones.
@@ -530,7 +533,7 @@ struct HubPerson: Hashable, Identifiable, Decodable {
     panel.canChooseDirectories = false
     panel.treatsFilePackagesAsDirectories = false
     panel.allowedContentTypes = [UTType(AppletBuildIdentity.current.contentType) ?? .package]
-    panel.prompt = "Open Noodlet"
+    panel.prompt = "Open \(AppletFormat.title)"
     panel.begin { [weak self] result in
       Task { @MainActor in
         guard result == .OK, let url = panel.url else { return }

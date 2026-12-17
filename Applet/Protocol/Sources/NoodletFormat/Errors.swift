@@ -33,7 +33,7 @@ public enum NoodletPath {
         for component in relative.split(separator: "/") {
             current.appendPathComponent(String(component))
             if let values = try? current.resourceValues(forKeys: [.isSymbolicLinkKey]), values.isSymbolicLink == true {
-                throw AppletError("Symlinks are not allowed inside noodlets: \(relative)")
+                throw AppletError("Symlinks are not allowed inside \(AppletFormat.noun)s: \(relative)")
             }
         }
         return current
@@ -45,7 +45,7 @@ public enum NoodletPath {
     /// opens nothing, and no link below it is followed either. Only a regular file opens.
     public static func open(_ relative: String, in root: URL) throws -> FileHandle {
         try validate(relative)
-        let refused = AppletError("\(relative.prefix(100)) is not a file inside the noodlet.")
+        let refused = AppletError("\(relative.prefix(100)) is not a file inside the \(AppletFormat.noun).")
         var folder = Darwin.open(root.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard folder >= 0 else { throw refused }
         var path = [CChar](repeating: 0, count: Int(MAXPATHLEN))

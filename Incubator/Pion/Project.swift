@@ -74,13 +74,14 @@ let libraryGuides: TargetScript = .post(script: """
 
 /// A command-line helper the app runs from Contents/Helpers. The app signs it when it embeds it.
 func helper(_ name: String, sources: SourceFilesList, dependencies: [TargetDependency],
-            settings: SettingsDictionary = [:]) -> Target {
+            infoPlist: InfoPlist? = nil, settings: SettingsDictionary = [:]) -> Target {
     .target(
         name: name,
         destinations: .macOS,
         product: .commandLineTool,
         bundleId: name,
         deploymentTargets: .macOS("26.0"),
+        infoPlist: infoPlist,
         sources: sources,
         dependencies: dependencies,
         settings: .settings(base: ["PRODUCT_BUNDLE_IDENTIFIER": .string(name), "CODE_SIGNING_ALLOWED": "NO"]
@@ -103,6 +104,8 @@ let project = Project(
         .local(path: "../../Computer/Core"),
         .local(path: "../../Computer/Containers"),
         .local(path: "../../Computer/LocalMac"),
+        .local(path: "../../Applet"),
+        .local(path: "../../Applet/Protocol"),
         .local(path: "../../Browser"),
         .local(path: "../../Browser/BrowserProtocol"),
         .remote(url: "https://github.com/sparkle-project/Sparkle", requirement: .exact("2.9.4")),
@@ -143,6 +146,18 @@ let project = Project(
             infoPlist: .file(path: "Support/Info.plist"),
             sources: [
                 "Sources/PionApp/**",
+                // Applet's engine and storage panel, without the standalone library window, examples or updater.
+                "../../Applet/Sources/NoodleApplet/Library.swift",
+                "../../Applet/Sources/NoodleApplet/Runtime.swift",
+                "../../Applet/Sources/NoodleApplet/WebRunner.swift",
+                "../../Applet/Sources/NoodleApplet/Recording.swift",
+                "../../Applet/Sources/NoodleApplet/WindowPresentation.swift",
+                "../../Applet/Sources/NoodleApplet/NoodletCast.swift",
+                "../../Applet/Sources/NoodleApplet/Resources.swift",
+                "../../Applet/Sources/NoodleApplet/Permissions.swift",
+                "../../Applet/Sources/NoodleApplet/Storage.swift",
+                "../../Applet/Sources/NoodleApplet/Secrets.swift",
+                "../../Applet/Sources/NoodleApplet/AppletStorageSettingsView.swift",
                 // The window background and the effects behind it, the same in Pion and Rook.
                 "../Shared/**",
                 // Noodle's composer, @mention completion and dictation, the transcript's scrolling, the harness
@@ -202,6 +217,8 @@ let project = Project(
                 "../../Sources/Noodle/NoodleServices.swift",
                 "../../Sources/Noodle/IntentSupport.swift",
                 "../../Sources/Noodle/AttachmentInlinePreview.swift",
+                "../../Sources/Noodle/NoodletAttachmentCard.swift",
+                "../../Sources/Noodle/ConversationCompanionsMenu.swift",
                 "../../Sources/Noodle/MessageMarkdownCache.swift",
                 "../../Sources/Noodle/MessageLinkPreview.swift",
                 "../../Sources/Noodle/MessageParts.swift",
@@ -248,6 +265,8 @@ let project = Project(
                 .folderReference(path: "../../Support/ToolIcons"),
                 "Support/AppSymbol.svg",
                 .folderReference(path: "../../Computer/Resources/Runtime"),
+                "../../Applet/Sources/NoodleApplet/Resources/Animation.js",
+                "../../Applet/Sources/NoodleApplet/Resources/Sound.js",
                 "Support/container-registry.json",
                 "Images/brand/desktop-wallpaper.png",
             ],
@@ -255,6 +274,10 @@ let project = Project(
             scripts: [embedHelpers, trimSparkle, computerRuntime, libraryGuides],
             dependencies: [
                 .package(product: "PionCore"),
+                .package(product: "AppletBridge"),
+                .package(product: "AppletCore"),
+                .package(product: "NoodletRuntime"),
+                .package(product: "NoodleAppletTools"),
                 .package(product: "ComputerEngine"),
                 .package(product: "ComputerCore"),
                 .package(product: "BrowserEngine"),
@@ -326,6 +349,7 @@ let project = Project(
                            .package(product: "HubLink"), .package(product: "NoodleBrand"), .package(product: "NoodleRuntimeSettings"),
                            .package(product: "ComputerBridge"), .package(product: "ComputerCore"), .package(product: "ComputerEngine"),
                            .package(product: "NoodleComputerTools"), .package(product: "NoodleHubClient"),
+                           .package(product: "AppletBridge"), .package(product: "NoodleAppletTools"),
                            .package(product: "BrowserBridge"), .package(product: "NoodleBrowserTools")],
             settings: .settings(base: ["CODE_SIGNING_ALLOWED": "NO", "SWIFT_ACTIVE_COMPILATION_CONDITIONS": "$(inherited) PION_DEV_HOOKS"])
         ),
@@ -371,7 +395,11 @@ let project = Project(
             ]) { $1 })
         ),
         helper("messenger", sources: ["../../Sources/NoodleMessenger/**"],
-               dependencies: [.package(product: "NoodleCore"), .package(product: "NoodleToolScripting")]),
+               dependencies: [.package(product: "NoodleCore"), .package(product: "NoodleToolScripting")],
+               // The workspace copy parses --attach before contacting Pion.
+               infoPlist: .dictionary(["EmbeddedAppletScheme": "$(PION_URL_SCHEME)-applet",
+                                       "NoodleProductIdentifier": "$(PION_PRODUCT_BUNDLE_ID)"]),
+               settings: ["CREATE_INFOPLIST_SECTION_IN_BINARY": "YES"]),
         helper("NoodleAppleAgent", sources: ["../../Sources/NoodleAppleAgent/**"],
                dependencies: [.package(product: "NoodleCore"), .package(product: "NoodleAppleRuntime")],
                settings: [

@@ -1,9 +1,11 @@
 import AppKit
+import AppletBridge
 import BrowserBridge
 import ComputerBridge
 import Foundation
 import HubLink
 import HubWire
+import NoodleAppletTools
 import NoodleBrand
 import NoodleBrowserTools
 import NoodleCore
@@ -27,9 +29,17 @@ import UniformTypeIdentifiers
     let budgets: BotBudgets
     let computers: ComputerController
     let browsers: BrowserController
+    let applets: AppletController
     let connectionsController: ToolConnectionsController
     @ObservationIgnored var selectComputerFromProfile: ((UUID) throws -> Void)?
-    @ObservationIgnored var selectBrowserFromProfile: ((UUID) throws -> Void)?
+    @ObservationIgnored var selectBrowser: ((UUID, UUID?) throws -> Void)?
+    @ObservationIgnored var openApplet: ((UUID) throws -> Void)?
+
+    func openAppletLink(_ url: URL) throws {
+        let id = try NoodletLink.requireID(in: url)
+        guard let openApplet else { throw AppletError("Pion’s applet library is unavailable.") }
+        try openApplet(id)
+    }
 
     struct AgentResources {
         var folders: [AgentFolder] = []
@@ -127,10 +137,16 @@ import UniformTypeIdentifiers
          }, browserStagingRoot: URL? = nil,
          browserConnection: @escaping @Sendable (BrowserRequest) async throws -> BrowserResponse = { _ in
              throw BrowserError("Pion’s browser library is unavailable.")
-         }) {
+         }, appletConnection: AppletToolProvider.Transport? = nil) {
         repository = WorkspaceRepository(rootURL: root, launcherExecutableURL: launcher)
         computers = ComputerController(repository: repository, embedded: true, connection: computerConnection)
         browsers = BrowserController(repository: repository, embedded: true, connection: browserConnection)
+        // Always provide a transport, including in scenarios. A missing host must never
+        // fall back to launching the standalone companion or resolving its links.
+        applets = AppletController(connection: { request in
+            guard let appletConnection else { throw AppletError("Pion’s applet library is unavailable.") }
+            return try await appletConnection(request)
+        }, isInstalled: { appletConnection != nil })
         connectionsController = ToolConnectionsController(repository: repository)
         transcriptPositions = TranscriptPositionStore(fileURL: root.appendingPathComponent("scroll-positions.json"))
         store = PionStore(root: root.appendingPathComponent("Pion", isDirectory: true))
@@ -186,6 +202,19 @@ import UniformTypeIdentifiers
         }) { id in
             (try? repository.loadAgents())?.first { $0.id == id }?.displayName
         })
+        if appletConnection != nil {
+            applets.onGrantsChange = { [weak self, toolAssignments] granted in
+                toolAssignments.replace(AppletToolGrant.kind, with: granted)
+                self?.toolBroker?.synchronizeSkills()
+            }
+            applets.onIdle = { [weak self] notices in
+                guard let self else { return }
+                for notice in notices { self.runtime.wake(notice.agentID, note: notice.note, repository: self.repository) }
+            }
+            messenger.noodletHasPreview = { [applets] url in await applets.hasPreview(url) }
+            do { try tools.register(AppletToolProvider(offline: true) { [applets] in try await applets.tool($0) }) }
+            catch { problem = error.localizedDescription }
+        }
         if let computerStagingRoot {
             let evidence = ComputerToolProvider(access: .evidence, stagingRoot: { computerStagingRoot }) { request in
                 try await ComputerController.requireAllowed()
@@ -282,6 +311,7 @@ import UniformTypeIdentifiers
         connectionsController.stopWatching()
         computers.start(agents: agents, monitoring: false)
         browsers.start(agents: agents, monitoring: false)
+        applets.start(agents: agents, monitoring: false)
         if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
         wakeObserver = nil
         toolBroker?.stop()
@@ -304,6 +334,7 @@ import UniformTypeIdentifiers
     private func startTools() throws {
         computers.start(agents: agents, monitoring: !isScripted)
         browsers.start(agents: agents, monitoring: !isScripted)
+        applets.start(agents: agents, monitoring: !isScripted)
         connectionsController.start(agents: agents)
         if toolBroker == nil {
             // Every agent has the case tool; the broker refuses conversations it is not in.
@@ -407,6 +438,8 @@ import UniformTypeIdentifiers
         let loadedAgents = allAgents.filter { $0.archivedAt == nil }
         if loadedAgents != agents {
             agents = loadedAgents
+            // Scripted workspaces have no running brokers to refresh the grants.
+            if isScripted { applets.start(agents: agents, monitoring: false) }
             onAgentsChanged?()
         }
         applySuspensions()
@@ -1406,6 +1439,10 @@ import UniformTypeIdentifiers
     func attachment(_ id: UUID, in conversation: UUID) -> ConversationAttachment? { attachments[conversation]?[id] }
 
     func fileURL(_ attachment: ConversationAttachment) -> URL { repository.attachmentFileURL(attachment) }
+
+    func companions(in conversation: BotConversation) -> [ConversationAttachment] {
+        ConversationAttachment.companions(newestFirst: messages(in: conversation.id).reversed().flatMap { files(of: $0) })
+    }
 
     /// The files a message carries, in its order.
     func files(of message: ChatMessage) -> [ConversationAttachment] {

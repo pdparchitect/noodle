@@ -34,7 +34,7 @@ extension ToolHostServices {
             } else if post.mediaType == NoodletLink.mediaType {
                 // Anyone in the conversation could attach the same link themselves; Noodle Applet decides what it opens.
                 guard let url = URL(string: String(decoding: post.data, as: UTF8.self)), let link = NoodletLink.canonical(url) else {
-                    throw ToolProviderError("The tool returned an invalid noodlet link.")
+                    throw ToolProviderError("The tool returned an invalid \(AppletFormat.noun) link.")
                 }
                 attachment = try repository.importLinkAttachment(link, into: conversation)
             } else if post.mediaType.lowercased().hasPrefix("application/vnd.noodle.") {

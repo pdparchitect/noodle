@@ -17,18 +17,6 @@ extension ConversationAttachment {
     var isComputerLink: Bool { if case .computer = companion { return true } else { return false } }
     var isNoodletLink: Bool { if case .noodlet = companion { return true } else { return false } }
 
-    /// Computers, browser tabs and noodlets open in a companion app instead of Quick Look.
-    private var companionKey: String? {
-        switch companion {
-        case .browser(let id, let tab): "browser:\(id):\(tab?.uuidString ?? "")"
-        case .computer(let id, _, _): "computer:\(id)"
-        case .noodlet(let id): "noodlet:\(id)"
-        case nil: nil
-        }
-    }
-
-    var opensInCompanion: Bool { companionKey != nil }
-
     /// Plain files open in Quick Look together; links, voice messages and annotations open on their own.
     var joinsPreviewGallery: Bool { annotation == nil && url == nil && voice == nil && !opensInCompanion }
 
@@ -44,19 +32,13 @@ extension ConversationAttachment {
         switch companion {
         case .browser: "Browser"
         case .computer: "Computer"
-        default: "Noodlet"
+        default: AppletFormat.title
         }
     }
 
     var companionSymbolName: String { isNoodletLink ? "square.grid.2x2" : previewSymbolName }
 
     var companionTitle: String { card?.title ?? (originalFilename as NSString).deletingPathExtension }
-
-    /// One entry per computer, page or noodlet, keeping its most recent share.
-    static func companions(newestFirst attachments: [ConversationAttachment]) -> [ConversationAttachment] {
-        var seen = Set<String>()
-        return attachments.filter { $0.companionKey.map { seen.insert($0).inserted } ?? false }
-    }
 
     var previewSymbolName: String {
         if annotation != nil { return "text.bubble.fill" }
@@ -81,6 +63,10 @@ private struct CardGlass: ViewModifier {
             content
         }
     }
+}
+
+extension EnvironmentValues {
+    @Entry var embeddedCompanions = false
 }
 
 struct AttachmentInlinePreview: View {
@@ -216,7 +202,10 @@ struct AttachmentInlinePreview: View {
         return attachment.url.flatMap { MessageLink.publicWebURL(from: $0, preservingFragment: true) }
     }
 
+    @Environment(\.embeddedCompanions) private var embeddedCompanions
+
     private var openHint: String {
+        if embeddedCompanions && attachment.opensInCompanion { return "Click or press Space to open" }
         if attachment.isBrowserLink { return "Click or press Space to open in Noodle Browser" }
         if attachment.isComputerLink { return "Click or press Space to open in Noodle Computer" }
         if attachment.isNoodletLink { return "Click or press Space to open in \(AppletBuildIdentity.current.appName)" }

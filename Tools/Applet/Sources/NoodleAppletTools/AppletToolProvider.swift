@@ -10,12 +10,17 @@ import NoodleCore
 public struct AppletToolProvider: ToolProvider {
     public typealias Transport = @Sendable (AppletRequest) async throws -> AppletResponse
     public let kind = ToolProviderKind.builtIn
-    public let manifest = ToolProviderManifest(
-        id: "applet", title: AppletBuildIdentity.current.appName, summary: AppletGuidance.summary,
-        instructions: AppletGuidance.instructions(for: .current), activation: .whenGranted(AppletToolGrant.kind, id: AppletToolGrant.id))
+    public let manifest: ToolProviderManifest
     private let transport: Transport
 
-    public init(transport: @escaping Transport) { self.transport = transport }
+    public init(offline: Bool = false, transport: @escaping Transport) {
+        self.transport = transport
+        manifest = ToolProviderManifest(
+            id: "applet", title: offline ? "Applets" : AppletBuildIdentity.current.appName,
+            summary: offline ? "Build and present offline dashboards, interactive reports and presentations." : AppletGuidance.summary,
+            instructions: offline ? AppletGuidance.offlineInstructions(for: .current) : AppletGuidance.instructions(for: .current),
+            activation: .whenGranted(AppletToolGrant.kind, id: AppletToolGrant.id))
+    }
 
     // MARK: Tool list
 
@@ -52,10 +57,10 @@ public struct AppletToolProvider: ToolProvider {
         let integer: (String) -> [String: Any] = { ["type": "integer", "description": $0] }
         return [
             "path": ["type": "string", "format": "noodle-file", "noodle/access": "folder", "description": "Package folder in your workspace."],
-            "id": string("noodletID or noodlet:// URL of one of your own noodlets."),
+            "id": string(AppletGuidance.localized("noodletID or noodlet:// URL of one of your own noodlets.", for: .current)),
             "session": string("sessionID from open."),
             "link": ["type": "string", "format": "noodle-conversation-link",
-                     "description": "noodlet:// link sent in --conversation, for a noodlet someone shared."],
+                     "description": AppletGuidance.localized("noodlet:// link sent in --conversation, for a noodlet someone shared.", for: .current)],
             "conversation": ["type": "string", "format": "noodle-conversation", "description": "Conversation you participate in."],
             "mode": ["type": "string", "enum": ["background", "headless"], "description": "Defaults to background."],
             "width": integer("Viewport width, 64–4096 points."), "height": integer("Viewport height, 64–4096 points."),
@@ -97,7 +102,7 @@ public struct AppletToolProvider: ToolProvider {
     public func call(_ tool: String, arguments: Data, files: [ToolFile], context: ToolCallContext) async throws -> Data {
         do {
             guard let operation = AppletGuidance.toolOperations.first(where: { $0.rawValue == tool }) else {
-                throw AppletError("Noodle Applet has no tool named \(tool).")
+                throw AppletError("\(AppletBuildIdentity.current.appName) has no tool named \(tool).")
             }
             let all = try JSONSerialization.jsonObject(with: arguments) as? [String: Any] ?? [:]
             let options = all.filter { Self.options(operation).contains($0.key) }
@@ -112,10 +117,10 @@ public struct AppletToolProvider: ToolProvider {
             }
             if operation == .present {
                 guard let url = response.url, (try? NoodletLink.requireID(in: url)) != nil else {
-                    throw AppletError("Update \(AppletBuildIdentity.current.appName) to share noodlet links.")
+                    throw AppletError("Update \(AppletBuildIdentity.current.appName) to share \(AppletFormat.noun) links.")
                 }
-                let post: [String: Any] = ["message": response.title ?? response.text ?? "Noodlet",
-                    "attachment": ["filename": "Noodlet", "mediaType": NoodletLink.mediaType, "data": Data(url.absoluteString.utf8).base64EncodedString()]]
+                let post: [String: Any] = ["message": response.title ?? response.text ?? AppletFormat.title,
+                    "attachment": ["filename": AppletFormat.title, "mediaType": NoodletLink.mediaType, "data": Data(url.absoluteString.utf8).base64EncodedString()]]
                 return try JSONSerialization.data(withJSONObject: [
                     "content": [["type": "text", "text": "Presented."]], "structuredContent": object,
                     "isError": false, "_meta": ["noodle/post": post]], options: [.sortedKeys])
@@ -139,7 +144,7 @@ public struct AppletToolProvider: ToolProvider {
         request.agentID = agent
         if let value = options["id"] as? String {
             request.noodletID = try UUID(uuidString: value) ?? URL(string: value).map { try NoodletLink.requireID(in: $0) }
-            guard request.noodletID != nil else { throw AppletError("Invalid noodlet ID or URL.") }
+            guard request.noodletID != nil else { throw AppletError("Invalid \(AppletFormat.noun) ID or URL.") }
         }
         if let folder = files.first(where: { $0.parameter == "path" }) {
             var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
@@ -155,7 +160,7 @@ public struct AppletToolProvider: ToolProvider {
             request.noodletID = try NoodletLink.requireID(in: url)
             request.owner = "local"
         } else if options["conversation"] != nil, operation != .present {
-            throw AppletError("Use --link with --conversation for a noodlet someone shared.", code: "session-unavailable")
+            throw AppletError("Use --link with --conversation for \(AppletFormat.indefinite) someone shared.", code: "session-unavailable")
         }
         request.mode = options["mode"] as? String
         request.testClock = options["testClock"] as? Bool
@@ -207,6 +212,14 @@ public struct AppletToolProvider: ToolProvider {
     private static func object(_ response: AppletResponse) throws -> [String: Any] {
         var object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(response)) as? [String: Any] ?? [:]
         for key in ["previewBookmark", "data", "artifactID", "version", "features", "controls", "manifest", "stored"] { object[key] = nil }
+        // Only the agent-facing field changes. Keep the shared wire format and any page data intact.
+        if AppletFormat.embeddedScheme != nil {
+            object["appletID"] = object.removeValue(forKey: "noodletID")
+            if var items = object["items"] as? [[String: Any]] {
+                for index in items.indices { items[index]["appletID"] = items[index].removeValue(forKey: "noodletID") }
+                object["items"] = items
+            }
+        }
         return object
     }
 

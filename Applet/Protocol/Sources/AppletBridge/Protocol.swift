@@ -109,7 +109,7 @@ public struct AppletRequest: Codable, Sendable {
     /// noodlets stay out of sight.
     public func keepOutOfSight() throws {
         if operation == .show || mode == "foreground" {
-            throw AppletError("Only the user can bring a noodlet to the foreground, by opening it themselves.", code: "foreground-by-user")
+            throw AppletError("Only the user can bring \(AppletFormat.indefinite) to the foreground, by opening it themselves.", code: "foreground-by-user")
         }
     }
     /// A request as the companion reads it. One from a newer app it cannot read says which app
@@ -124,7 +124,7 @@ public struct AppletRequest: Codable, Sendable {
             throw AppletError("Use --id without --path or package files.")
         }
         if operation.isSurface, sessionID == nil { throw AppletError("Specify --session.") }
-        if [.archive, .store].contains(operation), noodletID == nil { throw AppletError("Name the noodlet by its id.") }
+        if [.archive, .store].contains(operation), noodletID == nil { throw AppletError("Name the \(AppletFormat.noun) by its id.") }
         if (operation == .store) != (store != nil) { throw AppletError("Only a store request carries a store call.") }
         if sessionID != nil, [.open, .build, .validate, .list].contains(operation) {
             throw AppletError("This command does not accept --session.")
@@ -142,10 +142,10 @@ public struct AppletRequest: Codable, Sendable {
             throw AppletError("Preview access is only valid with info.")
         }
         if let annotation, operation != .open || mode != "foreground" || !annotation.isValid {
-            throw AppletError("Only opening a noodlet in the foreground takes a valid annotation shortcut.")
+            throw AppletError("Only opening \(AppletFormat.indefinite) in the foreground takes a valid annotation shortcut.")
         }
         if closeTestSession != nil, operation != .open || mode != "foreground" {
-            throw AppletError("Only opening a noodlet in the foreground closes a test session.")
+            throw AppletError("Only opening \(AppletFormat.indefinite) in the foreground closes a test session.")
         }
         if let mode, !["background", "foreground", "headless"].contains(mode) {
             throw AppletError("Use background, foreground, or headless mode.")

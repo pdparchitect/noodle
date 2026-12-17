@@ -7,8 +7,8 @@ import WebKit
 /// fetch its own files, load modules or share memory between threads, which the web exports of
 /// game engines need. Only files inside the package are served, as `NoodletPath.open` allows.
 @MainActor final class NoodletPackageScheme: NSObject, WKURLSchemeHandler {
-    nonisolated static let scheme = "noodlet-package"
-    nonisolated static let host = "noodlet"
+    nonisolated static let scheme = AppletFormat.noun + "-package"
+    nonisolated static let host = AppletFormat.noun
     /// Isolation lets the page share memory between threads. Remote images, scripts and frames
     /// still load: WebKit does not hold them to it on a scheme of the app's own. Only the package
     /// frames its own pages, which would hand an embedded site the page's origin.
@@ -26,7 +26,12 @@ import WebKit
     /// Responses to the page's web requests, each waiting in a file to be read once.
     private var responses: [String: URL] = [:]
 
-    init(root: URL) { self.root = root }
+    private let offline: Bool
+
+    init(root: URL, offline: Bool = false) {
+        self.root = root
+        self.offline = offline
+    }
 
     /// Where the page finds `relative`, a path inside the package.
     static func url(_ relative: String) throws -> URL {
@@ -66,10 +71,10 @@ import WebKit
         let id = ObjectIdentifier(task)
         running.insert(id)
         let request = task.request
-        let root = root
+        let root = root, offline = offline
         let response = request.url.flatMap(Self.response(in:)).flatMap { responses.removeValue(forKey: $0) }
         Task.detached { [weak self] in
-            let reply = response.map { Self.reply(sending: $0, for: request) } ?? Self.reply(to: request, root: root)
+            let reply = response.map { Self.reply(sending: $0, for: request) } ?? Self.reply(to: request, root: root, offline: offline)
             guard await self?.send(reply.response, to: task, id: id) == true else { return }
             if let body = reply.body, await self?.send(body, to: task, id: id) != true { return }
             var left = reply.length
@@ -131,7 +136,12 @@ import WebKit
                      file: handle, length: Int(size))
     }
 
-    private nonisolated static func reply(to request: URLRequest, root: URL) -> Reply {
+    private nonisolated static func reply(to request: URLRequest, root: URL, offline: Bool) -> Reply {
+        var isolation = Self.isolation
+        if offline {
+            isolation["Content-Security-Policy"] = "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' data: blob:; form-action 'none'; object-src 'none'; frame-ancestors 'self'; base-uri 'none'"
+            isolation["X-DNS-Prefetch-Control"] = "off"
+        }
         let url = request.url ?? URL(string: "\(scheme)://\(host)/")!
         func status(_ code: Int, _ headers: [String: String] = [:]) -> Reply {
             Reply(response: HTTPURLResponse(url: url, statusCode: code, httpVersion: "HTTP/1.1",

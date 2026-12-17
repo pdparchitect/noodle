@@ -67,3 +67,23 @@ public struct LinkCard: Codable, Hashable, Sendable {
         (image?.count ?? 0) <= Self.maximumImageBytes && (icon?.count ?? 0) <= 65_536 && !title.isEmpty
     }
 }
+
+public extension ConversationAttachment {
+    /// Computers, browser tabs and noodlets open in a companion app instead of Quick Look.
+    private var companionKey: String? {
+        switch companion {
+        case .browser(let id, let tab): "browser:\(id):\(tab?.uuidString ?? "")"
+        case .computer(let id, _, _): "computer:\(id)"
+        case .noodlet(let id): "noodlet:\(id)"
+        case nil: nil
+        }
+    }
+
+    var opensInCompanion: Bool { companionKey != nil }
+
+    /// One entry per computer, page or noodlet, keeping its most recent share.
+    static func companions(newestFirst attachments: [ConversationAttachment]) -> [ConversationAttachment] {
+        var seen = Set<String>()
+        return attachments.filter { $0.companionKey.map { seen.insert($0).inserted } ?? false }
+    }
+}
