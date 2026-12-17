@@ -177,6 +177,42 @@ struct DesktopSourceTests {
         #expect(hub.requests == 1 && pc.requests == 2)
     }
 
+    enum HistoryEnd: CaseIterable, Sendable {
+        case missingMessage, unavailable, repeatedPage
+    }
+
+    @Test(arguments: HistoryEnd.allCases, [false, true])
+    func savedPositionStopsPaging(_ end: HistoryEnd, readerScrolled: Bool) async {
+        let hub = Source()
+        hub.sections = [ChatSection(title: "Bots", rows: [row(remoteID, 2)])]
+        let saved = UUID(), first = UUID()
+        hub.history = [first, UUID()]
+        switch end {
+        case .missingMessage:
+            hub.pages = [[UUID()]] // Last page arrived without the saved row.
+        case .unavailable:
+            hub.pages = [[saved]]
+            hub.pageError = URLError(.notConnectedToInternet)
+        case .repeatedPage:
+            hub.pages = [[first], [saved]] // A second request would incorrectly reach the target.
+        }
+
+        var applied = 0
+        var restore: Task<Void, Never>?
+        hub.onPage = {
+            // Simulate the pane's scroll handler before the in-flight request returns.
+            if readerScrolled { restore?.cancel() }
+        }
+        restore = hub.restoreTranscript(at: saved, in: remoteID) { chat in
+            applied += 1
+            #expect(chat == nil)
+        }
+        await restore?.value
+        hub.onPage = nil
+        #expect(hub.requests == 1)
+        #expect(applied == (readerScrolled ? 0 : 1))
+    }
+
     @Test func stopsRevealWhenRemovedCancelledOrPagingStalls() async throws {
         let hub = Source()
         hub.sections = [ChatSection(title: "Bots", rows: [row(remoteID, 2)])]
@@ -301,6 +337,7 @@ struct DesktopSourceTests {
     var pages: [[UUID]] = []
     var requests = 0
     var onPage: (() -> Void)?
+    var pageError: URLError?
     func chat(_ id: String) -> ShownChat? {
         guard listedChatIDs.contains(id) else { return nil }
         let messages = history.map { messageID in
@@ -313,8 +350,9 @@ struct DesktopSourceTests {
     }
     func loadEarlier(_ id: String) async throws {
         requests += 1
-        history.insert(contentsOf: pages.removeFirst(), at: 0)
         onPage?()
+        if let pageError { throw pageError }
+        history.insert(contentsOf: pages.removeFirst(), at: 0)
     }
     func tryAgain(_ message: UUID, in id: String) async {}
     func discard(_ message: UUID, in id: String) {}

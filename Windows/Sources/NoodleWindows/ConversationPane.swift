@@ -574,9 +574,8 @@ import WinUI
            (chat.hasEarlier || chat.loadingHistory), !chat.messages.contains(where: { $0.id == target }) {
             followingLatest = false
             let id = chat.id
-            restoringHistory = Task { @MainActor [weak self, source] in
-                let loaded = try? await source.transcript(revealing: target, in: id)
-                guard !Task.isCancelled, let self, self.shown?.id == id else { return }
+            restoringHistory = source.restoreTranscript(at: target, in: id) { [weak self] loaded in
+                guard let self, self.shown?.id == id else { return }
                 if let loaded { self.show(loaded) }
                 guard !Task.isCancelled else { return }
                 self.restoringHistory = nil
