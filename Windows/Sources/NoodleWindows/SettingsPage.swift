@@ -651,7 +651,7 @@ import WinUI
         show()
     }
 
-    private func join() async {
+    func join() async {
         let dialog = Dialog.load("""
         <ContentDialog xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"

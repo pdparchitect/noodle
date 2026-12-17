@@ -208,7 +208,7 @@ import WinSDK
         // Signing in brings back the first that waits for it; Retry, every one.
         let signingIn = paused.first { needsSignIn($0.id) }
         let shown = signingIn ?? first
-        let detail = shown.pause?.detail.map { isGroup ? "\(shown.draft.name): \($0)" : $0 }
+        let detail = shown.pause?.detail.map { paused.count > 1 ? "\(shown.draft.name): \($0)" : $0 }
         return ShownChat.Pause(summary: isGroup ? "Paused: " + paused.map(\.draft.name).joined(separator: ", ") : firstPause.summary,
                                detail: detail, needsSignIn: signingIn != nil,
                                isProblem: paused.contains { $0.pause?.kickable == true })
