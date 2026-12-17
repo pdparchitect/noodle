@@ -174,8 +174,7 @@ import NoodleCore
             guard let bot = UUID(uuidString: key) else { continue }
             let had = before.assigned(to: bot), has = registry.assigned(to: bot)
             guard had != has else { continue }
-            let note = ToolAssignmentNote.computers(before: before.computers.filter { had.contains($0.id) },
-                                                    after: registry.computers.filter { has.contains($0.id) })
+            let note = ToolAssignmentNote.computers(had: had, has: has, listed: registry.computers + before.computers)
             if let note { onNote(bot, note) }
         }
     }
@@ -381,12 +380,7 @@ extension HubComputers: HubComputing {
 
     /// Each notice for the bot it names; one for a computer's bots for each bot it is assigned to.
     public func idleNotices() async -> [HubIdleNotice] {
-        await idle().flatMap { notice -> [HubIdleNotice] in
-            guard notice.assigned == true else { return [HubIdleNotice(agentID: notice.agentID, note: notice.note)] }
-            return registry.agents.compactMap { key, ids in ids.contains(notice.computerID) ? UUID(uuidString: key) : nil }
-                .sorted { $0.uuidString < $1.uuidString }
-                .map { HubIdleNotice(agentID: $0, note: notice.note) }
-        }
+        registry.addressed(await idle()).map { HubIdleNotice(agentID: $0.agentID, note: $0.note) }
     }
 
     public func liveView(computer: UUID, terminal: UUID?, bot: UUID, for user: HubUser) async throws -> any HubLiveView {

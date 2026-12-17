@@ -454,7 +454,8 @@ extension ContainerComputer: ComputerRuntime {
 
     @MainActor public func transfer(_ direction: ComputerFileTransfer, path: String, staging: URL) async throws -> (path: String, bytes: Int64) {
         let files = GuestFiles(runtime: self)
-        return try await direction.run(path: path, staging: staging, upload: { try await files.upload($0, to: $1) },
+        return try await direction.run(path: path, staging: staging, home: { try await files.homeDirectory() },
+                                       upload: { try await files.upload($0, to: $1) },
                                        download: { try await files.download($0, to: $1) })
     }
 

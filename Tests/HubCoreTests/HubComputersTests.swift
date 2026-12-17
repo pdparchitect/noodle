@@ -349,6 +349,25 @@ import XCTest
         XCTAssertEqual(f.computer.revoked.map(\.1), [alfred.id])
     }
 
+    /// A computer the Hub no longer lists stays with the bot that has it; taking it away still tells the bot, by the ID
+    /// it knows.
+    func testABotIsToldItLostAComputerTheHubNoLongerLists() async throws {
+        let f = try fixture()
+        let alfred = try f.hub.bots.create(LinkBotDraft(name: "Alfred", provider: "claude-code"), for: f.ada)
+        let unlisted = UUID()
+        var assignments = ComputerAssignments()
+        assignments.agents = [alfred.id.uuidString: [unlisted]]
+        try assignments.save(root: f.hub.repository.rootURL)
+        try f.hub.computers.reloadAssignments()
+        try f.hub.computers.assign([], to: alfred.id, for: f.ada)
+        var notes: [String] = []
+        for _ in 0..<50 where notes.isEmpty {
+            notes = try f.hub.repository.listWakes(agentID: alfred.id).due.map(\.note)
+            if notes.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        }
+        XCTAssertTrue(notes.first?.contains("You no longer have the computer \(unlisted.uuidString); stop using it.") == true, "\(notes)")
+    }
+
     func testOnlyItsOwnerDeletesAComputerAndItsBotsLoseIt() async throws {
         let f = try fixture()
         let alfred = try f.hub.bots.create(LinkBotDraft(name: "Alfred", provider: "claude-code"), for: f.ada)

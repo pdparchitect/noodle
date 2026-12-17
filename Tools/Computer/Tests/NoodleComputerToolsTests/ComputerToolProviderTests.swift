@@ -275,7 +275,7 @@ final class ComputerToolProviderTests: XCTestCase {
         transport.respond = { [mine, terminal] request, _ in
             if request.operation == .list { return ComputerResponse(computers: [RemoteComputer(id: mine, name: "Build box", kind: "Shell", state: "Running", symbol: "terminal", hasWebDisplay: false)]) }
             // As Windows' console starts: its window's title first, then the output.
-            var response = ComputerResponse(terminalID: terminal, data: Data("\u{1b}]0;Administrator: C:\\WINDOWS\\powershell.exe\u{07}\u{1b}[32mok\u{1b}[0m done".utf8)); response.view = request.view ?? "terminal"; return response
+            var response = ComputerResponse(terminalID: terminal, data: Data("\u{1b}]0;Administrator: C:\\WINDOWS\\powershell.exe\u{07}\u{1b}[32mok\u{1b}[0m\u{1b}[>4;2m\u{1b}[<u \u{1b}[38:2:255:0:0mdone".utf8)); response.view = request.view ?? "terminal"; return response
         }
         let result = try await call("present", ["computer": mine.uuidString, "terminal": terminal.uuidString, "conversation": conversation.uuidString], conversations: [conversation])
         XCTAssertEqual(result["isError"] as? Bool, false, String(describing: result["content"]))

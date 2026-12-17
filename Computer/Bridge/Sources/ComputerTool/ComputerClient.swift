@@ -18,6 +18,10 @@ public struct ComputerClient: Sendable {
     let directory: URL
     let stagingRoot: @Sendable () throws -> URL
     let transport: Transport
+    /// How many times, and how far apart, `cp` asks again of a computer still starting: about five minutes, as long
+    /// as Windows' helper may take to connect once Windows runs.
+    var startChecks = 150
+    var startCheckInterval = Duration.seconds(2)
 
     public init(environment: [String: String], directory: URL, stagingRoot: @escaping @Sendable () throws -> URL, transport: @escaping Transport) {
         self.environment = environment; self.directory = directory; self.stagingRoot = stagingRoot; self.transport = transport
@@ -126,7 +130,7 @@ public struct ComputerClient: Sendable {
 
     static let copyUsage = "Copy a file between \(here) and a computer, the computer's side written COMPUTER:PATH as scp writes a host's: "
         + "\"Build box:key\" and \"Build box:~/key\" are in the computer's home, \"Build box:/etc/hosts\" a full path, Windows:C:\\Users\\agent\\key too; "
-        + "the computer by name or ID. Starts a stopped computer; never replaces a file on either side."
+        + "the computer by name or ID. Starts a stopped computer and waits for one that is starting; never replaces a file on either side."
 
     /// `COMMAND --help`: that command alone; nil for a command there is not.
     public static func usage(for name: String) -> String? {
@@ -190,7 +194,15 @@ public struct ComputerClient: Sendable {
     /// starting the computer if it is stopped. Into a folder, a download takes the computer file's name.
     public func copy(_ copy: ComputerCopy) async throws -> [String: Any] {
         let id = try await computer(for: .start, named: copy.computer)
-        if let computer = try await transport(ComputerRequest(.list)).checked().computers?.first(where: { $0.id == id }), computer.state != "Running" {
+        // One starting or stopping already is waited for: a second start would be refused, as "Computer did not
+        // start: Starting…".
+        var state = try await self.state(of: id), checks = 0
+        while state?.hasSuffix("…") == true, checks < startChecks {
+            try await Task.sleep(for: startCheckInterval)
+            state = try await self.state(of: id)
+            checks += 1
+        }
+        if let state, state != "Running" {
             _ = try await transport(ComputerRequest(.start, computerID: id)).checked()
         }
         let operation: ComputerOperation = copy.direction == .up ? .fileUpload : .fileDownload
@@ -202,7 +214,18 @@ public struct ComputerClient: Sendable {
         var request = ComputerRequest(operation, computerID: id)
         request.path = copy.path
         let options: [String: Any] = copy.direction == .up ? ["source": local.path, "destination": copy.path] : ["source": copy.path, "destination": local.path]
+        // A computer that runs may still be starting what transfers need, as Windows its helper; it is refused before
+        // any file is touched, so it is asked again.
+        for _ in 0..<startChecks {
+            do { return try await transfer(request, options: options) } catch let error as ComputerBridgeError where error.message.contains("is still starting") {
+                try await Task.sleep(for: startCheckInterval)
+            }
+        }
         return try await transfer(request, options: options)
+    }
+
+    private func state(of id: UUID?) async throws -> String? {
+        try await transport(ComputerRequest(.list)).checked().computers?.first { $0.id == id }?.state
     }
 
     private func computer(for operation: ComputerOperation, named value: Any?) async throws -> UUID? {

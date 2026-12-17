@@ -622,8 +622,10 @@ extension LocalMacComputer: ComputerRuntime {
         return LocalMacShell(id: id, runtime: self)
     }
 
-    /// Paths go to the helper as the client wrote them.
+    /// Paths go to the helper as the client wrote them, one in the account's home with the home spelled out; the
+    /// helper keeps every path inside the home.
     public func transfer(_ direction: ComputerFileTransfer, path: String, staging: URL) async throws -> (path: String, bytes: Int64) {
+        let path = try await GuestFile.resolve(path, home: { try await LocalMacFileService(runtime: self).homeDirectory() })
         switch direction {
         case .upload:
             let fd = try ComputerTransferFiles.openSource(staging); Darwin.close(fd)

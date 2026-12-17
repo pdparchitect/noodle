@@ -5,6 +5,7 @@
 ### Fixed
 
 - Bots retrying at the same time no longer skip an available profile when another bot or Settings checks the same login.
+- A bot is told when it loses a computer or browser that is no longer listed, as it is for one still listed.
 
 ## [0.69.0] - 2026-12-16
 

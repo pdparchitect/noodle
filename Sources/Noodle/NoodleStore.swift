@@ -1704,7 +1704,8 @@ final class NoodleStore {
         let previousBackstory: String
         var updatedConversations = conversations
         // What the bot had, to tell it what it was given or lost once the whole edit is saved.
-        let computersBefore = computers.assigned(to: agent), browsersBefore = browsers.assigned(to: agent)
+        let computersBefore = computers.selectedIDs(for: agent), browsersBefore = browsers.selectedIDs(for: agent)
+        let computersListed = computers.registry.computers, browsersListed = browsers.registry.browsers
         let foldersBefore: [AgentFolder] = folders == nil ? [] : (try? repository.loadAgentFolders(agent)) ?? []
         do {
             if let mcpConnectionIDs { try connectionsController.validateAssignment(mcpConnectionIDs) }
@@ -1763,8 +1764,11 @@ final class NoodleStore {
         startAgentServicesAfterSave()
         runtime.restart(agent: updated, repository: repository,
             resetThread: previousBackstory != backstory.trimmingCharacters(in: .whitespacesAndNewlines))
-        for note in [ToolAssignmentNote.computers(before: computersBefore, after: computers.assigned(to: updated)),
-                     ToolAssignmentNote.browsers(before: browsersBefore, after: browsers.assigned(to: updated))].compactMap({ $0 }) {
+        // Computers and browsers no longer listed are told too, by their IDs.
+        for note in [ToolAssignmentNote.computers(had: computersBefore, has: computers.selectedIDs(for: updated),
+                                                  listed: computers.registry.computers + computersListed),
+                     ToolAssignmentNote.browsers(had: browsersBefore, has: browsers.selectedIDs(for: updated),
+                                                 listed: browsers.registry.browsers + browsersListed)].compactMap({ $0 }) {
             runtime.wake(updated.id, note: note, repository: repository)
         }
         agentBeingEdited = nil

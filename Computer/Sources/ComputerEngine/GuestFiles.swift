@@ -36,6 +36,12 @@ public struct GuestFile: Codable, Identifiable, Equatable, Sendable {
         }
         return "/" + parts.joined(separator: "/")
     }
+    /// A client's path with `~` and `~/…` in the account's home, as `cp` writes `Box:key` and ncomputerd takes them.
+    /// The home is asked only for such a path; any other is left as it is.
+    @MainActor static func resolve(_ path: String, home: () async throws -> String) async throws -> String {
+        guard path == "~" || path.hasPrefix("~/") else { return path }
+        return try await home() + path.dropFirst()
+    }
 }
 
 /// Host-side caps are authoritative, even if the guest lies about metadata.

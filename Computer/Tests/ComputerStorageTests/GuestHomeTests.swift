@@ -42,4 +42,27 @@ final class GuestHomeTests: XCTestCase {
             XCTAssertNotEqual(status, 0); XCTAssertTrue(home.isEmpty)
         }
     }
+
+    // `cp` writes Box:key and Box:~/key as ~/key, and Box: as ~, which every kind's transfer takes in the account's home.
+    @MainActor func testAClientsHomePathIsInTheAccountsHome() async throws {
+        var asked = 0
+        func moved(_ path: String) async throws -> String {
+            try await ComputerFileTransfer.download.run(path: path, staging: URL(fileURLWithPath: "/nonexistent"),
+                                                        home: { asked += 1; return "/home/agent" },
+                                                        upload: { _, _ in }, download: { _, _ in 0 }).path
+        }
+        let home = try await moved("~")
+        XCTAssertEqual(home, "/home/agent")
+        let key = try await moved("~/.ssh/./key.pem")
+        XCTAssertEqual(key, "/home/agent/.ssh/key.pem")
+        XCTAssertEqual(asked, 2)
+        let full = try await moved("/etc/hosts")
+        XCTAssertEqual(full, "/etc/hosts")
+        XCTAssertEqual(asked, 2, "A full path does not ask for the home")
+        for path in ["~agent/key", "key"] {
+            do { _ = try await moved(path); XCTFail("\(path) was taken") } catch {
+                XCTAssertEqual(error.localizedDescription, "Enter an absolute guest path.")
+            }
+        }
+    }
 }

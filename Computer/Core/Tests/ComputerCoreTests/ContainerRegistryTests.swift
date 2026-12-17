@@ -13,6 +13,11 @@ final class ContainerRegistryTests: XCTestCase {
         try ContainerRegistry(data: JSONSerialization.data(withJSONObject: catalogue))
     }
 
+    /// A signed app is searched for the bundle under the name SwiftPM gives it, which `Bundle.module` has here.
+    func testTheResourcesAreLookedForUnderTheirBundlesName() {
+        XCTAssertEqual(ComputerCoreResources.bundle.bundleURL.deletingPathExtension().lastPathComponent, ComputerCoreResources.name)
+    }
+
     /// An app that hosts the engine with images of its own, as Rook does, ships its own catalogue; others use the engine's.
     func testAnAppsOwnCatalogueComesBeforeTheEngines() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
