@@ -96,6 +96,42 @@ public struct WindowsMachine: Equatable, Sendable {
         self.folder = folder; self.firmware = firmware; self.cpus = cpus; self.memoryGiB = memoryGiB
     }
 
+    public enum Display: Equatable, Sendable {
+        case framebuffer, stageDriver(URL), virtio
+    }
+
+    private var displayDriverMarker: URL { folder.appendingPathComponent("viogpudo.staged") }
+
+    /// A cold start can switch the PCI adapter once Windows has its driver. Until then, boot on the
+    /// firmware display and attach the cached driver disc when the host can offer the new adapter.
+    func display(supportsVirtioGPU: Bool, driverDisc: URL) -> Display {
+        guard supportsVirtioGPU else { return .framebuffer }
+        if FileManager.default.fileExists(atPath: displayDriverMarker.path) { return .virtio }
+        return FileManager.default.isReadableFile(atPath: driverDisc.path) ? .stageDriver(driverDisc) : .framebuffer
+    }
+
+    func stageDisplayDriver(run: (String) async throws -> (String, Int32)) async {
+        let command = #"""
+        powershell -NoProfile -NonInteractive -Command "
+        $ErrorActionPreference = 'Stop';
+        $inf = [IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -eq 'CDRom' -and $_.IsReady } |
+            ForEach-Object { Join-Path $_.RootDirectory.FullName 'viogpudo\w11\ARM64\viogpudo.inf' } |
+            Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1;
+        if (!$inf) { exit 2 };
+        pnputil /add-driver $inf; exit $LASTEXITCODE"
+        """#.replacingOccurrences(of: "\n", with: " ")
+        do {
+            let (output, status) = try await run(command)
+            guard status == 0 || status == 3010 else {
+                print("ncomputerd: Windows display driver staging failed (\(status)): \(output)")
+                return
+            }
+            try Data().write(to: displayDriverMarker, options: .atomic)
+        } catch {
+            print("ncomputerd: could not stage the Windows display driver: \(error.localizedDescription)")
+        }
+    }
+
     public var disk: URL { Self.disk(in: folder) }
     /// A computer's own disk, a thin layer on the base, in its folder.
     public static func disk(in folder: URL) -> URL { folder.appendingPathComponent("disk.qcow2") }
@@ -110,7 +146,7 @@ public struct WindowsMachine: Equatable, Sendable {
 
     /// QEMU's arguments; with `installing`, the discs Windows installs from as well. `stopAtRestart` ends QEMU when
     /// Windows first restarts, as when the base is made: Windows is copied, and its first start is each computer's.
-    public func arguments(installing: Installation? = nil, stopAtRestart: Bool = false) -> [String] {
+    public func arguments(installing: Installation? = nil, stopAtRestart: Bool = false, display: Display = .framebuffer) -> [String] {
         var arguments = [
             "-name", "noodle-windows,process=noodle-windows",
             "-machine", "virt,gic-version=3,highmem=on", "-accel", "kvm", "-cpu", "host,pmu=on",
@@ -119,7 +155,7 @@ public struct WindowsMachine: Equatable, Sendable {
             "-drive", "if=pflash,format=raw,file=\(variables.path)",
             "-drive", "if=none,id=disk,file=\(disk.path),format=qcow2,discard=unmap",
             "-device", "nvme,drive=disk,serial=noodle,bootindex=0",
-            "-device", "ramfb",
+            "-device", display == .virtio ? "virtio-gpu-pci,xres=1280,yres=800" : "ramfb",
             "-device", "qemu-xhci,id=xhci", "-device", "usb-kbd", "-device", "usb-tablet",
             "-object", "rng-random,filename=/dev/urandom,id=rng0", "-device", "virtio-rng-pci,rng=rng0",
             "-chardev", "socket,id=chrtpm,path=\(tpmSocket.path)", "-tpmdev", "emulator,id=tpm0,chardev=chrtpm",
@@ -133,14 +169,16 @@ public struct WindowsMachine: Equatable, Sendable {
             "-display", "none", "-daemonize",
         ]
         if stopAtRestart { arguments.append("-no-reboot") }
-        if let installing {
-            if let windows = installing.windows {
-                arguments += ["-drive", "if=none,id=winiso,media=cdrom,readonly=on,file=\(windows.path)", "-device", "usb-storage,drive=winiso,bootindex=1"]
-            }
-            arguments += [
-                "-drive", "if=none,id=virtio,media=cdrom,readonly=on,file=\(installing.drivers.path)", "-device", "usb-storage,drive=virtio",
-                "-drive", "if=none,id=answers,media=cdrom,readonly=on,file=\(installing.answers.path)", "-device", "usb-storage,drive=answers",
-            ]
+        if let windows = installing?.windows {
+            arguments += ["-drive", "if=none,id=winiso,media=cdrom,readonly=on,file=\(windows.path)", "-device", "usb-storage,drive=winiso,bootindex=1"]
+        }
+        let drivers: URL?
+        if case .stageDriver(let disc) = display { drivers = disc } else { drivers = installing?.drivers }
+        if let drivers {
+            arguments += ["-drive", "if=none,id=virtio,media=cdrom,readonly=on,file=\(drivers.path)", "-device", "usb-storage,drive=virtio"]
+        }
+        if let answers = installing?.answers {
+            arguments += ["-drive", "if=none,id=answers,media=cdrom,readonly=on,file=\(answers.path)", "-device", "usb-storage,drive=answers"]
         }
         return arguments
     }

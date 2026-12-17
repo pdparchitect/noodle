@@ -9,6 +9,7 @@ import Glibc
 @MainActor public final class QEMUWindows: WindowsHost {
     private let data: URL
     private var downloads: URL { data.appendingPathComponent("Downloads", isDirectory: true) }
+    private var driverDisc: URL { downloads.appendingPathComponent("virtio-win.iso") }
     private static let tools = ["qemu-system-aarch64", "qemu-img", "swtpm", "xorriso", "wimlib-imagex", "bsdtar", "curl", "sha1sum"]
     /// Noodle Computer's agent for Windows and its setup, the Mac's own files.
     private let guest: URL?
@@ -65,6 +66,7 @@ import Glibc
         // Windows' own first start, then the first sign-in that sets up Noodle Computer's agent.
         let agent = try await reach(machine, within: .seconds(60 * 60))
         try? FileManager.default.removeItem(at: answers)
+        await machine.stageDisplayDriver { try await agent.run($0) }
         return try await settle(agent, machine)
     }
 
@@ -157,8 +159,16 @@ import Glibc
     public func start(_ computer: Computer, in folder: URL) async throws -> WindowsAgent {
         guard let firmware = WindowsFirmware.find(data: data) else { throw ComputerError(unavailable() ?? "Windows cannot run here.") }
         let machine = try prepare(computer, in: folder, firmware: firmware)
-        try await launch(machine, installing: nil)
-        return try await settle(try await reach(machine, within: Self.agentWait), machine)
+        // Some QEMU builds exit successfully even when help says the optional device is missing.
+        let help = try? await Self.output("qemu-system-aarch64", ["-device", "virtio-gpu-pci,help"])
+        let supportsGPU = help.map { String(decoding: $0, as: UTF8.self).contains("virtio-gpu-pci options:") } ?? false
+        let display = machine.display(supportsVirtioGPU: supportsGPU, driverDisc: driverDisc)
+        try await launch(machine, installing: nil, display: display)
+        let agent = try await reach(machine, within: Self.agentWait)
+        if case .stageDriver = display {
+            await machine.stageDisplayDriver { try await agent.run($0) }
+        }
+        return try await settle(agent, machine)
     }
 
     /// Windows on firmware it has not run on before keeps the display layout of the last, as a base installed at
@@ -276,11 +286,12 @@ import Glibc
         return machine
     }
 
-    private func launch(_ machine: WindowsMachine, installing: WindowsMachine.Installation?, stopAtRestart: Bool = false) async throws {
+    private func launch(_ machine: WindowsMachine, installing: WindowsMachine.Installation?, stopAtRestart: Bool = false,
+                        display: WindowsMachine.Display = .framebuffer) async throws {
         guard !isRunning(in: machine.folder) else { throw ComputerError("This computer is running already.") }
         for stale in [machine.monitor, machine.tpmSocket, machine.agentSocket] { try? FileManager.default.removeItem(at: stale) }
         try await Self.startInBackground("swtpm", machine.tpmArguments, log: machine.run.appendingPathComponent("swtpm.log"))
-        var command = ["qemu-system-aarch64"] + machine.arguments(installing: installing, stopAtRestart: stopAtRestart)
+        var command = ["qemu-system-aarch64"] + machine.arguments(installing: installing, stopAtRestart: stopAtRestart, display: display)
         if let cores = PerformanceCores.onThisMachine(), Self.program("taskset") != nil {
             command = ["taskset", "-c", cores.map(String.init).joined(separator: ",")] + command
         }
@@ -293,7 +304,7 @@ import Glibc
     /// there now.
     private func media(progress: @escaping @MainActor (String) -> Void, windows wanted: Bool) async throws -> (windows: URL?, drivers: URL) {
         try FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: true)
-        let drivers = downloads.appendingPathComponent("virtio-win.iso")
+        let drivers = driverDisc
         if !Self.usable(drivers) {
             progress("Downloading Windows drivers")
             try await download(Self.drivers, to: drivers, size: nil, progress: { _ in })

@@ -32,6 +32,38 @@ final class WindowsMachineTests: XCTestCase {
         XCTAssertTrue(line.contains("-daemonize"), "It outlives a restart of ncomputerd")
     }
 
+    func testVirtioDisplayNeedsBothTheHostModuleAndAStagedGuestDriver() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let machine = WindowsMachine(folder: folder, firmware: firmware, cpus: 2, memoryGiB: 4)
+        let disc = folder.appendingPathComponent("virtio-win.iso")
+        func display(_ supported: Bool) -> WindowsMachine.Display {
+            machine.display(supportsVirtioGPU: supported, driverDisc: disc)
+        }
+        XCTAssertEqual(display(true), .framebuffer, "A missing disc does not prevent boot")
+        try Data().write(to: disc)
+        XCTAssertEqual(display(false), .framebuffer)
+        XCTAssertEqual(display(true), .stageDriver(disc))
+        let staging = machine.arguments(display: display(true))
+        XCTAssertTrue(staging.contains("ramfb"))
+        XCTAssertTrue(staging.contains("if=none,id=virtio,media=cdrom,readonly=on,file=\(disc.path)"))
+
+        await machine.stageDisplayDriver { _ in ("Driver rejected", 1) }
+        XCTAssertEqual(display(true), .stageDriver(disc), "Retry a failed installation on the next start")
+        await machine.stageDisplayDriver { command in
+            XCTAssertTrue(command.contains("viogpudo.inf"))
+            return ("Restart required", 3010)
+        }
+        try FileManager.default.removeItem(at: disc)
+        XCTAssertEqual(display(true), .virtio)
+        let ready = machine.arguments(display: display(true))
+        XCTAssertTrue(ready.contains("virtio-gpu-pci,xres=1280,yres=800"))
+        XCTAssertFalse(ready.contains("ramfb"))
+        XCTAssertFalse(ready.contains("usb-storage,drive=virtio"))
+        XCTAssertEqual(display(false), .framebuffer, "Keep booting if the host loses the module")
+    }
+
     func testInstallingAttachesTheWindowsDriversAndAnswersDiscs() {
         let machine = WindowsMachine(folder: folder, firmware: firmware, cpus: 4, memoryGiB: 8)
         let line = machine.arguments(installing: .init(windows: URL(fileURLWithPath: "/d/win.iso"), drivers: URL(fileURLWithPath: "/d/virtio.iso"),
