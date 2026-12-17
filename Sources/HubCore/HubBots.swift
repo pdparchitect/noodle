@@ -75,7 +75,10 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
     /// The bots that cannot answer for now, with why, as Messenger last listed them for the bots here.
     private lazy var unavailable: [UUID: String] = repository.loadUnavailableAgents()
     /// Bots here that devices never see: on the owner's own Mac, its copies of bots another Hub keeps.
-    public var isHidden: (UUID) -> Bool = { _ in false }
+    public var isHidden: (UUID) -> Bool {
+        get { access.isHidden }
+        set { access.isHidden = newValue }
+    }
     /// The last seen size and date of each conversation's messages, their count, how many of the person's are delivered,
     /// and the latest reaction change.
     private var transcripts: [UUID: (size: Int, modified: Date, count: Int, delivered: Int, reactions: Int)] = [:]
@@ -142,8 +145,8 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         connections.onAssignmentsChange = { [weak self] in self?.toolBroker?.synchronizeSkills() }
         connections.store.refreshSkills = { [weak self] in await self?.toolBroker?.synchronizeSkills().value }
         // The bots kept here, whose names a connection's activity gives and whom a watched connection wakes.
-        connections.store.bots = { [repository] in
-            Dictionary(((try? repository.loadAgents()) ?? []).map { ($0.id, $0.displayName) }) { first, _ in first }
+        connections.store.bots = { [weak self] in
+            Dictionary(((try? self?.localAgents()) ?? []).map { ($0.id, $0.displayName) }) { first, _ in first }
         }
         // A bot falls back only to logins its owner's plan lends, whatever the Hub's own fallback list holds (#456).
         runtime.fallbackAllowed = { [weak self] agent, target in self?.lendsFallback(target, to: agent) ?? false }
@@ -200,7 +203,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         ringPendingCalls(now: now)
         // Devices are offered the models the Hub finds.
         runtime.refreshCapabilities()
-        applets?.start(agents: agents)
+        applets?.start(agents: agents.filter { access.runsHere($0.id) })
         try startTools()
         // As in Noodle: tools that watch their service wake the bots they are assigned to.
         connections.store.watch { [runtime, repository] id, note in runtime.wake(id, note: note, repository: repository) }
@@ -386,9 +389,13 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
             }
             toolBroker = broker
         }
-        try toolBroker?.start(agents: try repository.loadAgents().map {
+        try toolBroker?.start(agents: try localAgents().map {
             ToolBridgeAgent(id: $0.id, workspace: repository.directory(for: $0))
         })
+    }
+
+    private func localAgents() throws -> [AgentRecord] {
+        try repository.loadAgents().filter { access.runsHere($0.id) }
     }
 
     /// Writes the bots' tool skills again, after a grant changed outside the assignments this watches.
@@ -521,7 +528,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
             runtime.start(agent: created.agent, repository: repository)
         }
         if toolBroker != nil { try? startTools() }
-        if running { applets?.start(agents: (try? repository.loadAgents()) ?? []) }
+        if running { applets?.start(agents: (try? localAgents()) ?? []) }
         onChange?(user.id, .botsChanged)
         onBotsEdited?()
         // As saved, so it matches every later read of the same bot.
@@ -2132,7 +2139,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         connections.forget(bot: agent.id)
         computers?.forget(bot: agent.id)
         browsers?.forget(bot: agent.id)
-        if running { applets?.start(agents: (try? repository.loadAgents()) ?? []) }
+        if running { applets?.start(agents: (try? localAgents()) ?? []) }
         access.setOwner(nil, ofBot: agent.id)
         if access.host(ofBot: agent.id) != nil {
             access.setHost(nil, ofBot: agent.id)
@@ -2692,7 +2699,7 @@ extension HubBots {
             for agent in saved { runtime.start(agent: agent, repository: repository) }
         }
         if toolBroker != nil { try? startTools() }
-        if running { applets?.start(agents: (try? repository.loadAgents()) ?? []) }
+        if running { applets?.start(agents: (try? localAgents()) ?? []) }
         onChange?(user.id, .botsChanged)
         if !contents.groups.isEmpty { onChange?(user.id, .groupsChanged) }
         onBotsEdited?()

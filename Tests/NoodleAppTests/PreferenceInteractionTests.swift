@@ -74,6 +74,14 @@ import HubLink
         try await wait { controller.selectedIDs(for: f.a) == [tool.id, other.id] }
         flip(try await toggle("Assign Reports to Grace", in: picker))
         _ = try await control("Assignments (2)", in: settings)
+        // A change of host while the popover is open updates both the switches and the count.
+        f.runtime.runtime.remoteAgentIDs = [f.b.id]
+        _ = try await control("Assignments (1)", in: settings)
+        try await wait { !self.hasControl("Assign Reports to Grace", in: picker) }
+        f.runtime.runtime.remoteAgentIDs = []
+        _ = try await control("Assignments (2)", in: settings)
+        let restored = try await toggle("Assign Reports to Grace", in: picker)
+        XCTAssertTrue(checked(restored))
         let search = try await textField("Search", in: picker)
         edit(search, text: "Ada")
         try await wait { !self.hasControl("Assign Reports to Grace", in: picker) }

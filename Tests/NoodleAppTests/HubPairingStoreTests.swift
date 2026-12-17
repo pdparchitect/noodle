@@ -550,6 +550,40 @@ final class HubHarnessChoiceTests: XCTestCase {
         XCTAssertEqual(Set(store.sharingHubs(forLocalAgent: f.a.id).compactMap(\.pairing.hub?.name)), ["Mac mini", "Studio"])
     }
 
+    func testLocalToolAssignmentsFollowWhereBotsRun() throws {
+        let f = try StoreFixture()
+        defer { f.cleanUp() }
+        let controller = f.store.connectionsController
+        controller.start(agents: f.store.agents)
+        let account = try ToolConnection(name: "Fixture account", endpoint: URL(string: "https://example.com/mcp")!)
+        try controller.save(account)
+        try controller.setAssigned(true, account, to: f.a)
+
+        // The picker may still be open when the bot starts running on another device.
+        f.runtime.runtime.remoteAgentIDs = [f.a.id]
+        XCTAssertEqual(controller.agents.map(\.id), [f.b.id])
+        XCTAssertTrue(controller.holders(of: account).isEmpty)
+        XCTAssertTrue(controller.selectedIDs(for: f.a).isEmpty)
+        XCTAssertThrowsError(try controller.setAssigned(false, account, to: f.a))
+        try controller.setAssigned(true, account, to: f.b)
+        XCTAssertEqual(controller.holders(of: account).map(\.id), [f.b.id])
+
+        // A move must not erase the saved local assignment.
+        f.runtime.runtime.remoteAgentIDs = []
+        XCTAssertEqual(Set(controller.holders(of: account).map(\.id)), [f.a.id, f.b.id])
+    }
+
+    func testBotRunningOnAnotherDeviceCannotSaveLocalResources() throws {
+        let f = try StoreFixture()
+        defer { f.cleanUp() }
+        f.runtime.runtime.remoteAgentIDs = [f.a.id]
+        XCTAssertNil(f.store.hubMirror(forAgent: f.a.id))
+        XCTAssertFalse(f.store.updateAgent(f.a, name: f.a.displayName, harnessIdentifier: HarnessProvider.codex.rawValue,
+            modelIdentifier: nil, reasoningEffort: nil, avatarSymbolName: nil, avatarColorIndex: 0,
+            avatarImageData: nil, publicDescription: "", backstory: "", computerIDs: [], browserIDs: [], imageGeneration: true))
+        XCTAssertFalse(f.store.imageGeneration.isAssigned(f.a.id))
+    }
+
     func testThisMacsToolsAreNotGivenToAHubBot() throws {
         let f = try StoreFixture()
         defer { f.cleanUp() }
@@ -567,6 +601,10 @@ final class HubHarnessChoiceTests: XCTestCase {
 
         let account = try ToolConnection(name: "Fixture account", endpoint: URL(string: "https://example.com/mcp")!)
         try store.connectionsController.save(account)
+        store.connectionsController.start(agents: store.agents)
+        XCTAssertEqual(store.connectionsController.agents.map(\.id), [f.b.id])
+        XCTAssertThrowsError(try store.connectionsController.assign([account.id], to: f.a))
+        XCTAssertTrue(store.connectionsController.registry.assigned(to: f.a.id).isEmpty)
         XCTAssertTrue(store.updateAgent(f.a, name: f.a.displayName, harnessIdentifier: harness.identifier,
                                         modelIdentifier: nil, reasoningEffort: nil, avatarSymbolName: nil, avatarColorIndex: 0,
                                         avatarImageData: nil, publicDescription: "", backstory: "",

@@ -1,5 +1,6 @@
 import Foundation
 import HubCore
+import HubLink
 import HubMac
 import NoodleCore
 @testable import NoodleToolConnections
@@ -34,8 +35,30 @@ import XCTest
                            uploads: root.appendingPathComponent("Uploads", isDirectory: true),
                            readMarks: root.appendingPathComponent("read.json"), pins: nil, notifications: nil)
 
+        let ada = try access.addUser(named: "Ada")
+        let remote = try repository.createAgent(named: "Eli").agent
+        access.setOwner(ada, ofBot: remote.id)
+        let account = try connections.add(ToolConnection(name: "Fixture", endpoint: URL(string: "https://example.com/mcp")!), for: ada)
+        try connections.assign([account.id], to: remote.id, for: ada)
+        let mac = access.addDevice(named: "Mac", key: LinkIdentity().publicKey, for: ada, at: Date())
+        access.setHost(mac, ofBot: remote.id)
+
         try bots.start()
+        XCTAssertEqual(connections.store.bots(), [kai.id: kai.displayName])
+        XCTAssertTrue(connections.assigned(to: remote.id, for: ada).isEmpty)
+        XCTAssertEqual(connections.link(for: ada).first?.botIDs, [])
+        XCTAssertThrowsError(try connections.assign([], to: remote.id, for: ada))
+        XCTAssertThrowsError(try computers.assign([], to: remote.id, for: ada))
+        XCTAssertThrowsError(try browsers.assign([], to: remote.id, for: ada))
         XCTAssertEqual(grants.last, [kai.id: [AppletToolGrant.id]])
+
+        // This Mac as a Hub hides its copies of bots kept on a joined Hub.
+        access.setHost(nil, ofBot: remote.id)
+        bots.isHidden = { $0 == remote.id }
+        XCTAssertThrowsError(try connections.assign([], to: remote.id, for: ada))
+        XCTAssertEqual(connections.link(for: ada).first?.botIDs, [])
+        bots.isHidden = { _ in false }
+        XCTAssertEqual(connections.assigned(to: remote.id, for: ada), [account.id])
         bots.stop()
         XCTAssertEqual(grants.last, [:])
     }

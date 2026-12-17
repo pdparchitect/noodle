@@ -48,7 +48,7 @@ import NoodleCore
 
     public func link(_ browser: RemoteBrowser, for user: HubUser) -> LinkBrowser {
         let bots = registry.agents.compactMap { key, ids -> UUID? in
-            guard ids.contains(browser.id), let bot = UUID(uuidString: key), access.owner(ofBot: bot) == user.id else { return nil }
+            guard ids.contains(browser.id), let bot = UUID(uuidString: key), access.canAssignTools(to: bot, for: user) else { return nil }
             return bot
         }
         return LinkBrowser(id: browser.id, name: browser.name, description: browser.description, symbol: browser.symbol,
@@ -149,7 +149,7 @@ import NoodleCore
 
     /// Replaces which of the user's browsers one of their bots may use.
     public func assign(_ ids: Set<UUID>, to bot: UUID, for user: HubUser) throws {
-        guard access.owner(ofBot: bot) == user.id else { throw LinkError("That bot is not yours.") }
+        guard access.canAssignTools(to: bot, for: user) else { throw LinkError("Choose one of your bots that runs here.") }
         for id in ids { try owned(id, by: user) }
         let before = registry
         var next = registry
@@ -173,7 +173,7 @@ import NoodleCore
     }
 
     public func assigned(to bot: UUID, for user: HubUser) -> Set<UUID> {
-        access.owner(ofBot: bot) == user.id ? registry.assigned(to: bot) : []
+        access.canAssignTools(to: bot, for: user) ? registry.assigned(to: bot) : []
     }
 
     /// Tabs the Hub's bots opened and then left unused, each told once.

@@ -17,6 +17,7 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- On Mac, **Settings → Tools → Assignments** only lists and counts bots that run on this Mac. Bots on a Hub still use the tools assigned in their own **Tools** tab.
 - On Windows, leaving a Hub removes its message search results. An empty sidebar now shows when a joined Hub is connecting or unreachable.
 - On Windows, cancelling a harness installation also stops the programs the installer started.
 - On Mac, Noodle recognises newer Claude Code installations again and can check their version and profile sign-in status.

@@ -31,7 +31,7 @@ struct HubSettingsProblem: Equatable {
 
     init(hub: Hub) {
         self.hub = hub
-        connectionsController = ToolConnectionsController(repository: hub.repository)
+        connectionsController = ToolConnectionsController(repository: hub.repository, runsHere: hub.runtime.runsHere)
         setup = HarnessSetupController(versionChecker: HarnessVersionChecker(),
                                        installer: ManagedHarnessInstaller(store: hub.repository.managedHarnesses),
                                        profiles: hub.repository.harnessProfiles)

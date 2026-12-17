@@ -419,6 +419,15 @@ public struct HubCallPush: Codable, Hashable, Sendable {
 
     public func owner(ofBot bot: UUID) -> UUID? { personalOwner ?? botOwners[bot] }
 
+    /// A personal Hub also has local copies of bots from joined Hubs.
+    @ObservationIgnored var isHidden: (UUID) -> Bool = { _ in false }
+
+    func runsHere(_ bot: UUID) -> Bool { host(ofBot: bot) == nil && !isHidden(bot) }
+
+    public func canAssignTools(to bot: UUID, for user: HubUser) -> Bool {
+        owner(ofBot: bot) == user.id && runsHere(bot)
+    }
+
     public func bots(of user: HubUser) -> [UUID] {
         botOwners.filter { $0.value == user.id }.map(\.key)
     }

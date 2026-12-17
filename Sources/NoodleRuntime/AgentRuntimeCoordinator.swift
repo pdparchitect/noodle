@@ -193,6 +193,9 @@ public final class AgentRuntimeCoordinator {
             }
         }
     }
+    /// A remote bot has a local record for conversations, but uses tools where it runs.
+    public func runsHere(_ id: UUID) -> Bool { !remoteAgentIDs.contains(id) }
+
     /// Archived bots keep everything but never run until they are unarchived.
     public var archivedAgentIDs: Set<UUID> = [] {
         didSet {

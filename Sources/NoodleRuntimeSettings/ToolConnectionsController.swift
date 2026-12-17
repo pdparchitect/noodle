@@ -62,8 +62,10 @@ public final class ToolConnectionsController {
     /// Keeps the connections' sign-ins; This Mac as a Hub signs tools in through it too.
     public var service: ToolConnectionService { store.service }
     @ObservationIgnored private var loginTask: Task<Void, Never>?
-    /// The bots tool connections can be assigned to.
-    public private(set) var agents: [AgentRecord] = []
+    private var knownAgents: [AgentRecord] = []
+    private let runsHere: @MainActor (UUID) -> Bool
+    /// Check again while a picker is open, since a bot can move to another device.
+    public var agents: [AgentRecord] { knownAgents.filter { runsHere($0.id) } }
     /// Where this controller registers one provider per connection.
     @ObservationIgnored public var toolRegistry: ToolProviderRegistry? {
         get { store.toolRegistry }
@@ -87,8 +89,10 @@ public final class ToolConnectionsController {
     }
     @ObservationIgnored private let browser = MCPBrowserAuthorization()
 
-    public init(repository: WorkspaceRepository, service: ToolConnectionService? = nil) {
+    public init(repository: WorkspaceRepository, service: ToolConnectionService? = nil,
+                runsHere: @escaping @MainActor (UUID) -> Bool = { _ in true }) {
         self.repository = repository
+        self.runsHere = runsHere
         store = ToolConnections(root: repository.rootURL,
             service: service ?? ToolConnectionService(namespace: Bundle.main.bundleIdentifier ?? "com.pdparchitect.noodle.local"))
         if !store.isReadable { errorMessage = "Could not read saved tool connections. They have not been replaced." }
@@ -99,7 +103,7 @@ public final class ToolConnectionsController {
     /// Bots reach tool connections through Noodle's tool broker. This controller owns the
     /// connections, their sign-in, and which bot is granted which connection.
     public func start(agents: [AgentRecord]) {
-        self.agents = agents
+        knownAgents = agents
         store.synchronize()
         store.start()
     }
@@ -252,12 +256,15 @@ public final class ToolConnectionsController {
         return registry.connections.first { $0.id == record.id }!
     }
     public func assign(_ ids: Set<UUID>, to agent: AgentRecord, synchronizeWorkspace: Bool = true) throws {
+        guard runsHere(agent.id) else { throw ToolConnectionError.message("Assign tools where this bot runs.") }
         try store.assign(ids, to: agent.id)
         if synchronizeWorkspace { try repository.synchronizeAgentWorkspace(agent) }
     }
     public func reloadAssignments() throws { try store.reload() }
     public func validateAssignment(_ ids: Set<UUID>) throws { try store.validate(ids) }
-    public func selectedIDs(for agent: AgentRecord) -> Set<UUID> { Set(registry.assigned(to: agent.id).map(\.id)) }
+    public func selectedIDs(for agent: AgentRecord) -> Set<UUID> {
+        runsHere(agent.id) ? Set(registry.assigned(to: agent.id).map(\.id)) : []
+    }
     /// The bots the connection is assigned to.
     public func holders(of connection: ToolConnection) -> [AgentRecord] {
         agents.filter { registry.assigned(to: $0.id).contains { $0.id == connection.id } }

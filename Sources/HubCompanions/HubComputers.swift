@@ -62,7 +62,7 @@ import NoodleCore
 
     public func link(_ computer: RemoteComputer, for user: HubUser) -> LinkComputer {
         let bots = registry.agents.compactMap { key, ids -> UUID? in
-            guard ids.contains(computer.id), let bot = UUID(uuidString: key), access.owner(ofBot: bot) == user.id else { return nil }
+            guard ids.contains(computer.id), let bot = UUID(uuidString: key), access.canAssignTools(to: bot, for: user) else { return nil }
             return bot
         }
         return LinkComputer(id: computer.id, name: computer.name, description: computer.description, kind: computer.kind,
@@ -154,7 +154,7 @@ import NoodleCore
 
     /// Replaces which of the user's computers one of their bots may use.
     public func assign(_ ids: Set<UUID>, to bot: UUID, for user: HubUser) throws {
-        guard access.owner(ofBot: bot) == user.id else { throw LinkError("That bot is not yours.") }
+        guard access.canAssignTools(to: bot, for: user) else { throw LinkError("Choose one of your bots that runs here.") }
         for id in ids { try owned(id, by: user) }
         let taken = registry.assigned(to: bot).subtracting(ids)
         let before = registry
@@ -180,7 +180,7 @@ import NoodleCore
     }
 
     public func assigned(to bot: UUID, for user: HubUser) -> Set<UUID> {
-        access.owner(ofBot: bot) == user.id ? registry.assigned(to: bot) : []
+        access.canAssignTools(to: bot, for: user) ? registry.assigned(to: bot) : []
     }
 
     /// Ends a bot's terminals on a computer it just lost, as when the broker catches a revoked call.

@@ -63,7 +63,7 @@ import NoodleRuntime
     public func link(for user: HubUser) -> [LinkConnection] {
         connections(for: user).map { record in
             let bots = registry.assignments.compactMap { key, ids -> UUID? in
-                guard ids.contains(record.id), let bot = UUID(uuidString: key), access.owner(ofBot: bot) == user.id else { return nil }
+                guard ids.contains(record.id), let bot = UUID(uuidString: key), access.canAssignTools(to: bot, for: user) else { return nil }
                 return bot
             }
             return LinkConnection(draft: LinkConnectionDraft(id: record.id, name: record.name, endpoint: record.endpoint,
@@ -142,14 +142,14 @@ import NoodleRuntime
 
     /// Replaces which of the user's connections one of their bots may use.
     public func assign(_ ids: Set<UUID>, to bot: UUID, for user: HubUser) throws {
-        guard access.owner(ofBot: bot) == user.id else { throw LinkError("That bot is not yours.") }
+        guard access.canAssignTools(to: bot, for: user) else { throw LinkError("Choose one of your bots that runs here.") }
         for id in ids { _ = try owned(id, by: user) }
         try store.assign(ids, to: bot)
         onChanged?(user.id)
     }
 
     public func assigned(to bot: UUID, for user: HubUser) -> Set<UUID> {
-        guard access.owner(ofBot: bot) == user.id else { return [] }
+        guard access.canAssignTools(to: bot, for: user) else { return [] }
         return Set(registry.assigned(to: bot).map(\.id))
     }
 

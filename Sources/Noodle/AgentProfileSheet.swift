@@ -51,7 +51,7 @@ struct AgentProfileSheet: View {
                              unarchive: { _ = store.setArchived(false, agentID: agent.id) }, delete: { _ = store.delete(direct) })
         }
         var companions: [ProfileCardAction] = []
-        let computers = store.computers.assigned(to: agent)
+        let computers = store.runsHere(agent.id) ? store.computers.assigned(to: agent) : []
         if !computers.isEmpty {
             companions.append(.custom("computer", CompanionOpenButton(title: "Computer", systemImage: "desktopcomputer",
                 items: computers.map { CompanionAssignmentItem(id: $0.id, name: $0.name, state: $0.state,
@@ -59,7 +59,7 @@ struct AgentProfileSheet: View {
                 try await store.computers.open(ComputerLink.url(computer: id, terminal: nil, view: nil))
             }))
         }
-        let browsers = store.browsers.assigned(to: agent)
+        let browsers = store.runsHere(agent.id) ? store.browsers.assigned(to: agent) : []
         if !browsers.isEmpty {
             companions.append(.custom("browser", CompanionOpenButton(title: "Browser", systemImage: "globe",
                 items: browsers.map { CompanionAssignmentItem(id: $0.id, name: $0.name, state: $0.paused ? "Paused" : "Ready",
@@ -80,7 +80,9 @@ struct AgentProfileSheet: View {
         actions += companions
         // A bot someone shared is only talked with.
         if !isShared {
-            actions.append(.edit("Bot", edit))
+            if store.runsHere(agent.id) || store.hubMirror(forAgent: agent.id) != nil {
+                actions.append(.edit("Bot", edit))
+            }
             actions.append(.usage {
                 store.usage.agentFilter = agent.id
                 openWindow(id: UsageView.windowID)

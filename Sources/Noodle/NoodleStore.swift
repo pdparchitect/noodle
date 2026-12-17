@@ -369,7 +369,7 @@ final class NoodleStore {
         }
         self.toolHost = toolHost
         tools = ToolBridgeBroker(registry: toolProviders, host: toolHost) { toolAssignments.assignments(for: $0) }
-        connectionsController = ToolConnectionsController(repository: self.repository)
+        connectionsController = ToolConnectionsController(repository: self.repository, runsHere: self.runtime.runsHere)
         connectionsController.toolRegistry = toolProviders
         connectionsController.onAssignmentsChange = { [toolAssignments, tools] granted in
             toolAssignments.replace(ConnectionToolProvider.grantKind, with: granted)
@@ -1028,12 +1028,9 @@ final class NoodleStore {
                 }
                 try tools.start(agents: toolAgents)
                 toolExtensions.start()
-                connectionsController.start(agents: agents)
+                startLocalResources()
                 // Tools that watch their service wake the bots they are assigned to.
                 connectionsController.watch(with: runtime)
-                computers.start(agents: agents)
-                browsers.start(agents: agents)
-                applets.start(agents: agents)
             }
             conversations = try repository.loadConversations().filter(\.isShownHere)
             tasksByAgent = Dictionary(uniqueKeysWithValues: agents.map { ($0.id, (try? repository.currentTasks(agentID: $0.id)) ?? []) })
@@ -1280,7 +1277,7 @@ final class NoodleStore {
     /// Whether a bot already made can run on a harness: only one of where it is, this Mac or its Hub.
     private func harness(_ identifier: String, isWhere agent: AgentRecord) -> Bool {
         let hub = HubHarnessChoice(identifier: identifier)?.hub
-        guard let mirror = hubMirror(forAgent: agent.id) else { return hub == nil }
+        guard let mirror = hubMirror(forAgent: agent.id) else { return runsHere(agent.id) && hub == nil }
         return hub != nil && hub == mirror.pairing.hub?.key
     }
 
@@ -1335,7 +1332,9 @@ final class NoodleStore {
     }
 
     /// Whether the bot runs on this Mac, so its activity and workspace are here to show.
-    func runsHere(_ agentID: UUID) -> Bool { !runtime.remoteAgentIDs.contains(agentID) }
+    func runsHere(_ agentID: UUID) -> Bool { runtime.runsHere(agentID) }
+
+    private var localAgents: [AgentRecord] { agents.filter { runsHere($0.id) } }
 
     /// The bots Settings > Bots lists: those someone shared on a Hub have nothing to set.
     /// Neither one shared with this Mac's user nor one another of their devices runs.
@@ -1793,18 +1792,23 @@ final class NoodleStore {
     private func startAgentServicesAfterSave() {
         errorMessage = nil
         guard connectsServices else { return }
-        computers.start(agents: agents)
-        browsers.start(agents: agents)
-        applets.start(agents: agents)
-        connectionsController.start(agents: agents)
+        startLocalResources()
         do { try messenger.start(agents: agents) }
         catch { errorMessage = "Bot settings were saved, but Messenger could not start: \(error.localizedDescription)" }
         do { try tools.start(agents: toolAgents) }
         catch { errorMessage = "Bot settings were saved, but tools could not start: \(error.localizedDescription)" }
     }
 
+    private func startLocalResources() {
+        let local = localAgents
+        computers.start(agents: local)
+        browsers.start(agents: local)
+        applets.start(agents: local)
+        connectionsController.start(agents: agents)
+    }
+
     private var toolAgents: [ToolBridgeAgent] {
-        agents.map { ToolBridgeAgent(id: $0.id, workspace: repository.directory(for: $0)) }
+        localAgents.map { ToolBridgeAgent(id: $0.id, workspace: repository.directory(for: $0)) }
     }
 
     func backstory(for agent: AgentRecord) -> String {
@@ -1853,7 +1857,7 @@ final class NoodleStore {
             candidates = hubs + here
         } else {
             // A group here may also have a Hub's bots, which run there and take part from there.
-            let here: [AgentRecord] = agents.filter { !runtime.remoteAgentIDs.contains($0.id) }
+            let here = localAgents
             let lent: [AgentRecord] = hubMirrors.filter(\.hostsGroupMembers).flatMap { hub in
                 agents.filter { hub.localAgentIDs.contains($0.id) && hub.owner(ofAgent: $0.id) == nil && $0.archivedAt == nil }
             }

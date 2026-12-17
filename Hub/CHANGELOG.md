@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Tool connections, computers, browsers and applets on the Hub are now limited to bots that run there. Bots shared from another device use that device’s tools.
 - Bots retrying at the same time no longer skip an available profile when another bot or Settings checks the same login.
 - A bot is told when it loses a computer or browser that is no longer listed, as it is for one still listed.
 
