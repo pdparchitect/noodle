@@ -65,9 +65,14 @@ public struct ServerLogins: Sendable {
         }
     }
 
+    /// Throws, with the command that signs in, when nobody has signed in to `login`.
+    public func requireSignIn(_ provider: HarnessProvider, login: HarnessProfile) throws {
+        guard isSignedIn(login) else { throw RestrictedHarnessStorage.missingLogin(unsigned(provider, profile: name(of: login))) }
+    }
+
     /// Gives the bot at `workspace` its copy of `login`, or the latest one if it has one already.
     public func prepare(_ provider: HarnessProvider, login: HarnessProfile, workspace: URL) throws {
-        guard isSignedIn(login) else { throw RestrictedHarnessStorage.missingLogin(unsigned(provider, profile: name(of: login))) }
+        try requireSignIn(provider, login: login)
         try RestrictedHarnessStorage.prepare(provider: provider, workspace: workspace, loginHome: profiles.loginHome(login),
                                              profileID: login.id, secret: { _, _ in nil })
     }

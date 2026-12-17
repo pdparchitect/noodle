@@ -8,7 +8,8 @@ extension SandboxedHarnessConnection {
                      isolation: any HarnessIsolation = PlatformHarnessIsolation()) {
         self.init(workspace: workspace, profiles: logins.profiles, profileOverride: profileOverride, isolation: isolation,
                   loginEnvironment: logins.environment, prepareLogin: logins.prepare,
-                  missingLogin: { HarnessSetupError("\($0.displayName) has no login on this server.") })
+                  missingLogin: { HarnessSetupError("\($0.displayName) has no login on this server.") },
+                  requireLogin: logins.requireSignIn)
     }
 }
 #endif

@@ -171,11 +171,16 @@ import NoodleCore
         }
         let codexRow = row(codex), claudeRow = row(claude)
 
-        try f.runtime.start(f.a).transition(.failed, failure: .usageLimit)
-        let fallback = try XCTUnwrap(f.runtime.factory.processes.last)
+        // Signed in when checked before the move, then refused on a turn once it was ready.
+        f.store.runtime.checkSignIn = { $0 == HarnessFallbackTarget(provider: .claudeCode) }
+        let original = try f.runtime.start(f.a)
+        original.transition(.failed, failure: .usageLimit)
+        try await f.runtime.clock.waitUntil { f.runtime.factory.processes.last { $0.configuration.id == f.a.id } !== original }
+        let fallback = try XCTUnwrap(f.runtime.factory.processes.last { $0.configuration.id == f.a.id })
         XCTAssertEqual(fallback.launch.provider, .claudeCode)
+        XCTAssertEqual(fallback.snapshot.phase, .ready)
         fallback.transition(.failed, failure: .authenticationRequired)
-        XCTAssertEqual(f.store.runtime.snapshot(for: f.a.id).failure, .authenticationRequired)
+        try await f.runtime.clock.waitUntil { f.store.runtime.snapshot(for: f.a.id).failure == .authenticationRequired }
 
         _ = try await control("Sign-in required", in: claudeRow)
         _ = try await control("Sign In", in: claudeRow)

@@ -19,6 +19,8 @@ import NoodleRuntime
     private let loginEnvironment: (HarnessProfile) -> [String: String]
     private let prepareLogin: (HarnessProvider, HarnessProfile, URL) throws -> Void
     private let missingLogin: (HarnessProvider) -> HarnessSetupError
+    /// Throws when nobody has signed in to a login, in the host's words, such as how to sign in there.
+    private let requireLogin: (HarnessProvider, HarnessProfile) throws -> Void
     /// A login the bot runs on for now, in place of its own, as when its own ran out.
     private let profileOverride: UUID?
     private let messenger: URL?
@@ -38,12 +40,14 @@ import NoodleRuntime
                 messenger: URL? = HarnessSandbox.messenger, isolation: any HarnessIsolation = PlatformHarnessIsolation(),
                 loginEnvironment: @escaping (HarnessProfile) -> [String: String],
                 prepareLogin: @escaping (HarnessProvider, HarnessProfile, URL) throws -> Void,
-                missingLogin: @escaping (HarnessProvider) -> HarnessSetupError) {
+                missingLogin: @escaping (HarnessProvider) -> HarnessSetupError,
+                requireLogin: @escaping (HarnessProvider, HarnessProfile) throws -> Void = { _, _ in }) {
         self.workspace = workspace
         self.profiles = profiles
         self.loginEnvironment = loginEnvironment
         self.prepareLogin = prepareLogin
         self.missingLogin = missingLogin
+        self.requireLogin = requireLogin
         self.profileOverride = profileOverride
         self.messenger = messenger
         self.isolation = isolation
@@ -106,6 +110,8 @@ import NoodleRuntime
                         command: (arguments: [String], environment: [String: String]), reply: @escaping (Int32, String?) -> Void) {
         var command = command
         do {
+            // A login nobody has signed in to is reported first, so the host can say how to sign in.
+            try requireLogin(provider, login)
             // A login the harness refused is not tried again until someone signs in, or a while has passed.
             if let issue = RestrictedHarnessStorage.launchIssue(provider: provider, workspace: workspace, loginHome: loginHome, secret: { _, _ in nil }) {
                 throw issue
