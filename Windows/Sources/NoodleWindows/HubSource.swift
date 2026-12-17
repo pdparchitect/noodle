@@ -1,14 +1,25 @@
 import Foundation
 import HubClient
 import HubLink
+import NoodleCore
 import Observation
 import ProductIdentity
 
 /// The Hubs this PC joined, through the shared HubClient: their bots, groups and conversations as the Hub has them,
-/// followed live. Nothing is kept here but each Hub's pairing and the files opened from it.
+/// followed live. Reading positions are stored alongside the pairing.
 @MainActor final class HubSource: ChatSource {
     let hubs = HubList(directory: HubSource.directory, deviceName: HubSource.deviceName)
     var changed: (() -> Void)?
+    private var positions: [URL: TranscriptPositionStore] = [:]
+    func readingPosition(_ id: String) -> (TranscriptPositionStore, UUID)? {
+        guard let row = row(id) else { return nil }
+        // The sidebar's Hub key is process-local. Use the pairing's own directory across launches.
+        let file = row.chats.pairing.directory.appendingPathComponent("scroll-positions.json")
+        let store = positions[file] ?? TranscriptPositionStore(fileURL: file)
+        positions[file] = store
+        return (store, row.thread.conversationID)
+    }
+
     private var shown: String?
     private var running: Task<Void, Never>?
     private var changeScheduled = false

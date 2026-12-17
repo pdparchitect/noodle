@@ -258,7 +258,7 @@ import WinUI
         let isNew = before?.id != chat.id
         if isNew {
             savePosition()
-            readingOnLoad = UUID(uuidString: chat.id).map { StoreSource.positions.viewport(for: $0) }
+            readingOnLoad = source.readingPosition(chat.id).map { $0.0.viewport(for: $0.1) }
             followOnLoad = false
             cancelReveal()
             problem = nil
@@ -306,7 +306,7 @@ import WinUI
             messages.items.clear()
         }
         update(to: Self.rows(of: chat))
-        if isNew { restorePosition() }
+        if isNew || (readingOnLoad != nil && !chat.messages.isEmpty) { restorePosition() }
         else if follows { scrollToEnd() }
     }
 
@@ -469,7 +469,7 @@ import WinUI
 
     /// Store the first visible message, independent of the list's estimated total height.
     func savePosition() {
-        guard messages.isLoaded, !followOnLoad, let chat = shown, let id = UUID(uuidString: chat.id),
+        guard messages.isLoaded, !followOnLoad, let chat = shown, readingOnLoad == nil, let (store, id) = source.readingPosition(chat.id),
               let scroll = scroller, scroll.viewportHeight > 0, !rows.isEmpty else { return }
         var position = TranscriptViewport()
         if !isAtEnd {
@@ -486,11 +486,13 @@ import WinUI
             }
             position = TranscriptViewport(offset: scroll.verticalOffset, isAtBottom: false, messageID: first?.1)
         }
-        do { try StoreSource.positions.save(position, for: id) }
+        do { try store.save(position, for: id) }
         catch { showFailure(error.localizedDescription) }
     }
 
     private func restorePosition() {
+        // A paired bot can appear before its history. Keep the saved row until the first page arrives.
+        guard !rows.isEmpty else { return }
         guard messages.isLoaded else { followOnLoad = true; return }
         defer { readingOnLoad = nil }
         followingLatest = readingOnLoad?.isAtBottom ?? true
@@ -673,6 +675,7 @@ import WinUI
         files[chat.id] = nil
         composer.text = ""
         showFiles()
+        readingOnLoad = nil
         followsNext = true
         perform { [weak self, source] in
             do {
