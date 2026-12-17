@@ -9,6 +9,7 @@ All notable changes to Noodle are documented here, following
 ### Fixed
 
 - On Mac, bots are told when a computer assigned to them finishes installing, or could not, as the computer tool says they will. Until now only bots on a Hub heard it.
+- A computer card's terminal preview no longer shows some terminal codes as text, such as those Vim and Neovim send for keys, or colours written with colons.
 
 ## [0.109.0] - 2026-12-16
 
