@@ -23,7 +23,7 @@ import WinUI
         </StackPanel>
         """) as! StackPanel
         cards = Xaml.find(root, "Cards")
-        (Xaml.find(root, "Check") as Button).click.addHandler { [runtime] _, _ in
+        Xaml.onClick(root, "Check") { [runtime] _, _ in
             MainActor.assumeIsolated { Task { @MainActor in await runtime.checkHarnesses() } }
         }
         draw()

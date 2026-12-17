@@ -801,6 +801,13 @@ enum Xaml {
         """) as! ScrollViewer
     }
 
+    /// The generated click event captures its Swift button wrapper weakly. Keep the
+    /// wrapper alive until WinUI has registered the handler on the native control.
+    static func onClick(_ root: FrameworkElement, _ name: String, _ handler: @escaping WinUI.RoutedEventHandler) {
+        let button: Button = find(root, name)
+        withExtendedLifetime(button) { _ = button.click.addHandler(handler) }
+    }
+
     static func find<Element>(_ root: FrameworkElement, _ name: String) -> Element {
         try! root.findName(name) as! Element
     }

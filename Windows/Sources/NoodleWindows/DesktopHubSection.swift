@@ -57,10 +57,10 @@ import WinUI
                 self.host.setEnabled(self.toggle.isOn)
             }
         }
-        (Xaml.find(root, "Pair") as Button).click.addHandler { [weak self] _, _ in
+        Xaml.onClick(root, "Pair") { [weak self] _, _ in
             Task { @MainActor in await self?.pair() }
         }
-        (Xaml.find(root, "Manage") as Button).click.addHandler { [weak self] _, _ in
+        Xaml.onClick(root, "Manage") { [weak self] _, _ in
             Task { @MainActor in await self?.manage() }
         }
         draw()

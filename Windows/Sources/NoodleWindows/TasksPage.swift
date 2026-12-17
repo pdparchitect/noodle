@@ -65,7 +65,7 @@ import WinUI
             box.selectionChanged.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.draw() } }
         }
         search.textChanged.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.draw() } }
-        (Xaml.find(root, "Back") as Button).click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.back?() } }
+        Xaml.onClick(root, "Back") { [weak self] _, _ in MainActor.assumeIsolated { self?.back?() } }
     }
 
     func focusSearch() { _ = try? search.focus(.keyboard) }
@@ -194,7 +194,7 @@ import WinUI
             }
         }
         send.click.addHandler { [weak self] _, _ in Task { @MainActor in await self?.reply(to: entry) } }
-        (Xaml.find(card, "OpenChat") as Button).click.addHandler { [weak self] _, _ in
+        Xaml.onClick(card, "OpenChat") { [weak self] _, _ in
             MainActor.assumeIsolated { entry.open(using: self?.opened) }
         }
         return card
