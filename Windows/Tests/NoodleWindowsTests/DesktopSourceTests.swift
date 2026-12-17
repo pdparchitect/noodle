@@ -7,6 +7,22 @@ struct DesktopSourceTests {
     private let id = UUID().uuidString
     private var remoteID: String { "hub/" + id }
 
+    @Test func clipboardFileKeepsItsNameAndCannotChangeTheOriginal() throws {
+        let manager = FileManager.default
+        let source = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data([1, 2, 3]).write(to: source)
+        defer { try? manager.removeItem(at: source) }
+        let copy = try Clipboard.exportFile(source, named: "Blue lantern.txt")
+        defer { try? manager.removeItem(at: copy.deletingLastPathComponent()) }
+        #expect(copy.lastPathComponent == "Blue lantern.txt")
+        #expect(try Data(contentsOf: copy) == Data([1, 2, 3]))
+        try Data([4]).write(to: copy)
+        #expect(try Data(contentsOf: source) == Data([1, 2, 3]))
+        for name in ["..", "../escape", "a\\b", "a:stream"] {
+            #expect(throws: CocoaError.self) { try Clipboard.exportFile(source, named: name) }
+        }
+    }
+
     @Test func sharedDraftCanOnlyBeTakenOnceAndKeepsHubSeparate() throws {
         let drafts = WindowDrafts()
         let note = URL(fileURLWithPath: "C:/fixture/blue-lantern.txt")

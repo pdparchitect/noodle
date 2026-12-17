@@ -20,6 +20,33 @@ enum Clipboard {
         if SetClipboardData(UINT(CF_UNICODETEXT), memory) == nil { GlobalFree(memory) }
     }
 
+    /// Give Explorer a disposable copy. A paste destination may move or edit it long after Copy returns.
+    static func exportFile(_ source: URL, named name: String) throws -> URL {
+        let manager = FileManager.default
+        let values = try source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        let invalid = CharacterSet(charactersIn: "\\/:*?\"<>|").union(.controlCharacters)
+        guard !name.isEmpty, !name.hasSuffix("."), !name.hasSuffix(" "),
+              name.rangeOfCharacter(from: invalid) == nil,
+              values.isRegularFile == true, values.isSymbolicLink != true else {
+            throw CocoaError(.fileWriteInvalidFileName)
+        }
+        let folder = manager.temporaryDirectory.appendingPathComponent("NoodleCopy-\(UUID())", isDirectory: true)
+        try manager.createDirectory(at: folder, withIntermediateDirectories: false)
+        let file = folder.appendingPathComponent(name)
+        do {
+            try manager.copyItem(at: source, to: file)
+            // Mark the exported attachment as downloaded so Windows can warn before opening it.
+            guard let path = file.withUnsafeFileSystemRepresentation({ $0.map { String(cString: $0) } }) else {
+                throw CocoaError(.fileWriteInvalidFileName)
+            }
+            try "[ZoneTransfer]\r\nZoneId=3\r\n".write(toFile: path + ":Zone.Identifier", atomically: false, encoding: .utf8)
+            return file
+        } catch {
+            try? manager.removeItem(at: folder)
+            throw error
+        }
+    }
+
     /// Explorer expects a DROPFILES header and a double-null-terminated list of UTF-16 paths.
     static func copy(file: URL, owner: HWND?) throws {
         guard let owner, let path = file.withUnsafeFileSystemRepresentation({ $0.map { String(cString: $0) } }),

@@ -414,7 +414,14 @@ import WinUI
                 switch action {
                 case .copy:
                     let file = try await source.file(of: attachment, in: id)
-                    try Clipboard.copy(file: file, owner: handle)
+                    let name = attachment.filename
+                    let exported = try await Task.detached { try Clipboard.exportFile(file, named: name) }.value
+                    do {
+                        try Clipboard.copy(file: exported, owner: handle)
+                    } catch {
+                        try? FileManager.default.removeItem(at: exported.deletingLastPathComponent())
+                        throw error
+                    }
                 case .forward:
                     await work?.showForward(attachment, in: id)
                 case .saveAs:
