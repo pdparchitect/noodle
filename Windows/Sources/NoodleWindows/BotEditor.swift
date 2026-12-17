@@ -42,6 +42,11 @@ import WinUI
                                            avatarSymbolName: LinkBotDraft.symbols.randomElement(),
                                            avatarColorIndex: Int.random(in: 0..<BotAvatar.gradients.count))
         dialog = Dialog.load(Self.layout(title: bot == nil ? "New Bot" : "Edit Bot", save: bot == nil ? "Create" : "Save"), over: root)
+        if let host = root as? FrameworkElement {
+            let form: ScrollViewer = Xaml.find(dialog, "Form")
+            form.width = min(604, max(260, host.actualWidth - 128))
+            form.maxHeight = min(680, max(180, host.actualHeight - 224))
+        }
         name = Xaml.find(dialog, "Name")
         about = Xaml.find(dialog, "About")
         backstory = Xaml.find(dialog, "Backstory")
@@ -57,6 +62,7 @@ import WinUI
         removePicture = Button()
         removePicture.content = "Remove Picture"
         let pictureButtons: StackPanel = Xaml.find(dialog, "PictureButtons")
+        if ((root as? FrameworkElement)?.actualWidth ?? 720) < 480 { pictureButtons.orientation = .vertical }
         pictureButtons.children.append(choosePicture)
         pictureButtons.children.append(removePicture)
         problem = Xaml.find(dialog, "Problem")
@@ -205,7 +211,7 @@ import WinUI
         preview.children.clear()
         let picture = Picture.bot(id: bot?.id ?? UUID(), symbol: draft.avatarSymbolName, colour: draft.avatarColorIndex,
                                   image: draft.avatarImageData)
-        preview.children.append(BotAvatar.element(picture, name: draft.name, size: 56))
+        preview.children.append(BotAvatar.element(picture, name: draft.name, size: 64))
         removePicture.visibility = draft.hasPicture ? .visible : .collapsed
         symbol.isEnabled = !draft.hasPicture
         colour.isEnabled = !draft.hasPicture
@@ -235,26 +241,36 @@ import WinUI
                        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                        Style="{StaticResource DefaultContentDialogStyle}" Title="\(title)"
                        PrimaryButtonText="\(save)" CloseButtonText="Cancel" DefaultButton="Primary">
-          <ScrollViewer MaxHeight="560">
-            <StackPanel Spacing="12" MinWidth="380">
-              <StackPanel Orientation="Horizontal" Spacing="16">
-                <Grid x:Name="Preview" Width="56" Height="56" VerticalAlignment="Top"/>
-                <StackPanel Spacing="8">
-                  <StackPanel Orientation="Horizontal" Spacing="8">
-                    <ComboBox x:Name="Symbol" Header="Symbol" MinWidth="80"/>
-                    <ComboBox x:Name="Colour" Header="Colour" MinWidth="80"/>
-                  </StackPanel>
+          <ContentDialog.Resources>
+            <x:Double x:Key="ContentDialogMaxWidth">680</x:Double>
+          </ContentDialog.Resources>
+          <ScrollViewer x:Name="Form" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
+                        HorizontalContentAlignment="Stretch">
+            <StackPanel Spacing="16" Padding="0,4,12,4">
+              <Grid ColumnSpacing="16" RowSpacing="12">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                <Grid x:Name="Preview" Width="64" Height="64" VerticalAlignment="Center"/>
+                <TextBox x:Name="Name" Grid.Column="1" Header="Name" PlaceholderText="Bot name" VerticalAlignment="Center"/>
+                <StackPanel Grid.Row="1" Grid.ColumnSpan="2" Spacing="12" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                            Padding="14" CornerRadius="8">
+                  <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                    <ComboBox x:Name="Symbol" Header="Symbol" HorizontalAlignment="Stretch"/>
+                    <ComboBox x:Name="Colour" Grid.Column="1" Header="Colour" HorizontalAlignment="Stretch"/>
+                  </Grid>
                   <StackPanel x:Name="PictureButtons" Orientation="Horizontal" Spacing="8"/>
                 </StackPanel>
-              </StackPanel>
-              <TextBox x:Name="Name" Header="Name"/>
-              <TextBox x:Name="About" Header="Description" PlaceholderText="What it is for"/>
-              <TextBox x:Name="Backstory" Header="Backstory" AcceptsReturn="True" TextWrapping="Wrap" Height="96"/>
+              </Grid>
+              <TextBox x:Name="About" Header="Description" PlaceholderText="What this bot does"/>
+              <TextBox x:Name="Backstory" Header="Backstory" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="120" MaxHeight="220"
+                       PlaceholderText="How this bot should work and what it should know"/>
               <ComboBox x:Name="Harness" Header="Harness" HorizontalAlignment="Stretch"/>
-              <StackPanel Orientation="Horizontal" Spacing="8">
-                <ComboBox x:Name="Model" Header="Model" MinWidth="200"/>
-                <ComboBox x:Name="Effort" Header="Effort" MinWidth="140"/>
-              </StackPanel>
+              <Grid ColumnSpacing="12">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="3*"/><ColumnDefinition Width="2*"/></Grid.ColumnDefinitions>
+                <ComboBox x:Name="Model" Header="Model" HorizontalAlignment="Stretch"/>
+                <ComboBox x:Name="Effort" Grid.Column="1" Header="Effort" HorizontalAlignment="Stretch"/>
+              </Grid>
               <TextBlock x:Name="Problem" TextWrapping="Wrap" Visibility="Collapsed"
                          Foreground="{ThemeResource SystemFillColorCriticalBrush}"/>
             </StackPanel>

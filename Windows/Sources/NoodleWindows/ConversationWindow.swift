@@ -39,7 +39,16 @@ import WinUI
         if isInFront { source.markRead(id) }
     }
 
-    func activate() { try? window.activate() }
+    /// As on Mac, opening a floating conversation normally again also unpins its window.
+    func activate(floating: Bool) {
+        try? window.activate()
+        guard let handle = MainWindow.handle(of: window) else { return }
+        if IsIconic(handle) { ShowWindow(handle, SW_RESTORE) }
+        // HWND_TOPMOST and HWND_NOTOPMOST are pointer macros in the Windows SDK.
+        let position = HWND(bitPattern: floating ? -1 : -2)
+        SetWindowPos(handle, position, 0, 0, 0, 0, UINT(SWP_NOMOVE | SWP_NOSIZE))
+        _ = try? (Xaml.find(pane.root, "Composer") as TextBox).focus(.programmatic)
+    }
 
     /// Whether this window is the one the person is using.
     var isInFront: Bool {

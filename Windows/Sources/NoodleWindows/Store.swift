@@ -162,6 +162,7 @@ import NoodleRuntime
                              unavailable: store.composerUnavailableReason(for: conversation), messages: Array(messages), hasEarlier: first > 0,
                              isWorking: working.contains(conversation.id), canStop: working.contains(conversation.id))
         chat.pause = runtime?.pause(of: conversation.id)
+        chat.background = runtime?.hub.background(of: conversation.id).preset
         return chat
     }
 

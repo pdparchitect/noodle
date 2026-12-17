@@ -29,8 +29,12 @@ import WinUI
     private var foundMessages: [MessageResult] = []
     private var searching: Task<Void, Never>?
     private var card: ProfileCard?
+    private var localCard: ProfileCard?
+    private var contextMenus: [String: MenuFlyout] = [:]
     private var work: WorkViews?
-    private let fileMenu = MenuFlyout()
+    private let sidebarMenu = MenuFlyout()
+    private var tasks: TasksPage?
+    private var previousChat: String?
     /// Conversations open in windows of their own, by their sidebar ID.
     private var windows: [String: ConversationWindow] = [:]
     private var settings: SettingsPage?
@@ -86,7 +90,6 @@ import WinUI
         notifier.opened = { [weak self] chat in self?.open(chat) }
         if let hubs, let runtime = local.runtime {
             let work = WorkViews(hubs: hubs, root: root)
-            work.opened = { [weak self] chat in self?.open(chat) }
             self.work = work
             let card = ProfileCard(hubs: hubs, root: root, work: work) { [window] in await Self.pickPicture(for: window) }
             card.opened = { [weak self] chat in self?.open(chat) }
@@ -95,12 +98,16 @@ import WinUI
                 await Self.pickPicture(for: window)
             }
             settings.opened = { [weak self] in self?.open($0) }
-            settings.orderChanged = { [weak self] in self?.refresh() }
             navigation.isSettingsVisible = true
             self.settings = settings
             usage = UsagePage(hubs: hubs)
-            fillFileMenu()
-            (Xaml.find(root, "FileMenu") as NavigationViewItem).visibility = .visible
+            let tasks = TasksPage(runtime: runtime, hubs: hubs)
+            tasks.opened = { [weak self] id in
+                guard let self, self.page === self.tasks?.root, self.source.chat(id) != nil else { return }
+                self.open(id)
+            }
+            tasks.back = { [weak self] in self?.returnToChat() }
+            self.tasks = tasks
             // Shortcuts, seen before the focused control takes the key.
             root.previewKeyDown.addHandler { [weak self] _, args in
                 MainActor.assumeIsolated {
@@ -115,9 +122,21 @@ import WinUI
                     self.perform(shortcut)
                 }
             }
-            (Xaml.find(root, "NewBot") as NavigationViewItem).visibility = .visible
-            (Xaml.find(root, "NewGroup") as NavigationViewItem).visibility = .visible
-            search.visibility = .visible
+            (Xaml.find(root, "SidebarHeader") as Grid).visibility = .visible
+            (Xaml.find(root, "Tasks") as NavigationViewItem).visibility = .visible
+            for (name, shortcut) in [("NewBot", NoodleShortcut.newBot), ("NewGroup", .newGroup)] {
+                let button: Button = Xaml.find(root, name)
+                button.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.perform(shortcut) } }
+            }
+            let more: Button = Xaml.find(root, "More")
+            more.click.addHandler { [weak self] _, _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    let more: Button = Xaml.find(self.root, "More")
+                    self.fillSidebarMenu()
+                    try? self.sidebarMenu.showAt(more)
+                }
+            }
             search.textChanged.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.searchChanged() } }
             navigation.itemInvoked.addHandler { [weak self] _, args in
                 MainActor.assumeIsolated {
@@ -125,23 +144,22 @@ import WinUI
                         self?.showSettings()
                         return
                     }
-                    // The footer's items, by their names in the markup.
-                    guard let item = args?.invokedItemContainer as? FrameworkElement else { return }
-                    switch item.name {
-                    case "NewBot": self?.perform(.newBot)
-                    case "NewGroup": self?.perform(.newGroup)
-                    case "Tasks": Task { @MainActor in await work.showTasks() }
-                    case "FileMenu": try? self?.fileMenu.showAt(item)
-                    case "Usage": self?.showUsage()
-                    case "Away":
-                        Task { @MainActor in
-                            if hubs.ownerAway == nil { await work.setAway() } else { await work.back() }
+                    if let item = args?.invokedItemContainer as? ConversationItem {
+                        // ItemInvoked precedes SelectionChanged. Only an explicit invocation takes focus
+                        // from the sidebar, never a refresh or a right-click on another row.
+                        let id = item.conversationID
+                        Task { @MainActor [weak self] in
+                            guard let self, self.page == nil, let selected = self.selection,
+                                  self.source.selectedChat(id, matches: self.foundMessages)?.id == selected else { return }
+                            _ = try? (Xaml.find(self.conversation.root, "Composer") as TextBox).focus(.programmatic)
                         }
-                    default: break
+                    } else if let item = args?.invokedItemContainer as? FrameworkElement, item.name == "Tasks" {
+                        self?.showTasks()
                     }
                 }
             }
             let localCard = ProfileCard(runtime: runtime, root: root, work: work) { [window] in await Self.pickPicture(for: window) }
+            self.localCard = localCard
             let pickFolder = { [window] in await Self.pickFolder(for: window) }
             localCard.export = { id in Task { @MainActor in await work.showExport(on: runtime, choosing: [id], pickFolder: pickFolder) } }
             conversation.showProfile = { [card, localCard] id, target in
@@ -185,7 +203,9 @@ import WinUI
         guard let runtime = local.runtime else { return }
         if show {
             guard page == nil else { return }
-            let shown = welcome ?? LocalHarnessPage(runtime: runtime) { [weak self] in self?.newLocalBot(runtime) }
+            let shown = welcome ?? LocalHarnessPage(runtime: runtime) { [weak self] in
+                Task { @MainActor in await self?.settings?.join() }
+            }
             welcome = shown
             showPage(shown.root)
         } else if let shown = welcome {
@@ -236,37 +256,80 @@ import WinUI
                 }
             }
         case .searchConversations:
+            if let tasks, page === tasks.root { return tasks.focusSearch() }
             navigation.isPaneOpen = true
             _ = try? search.focus(.keyboard)
-        case .showTasks: if let work { Task { @MainActor in await work.showTasks() } }
+        case .showTasks: showTasks()
         case .showUsage: showUsage()
         case .stopBot: if page == nil { conversation.stopBot() }
         default: break
         }
     }
 
-    private func fillFileMenu() {
-        let menu = fileMenu
-        func add(_ title: String, _ key: String? = nil, _ action: @escaping @MainActor () -> Void) {
+    private func fillSidebarMenu() {
+        let menu = sidebarMenu
+        menu.items.clear()
+        func add(_ title: String, _ action: @escaping @MainActor () -> Void) {
             let item = MenuFlyoutItem()
             item.text = title
-            if let key { item.keyboardAcceleratorTextOverride = key }
             item.click.addHandler { _, _ in MainActor.assumeIsolated { action() } }
             menu.items.append(item)
         }
-        for shortcut in [NoodleShortcut.newBot, .newGroup] {
-            add(shortcut.title, Shortcuts.text(shortcut)) { [weak self] in self?.perform(shortcut) }
+        let order = MenuFlyoutSubItem()
+        order.text = "Conversation order"
+        for choice in ConversationOrder.allCases {
+            let item = MenuFlyoutItem()
+            item.text = choice.name
+            if choice == DesktopSource.order {
+                item.icon = Xaml.load(#"<FontIcon xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Glyph="&#xE73E;"/>"#) as? IconElement
+            }
+            item.click.addHandler { [weak self] _, _ in
+                MainActor.assumeIsolated {
+                    UserDefaults.standard.set(choice.rawValue, forKey: ConversationOrder.key)
+                    UserDefaults.standard.synchronize()
+                    self?.refresh()
+                }
+            }
+            order.items.append(item)
         }
-        menu.items.append(MenuFlyoutSeparator())
+        menu.items.append(order)
+        if let hubs, hubs.hasHubs, let work {
+            menu.items.append(MenuFlyoutSeparator())
+            add("Usage") { [weak self] in self?.showUsage() }
+            if hubs.ownerAway == nil {
+                add("Set Away…") { Task { @MainActor in await work.setAway() } }
+            } else {
+                add("I’m Back") { Task { @MainActor in await work.back() } }
+            }
+        }
         if let runtime = local.runtime, let work {
+            menu.items.append(MenuFlyoutSeparator())
             let pickFolder = { [window] in await Self.pickFolder(for: window) }
-            add("Export…") { Task { @MainActor in await work.showExport(on: runtime, pickFolder: pickFolder) } }
             add("Import…") { Task { @MainActor in await work.importExport(on: runtime, pickFolder: pickFolder) } }
+            add("Export…") { Task { @MainActor in await work.showExport(on: runtime, pickFolder: pickFolder) } }
         }
+    }
+
+    private func showTasks(focusing task: Foundation.UUID? = nil) {
+        guard let tasks else { return }
+        tasks.refresh(focusing: task)
+        showPage(tasks.root)
+    }
+
+    private func returnToChat() {
+        if let previousChat, source.chat(previousChat) != nil { return open(previousChat) }
+        page = nil
+        if isSearching { search.text = "" }
+        conversation.showProblem(source.emptyState.title, detail: source.emptyState.detail)
+        navigation.content = conversation.root
+        refresh()
+        fillPane()
+        if selection == nil, let first = archived.first { select(first.id) }
     }
 
     /// A page instead of the conversation; choosing a conversation goes back to it.
     private func showPage(_ element: UIElement, selecting settingsItem: Bool = false) {
+        if let selection { previousChat = selection }
         source.show(nil)
         selection = nil
         page = element
@@ -417,12 +480,7 @@ import WinUI
             self.archived = archived
             fillPane()
         }
-        if let hubs {
-            for name in ["Tasks", "Usage", "Away"] {
-                (Xaml.find(root, name) as NavigationViewItem).visibility = hubs.hasHubs ? .visible : .collapsed
-            }
-            (Xaml.find(root, "Away") as NavigationViewItem).content = hubs.ownerAway == nil ? "Set Away…" : "I’m Back"
-        }
+        if let tasks, page === tasks.root { tasks.refresh() }
         let unread = source.unreadCount
         if unread != badgeCount {
             badgeCount = unread
@@ -484,9 +542,8 @@ import WinUI
             let held = hubs.held(id), task = hubs.task(id)
             sections = []
             refresh()
-            Task { @MainActor in
-                if let held { await work.showApproval(held) } else if let task { await work.showTask(task) }
-            }
+            if let held { Task { @MainActor in await work.showApproval(held) } }
+            if let task { showTasks(focusing: task.task.id) }
             return
         }
         // Resolve the target before replacing Settings or Usage with a writable conversation.
@@ -505,6 +562,7 @@ import WinUI
         let items = navigation.menuItems!
         let archivedWasOpen = archivedItem?.isExpanded == true
         items.clear()
+        contextMenus.removeAll()
         var first: (String, NavigationViewItem)?, selected: NavigationViewItem?
         if let pending, (sections.flatMap(\.rows) + archived).contains(where: { $0.id == pending }) {
             self.pending = nil
@@ -555,25 +613,40 @@ import WinUI
         let item = ConversationItem(conversationID: chat.id)
         // The picture, the name, and on its right when anything was last said there.
         let row = Xaml.load(Self.row) as! Grid
-        (Xaml.find(row, "Title") as TextBlock).text = chat.title
+        let match = chat.id.hasPrefix("match/") && !chat.tip.isEmpty
+        let title = match ? chat.tip : chat.title
+        (Xaml.find(row, "Title") as TextBlock).text = title
+        if match {
+            let snippet: TextBlock = Xaml.find(row, "Snippet")
+            snippet.text = chat.title
+            snippet.visibility = .visible
+        }
         (Xaml.find(row, "Time") as TextBlock).text = SidebarTimestamp.text(for: chat.lastActivity)
         item.content = row
-        // Screen readers say the name alone, as they did when it was the row's only content.
-        try? AutomationProperties.setName(item, chat.title)
+        try? AutomationProperties.setName(item, match ? title + ", " + chat.title : title)
         // The bot's picture, or for a group the People glyph on a gradient, before the name.
-        (Xaml.find(row, "Picture") as Grid).children.append(BotAvatar.element(chat.picture, name: chat.title, size: 24))
+        (Xaml.find(row, "Picture") as Grid).children.append(BotAvatar.element(chat.picture, name: title, size: 24))
         if chat.isUnread { item.infoBadge = InfoBadge() }
         (Xaml.find(row, "Working") as Grid).visibility = chat.isWorking ? .visible : .collapsed
         if source.canOrganize && !Self.opensOnItsOwn(chat.id) && !chat.id.hasPrefix("match/") {
-            item.contextFlyout = menu(for: chat)
+            let menu = MenuFlyout()
+            // Resolve this row when the menu opens. A notification override need not redraw the sidebar.
+            menu.opening.addHandler { [weak self, weak menu] _, _ in
+                MainActor.assumeIsolated {
+                    guard let self, let menu else { return }
+                    self.fill(menu, for: chat)
+                }
+            }
+            contextMenus[chat.id] = menu
+            item.contextFlyout = menu
         }
         if !chat.tip.isEmpty { try? ToolTipService.setToolTip(item, chat.tip) }
         return item
     }
 
     /// The conversation in a window of its own, or that window brought forward when it has one.
-    private func openWindow(_ id: String) {
-        if let opened = windows[id] { return opened.activate() }
+    private func openWindow(_ id: String, floating: Bool = false) {
+        if let opened = windows[id] { return opened.activate(floating: floating) }
         let opened = ConversationWindow(id: id, source: source)
         opened.pane.pickFiles = { [window] in await Self.pickFiles(for: window) }
         opened.pane.saveTable = conversation.saveTable
@@ -583,36 +656,39 @@ import WinUI
         opened.closed = { [weak self] in self?.windows[id] = nil }
         windows[id] = opened
         // Shown first, so the list it draws is measured and opens at its newest message.
-        opened.activate()
+        opened.activate(floating: floating)
         opened.refresh(source.chat(id))
     }
 
-    /// Open in New Window, then Pin or Unpin, then Archive or Unarchive, as the Mac's sidebar offers them.
-    private func menu(for chat: ChatRow) -> MenuFlyout {
-        let menu = MenuFlyout()
-        func add(_ title: String, _ work: @escaping @MainActor () async throws -> Void) {
+    private func fill(_ menu: MenuFlyout, for chat: ChatRow) {
+        menu.items.clear()
+        let id = chat.id
+        guard let target = source.chat(id) else { return }
+        func add(_ title: String, _ action: @escaping @MainActor () async throws -> Void) {
             let item = MenuFlyoutItem()
             item.text = title
             item.click.addHandler { [weak self] _, _ in
                 Task { @MainActor in
-                    do { try await work() } catch { self?.conversation.showFailure(error.localizedDescription) }
+                    guard let self, self.source.chat(id) != nil else { return }
+                    do { try await action() } catch { await Dialog.tell("That didn’t work", error.localizedDescription, over: self.root) }
                 }
             }
             menu.items.append(item)
         }
-        let id = chat.id
-        let separate = MenuFlyoutItem()
-        separate.text = "Open in New Window"
-        separate.click.addHandler { [weak self] _, _ in MainActor.assumeIsolated { self?.openWindow(id) } }
-        menu.items.append(separate)
+        add("Open in New Window") { [weak self] in self?.openWindow(id) }
+        add("Float on Top") { [weak self] in self?.openWindow(id, floating: true) }
         if !chat.isArchived {
+            menu.items.append(MenuFlyoutSeparator())
             add(chat.isPinned ? "Unpin" : "Pin") { [source] in try await source.setPinned(!chat.isPinned, id) }
+            let profile = DesktopSource.isLocal(id) ? localCard : card
+            profile?.addActions(for: id, to: menu)
+            if target.canStop { add("Stop") { [source] in try await source.stop(id) } }
         }
-        // A bot someone shared is theirs to archive.
         if chat.isOwned {
-            add(chat.isArchived ? "Unarchive" : "Archive") { [source] in try await source.setArchived(!chat.isArchived, id) }
+            menu.items.append(MenuFlyoutSeparator())
+            let noun = if case .group = chat.picture { "Group" } else { "Bot" }
+            add((chat.isArchived ? "Unarchive " : "Archive ") + noun) { [source] in try await source.setArchived(!chat.isArchived, id) }
         }
-        return menu
     }
 
     private static let row = """
@@ -625,7 +701,11 @@ import WinUI
         <ColumnDefinition Width="Auto"/>
       </Grid.ColumnDefinitions>
       <Grid x:Name="Picture" Width="24" Height="24" VerticalAlignment="Center"/>
-      <TextBlock x:Name="Title" Grid.Column="1" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+      <StackPanel Grid.Column="1" VerticalAlignment="Center">
+        <TextBlock x:Name="Title" TextTrimming="CharacterEllipsis"/>
+        <TextBlock x:Name="Snippet" Visibility="Collapsed" TextTrimming="CharacterEllipsis" MaxLines="1"
+                   Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+      </StackPanel>
       <Grid x:Name="Working" Grid.Column="2" VerticalAlignment="Center" Visibility="Collapsed">
         <ProgressRing IsActive="True" Width="14" Height="14" AutomationProperties.Name="Working"/>
       </Grid>
@@ -645,27 +725,23 @@ import WinUI
       <NavigationView x:Name="Navigation" Grid.Row="1" PaneDisplayMode="Left" OpenPaneLength="280"
                       IsSettingsVisible="False" IsBackButtonVisible="Collapsed" IsPaneToggleButtonVisible="False">
         <NavigationView.PaneCustomContent>
-          <TextBox x:Name="Search" PlaceholderText="Search" Margin="12,4,12,8" Visibility="Collapsed"
-                   AutomationProperties.Name="Search"/>
+          <Grid x:Name="SidebarHeader" Margin="12,4,12,8" ColumnSpacing="6" RowSpacing="8" Visibility="Collapsed">
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <TextBox x:Name="Search" PlaceholderText="Search" AutomationProperties.Name="Search"/>
+            <Button x:Name="More" Grid.Column="1" AutomationProperties.Name="More" ToolTipService.ToolTip="Conversation order, import, export and more">
+              <FontIcon Glyph="&#xE712;" FontSize="16"/>
+            </Button>
+            <Grid Grid.Row="1" Grid.ColumnSpan="2" ColumnSpacing="6">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+              <Button x:Name="NewBot" Content="New Bot" HorizontalAlignment="Stretch" AutomationProperties.Name="New Bot"/>
+              <Button x:Name="NewGroup" Grid.Column="1" Content="New Group" HorizontalAlignment="Stretch" AutomationProperties.Name="New Group"/>
+            </Grid>
+          </Grid>
         </NavigationView.PaneCustomContent>
         <NavigationView.FooterMenuItems>
-          <NavigationViewItem x:Name="NewBot" Content="New Bot" SelectsOnInvoked="False" Visibility="Collapsed">
-            <NavigationViewItem.Icon><FontIcon Glyph="&#xE710;"/></NavigationViewItem.Icon>
-          </NavigationViewItem>
-          <NavigationViewItem x:Name="NewGroup" Content="New Group" SelectsOnInvoked="False" Visibility="Collapsed">
-            <NavigationViewItem.Icon><FontIcon Glyph="&#xE902;"/></NavigationViewItem.Icon>
-          </NavigationViewItem>
           <NavigationViewItem x:Name="Tasks" Content="Tasks" SelectsOnInvoked="False" Visibility="Collapsed">
             <NavigationViewItem.Icon><FontIcon Glyph="&#xE9D5;"/></NavigationViewItem.Icon>
-          </NavigationViewItem>
-          <NavigationViewItem x:Name="Usage" Content="Usage" SelectsOnInvoked="False" Visibility="Collapsed">
-            <NavigationViewItem.Icon><FontIcon Glyph="&#xE9D2;"/></NavigationViewItem.Icon>
-          </NavigationViewItem>
-          <NavigationViewItem x:Name="Away" Content="Set Away…" SelectsOnInvoked="False" Visibility="Collapsed">
-            <NavigationViewItem.Icon><FontIcon Glyph="&#xE823;"/></NavigationViewItem.Icon>
-          </NavigationViewItem>
-          <NavigationViewItem x:Name="FileMenu" Content="File" SelectsOnInvoked="False" Visibility="Collapsed">
-            <NavigationViewItem.Icon><FontIcon Glyph="&#xE8A5;"/></NavigationViewItem.Icon>
           </NavigationViewItem>
         </NavigationView.FooterMenuItems>
       </NavigationView>
