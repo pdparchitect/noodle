@@ -65,7 +65,8 @@ extension SSHComputer: ComputerRuntime {
     public func transfer(_ direction: ComputerFileTransfer, path: String, staging: URL) async throws -> (path: String, bytes: Int64) {
         let files = SSHFileService(connection: connection)
         defer { Task { await files.close() } }
-        return try await direction.run(path: path, staging: staging, upload: { try await files.upload($0, to: $1, progress: { _ in }) },
+        return try await direction.run(path: path, staging: staging, home: { try await files.homeDirectory() },
+                                       upload: { try await files.upload($0, to: $1, progress: { _ in }) },
                                        download: { try await files.download($0, to: $1) })
     }
 }

@@ -497,6 +497,43 @@ import XCTest
         }
         XCTAssertTrue(runtime.shells.isEmpty)
     }
+
+    // As ncomputerd does: a computer that finishes installing, as Windows does on its first start, is announced once to
+    // each of Noodle's apps, for every bot it is assigned to, once its services are there; never to an app outside Noodle.
+    func testEachNoodleAppIsToldOnceAComputerFinishedInstalling() async throws {
+        let runtime = StandInRuntime()
+        runtime.ready = false
+        let (store, provider, session) = try make(runtime)
+        XCTAssertFalse(session.computer.installationComplete)
+        XCTAssertEqual(provider.idleNotices(for: peer), [])
+        await store.start(session)
+        session.computer.installationComplete = true
+        XCTAssertEqual(provider.idleNotices(for: peer), [], "Not before its services are there")
+        runtime.ready = true
+        let installed = ComputerIdleNotice(computerID: session.id, agentID: nil,
+                                           note: "Stand-in finished installing Linux Container and is running. You can use it now.", assigned: true)
+        XCTAssertEqual(provider.idleNotices(for: peer), [installed])
+        XCTAssertEqual(provider.idleNotices(for: peer), [], "Told once")
+        XCTAssertEqual(provider.idleNotices(for: "com.pdparchitect.noodle.integration.tools.computer"), [], "Noodle's tool extension is Noodle")
+        XCTAssertEqual(provider.idleNotices(for: ComputerExternalPeer.peer(UUID())), [])
+        XCTAssertEqual(provider.idleNotices(for: "com.pdparchitect.noodle.hub.tests"), [installed], "The Hub is told too")
+        await store.stop(session)
+        await store.start(session)
+        XCTAssertEqual(provider.idleNotices(for: peer), [], "Starting an installed computer again is not announced")
+    }
+
+    func testAComputerThatCouldNotFinishInstallingIsAnnouncedOnce() async throws {
+        let runtime = StandInRuntime()
+        runtime.startError = ComputerError("Windows graphics stopped. Start this computer again.")
+        let (store, provider, session) = try make(runtime)
+        await store.start(session)
+        let failed = ComputerIdleNotice(computerID: session.id, agentID: nil,
+                                        note: "Stand-in could not finish installing Linux Container: Windows graphics stopped. Start this computer again.",
+                                        assigned: true)
+        XCTAssertEqual(provider.idleNotices(for: peer), [failed])
+        await store.start(session)
+        XCTAssertEqual(provider.idleNotices(for: peer), [], "A start that fails again is not announced again")
+    }
 }
 
 /// The window asks the runtime and the kind's capabilities, never the kind, what it shows and offers.

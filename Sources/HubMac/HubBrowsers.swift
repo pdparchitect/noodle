@@ -167,8 +167,7 @@ import NoodleCore
             guard let bot = UUID(uuidString: key) else { continue }
             let had = before.assigned(to: bot), has = registry.assigned(to: bot)
             guard had != has else { continue }
-            let note = ToolAssignmentNote.browsers(before: before.browsers.filter { had.contains($0.id) },
-                                                   after: registry.browsers.filter { has.contains($0.id) })
+            let note = ToolAssignmentNote.browsers(had: had, has: has, listed: registry.browsers + before.browsers)
             if let note { onNote(bot, note) }
         }
     }

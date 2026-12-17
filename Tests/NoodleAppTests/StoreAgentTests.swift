@@ -328,6 +328,24 @@ import XCTest
         XCTAssertTrue(notes.first?.contains("You no longer have the computer Build box") == true, "\(notes)")
     }
 
+    /// A computer Noodle Computer no longer lists stays with the bot; taking it away in Edit Bot still tells the bot,
+    /// by the ID it knows.
+    func testABotIsWokenWhenEditBotTakesAComputerNoLongerListed() async throws {
+        let f = try fixture(), unlisted = UUID()
+        var computers = ComputerAssignments()
+        computers.agents = [f.a.id.uuidString: [unlisted]]
+        try computers.save(root: f.repository.rootURL)
+        try f.store.computers.reloadAssignments()
+        XCTAssertEqual(f.store.computers.assigned(to: f.a), [], "Not listed")
+        let backstory = try f.repository.loadAgentBackstory(f.a)
+
+        XCTAssertTrue(update(f, backstory: backstory, computers: []), f.store.errorMessage ?? "")
+        await f.runtime.runtime.settleWakes()
+        let notes = try f.repository.listWakes(agentID: f.a.id).due.map(\.note)
+        XCTAssertEqual(notes.count, 1)
+        XCTAssertTrue(notes.first?.contains("You no longer have the computer \(unlisted.uuidString); stop using it.") == true, "\(notes)")
+    }
+
     func testAddingComputerAfterMessageCanRecoverFromFailedStopWithoutLosingWork() throws {
         let f = try fixture(), computerID = UUID()
         var computers = ComputerAssignments()

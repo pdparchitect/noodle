@@ -272,6 +272,8 @@ final class ProtocolTests: XCTestCase {
         XCTAssertGreaterThan(frame.image.width, 0)
         #endif
         XCTAssertEqual(TerminalSurface.plainText(Data("\u{1b}[1;31mred\u{1b}[0m text".utf8)), "red text")
+        // Vim's modifyOtherKeys, the kitty keyboard protocol and colours written with colons.
+        XCTAssertEqual(TerminalSurface.plainText(Data("\u{1b}[>4;2mvim\u{1b}[<u \u{1b}[38:2:255:0:0mred\u{1b}[=1;1u".utf8)), "vim red")
         // Windows' console: its window's title, its cursor and screen codes, then the output.
         XCTAssertEqual(TerminalSurface.plainText(Data("\u{1b}]0;Administrator: C:\\WINDOWS\\powershell.exe\u{07}\u{1b}[?25l\u{1b}[2J\u{1b}[HPS C:\\Users\\agent> ".utf8)),
                        "PS C:\\Users\\agent> ")

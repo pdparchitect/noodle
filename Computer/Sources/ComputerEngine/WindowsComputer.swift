@@ -920,7 +920,7 @@ extension WindowsComputer: ComputerRuntime {
     public func transfer(_ direction: ComputerFileTransfer, path: String, staging: URL) async throws -> (path: String, bytes: Int64) {
         let files = WindowsFileService { [weak self] in self?.agent }
         // Bots write Windows paths as Windows does, C:\Users\…, as well as /C/Users/….
-        return try await direction.run(path: WindowsPath.slashed(path), staging: staging,
+        return try await direction.run(path: WindowsPath.slashed(path), staging: staging, home: { try await files.homeDirectory() },
                                        upload: { try await files.upload($0, to: $1, progress: { _ in }) },
                                        download: { try await files.download($0, to: $1) })
     }

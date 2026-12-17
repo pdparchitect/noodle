@@ -2,8 +2,16 @@
 
 ## [Unreleased]
 
+### Changed
+
+- A file `noodle-computer` downloads to this Mac, with `cp`, `download` or its agents' `download` tool, can be read only by you, as a private key needs to be.
+
 ### Fixed
 
+- On the Mac, `noodle-computer cp` and bots take paths in the computer's home, such as `"Build box:.ssh/key.pem"` or `"Build box:~/key"`, as the help says, where they were refused with “Enter an absolute guest path.”
+- `noodle-computer cp` and `ncomputer cp` wait for a computer that is already starting, and for a Windows computer they just started to be ready, instead of failing at once with “Computer did not start: Starting…” or “Windows is still starting.”
+- A terminal shown live no longer shows some terminal codes as text, such as those Vim and Neovim send for keys, or colours written with colons.
+- On the Mac, the bots a Windows computer is assigned to are told when it finishes installing on its first start, once it is ready to use, or when it could not, as on Linux.
 - Windows computers now default to 1920 × 1080 on both Mac and Linux hosts with VirtIO graphics.
 
 ## [0.38.1] - 2026-12-16
