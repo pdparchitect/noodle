@@ -21,6 +21,9 @@ public final class HarnessProfilesController {
     @ObservationIgnored private var operations: [UUID: (id: UUID, task: Task<Void, Never>)] = [:]
     /// Settings refreshes and bot retry checks can overlap. Only the current check for a login can report it.
     @ObservationIgnored private var statusChecks: [UUID: UUID] = [:]
+    /// Bots recovering together share one host reply. Key it by check token so changing a login
+    /// invalidates every waiter without letting a late reply affect the replacement check.
+    @ObservationIgnored private var retries: [UUID: (installation: HarnessInstallation, task: Task<HarnessAuthenticationStatus, Error>, waiters: Int)] = [:]
     /// Who each profile is signed in as, when its check could tell. Kept only while the app runs.
     public private(set) var accounts: [UUID: String] = [:]
     /// The name the check under way reported, until it returns.
@@ -114,7 +117,9 @@ public final class HarnessProfilesController {
     }
 
     public func refresh(_ installation: HarnessInstallation) async {
-        let candidates = profiles(for: installation.provider).filter { operations[$0.id] == nil }
+        let candidates = profiles(for: installation.provider).filter { profile in
+            operations[profile.id] == nil && statusChecks[profile.id].flatMap { retries[$0]?.installation } != installation
+        }
         let token = UUID()
         // Reserve the entire batch before suspending. Removing a harness or changing a later
         // profile while the first one answers also supersedes the rest of this older refresh.
@@ -130,26 +135,51 @@ public final class HarnessProfilesController {
 
     /// A sign-in check for one profile, so a bot waiting on sign-in can ask in the background.
     public func signedIn(_ id: UUID, installation: HarnessInstallation) async -> Bool? {
-        guard installation.isAvailable, operations[id] == nil, let profile = profile(id),
+        guard !Task.isCancelled, installation.isAvailable, operations[id] == nil, let profile = profile(id),
               profile.provider == installation.provider else { return nil }
-        let token = UUID()
-        statusChecks[id] = token
-        defer { if statusChecks[id] == token { statusChecks[id] = nil } }
-        let status = try? await check(profile, installation: installation, token: token)
+        let token: UUID
+        if let current = statusChecks[id], retries[current]?.installation == installation {
+            token = current
+            retries[token]?.waiters += 1
+        } else {
+            token = UUID()
+            statusChecks[id] = token
+        }
+        defer {
+            if let count = retries[token]?.waiters, count > 1 {
+                retries[token]?.waiters -= 1
+            } else {
+                retries[token] = nil
+                if statusChecks[id] == token { statusChecks[id] = nil }
+            }
+        }
+        let status = try? await check(profile, installation: installation, token: token, retry: true)
         guard statusChecks[id] == token, !Task.isCancelled else { return nil }
         return status.map { $0 != .unauthenticated }
     }
 
-    private func check(_ profile: HarnessProfile, installation: HarnessInstallation, token: UUID) async throws -> HarnessAuthenticationStatus? {
+    private func check(_ profile: HarnessProfile, installation: HarnessInstallation, token: UUID, retry: Bool = false) async throws -> HarnessAuthenticationStatus? {
         let id = profile.id
         try Task.checkCancellation()
-        guard installation.isAvailable, let provider = setupProvider(for: profile, token: token) else {
-            record(id, nil)
-            terminalSignIns[id] = nil
-            return nil
-        }
         let status: HarnessAuthenticationStatus
-        do { status = try await provider.status(for: installation) }
+        do {
+            if let pending = retries[token] {
+                status = try await pending.task.value
+            } else {
+                guard installation.isAvailable, let provider = setupProvider(for: profile, token: token) else {
+                    record(id, nil)
+                    terminalSignIns[id] = nil
+                    return nil
+                }
+                if retry {
+                    let task = Task { try await provider.status(for: installation) }
+                    retries[token] = (installation, task, 1)
+                    status = try await task.value
+                } else {
+                    status = try await provider.status(for: installation)
+                }
+            }
+        }
         catch is CancellationError { throw CancellationError() }
         catch {
             try Task.checkCancellation()

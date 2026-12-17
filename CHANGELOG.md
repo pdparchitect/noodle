@@ -6,6 +6,10 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+### Fixed
+
+- On Mac, bots retrying at the same time no longer skip an available profile when another bot or Settings checks the same login.
+
 ## [0.109.0] - 2026-12-16
 
 ### Added

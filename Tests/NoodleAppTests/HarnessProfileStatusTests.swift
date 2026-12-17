@@ -57,6 +57,72 @@ import XCTest
         XCTAssertTrue(notices.isEmpty)
     }
 
+    func testBotsRecoveringTogetherUseTheSameAvailableProfileBeforeCodex() async throws {
+        let f = try RuntimeCoordinatorFixture()
+        defer { f.cleanUp() }
+        let first = ProfileAccountReply(), duplicate = ProfileAccountReply()
+        duplicate.answer.resolve(.success(.authenticated))
+        var probes = 0
+        let profiles = HarnessProfilesController(store: f.repository.harnessProfiles) { _ in
+            probes += 1
+            return probes == 1 ? first : duplicate
+        }
+        let spare = try profiles.create(provider: .claudeCode, named: "Spare")
+        let target = HarnessFallbackTarget(provider: .claudeCode, profile: spare.id)
+        f.runtime.harnesses.setUsageRetries(target, on: true)
+        f.runtime.harnesses.setFallbacks([.codex])
+        f.runtime.harnesses.setFallback(on: true)
+        var requests = 0
+        f.runtime.checkSignIn = { [installation] login in
+            guard login == target else { return true }
+            requests += 1
+            return await profiles.signedIn(spare.id, installation: installation)
+        }
+        let agents = try (1...7).map { try f.agent("Bot \($0)", harness: .claudeCode) }
+        try f.start(agents[0]).transition(.failed, failure: .usageLimit)
+        await fulfillment(of: [first.answer.entered], timeout: 3)
+        for agent in agents.dropFirst() { try f.start(agent).transition(.failed, failure: .usageLimit) }
+        try await f.clock.waitUntil { requests == agents.count }
+        first.answer.resolve(.success(.authenticated))
+        try await f.clock.waitUntil { f.factory.processes.count == 2 * agents.count }
+        XCTAssertEqual(probes, 1)
+        for agent in agents {
+            XCTAssertEqual(f.runtime.runningLogin(for: agent, repository: f.repository), target)
+        }
+    }
+
+    func testCancellingTheFirstBotDoesNotCancelAnotherBotsRetry() async throws {
+        let shared = ProfileAccountReply()
+        let (controller, profile) = try fixture([shared])
+        let first = Task { await controller.signedIn(profile.id, installation: installation) }
+        await fulfillment(of: [shared.answer.entered], timeout: 3)
+        let joining = expectation(description: "Second bot asks for the same profile")
+        let second = Task {
+            joining.fulfill()
+            return await controller.signedIn(profile.id, installation: installation)
+        }
+        await fulfillment(of: [joining], timeout: 3)
+        first.cancel()
+        shared.answer.resolve(.success(.authenticated))
+        let cancelled = await first.value, active = await second.value
+        XCTAssertNil(cancelled)
+        XCTAssertEqual(active, true)
+        XCTAssertEqual(controller.authentication[profile.id], .authenticated)
+    }
+
+    func testSettingsRefreshDoesNotDisplaceAnActiveRetryForTheSameInstallation() async throws {
+        let first = ProfileAccountReply(), duplicate = ProfileAccountReply()
+        let (controller, profile) = try fixture([first, duplicate])
+        duplicate.answer.resolve(.success(.authenticated))
+        let retry = Task { await controller.signedIn(profile.id, installation: installation) }
+        await fulfillment(of: [first.answer.entered], timeout: 3)
+        await controller.refresh(installation)
+        first.answer.resolve(.success(.authenticated))
+        let result = await retry.value
+        XCTAssertEqual(result, true)
+        XCTAssertEqual(controller.authentication[profile.id], .authenticated)
+    }
+
     func testStatusStartedBeforeSignOutCannotRestoreLoginOrTellBotToRetry() async throws {
         let old = ProfileAccountReply(), fresh = ProfileAccountReply()
         let (controller, profile) = try fixture([old, fresh])

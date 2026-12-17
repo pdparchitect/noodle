@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Bots retrying at the same time no longer skip an available profile when another bot or Settings checks the same login.
+
 ## [0.69.0] - 2026-12-16
 
 ### Added
