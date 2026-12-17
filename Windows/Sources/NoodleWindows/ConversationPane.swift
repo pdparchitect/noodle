@@ -72,6 +72,7 @@ import WinUI
     private let send: Button
     private var shown: ShownChat?
     private var followOnLoad = false
+    private var followingLatest = true
     private var observedScroller: ScrollViewer?
     private var readingOnLoad: TranscriptViewport?
     private var revealing: Task<Void, Never>?
@@ -129,7 +130,7 @@ import WinUI
                     scroll.viewChanged.addHandler { [weak self] _, args in
                         MainActor.assumeIsolated {
                             guard let self, args?.isIntermediate == false else { return }
-                            self.observedScroller?.verticalAnchorRatio = self.isAtEnd ? 1 : 0
+                            self.followingLatest = self.isAtEnd
                             self.savePosition()
                         }
                     }
@@ -137,6 +138,15 @@ import WinUI
                 guard self.followOnLoad else { return }
                 self.followOnLoad = false
                 self.restorePosition()
+            }
+        }
+        // A narrower window can make the final message taller. Only follow it if the reader
+        // was at the bottom before the resize. An explicit search or scroll takes precedence.
+        messages.sizeChanged.addHandler { [weak self] _, args in
+            MainActor.assumeIsolated {
+                guard let self, let args, args.previousSize.width > 0, self.followingLatest,
+                      self.messages.isLoaded, self.readingOnLoad == nil, self.highlighted == nil else { return }
+                self.scrollToEnd()
             }
         }
         let tryAgain = Button()
@@ -397,6 +407,7 @@ import WinUI
         guard shown?.id == chatID else { return }
         followOnLoad = false
         readingOnLoad = nil
+        followingLatest = false
         revealing = Task { @MainActor [weak self, source] in
             do {
                 let chat = try await source.transcript(revealing: messageID, in: chatID)
@@ -482,6 +493,7 @@ import WinUI
     private func restorePosition() {
         guard messages.isLoaded else { followOnLoad = true; return }
         defer { readingOnLoad = nil }
+        followingLatest = readingOnLoad?.isAtBottom ?? true
         if let position = readingOnLoad, !position.isAtBottom, position.messageID == nil {
             try? messages.updateLayout()
             if let scroll = scroller {
@@ -513,10 +525,8 @@ import WinUI
             return
         }
         try? messages.updateLayout()
-        // The last item may still have an estimated height when the window first lays out.
-        // Let WinUI keep the bottom edge anchored as it realizes the final rows.
-        scroller?.verticalAnchorRatio = 1
-        try? messages.scrollIntoView(list.getAt(list.size - 1), .leading)
+        followingLatest = true
+        try? messages.scrollIntoView(list.getAt(list.size - 1))
         try? messages.updateLayout()
         guard let scroll = scroller else { return }
         for _ in 0..<3 {
