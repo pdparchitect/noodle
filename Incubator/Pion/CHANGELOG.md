@@ -11,6 +11,7 @@
 
 ### Fixed
 
+- FX usage now keeps tokens read from the cache apart from new input. They counted as new input before, so FX agents used up their budgets far too fast.
 - Usage now includes what Codex subagents use, which was left out, so an agent’s budget counts it too.
 - Usage no longer counts a Claude Code session’s whole history again each time its agent restarts, which inflated tokens and cost several times over, most of all on Amazon Bedrock. Usage recorded before this version keeps the inflated figures.
 

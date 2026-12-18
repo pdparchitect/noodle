@@ -104,13 +104,23 @@ import XCTest
         XCTAssertEqual(read(thread: "b", total: nil).count, 1)
     }
 
+    /// FX names its counts its own way, and its input includes what was read from or written to the cache, as in
+    /// its own session log.
+    func testFXPromptUsageTakesCachedTokensOutOfItsInput() {
+        var meter = UsageMeter()
+        let message: [String: Any] = ["model": "fx-model", "result": ["stopReason": "end_turn", "usage": [
+            "inputTokens": 7248, "outputTokens": 145, "cacheReadTokens": 6976, "cacheWriteTokens": 12, "reasoningTokens": 87]]]
+        XCTAssertEqual(meter.readings(message, provider: .fx), [UsageReading(model: "fx-model",
+            tokens: UsageTokens(input: 260, output: 145, cacheRead: 6976, cacheWrite: 12, reasoning: 87), costUSD: nil)])
+    }
+
     /// ACP's per-turn usage arrives with the prompt response; its session cost is cumulative and not used.
     func testACPPromptUsageKeepsCachedTokensApart() {
         var meter = UsageMeter()
         let message: [String: Any] = ["model": "big-pickle", "result": ["stopReason": "end_turn", "usage": [
             "inputTokens": 99, "outputTokens": 16, "totalTokens": 12147, "cachedReadTokens": 12032,
             "cachedWriteTokens": 5, "thoughtTokens": 7]]]
-        for provider in [HarnessProvider.openCode, .grokBuild, .fx] {
+        for provider in [HarnessProvider.openCode, .grokBuild] {
             XCTAssertEqual(meter.readings(message, provider: provider), [UsageReading(model: "big-pickle",
                 tokens: UsageTokens(input: 99, output: 16, cacheRead: 12032, cacheWrite: 5, reasoning: 7), costUSD: nil)])
         }

@@ -22,7 +22,7 @@ struct UsageMeter {
         switch provider {
         case .claudeCode: return claude(message, recorded: recorded)
         case .codex: return codex(message).map { [$0] } ?? []
-        case .fx, .grokBuild, .openCode, .copilot, .devin, .apple: return acp(message).map { [$0] } ?? []
+        case .fx, .grokBuild, .openCode, .copilot, .devin, .apple: return acp(message, provider: provider).map { [$0] } ?? []
         case .muse, .antigravity: return []
         }
     }
@@ -103,12 +103,16 @@ struct UsageMeter {
 
     /// The prompt response's usage covers one turn. The session cost in
     /// usage_update is cumulative and not re-sent after a resume, so it is not used.
-    private func acp(_ message: [String: Any]) -> UsageReading? {
+    /// FX names its counts its own way, and its input includes what was read from or written to the cache.
+    private func acp(_ message: [String: Any], provider: HarnessProvider) -> UsageReading? {
         guard message["method"] == nil,
               let usage = (message["result"] as? [String: Any])?["usage"] as? [String: Any] else { return nil }
-        let tokens = UsageTokens(input: Self.int(usage["inputTokens"]), output: Self.int(usage["outputTokens"]),
-            cacheRead: Self.int(usage["cachedReadTokens"]), cacheWrite: Self.int(usage["cachedWriteTokens"]),
-            reasoning: Self.int(usage["thoughtTokens"]))
+        let fx = provider == .fx
+        let read = Self.int(usage[fx ? "cacheReadTokens" : "cachedReadTokens"])
+        let written = Self.int(usage[fx ? "cacheWriteTokens" : "cachedWriteTokens"])
+        let input = Self.int(usage["inputTokens"])
+        let tokens = UsageTokens(input: fx ? max(0, input - read - written) : input, output: Self.int(usage["outputTokens"]),
+            cacheRead: read, cacheWrite: written, reasoning: Self.int(usage[fx ? "reasoningTokens" : "thoughtTokens"]))
         guard tokens.total > 0 else { return nil }
         return UsageReading(model: message["model"] as? String ?? "", tokens: tokens, costUSD: nil)
     }
