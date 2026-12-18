@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-18
+
+### Fixed
+
+- Tool connections and computers on the server are now limited to bots that run there. Bots shared from another device use that device’s tools.
+- Bots retrying at the same time no longer skip an available profile when another bot checks the same login.
+- A bot is told when it loses a computer that is no longer listed, as it is for one still listed.
+- A bot whose Claude Code login nobody has signed in to is told again to run `noodlectl harness login`, instead of to sign in in Settings.
+
 ## [0.13.0] - 2026-12-16
 
 ### Added

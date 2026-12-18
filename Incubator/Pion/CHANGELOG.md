@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-18
+
 ### Added
 
 - Agents can share offline dashboards and presentations as applets. Open them from their message or the conversation’s Shared menu, or select a category under **Applets** in the sidebar to browse and search by title or description.

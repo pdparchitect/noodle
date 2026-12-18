@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.69.1] - 2026-12-18
+
 ### Fixed
 
 - Tool connections, computers, browsers and applets on the Hub are now limited to bots that run there. Bots shared from another device use that device’s tools.

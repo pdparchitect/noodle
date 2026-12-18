@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.34.10] - 2026-12-18
+
 ### Fixed
 
 - A bot’s noodlet can open from a link before it appears in the library, even when macOS cannot save a separate bookmark for it.

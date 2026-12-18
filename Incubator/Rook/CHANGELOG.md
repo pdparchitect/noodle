@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.15.1] - 2026-12-18
+
 ### Fixed
 
 - Agents retrying at the same time no longer skip an available profile when another agent or Settings checks the same login.

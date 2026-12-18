@@ -6,6 +6,8 @@ All notable changes to Noodle are documented here, following
 
 ## [Unreleased]
 
+## [0.110.0] - 2026-12-18
+
 ### Added
 
 - Windows Settings now offers message delivery, automatic session renewal and group notification overrides. The @ menu can show public bot descriptions.

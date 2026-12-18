@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.39.0] - 2026-12-18
+
 ### Changed
 
 - A file `noodle-computer` downloads to this Mac, with `cp`, `download` or its agents' `download` tool, can be read only by you, as a private key needs to be.
