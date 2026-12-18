@@ -16,7 +16,7 @@ import XCTest
         let window = NSWindow(contentRect: .init(x: -10000, y: -10000, width: 900, height: 600),
             styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: UsageView(history: history, agents: []))
+        window.contentView = NSHostingView(rootView: UsageView(history: history, agents: [], profiles: []))
         addTeardownBlock { @MainActor in window.contentView = nil; window.close() }
         window.orderBack(nil)
         try await wait { history.queries > 0 }

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- The Usage window can group by **Profile**, breaking usage down by each harness login, the Default one included, and counting a temporary fallback login apart. Usage from before this version shows as Earlier Records.
+
 ## [0.15.1] - 2026-12-18
 
 ### Fixed

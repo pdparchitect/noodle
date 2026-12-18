@@ -183,7 +183,7 @@ public struct UsageView: View {
     /// `storage` adds the Disk measure, and
     /// `cleanUpSessions` a button there deleting bots' old harness sessions; `profileButton` is a bot's small
     /// picture in its row, opening its profile.
-    public init(history: UsageHistory, agents: [AgentRecord], people: UsagePeople = UsagePeople(), profiles: [HarnessProfile] = [],
+    public init(history: UsageHistory, agents: [AgentRecord], people: UsagePeople = UsagePeople(), profiles: [HarnessProfile],
                 storage: StorageUsage? = nil,
                 cleanUpSessions: (@MainActor () async -> Void)? = nil, profileButton: (@MainActor (AgentRecord) -> AnyView)? = nil) {
         self.history = history
