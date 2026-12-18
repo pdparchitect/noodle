@@ -28,7 +28,7 @@ public enum OpenCodeInspection {
         try OpenCodeStorage.prepareDirectories(workspace: layout.workspace)
         let environment = OpenCodeStorage.environment(workspace: layout.workspace).merging(["PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
             "OPENCODE_DISABLE_PROJECT_CONFIG": "true"]) { _, new in new }
-            .merging(try bedrock?.openCodeEnvironment(workspace: layout.workspace) ?? [:]) { _, new in new }
+            .merging(try bedrock?.openCodeEnvironment(workspace: layout.workspace, only: false) ?? [:]) { _, new in new }
         let profile = try RestrictedAgentSandbox.profile(provider: .openCode, workspace: layout.workspace,
             repository: package, home: home, executable: executable, application: application, temporary: layout.workspace)
         let version = try OpenCodeCommand.run(executable, arguments: ["--version"], workspace: layout.workspace,

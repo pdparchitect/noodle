@@ -82,14 +82,16 @@ public struct BedrockLogin: Codable, Hashable, Sendable {
         return "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "' " + MessengerCLI.awsCredentialsCommand
     }
 
-    /// OpenCode turns on its Bedrock provider for this region and an AWS profile, beside whatever else it is signed
-    /// in to. The profile, in a file of the bot's own, gets its keys from the bot's Messenger as the AWS SDK asks.
-    public func openCodeEnvironment(workspace: URL) throws -> [String: String] {
+    /// OpenCode turns on its Bedrock provider for this region and an AWS profile, in a file of the bot's own that
+    /// gets its keys from the bot's Messenger as the AWS SDK asks. A bot uses `only` that provider; the model list
+    /// read for every bot keeps the others.
+    public func openCodeEnvironment(workspace: URL, only: Bool = true) throws -> [String: String] {
         let file = workspace.appendingPathComponent(".noodle/aws-config")
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         let config = "[profile \(Self.awsProfile)]\ncredential_process = \(Self.credentialCommand(workspace: workspace))\nregion = \(region)\n"
         try AtomicFile.write(Data(config.utf8), to: file)
-        let provider = ["provider": ["amazon-bedrock": ["options": ["region": region, "profile": Self.awsProfile]]]]
+        var provider: [String: Any] = ["provider": ["amazon-bedrock": ["options": ["region": region, "profile": Self.awsProfile]]]]
+        if only { provider["enabled_providers"] = ["amazon-bedrock"] }
         return ["AWS_CONFIG_FILE": file.path, "AWS_REGION": region,
                 "OPENCODE_CONFIG_CONTENT": String(decoding: try JSONSerialization.data(withJSONObject: provider, options: [.sortedKeys]), as: UTF8.self)]
     }
@@ -311,8 +313,6 @@ public struct AWSSSOClient: Sendable {
 
     nonisolated static let signInNeeded = HarnessSetupError("The Amazon Bedrock sign-in ended. Sign in again in the profile’s settings.")
 
-    /// Profiles whose last check found their sign-in ended, so Sign In there redoes the AWS sign-in.
-    public private(set) var needsSignIn: Set<UUID> = []
     private let secrets: any RemoteModelSecrets
     private let transport: any RemoteTransport
     private var keys: [UUID: AWSSSOClient.RoleKeys] = [:]
@@ -338,16 +338,15 @@ public struct AWSSSOClient: Sendable {
         let session = try await client.waitForApproval(registration, authorization)
         try Task.checkCancellation()
         try save(session, profile: profile)
-        needsSignIn.remove(profile)
     }
 
     public func hasSignIn(profile: UUID) -> Bool { (try? session(profile)) != nil }
 
     /// Whether the sign-in can still mint keys, renewing its token if it ran out.
     public func isSignedIn(profile: UUID, login: BedrockLogin) async throws -> Bool {
-        guard login.isComplete, try session(profile) != nil else { needsSignIn.insert(profile); return false }
-        do { _ = try await current(profile, login: login); needsSignIn.remove(profile); return true }
-        catch let error as HarnessSetupError where error.message == Self.signInNeeded.message { needsSignIn.insert(profile); return false }
+        guard login.isComplete, try session(profile) != nil else { return false }
+        do { _ = try await current(profile, login: login); return true }
+        catch let error as HarnessSetupError where error.message == Self.signInNeeded.message { return false }
     }
 
     public func accounts(profile: UUID, login: BedrockLogin) async throws -> [BedrockAccount] {

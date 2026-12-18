@@ -113,10 +113,14 @@ public enum OpenCodeStorage {
     }
 
     /// A restricted bot's login comes from the profile it selected, or its default profile.
+    /// A login on Amazon Bedrock hands the bot none of OpenCode's own sign-ins.
     public static func seed(workspace: URL, harnessProfile: HarnessProfile, profiles: HarnessProfileStore,
                             executable: URL, environment: [String: String], profile: String) throws -> Bool {
-        try seed(workspace: workspace, loginHome: profiles.loginHome(harnessProfile),
-                 executable: executable, environment: environment, profile: profile)
+        guard harnessProfile.bedrock == nil else {
+            return try seed(credentials: [], workspace: workspace, executable: executable, environment: environment, profile: profile)
+        }
+        return try seed(workspace: workspace, loginHome: profiles.loginHome(harnessProfile),
+                        executable: executable, environment: environment, profile: profile)
     }
 
     static func seed(workspace: URL, loginHome: URL, executable: URL,

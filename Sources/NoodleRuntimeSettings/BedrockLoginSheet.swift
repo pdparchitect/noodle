@@ -2,9 +2,7 @@ import SwiftUI
 import NoodleCore
 
 /// How a login reaches its models, for harnesses that can use Amazon Bedrock: shared by a named profile's
-/// actions and the harness's Default-login actions. Where Bedrock replaces the vendor's login it is a choice
-/// between the two, and choosing Amazon Bedrock, even again, opens its sheet; where it adds its models beside
-/// the others it is a switch.
+/// actions and the harness's Default-login actions. Choosing Amazon Bedrock, even again, opens its sheet.
 struct HarnessAuthenticationMenu: View {
     let provider: HarnessProvider
     let usesBedrock: Bool
@@ -13,14 +11,10 @@ struct HarnessAuthenticationMenu: View {
 
     var body: some View {
         if provider.supportsBedrock {
-            if provider.bedrockReplacesLogin {
-                Menu("Sign In With") {
-                    Toggle(provider == .claudeCode ? "Claude Subscription" : provider == .codex ? "ChatGPT" : provider.displayName,
-                           isOn: Binding(get: { !usesBedrock }, set: { if $0 { useVendor() } }))
-                    Toggle("Amazon Bedrock", isOn: Binding(get: { usesBedrock }, set: { _ in setUpBedrock() }))
-                }
-            } else {
-                Toggle("Amazon Bedrock", isOn: Binding(get: { usesBedrock }, set: { $0 ? setUpBedrock() : useVendor() }))
+            Menu("Sign In With") {
+                Toggle(provider == .claudeCode ? "Claude Subscription" : provider == .codex ? "ChatGPT" : provider.displayName,
+                       isOn: Binding(get: { !usesBedrock }, set: { if $0 { useVendor() } }))
+                Toggle("Amazon Bedrock", isOn: Binding(get: { usesBedrock }, set: { _ in setUpBedrock() }))
             }
             Divider()
         }

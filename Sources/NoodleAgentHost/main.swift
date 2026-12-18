@@ -252,7 +252,7 @@ if CommandLine.arguments.count == 13, CommandLine.arguments[1] == "--harness-chi
             let settingsHome = harnessProfile?.id == HarnessProfileStore.defaultID(provider) ? HostPaths.home : nil
             try RestrictedHarnessStorage.prepare(provider: provider, workspace: workspace, loginHome: loginHome,
                                                  settingsHome: settingsHome, profileID: harnessProfile?.id,
-                                                 bedrock: bedrock != nil && provider.bedrockReplacesLogin,
+                                                 bedrock: bedrock != nil,
                                                  secret: HostPaths.loginSecret(harnessProfile))
             let privateHome = RestrictedHarnessStorage.home(workspace: workspace)
             let codexHome = privateHome.appendingPathComponent(".codex", isDirectory: true)
@@ -446,21 +446,19 @@ private final class HostSession: NSObject, AgentHostService {
                 guard !restricted || provider.supportsRestrictedAccess else { throw HostError("Unsupported runtime access mode.") }
                 let profile = try HostPaths.profiles.selected(workspace: workspace, provider: provider, override: profileOverride)
                 let loginHome = profile.map(HostPaths.profiles.loginHome) ?? HostPaths.home
-                // A Bedrock login that replaces the vendor's has no vendor login to renew, check or share: its keys
-                // come from the app.
+                // A Bedrock login has no vendor login to renew, check or share: its keys come from the app.
                 let bedrock = provider.supportsBedrock ? profile?.bedrock : nil
-                let replacing = bedrock != nil && provider.bedrockReplacesLogin
                 if let bedrock, !bedrock.isComplete {
                     throw RestrictedHarnessStorage.missingLogin("Choose the AWS account and role for this profile’s Amazon Bedrock sign-in in Settings, then retry startup.")
                 }
-                if provider == .codex, !replacing { SharedLogins.shared.refreshCodexIfDue(loginHome: loginHome, executable: executable, environment: HostPaths.accountEnvironment) }
+                if provider == .codex, bedrock == nil { SharedLogins.shared.refreshCodexIfDue(loginHome: loginHome, executable: executable, environment: HostPaths.accountEnvironment) }
                 // A restricted bot gets no refresh token, so a login about to expire is renewed before it starts on it.
-                if restricted, provider == .claudeCode, !replacing {
+                if restricted, provider == .claudeCode, bedrock == nil {
                     SharedLogins.shared.refreshClaudeIfDue(workspace: workspace, loginHome: loginHome, executable: executable,
                                                            secret: HostPaths.loginSecret(profile), writeSecret: HostPaths.loginWriter(profile))
                 }
                 // Refused before the child starts, so the bot never shows as ready on a login that cannot work.
-                if restricted, !replacing, let issue = RestrictedHarnessStorage.launchIssue(provider: provider, workspace: workspace, loginHome: loginHome,
+                if restricted, bedrock == nil, let issue = RestrictedHarnessStorage.launchIssue(provider: provider, workspace: workspace, loginHome: loginHome,
                                                                      secret: HostPaths.loginSecret(profile)) {
                     HarnessLoginLog.logger.notice("start-refused bot=\(agentID, privacy: .public) harness=\(provider.rawValue, privacy: .public)")
                     throw issue
@@ -507,7 +505,7 @@ private final class HostSession: NSObject, AgentHostService {
                 }
                 started = true
                 self.egress = egress
-                if !replacing {
+                if bedrock == nil {
                     SharedLogins.shared.add(self, provider: provider, workspace: workspace, loginHome: loginHome,
                                             secret: HostPaths.loginSecret(profile), writeSecret: HostPaths.loginWriter(profile),
                                             restricted: restricted, executable: executable, environment: HostPaths.accountEnvironment)
@@ -531,8 +529,7 @@ private final class HostSession: NSObject, AgentHostService {
     /// on a remote model, that provider's fixed address. Every request is logged, refused ones included.
     private static func siloProxy(provider: HarnessProvider, model: String?, appsEnabled: Bool, bedrock: BedrockLogin?,
                                   bot: String) throws -> HarnessEgressProxy {
-        var allowed = provider.siloAllowlist(appsEnabled: appsEnabled)
-        if let bedrock { allowed = provider.bedrockReplacesLogin ? bedrock.siloAllowlist : allowed.union(bedrock.siloAllowlist) }
+        var allowed = bedrock?.siloAllowlist ?? provider.siloAllowlist(appsEnabled: appsEnabled)
         if provider == .apple, let remote = model.flatMap(RemoteModelID.init),
            let url = RemoteProviders.provider(id: remote.providerID)?.baseURL, url.scheme == "https", let host = url.host {
             allowed.insert("\(host.lowercased()):\(url.port ?? 443)")

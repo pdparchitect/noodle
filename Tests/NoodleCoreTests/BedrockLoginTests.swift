@@ -134,9 +134,15 @@ final class BedrockLoginTests: XCTestCase {
 
             """)
         XCTAssertEqual(environment["AWS_REGION"], "us-east-1")
-        let config = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(try XCTUnwrap(environment["OPENCODE_CONFIG_CONTENT"]).utf8))
-            as? [String: [String: [String: [String: String]]]])
-        XCTAssertEqual(config["provider"]?["amazon-bedrock"]?["options"], ["region": "us-east-1", "profile": "bedrock"])
+        func config(_ environment: [String: String]) throws -> [String: Any] {
+            try XCTUnwrap(JSONSerialization.jsonObject(with: Data(try XCTUnwrap(environment["OPENCODE_CONFIG_CONTENT"]).utf8)) as? [String: Any])
+        }
+        let bot = try config(environment)
+        XCTAssertEqual((bot["provider"] as? [String: [String: [String: String]]])?["amazon-bedrock"]?["options"],
+                       ["region": "us-east-1", "profile": "bedrock"])
+        // A bot on Bedrock uses only Bedrock; the model list read for every bot keeps OpenCode's own providers.
+        XCTAssertEqual(bot["enabled_providers"] as? [String], ["amazon-bedrock"])
+        XCTAssertNil(try config(login.openCodeEnvironment(workspace: workspace, only: false))["enabled_providers"])
     }
 
     func testCodexOnBedrockUsesItsBuiltInProviderWithKeysFromTheBotsMessenger() throws {
@@ -146,7 +152,6 @@ final class BedrockLoginTests: XCTestCase {
             "-c", #"model_providers.amazon-bedrock.aws.credential_export={command="/Bots/it's \"here\"/.agents/skills/messenger/messenger",args=["--aws-credentials"]}"#])
         XCTAssertEqual(BedrockLogin.codexModel("gpt-5.5"), "openai.gpt-5.5")
         XCTAssertEqual(BedrockLogin.codexModel("openai.gpt-5.5"), "openai.gpt-5.5")
-        XCTAssertTrue(HarnessProvider.codex.bedrockReplacesLogin)
     }
 
     func testARestrictedCodexBotOnBedrockStartsWithoutAChatGPTLogin() throws {
@@ -160,10 +165,7 @@ final class BedrockLoginTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: workspace.appendingPathComponent(".noodle/home/.codex/auth.json").path))
     }
 
-    func testOpenCodeAddsBedrockBesideItsOwnLoginWhileClaudeCodeSwapsOneForTheOther() throws {
-        XCTAssertTrue(HarnessProvider.openCode.supportsBedrock)
-        XCTAssertFalse(HarnessProvider.openCode.bedrockReplacesLogin)
-        XCTAssertTrue(HarnessProvider.claudeCode.bedrockReplacesLogin)
+    func testAnOpenCodeProfileCanSignInWithBedrock() throws {
         let store = HarnessProfileStore(root: root)
         let work = try store.create(provider: .openCode, named: "Work")
         _ = try store.setBedrock(login, for: work)
