@@ -48,10 +48,29 @@ import XCTest
         XCTAssertEqual(next.first?.tokens, UsageTokens(output: 10, cacheRead: 500))
         XCTAssertEqual(next.first?.costUSD, 0.125)
 
-        // Totals below what was recorded mean Claude did not restore them.
+        // Totals below what was recorded say nothing about what is new: they start the count, so a restart never
+        // records the session's history again, and what follows is counted from them.
         var fresh = UsageMeter()
-        XCTAssertEqual(fresh.readings(result("s", 5, 100, 0.25), provider: .claudeCode) { _ in recorded }.first?.tokens,
-                       UsageTokens(input: 10, output: 5, cacheRead: 100))
+        XCTAssertTrue(fresh.readings(result("s", 5, 100, 0.25), provider: .claudeCode) { _ in recorded }.isEmpty)
+        XCTAssertEqual(fresh.readings(result("s", 7, 400, 0.5), provider: .claudeCode) { _ in recorded }.first?.tokens,
+                       UsageTokens(output: 2, cacheRead: 300))
+    }
+
+    /// On Amazon Bedrock Claude reports one model under two names, its own and Bedrock's, the latter sometimes without
+    /// the canonical name. They are one model's totals, so a resumed session compares their sum with what was recorded.
+    func testClaudeNamesOfOneModelCountTogether() {
+        var meter = UsageMeter()
+        let history: [String: Any] = ["outputTokens": 100, "cacheReadInputTokens": 9000, "costUSD": 2.0, "canonicalModel": "claude-opus-5-5"]
+        func result(_ bedrockOutput: Int, _ bedrockRead: Int, _ cost: Double) -> [String: Any] {
+            ["type": "result", "session_id": "s", "modelUsage": ["claude-opus-5-5": history, "eu.anthropic.claude-opus-5-5": [
+                "outputTokens": bedrockOutput, "cacheReadInputTokens": bedrockRead, "costUSD": cost]]]
+        }
+        let recorded = ["claude-opus-5-5": UsageTotal(tokens: UsageTokens(output: 120, cacheRead: 10_000), costUSD: 2.5)]
+        let resumed = meter.readings(result(30, 1500, 0.75), provider: .claudeCode) { _ in recorded }
+        XCTAssertEqual(resumed, [UsageReading(model: "claude-opus-5-5", tokens: UsageTokens(output: 10, cacheRead: 500),
+            costUSD: 0.25, session: "s")])
+        XCTAssertEqual(meter.readings(result(40, 1600, 1.0), provider: .claudeCode).first?.tokens,
+                       UsageTokens(output: 10, cacheRead: 100))
     }
 
     func testCodexTokenUsageSeparatesCachedInput() {

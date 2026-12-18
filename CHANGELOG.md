@@ -13,6 +13,10 @@ All notable changes to Noodle are documented here, following
 - A Codex profile, the Default one included, can sign in with Amazon Bedrock instead of ChatGPT. Choose **Sign In With → Amazon Bedrock** in the profile's actions, enter your AWS access portal link, approve the code in the browser, then pick the account and role. Bots on the profile restart on Bedrock with the same models.
 - The Usage window can group by **Profile**, breaking usage down by each harness login, the Default one included, and counting a temporary fallback login apart. Usage from before this version shows as Earlier Records. On Windows, Usage offers By Profile too.
 
+### Fixed
+
+- Usage no longer counts a Claude Code session’s whole history again each time its bot restarts, which inflated tokens and cost several times over, most of all on Amazon Bedrock. Usage recorded before this version keeps the inflated figures.
+
 ## [0.110.0] - 2026-12-18
 
 ### Added

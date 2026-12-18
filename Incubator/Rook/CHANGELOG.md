@@ -9,6 +9,10 @@
 - A Codex profile, the Default one included, can sign in with Amazon Bedrock instead of ChatGPT. Choose **Sign In With → Amazon Bedrock** in the profile’s actions, enter your AWS access portal link, approve the code in the browser, then pick the account and role. Agents on the profile restart on Bedrock with the same models.
 - An OpenCode profile, the Default one included, can sign in with Amazon Bedrock instead of OpenCode’s own sign-ins. Choose **Sign In With → Amazon Bedrock** in the profile’s actions, enter your AWS access portal link, approve the code in the browser, then pick the account and role. Agents on the profile restart on Bedrock’s models.
 
+### Fixed
+
+- Usage no longer counts a Claude Code session’s whole history again each time its agent restarts, which inflated tokens and cost several times over, most of all on Amazon Bedrock. Usage recorded before this version keeps the inflated figures.
+
 ## [0.15.1] - 2026-12-18
 
 ### Fixed

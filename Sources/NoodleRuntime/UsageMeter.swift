@@ -31,36 +31,52 @@ struct UsageMeter {
         guard message["type"] as? String == "result",
               let models = message["modelUsage"] as? [String: [String: Any]] else { return [] }
         let session = message["session_id"] as? String
-        var restored: [String: UsageTotal]?
-        return models.keys.sorted().compactMap { key in
-            let usage = models[key] ?? [:]
-            let model = usage["canonicalModel"] as? String ?? key
-            let current = UsageTotal(tokens: UsageTokens(input: Self.int(usage["inputTokens"]),
+        // One model's names count together: on Amazon Bedrock Claude reports its own name and Bedrock's, the latter
+        // at times without the canonical name, and the ledger keeps one total per model.
+        var currents: [String: UsageTotal] = [:]
+        for (key, usage) in models {
+            let model = usage["canonicalModel"] as? String ?? Self.canonical(key)
+            let sum = currents[model] ?? UsageTotal()
+            currents[model] = UsageTotal(tokens: sum.tokens + UsageTokens(input: Self.int(usage["inputTokens"]),
                 output: Self.int(usage["outputTokens"]), cacheRead: Self.int(usage["cacheReadInputTokens"]),
                 cacheWrite: Self.int(usage["cacheCreationInputTokens"]), reasoning: Self.int(usage["thinkingTokens"])),
-                costUSD: usage["costUSD"] as? Double ?? 0)
-            var previous = claudeTotals[key] ?? UsageTotal()
-            if claudeTotals[key] == nil, let session {
-                if restored == nil { restored = recorded(session) }
+                costUSD: sum.costUSD + (usage["costUSD"] as? Double ?? 0))
+        }
+        var restored: [String: UsageTotal]?
+        return currents.keys.sorted().compactMap { model in
+            let current = currents[model]!
+            var previous: UsageTotal
+            if let counted = claudeTotals[model] {
+                // A smaller total means Claude started counting again. Recorded
+                // cost is a sum of differences, so it may exceed the total slightly.
+                previous = Self.isBelow(current, counted) ? UsageTotal() : counted
+            } else {
+                if restored == nil, let session { restored = recorded(session) }
                 previous = restored?[model] ?? UsageTotal()
             }
-            claudeTotals[key] = current
-            // A smaller total means Claude started counting again. Recorded
-            // cost is a sum of differences, so it may exceed the total slightly.
+            claudeTotals[model] = current
+            // A new process's totals below what was recorded cannot say what is new; they start the count, or every
+            // restart would record the session's history again.
+            if Self.isBelow(current, previous) { return nil }
             let (now, then) = (current.tokens, previous.tokens)
-            if now.input < then.input || now.output < then.output || now.cacheRead < then.cacheRead
-                || now.cacheWrite < then.cacheWrite || current.costUSD < previous.costUSD - 1e-9 {
-                previous = UsageTotal()
-            }
-            let tokens = UsageTokens(input: now.input - previous.tokens.input,
-                output: now.output - previous.tokens.output,
-                cacheRead: now.cacheRead - previous.tokens.cacheRead,
-                cacheWrite: now.cacheWrite - previous.tokens.cacheWrite,
-                reasoning: max(0, now.reasoning - previous.tokens.reasoning))
+            let tokens = UsageTokens(input: now.input - then.input, output: now.output - then.output,
+                cacheRead: now.cacheRead - then.cacheRead, cacheWrite: now.cacheWrite - then.cacheWrite,
+                reasoning: max(0, now.reasoning - then.reasoning))
             let cost = max(0, current.costUSD - previous.costUSD)
             guard tokens.total > 0 || cost > 0 else { return nil }
             return UsageReading(model: model, tokens: tokens, costUSD: cost, session: session)
         }
+    }
+
+    private static func isBelow(_ current: UsageTotal, _ previous: UsageTotal) -> Bool {
+        let (now, then) = (current.tokens, previous.tokens)
+        return now.input < then.input || now.output < then.output || now.cacheRead < then.cacheRead
+            || now.cacheWrite < then.cacheWrite || current.costUSD < previous.costUSD - 1e-9
+    }
+
+    /// Bedrock's name for a model, such as eu.anthropic.claude-opus-5-5, without its region and vendor.
+    private static func canonical(_ key: String) -> String {
+        key.range(of: "anthropic.", options: .backwards).map { String(key[$0.upperBound...]) } ?? key
     }
 
     /// `last` is one model call. Its input includes the cached tokens.

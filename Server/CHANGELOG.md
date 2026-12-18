@@ -6,6 +6,10 @@
 
 - `noodlectl usage --by profile` breaks usage down by each harness login, the default one included, and counts a temporary fallback login apart. Usage from before this version shows as Earlier Records.
 
+### Fixed
+
+- Usage no longer counts a Claude Code session’s whole history again each time its bot restarts, which inflated tokens and cost several times over, most of all on Amazon Bedrock. Usage recorded before this version keeps the inflated figures.
+
 ## [0.13.1] - 2026-12-18
 
 ### Fixed
