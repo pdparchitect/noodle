@@ -85,9 +85,9 @@ class AgentHostServiceFixture: NSObject, NSXPCListenerDelegate {
     func recovery(_ provider: HarnessProvider, extended: Bool = true) -> AgentTurnRecovery {
         AgentTurnRecovery(sessionStateURL: state(provider, extended: extended))
     }
-    func codex(_ wire: HarnessWire, extended: Bool = true, apps: Bool = false) -> CodexAgentProcess {
+    func codex(_ wire: HarnessWire, extended: Bool = true, apps: Bool = false, bedrock: Bool = false) -> CodexAgentProcess {
         let p = CodexAgentProcess(agent: agent(.codex), executableURL: root, workspaceURL: workspace,
-            extendedAccess: extended, appsEnabled: apps, recoverInterruptedWork: false,
+            extendedAccess: extended, appsEnabled: apps, onBedrock: bedrock, recoverInterruptedWork: false,
             onSnapshot: { _ in }, onHeartbeat: { [weak self] in self?.heartbeats += 1 },
             onUnexpectedTermination: { [weak self] _, detail, recovery in self?.failures.append((detail, recovery)) },
             makeConnection: { wire.replacement ?? wire }, sleep: { [clock] in try await clock.sleep($0) }, now: { [clock] in clock.date })

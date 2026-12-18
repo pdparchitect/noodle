@@ -46,6 +46,9 @@ public final class CodexAgentProcess: AgentRuntimeProcess {
     private let workspaceURL: URL
     private let extendedAccess: Bool
     private let appsEnabled: Bool
+    /// On Bedrock, Codex knows the bot's model by its Bedrock name.
+    private let onBedrock: Bool
+    private var requestedModel: String? { configuration.modelIdentifier.map { onBedrock ? BedrockLogin.codexModel($0) : $0 } }
     private var connectionID: UUID?
     private let sleep: @MainActor (Duration) async throws -> Void
     private let now: @MainActor () -> Date
@@ -112,6 +115,7 @@ public final class CodexAgentProcess: AgentRuntimeProcess {
         workspaceURL: URL,
         extendedAccess: Bool,
         appsEnabled: Bool = false,
+        onBedrock: Bool = false,
         recoverInterruptedWork: Bool,
         onSnapshot: @escaping @MainActor (AgentRuntimeSnapshot) -> Void,
         onHeartbeat: @escaping @MainActor () -> Void,
@@ -129,6 +133,7 @@ public final class CodexAgentProcess: AgentRuntimeProcess {
         self.workspaceURL = workspaceURL
         self.extendedAccess = extendedAccess
         self.appsEnabled = appsEnabled
+        self.onBedrock = onBedrock
         self.onSnapshot = onSnapshot
         self.onHeartbeat = onHeartbeat
         self.onActivity = onActivity
@@ -704,7 +709,7 @@ public final class CodexAgentProcess: AgentRuntimeProcess {
             // Given once for the thread, so no message carries it.
             "developerInstructions": MessengerDocumentation.sessionInstructions
         ]
-        if let model = configuration.modelIdentifier { params["model"] = model }
+        if let model = requestedModel { params["model"] = model }
 
         do {
             if let threadID {
@@ -777,7 +782,7 @@ public final class CodexAgentProcess: AgentRuntimeProcess {
             "approvalPolicy": extendedAccess ? "on-request" : "never",
             "sandboxPolicy": policy
         ]
-        if let model = configuration.modelIdentifier { params["model"] = model }
+        if let model = requestedModel { params["model"] = model }
         if let effort = configuration.reasoningEffort { params["effort"] = effort }
 
         do {

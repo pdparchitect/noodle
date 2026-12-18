@@ -97,11 +97,11 @@ public enum HarnessProvider: String, Codable, CaseIterable, Hashable, Sendable, 
     public var supportsProfiles: Bool { self != .apple }
 
     /// Harnesses a profile can sign in to Amazon Bedrock for.
-    public var supportsBedrock: Bool { self == .claudeCode || self == .openCode }
+    public var supportsBedrock: Bool { [.claudeCode, .codex, .openCode].contains(self) }
 
-    /// Whether Bedrock takes the place of the vendor's own login, as for Claude Code, rather than adding its models
-    /// beside the others, as for OpenCode, which reaches many providers at once.
-    public var bedrockReplacesLogin: Bool { self == .claudeCode }
+    /// Whether Bedrock takes the place of the vendor's own login, as for Claude Code and Codex, rather than adding
+    /// its models beside the others, as for OpenCode, which reaches many providers at once.
+    public var bedrockReplacesLogin: Bool { self != .openCode }
 
     public var displayName: String {
         switch self {

@@ -270,7 +270,7 @@ public final class HarnessProfilesController {
         let provider = accountProvider(profile)
         let id = profile.id
         let isCurrent = { [weak self] in self?.statusChecks[id] == token || self?.operations[id]?.id == token }
-        (provider as? CodexAccountProvider)?.onUsage = { [weak usage = self.subscriptionUsage] in
+        HarnessProfileAccounts.codex(provider)?.onUsage = { [weak usage = self.subscriptionUsage] in
             if isCurrent() { usage?.record($0, provider: .codex, profile: id) }
         }
         reportedAccounts[id] = nil
@@ -289,11 +289,18 @@ public final class HarnessProfilesController {
 @MainActor enum HarnessProfileAccounts {
     fileprivate static func provider(for profile: HarnessProfile, store: HarnessProfileStore) -> (any HarnessProfileAccount)? {
         switch profile.provider {
-        case .codex: CodexAccountProvider(codexHome: store.accountHome(profile), profile: profile.id)
-        case .claudeCode, .openCode: BedrockOrHostAccount(profile: profile, store: store)
+        case .codex: BedrockOrVendorAccount(vendor: CodexAccountProvider(codexHome: store.accountHome(profile), profile: profile.id),
+                                            profile: profile, store: store)
+        case .claudeCode, .openCode: BedrockOrVendorAccount(vendor: HostProfileSetupProvider(profile: profile), profile: profile, store: store)
         case .grokBuild, .muse, .fx, .antigravity, .copilot, .devin: HostProfileSetupProvider(profile: profile)
         default: nil
         }
+    }
+
+    /// Codex's own account check inside a login's setup, which also reads its plan limits.
+    static func codex(_ setup: Any?) -> CodexAccountProvider? {
+        let account = (setup as? DefaultLoginSetupProvider)?.account ?? setup
+        return ((account as? BedrockOrVendorAccount)?.vendor ?? account) as? CodexAccountProvider
     }
 
     /// Removes a login: a Bedrock sign-in here, a vendor's through the Agent Host, which signed it in; both when
@@ -336,7 +343,9 @@ public final class HarnessProfilesController {
             let profile = HarnessProfileStore.defaultRecord(provider)
             let prepare = { _ = try store.defaultProfile(provider) }
             if provider == .codex {
-                providers[provider] = CodexAccountProvider(codexHome: store.accountHome(profile), profile: profile.id, prepare: prepare)
+                let codex = CodexAccountProvider(codexHome: store.accountHome(profile), profile: profile.id, prepare: prepare)
+                providers[provider] = DefaultLoginSetupProvider(guide: codex.installationGuide,
+                    account: BedrockOrVendorAccount(vendor: codex, profile: profile, store: store), profile: profile, store: store, prepare: prepare)
             } else if let guide = guides[provider], let account = Self.provider(for: profile, store: store) {
                 providers[provider] = DefaultLoginSetupProvider(guide: guide, account: account, profile: profile, store: store, prepare: prepare)
             }
@@ -346,7 +355,7 @@ public final class HarnessProfilesController {
 }
 
 /// A harness's installation guide, with sign-in and its check on the default login.
-@MainActor private final class DefaultLoginSetupProvider: HarnessSetupProviding, HarnessAccountNaming {
+@MainActor fileprivate final class DefaultLoginSetupProvider: HarnessSetupProviding, HarnessAccountNaming {
     let installationGuide: HarnessInstallationGuide
     let account: any HarnessProfileAccount
     let profile: HarnessProfile
@@ -392,36 +401,36 @@ extension CodexAccountProvider: HarnessProfileAccount {}
 
 /// A harness that can also reach its models through Amazon Bedrock: the profile's record says which login is
 /// checked and signed in, read each time since the person can switch it while the app runs.
-@MainActor private final class BedrockOrHostAccount: HarnessProfileAccount {
-    private let host: HostProfileSetupProvider
+@MainActor fileprivate final class BedrockOrVendorAccount: HarnessProfileAccount {
+    let vendor: any HarnessProfileAccount
     private let profile: HarnessProfile
     private let store: HarnessProfileStore
     var onAccount: (@MainActor (String) -> Void)? {
-        didSet { host.onAccount = onAccount }
+        didSet { vendor.onAccount = onAccount }
     }
 
-    init(profile: HarnessProfile, store: HarnessProfileStore) {
-        host = HostProfileSetupProvider(profile: profile); self.profile = profile; self.store = store
+    init(vendor: any HarnessProfileAccount, profile: HarnessProfile, store: HarnessProfileStore) {
+        self.vendor = vendor; self.profile = profile; self.store = store
     }
 
     private var bedrock: BedrockLogin? { (try? store.profile(profile.id))?.bedrock }
 
     /// Signed in when Bedrock is, and beside a vendor login, whatever that login says, Bedrock's models being enough.
     func status(for installation: HarnessInstallation) async throws -> HarnessAuthenticationStatus {
-        guard let login = bedrock else { return try await host.status(for: installation) }
+        guard let login = bedrock else { return try await vendor.status(for: installation) }
         guard try await BedrockLogins.shared.isSignedIn(profile: profile.id, login: login) else { return .unauthenticated }
         guard !profile.provider.bedrockReplacesLogin else {
             onAccount?(login.accountLabel)
             return .authenticated
         }
-        let own = try await host.status(for: installation)
+        let own = try await vendor.status(for: installation)
         return own == .unauthenticated || own == .notRequired ? .authenticated : own
     }
 
     func signIn(for installation: HarnessInstallation,
                 onChallenge: @escaping @MainActor (HarnessSignInChallenge) -> Void) async throws -> HarnessAuthenticationStatus {
         guard let login = bedrock, profile.provider.bedrockReplacesLogin || BedrockLogins.shared.needsSignIn.contains(profile.id) else {
-            return try await host.signIn(for: installation, onChallenge: onChallenge)
+            return try await vendor.signIn(for: installation, onChallenge: onChallenge)
         }
         try await BedrockLogins.shared.signIn(profile: profile.id, login: login, onChallenge: onChallenge)
         return try await status(for: installation)

@@ -1302,7 +1302,9 @@ public final class AgentRuntimeCoordinator {
                 self.activity.record(message, provider: installation.provider, agentID: agent.id)
                 self.recordUsage(message, provider: installation.provider, profile: profile, agent: agent)
                 self.recordSubscriptionUsage(message, provider: installation.provider, profile: profile)
-            }, profileOverride: harnessFallbacks[agent.id].map { $0.profile ?? HarnessProfileStore.defaultID($0.current) }))
+            }, profileOverride: harnessFallbacks[agent.id].map { $0.profile ?? HarnessProfileStore.defaultID($0.current) },
+            onBedrock: installation.provider.supportsBedrock && (try? harnessProfiles?.validated(
+                profile ?? HarnessProfileStore.defaultID(installation.provider), for: installation.provider))?.bedrock != nil))
         processes[agent.id] = process
         process.start()
         // After Stop, unread messages wait for the next time something wakes the bot.

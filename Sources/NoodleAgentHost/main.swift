@@ -196,7 +196,9 @@ if CommandLine.arguments.count == 13, CommandLine.arguments[1] == "--harness-chi
             // try to stack Muse's shell sandbox inside the process sandbox.
             strings = [executable.path, "serve", "--disable-sandbox", "--trust-workspace"]
         case .codex:
-            strings = [executable.path] + CodexLaunch.appServerArguments(appsEnabled: appsEnabled)
+            // ChatGPT's apps need its account, which a bot on Bedrock does not use.
+            strings = [executable.path] + CodexLaunch.appServerArguments(appsEnabled: appsEnabled && bedrock == nil)
+                + (bedrock?.codexArguments(workspace: workspace) ?? [])
         case .openCode:
             guard model.map(OpenCodeProtocol.validModel) ?? true,
                   effort.map(FxProtocol.validIdentifier) ?? true else { throw HostError("Unsupported OpenCode model or effort.") }
@@ -451,7 +453,7 @@ private final class HostSession: NSObject, AgentHostService {
                 if let bedrock, !bedrock.isComplete {
                     throw RestrictedHarnessStorage.missingLogin("Choose the AWS account and role for this profile’s Amazon Bedrock sign-in in Settings, then retry startup.")
                 }
-                if provider == .codex { SharedLogins.shared.refreshCodexIfDue(loginHome: loginHome, executable: executable, environment: HostPaths.accountEnvironment) }
+                if provider == .codex, !replacing { SharedLogins.shared.refreshCodexIfDue(loginHome: loginHome, executable: executable, environment: HostPaths.accountEnvironment) }
                 // A restricted bot gets no refresh token, so a login about to expire is renewed before it starts on it.
                 if restricted, provider == .claudeCode, !replacing {
                     SharedLogins.shared.refreshClaudeIfDue(workspace: workspace, loginHome: loginHome, executable: executable,

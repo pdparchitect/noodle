@@ -68,6 +68,8 @@ public struct AgentRuntimeLaunch {
 
     /// Only temporary fallback launches override the saved profile. The host resolves this UUID itself.
     public var profileOverride: UUID? = nil
+    /// Whether the login the bot starts on reaches its models through Amazon Bedrock.
+    public var onBedrock = false
 
     public func makeProcess() -> any AgentRuntimeProcess {
         makeProcess(connect: { try hostConnection() })
@@ -102,7 +104,7 @@ public struct AgentRuntimeLaunch {
                 onActivity: onActivity, makeConnection: { try connect() })
         case .codex:
             return CodexAgentProcess(agent: agent, executableURL: executableURL, workspaceURL: workspaceURL,
-                extendedAccess: extendedAccess, appsEnabled: appsEnabled, recoverInterruptedWork: recoverInterruptedWork,
+                extendedAccess: extendedAccess, appsEnabled: appsEnabled, onBedrock: onBedrock, recoverInterruptedWork: recoverInterruptedWork,
                 onSnapshot: onSnapshot, onHeartbeat: onHeartbeat,
                 onUnexpectedTermination: { onUnexpectedTermination($0, $1, $2) },
                 onActivity: onActivity, makeConnection: { try connect() })

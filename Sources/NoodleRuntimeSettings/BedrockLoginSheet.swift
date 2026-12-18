@@ -15,7 +15,7 @@ struct HarnessAuthenticationMenu: View {
         if provider.supportsBedrock {
             if provider.bedrockReplacesLogin {
                 Menu("Sign In With") {
-                    Toggle(provider == .claudeCode ? "Claude Subscription" : provider.displayName,
+                    Toggle(provider == .claudeCode ? "Claude Subscription" : provider == .codex ? "ChatGPT" : provider.displayName,
                            isOn: Binding(get: { !usesBedrock }, set: { if $0 { useVendor() } }))
                     Toggle("Amazon Bedrock", isOn: Binding(get: { usesBedrock }, set: { _ in setUpBedrock() }))
                 }

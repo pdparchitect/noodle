@@ -63,7 +63,8 @@ public struct BedrockLogin: Codable, Hashable, Sendable {
     /// What a siloed bot on this login may reach. Claude Code calls the runtime for its turns and the Bedrock
     /// service once to look up its models; measured on Claude Code 2.1.
     public var siloAllowlist: Set<String> {
-        ["bedrock-runtime.\(region).amazonaws.com:443", "bedrock.\(region).amazonaws.com:443"]
+        // Codex reaches Bedrock's OpenAI-compatible endpoint, Mantle.
+        ["bedrock-runtime.\(region).amazonaws.com:443", "bedrock.\(region).amazonaws.com:443", "bedrock-mantle.\(region).api.aws:443"]
     }
 
     /// Shown where a Claude login shows its email address.
@@ -94,6 +95,26 @@ public struct BedrockLogin: Codable, Hashable, Sendable {
     }
 
     static let awsProfile = "bedrock"
+
+    /// Codex's settings for its built-in Bedrock provider, which runs the bot's Messenger for keys itself.
+    public func codexArguments(workspace: URL) -> [String] {
+        let messenger = workspace.appendingPathComponent(".agents/skills/messenger/\(MessengerCLI.executableName)").path
+        let export = "{command=\(Self.tomlString(messenger)),args=[\(Self.tomlString(MessengerCLI.awsCredentialsCommand))]}"
+        return ["-c", "model_provider=\"amazon-bedrock\"", "-c", "model_providers.amazon-bedrock.aws.region=\(Self.tomlString(region))",
+                "-c", "model_providers.amazon-bedrock.aws.credential_export=\(export)"]
+    }
+
+    /// Codex names its models on Bedrock after their vendor, so a model picked by its OpenAI name gets the prefix.
+    public static func codexModel(_ model: String) -> String {
+        model.hasPrefix("openai.") ? model : "openai." + model
+    }
+
+    /// A TOML basic string, whose escapes are JSON's but for an escaped slash.
+    private static func tomlString(_ value: String) -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .withoutEscapingSlashes
+        return String(decoding: (try? encoder.encode(value)) ?? Data("\"\"".utf8), as: UTF8.self)
+    }
 }
 
 public struct BedrockAccount: Hashable, Sendable, Identifiable {

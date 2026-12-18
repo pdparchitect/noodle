@@ -106,7 +106,8 @@ final class BedrockLoginTests: XCTestCase {
         XCTAssertEqual(try BedrockLogin.validated(startURL: "https://example.awsapps.com/start/#/?tab=accounts", ssoRegion: "us-east-1",
                                                   region: "").startURL.absoluteString, "https://example.awsapps.com/start")
         XCTAssertThrowsError(try BedrockLogin.validated(startURL: "https://example.awsapps.com/start", ssoRegion: "", region: ""))
-        XCTAssertEqual(login.siloAllowlist, ["bedrock-runtime.us-east-1.amazonaws.com:443", "bedrock.us-east-1.amazonaws.com:443"])
+        XCTAssertEqual(login.siloAllowlist, ["bedrock-runtime.us-east-1.amazonaws.com:443", "bedrock.us-east-1.amazonaws.com:443",
+                                             "bedrock-mantle.us-east-1.api.aws:443"])
     }
 
     func testClaudeOnBedrockAsksTheBotsMessengerForKeys() throws {
@@ -138,6 +139,27 @@ final class BedrockLoginTests: XCTestCase {
         XCTAssertEqual(config["provider"]?["amazon-bedrock"]?["options"], ["region": "us-east-1", "profile": "bedrock"])
     }
 
+    func testCodexOnBedrockUsesItsBuiltInProviderWithKeysFromTheBotsMessenger() throws {
+        XCTAssertEqual(login.codexArguments(workspace: URL(fileURLWithPath: "/Bots/it's \"here\"")), [
+            "-c", #"model_provider="amazon-bedrock""#,
+            "-c", #"model_providers.amazon-bedrock.aws.region="us-east-1""#,
+            "-c", #"model_providers.amazon-bedrock.aws.credential_export={command="/Bots/it's \"here\"/.agents/skills/messenger/messenger",args=["--aws-credentials"]}"#])
+        XCTAssertEqual(BedrockLogin.codexModel("gpt-5.5"), "openai.gpt-5.5")
+        XCTAssertEqual(BedrockLogin.codexModel("openai.gpt-5.5"), "openai.gpt-5.5")
+        XCTAssertTrue(HarnessProvider.codex.bedrockReplacesLogin)
+    }
+
+    func testARestrictedCodexBotOnBedrockStartsWithoutAChatGPTLogin() throws {
+        let repository = WorkspaceRepository(rootURL: root.appendingPathComponent("Noodle", isDirectory: true))
+        try repository.prepare()
+        let agent = try repository.createAgent(named: "Bedrock Bot", harnessIdentifier: "codex").agent
+        let workspace = repository.storage(for: agent.id).workspace
+        let home = repository.harnessProfiles.loginHome(try repository.harnessProfiles.create(provider: .codex, named: "Work"))
+        XCTAssertThrowsError(try RestrictedHarnessStorage.prepare(provider: .codex, workspace: workspace, loginHome: home) { _, _ in nil })
+        try RestrictedHarnessStorage.prepare(provider: .codex, workspace: workspace, loginHome: home, bedrock: true) { _, _ in nil }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: workspace.appendingPathComponent(".noodle/home/.codex/auth.json").path))
+    }
+
     func testOpenCodeAddsBedrockBesideItsOwnLoginWhileClaudeCodeSwapsOneForTheOther() throws {
         XCTAssertTrue(HarnessProvider.openCode.supportsBedrock)
         XCTAssertFalse(HarnessProvider.openCode.bedrockReplacesLogin)
@@ -158,7 +180,7 @@ final class BedrockLoginTests: XCTestCase {
         // The default login is made the first time it is switched.
         _ = try store.setBedrock(login, for: HarnessProfileStore.defaultRecord(.claudeCode))
         XCTAssertEqual(try store.defaultProfile(.claudeCode).bedrock, login)
-        XCTAssertThrowsError(try store.setBedrock(login, for: try store.create(provider: .codex, named: "Codex")))
+        XCTAssertThrowsError(try store.setBedrock(login, for: try store.create(provider: .grokBuild, named: "Grok")))
     }
 
     func testARestrictedBotOnBedrockStartsWithoutAClaudeLoginAndLosesItsCopy() throws {

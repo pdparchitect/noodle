@@ -87,6 +87,16 @@ import XCTest
         XCTAssertEqual(resumed["developerInstructions"] as? String, MessengerDocumentation.sessionInstructions)
     }
 
+    /// Codex knows a model on Bedrock by its Bedrock name, so a bot's model picked by its OpenAI name is renamed.
+    func testABotOnBedrockAsksForItsModelByItsBedrockName() async throws {
+        for bedrock in [false, true] {
+            let f = try fixture(), wire = HarnessWire(), p = f.codex(wire, bedrock: bedrock)
+            p.start(); try await f.openCodex(wire)
+            let params = try XCTUnwrap(wire.last("thread/start")["params"] as? [String: Any])
+            XCTAssertEqual(params["model"] as? String, bedrock ? "openai.fixture-model" : "fixture-model")
+        }
+    }
+
     func testAppsSelectionReachesNewAndResumedRuntimesInBothAccessModes() async throws {
         for extended in [false, true] {
             let f = try fixture()

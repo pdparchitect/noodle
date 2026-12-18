@@ -65,7 +65,7 @@ public enum RestrictedHarnessStorage {
                   let login = try claudeLogin(data) else { throw missing(provider) }
             preparedClaude = try share(".credentials.json", from: .item(login))
         case .codex, .grokBuild:
-            try share("auth.json")
+            if !bedrock { try share("auth.json") }
             if provider == .codex {
                 // Model routing is not a login, so it can come from the person's own settings.
                 let routingHome = settingsHome ?? loginHome
