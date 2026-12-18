@@ -125,6 +125,23 @@ final class UsageLedgerTests: XCTestCase {
         XCTAssertEqual(days.first { $0.owner == nil }?.tokens.input, 40)
     }
 
+    /// The Usage window groups by profile, so a bot's day keeps which login it ran on apart.
+    func testDaysKeepEachProfileApart() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let ledger = try UsageLedger(url: root.appendingPathComponent("usage.sqlite"))
+        let today = Calendar.current.startOfDay(for: Date())
+        let work = UUID(), bot = UUID()
+        for (profile, input) in [(work, 1), (work, 2), (nil, 40)] as [(UUID?, Int)] {
+            try ledger.record(UsageSample(date: today.addingTimeInterval(3600), agentID: bot, agentName: "Kai", harness: "codex",
+                                          model: "gpt-5", tokens: UsageTokens(input: input), costUSD: nil, profile: profile))
+        }
+        let days = try ledger.days(from: today, to: today.addingTimeInterval(86_400))
+        XCTAssertEqual(days.count, 2)
+        XCTAssertEqual(days.first { $0.profile == work }?.tokens.input, 3)
+        XCTAssertEqual(days.first { $0.profile == nil }?.tokens.input, 40)
+    }
+
     func testRecordedTotalsSumOneSessionPerModelInHistoriesFromBeforeSessions() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }

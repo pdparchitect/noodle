@@ -2935,10 +2935,12 @@ extension HubBots {
         case .bot: .agent
         case .person: .user
         case .harness: .harness
+        case .profile: .profile
         case .model: .model
         }
+        let profiles = Dictionary(((try? repository.harnessProfiles.load()) ?? []).map { ($0.id, $0.displayName) }) { first, _ in first }
         let report = UsageReport(days: days, range: query.from..<query.to, bucket: .day, grouping: grouping, metric: .tokens,
-                                 user: only.map { .user($0.id) }, people: people)
+                                 user: only.map { .user($0.id) }, people: people, profiles: profiles)
         func tokens(_ value: UsageTokens) -> LinkUsageSummary.Tokens {
             .init(input: value.input, output: value.output, cacheRead: value.cacheRead, cacheWrite: value.cacheWrite, total: value.total)
         }

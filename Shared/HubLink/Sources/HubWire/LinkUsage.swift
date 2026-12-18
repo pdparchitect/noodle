@@ -2,7 +2,7 @@ import Foundation
 
 /// What usage to sum: a period, grouped one way, and for an admin, perhaps one person's.
 public struct LinkUsageQuery: Codable, Equatable, Sendable {
-    public enum Grouping: String, Codable, CaseIterable, Sendable { case bot, person, harness, model }
+    public enum Grouping: String, Codable, CaseIterable, Sendable { case bot, person, harness, profile, model }
 
     public var from: Date
     /// Up to, not including.

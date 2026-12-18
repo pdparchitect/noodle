@@ -48,7 +48,7 @@ import WinUI
 
     /// The groupings offered: by person only to an admin, who sees everyone's.
     private var groupings: [LinkUsageQuery.Grouping] {
-        chats?.pairing.status?.isAdmin == true ? [.bot, .person, .harness, .model] : [.bot, .harness, .model]
+        chats?.pairing.status?.isAdmin == true ? [.bot, .person, .harness, .profile, .model] : [.bot, .harness, .profile, .model]
     }
 
     func show() {

@@ -133,6 +133,24 @@ final class UsageReportTests: XCTestCase {
         XCTAssertEqual(everyone.tokens.total, 35)
     }
 
+    /// Each login counts apart, the default one included; a deleted profile's and records from before profiles were
+    /// kept still count, under a name that says so.
+    func testProfilesGroupByLoginWithTheDefaultNamedAndRemovedOrUnrecordedOnesKept() {
+        let work = UUID()
+        var standard = day(0, "Ada", tokens: 10), worked = day(0, "Ada", tokens: 20), gone = day(1, "Bo", tokens: 5)
+        let early = day(1, "Bo", tokens: 3)
+        var codex = day(0, "Cy", tokens: 7, harness: "codex")
+        standard.profile = HarnessProfileStore.defaultID(.claudeCode)
+        worked.profile = work
+        gone.profile = UUID()
+        codex.profile = HarnessProfileStore.defaultID(.codex)
+        let report = UsageReport(days: [standard, worked, gone, early, codex], span: .week, grouping: .profile, metric: .tokens,
+                                 now: now, profiles: [work: "Work"], calendar: calendar)
+        XCTAssertEqual(report.rows.map(\.group), ["Claude Code · Work", "Claude Code · Default", "Codex · Default",
+                                                  "Claude Code · Removed Profile", "Claude Code · Earlier Records"])
+        XCTAssertEqual(report.rows.map(\.tokens.total), [20, 10, 7, 5, 3])
+    }
+
     func testPeopleSharingANameStayApart() {
         let first = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
         let second = UUID(uuidString: "00000000-0000-0000-0000-000000000002")!

@@ -1300,7 +1300,7 @@ public final class AgentRuntimeCoordinator {
             onActivity: { [weak self] message in
                 guard let self, self.runtimeIDs[agent.id] == runtimeID else { return }
                 self.activity.record(message, provider: installation.provider, agentID: agent.id)
-                self.recordUsage(message, provider: installation.provider, agent: agent)
+                self.recordUsage(message, provider: installation.provider, profile: profile, agent: agent)
                 self.recordSubscriptionUsage(message, provider: installation.provider, profile: profile)
             }, profileOverride: harnessFallbacks[agent.id].map { $0.profile ?? HarnessProfileStore.defaultID($0.current) }))
         processes[agent.id] = process
@@ -1311,7 +1311,8 @@ public final class AgentRuntimeCoordinator {
         }
     }
 
-    private func recordUsage(_ message: [String: Any], provider: HarnessProvider, agent: AgentRecord) {
+    /// Charged to the login the bot runs on, its harness's default one under that login's own ID.
+    private func recordUsage(_ message: [String: Any], provider: HarnessProvider, profile: UUID?, agent: AgentRecord) {
         guard let onUsage else { return }
         let date = now()
         let readings = usageMeters[agent.id, default: UsageMeter()].readings(message, provider: provider) {
@@ -1320,7 +1321,8 @@ public final class AgentRuntimeCoordinator {
         for reading in readings {
             onUsage(UsageSample(date: date, agentID: agent.id, agentName: agent.displayName, harness: provider.rawValue,
                 model: reading.model.isEmpty ? agent.modelIdentifier ?? "" : reading.model,
-                tokens: reading.tokens, costUSD: reading.costUSD, session: reading.session))
+                tokens: reading.tokens, costUSD: reading.costUSD, session: reading.session,
+                profile: profile ?? HarnessProfileStore.defaultID(provider)))
         }
     }
 

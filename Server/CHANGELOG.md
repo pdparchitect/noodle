@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- `noodlectl usage --by profile` breaks usage down by each harness login, the default one included, and counts a temporary fallback login apart. Usage from before this version shows as Earlier Records.
+
 ## [0.13.1] - 2026-12-18
 
 ### Fixed

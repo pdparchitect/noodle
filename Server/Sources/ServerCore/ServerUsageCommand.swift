@@ -10,7 +10,7 @@ public enum ServerUsageCommand {
       usage                                 What the server's bots used, largest first, and each plan's token limit.
                                             --period day|week|month  Today, the last 7 days (the default) or 30.
                                             --from <date> --to <date>  Days such as 2026-11-01, both included.
-                                            --by person|bot|harness|model  Grouped this way (person by default).
+                                            --by person|bot|harness|profile|model  Grouped this way (person by default).
                                             --person <name>  Only their bots.
     """
 
@@ -25,7 +25,7 @@ public enum ServerUsageCommand {
         var words = AdminWords(["show"] + arguments, command: "usage")
         let period = try words.option("--period"), from = try words.option("--from"), to = try words.option("--to")
         let by = try words.option("--by"), person = try words.option("--person")
-        _ = try words.exactly(0, "[--period day|week|month] [--from <date> --to <date>] [--by person|bot|harness|model] [--person <name>]")
+        _ = try words.exactly(0, "[--period day|week|month] [--from <date> --to <date>] [--by person|bot|harness|profile|model] [--person <name>]")
         let range: Range<Date>
         if from != nil || to != nil {
             guard period == nil else { throw AdminWords.Usage("Give --period, or --from and --to, not both.") }
@@ -43,7 +43,7 @@ public enum ServerUsageCommand {
             }
         }
         let grouping = try words.choice(by ?? "person", Dictionary(uniqueKeysWithValues: LinkUsageQuery.Grouping.allCases.map { ($0.rawValue, $0) }),
-                                        "--by person|bot|harness|model")
+                                        "--by person|bot|harness|profile|model")
         return .usage(LinkUsageQuery(from: range.lowerBound, to: range.upperBound, by: grouping, person: person))
     }
 

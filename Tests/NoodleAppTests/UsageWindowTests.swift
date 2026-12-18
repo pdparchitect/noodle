@@ -46,8 +46,8 @@ import XCTest
             tokens: UsageTokens(input: 1, output: 1, cacheRead: 0, cacheWrite: 0, reasoning: 0), costUSD: nil)
         history.record(sample)
         let reports = UsageReports()
-        let tokens = UsageReports.Choice(span: .month, agentID: nil, grouping: .agent, metric: .tokens, user: nil)
-        let byModel = UsageReports.Choice(span: .month, agentID: nil, grouping: .model, metric: .tokens, user: nil)
+        let tokens = UsageReports.Choice(span: .month, agentID: nil, grouping: .agent, metric: .tokens, user: nil, profiles: [:])
+        let byModel = UsageReports.Choice(span: .month, agentID: nil, grouping: .model, metric: .tokens, user: nil, profiles: [:])
 
         await reports.show(tokens, history: history, people: UsagePeople())
         XCTAssertEqual(reports.shown?.choice, tokens)

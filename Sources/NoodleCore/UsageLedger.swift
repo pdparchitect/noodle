@@ -54,9 +54,11 @@ public struct UsageSample: Hashable, Sendable {
     public var session: String?
     /// The person on a Hub whose bot this is, whose plan the tokens count against.
     public var owner: UUID?
+    /// The login the bot ran on: one of its harness's profiles, or the default one's ID.
+    public var profile: UUID?
 
     public init(date: Date, agentID: UUID, agentName: String, harness: String, model: String,
-                tokens: UsageTokens, costUSD: Double?, session: String? = nil, owner: UUID? = nil) {
+                tokens: UsageTokens, costUSD: Double?, session: String? = nil, owner: UUID? = nil, profile: UUID? = nil) {
         self.date = date
         self.agentID = agentID
         self.agentName = agentName
@@ -66,6 +68,7 @@ public struct UsageSample: Hashable, Sendable {
         self.costUSD = costUSD
         self.session = session
         self.owner = owner
+        self.profile = profile
     }
 }
 
@@ -80,7 +83,7 @@ public struct UsageSpend: Hashable, Sendable {
     }
 }
 
-/// Samples summed per local day, agent, harness, model and owner.
+/// Samples summed per local day, agent, harness, model, owner and profile.
 public struct UsageDay: Hashable, Sendable {
     public var day: Date
     public var agentID: UUID
@@ -91,6 +94,8 @@ public struct UsageDay: Hashable, Sendable {
     public var costUSD: Double?
     /// Whose bot it was on a Hub; nil in records from before owners were kept.
     public var owner: UUID?
+    /// The login it ran on; nil in records from before profiles were kept.
+    public var profile: UUID?
 }
 
 /// Append-only history that outlives the agents it describes.
@@ -123,7 +128,7 @@ public final class UsageLedger: @unchecked Sendable {
                     cache_write INTEGER NOT NULL, reasoning INTEGER NOT NULL, cost_usd REAL);
                 CREATE INDEX IF NOT EXISTS usage_time ON usage(time);
                 """)
-            for column in ["session", "owner"] {
+            for column in ["session", "owner", "profile"] {
                 if try !withStatement("SELECT 1 FROM pragma_table_info('usage') WHERE name = '\(column)'", { sqlite3_step($0) == SQLITE_ROW }) {
                     try execute("ALTER TABLE usage ADD COLUMN \(column) TEXT")
                 }
@@ -141,8 +146,8 @@ public final class UsageLedger: @unchecked Sendable {
 
     public func record(_ sample: UsageSample) throws {
         try withStatement("""
-            INSERT INTO usage (time, agent_id, agent_name, harness, model, input, output, cache_read, cache_write, reasoning, cost_usd, session, owner)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO usage (time, agent_id, agent_name, harness, model, input, output, cache_read, cache_write, reasoning, cost_usd, session, owner, profile)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """) { statement in
             sqlite3_bind_double(statement, 1, sample.date.timeIntervalSince1970)
             bind(sample.agentID.uuidString, to: statement, at: 2)
@@ -156,6 +161,7 @@ public final class UsageLedger: @unchecked Sendable {
             if let cost = sample.costUSD { sqlite3_bind_double(statement, 11, cost) } else { sqlite3_bind_null(statement, 11) }
             if let session = sample.session { bind(session, to: statement, at: 12) } else { sqlite3_bind_null(statement, 12) }
             if let owner = sample.owner { bind(owner.uuidString, to: statement, at: 13) } else { sqlite3_bind_null(statement, 13) }
+            if let profile = sample.profile { bind(profile.uuidString, to: statement, at: 14) } else { sqlite3_bind_null(statement, 14) }
             guard sqlite3_step(statement) == SQLITE_DONE else { throw UsageLedgerError("Could not save usage: \(reason).") }
         }
     }
@@ -166,15 +172,15 @@ public final class UsageLedger: @unchecked Sendable {
         // in here is worked out below: never with SQLite's 'localtime', which Windows' own SQLite does not answer.
         // The newest name per agent labels its whole history, so a rename does not split it; it is found through the
         // agent's index, once per agent.
-        struct Key: Hashable { var day: Date; var agent: UUID; var harness, model: String; var owner: UUID? }
+        struct Key: Hashable { var day: Date; var agent: UUID; var harness, model: String; var owner, profile: UUID? }
         // An equality predicate lets SQLite use the agent-and-time index for a single bot.
         let agentFilter = agentID == nil ? "" : "AND agent_id = ?"
         let quarters: [(Key, UsageTokens, Double?)] = try withStatement("""
             SELECT CAST(time / 900 AS INTEGER) AS quarter, agent_id, harness, model,
-                   SUM(input), SUM(output), SUM(cache_read), SUM(cache_write), SUM(reasoning), SUM(cost_usd), owner
+                   SUM(input), SUM(output), SUM(cache_read), SUM(cache_write), SUM(reasoning), SUM(cost_usd), owner, profile
             FROM usage
             WHERE time >= ? AND time < ? \(agentFilter)
-            GROUP BY quarter, agent_id, harness, model, owner
+            GROUP BY quarter, agent_id, harness, model, owner, profile
             """) { statement in
             sqlite3_bind_double(statement, 1, start.timeIntervalSince1970)
             sqlite3_bind_double(statement, 2, end.timeIntervalSince1970)
@@ -190,7 +196,8 @@ public final class UsageLedger: @unchecked Sendable {
                     reasoning: Int(sqlite3_column_int64(statement, 8)))
                 let cost = sqlite3_column_type(statement, 9) == SQLITE_NULL ? nil : sqlite3_column_double(statement, 9)
                 rows.append((Key(day: Calendar.current.startOfDay(for: quarter), agent: agentID, harness: text(statement, 2),
-                                 model: text(statement, 3), owner: UUID(uuidString: text(statement, 10))), tokens, cost))
+                                 model: text(statement, 3), owner: UUID(uuidString: text(statement, 10)),
+                                 profile: UUID(uuidString: text(statement, 11))), tokens, cost))
             }
             return rows
         }
@@ -208,7 +215,7 @@ public final class UsageLedger: @unchecked Sendable {
         }
         return totals.map { key, total in
             UsageDay(day: key.day, agentID: key.agent, agentName: names[key.agent] ?? "", harness: key.harness, model: key.model,
-                     tokens: total.tokens, costUSD: total.cost, owner: key.owner)
+                     tokens: total.tokens, costUSD: total.cost, owner: key.owner, profile: key.profile)
         }.sorted { ($0.day, $0.agentID.uuidString, $0.harness, $0.model) < ($1.day, $1.agentID.uuidString, $1.harness, $1.model) }
     }
 

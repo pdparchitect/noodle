@@ -226,6 +226,24 @@ import XCTest
         XCTAssertEqual(f.runtime.snapshot(for: agent.id).failure, .authenticationRequired)
     }
 
+    /// The Usage window breaks usage down by login, so each sample names the one the bot actually ran on.
+    func testUsageIsRecordedAgainstTheLoginTheBotRanOn() throws {
+        let f = try fixture(fallbacks: []), agent = try codexBot(f)
+        let spare = try f.repository.harnessProfiles.create(provider: .codex, named: "Spare")
+        f.runtime.harnesses.setFallbackTargets([HarnessFallbackTarget(provider: .codex, profile: spare.id)])
+        var samples: [UsageSample] = []
+        f.runtime.onUsage = { samples.append($0) }
+        func report(_ process: RuntimeProcessFixture, turn: String) {
+            process.launch.onActivity(["method": "thread/tokenUsage/updated", "params": ["threadId": "t", "turnId": turn,
+                "tokenUsage": ["last": ["inputTokens": 5], "total": ["inputTokens": 5]]]])
+        }
+        let primary = try f.start(agent)
+        report(primary, turn: "first")
+        primary.transition(.failed, failure: .usageLimit)
+        report(try XCTUnwrap(f.factory.processes.last), turn: "second")
+        XCTAssertEqual(samples.map(\.profile), [HarnessProfileStore.defaultID(.codex), spare.id])
+    }
+
     func testCrossHarnessFallbackUsesTheSelectedProfileAndItsDefaultModel() throws {
         let f = try fixture(fallbacks: []), agent = try codexBot(f)
         let work = try f.repository.harnessProfiles.create(provider: .claudeCode, named: "Work")

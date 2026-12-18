@@ -43,7 +43,7 @@ public struct UsagePeople: Equatable, Sendable {
     }
 }
 
-/// What a Hub's or Noodle's usage comes to over a period, grouped by bot, person, harness or model, from the
+/// What a Hub's or Noodle's usage comes to over a period, grouped by bot, person, harness, profile or model, from the
 /// ledger's days: what the Usage window shows, what noodlectl usage prints and what the link sends a person.
 public struct UsageReport: Sendable {
     public enum Span: String, CaseIterable, Identifiable, Sendable {
@@ -53,7 +53,7 @@ public struct UsageReport: Sendable {
     }
 
     public enum Grouping: String, CaseIterable, Identifiable, Sendable {
-        case agent = "Bot", user = "User", harness = "Harness", model = "Model"
+        case agent = "Bot", user = "User", harness = "Harness", profile = "Profile", model = "Model"
         public var id: Self { self }
     }
 
@@ -110,15 +110,18 @@ public struct UsageReport: Sendable {
         }
     }
 
+    /// `profiles` names the harness profiles that still exist.
     public init(days: [UsageDay], span: Span, grouping: Grouping, metric: Metric, now: Date,
-                user: UserFilter? = nil, people: UsagePeople = UsagePeople(), calendar: Calendar = .current) {
+                user: UserFilter? = nil, people: UsagePeople = UsagePeople(), profiles: [UUID: String] = [:],
+                calendar: Calendar = .current) {
         self.init(days: days, range: Self.range(span, now: now, calendar: calendar), bucket: span.bucket, grouping: grouping,
-                  metric: metric, user: user, people: people, calendar: calendar)
+                  metric: metric, user: user, people: people, profiles: profiles, calendar: calendar)
     }
 
     /// Over any `range`, its chart's bars a `bucket` each, such as a day.
     public init(days: [UsageDay], range: Range<Date>, bucket: Calendar.Component, grouping: Grouping, metric: Metric,
-                user: UserFilter? = nil, people: UsagePeople = UsagePeople(), calendar: Calendar = .current) {
+                user: UserFilter? = nil, people: UsagePeople = UsagePeople(), profiles: [UUID: String] = [:],
+                calendar: Calendar = .current) {
         self.metric = metric
         let days = days.filter { day in
             guard range.contains(day.day) else { return false }
@@ -135,11 +138,24 @@ public struct UsageReport: Sendable {
                 botLabels[id] = index == 0 ? name : "\(name) (\(index + 1))"
             }
         }
+        func harness(_ day: UsageDay) -> String {
+            HarnessProvider(rawValue: day.harness)?.displayName ?? day.harness
+        }
+        // Records from before profiles were kept cannot say which login they used, so they are not counted as Default.
+        func profile(_ day: UsageDay) -> String {
+            let name = switch day.profile {
+            case nil: "Earlier Records"
+            case let id? where HarnessProvider(rawValue: day.harness).map(HarnessProfileStore.defaultID) == id: "Default"
+            case let id?: profiles[id] ?? "Removed Profile"
+            }
+            return "\(harness(day)) · \(name)"
+        }
         func group(_ day: UsageDay) -> String {
             switch grouping {
             case .agent: botLabels[day.agentID] ?? day.agentName
             case .user: people.label(of: day)
-            case .harness: HarnessProvider(rawValue: day.harness)?.displayName ?? day.harness
+            case .harness: harness(day)
+            case .profile: profile(day)
             case .model: day.model.isEmpty ? "Default Model" : day.model
             }
         }

@@ -15,6 +15,7 @@ final class UsageReports {
         let grouping: UsageReport.Grouping
         let metric: UsageReport.Metric
         let user: UsageReport.UserFilter?
+        let profiles: [UUID: String]
     }
 
     /// A report and the choice it answers, told apart from others by `id` without comparing their contents.
@@ -75,7 +76,7 @@ final class UsageReports {
         }
         let report = await Task.detached(priority: .userInitiated) {
             UsageReport(days: loaded, span: choice.span, grouping: choice.grouping, metric: choice.metric, now: now,
-                        user: choice.user, people: people)
+                        user: choice.user, people: people, profiles: choice.profiles)
         }.value
         guard current() else { return }
         let shown = Shown(id: build, choice: choice, report: report)
@@ -164,6 +165,7 @@ public struct UsageView: View {
     let history: UsageHistory
     let agents: [AgentRecord]
     let people: UsagePeople
+    let profiles: [HarnessProfile]
     let storage: StorageUsage?
     let cleanUpSessions: (@MainActor () async -> Void)?
     let profileButton: (@MainActor (AgentRecord) -> AnyView)?
@@ -177,14 +179,17 @@ public struct UsageView: View {
     @State private var visible = false
     @State private var cleaningUp = false
 
-    /// `people` adds grouping and filtering by user, on a Hub; `storage` adds the Disk measure, and
+    /// `people` adds grouping and filtering by user, on a Hub; `profiles` names the harness profiles that still exist;
+    /// `storage` adds the Disk measure, and
     /// `cleanUpSessions` a button there deleting bots' old harness sessions; `profileButton` is a bot's small
     /// picture in its row, opening its profile.
-    public init(history: UsageHistory, agents: [AgentRecord], people: UsagePeople = UsagePeople(), storage: StorageUsage? = nil,
+    public init(history: UsageHistory, agents: [AgentRecord], people: UsagePeople = UsagePeople(), profiles: [HarnessProfile] = [],
+                storage: StorageUsage? = nil,
                 cleanUpSessions: (@MainActor () async -> Void)? = nil, profileButton: (@MainActor (AgentRecord) -> AnyView)? = nil) {
         self.history = history
         self.agents = agents
         self.people = people
+        self.profiles = profiles
         self.storage = storage
         self.cleanUpSessions = cleanUpSessions
         self.profileButton = profileButton
@@ -215,7 +220,8 @@ public struct UsageView: View {
     /// What the toolbar asks for, as a report is kept.
     private var choice: UsageReports.Choice {
         UsageReports.Choice(span: span, agentID: history.agentFilter, grouping: people.isEmpty && grouping == .user ? .agent : grouping,
-                            metric: metric, user: people.isEmpty ? nil : user)
+                            metric: metric, user: people.isEmpty ? nil : user,
+                            profiles: Dictionary(profiles.map { ($0.id, $0.displayName) }) { first, _ in first })
     }
 
     /// The report for the toolbar's choice when one is kept, or else the last one made until the next is ready.

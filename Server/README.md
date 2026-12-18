@@ -477,7 +477,7 @@ sudo -u noodled noodlectl usage --from 2026-11-01 --to 2026-11-30 --person Ada -
 ```
 
 `noodlectl usage` shows the tokens the server's bots used over the last 7 days, and their cost
-where the harness reports it. It's broken down by person, largest first, or by bot, harness or
+where the harness reports it. It's broken down by person, largest first, or by bot, harness, login profile or
 model with `--by`. Under it is each person's use of their plan's token limit, and whose bots are
 paused until it resets. `--period day` and `--period month` show today and the last 30 days, and
 `--from` and `--to` any days you choose. `noodlectl harness` shows each login's own usage limits.
