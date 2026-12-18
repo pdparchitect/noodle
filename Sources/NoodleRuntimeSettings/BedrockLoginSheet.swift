@@ -88,6 +88,7 @@ struct BedrockLoginSheet: View {
             startURL = current?.startURL.absoluteString ?? ""
             ssoRegion = current?.ssoRegion ?? ""
             region = current.map { $0.region == $0.ssoRegion ? "" : $0.region } ?? ""
+            reuseSignIn()
         }
         .onChange(of: accountID) { _, id in loadRoles(id) }
         .onDisappear { signingIn?.cancel() }
@@ -126,6 +127,19 @@ struct BedrockLoginSheet: View {
         }
     }
 
+    /// A profile still signed in opens on its account and role, so changing only the region needs no new sign-in.
+    private func reuseSignIn() {
+        guard let current, current.isComplete, BedrockLogins.shared.hasSignIn(profile: profile.id) else { return }
+        signingIn = Task {
+            defer { signingIn = nil }
+            guard let found = try? await BedrockLogins.shared.accounts(profile: profile.id, login: current), !Task.isCancelled,
+                  login == nil, found.contains(where: { $0.id == current.accountID }) else { return }
+            login = current
+            accounts = found
+            accountID = current.accountID
+        }
+    }
+
     private func loadRoles(_ id: String?) {
         roles = []; roleName = nil
         guard let login, let id else { return }
@@ -157,9 +171,3 @@ struct BedrockLoginSheet: View {
     }
 }
 
-private extension BedrockLogin {
-    /// The same sign-in, whatever account and role are picked from it.
-    func signsInLike(_ other: BedrockLogin) -> Bool {
-        startURL == other.startURL && ssoRegion == other.ssoRegion && region == other.region
-    }
-}

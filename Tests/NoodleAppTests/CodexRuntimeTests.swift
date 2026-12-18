@@ -93,8 +93,32 @@ import XCTest
             let f = try fixture(), wire = HarnessWire(), p = f.codex(wire, bedrock: bedrock)
             p.start(); try await f.openCodex(wire)
             let params = try XCTUnwrap(wire.last("thread/start")["params"] as? [String: Any])
-            XCTAssertEqual(params["model"] as? String, bedrock ? "openai.fixture-model" : "fixture-model")
+            XCTAssertEqual(params["model"] as? String, bedrock ? "global.openai.fixture-model" : "fixture-model")
         }
+    }
+
+    /// Codex will not move a session to another model provider, and resumes it on the old one, so a bot that
+    /// changes between ChatGPT and Bedrock starts a new session that carries its history, and keeps it after.
+    func testABotMovedToOrFromBedrockStartsANewSessionWithItsHistory() async throws {
+        let f = try fixture(), wire = HarnessWire(), p = f.codex(wire)
+        p.start(); try await f.openCodex(wire)
+        p.stop()
+        let moved = HarnessWire(), onBedrock = f.codex(moved, bedrock: true)
+        onBedrock.start(); try await f.openCodex(moved, thread: "bedrock-thread")
+        XCTAssertEqual(moved.count("thread/resume"), 0)
+        onBedrock.heartbeat(); try moved.reply("turn/start", result: ["turn": ["id": "turn-one"]])
+        try await f.wait { moved.count("turn/start") == 1 }
+        let turn = try XCTUnwrap(moved.last("turn/start")["params"] as? [String: Any])
+        let text = try XCTUnwrap(((turn["input"] as? [[String: Any]])?.first)?["text"] as? String)
+        XCTAssertTrue(text.contains(HarnessHandoff(sessionStateURL: f.state(.codex), workspace: f.workspace)
+            .context(recoveringHistory: true)), text)
+        onBedrock.stop()
+        let again = HarnessWire(), stillOnBedrock = f.codex(again, bedrock: true)
+        stillOnBedrock.start(); try await f.openCodex(again, thread: "bedrock-thread", resuming: true)
+        stillOnBedrock.stop()
+        let back = HarnessWire(), offBedrock = f.codex(back)
+        offBedrock.start(); try await f.openCodex(back, thread: "chatgpt-thread")
+        XCTAssertEqual(back.count("thread/resume"), 0)
     }
 
     func testAppsSelectionReachesNewAndResumedRuntimesInBothAccessModes() async throws {

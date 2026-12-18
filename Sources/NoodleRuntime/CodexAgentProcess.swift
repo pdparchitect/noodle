@@ -39,6 +39,8 @@ public final class CodexAgentProcess: AgentRuntimeProcess {
         let version: Int
         let threadID: String
         var needsHistoryRecovery: Bool? = nil
+        /// Whether the thread was made on Bedrock. Codex keeps a thread on its model provider and refuses to move it.
+        var bedrock: Bool? = nil
     }
 
     public let configuration: AgentRecord
@@ -148,6 +150,11 @@ public final class CodexAgentProcess: AgentRuntimeProcess {
         let state = Self.loadState(from: stateURL)
         threadID = state?.version == Self.runtimeVersion ? state?.threadID : nil
         needsHistoryRecovery = state?.needsHistoryRecovery ?? false
+        // A login moved to or from Bedrock gets a new thread, which picks up the conversation from its history.
+        if threadID != nil, state?.bedrock ?? false != onBedrock {
+            threadID = nil
+            needsHistoryRecovery = true
+        }
     }
 
     public func start() {
@@ -930,7 +937,8 @@ public final class CodexAgentProcess: AgentRuntimeProcess {
             let directory = stateURL.deletingLastPathComponent()
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try JSONEncoder().encode(
-                PersistedState(version: Self.runtimeVersion, threadID: threadID, needsHistoryRecovery: needsHistoryRecovery)
+                PersistedState(version: Self.runtimeVersion, threadID: threadID, needsHistoryRecovery: needsHistoryRecovery,
+                               bedrock: onBedrock)
             ).write(to: stateURL, options: .atomic)
             return true
         } catch {

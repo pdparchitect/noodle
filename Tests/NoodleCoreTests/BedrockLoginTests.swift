@@ -87,6 +87,16 @@ final class BedrockLoginTests: XCTestCase {
         XCTAssertTrue(other.hasSignIn(profile: profile))
     }
 
+    /// Bedrock's region is where the keys are used, not where they come from, so changing it keeps the sign-in.
+    func testAnotherBedrockRegionKeepsTheSignIn() throws {
+        var moved = login
+        moved.region = "eu-central-1"
+        XCTAssertTrue(moved.signsInLike(login))
+        var elsewhere = login
+        elsewhere.ssoRegion = "eu-central-1"
+        XCTAssertFalse(elsewhere.signsInLike(login))
+    }
+
     func testTypedLoginIsChecked() throws {
         let typed = try BedrockLogin.validated(startURL: " https://example.awsapps.com/start ", ssoRegion: "EU-West-1", region: "us-gov-west-1")
         XCTAssertEqual(typed.ssoRegion, "eu-west-1")
@@ -106,8 +116,7 @@ final class BedrockLoginTests: XCTestCase {
         XCTAssertEqual(try BedrockLogin.validated(startURL: "https://example.awsapps.com/start/#/?tab=accounts", ssoRegion: "us-east-1",
                                                   region: "").startURL.absoluteString, "https://example.awsapps.com/start")
         XCTAssertThrowsError(try BedrockLogin.validated(startURL: "https://example.awsapps.com/start", ssoRegion: "", region: ""))
-        XCTAssertEqual(login.siloAllowlist, ["bedrock-runtime.us-east-1.amazonaws.com:443", "bedrock.us-east-1.amazonaws.com:443",
-                                             "bedrock-mantle.us-east-1.api.aws:443"])
+        XCTAssertEqual(login.siloAllowlist, ["bedrock-runtime.us-east-1.amazonaws.com:443", "bedrock.us-east-1.amazonaws.com:443"])
     }
 
     func testClaudeOnBedrockAsksTheBotsMessengerForKeys() throws {
@@ -147,11 +156,12 @@ final class BedrockLoginTests: XCTestCase {
 
     func testCodexOnBedrockUsesItsBuiltInProviderWithKeysFromTheBotsMessenger() throws {
         XCTAssertEqual(login.codexArguments(workspace: URL(fileURLWithPath: "/Bots/it's \"here\"")), [
-            "-c", #"model_provider="amazon-bedrock""#,
-            "-c", #"model_providers.amazon-bedrock.aws.region="us-east-1""#,
-            "-c", #"model_providers.amazon-bedrock.aws.credential_export={command="/Bots/it's \"here\"/.agents/skills/messenger/messenger",args=["--aws-credentials"]}"#])
-        XCTAssertEqual(BedrockLogin.codexModel("gpt-5.5"), "openai.gpt-5.5")
-        XCTAssertEqual(BedrockLogin.codexModel("openai.gpt-5.5"), "openai.gpt-5.5")
+            "-c", #"model_provider="amazon-bedrock-runtime""#,
+            "-c", #"model_providers.amazon-bedrock-runtime.aws.region="us-east-1""#,
+            "-c", #"model_providers.amazon-bedrock-runtime.aws.credential_export={command="/Bots/it's \"here\"/.agents/skills/messenger/messenger",args=["--aws-credentials"]}"#])
+        // Bedrock's global inference IDs reach the models from every region, Europe's included.
+        XCTAssertEqual(BedrockLogin.codexModel("gpt-6.3-astra"), "global.openai.gpt-6.3-astra")
+        XCTAssertEqual(BedrockLogin.codexModel("us.openai.gpt-6.3-astra"), "us.openai.gpt-6.3-astra")
     }
 
     func testARestrictedCodexBotOnBedrockStartsWithoutAChatGPTLogin() throws {
