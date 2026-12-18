@@ -5,6 +5,9 @@
 ### Added
 
 - The Usage window can group by **Profile**, breaking usage down by each harness login, the Default one included, and counting a temporary fallback login apart. Usage from before this version shows as Earlier Records.
+- A Claude Code profile, the Default one included, can sign in with Amazon Bedrock instead of a Claude subscription. Choose **Sign In With → Amazon Bedrock** in the profile’s actions, enter your AWS access portal link, approve the code in the browser, then pick the account and role. Agents on the profile restart on Bedrock.
+- A Codex profile, the Default one included, can sign in with Amazon Bedrock instead of ChatGPT. Choose **Sign In With → Amazon Bedrock** in the profile’s actions, enter your AWS access portal link, approve the code in the browser, then pick the account and role. Agents on the profile restart on Bedrock with the same models.
+- An OpenCode profile, the Default one included, can sign in with Amazon Bedrock instead of OpenCode’s own sign-ins. Choose **Sign In With → Amazon Bedrock** in the profile’s actions, enter your AWS access portal link, approve the code in the browser, then pick the account and role. Agents on the profile restart on Bedrock’s models.
 
 ## [0.15.1] - 2026-12-18
 
