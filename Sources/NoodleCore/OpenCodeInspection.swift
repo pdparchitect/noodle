@@ -4,19 +4,23 @@ import ProductIdentity
 public enum OpenCodeInspection {
     /// `managed` is the copy Noodle installed, already verified by the caller,
     /// and is used when the user has no installation of their own, or chose it over theirs. `loginHome`
-    /// holds the login, laid out like `home`, which holds the installation.
-    public static func inspect(home: URL, loginHome: URL? = nil, application: URL, managed: URL? = nil, prefersManaged: Bool = false) throws -> OpenCodeInspectionResult {
+    /// holds the login, laid out like `home`, which holds the installation. With `bedrock`, the catalogue also offers
+    /// Bedrock's models, which OpenCode lists without asking for keys.
+    public static func inspect(home: URL, loginHome: URL? = nil, application: URL, managed: URL? = nil, prefersManaged: Bool = false,
+                               bedrock: BedrockLogin? = nil) throws -> OpenCodeInspectionResult {
         let path = home.appendingPathComponent(".opencode/bin/opencode").path
         guard !(prefersManaged && managed != nil), FileManager.default.isExecutableFile(atPath: path) else {
             guard let managed else { return .init(executablePath: nil, authenticated: false, models: []) }
-            return try inspect(executable: managed, installationPath: managed.path, home: home, loginHome: loginHome, application: application)
+            return try inspect(executable: managed, installationPath: managed.path, home: home, loginHome: loginHome,
+                               application: application, bedrock: bedrock)
         }
         let executable = try OpenCodeExecutableTrust.executable(at: path, home: home)
-        return try inspect(executable: executable, installationPath: path, home: home, loginHome: loginHome, application: application)
+        return try inspect(executable: executable, installationPath: path, home: home, loginHome: loginHome,
+                           application: application, bedrock: bedrock)
     }
 
     static func inspect(executable: URL, installationPath: String, home: URL, loginHome: URL? = nil,
-                        application: URL) throws -> OpenCodeInspectionResult {
+                        application: URL, bedrock: BedrockLogin? = nil) throws -> OpenCodeInspectionResult {
         let package = FileManager.default.temporaryDirectory.appendingPathComponent("noodle-opencode-probe-\(UUID())").resolvingSymlinksInPath()
         let layout = AgentStorageLayout(package: package)
         try layout.create()
@@ -24,6 +28,7 @@ public enum OpenCodeInspection {
         try OpenCodeStorage.prepareDirectories(workspace: layout.workspace)
         let environment = OpenCodeStorage.environment(workspace: layout.workspace).merging(["PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
             "OPENCODE_DISABLE_PROJECT_CONFIG": "true"]) { _, new in new }
+            .merging(try bedrock?.openCodeEnvironment(workspace: layout.workspace) ?? [:]) { _, new in new }
         let profile = try RestrictedAgentSandbox.profile(provider: .openCode, workspace: layout.workspace,
             repository: package, home: home, executable: executable, application: application, temporary: layout.workspace)
         let version = try OpenCodeCommand.run(executable, arguments: ["--version"], workspace: layout.workspace,

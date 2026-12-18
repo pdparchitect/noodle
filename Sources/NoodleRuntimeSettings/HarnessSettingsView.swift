@@ -313,6 +313,8 @@ public struct HarnessInstallationRow: View {
         catch { bedrockError = error.localizedDescription; return }
         store.restartAgents(signedInWith: defaultLogin)
         Task { await setup.refresh([liveInstallation ?? installation]) }
+        // OpenCode's model list offers Bedrock's models while any of its logins uses it.
+        if !id.bedrockReplacesLogin { store.runtime.refreshCapabilities() }
     }
 
     /// A Bedrock login still without its account and role finishes in its sheet.

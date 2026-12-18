@@ -50,9 +50,14 @@ final class BedrockLoginTests: XCTestCase {
         XCTAssertEqual(transport.requests[4].url?.host, "portal.sso.eu-west-1.amazonaws.com")
 
         let printed = try await logins.credentials(profile: profile, login: login)
-        let keys = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(printed.utf8)) as? [String: [String: String]])["Credentials"]
+        let object = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(printed.utf8)) as? [String: Any])
+        let keys = object["Credentials"] as? [String: String]
         XCTAssertEqual(keys?["AccessKeyId"], "AKIA1")
         XCTAssertNotNil(keys?["Expiration"])
+        // The same keys at the top, as an AWS credential_process prints them for OpenCode.
+        XCTAssertEqual(object["Version"] as? Int, 1)
+        XCTAssertEqual(object["AccessKeyId"] as? String, "AKIA1")
+        XCTAssertEqual(object["SessionToken"] as? String, "t")
         XCTAssertEqual(transport.requests[5].url?.query?.contains("role_name=Bedrock"), true)
         // Kept until shortly before they expire, so a second bot asking makes no request.
         _ = try await logins.credentials(profile: profile, login: login)
@@ -114,6 +119,33 @@ final class BedrockLoginTests: XCTestCase {
         XCTAssertEqual(try settings(URL(fileURLWithPath: "/Bots/it's here"))["awsCredentialExport"] as? String,
                        #"'/Bots/it'\''s here/.agents/skills/messenger/messenger' --aws-credentials"#)
         XCTAssertNil(try settings(nil)["awsCredentialExport"])
+    }
+
+    func testOpenCodeOnBedrockGetsAnAWSProfileThatAsksTheBotsMessengerForKeys() throws {
+        let workspace = root.appendingPathComponent("it's here", isDirectory: true)
+        let environment = try login.openCodeEnvironment(workspace: workspace)
+        let file = try XCTUnwrap(environment["AWS_CONFIG_FILE"])
+        XCTAssertTrue(file.hasPrefix(workspace.path + "/"))
+        XCTAssertEqual(try String(contentsOfFile: file, encoding: .utf8), """
+            [profile bedrock]
+            credential_process = '\(workspace.path.replacingOccurrences(of: "'", with: #"'\''"#))/.agents/skills/messenger/messenger' --aws-credentials
+            region = us-east-1
+
+            """)
+        XCTAssertEqual(environment["AWS_REGION"], "us-east-1")
+        let config = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(try XCTUnwrap(environment["OPENCODE_CONFIG_CONTENT"]).utf8))
+            as? [String: [String: [String: [String: String]]]])
+        XCTAssertEqual(config["provider"]?["amazon-bedrock"]?["options"], ["region": "us-east-1", "profile": "bedrock"])
+    }
+
+    func testOpenCodeAddsBedrockBesideItsOwnLoginWhileClaudeCodeSwapsOneForTheOther() throws {
+        XCTAssertTrue(HarnessProvider.openCode.supportsBedrock)
+        XCTAssertFalse(HarnessProvider.openCode.bedrockReplacesLogin)
+        XCTAssertTrue(HarnessProvider.claudeCode.bedrockReplacesLogin)
+        let store = HarnessProfileStore(root: root)
+        let work = try store.create(provider: .openCode, named: "Work")
+        _ = try store.setBedrock(login, for: work)
+        XCTAssertEqual(try store.profile(work.id).bedrock, login)
     }
 
     func testAProfileSwitchesToBedrockAndBack() throws {

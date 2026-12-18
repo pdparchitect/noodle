@@ -247,6 +247,8 @@ public struct HarnessProfilesView: View {
         } catch { self.error = error.localizedDescription; return }
         store.restartAgents(signedInWith: profile)
         Task { await controller.refresh(installation) }
+        // OpenCode's model list offers Bedrock's models while any of its logins uses it.
+        if !profile.provider.bedrockReplacesLogin { store.runtime.refreshCapabilities() }
     }
 
     private func saveName() {

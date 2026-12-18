@@ -290,23 +290,31 @@ public final class HarnessProfilesController {
     fileprivate static func provider(for profile: HarnessProfile, store: HarnessProfileStore) -> (any HarnessProfileAccount)? {
         switch profile.provider {
         case .codex: CodexAccountProvider(codexHome: store.accountHome(profile), profile: profile.id)
-        case .claudeCode: BedrockOrHostAccount(profile: profile, store: store)
-        case .grokBuild, .muse, .fx, .antigravity, .openCode, .copilot, .devin: HostProfileSetupProvider(profile: profile)
+        case .claudeCode, .openCode: BedrockOrHostAccount(profile: profile, store: store)
+        case .grokBuild, .muse, .fx, .antigravity, .copilot, .devin: HostProfileSetupProvider(profile: profile)
         default: nil
         }
     }
 
-    /// Removes a login: a Bedrock sign-in here, a vendor's through the Agent Host, which signed it in.
+    /// Removes a login: a Bedrock sign-in here, a vendor's through the Agent Host, which signed it in; both when
+    /// Bedrock is beside the vendor's.
     static func signOut(_ profile: HarnessProfile, store: HarnessProfileStore?) async throws {
-        if (try? store?.profile(profile.id))?.bedrock != nil { try BedrockLogins.shared.signOut(profile: profile.id) }
-        else { try await HarnessAccountOperation().signOut(profile: profile.id) }
+        let bedrock = (try? store?.profile(profile.id))?.bedrock != nil
+        if bedrock { try BedrockLogins.shared.signOut(profile: profile.id) }
+        if !bedrock || !profile.provider.bedrockReplacesLogin { try await HarnessAccountOperation().signOut(profile: profile.id) }
+    }
+
+    /// A profile whose Bedrock sign-in ended signs in to Bedrock again here rather than in Terminal.
+    private static func bedrockNeedsSignIn(_ profile: HarnessProfile, store: HarnessProfileStore) -> Bool {
+        (try? store.profile(profile.id))?.bedrock != nil && BedrockLogins.shared.needsSignIn.contains(profile.id)
     }
 
     /// Antigravity and OpenCode have no login the host can run; the person signs
     /// in from Terminal, pointed at the profile's folders.
     static func terminalSignIn(for profile: HarnessProfile, installation: HarnessInstallation,
                                store: HarnessProfileStore) -> String? {
-        switch profile.provider {
+        guard !bedrockNeedsSignIn(profile, store: store) else { return nil }
+        return switch profile.provider {
         case .antigravity: AntigravitySetupProvider.command(for: installation, home: store.loginHome(profile))
         // A private server, so no background service is left running for the profile.
         case .openCode: OpenCodeSetupProvider.command(for: installation, environment: store.environment(profile)) + " auth login --standalone"
@@ -362,8 +370,9 @@ public final class HarnessProfilesController {
     func status(for installation: HarnessInstallation) async throws -> HarnessAuthenticationStatus {
         try prepare()
         let status = try await account.status(for: installation)
-        // OpenCode's free models need no account.
-        return profile.provider == .openCode && status == .unauthenticated ? .notRequired : status
+        // OpenCode's free models need no account; an ended Bedrock sign-in beside them still needs signing in again.
+        return profile.provider == .openCode && status == .unauthenticated && !BedrockLogins.shared.needsSignIn.contains(profile.id)
+            ? .notRequired : status
     }
     func signIn(for installation: HarnessInstallation,
                 onChallenge: @escaping @MainActor (HarnessSignInChallenge) -> Void) async throws -> HarnessAuthenticationStatus {
@@ -397,16 +406,23 @@ extension CodexAccountProvider: HarnessProfileAccount {}
 
     private var bedrock: BedrockLogin? { (try? store.profile(profile.id))?.bedrock }
 
+    /// Signed in when Bedrock is, and beside a vendor login, whatever that login says, Bedrock's models being enough.
     func status(for installation: HarnessInstallation) async throws -> HarnessAuthenticationStatus {
         guard let login = bedrock else { return try await host.status(for: installation) }
         guard try await BedrockLogins.shared.isSignedIn(profile: profile.id, login: login) else { return .unauthenticated }
-        onAccount?(login.accountLabel)
-        return .authenticated
+        guard !profile.provider.bedrockReplacesLogin else {
+            onAccount?(login.accountLabel)
+            return .authenticated
+        }
+        let own = try await host.status(for: installation)
+        return own == .unauthenticated || own == .notRequired ? .authenticated : own
     }
 
     func signIn(for installation: HarnessInstallation,
                 onChallenge: @escaping @MainActor (HarnessSignInChallenge) -> Void) async throws -> HarnessAuthenticationStatus {
-        guard let login = bedrock else { return try await host.signIn(for: installation, onChallenge: onChallenge) }
+        guard let login = bedrock, profile.provider.bedrockReplacesLogin || BedrockLogins.shared.needsSignIn.contains(profile.id) else {
+            return try await host.signIn(for: installation, onChallenge: onChallenge)
+        }
         try await BedrockLogins.shared.signIn(profile: profile.id, login: login, onChallenge: onChallenge)
         return try await status(for: installation)
     }

@@ -202,6 +202,7 @@ if CommandLine.arguments.count == 13, CommandLine.arguments[1] == "--harness-chi
                   effort.map(FxProtocol.validIdentifier) ?? true else { throw HostError("Unsupported OpenCode model or effort.") }
             strings = [executable.path, "acp"]
             setenv("OPENCODE_DISABLE_AUTOUPDATE", "true", 1)
+            for (key, value) in try bedrock?.openCodeEnvironment(workspace: workspace) ?? [:] { setenv(key, value, 1) }
         case .fx:
             guard effort == nil, model.map(FxProtocol.validIdentifier) ?? true else { throw HostError("Unsupported FX model or effort.") }
             strings = [executable.path, "acp"]
@@ -248,7 +249,8 @@ if CommandLine.arguments.count == 13, CommandLine.arguments[1] == "--harness-chi
             // A bot on the default login keeps the person's own Codex model routing.
             let settingsHome = harnessProfile?.id == HarnessProfileStore.defaultID(provider) ? HostPaths.home : nil
             try RestrictedHarnessStorage.prepare(provider: provider, workspace: workspace, loginHome: loginHome,
-                                                 settingsHome: settingsHome, profileID: harnessProfile?.id, bedrock: bedrock != nil,
+                                                 settingsHome: settingsHome, profileID: harnessProfile?.id,
+                                                 bedrock: bedrock != nil && provider.bedrockReplacesLogin,
                                                  secret: HostPaths.loginSecret(harnessProfile))
             let privateHome = RestrictedHarnessStorage.home(workspace: workspace)
             let codexHome = privateHome.appendingPathComponent(".codex", isDirectory: true)
@@ -442,19 +444,21 @@ private final class HostSession: NSObject, AgentHostService {
                 guard !restricted || provider.supportsRestrictedAccess else { throw HostError("Unsupported runtime access mode.") }
                 let profile = try HostPaths.profiles.selected(workspace: workspace, provider: provider, override: profileOverride)
                 let loginHome = profile.map(HostPaths.profiles.loginHome) ?? HostPaths.home
-                // A Bedrock login has no vendor login to renew, check or share: its keys come from the app.
+                // A Bedrock login that replaces the vendor's has no vendor login to renew, check or share: its keys
+                // come from the app.
                 let bedrock = provider.supportsBedrock ? profile?.bedrock : nil
+                let replacing = bedrock != nil && provider.bedrockReplacesLogin
                 if let bedrock, !bedrock.isComplete {
                     throw RestrictedHarnessStorage.missingLogin("Choose the AWS account and role for this profile’s Amazon Bedrock sign-in in Settings, then retry startup.")
                 }
                 if provider == .codex { SharedLogins.shared.refreshCodexIfDue(loginHome: loginHome, executable: executable, environment: HostPaths.accountEnvironment) }
                 // A restricted bot gets no refresh token, so a login about to expire is renewed before it starts on it.
-                if restricted, provider == .claudeCode, bedrock == nil {
+                if restricted, provider == .claudeCode, !replacing {
                     SharedLogins.shared.refreshClaudeIfDue(workspace: workspace, loginHome: loginHome, executable: executable,
                                                            secret: HostPaths.loginSecret(profile), writeSecret: HostPaths.loginWriter(profile))
                 }
                 // Refused before the child starts, so the bot never shows as ready on a login that cannot work.
-                if restricted, bedrock == nil, let issue = RestrictedHarnessStorage.launchIssue(provider: provider, workspace: workspace, loginHome: loginHome,
+                if restricted, !replacing, let issue = RestrictedHarnessStorage.launchIssue(provider: provider, workspace: workspace, loginHome: loginHome,
                                                                      secret: HostPaths.loginSecret(profile)) {
                     HarnessLoginLog.logger.notice("start-refused bot=\(agentID, privacy: .public) harness=\(provider.rawValue, privacy: .public)")
                     throw issue
@@ -501,7 +505,7 @@ private final class HostSession: NSObject, AgentHostService {
                 }
                 started = true
                 self.egress = egress
-                if bedrock == nil {
+                if !replacing {
                     SharedLogins.shared.add(self, provider: provider, workspace: workspace, loginHome: loginHome,
                                             secret: HostPaths.loginSecret(profile), writeSecret: HostPaths.loginWriter(profile),
                                             restricted: restricted, executable: executable, environment: HostPaths.accountEnvironment)
@@ -525,7 +529,8 @@ private final class HostSession: NSObject, AgentHostService {
     /// on a remote model, that provider's fixed address. Every request is logged, refused ones included.
     private static func siloProxy(provider: HarnessProvider, model: String?, appsEnabled: Bool, bedrock: BedrockLogin?,
                                   bot: String) throws -> HarnessEgressProxy {
-        var allowed = bedrock?.siloAllowlist ?? provider.siloAllowlist(appsEnabled: appsEnabled)
+        var allowed = provider.siloAllowlist(appsEnabled: appsEnabled)
+        if let bedrock { allowed = provider.bedrockReplacesLogin ? bedrock.siloAllowlist : allowed.union(bedrock.siloAllowlist) }
         if provider == .apple, let remote = model.flatMap(RemoteModelID.init),
            let url = RemoteProviders.provider(id: remote.providerID)?.baseURL, url.scheme == "https", let host = url.host {
             allowed.insert("\(host.lowercased()):\(url.port ?? 443)")
@@ -668,11 +673,16 @@ private final class HostSession: NSObject, AgentHostService {
     func inspectOpenCode(withReply reply: @escaping (Data?, String?) -> Void) {
         queue.async {
             do {
+                // Bots share one model list per harness, so Bedrock's models are offered when any login uses it.
+                let profiles = HostPaths.profiles, defaultLogin = try profiles.defaultProfile(.openCode)
+                let bedrock = ([defaultLogin] + ((try? profiles.load()) ?? []).filter { $0.provider == .openCode })
+                    .lazy.compactMap(\.bedrock).first(where: \.isComplete)
                 let result = try OpenCodeInspection.inspect(home: HostPaths.home,
-                                                            loginHome: HostPaths.profiles.loginHome(HostPaths.profiles.defaultProfile(.openCode)),
+                                                            loginHome: profiles.loginHome(defaultLogin),
                                                             application: HostPaths.application,
                                                             managed: HostPaths.managedExecutable(.openCode),
-                                                            prefersManaged: HostPaths.managedHarnesses.isPreferred(.openCode))
+                                                            prefersManaged: HostPaths.managedHarnesses.isPreferred(.openCode),
+                                                            bedrock: bedrock)
                 reply(try JSONEncoder().encode(result), nil)
             } catch { reply(nil, error.localizedDescription) }
         }

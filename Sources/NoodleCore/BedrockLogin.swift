@@ -74,6 +74,26 @@ public struct BedrockLogin: Codable, Hashable, Sendable {
 
     /// The environment that points Claude Code at Bedrock instead of Anthropic's service.
     public var claudeEnvironment: [String: String] { ["CLAUDE_CODE_USE_BEDROCK": "1", "AWS_REGION": region] }
+
+    /// What a harness runs for its keys: the bot's Messenger, through the shell, so the path is quoted.
+    public static func credentialCommand(workspace: URL) -> String {
+        let path = workspace.appendingPathComponent(".agents/skills/messenger/\(MessengerCLI.executableName)").path
+        return "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "' " + MessengerCLI.awsCredentialsCommand
+    }
+
+    /// OpenCode turns on its Bedrock provider for this region and an AWS profile, beside whatever else it is signed
+    /// in to. The profile, in a file of the bot's own, gets its keys from the bot's Messenger as the AWS SDK asks.
+    public func openCodeEnvironment(workspace: URL) throws -> [String: String] {
+        let file = workspace.appendingPathComponent(".noodle/aws-config")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let config = "[profile \(Self.awsProfile)]\ncredential_process = \(Self.credentialCommand(workspace: workspace))\nregion = \(region)\n"
+        try AtomicFile.write(Data(config.utf8), to: file)
+        let provider = ["provider": ["amazon-bedrock": ["options": ["region": region, "profile": Self.awsProfile]]]]
+        return ["AWS_CONFIG_FILE": file.path, "AWS_REGION": region,
+                "OPENCODE_CONFIG_CONTENT": String(decoding: try JSONSerialization.data(withJSONObject: provider, options: [.sortedKeys]), as: UTF8.self)]
+    }
+
+    static let awsProfile = "bedrock"
 }
 
 public struct BedrockAccount: Hashable, Sendable, Identifiable {
@@ -270,6 +290,8 @@ public struct AWSSSOClient: Sendable {
 
     nonisolated static let signInNeeded = HarnessSetupError("The Amazon Bedrock sign-in ended. Sign in again in the profile’s settings.")
 
+    /// Profiles whose last check found their sign-in ended, so Sign In there redoes the AWS sign-in.
+    public private(set) var needsSignIn: Set<UUID> = []
     private let secrets: any RemoteModelSecrets
     private let transport: any RemoteTransport
     private var keys: [UUID: AWSSSOClient.RoleKeys] = [:]
@@ -295,15 +317,16 @@ public struct AWSSSOClient: Sendable {
         let session = try await client.waitForApproval(registration, authorization)
         try Task.checkCancellation()
         try save(session, profile: profile)
+        needsSignIn.remove(profile)
     }
 
     public func hasSignIn(profile: UUID) -> Bool { (try? session(profile)) != nil }
 
     /// Whether the sign-in can still mint keys, renewing its token if it ran out.
     public func isSignedIn(profile: UUID, login: BedrockLogin) async throws -> Bool {
-        guard login.isComplete, try session(profile) != nil else { return false }
-        do { _ = try await current(profile, login: login); return true }
-        catch let error as HarnessSetupError where error.message == Self.signInNeeded.message { return false }
+        guard login.isComplete, try session(profile) != nil else { needsSignIn.insert(profile); return false }
+        do { _ = try await current(profile, login: login); needsSignIn.remove(profile); return true }
+        catch let error as HarnessSetupError where error.message == Self.signInNeeded.message { needsSignIn.insert(profile); return false }
     }
 
     public func accounts(profile: UUID, login: BedrockLogin) async throws -> [BedrockAccount] {
@@ -317,7 +340,7 @@ public struct AWSSSOClient: Sendable {
         return try await AWSSSOClient(region: login.ssoRegion, transport: transport).roles(session, accountID: accountID).sorted()
     }
 
-    /// Keys for the login's role as Claude Code's `awsCredentialExport` prints them, those of `aws sts`.
+    /// Keys for the login's role, printed so both Claude Code's `awsCredentialExport` and an AWS `credential_process` read them.
     public func credentials(profile: UUID, login: BedrockLogin) async throws -> String {
         guard let accountID = login.accountID, let roleName = login.roleName else { throw Self.signInNeeded }
         let keys: AWSSSOClient.RoleKeys
@@ -329,9 +352,12 @@ public struct AWSSSOClient: Sendable {
                 .roleKeys(session, accountID: accountID, roleName: roleName)
             self.keys[profile] = keys
         }
-        let formatter = ISO8601DateFormatter()
-        let object: [String: Any] = ["Credentials": ["AccessKeyId": keys.accessKeyID, "SecretAccessKey": keys.secretAccessKey,
-                                                     "SessionToken": keys.sessionToken, "Expiration": formatter.string(from: keys.expiresAt)]]
+        let fields = ["AccessKeyId": keys.accessKeyID, "SecretAccessKey": keys.secretAccessKey,
+                      "SessionToken": keys.sessionToken, "Expiration": ISO8601DateFormatter().string(from: keys.expiresAt)]
+        // Claude Code reads the keys under Credentials; the AWS SDK's credential_process, as OpenCode uses it, at the top.
+        var object: [String: Any] = fields
+        object["Version"] = 1
+        object["Credentials"] = fields
         return String(decoding: try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]), as: UTF8.self)
     }
 

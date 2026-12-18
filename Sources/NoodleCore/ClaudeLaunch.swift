@@ -38,14 +38,8 @@ public enum ClaudeLaunch {
         if restricted { settings["sandbox"] = ["enabled": false] }
         // On Bedrock, Claude Code asks the bot's Messenger for keys, again whenever they run out. The app mints
         // them from its own sign-in, which never enters the bot.
-        if let bedrockWorkspace { settings["awsCredentialExport"] = bedrockCredentialCommand(workspace: bedrockWorkspace) }
+        if let bedrockWorkspace { settings["awsCredentialExport"] = BedrockLogin.credentialCommand(workspace: bedrockWorkspace) }
         arguments += ["--settings", String(decoding: try JSONSerialization.data(withJSONObject: settings, options: [.sortedKeys]), as: UTF8.self)]
         return arguments
-    }
-
-    /// Run by Claude Code through the shell, so the path is quoted.
-    static func bedrockCredentialCommand(workspace: URL) -> String {
-        let path = workspace.appendingPathComponent(".agents/skills/messenger/\(MessengerCLI.executableName)").path
-        return "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "' " + MessengerCLI.awsCredentialsCommand
     }
 }
