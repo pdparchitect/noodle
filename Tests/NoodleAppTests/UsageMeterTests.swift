@@ -181,6 +181,45 @@ import XCTest
         XCTAssertEqual(forwarded().map { ($0["params"] as? [String: Any])?["turnId"] as? String }, ["current", "current", "current"])
         XCTAssertEqual((forwarded().first?["params"] as? [String: Any])?["model"] as? String, "gpt-5.5")
     }
+
+    /// A Codex subagent works in a thread of its own, started from the bot's thread; what it uses is the bot's too.
+    func testCodexForwardsTokenUsageOfSubagentThreadsWithTheirModel() async throws {
+        let f = try HarnessRuntimeFixture(), wire = HarnessWire()
+        defer { f.cleanUp() }
+        var received: [[String: Any]] = []
+        let process = CodexAgentProcess(agent: .init(displayName: "Codex", harnessIdentifier: "codex"),
+            executableURL: f.root, workspaceURL: f.workspace, extendedAccess: true, recoverInterruptedWork: false,
+            onSnapshot: { _ in }, onHeartbeat: {}, onUnexpectedTermination: { _, _, _ in },
+            onActivity: { received.append($0) }, makeConnection: { wire }, sleep: { try await f.clock.sleep($0) })
+        f.processes.append(process)
+        process.start()
+        try await f.wait { wire.count("initialize") > 0 }
+        try wire.reply("initialize")
+        try await f.wait { wire.count("thread/start") > 0 }
+        try wire.reply("thread/start", result: ["thread": ["id": "fixture-thread"], "model": "gpt-5.5"])
+        try await f.wait { wire.count("thread/name/set") > 0 }
+        try wire.reply("thread/name/set")
+        try await f.wait { process.snapshot.phase == .ready }
+        func started(_ id: String, parent: String?, model: String) -> [String: Any] {
+            ["method": "thread/started", "params": ["thread": ["id": id, "parentThreadId": parent as Any, "model": model]]]
+        }
+        func usage(_ thread: String, _ input: Int) -> [String: Any] {
+            ["method": "thread/tokenUsage/updated", "params": ["threadId": thread, "turnId": "sub-turn",
+                "tokenUsage": ["last": ["inputTokens": input], "total": ["inputTokens": input]]]]
+        }
+        wire.emit(started("helper", parent: "fixture-thread", model: "gpt-5.5-mini"))
+        wire.emit(started("nested", parent: "helper", model: "gpt-5.5-mini"))
+        wire.emit(started("stranger", parent: nil, model: "gpt-5.5"))
+        wire.emit(usage("helper", 3))
+        wire.emit(usage("nested", 4))
+        wire.emit(usage("stranger", 5))
+        // Messages are handled in order, so once this marker is forwarded every one before it was handled.
+        wire.emit(usage("helper", 6))
+        func forwarded() -> [[String: Any]] { received.filter { $0["method"] as? String == "thread/tokenUsage/updated" } }
+        try await f.wait { forwarded().count >= 3 }
+        XCTAssertEqual(forwarded().map { ($0["params"] as? [String: Any])?["threadId"] as? String }, ["helper", "nested", "helper"])
+        XCTAssertEqual((forwarded().first?["params"] as? [String: Any])?["model"] as? String, "gpt-5.5-mini")
+    }
 }
 
 @MainActor final class UsageHistoryTests: XCTestCase {

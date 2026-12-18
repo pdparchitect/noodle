@@ -11,6 +11,7 @@
 
 ### Fixed
 
+- Usage now includes what Codex subagents use, which was left out, so an agent’s budget counts it too.
 - Usage no longer counts a Claude Code session’s whole history again each time its agent restarts, which inflated tokens and cost several times over, most of all on Amazon Bedrock. Usage recorded before this version keeps the inflated figures.
 
 ## [0.24.0] - 2026-12-18

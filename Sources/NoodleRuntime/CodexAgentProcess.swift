@@ -74,6 +74,8 @@ public final class CodexAgentProcess: AgentRuntimeProcess {
     private var interruptingTurnID: String?
     private var finishedTurnID: String?
     private var threadModel: String?
+    /// The model of each subagent thread started from this bot's thread, or from one of those, as Codex announced it.
+    private var subagentModels: [String: String] = [:]
     private var earlyTurnCompletion: [String: Any]?
     private var earlyTurnError: [String: Any]?
     private var turnErrorDetail: String?
@@ -512,12 +514,22 @@ public final class CodexAgentProcess: AgentRuntimeProcess {
            activeTurnID == nil || reportedTurn == activeTurnID {
             onActivity(message)
         }
-        // The last call's usage may arrive after its turn has completed.
+        if method == "thread/started", let thread = params?["thread"] as? [String: Any], let id = thread["id"] as? String,
+           let parent = thread["parentThreadId"] as? String, parent == threadID || subagentModels[parent] != nil {
+            subagentModels[id] = thread["model"] as? String ?? threadModel ?? ""
+        }
+        // The last call's usage may arrive after its turn has completed. A subagent's calls are the bot's too, in
+        // turns of their own.
         if method == "thread/tokenUsage/updated", var params = message["params"] as? [String: Any],
-           params["threadId"] as? String == threadID, let reportedTurn = params["turnId"] as? String,
-           reportedTurn == activeTurnID || reportedTurn == finishedTurnID {
-            params["model"] = threadModel
-            onActivity(["method": method, "params": params])
+           let thread = params["threadId"] as? String {
+            if thread == threadID, let reportedTurn = params["turnId"] as? String,
+               reportedTurn == activeTurnID || reportedTurn == finishedTurnID {
+                params["model"] = threadModel
+                onActivity(["method": method, "params": params])
+            } else if let model = subagentModels[thread] {
+                params["model"] = model
+                onActivity(["method": method, "params": params])
+            }
         }
         if method == "error" {
             guard turnIsActive, let params = message["params"] as? [String: Any],

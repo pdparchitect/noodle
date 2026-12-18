@@ -15,6 +15,7 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- Usage now includes what Codex subagents use, which was left out, so a bot’s budget counts it too.
 - Usage no longer counts a Claude Code session’s whole history again each time its bot restarts, which inflated tokens and cost several times over, most of all on Amazon Bedrock. Usage recorded before this version keeps the inflated figures.
 
 ## [0.110.0] - 2026-12-18
