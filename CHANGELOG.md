@@ -15,6 +15,7 @@ All notable changes to Noodle are documented here, following
 
 ### Fixed
 
+- Usage from harnesses that include cached tokens in their input, as newer versions of the Agent Client Protocol do, now counts those tokens as cache reads instead of new input.
 - FX usage now keeps tokens read from the cache apart from new input. They counted as new input before, so FX bots used up their budgets far too fast.
 - Usage now includes what Codex subagents use, which was left out, so a bot’s budget counts it too.
 - Usage no longer counts a Claude Code session’s whole history again each time its bot restarts, which inflated tokens and cost several times over, most of all on Amazon Bedrock. Usage recorded before this version keeps the inflated figures.

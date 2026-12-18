@@ -104,6 +104,17 @@ import XCTest
         XCTAssertEqual(read(thread: "b", total: nil).count, 1)
     }
 
+    /// ACP's token usage counts cached tokens inside the input, its total being input and output, while earlier
+    /// agents sent them apart; the agent's own total says which it did.
+    func testACPInputThatIncludesTheCacheHasItTakenOut() {
+        var meter = UsageMeter()
+        let message: [String: Any] = ["model": "m", "result": ["stopReason": "end_turn", "usage": [
+            "inputTokens": 12136, "outputTokens": 16, "totalTokens": 12152, "cachedReadTokens": 12032,
+            "cachedWriteTokens": 5, "thoughtTokens": 7]]]
+        XCTAssertEqual(meter.readings(message, provider: .devin), [UsageReading(model: "m",
+            tokens: UsageTokens(input: 99, output: 16, cacheRead: 12032, cacheWrite: 5, reasoning: 7), costUSD: nil)])
+    }
+
     /// FX names its counts its own way, and its input includes what was read from or written to the cache, as in
     /// its own session log.
     func testFXPromptUsageTakesCachedTokensOutOfItsInput() {

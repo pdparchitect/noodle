@@ -103,15 +103,17 @@ struct UsageMeter {
 
     /// The prompt response's usage covers one turn. The session cost in
     /// usage_update is cumulative and not re-sent after a resume, so it is not used.
-    /// FX names its counts its own way, and its input includes what was read from or written to the cache.
+    /// ACP's token usage counts the cache inside the input, its total being input and output, while earlier agents
+    /// sent it apart. FX names its counts its own way, sends no total, and counts the cache inside the input.
     private func acp(_ message: [String: Any], provider: HarnessProvider) -> UsageReading? {
         guard message["method"] == nil,
               let usage = (message["result"] as? [String: Any])?["usage"] as? [String: Any] else { return nil }
         let fx = provider == .fx
         let read = Self.int(usage[fx ? "cacheReadTokens" : "cachedReadTokens"])
         let written = Self.int(usage[fx ? "cacheWriteTokens" : "cachedWriteTokens"])
-        let input = Self.int(usage["inputTokens"])
-        let tokens = UsageTokens(input: fx ? max(0, input - read - written) : input, output: Self.int(usage["outputTokens"]),
+        let input = Self.int(usage["inputTokens"]), output = Self.int(usage["outputTokens"])
+        let cacheInInput = fx || (usage["totalTokens"] != nil && Self.int(usage["totalTokens"]) == input + output)
+        let tokens = UsageTokens(input: cacheInInput ? max(0, input - read - written) : input, output: output,
             cacheRead: read, cacheWrite: written, reasoning: Self.int(usage[fx ? "reasoningTokens" : "thoughtTokens"]))
         guard tokens.total > 0 else { return nil }
         return UsageReading(model: message["model"] as? String ?? "", tokens: tokens, costUSD: nil)
