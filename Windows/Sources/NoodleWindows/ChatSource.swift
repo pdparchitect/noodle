@@ -1,5 +1,6 @@
 import Foundation
 import HubLink
+import NoodleCore
 
 /// Where the window's bots, groups and messages come from: a Hub this PC joined, or for development a store folder
 /// read directly. Each source maps its shared model onto the few values the window draws, so the views hold no
@@ -13,6 +14,7 @@ import HubLink
     var listedChatIDs: Set<String> { get }
     var hasHubs: Bool { get }
     func chat(_ id: String) -> ShownChat?
+    func readingPosition(_ id: String) -> (TranscriptPositionStore, UUID)?
     /// What the window says while there is no bot or group to show.
     var emptyState: (title: String, detail: String) { get }
     /// The conversation on screen, which loads first and is marked read as it comes while `isOnScreen`.
@@ -55,14 +57,39 @@ import HubLink
 struct MessageResult {
     let chat: String
     let row: ChatRow
+    let messageID: UUID
 }
 
 extension ChatSource {
+    func readingPosition(_ id: String) -> (TranscriptPositionStore, UUID)? { nil }
+
+
     /// A search can finish after a bot was archived or its Hub was left.
     func pruneMatches(_ matches: inout [MessageResult]) {
         guard !matches.isEmpty else { return }
         let listed = listedChatIDs
         matches.removeAll { !listed.contains($0.chat) }
+    }
+
+    /// A Hub can return a match before its first transcript page arrives. Wait only for that
+    /// initial sync, then walk back until we have the message or the oldest ID stops advancing.
+    func transcript(revealing messageID: UUID, in id: String) async throws -> ShownChat? {
+        var visited = Set<UUID>()
+        let deadline = ContinuousClock.now + .seconds(15)
+        while true {
+            try Task.checkCancellation()
+            guard listedChatIDs.contains(id), let current = chat(id) else { return nil }
+            if current.messages.contains(where: { $0.id == messageID }) { return current }
+            if current.loadingHistory {
+                guard ContinuousClock.now < deadline else { return nil }
+                try await Task.sleep(for: .milliseconds(100))
+                continue
+            }
+            guard current.hasEarlier, let first = current.messages.first,
+                  visited.insert(first.id).inserted else { return nil }
+            try await loadEarlier(id)
+            await Task.yield()
+        }
     }
 
     /// A selection event can outlive the row, even after the results have been pruned.
@@ -178,6 +205,7 @@ struct ShownChat: Equatable {
     var isOwnBot: Bool = false
     /// Why its bot, or bots of the group, don't answer for now, while one does not.
     var pause: Pause? = nil
+    var loadingHistory = false
 
     struct Unreachable: Equatable {
         let title: String
@@ -319,6 +347,7 @@ struct ShownReaction: Equatable {
     }
 
     func chat(_ id: String) -> ShownChat? { owner(id).chat(id) }
+    func readingPosition(_ id: String) -> (TranscriptPositionStore, UUID)? { owner(id).readingPosition(id) }
     func markRead(_ id: String) { owner(id).markRead(id) }
     func retry(_ id: String) { owner(id).retry(id) }
     func mentions(in id: String) -> [MentionCandidate] {

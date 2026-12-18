@@ -59,6 +59,7 @@ $Include = @(
     "Microsoft.UI.Xaml.Controls.Flyout"
     "Microsoft.UI.Xaml.Controls.MenuFlyoutSubItem"
     "Microsoft.UI.Xaml.Automation.AutomationProperties"
+    "Microsoft.UI.Xaml.Automation.Peers.FrameworkElementAutomationPeer"
     "Microsoft.UI.Xaml.Media.MicaBackdrop"
     "Microsoft.UI.Xaml.Markup.XamlReader"
 )

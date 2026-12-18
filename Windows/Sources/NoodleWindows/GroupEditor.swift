@@ -31,6 +31,11 @@ import WinUI
         self.group = group
         leadID = group?.draft.leadID
         dialog = Dialog.load(Self.layout(title: group == nil ? "New Group" : "Edit Group", save: group == nil ? "Create" : "Save"), over: root)
+        if let host = root as? FrameworkElement {
+            let form: ScrollViewer = Xaml.find(dialog, "Form")
+            form.width = min(604, max(260, host.actualWidth - 128))
+            form.maxHeight = min(680, max(180, host.actualHeight - 224))
+        }
         name = Xaml.find(dialog, "Name")
         about = Xaml.find(dialog, "About")
         lead = Xaml.find(dialog, "Lead")
@@ -66,6 +71,8 @@ import WinUI
     /// The lead is one of the members, or none; a group needs a name and a bot.
     private func membersChanged() {
         let chosen = chosenBots
+        (Xaml.find(dialog, "MembersTitle") as TextBlock).text = "Members (\(chosen.count))"
+        lead.isEnabled = !chosen.isEmpty
         if let leadID, !chosen.contains(where: { $0.id == leadID }) { self.leadID = nil }
         let kept = leadID
         leads = chosen
@@ -104,16 +111,25 @@ import WinUI
                        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                        Style="{StaticResource DefaultContentDialogStyle}" Title="\(title)"
                        PrimaryButtonText="\(save)" CloseButtonText="Cancel" DefaultButton="Primary">
-          <ScrollViewer MaxHeight="560">
-            <StackPanel Spacing="12" MinWidth="360">
-              <TextBox x:Name="Name" Header="Name"/>
-              <TextBox x:Name="About" Header="Description" PlaceholderText="What it is for"/>
-              <TextBlock Text="Bots" Style="{StaticResource BodyStrongTextBlockStyle}"/>
-              <StackPanel x:Name="Members"/>
-              <TextBlock x:Name="NoBots" Text="Make a bot first." Visibility="Collapsed"
-                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
-              <ComboBox x:Name="Lead" Header="Lead" MinWidth="200"
-                        ToolTipService.ToolTip="Hears your messages a moment before the others, and may add and remove bots"/>
+          <ContentDialog.Resources>
+            <x:Double x:Key="ContentDialogMaxWidth">680</x:Double>
+          </ContentDialog.Resources>
+          <ScrollViewer x:Name="Form" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
+                        HorizontalContentAlignment="Stretch">
+            <StackPanel Spacing="16" Padding="0,4,12,4">
+              <TextBox x:Name="Name" Header="Name" PlaceholderText="Group name"/>
+              <TextBox x:Name="About" Header="Description" PlaceholderText="What this group is for"/>
+              <StackPanel Spacing="8" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" Padding="14" CornerRadius="8">
+                <TextBlock x:Name="MembersTitle" Style="{StaticResource BodyStrongTextBlockStyle}"/>
+                <StackPanel x:Name="Members" Spacing="4"/>
+                <TextBlock x:Name="NoBots" Text="Create a bot before making a group." Visibility="Collapsed" TextWrapping="Wrap"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+              </StackPanel>
+              <StackPanel Spacing="6">
+                <ComboBox x:Name="Lead" Header="Lead" HorizontalAlignment="Stretch"/>
+                <TextBlock Text="The lead hears your messages first and can add or remove bots." TextWrapping="Wrap"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" Style="{StaticResource CaptionTextBlockStyle}"/>
+              </StackPanel>
               <TextBlock x:Name="Problem" TextWrapping="Wrap" Visibility="Collapsed"
                          Foreground="{ThemeResource SystemFillColorCriticalBrush}"/>
             </StackPanel>

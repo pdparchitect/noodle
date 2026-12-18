@@ -13,9 +13,6 @@ import WinUI
     let root: StackPanel
     private let runtime: LocalRuntime
     private let cards: StackPanel
-    /// Told after each drawing, as the welcome page offers New Bot once a harness is signed in.
-    var changed: (() -> Void)?
-
     init(runtime: LocalRuntime) {
         self.runtime = runtime
         root = Xaml.load("""
@@ -26,15 +23,10 @@ import WinUI
         </StackPanel>
         """) as! StackPanel
         cards = Xaml.find(root, "Cards")
-        (Xaml.find(root, "Check") as Button).click.addHandler { [runtime] _, _ in
+        Xaml.onClick(root, "Check") { [runtime] _, _ in
             MainActor.assumeIsolated { Task { @MainActor in await runtime.checkHarnesses() } }
         }
         draw()
-    }
-
-    /// Whether a harness is signed in, so its bots can answer.
-    var isReady: Bool {
-        LocalRuntime.offeredHarnesses.contains { runtime.harnessSetup.authentication[$0] == .authenticated }
     }
 
     private func draw() {
@@ -45,7 +37,6 @@ import WinUI
         } onChange: { [weak self] in
             Task { @MainActor in self?.draw() }
         }
-        changed?()
     }
 
     private func card(_ provider: HarnessProvider, _ setup: HarnessSetupController) -> Grid {
@@ -193,27 +184,24 @@ import WinUI
     }
 }
 
-/// The welcome page offers New Bot once a harness is signed in.
+/// Account setup and joining a Hub are two ways to start. Creation stays in the sidebar.
 @MainActor final class LocalHarnessPage {
     let root: ScrollViewer
     private let cards: HarnessCards
 
-    init(runtime: LocalRuntime, welcome newBot: @escaping @MainActor () -> Void) {
+    init(runtime: LocalRuntime, joinHub: @escaping @MainActor () -> Void) {
         root = Xaml.page("""
-            <TextBlock x:Name="Title" Style="{StaticResource TitleTextBlockStyle}"/>
-        """, spacing: 16)
-        let content: StackPanel = Xaml.find(root, "Content")
-        (Xaml.find(root, "Title") as TextBlock).text = "Welcome to Noodle"
+            <TextBlock Text="Welcome to Noodle" Style="{StaticResource TitleTextBlockStyle}" TextWrapping="Wrap"/>
+            <TextBlock Text="Sign in to run bots on this PC, or join a Hub with an invitation." TextWrapping="Wrap"/>
+            <Button x:Name="JoinHub" Content="Join Hub…"/>
+            <TextBlock Text="On this PC" Style="{StaticResource SubtitleTextBlockStyle}" Margin="0,12,0,0"/>
+        """, spacing: 12)
+        let join: Button = Xaml.find(root, "JoinHub")
+        join.click.addHandler { _, _ in MainActor.assumeIsolated { joinHub() } }
         cards = HarnessCards(runtime: runtime)
+        let content: StackPanel = Xaml.find(root, "Content")
         content.children.append(cards.root)
-        let button = HarnessCards.button("New Bot", accent: true)
-        try? ToolTipService.setToolTip(button, "Sign in to a harness first")
-        button.click.addHandler { _, _ in MainActor.assumeIsolated { newBot() } }
-        content.children.append(button)
-        cards.changed = { [weak cards] in button.isEnabled = cards?.isReady == true }
-        button.isEnabled = cards.isReady
     }
-
 }
 
 // MARK: Windows's side of the shared harness setup

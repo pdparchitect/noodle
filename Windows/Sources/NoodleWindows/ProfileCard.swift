@@ -15,10 +15,9 @@ import WinUI
         let chat: String
     }
 
-    private let hubs: HubSource?
     private let root: UIElement
     private let pickPicture: () async -> URL?
-    /// A joined Hub's tools, sharing and backgrounds; this PC's window has none of them yet.
+    /// Tool, sharing and background dialogs for this window.
     private let work: WorkViews?
     private let find: (String) -> Subject?
     /// Called with a bot or group just made, to open its conversation.
@@ -27,7 +26,6 @@ import WinUI
     var export: ((Foundation.UUID) -> Void)?
 
     init(hubs: HubSource, root: UIElement, work: WorkViews, pickPicture: @escaping () async -> URL?) {
-        self.hubs = hubs
         self.root = root
         self.work = work
         self.pickPicture = pickPicture
@@ -38,7 +36,6 @@ import WinUI
 
     /// This PC's bots and groups, run in the app.
     init(runtime: LocalRuntime, root: UIElement, work: WorkViews, pickPicture: @escaping () async -> URL?) {
-        hubs = nil
         self.work = work
         self.root = root
         self.pickPicture = pickPicture
@@ -147,8 +144,8 @@ import WinUI
             if let export { action("Export…") { export(group.id) } }
             action("Delete Group") { [self] in await delete(group, on: chats) }
         }
-        if let work, hubs != nil {
-            action("Change Background…") { await work.changeBackground(in: subject.chat, current: thread.background?.preset) }
+        if let work {
+            action("Change Background…") { await work.changeBackground(for: subject) }
         }
         actions.visibility = actions.children.size > 0 ? .visible : .collapsed
         return card
@@ -189,18 +186,9 @@ import WinUI
         box.minWidth = 220
         try? AutomationProperties.setName(box, "Notifications")
         (Xaml.find(card, "NotificationsHost") as StackPanel).children.append(box)
-        var levels: [LinkNotifications] = [.default, .all]
-        if chats.notifiesMentions { levels.append(.mentions) }
-        levels.append(.muted)
-        let everyGroup = chats.everyGroupNotifications
-        for level in levels {
-            switch level {
-            case .default: box.items.append(everyGroup == .mentions ? "Default (Mentions Only)" : "Default (All Messages)")
-            case .all: box.items.append("All Messages")
-            case .mentions: box.items.append("Mentions Only")
-            default: box.items.append("Muted")
-            }
-        }
+        let choices = notificationChoices(on: chats)
+        let levels = choices.map { $0.0 }
+        for (_, title) in choices { box.items.append(title) }
         box.selectedIndex = Int32(levels.firstIndex(of: chats.chosenNotifications(of: group) ?? .default) ?? 0)
         // The box held strongly: a weak reference to its Swift wrapper is gone once this function returns, though the
         // control lives on in the card.
@@ -210,6 +198,68 @@ import WinUI
                 let level = levels[Int(box.selectedIndex)]
                 Self.log.notice("Setting how a group notifies: \(level.rawValue, privacy: .public)")
                 Task { @MainActor in await perform { try await chats.setNotifications(level, of: group) } }
+            }
+        }
+    }
+
+    private func notificationChoices(on chats: any ProfileActions) -> [(LinkNotifications, String)] {
+        let fallback = chats.everyGroupNotifications == .mentions ? "Mentions Only" : "All Messages"
+        var choices: [(LinkNotifications, String)] = [(.default, "Default (\(fallback))"), (.all, "All Messages")]
+        if chats.notifiesMentions { choices.append((.mentions, "Mentions Only")) }
+        choices.append((.muted, "Muted"))
+        return choices
+    }
+
+    /// A context action belongs to the clicked row, even when the composer is in another conversation.
+    func addActions(for id: String, to menu: MenuFlyout) {
+        guard let subject = find(id), !subject.thread.isArchived else { return }
+        let chats = subject.actions
+        func add(_ title: String, to submenu: MenuFlyoutSubItem? = nil, checked: Bool = false,
+                 _ action: @escaping @MainActor () async throws -> Void) {
+            let item = MenuFlyoutItem()
+            item.text = title
+            if checked {
+                item.icon = Xaml.load(#"<FontIcon xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Glyph="&#xE73E;"/>"#) as? IconElement
+            }
+            item.click.addHandler { [weak self] _, _ in
+                Task { @MainActor in
+                    guard let self, self.find(id) != nil else { return }
+                    await self.perform(action)
+                }
+            }
+            if let submenu { submenu.items.append(item) } else { menu.items.append(item) }
+        }
+        if let group = subject.thread.group, chats.mutesGroups {
+            let current = chats.chosenNotifications(of: group) ?? .default
+            let notifications = MenuFlyoutSubItem()
+            notifications.text = "Notifications"
+            for (level, name) in notificationChoices(on: chats) {
+                add(name, to: notifications, checked: level == current) { try await chats.setNotifications(level, of: group) }
+            }
+            menu.items.append(notifications)
+        }
+        menu.items.append(MenuFlyoutSeparator())
+        if let group = subject.thread.group {
+            add("Edit Group…") { [root] in _ = await GroupEditor.run(group, on: chats, over: root) }
+        } else if let bot = subject.thread.bot, bot.owner == nil {
+            add("Edit Bot…") { [root, pickPicture] in _ = await BotEditor.run(bot, on: chats, over: root, pickPicture: pickPicture) }
+        }
+        if let work { add("Change Background…") { await work.changeBackground(for: subject) } }
+        guard let bot = subject.thread.bot, bot.owner == nil else { return }
+        menu.items.append(MenuFlyoutSeparator())
+        if bot.phase == .ready { add("Organize") { try await chats.organize(bot) } }
+        if bot.phase == .failed || bot.pause?.kickable == true { add("Kick") { [weak self] in await self?.kick(bot, on: chats) } }
+        add("New Session") { [weak self] in await self?.newSession(bot, on: chats) }
+        if chats.suspendsBots {
+            if let until = bot.suspendedUntil, until > Date() {
+                add("Unsuspend Bot") { try await chats.setSuspended(until: nil, bot) }
+            } else {
+                let suspend = MenuFlyoutSubItem()
+                suspend.text = "Suspend Bot"
+                for choice in LinkSuspensionChoice.allCases {
+                    add(choice.title, to: suspend) { try await chats.setSuspended(until: choice.until(), bot) }
+                }
+                menu.items.append(suspend)
             }
         }
     }

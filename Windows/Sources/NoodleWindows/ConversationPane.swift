@@ -71,6 +71,12 @@ import WinUI
     private let sendNow: Button
     private let send: Button
     private var shown: ShownChat?
+    private var followOnLoad = false
+    private var followingLatest = true
+    private var observedScroller: ScrollViewer?
+    private var readingOnLoad: TranscriptViewport?
+    private var revealing: Task<Void, Never>?
+    private var highlighted: UUID?
     /// What the list shows, row for row.
     private var rows: [Row] = []
     private var drafts: [String: ConversationDrafts.Draft] = [:]
@@ -115,6 +121,35 @@ import WinUI
         attach = Xaml.find(root, "Attach")
         sendNow = Xaml.find(root, "SendNow")
         send = Xaml.find(root, "Send")
+        // The first transcript can arrive before WinUI attaches the list and measures its rows.
+        messages.loaded.addHandler { [weak self] _, _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if self.observedScroller == nil, let scroll = self.scroller {
+                    self.observedScroller = scroll
+                    scroll.viewChanged.addHandler { [weak self] _, args in
+                        MainActor.assumeIsolated {
+                            guard let self, args?.isIntermediate == false,
+                                  self.readingOnLoad == nil, !self.followOnLoad else { return }
+                            self.followingLatest = self.isAtEnd
+                            self.savePosition()
+                        }
+                    }
+                }
+                guard self.followOnLoad else { return }
+                self.followOnLoad = false
+                self.restorePosition()
+            }
+        }
+        // A narrower window can make the final message taller. Only follow it if the reader
+        // was at the bottom before the resize. An explicit search or scroll takes precedence.
+        messages.sizeChanged.addHandler { [weak self] _, args in
+            MainActor.assumeIsolated {
+                guard let self, let args, args.previousSize.width > 0, self.followingLatest,
+                      self.messages.isLoaded, self.readingOnLoad == nil, self.highlighted == nil else { return }
+                self.scrollToEnd()
+            }
+        }
         let tryAgain = Button()
         tryAgain.content = "Try Again"
         tryAgain.click.addHandler { [weak self] _, _ in
@@ -223,6 +258,10 @@ import WinUI
         let before = shown
         let isNew = before?.id != chat.id
         if isNew {
+            savePosition()
+            readingOnLoad = source.readingPosition(chat.id).map { $0.0.viewport(for: $0.1) }
+            followOnLoad = false
+            cancelReveal()
             problem = nil
             dismissMentions()
         }
@@ -261,14 +300,15 @@ import WinUI
         }
         draftChanged()
         guard isNew || before?.messages != chat.messages || before?.hasEarlier != chat.hasEarlier else { return }
-        let follows = isNew || followsNext || isAtEnd
+        let follows = isNew || followsNext || (followingLatest && isAtEnd)
         followsNext = false
         if isNew {
             rows = []
             messages.items.clear()
         }
         update(to: Self.rows(of: chat))
-        if follows { scrollToEnd() }
+        if isNew || (readingOnLoad != nil && !chat.messages.isEmpty) { restorePosition() }
+        else if follows { scrollToEnd() }
     }
 
     /// The InfoBar over the composer: why the bot waits, and Sign in… and Retry while it waits for a sign-in.
@@ -285,6 +325,8 @@ import WinUI
     }
 
     func showProblem(_ problem: String, detail: String) {
+        savePosition()
+        cancelReveal()
         shown = nil
         dismissMentions()
         rows = []
@@ -343,10 +385,75 @@ import WinUI
 
     private func element(for row: Row, in id: String) -> UIElement {
         switch row {
-        case .earlier: earlierMessages(in: id)
-        case .caption(_, let text): notice(text)
-        case .message(let message): message.isNotice ? notice(message.body) : self.row(for: message, in: id)
+        case .earlier: return earlierMessages(in: id)
+        case .caption(_, let text): return notice(text)
+        case .message(let message):
+            let item = message.isNotice ? notice(message.body) : self.row(for: message, in: id)
+            guard message.id == highlighted else { return item }
+            let wrapper = Xaml.load("""
+            <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
+              <Grid Background="{ThemeResource AccentFillColorDefaultBrush}" Opacity="0.16" CornerRadius="6"/>
+              <Grid Background="{ThemeResource AccentFillColorDefaultBrush}" Width="3" HorizontalAlignment="Left" CornerRadius="2"/>
+            </Grid>
+            """) as! Grid
+            wrapper.children.append(item)
+            return wrapper
         }
+    }
+
+    /// Scroll even if this conversation was already selected. Cancel a pending jump when the
+    /// person picks another result or leaves the conversation.
+    func revealMessage(_ messageID: UUID, in chatID: String) {
+        cancelReveal()
+        guard shown?.id == chatID else { return }
+        followOnLoad = false
+        readingOnLoad = nil
+        followingLatest = false
+        revealing = Task { @MainActor [weak self, source] in
+            do {
+                let chat = try await source.transcript(revealing: messageID, in: chatID)
+                guard !Task.isCancelled, self?.shown?.id == chatID else { return }
+                guard source.listedChatIDs.contains(chatID) else { return }
+                guard let chat else {
+                    self?.showFailure("Couldn’t load this message.")
+                    return
+                }
+                self?.problem = nil
+                self?.show(chat)
+                self?.highlighted = messageID
+                self?.redrawMessage(messageID, scroll: true)
+                try await Task.sleep(for: .seconds(2))
+                guard !Task.isCancelled else { return }
+                self?.clearHighlight()
+            } catch {
+                guard !Task.isCancelled, self?.shown?.id == chatID else { return }
+                self?.showFailure(error.localizedDescription)
+            }
+        }
+    }
+
+    func cancelReveal() {
+        revealing?.cancel()
+        revealing = nil
+        clearHighlight()
+    }
+
+    private func clearHighlight() {
+        guard let highlighted else { return }
+        self.highlighted = nil
+        redrawMessage(highlighted, scroll: false)
+    }
+
+    private func redrawMessage(_ messageID: UUID, scroll: Bool) {
+        guard let chat = shown, let list = messages.items,
+              let index = rows.firstIndex(where: { $0.key == "message-\(messageID)" }) else { return }
+        let item = element(for: rows[index], in: chat.id)
+        list.setAt(UInt32(index), item)
+        guard scroll else { return }
+        try? messages.updateLayout()
+        try? messages.scrollIntoView(item)
+        try? messages.updateLayout()
+        if chat.messages.last?.id == messageID { scrollToEnd() }
     }
 
     /// The ListView's own scroller, from its template.
@@ -361,6 +468,77 @@ import WinUI
         return nil
     }
 
+    /// Store the first visible message, independent of the list's estimated total height.
+    func savePosition() {
+        guard messages.isLoaded, !followOnLoad, let chat = shown, readingOnLoad == nil, let (store, id) = source.readingPosition(chat.id),
+              let scroll = scroller, scroll.viewportHeight > 0, !rows.isEmpty else { return }
+        var position = TranscriptViewport()
+        if !isAtEnd {
+            guard let children = messages.itemsPanelRoot?.children else { return }
+            var first: (index: Int, id: UUID, clipped: Double)?
+            for index in 0..<children.size {
+                guard let child = children.getAt(index),
+                      let item = try? messages.indexFromContainer(child), rows.indices.contains(Int(item)),
+                      case .message(let message) = rows[Int(item)],
+                      let transform = try? child.transformToVisual(messages),
+                      let point = try? transform.transformPoint(.init(x: 0, y: 0)),
+                      point.y + child.renderSize.height > 0, Double(point.y) < scroll.viewportHeight else { continue }
+                if Int(item) < (first?.index ?? Int.max) {
+                    first = (Int(item), message.id, max(0, -Double(point.y)))
+                }
+            }
+            // The header may be clipped even though its message is still readable.
+            // With an anchor, keep only the distance into that row. Without one, use the list offset.
+            position = TranscriptViewport(offset: first?.clipped ?? scroll.verticalOffset,
+                                          isAtBottom: false, messageID: first?.id)
+        }
+        do { try store.save(position, for: id) }
+        catch { showFailure(error.localizedDescription) }
+    }
+
+    /// A virtualized container can still report its old coordinates after scrollIntoView.
+    /// Only adjust the inset once the requested row is actually at the leading edge.
+    static func restoredOffset(current: Double, rowTop: Double, rowHeight: Double, clipped: Double,
+                               maximum: Double) -> Double? {
+        guard abs(rowTop) <= 1, clipped > 0, clipped < rowHeight else { return nil }
+        return min(max(0, current + rowTop + clipped), maximum)
+    }
+
+    private func restorePosition() {
+        // A paired bot can appear before its history. Keep the saved row until the first page arrives.
+        guard !rows.isEmpty else { return }
+        guard messages.isLoaded else { followOnLoad = true; return }
+        defer { readingOnLoad = nil }
+        followingLatest = readingOnLoad?.isAtBottom ?? true
+        if let position = readingOnLoad, !position.isAtBottom, position.messageID == nil {
+            try? messages.updateLayout()
+            if let scroll = scroller {
+                _ = try? scroll.changeView(nil, min(position.offset, scroll.scrollableHeight), nil, true)
+                return
+            }
+        }
+        guard let target = readingOnLoad?.messageID, let list = messages.items,
+              let index = rows.firstIndex(where: { $0.key == "message-\(target)" }) else {
+            scrollToEnd()
+            return
+        }
+        try? messages.updateLayout()
+        try? messages.scrollIntoView(list.getAt(UInt32(index)), .leading)
+        try? messages.updateLayout()
+        guard let clipped = readingOnLoad?.offset, clipped > 0, let scroll = scroller,
+              let children = messages.itemsPanelRoot?.children else { return }
+        for i in 0..<children.size {
+            guard let child = children.getAt(i), (try? messages.indexFromContainer(child)) == Int32(index),
+                  let transform = try? child.transformToVisual(messages),
+                  let origin = try? transform.transformPoint(.init(x: 0, y: 0)),
+                  let offset = Self.restoredOffset(current: scroll.verticalOffset, rowTop: Double(origin.y),
+                                                   rowHeight: Double(child.renderSize.height), clipped: clipped,
+                                                   maximum: scroll.scrollableHeight) else { continue }
+            _ = try? scroll.changeView(nil, offset, nil, true)
+            break
+        }
+    }
+
     /// Scrolled to the newest message, or near enough.
     private var isAtEnd: Bool {
         guard let scroller else { return true }
@@ -370,9 +548,21 @@ import WinUI
     /// To the very end, once the rows just changed are measured, so a row that grew is shown whole.
     private func scrollToEnd() {
         guard let list = messages.items, list.size > 0 else { return }
+        guard messages.isLoaded else {
+            followOnLoad = true
+            return
+        }
+        try? messages.updateLayout()
+        followingLatest = true
         try? messages.scrollIntoView(list.getAt(list.size - 1))
         try? messages.updateLayout()
-        if let scroller { _ = try? scroller.changeView(nil, scroller.scrollableHeight, nil) }
+        guard let scroll = scroller else { return }
+        for _ in 0..<3 {
+            let end = scroll.scrollableHeight
+            _ = try? scroll.changeView(nil, end, nil, true)
+            try? messages.updateLayout()
+            if abs(scroll.scrollableHeight - scroll.verticalOffset) < 1 { break }
+        }
     }
 
     private func earlierMessages(in id: String) -> UIElement {
@@ -511,6 +701,7 @@ import WinUI
         files[chat.id] = nil
         composer.text = ""
         showFiles()
+        readingOnLoad = nil
         followsNext = true
         perform { [weak self, source] in
             do {
