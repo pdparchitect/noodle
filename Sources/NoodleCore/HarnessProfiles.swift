@@ -13,12 +13,16 @@ public struct HarnessProfile: Identifiable, Codable, Hashable, Sendable {
     public let provider: HarnessProvider
     public var displayName: String
     public let createdAt: Date
+    /// Set when the login reaches its models through Amazon Bedrock rather than the vendor's own account.
+    public var bedrock: BedrockLogin?
 
-    public init(id: UUID = UUID(), provider: HarnessProvider, displayName: String, createdAt: Date = Date()) {
+    public init(id: UUID = UUID(), provider: HarnessProvider, displayName: String, createdAt: Date = Date(),
+                bedrock: BedrockLogin? = nil) {
         self.id = id
         self.provider = provider
         self.displayName = displayName
         self.createdAt = createdAt
+        self.bedrock = bedrock
     }
 }
 
@@ -134,6 +138,18 @@ public struct HarnessProfileStore: Sendable {
         renamed.displayName = try ConversationName.validated(rawName)
         try save(renamed)
         return renamed
+    }
+
+    /// Switches the login between the vendor's account (nil) and Amazon Bedrock. The vendor's login stays in its
+    /// folder, for switching back.
+    public func setBedrock(_ login: BedrockLogin?, for profile: HarnessProfile) throws -> HarnessProfile {
+        guard login == nil || profile.provider.supportsBedrock else {
+            throw HarnessSetupError("\(profile.provider.displayName) cannot use Amazon Bedrock.")
+        }
+        var changed = try profile.id == Self.defaultID(profile.provider) ? defaultProfile(profile.provider) : self.profile(profile.id)
+        changed.bedrock = login
+        try save(changed)
+        return changed
     }
 
     /// Deletes the profile with the copy of its login its bots shared.

@@ -11,7 +11,8 @@ public enum ClaudeLaunch {
     public static let environment = ["CLAUDE_CODE_ENTRYPOINT": "noodle"]
 
     public static func arguments(sessionID: UUID?, resumeSession: Bool, model: String?,
-                                 effort: String?, restricted: Bool, appsEnabled: Bool = false) throws -> [String] {
+                                 effort: String?, restricted: Bool, appsEnabled: Bool = false,
+                                 bedrockWorkspace: URL? = nil) throws -> [String] {
         guard let sessionID else { throw HarnessSetupError("Claude Code requires a valid session identifier.") }
         guard model.map(ClaudeCodeCapabilities.isValidModelIdentifier) ?? true else {
             throw HarnessSetupError("Unsupported Claude Code model identifier.")
@@ -35,7 +36,16 @@ public enum ClaudeLaunch {
         var settings: [String: Any] = ["disableClaudeAiConnectors": !appsEnabled, "syncClaudeAiSkills": false, "syncClaudeAiPlugins": false,
                                        "attribution": false]
         if restricted { settings["sandbox"] = ["enabled": false] }
+        // On Bedrock, Claude Code asks the bot's Messenger for keys, again whenever they run out. The app mints
+        // them from its own sign-in, which never enters the bot.
+        if let bedrockWorkspace { settings["awsCredentialExport"] = bedrockCredentialCommand(workspace: bedrockWorkspace) }
         arguments += ["--settings", String(decoding: try JSONSerialization.data(withJSONObject: settings, options: [.sortedKeys]), as: UTF8.self)]
         return arguments
+    }
+
+    /// Run by Claude Code through the shell, so the path is quoted.
+    static func bedrockCredentialCommand(workspace: URL) -> String {
+        let path = workspace.appendingPathComponent(".agents/skills/messenger/\(MessengerCLI.executableName)").path
+        return "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "' " + MessengerCLI.awsCredentialsCommand
     }
 }

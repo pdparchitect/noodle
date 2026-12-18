@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- A Claude Code profile, the Default one included, can sign in with Amazon Bedrock instead of a Claude subscription. Choose **Sign In With → Amazon Bedrock** in the profile’s actions, enter your AWS access portal link, approve the code in the browser, then pick the account and role. Bots on the profile restart on Bedrock.
+
 ## [0.69.1] - 2026-12-18
 
 ### Fixed

@@ -21,7 +21,7 @@ public enum RestrictedHarnessStorage {
     public static func home(workspace: URL) -> URL { workspace.appendingPathComponent(".noodle/home") }
 
     public static func prepare(provider: HarnessProvider, workspace: URL, loginHome: URL, settingsHome: URL? = nil,
-                               profileID: UUID? = nil, now: Date = Date(),
+                               profileID: UUID? = nil, now: Date = Date(), bedrock: Bool = false,
                                secret: (String, String) throws -> Data? = readSecret) throws {
         _ = try WorkspaceMailbox(workspace: workspace, path: ".noodle/home", create: true)
         _ = try WorkspaceMailbox(workspace: workspace, path: ".noodle/tmp", create: true)
@@ -31,8 +31,10 @@ public enum RestrictedHarnessStorage {
         let destination = try WorkspaceMailbox(workspace: workspace, path: ".noodle/home/" + accountPath, create: true)
         let runtime = try WorkspaceMailbox(workspace: AgentStorageLayout(workspace: workspace).package, path: "runtime")
         let shared = try SharedLogin(provider: provider, workspace: workspace, loginHome: loginHome, accountPath: accountPath)
-        // A copy of a login the bot no longer uses goes, even when no login replaces it.
-        for name in loginNames(provider) where runtime.contains(SharedLogin.stamp(provider, name)) && !shared.holds(name, runtime: runtime) {
+        // A copy of a login the bot no longer uses goes, even when no login replaces it. A Bedrock login is
+        // not in the login home: its keys come from the app as the harness asks.
+        for name in loginNames(provider) where runtime.contains(SharedLogin.stamp(provider, name))
+                                                && (bedrock || !shared.holds(name, runtime: runtime)) {
             destination.remove(name)
             runtime.remove(SharedLogin.stamp(provider, name))
             runtime.remove(failedStamp(provider, name))
@@ -56,6 +58,7 @@ public enum RestrictedHarnessStorage {
         var preparedClaude: Data?
         switch provider {
         case .claudeCode:
+            guard !bedrock else { break }
             // Noodle's sign-in uses the standard Claude.ai account. The native
             // CLI prefers this exact Keychain item, with a file fallback.
             guard let data = try secret("Claude Code-credentials", NSUserName()) ?? sourceData(".credentials.json"),

@@ -466,8 +466,9 @@ public protocol RemoteModelSecrets: Sendable {
 /// API keys live in the login Keychain, readable by the app that saved them.
 /// The app passes a key to the bot's Apple harness when a session starts.
 public struct RemoteModelKeychain: RemoteModelSecrets {
-    private let service = "\(ProductIdentity.current.name) remote model account"
-    public init() {}
+    private let service: String
+    /// `service` names the items in Keychain Access; other secrets kept per account, such as an AWS sign-in, pass their own.
+    public init(service: String = "\(ProductIdentity.current.name) remote model account") { self.service = service }
 
     private func query(_ account: UUID) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
@@ -491,7 +492,7 @@ public struct RemoteModelKeychain: RemoteModelSecrets {
         if status == errSecItemNotFound {
             var addition = query(account)
             addition[kSecValueData as String] = data
-            addition[kSecAttrLabel as String] = "\(ProductIdentity.current.name) remote model account"
+            addition[kSecAttrLabel as String] = service
             let added = SecItemAdd(addition as CFDictionary, nil)
             guard added == errSecSuccess else { throw Self.failure(added) }
         } else if status != errSecSuccess { throw Self.failure(status) }
@@ -503,7 +504,7 @@ public struct RemoteModelKeychain: RemoteModelSecrets {
     }
 
     private static func failure(_ status: OSStatus) -> HarnessSetupError {
-        HarnessSetupError("macOS did not allow \(ProductIdentity.current.name) to use the API key (\(status)). Unlock the login keychain, then try again.")
+        HarnessSetupError("macOS did not allow \(ProductIdentity.current.name) to use its saved key or sign-in (\(status)). Unlock the login keychain, then try again.")
     }
 }
 #else

@@ -1334,6 +1334,23 @@ public final class AgentRuntimeCoordinator {
         runningLogin(for: agent, repository: repository)?.profile
     }
 
+    /// Keys for the Amazon Bedrock login a bot runs on, for its Messenger to hand its harness; see
+    /// `MessengerBroker.awsCredentials`. Only the login the bot is running on now is ever used.
+    public func bedrockCredentials(for agentID: UUID, repository: WorkspaceRepository) async -> MessengerCommandResult {
+        guard let agent = (try? repository.loadAgents())?.first(where: { $0.id == agentID }),
+              let login = runningLogin(for: agent, repository: repository), login.provider.supportsBedrock,
+              let store = harnessProfiles,
+              case let id = login.profile ?? HarnessProfileStore.defaultID(login.provider),
+              let bedrock = (try? store.validated(id, for: login.provider))?.bedrock else {
+            return .init(exitCode: 2, standardError: "messenger: This bot’s login does not use Amazon Bedrock.\n")
+        }
+        do {
+            return .init(exitCode: 0, standardOutput: try await BedrockLogins.shared.credentials(profile: id, login: bedrock) + "\n")
+        } catch {
+            return .init(exitCode: 1, standardError: "messenger: \(error.localizedDescription)\n")
+        }
+    }
+
     public func runningLogin(for agent: AgentRecord, repository: WorkspaceRepository) -> HarnessFallbackTarget? {
         if let fallback = harnessFallbacks[agent.id] { return .init(provider: fallback.current, profile: fallback.profile) }
         guard let provider = HarnessProvider(rawValue: agent.harnessIdentifier ?? "") else { return nil }

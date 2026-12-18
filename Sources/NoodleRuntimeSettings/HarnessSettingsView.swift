@@ -113,6 +113,8 @@ public struct HarnessInstallationRow: View {
     @State private var newSessionAgent: AgentRecord?
     @State private var showsAgentIssues = false
     @State private var confirmsSignOut = false
+    @State private var setsUpBedrock = false
+    @State private var bedrockError: String?
     @State private var fxTeams = FxTeams()
     @Environment(\.openURL) private var openURL
 
@@ -182,6 +184,8 @@ public struct HarnessInstallationRow: View {
                                 installationMenu
                                 Divider()
                             }
+                            HarnessAuthenticationMenu(provider: id, usesBedrock: defaultBedrock != nil,
+                                                      useVendor: { useBedrock(nil) }, setUpBedrock: { setsUpBedrock = true })
                             HarnessUsageRetryToggle(harnesses: store.runtime.harnesses,
                                 target: HarnessFallbackTarget(provider: id))
                             if let path = liveInstallation?.executablePath {
@@ -214,7 +218,7 @@ public struct HarnessInstallationRow: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
-                if let error = setup.errors[id] ?? fxTeams.errors[defaultLogin.id] {
+                if let error = setup.errors[id] ?? fxTeams.errors[defaultLogin.id] ?? bedrockError {
                     Text(error).font(.caption).foregroundStyle(.red)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
@@ -222,7 +226,8 @@ public struct HarnessInstallationRow: View {
                 if installation.isAvailable {
                     versionDetails
                 }
-                if installation.isAvailable, setup.authentication[id] == .authenticated, SubscriptionUsage.isReported(by: id) {
+                if installation.isAvailable, setup.authentication[id] == .authenticated, SubscriptionUsage.isReported(by: id),
+                   defaultBedrock == nil {
                     SubscriptionUsageView(usage: store.runtime.subscriptionUsage.usage(id, profile: nil))
                 }
                 if needsSignIn, setup.authentication[id] == .managedExternally {
@@ -282,6 +287,9 @@ public struct HarnessInstallationRow: View {
             if readsFxTeams, let path = liveInstallation?.executablePath { await fxTeams.load(defaultLogin.id, executablePath: path) }
             else { fxTeams.forget(defaultLogin.id) }
         }
+        .sheet(isPresented: $setsUpBedrock) {
+            BedrockLoginSheet(profile: defaultLogin, current: defaultBedrock) { useBedrock($0) }
+        }
         .modifier(AgentKickConfirmation(store: store, request: $kickRequest))
         .modifier(NewSessionConfirmation(store: store, agent: $newSessionAgent))
         .alert("Sign Out of \(id.displayName)?", isPresented: $confirmsSignOut) {
@@ -296,6 +304,22 @@ public struct HarnessInstallationRow: View {
     }
 
     private var defaultLogin: HarnessProfile { HarnessProfileStore.defaultRecord(id) }
+
+    private var defaultBedrock: BedrockLogin? { store.harnessProfiles.defaultBedrock[id] }
+
+    /// Bots on the Default login restart on the login it now uses.
+    private func useBedrock(_ login: BedrockLogin?) {
+        do { try store.harnessProfiles.setBedrock(login, for: defaultLogin); bedrockError = nil }
+        catch { bedrockError = error.localizedDescription; return }
+        store.restartAgents(signedInWith: defaultLogin)
+        Task { await setup.refresh([liveInstallation ?? installation]) }
+    }
+
+    /// A Bedrock login still without its account and role finishes in its sheet.
+    private func signInDefault() {
+        if defaultBedrock?.isComplete == false { setsUpBedrock = true; return }
+        if let liveInstallation, liveInstallation.isAvailable { setup.signIn(liveInstallation) }
+    }
 
     /// Whether the person can choose which copy of the harness runs.
     private var choosesInstallation: Bool {
@@ -368,8 +392,7 @@ public struct HarnessInstallationRow: View {
     private func perform(_ action: HarnessSignInMenu.Action) {
         showsAgentIssues = false
         switch action {
-        case .signIn, .signInAgain:
-            if let liveInstallation, liveInstallation.isAvailable { setup.signIn(liveInstallation) }
+        case .signIn, .signInAgain: signInDefault()
         case .signOut: confirmsSignOut = true
         }
     }
@@ -532,9 +555,7 @@ public struct HarnessInstallationRow: View {
                         .sheet(isPresented: $showsRemoteModels) { AppleRemoteModelsView(store: store).noodleSheetSizing() }
                 }
                 if needsSignIn {
-                    Button("Sign In") {
-                        if let liveInstallation, liveInstallation.isAvailable { setup.signIn(liveInstallation) }
-                    }
+                    Button("Sign In") { signInDefault() }
                         .buttonStyle(.accentLink)
                         // Only this harness's own check matters; version lookups and the
                         // other harnesses' checks would otherwise keep the link disabled.

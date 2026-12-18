@@ -12,6 +12,7 @@ public struct HarnessProfilesView: View {
     @State private var name = ""
     @State private var deleting: HarnessProfile?
     @State private var signingOut: HarnessProfile?
+    @State private var bedrockSetup: HarnessProfile?
     /// The profile whose sign-in popover is open.
     @State private var showsSignIn: UUID?
     @State private var error: String?
@@ -83,6 +84,9 @@ public struct HarnessProfilesView: View {
             for id in signedInFxProfiles where fxTeams.teams[id] == nil { await fxTeams.load(id, executablePath: path) }
         }
         .onDisappear { controller.cancelAll() }
+        .sheet(item: $bedrockSetup) { profile in
+            BedrockLoginSheet(profile: profile, current: controller.bedrock(profile)) { useBedrock($0, for: profile) }
+        }
         .alert(namingTitle, isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
             TextField("Profile name", text: $name)
             Button("Cancel", role: .cancel) {}
@@ -133,9 +137,15 @@ public struct HarnessProfilesView: View {
                     Button("Cancel") { controller.cancel(profile) }
                 } else if waitingForSignIn
                             || controller.authentication[profile.id] != .authenticated && controller.authentication[profile.id] != .notRequired {
-                    Button("Sign In…") { controller.signIn(profile, installation: installation) }
+                    Button("Sign In…") {
+                        // A Bedrock login still without its account and role finishes in its sheet.
+                        if controller.bedrock(profile)?.isComplete == false { bedrockSetup = profile }
+                        else { controller.signIn(profile, installation: installation) }
+                    }
                 }
                 Menu {
+                    HarnessAuthenticationMenu(provider: profile.provider, usesBedrock: controller.bedrock(profile) != nil,
+                                              useVendor: { useBedrock(nil, for: profile) }, setUpBedrock: { bedrockSetup = profile })
                     HarnessUsageRetryToggle(harnesses: store.runtime.harnesses,
                         target: HarnessFallbackTarget(provider: profile.provider, profile: profile.id))
                     Divider()
@@ -163,7 +173,7 @@ public struct HarnessProfilesView: View {
                 .accessibilityLabel("Profile Actions")
             }
             if controller.activity[profile.id] == nil, controller.authentication[profile.id] == .authenticated,
-               SubscriptionUsage.isReported(by: installation.provider) {
+               SubscriptionUsage.isReported(by: installation.provider), controller.bedrock(profile) == nil {
                 SubscriptionUsageView(usage: store.runtime.subscriptionUsage.usage(installation.provider, profile: profile.id))
                     .padding(.leading, 34)
             }
@@ -227,6 +237,16 @@ public struct HarnessProfilesView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
+    }
+
+    /// Bots on the profile restart on the login it now uses.
+    private func useBedrock(_ login: BedrockLogin?, for profile: HarnessProfile) {
+        do {
+            try controller.setBedrock(login, for: profile)
+            error = nil
+        } catch { self.error = error.localizedDescription; return }
+        store.restartAgents(signedInWith: profile)
+        Task { await controller.refresh(installation) }
     }
 
     private func saveName() {

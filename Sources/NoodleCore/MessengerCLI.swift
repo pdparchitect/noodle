@@ -14,6 +14,9 @@ public struct MessengerCommandResult: Codable, Sendable {
 }
 
 public enum MessengerCLI {
+    /// What a harness on an Amazon Bedrock login runs for its keys. It is not for bots, so their reference leaves it out.
+    public static let awsCredentialsCommand = "--aws-credentials"
+
     /// How many messages --list-messages returns at a time, the newest first page.
     public static let messagePageSize = 100
 
@@ -220,6 +223,9 @@ public enum MessengerCLI {
 
             case .tool:
                 throw HarnessSetupError("Tool commands use \(ProductIdentity.current.name)'s tool bridge, not the Messenger broker.")
+
+            case .awsCredentials:
+                throw HarnessSetupError("Amazon Bedrock is not available where this bot runs.")
             }
         } catch { return .init(exitCode: 2, standardError: "messenger: \(error.localizedDescription)\n") }
     }
@@ -316,6 +322,11 @@ public enum MessengerCLI {
             repositoryRoot = agentsDirectory.deletingLastPathComponent()
             agentID = id
 
+            if values.drop(while: { $0 != MessengerCLI.awsCredentialsCommand }) == [MessengerCLI.awsCredentialsCommand],
+               values.count == 1 || values.count == 3 && values.first == "--agent-directory" {
+                action = .awsCredentials
+                return
+            }
             let command: MessengerCommandKind
             var toolValues = values
             if let index = toolValues.firstIndex(of: "--agent-directory"), index == 0, toolValues.count >= 2 { toolValues.removeFirst(2) }
@@ -712,5 +723,7 @@ public enum MessengerAction: Codable, Sendable {
         case removeParticipant(conversationID: UUID, agentID: UUID)
         /// Handled by the CLI through the tool bridge; never sent to the Messenger broker.
         case tool(arguments: [String])
+        /// Keys for the bot's Amazon Bedrock login, which its harness asks for; see `MessengerCLI.awsCredentialsCommand`.
+        case awsCredentials
         case help
     }

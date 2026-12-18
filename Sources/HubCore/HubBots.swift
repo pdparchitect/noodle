@@ -133,6 +133,7 @@ public struct HubUnlentModel: Identifiable, Hashable, Sendable {
         self.applets = applets
         messenger = MessengerBroker(repository: repository)
         messenger.noodletHasPreview = { [applets] url in await applets?.hasPreview(url) ?? false }
+        messenger.awsCredentials = { [runtime, repository] id in await runtime.bedrockCredentials(for: id, repository: repository) }
         messenger.onWakesChanged = { [weak self] id in
             Task { @MainActor in guard let self else { return }; self.runtime.refreshWakes(for: id, repository: self.repository) }
         }

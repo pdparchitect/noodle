@@ -181,6 +181,7 @@ import UniformTypeIdentifiers
         defaults = harnessDefaults
         messenger = MessengerBroker(repository: repository)
         messenger.refusingPosts = { [store] id in Self.postsRefused(in: id, store: store) }
+        messenger.awsCredentials = { [runtime, repository] id in await runtime.bedrockCredentials(for: id, repository: repository) }
         messenger.onGroupMembersChanged = { [weak self] before, after, lead in
             Task { @MainActor in self?.leadChangedMembers(from: before, to: after, by: lead) }
         }

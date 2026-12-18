@@ -7,6 +7,8 @@ import NoodleCore
 @MainActor @Observable
 public final class HarnessProfilesController {
     public private(set) var profiles: [HarnessProfile] = []
+    /// The default logins that use Amazon Bedrock, by harness; named profiles carry theirs in `profiles`.
+    public private(set) var defaultBedrock: [HarnessProvider: BedrockLogin] = [:]
     public private(set) var authentication: [UUID: HarnessAuthenticationStatus] = [:]
     public private(set) var errors: [UUID: String] = [:]
     public private(set) var activity: [UUID: String] = [:]
@@ -33,7 +35,8 @@ public final class HarnessProfilesController {
 
     /// `signOut` removes a profile's login; by default the Agent Host does, as it signs in.
     public convenience init(store: HarnessProfileStore, signOut: (@MainActor (HarnessProfile) async throws -> Void)? = nil) {
-        self.init(store: store, signOut: signOut, accountProvider: { HarnessProfileAccounts.provider(for: $0, store: store) })
+        self.init(store: store, signOut: signOut ?? { try await HarnessProfileAccounts.signOut($0, store: store) },
+                  accountProvider: { HarnessProfileAccounts.provider(for: $0, store: store) })
     }
 
     init(store: HarnessProfileStore, signOut: (@MainActor (HarnessProfile) async throws -> Void)? = nil,
@@ -60,6 +63,26 @@ public final class HarnessProfilesController {
 
     func reload() {
         profiles = (try? store.load()) ?? []
+        defaultBedrock = HarnessProvider.allCases.filter(\.supportsBedrock).reduce(into: [:]) { logins, provider in
+            logins[provider] = (try? store.profile(HarnessProfileStore.defaultID(provider)))?.bedrock
+        }
+    }
+
+    /// The Amazon Bedrock login a profile, the default one included, uses instead of its vendor's account.
+    public func bedrock(_ profile: HarnessProfile) -> BedrockLogin? {
+        profile.id == HarnessProfileStore.defaultID(profile.provider) ? defaultBedrock[profile.provider] : self.profile(profile.id)?.bedrock
+    }
+
+    /// Switches a profile, the default one included, between its vendor's account (nil) and Amazon Bedrock.
+    /// Leaving Bedrock forgets its sign-in; the vendor's login was kept all along.
+    public func setBedrock(_ login: BedrockLogin?, for profile: HarnessProfile) throws {
+        let previous = bedrock(profile)
+        _ = try store.setBedrock(login, for: profile)
+        if login == nil, previous != nil { try BedrockLogins.shared.signOut(profile: profile.id) }
+        BedrockLogins.shared.forgetKeys(profile: profile.id)
+        authentication[profile.id] = nil
+        accounts[profile.id] = nil
+        reload()
     }
 
     public func create(provider: HarnessProvider, named name: String) throws -> HarnessProfile {
@@ -267,9 +290,16 @@ public final class HarnessProfilesController {
     fileprivate static func provider(for profile: HarnessProfile, store: HarnessProfileStore) -> (any HarnessProfileAccount)? {
         switch profile.provider {
         case .codex: CodexAccountProvider(codexHome: store.accountHome(profile), profile: profile.id)
-        case .grokBuild, .muse, .claudeCode, .fx, .antigravity, .openCode, .copilot, .devin: HostProfileSetupProvider(profile: profile)
+        case .claudeCode: BedrockOrHostAccount(profile: profile, store: store)
+        case .grokBuild, .muse, .fx, .antigravity, .openCode, .copilot, .devin: HostProfileSetupProvider(profile: profile)
         default: nil
         }
+    }
+
+    /// Removes a login: a Bedrock sign-in here, a vendor's through the Agent Host, which signed it in.
+    static func signOut(_ profile: HarnessProfile, store: HarnessProfileStore?) async throws {
+        if (try? store?.profile(profile.id))?.bedrock != nil { try BedrockLogins.shared.signOut(profile: profile.id) }
+        else { try await HarnessAccountOperation().signOut(profile: profile.id) }
     }
 
     /// Antigravity and OpenCode have no login the host can run; the person signs
@@ -350,6 +380,37 @@ public final class HarnessProfilesController {
 }
 
 extension CodexAccountProvider: HarnessProfileAccount {}
+
+/// A harness that can also reach its models through Amazon Bedrock: the profile's record says which login is
+/// checked and signed in, read each time since the person can switch it while the app runs.
+@MainActor private final class BedrockOrHostAccount: HarnessProfileAccount {
+    private let host: HostProfileSetupProvider
+    private let profile: HarnessProfile
+    private let store: HarnessProfileStore
+    var onAccount: (@MainActor (String) -> Void)? {
+        didSet { host.onAccount = onAccount }
+    }
+
+    init(profile: HarnessProfile, store: HarnessProfileStore) {
+        host = HostProfileSetupProvider(profile: profile); self.profile = profile; self.store = store
+    }
+
+    private var bedrock: BedrockLogin? { (try? store.profile(profile.id))?.bedrock }
+
+    func status(for installation: HarnessInstallation) async throws -> HarnessAuthenticationStatus {
+        guard let login = bedrock else { return try await host.status(for: installation) }
+        guard try await BedrockLogins.shared.isSignedIn(profile: profile.id, login: login) else { return .unauthenticated }
+        onAccount?(login.accountLabel)
+        return .authenticated
+    }
+
+    func signIn(for installation: HarnessInstallation,
+                onChallenge: @escaping @MainActor (HarnessSignInChallenge) -> Void) async throws -> HarnessAuthenticationStatus {
+        guard let login = bedrock else { return try await host.signIn(for: installation, onChallenge: onChallenge) }
+        try await BedrockLogins.shared.signIn(profile: profile.id, login: login, onChallenge: onChallenge)
+        return try await status(for: installation)
+    }
+}
 
 /// Grok Build, Muse Code, Claude Code, FX, Copilot and Devin sign in through the Agent Host, which
 /// resolves the profile's folder itself and runs the harness's own login.

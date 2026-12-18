@@ -76,6 +76,8 @@ public final class MessengerBroker: @unchecked Sendable {
     /// Whether a noodlet has a preview. Only `present` sets one, so a bot attaching a noodlet
     /// without is refused and told to present it rather than leave a plain icon in the conversation.
     public var noodletHasPreview: (@Sendable (URL) async -> Bool)?
+    /// Keys for the Amazon Bedrock login a bot runs on, as its harness prints them. Without one, bots here cannot use Bedrock.
+    public var awsCredentials: (@Sendable (UUID) async -> MessengerCommandResult)?
     /// Why a conversation takes nothing from bots, for one the app has closed to them; nil for one that takes posts.
     /// Bots can still read it.
     public var refusingPosts: (@Sendable (UUID) -> String?)?
@@ -133,6 +135,14 @@ public final class MessengerBroker: @unchecked Sendable {
                     claimed[id] = request.expiresAt
                 } catch {
                     respond(.init(exitCode: 2, standardError: "messenger: \(error.localizedDescription)\n"), stem: stem, in: mailbox)
+                    continue
+                }
+                if case .awsCredentials = request.action, let awsCredentials {
+                    // Minting can take a network round trip; the claimed request waits for it.
+                    Task { [agent] in
+                        let result = await awsCredentials(agent.id)
+                        queue.async { self.respond(result, stem: stem, in: mailbox) }
+                    }
                     continue
                 }
                 guard case .send(_, _, let urls) = request.action, let hasPreview = noodletHasPreview,

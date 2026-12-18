@@ -449,6 +449,7 @@ final class NoodleStore {
         }
         messenger.onApprovalsChanged = { id in Task { @MainActor in approvals.reload(agent: id) } }
         messenger.noodletHasPreview = { [applets] url in await applets.hasPreview(url) }
+        messenger.awsCredentials = { [runtime = self.runtime, repository = self.repository] id in await runtime.bedrockCredentials(for: id, repository: repository) }
         messenger.onGroupMembersChanged = { [weak self] before, after, _ in
             Task { @MainActor in
                 do { try self?.groupEdited(from: before, to: after) } catch { self?.errorMessage = error.localizedDescription }

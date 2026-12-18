@@ -80,7 +80,7 @@ public final class HarnessSetupController {
         authentication = cached.compactMapValues(\.authentication)
         // Bots without a profile use the app's own login, so that is the one a harness's row checks and signs in.
         self.providers = providers ?? profiles.map(HarnessProfileAccounts.defaultLogins) ?? [:]
-        signOutLogin = signOut ?? { try await HarnessAccountOperation().signOut(profile: $0.id) }
+        signOutLogin = signOut ?? { try await HarnessProfileAccounts.signOut($0, store: profiles) }
         for (id, provider) in self.providers {
             (provider as? any HarnessAccountNaming)?.onAccount = { [weak self] in self?.reportedAccounts[id] = $0 }
         }
